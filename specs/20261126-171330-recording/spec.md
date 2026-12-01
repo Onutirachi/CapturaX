@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-26
 
-**Status**: Draft
+**Status**: Approved
 
 **Input**: User description: "Recording (see docs/roadmap.md #9): covers F5, F15-F17, F20-F27 from
 docs/product.md, plus F48 (Record in the tray), F50 (recording hotkey and recording screenshot key;
@@ -68,6 +68,14 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
   does all of them.
 - Q: The panel's icon? → A: A filled dot, the same icon as the dock's Record button, in the theme's
   text color.
+- Q (2026-12-01): Linux where the system has no screen sharing picker (KDE on X11)? → A: The
+  **Screen or window** tab says screen capture is not available on this desktop; devices still
+  record. No list of its own on X11 for now; added later if a need shows (maintainer).
+- Q (2026-12-01): A recorded window's title bar? → A: Left out by default, as OBS's window
+  capture; a **Title bar** switch on the Windows tab (Windows) records the whole window instead
+  (maintainer).
+- Q (2026-12-01): Windows' own system sounds? → A: In no track: Windows cannot capture them per
+  app, as in the old app; not worth more effort (maintainer).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -140,9 +148,14 @@ record a whole screen; check the files and **View in preview**.
 7. **Given** recording runs from a screen or window, **When** the user presses **View in
    preview**, **Then** the preview shows the recording's source until the user presses it again
    (**Back to preview**) or stops recording; then the preview's device shows again.
-8. **Given** the panel on Linux (Wayland or X11), **When** the user opens **Screen or window** and
+8. **Given** the panel on Linux, **When** the user opens **Screen or window** and
    presses **Choose**, **Then** the system's picker opens; the choice shows as a card with its
-   image and **Change**; cancelling keeps the previous source.
+   image and **Change**; cancelling keeps the previous source. Where the system has no picker
+   (KDE on X11), the tab says "Screen capture is not available on this desktop" and "Record a
+   device instead".
+9. **Given** the Windows tab, **When** the user turns **Title bar** on and records a window,
+   **Then** the file shows the whole window with its title bar and frame; off (the default), only
+   its content.
 
 ---
 
@@ -186,7 +199,7 @@ recording; open the file in an editor and check each track.
 
 A user wants smaller files. In **Quality** they see the source, its mode, the color range, the codec
 and the bitrate, switch the bitrate from automatic to 8 Mbps and see the estimate drop to about
-3.6 GB per hour.
+3.8 GB per hour.
 
 **Why this priority**: the automatic values give a good file without touching anything; choosing
 is a refinement.
@@ -312,7 +325,8 @@ them with a game focused.
 - **FR-007**: **Devices** MUST list the video devices as rows (name; under it the mode it will
   record in and its tags, as the toolbar's device menu; the **Preview** tag on the preview's
   device), the chosen one with an orange check on the right. Default: the preview's device. No
-  devices: "No devices", never an empty list.
+  devices: "No devices" with the line "Connect a video device" (the preview's texts), never an
+  empty list.
 - **FR-008**: **Screens** (Windows) MUST show each screen as a card in a three-column grid: a
   preview image in the screen's aspect, the name "Screen N - Model" (N as in the system's display
   settings, Model the monitor's name; "Screen N" without one), and under it the resolution, the
@@ -327,10 +341,16 @@ them with a game focused.
 - **FR-010**: **Screen or window** (Linux) MUST show **Choose**, which opens the system's screen
   sharing picker; after a choice it shows a card with its image, its name or kind and **Change**.
   The app keeps the permission the picker can grant, so the same source is not asked for again at
-  every recording where the system allows it.
+  every recording where the system allows it. Where the system has no screen sharing picker (KDE
+  on X11), the tab MUST show "Screen capture is not available on this desktop" with the line
+  "Record a device instead" as its next action, and no button (constitution II and IV degraded
+  behavior; maintainer, 2026-12-01).
 - **FR-011**: A screen or window MUST be recorded with the mouse cursor and without the system
   drawing a border or highlight on it (the sharing icon some Linux desktops show in their panel is
   the system's and stays). A window is recorded alone even when covered or partly off screen.
+- **FR-011a**: A window MUST be recorded without its title bar and frame (its content), unless
+  the **Title bar** switch on the **Windows** tab (Windows only, off by default, remembered) is
+  on; then the whole window is recorded (maintainer, 2026-12-01).
 - **FR-012**: The file's video size is fixed when recording starts. A source whose size changes
   while recording (a resized window, a screen's resolution change) MUST be fitted inside it,
   keeping its aspect, with black bars.
@@ -422,7 +442,7 @@ them with a game focused.
   measured by SC-001.
 - **FR-032**: When recording ends, a notice (spec #3's balloon, or a system notification when the
   app is not focused) MUST say "Recording saved" with the file's name, the reason when it ended by
-  itself ("Window closed", "Disk full", "Sharing stopped"), and **Show**, which opens the file
+  itself ("Window closed", "Disk full", "Folder not writable", "Sharing stopped"), and **Show**, which opens the file
   manager on the file.
 - **FR-033**: The settings' **Folders** category MUST gain a **Recordings** row beside
   **Screenshots**, the same row (Change, Open, Reset), default the user's Videos folder as the system
@@ -454,7 +474,8 @@ them with a game focused.
 - **FR-040**: Capture of screens, windows and per-app sound, and the encoders, MUST live behind the
   platform layer (constitution IV), so the Stream panel (spec #10) reuses them.
 - **FR-041**: Every requirement MUST work on Windows 11 and on Linux (CachyOS, KDE Plasma on
-  Wayland, and an X11 session), except where it names one system.
+  Wayland), except where it names one system. On X11 everything but screen and window capture
+  works; screens and windows follow FR-010's degraded state where the desktop has no picker.
 
 ### Key Entities
 
@@ -505,8 +526,8 @@ Windows the same while recording a screen at 1440p or 1080p60.
 - **SC-009**: A full-range test image recorded from a card matches the preview's levels (black at
   black, white at white) in the file.
 - **SC-010**: With hardware encoding forced off, recording works in software H.264 at 1080p30.
-- **SC-011**: The maintainer accepts the feature on Windows 11 and on CachyOS (KDE Plasma Wayland
-  and X11) against User Stories 1 to 5 (manual acceptance, constitution VII).
+- **SC-011**: The maintainer accepts the feature on Windows 11 and on CachyOS (KDE Plasma Wayland;
+  Plasma 6.8 has no X11 session) against User Stories 1 to 5 (manual acceptance, constitution VII).
 
 ## Assumptions
 

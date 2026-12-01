@@ -1,0 +1,507 @@
+# Research: Recording
+
+Decisions behind [plan.md](plan.md). Each item gives the decision, the rationale and the
+alternatives. Facts marked **probe** were checked on 2026-12-01 (results below each item). Facts
+marked **to probe** are checked by the first tasks, before the code that depends on them; each
+names what changes if the probe fails.
+
+Probed on 2026-12-01:
+
+- Windows (maintainer's PC: RTX 5070 Ti, AMD Radeon iGPU), GStreamer 1.28.8 MSVC. Registered:
+  `nvh264enc`, `nvh265enc`, `nvav1enc`, `nvd3d11h264enc`, `amfh264enc`, `amfh265enc`,
+  `mfh264enc`, `d3d12h264enc`, `x264enc`, `openh264enc`, `svtav1enc`, `x265enc`, `mp4mux`,
+  `isofmp4mux`, `d3d12screencapturesrc`, `d3d11screencapturesrc`, `audiomixer`, `avenc_aac`,
+  `mfaacenc`, `voaacenc`, `d3d12convert`. Not registered: `amfav1enc`, the `qsv*` encoders,
+  `d3d12h265enc`, `d3d12av1enc`, `fdkaacenc`.
+- CachyOS (RTX 3050, i3-10105), GStreamer 1.28.8, PipeWire 1.6.10. Registered: `nvh264enc`,
+  `nvh265enc`, `x264enc`, `openh264enc`, `svtav1enc`, `mp4mux`, `pipewiresrc`, `ximagesrc`,
+  `avenc_aac`, `fdkaacenc`, `audiomixer`. Not registered: `nvav1enc` (Ampere has no AV1
+  encoder), every `va*enc` (the VA plugin is not installed there), `voaacenc`. Portal
+  `ScreenCast` version 6, cursor modes 7 (hidden, embedded, metadata), source types 7 (monitor,
+  window, virtual). Only a Wayland session is installed (Plasma 6.8 has no X11 session).
+
+## R1. Sharing a device between the preview and the recording
+
+**Decision**: a device stays one capture `Session` (constitution III). The session's pipeline
+gains a `tee` after the decoder (`source ! caps [! jpegparse ! decoder] ! tee`). Its first branch
+is today's path to the preview's appsink, unchanged. A consumer that is not the preview adds a
+**tap**: `queue leaky=downstream max-size-buffers=2 ! appsink sync=false drop=true` whose samples
+(the same `gst::Buffer`, no copy) go to the consumer's callback. Taps are added and removed while
+the pipeline plays (pad probe on the tee's request pad). A session may have no preview branch at
+all (the recorded device is not the preview's, or the preview is hidden): the preview's appsink
+is then not linked to anything that presents.
+
+The app gains a **source hub** (`app/src/sources.rs`): one open session per device, with a set
+of consumers (preview, recording, and the live in spec #10). The preview state machine's `Open`
+and `Close` commands go through the hub. The hub closes a session only when its last consumer
+leaves (spec #6's plan: "Close becomes stop presenting while a recording holds the session").
+Mode and color range cannot differ between consumers (FR-024 locks them), so one session always
+fits all.
+
+**Rationale**:
+
+- The stack spike's T013 measured exactly this shape (a `tee` with an NVENC branch at 1080p60):
+  no added latency and no dropped frames in the preview (findings.md T013).
+- A leaky queue with 2 buffers means the preview branch never waits for the recording. A slow
+  encoder drops the recording's frames, never the preview's, and the drop is counted (SC-002).
+- Passing raw buffers to a separate recording pipeline (R3), instead of encoding inside the
+  capture pipeline, means that a device's reconnect (a new pipeline after an unplug, FR-013a)
+  does not touch the encoder or the file.
+
+**Alternatives**:
+
+- **Encoder branch inside the capture pipeline**: one pipeline less, but the file dies with the
+  capture pipeline on every unplug, and the live (spec #10) would need its own branch per output
+  anyway.
+- **Opening the device twice**: not allowed (constitution III), and most UVC cards refuse it.
+- **`intervideosink`/`intervideosrc`**: they copy timestamps across clocks and repeat or drop
+  by their own rule. The appsink-to-appsrc pair is explicit and zero-copy.
+
+## R2. One clock for audio and video
+
+**Decision**: every timestamp is a time on the monotonic clock (`Instant`, QPC on Windows,
+`CLOCK_MONOTONIC` on Linux), the same one the preview already uses for `captured`. The recording
+pipeline runs on GStreamer's system clock in monotonic mode, so its running time and the
+`Instant`s are one clock. Each buffer pushed into the recording gets
+`pts = captured − recording_start`.
+
+- **Video**: `captured` as today (the buffer's capture time from the source pipeline's clock,
+  `frame::captured_at`).
+- **Audio**: each audio source reports, with each packet, the capture time of its first sample
+  (Windows: the QPC position from `IAudioCaptureClient::GetBuffer`; Linux: `pw_stream_get_time`
+  `now` minus its delay). A per-source **rate follower** (`crates/audio/src/follower.rs`, new,
+  pure) fits the device's real rate against those times (a slow PI loop over the error between
+  samples counted and time elapsed) and drives the existing resampler (`resample.rs`, the one the
+  bridge uses, ±1000 ppm). Its output is 48 kHz stereo `f32` on the monotonic clock, stamped
+  continuously from the first packet; a gap (a disconnected input) restarts the stamping.
+
+**Rationale**:
+
+- AAC in MP4 counts samples, not timestamps. A card at 48 000 Hz that really runs 20 ppm fast
+  is 72 ms ahead after an hour; SC-003 allows ±20 ms. Following the rate keeps every track on
+  the video's clock with no clicks.
+- The resampler and the PI shape already exist and are tested (preview audio research R16); the
+  follower is a small piece of pure code with synthetic-drift tests.
+
+**Alternatives**:
+
+- **`audiomixer`'s own resync** (drops or inserts samples past 40 ms of drift): a click every
+  few minutes, and the separate tracks (not mixed) would still drift.
+- **`audiorate`**: same, sample by sample.
+- **Trusting the nominal rate**: fails SC-003 on any real device.
+
+## R3. The recording pipeline and the file
+
+**Decision**: one GStreamer pipeline per recording (`crates/record`, new crate), built from the
+recording's settings:
+
+```text
+appsrc(video, raw or D3D12) ! [convert/scale/borders, R6/R7] ! encoder (R4) ! parser ─┐
+appsrc(source 1, F32LE 48k stereo) ! volume ! tee ─┬─ audioconvert ! AAC ! ──────────────┤
+                                                   └─ audiomixer(mix) ! AAC ! ───────────┤
+… one appsrc ! volume ! tee per source …                                                 │
+                                     mp4mux fragment-duration=1000                       │
+                                     fragment-mode=first-moov-then-finalise ! filesink ◄─┘
+```
+
+- Track order is the order the mux's pads are requested: video, the mix ("Mix"), then System,
+  then the others in list order (FR-021). Each audio branch carries a `title` tag (the source's
+  name), written by `mp4mux` per track.
+- **Volume** (FR-022): one `volume` element per source before its `tee`, so the source's track
+  and its share of the mix follow it. A property change applies to the next buffer (10 ms).
+- **AAC**: `avenc_aac` (FFmpeg's native encoder, LGPL, present on both systems), 48 kHz stereo,
+  160 kbps per track. `fdkaacenc` is not on Windows and `voaacenc` not on Linux.
+- **Stop** (FR-028): EOS into every `appsrc`; the mux rewrites the file into a plain MP4 (its
+  "finalise" step) and the pipeline posts EOS. Measured below.
+- **Crash** (F22, FR-029): the file is a fragmented MP4 while recording, one fragment a second,
+  so a killed process leaves every fragment written so far.
+- Encoder GOP: one key frame per second, so every fragment starts with one.
+
+**Probe** (2026-12-01, Windows):
+
+- Three tracks with `taginject title=Mix` / `title=System`: `gst-discoverer` reads the titles
+  back per track (they are in each `trak/udta/meta`). The `hdlr` names stay `SoundHandler`.
+  **To probe**: whether DaVinci Resolve, Premiere or Shotcut show these names (SC-006). If they
+  read only `hdlr`, the plan adds a small rewrite of each `hdlr` name at finish (justified as
+  custom media code then).
+- A live 720p60 NVENC recording killed after 6 s: 12.7 MB, 7 fragments, video and audio both
+  demux. `gst-discoverer` reports the first `moov`'s 1 s as the duration. **To probe**: VLC, the
+  Windows player and Firefox play the killed file to its end (SC-004).
+
+**Alternatives**:
+
+- **`isofmp4mux` (Rust plugins)**: a clean CMAF file, but it is never turned into a plain MP4 at
+  the end, so some players and editors seek badly in it.
+- **`mp4mux` with `moov-recovery-file`**: experimental, and the file is unplayable until a
+  recovery tool runs.
+- **Matroska while recording, remux at the end**: the constitution names fragmented MP4.
+
+## R4. Encoders and their order
+
+**Decision**: at start the app builds an **encoder table** in the background (`crates/record`,
+`encoders.rs`), from the registered elements, best first:
+
+| Format | Windows | Linux |
+|---|---|---|
+| H.264 | `nvh264enc`, `amfh264enc`, `qsvh264enc`, `d3d12h264enc`, then `x264enc`, `openh264enc` (Software) | `nvh264enc`, `vah264enc`, `qsvh264enc`, then `x264enc`, `openh264enc` (Software) |
+| HEVC | `nvh265enc`, `amfh265enc`, `qsvh265enc` | `nvh265enc`, `vah265enc`, `qsvh265enc` |
+| AV1 | `nvav1enc`, `amfav1enc`, `qsvav1enc` | `nvav1enc`, `vaav1enc`, `qsvav1enc` |
+
+- Each candidate is **validated**: a tiny pipeline encodes 10 frames of 1280×720 test video;
+  only one that produces a key frame within 1 s joins the table. A registered element is not a
+  working one (`nvh264enc` registers on a PC whose driver refuses NVENC, and AMF registers per
+  adapter). The probe runs once per start, on a worker thread, a few hundred ms in all; the Codec
+  list is ready long before the panel is opened.
+- **Several GPUs** (FR-025): for each format, the first validated hardware encoder in the order
+  **the GPU that presents the preview** (the wgpu adapter's vendor), then NVIDIA, AMD, Intel.
+  Encoding on the presenting GPU keeps frames on one GPU, and NVIDIA first is the best quality
+  where it exists. On the maintainer's PC: H.264 NVIDIA, HEVC NVIDIA, AV1 NVIDIA (RTX 5070 Ti);
+  on CachyOS: H.264 NVIDIA, HEVC NVIDIA, no AV1.
+- The tag (FR-025) is the vendor of the element (`nv*` NVIDIA, `amf*` AMD, `qsv*` Intel, `va*`
+  and `d3d12*` the vendor of the adapter they open), Software for `x264enc` and `openh264enc`.
+- **Software** (constitution III, SC-010): only H.264 is offered in software (`x264enc`
+  `speed-preset=veryfast tune=zerolatency` off; `openh264enc` if x264 is missing). HEVC and AV1
+  appear only with a hardware encoder (FR-025).
+- Common settings: variable bitrate with the target from R5 and a 1.5× maximum, GOP = frame rate
+  (1 s, R3), B-frames as each encoder's quality preset defaults, 8-bit 4:2:0, the
+  quality-over-speed preset each encoder offers that still keeps 1080p120 real time on the
+  maintainer's GPUs (`p5` for NVENC, `quality` for AMF; **tune** at T-time with SC-002).
+- A hardware encoder that fails at **Start** (FR-025 edge case): the recording does not start; a
+  notice says so; the table marks it failed for this run and the next one in the table takes its
+  place in the Codec list.
+
+**Rationale**: the rule needs no GPU choice from the user (maintainer, 2026-12-01), and the
+validation makes the Codec list show only what works (FR-025).
+
+**Alternatives**:
+
+- **Asking `mfh264enc`** (Media Foundation picks the vendor): no control over which GPU on a
+  two-GPU PC, and weaker rate control. Left out of the table.
+- **Per-GPU items**: rejected by the maintainer (2026-12-01).
+- **`svtav1enc` as software AV1**: too slow for 1080p60 on the i3-10105; the spec allows only
+  H.264 in software.
+
+## R5. Automatic bitrate and the size estimate
+
+**Decision**: H.264 target in Mbps by output height and frame rate:
+
+| Height | ≤ 30 fps | ≤ 60 fps | > 60 fps |
+|---|---|---|---|
+| ≤ 480 | 2.5 | 4 | 5 |
+| ≤ 720 | 5 | 8 | 10 |
+| ≤ 1080 | 8 | 12 | 16 |
+| ≤ 1440 | 14 | 20 | 26 |
+| > 1440 | 25 | 35 | 45 |
+
+HEVC × 0.7, AV1 × 0.6, rounded to 0.5 Mbps. Manual: 1 to 150 Mbps. The estimate (FR-026) is
+`(video + 0.16 × audio tracks) Mbps × 3600 / 8 / 1000` GB per hour, one decimal. 1080p60 H.264
+automatic with two audio sources (Mix, System, card): 12.48 Mbps ≈ 5.6 GB per hour; 8 Mbps
+manual ≈ 3.8 GB per hour (the spec's story 4).
+
+**Rationale**: about 12 Mbps at 1080p60 H.264 is the spec's anchor (FR-026); the rest scales
+roughly by pixels per second, flatter at the top as encoders get more efficient. SC-005 checks
+the estimate against real files (variable bitrate stays near the target over 10 minutes).
+
+**Alternatives**: constant quality (CQP or CRF): no size estimate is possible. Rejected.
+
+## R6. Colors and range (FR-027, F23)
+
+**Decision**: the recording is always **limited range**, BT.709 for heights ≥ 720 and BT.601
+below, with the matrix, range and transfer written in the stream (`colorimetry` caps through to
+the encoder's VUI). A full-range source (as the preview reads it: the session's range in use,
+inferred when Auto) is converted to limited before the encoder. Device frames arrive in system
+memory: `videoconvert` with the input caps carrying the range does it (NV12, YUY2, I420 inputs;
+the conversion is in the same `videoconvert` that already turns YUY2 into the encoder's NV12).
+
+**Rationale**: players and editors widely ignore the full-range flag in H.264 and HEVC, which is
+exactly how full-range cards record with crushed or washed-out levels. Limited range everywhere
+shows the same levels as the preview everywhere (SC-009).
+
+**Alternatives**: keeping full range and flagging it: correct per standard, wrong in practice.
+
+## R7. Screens and windows on Windows
+
+**Decision**:
+
+- **Listing** (`crates/platform/src/windows/capture.rs`):
+  - Screens: `QueryDisplayConfig` gives each active target's monitor name
+    (`DISPLAYCONFIG_TARGET_DEVICE_NAME.monitorFriendlyDeviceName`, "27G2G4") and its
+    `monitorDevicePath` (the identity remembered, FR-014). The number N is the GDI device number
+    (`\\.\DISPLAYn`), which is what Settings shows on ordinary setups (**to probe** on the
+    maintainer's 5 monitors; if it differs, the number follows the order of `QueryDisplayConfig`'s
+    paths, which Settings uses). Resolution and refresh rate from the same query; the aspect tag
+    from the resolution (the device menu's tag rule).
+  - Windows: `EnumWindows`, kept when visible, titled, not cloaked (`DWMWA_CLOAKED`), not
+    `WS_EX_TOOLWINDOW`, without an owner or with `WS_EX_APPWINDOW`, and not CapturaX's process.
+    Icon: `WM_GETICON`, else the class icon, else the executable's (`SHGetFileInfoW`), drawn to
+    32 × 32 RGBA. Minimized: `IsIconic`. The list is read every 2 s while the tab shows, every 3 s
+    for screens (FR-009).
+- **Capture** (`crates/capture/src/screen.rs`): `d3d12screencapturesrc capture-api=wgc
+  show-border=false show-cursor=true`, with `monitor-handle` (the screen's current `HMONITOR`)
+  or `window-handle` and `window-capture-mode=client` (the window without its title bar and
+  frame, as most recorders capture a game), or `default` (the whole window) when the **Title
+  bar** switch is on (FR-011a). `tonemap=reinhard` for an HDR screen (edge case: SDR
+  with normal-looking colors; checked by hand). Then `d3d12convert` scales into the recording's
+  fixed size with `add-borders=true` (FR-012, black bars, aspect kept) and converts to NV12
+  limited range, staying in D3D12 memory to the encoder where it accepts it.
+- **Minimized** (FR-013): WGC sends no frames; the video feeder repeats the last one (R8). The
+  platform's window watcher reports `IsIconic` for **View in preview**'s state.
+- **Closed** (FR-013): the watcher sees `IsWindow` false (or the element posts an error after
+  the item closes); the recording stops with the reason "Window closed".
+- **Screen gone** (FR-013a): the element errors when its monitor leaves the topology; the
+  feeder holds the last frame; when the screen list shows the same `monitorDevicePath` again,
+  the source pipeline is built again with the new `HMONITOR`.
+
+**To probe** (first Windows task):
+
+- **P1** `show-border=false` gives no yellow border for an unpackaged app on Windows 11 without
+  asking `GraphicsCaptureAccess` (if it does not, the platform asks for borderless access once,
+  at the first screen or window recording).
+- **P2** which encoders take D3D12 memory straight from `d3d12convert` (`nvh264enc` takes CUDA or
+  D3D11; `d3d12h264enc` takes D3D12). Where one does not, a `d3d12download` goes before it
+  (1080p60 NV12 is 190 MB/s, measured against SC-002).
+- **P3** a minimized window: WGC's last frame and the element's behavior (it may stall rather
+  than error).
+
+**Rationale**: GStreamer's WGC source already does borderless, cursor, window-only and HDR
+tonemapping (constitution III: video capture in GStreamer). The listing and the names need Win32
+and live in the platform layer (constitution IV).
+
+**Alternatives**: DXGI Desktop Duplication: screens only, no windows, and it fails on some
+hybrid-GPU setups. `window-capture-mode=default` (with the title bar): the spec shows windows as
+apps; the client area is what users record, and OBS's window capture records it by default (its
+"Client area" option). Kept by the maintainer (2026-12-01).
+
+## R8. The video feeder: a steady stream into the encoder
+
+**Decision**: the recording's video `appsrc` is fed by the app's **feeder** (in `crates/record`):
+it pushes each new frame from the source with its `pts` (R2); when the source has given nothing
+for 1.5 frame intervals (a minimized window, a disconnected device, a screen that left), it
+pushes the last frame again with the next `pts`, at the recording's frame rate, until frames
+return. Frames that arrive faster than the recording's rate (a 120 Hz screen recorded at 60 FPS)
+are dropped by `pts` slot. The feeder counts frames pushed, repeated and dropped (SC-002 log).
+
+**Rationale**: the encoder and the mux always see a steady stream; FR-013 and FR-013a ("keeps the
+last frame") fall out of one rule, and so does the FPS choice for screens (FR-023).
+
+**Alternatives**: `videorate` cannot repeat frames when none arrive; leaving a gap in a VFR file
+works in some players only.
+
+## R9. Screens and windows on Linux (the portal)
+
+**Decision**: `org.freedesktop.portal.ScreenCast` through `zbus` (already a dependency), in
+`crates/platform/src/linux/screencast.rs`:
+
+- `CreateSession`, `SelectSources` with `types = MONITOR | WINDOW`, `multiple = false`,
+  `cursor_mode = EMBEDDED` (FR-011), `persist_mode = 2` (until revoked) and the saved
+  `restore_token`; `Start` opens the system's picker (FR-010) or, with a valid token, skips it;
+  the returned token replaces the saved one (it changes at every use). `OpenPipeWireRemote`
+  gives the fd; `pipewiresrc fd=<fd> path=<node id> always-copy=true` captures, then
+  `videoconvert ! videoscale add-borders=true` to the fixed size (FR-012).
+- **Choose** opens the picker at once (FR-010). The card's image is the first frame of the
+  stream, which stays open while the panel shows the card (one stream, reused by Start; closed
+  when the panel closes and not recording).
+- The system's stop (KDE's indicator) closes the session (`Closed` signal): the recording ends
+  with "Sharing stopped" (spec edge case).
+- **X11**: KDE's portal implements ScreenCast through KWin's Wayland protocol only, and Plasma
+  6.8 no longer ships an X11 session (CachyOS has none installed). GNOME's portal implements
+  ScreenCast on X11. Degraded behavior (constitution IV, FR-010): where the portal has no
+  ScreenCast, **Screen or window** shows the state "Screen capture is not available on this
+  desktop" with no action, and Devices still records. Decided by the maintainer (2026-12-01): no
+  own X11 list for now (Discord and OBS have one); added later if a need shows. X11 leaves the
+  acceptance (SC-011).
+
+**Rationale**: the spec chose the picker on every Linux (Clarifications). The portal gives
+cursor and persistence, and works for every Wayland compositor.
+
+**Alternatives**: `ximagesrc` with the app's own list on X11: a second UI path the spec rejected.
+
+## R10. Per-app sound on Windows, and System leaving out several apps
+
+**Decision**: **System is the sum of one process-loopback stream per app**, each in include mode
+(`ActivateAudioInterfaceAsync` on `VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK` with
+`PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`), for every app with an audio session except
+the excluded apps, the apps with a source of their own, and CapturaX (FR-019).
+
+- **Apps**: the audio sessions of every active render endpoint (`IAudioSessionManager2`, with
+  `OnSessionCreated` for new ones) give process ids. Each process id is mapped to its **app**:
+  the top-most ancestor with the same executable (a browser's audio process is a child of its
+  main process), so one include stream per app captures its whole tree once.
+- A new session during a recording adds a stream for its app within one audio period of the
+  notification; a stream whose process exits ends by itself.
+- The streams are summed in the recording pipeline: each is an `appsrc` into a System
+  `audiomixer`, whose output is the System source (its own volume and tee, R3). Every process
+  loopback stream runs on the audio engine's clock, so they share one rate follower.
+- An app with its own source (FR-018) is one include stream, never in System.
+- Linked to the spec's assumption: Windows can leave out only one process tree per stream (the
+  exclude mode); include mode per app has no such limit.
+
+**Known limit**: Windows' own system sounds (process id 0, the "System Sounds" session) cannot
+be targeted by process loopback, so they are in no track. The old app
+(`old/capturax-react/src-tauri/src/audio/apps.rs`) used the same per-app approach and skipped
+them too. The maintainer accepted leaving them out (2026-12-01): not worth more effort.
+
+**From the old app**: a captured tree must not contain an excluded process (a launcher that
+started Discord): such an app is captured through its children's trees instead, so nothing
+excluded gets in and nothing is captured twice. Its `plan_captures` rule is reused.
+
+**To probe** (P4, first Windows audio task): an include stream captures its app on every output
+device, not only the default; 30 streams at once cost under 2% CPU; a session created mid-stream
+starts in its track within 100 ms; Chrome's audio (utility process) is captured by including the
+main process's tree. If the probe fails (too costly, or trees not captured whole), the only
+other way Windows offers is one exclude stream leaving out CapturaX alone, which breaks FR-019
+for Discord; the work stops there and the question goes back to the maintainer before the audio
+tasks.
+
+**Alternatives**:
+
+- **One exclude stream** (everything but one tree): leaves out CapturaX or Discord, not both.
+- **Endpoint loopback minus the excluded apps' include streams** (subtracting signals): the two
+  captures are not sample-aligned, so the subtraction leaves an echo.
+- **A virtual audio driver**: an install step and a signed driver; against constitution VI.
+
+## R11. Per-app sound on Linux (PipeWire)
+
+**Decision** (`crates/platform/src/linux/pipewire.rs`, the existing thread):
+
+- **Apps** are the `Stream/Output/Audio` nodes, grouped by `application.process.binary` (else
+  `application.name`); name from `application.name`, icon from `application.icon-name` (theme
+  lookup, R13). **Playing**: a node in state `running`; **Open**: a node that exists otherwise.
+- **System**: the app creates its own sink node (`support.null-audio-sink`,
+  `node.name=capturax.system.<n>`, `media.class=Audio/Sink`, `node.passive=true`, not a default
+  target) and links (`link-factory`) the output ports of every app node that is in System to it,
+  re-linking as nodes come and go. The recording captures that sink's monitor as one stream. The
+  apps keep playing to their real output too (a link adds a consumer).
+- **An app with its own source**: an input stream with `target.object` = the app node's serial
+  (several nodes of one app: one stream each, summed like System's).
+- CapturaX's own nodes are never linked.
+
+**Rationale**: PipeWire lets any client link any ports; one virtual sink makes "everything but
+these apps" a link rule, with no subtraction and one stream to follow.
+
+**To probe** (P5, on CachyOS): the links survive an app's pause and resume; latency of a new app
+node joining under 100 ms; WirePlumber does not move the app streams to the virtual sink (it is
+not a default target because of `node.passive` and no `priority.session`).
+
+**Alternatives**: capturing the default sink's monitor: includes Discord. One stream per app node
+for System: works, more streams than needed.
+
+## R12. Audio inputs and sharing with the preview
+
+**Decision**:
+
+- An **input** source (a microphone, the card's audio) shares the preview's open input when it
+  is the same endpoint (constitution III, and needed: the preview may hold it in exclusive mode).
+  The platform's `Samples::on_input` gains the packet's capture time (R2), and the app's audio
+  module forwards the samples to the recording's tap as well as to the bridge (a lock-free ring
+  per tap; the audio thread only copies).
+- Any other input (not the preview's, or the preview's audio closed because the preview is
+  hidden or switched) opens a **capture-only** platform stream (`platform::audio::Capture`, new):
+  input only, shared mode, same events. The app's audio module keeps the endpoint open while any
+  consumer remains, as the hub does for video (R1).
+- Device audio (FR-018): the paired input from spec #4's pairing, as "Device".
+- Disconnect (edge case): the stream reports its error, the track gets silence by the feeder's
+  gap rule (R2), and the module reopens the input when the endpoint is listed again.
+
+**Alternatives**: a second open of the same input: refused in exclusive mode and against the
+constitution.
+
+## R13. Known apps and icons
+
+**Decision**: a **known app** is keyed by its executable name, lowercase, without `.exe`
+(`discord`, `spotify`, `chrome`; on Linux `application.process.binary`). Seen apps are saved in
+`[recording] apps` with their display name (FR-020 "Closed", remembered). **Open** on Windows
+also covers apps with a visible window and no audio session (from the R7 window list). Icons:
+Windows from the executable (`SHGetFileInfoW`, 32 px RGBA, cached per path); Linux the
+`application.icon-name` looked up in the icon theme by the platform (`freedesktop` icon theme
+spec, the paths in `XDG_DATA_DIRS`, PNG and SVG through `resvg`, already a build dependency,
+here at run time only in `crates/platform`), else a generic app icon. The default exclusion is
+the key `discord` (FR-019; Linux also `vesktop`, `com.discordapp.discord` for the Flatpak).
+
+**Alternatives**: process ids (change at every run); full paths (differ per install).
+
+## R14. Several hotkeys on one key
+
+**Decision**: the hotkey table keeps one registration per distinct key; a press runs every
+action bound to it, in table order (FR-036). The "Taken" refusal (screenshot spec rule 3) is
+removed for actions in different groups. Within one recorder session nothing else changes. New
+actions: `record` (default `Ctrl+Shift+F10`) and `recording_screenshot` (no key).
+
+**Rationale**: the platform layer registers keys, not actions, so a shared key needs no OS
+change.
+
+## R15. Tray, taskbar and window status (F48, F51)
+
+**Decision**:
+
+- Tray icon: a second icon variant (the app icon with a red dot), set while recording; menu item
+  **Record** / **Stop recording** (FR-037). Windows `tray-icon`, Linux `ksni`, as today.
+- Taskbar badge (FR-038): Windows `ITaskbarList3::SetOverlayIcon` with a red dot icon and the
+  description "Recording". Linux: KDE and GNOME have no overlay badge; the Unity
+  `LauncherEntry` count would show a meaningless number. Linux shows the tray state only, which
+  the spec allows ("where the desktop supports a badge").
+
+## R16. Folders and free space
+
+**Decision**: the Recordings folder default is the system's Videos folder (`FOLDERID_Videos`;
+`XDG_VIDEOS_DIR` through `dirs`) plus `CapturaX`, the same rules as the Screenshots row
+(screenshot spec). Free space (Start refused below 1 GB, edge case): `GetDiskFreeSpaceExW` and
+`statvfs` in the platform layer (`libc`, already compiled through several crates, added to
+`crates/platform` for Linux). During a recording a write error from `filesink` (no space,
+folder gone) stops the recording; the mux's last complete fragment keeps the file valid; the
+notice says "Disk full" or "Folder not writable".
+
+## R17. View in preview
+
+**Decision**: the preview's video thread takes frames from a **viewed source** instead of its
+device while **View in preview** is on (FR-015). The recording's source pipeline gets a second
+tap (R1's tap, `max-size-buffers=1`) that downloads to system memory (`d3d12download` on Windows
+for screens and windows) and converts to NV12, producing `capture::Frame`s with the recording's
+session number. The preview's device session is untouched (its frames are just not presented);
+**Back to preview** removes the tap. The toolbar names the source with its selects disabled.
+
+**Rationale**: it reuses the whole present path; a viewed screen is not a latency path (the
+constitution's budget is for the device preview), so the download cost is acceptable.
+
+## R18. The recording screenshot
+
+**Decision**: `recording_screenshot` asks the feeder for its **next encoded-side frame** (the
+frame after scaling and range conversion, at the recording's resolution) through a one-shot tap
+before the encoder; it is downloaded if in GPU memory and handed to spec #5's still path (PNG,
+folder, clipboard, flash, sound). The file name follows spec #5's pattern.
+
+## R19. Measuring SC-001
+
+**Decision**: the existing stats (`[loop]` frame ready → presented, dropped) gain a `[record]`
+line every 5 s: frames pushed, repeated, dropped by the tap, encoder queue level, file size,
+per-source audio follower ratio (contracts/stats.md). SC-001 runs are 10 minutes with and without
+recording, compared by `tools/latency/analyze.py` as in earlier specs.
+
+## R20. Dependencies
+
+**Decision**: no new third-party crate except `gstreamer-audio` (`gst-audio`, the same 0.25
+bindings family, MIT/Apache-2.0, for audio caps and `AudioInfo`) in `crates/record`, and `libc`
+(MIT/Apache-2.0, maintained by the Rust project, already in the lock file) for `statvfs` in
+`crates/platform` on Linux. New `windows` features: `Graphics_Capture`,
+`Graphics_DirectX_Direct3D11`, `Win32_Graphics_Direct3D11`, `Win32_Graphics_Dxgi`,
+`Win32_System_WinRT_Graphics_Capture` (thumbnails, R21), `Win32_Devices_Display`
+(`QueryDisplayConfig`), `Win32_System_ProcessStatus` and `Win32_System_Diagnostics_ToolHelp`
+(process tree, R10), `Win32_UI_Shell` (taskbar overlay, already on). GStreamer plugins used:
+`d3d12` (bad), `nvcodec` (bad), `amfcodec` (bad), `qsv` (bad), `va` (bad), `x264` (ugly, GPL-2+,
+compatible with GPL-3.0), `openh264` (bad, BSD), `libav` (`avenc_aac`, LGPL), `isomp4` (good),
+`audiomixer` (base), `pipewire`. The bundling spec (#16) must ship them.
+
+## R21. Preview images of screens and windows (Windows)
+
+**Decision**: one Windows Graphics Capture frame per item, taken by the platform layer on a
+worker thread while the tab shows, every 2 s (FR-009): `GraphicsCaptureItem` for the window or
+monitor, a one-frame `Direct3D11CaptureFramePool`, `IsBorderRequired = false`,
+`IsCursorCaptureEnabled = false`, the frame copied to a staging texture and scaled on the CPU to
+at most 320 px wide RGBA. Items are captured in parallel, at most 4 at a time; the first image of
+a card within 1 s (SC-008).
+
+**Rationale**: covered windows, DirectX games and HDR screens show as they will record; the same
+API as the recording, no border.
+
+**Alternatives**: `PrintWindow(PW_RENDERFULLCONTENT)`: black for many games. DWM thumbnails: drawn
+by the compositor over the app's window, above Slint's popups and tooltips.

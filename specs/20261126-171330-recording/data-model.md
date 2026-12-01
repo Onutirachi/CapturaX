@@ -1,0 +1,143 @@
+# Data Model: Recording
+
+## Settings (`crates/settings`)
+
+New table `[recording]` (the Recordings folder included), and additions to `[devices."<id>"]`,
+`[hotkeys]` and `[overlay.bubbles]`. File form and read rules: contracts/settings-file.md.
+
+| Field | Type | Default | Spec |
+|---|---|---|---|
+| `recording.folder` | text | `"default"` (Videos + `CapturaX`) | FR-033 |
+| `recording.category` | `source`, `audio`, `quality` | `source` | FR-002 |
+| `recording.source` | `device`, `screen` | `device` | FR-014 |
+| `recording.device` | device id or `""` | `""` (the preview's device) | FR-007, FR-014 |
+| `recording.screen` | monitor device path (Windows) or `""` | `""` | FR-014 |
+| `recording.portal_token` | text (Linux restore token) or `""` | `""` | FR-010 |
+| `recording.title_bar` | bool (Windows) | false | FR-011a |
+| `recording.resolution` | `native` or a height (1440, 1080, 720) | `native` | FR-023 |
+| `recording.fps` | `native` or 120, 60, 30 | `native` | FR-023 |
+| `recording.codec` | `h264`, `hevc`, `av1` | `h264` | FR-025 |
+| `recording.bitrate` | `auto` or Mbps (1–150) | `auto` | FR-026 |
+| `recording.system` | bool | true | FR-016 |
+| `recording.system_volume` | u8, 0–100 | 100 | FR-022 |
+| `recording.exclude` | list of app keys | `["discord"]` | FR-019 |
+| `recording.sources` | list of `AudioSource` | `[]` (device audio is added when a device is chosen) | FR-016–FR-018 |
+| `recording.apps` | list of `KnownApp` (key, name) | `[]` | FR-020 |
+| `devices."<id>".record_mode` | mode text, as `mode` | `""` (the preview's default mode) | FR-024 |
+| `devices."<id>".record_range` | `auto`, `full`, `limited` | `auto` | FR-024 |
+| `hotkeys.record` | key text | `Ctrl+Shift+F10` | FR-035 |
+| `hotkeys.recording_screenshot` | key text | `""` | FR-035 |
+| `overlay.bubbles` | adds kind `Recording` | bottom right, after the others, pinned | FR-034 |
+
+A window choice is never saved (FR-014): with `source = "screen"` on Windows and no listed
+screen matching `recording.screen`, and after a window choice, the tab and choice fall back to
+the device.
+
+`AudioSource { kind: Device | Input | App, id: String, name: String, volume: u8 }`. `Device` is
+the chosen device's paired input (kept in the list so its volume and place persist); `id` is the
+input endpoint id for `Device` and `Input`, the app key for `App`. At most 7 entries (8 with
+System, FR-017). The track order is the list order (FR-021).
+
+## Capture source (`crates/platform`, `crates/capture`)
+
+| Kind | Fields | Source of truth |
+|---|---|---|
+| Device | the existing `capture::Device` | device monitor (spec #3) |
+| Screen (Windows) | `path` (monitor device path, identity), `number` (N), `model` (may be empty), `width`, `height`, `refresh_hz`, `handle` (current `HMONITOR`, as u64) | `platform::capture::screens()` |
+| Window (Windows) | `handle` (HWND as u64), `process_id`, `app` (key), `title`, `icon` (RGBA 32 × 32), `width`, `height`, `minimized` | `platform::capture::windows()` |
+| Portal (Linux) | `fd`, `node`, `kind` (monitor or window), `name` (what the portal returns, may be empty), `width`, `height` | `platform::screencast` |
+
+Shown name: a screen "Screen N - Model" or "Screen N" (FR-008); a window its title; a portal
+source its name, else "Screen" or "Window".
+
+## Known app (`crates/platform::apps`, app)
+
+`KnownApp { key, name, icon: Option<Rgba>, state: Playing | Open | Closed, own_track: bool }`.
+`key` is the executable name, lowercase, without `.exe` (research R13). `state` comes from the
+platform's app watcher; `Closed` is a saved app that is not running. The Choose apps list is
+ordered Playing, Open, Closed, then by name (FR-020). `own_track` is true when an `App` entry of
+`recording.sources` has the key; its switch is off and disabled.
+
+## Encoder table (`crates/record::encoders`)
+
+`EncoderEntry { format: H264 | Hevc | Av1, element: &'static str, vendor: Nvidia | Amd | Intel |
+Software, adapter: Option<u64> }`, at most one per format after the order rule (research R4).
+States: `Probing` (the table is being built; the Codec select shows H.264 Software until done
+and then the real list), `Ready(Vec<EncoderEntry>)`. An entry that fails at Start is removed
+for the rest of the run.
+
+## Recording settings in effect (`crates/record::Plan`)
+
+Built from the settings and the chosen source at Start, then fixed for the recording (FR-004):
+
+| Field | Rule |
+|---|---|
+| `width × height` | Device: the mode's size. Screen or window: native size, or the chosen height with the width keeping the source's aspect, rounded to even; never above native (FR-023). |
+| `fps` | Device: the mode's rate. Screen or window: native refresh, or the chosen FPS when lower. |
+| `range` | Always limited in the file; the input range is the session's range in use (research R6). |
+| `encoder` | The table's entry for `codec`. |
+| `bitrate_kbps` | `auto`: research R5's table; else the Mbps × 1000. |
+| `tracks` | `Mix`, then `System` when on, then each source; each with its title. |
+| `path` | `<folder>/CapturaX <YYYY-MM-DD HH-MM-SS>.mp4`, ` (2)`, ` (3)` added when it exists (FR-028). |
+
+## Recording (`app/src/recording.rs`, pure state machine)
+
+State: `Idle`, `Starting { plan }`, `Recording { started, path, size, missing_since, missing_total }`,
+`Finishing { reason }`. Events and effects:
+
+| Event | Idle | Starting | Recording | Finishing |
+|---|---|---|---|---|
+| `Start` (button) | Checks: folder creatable, ≥ 1 GB free, a source available, an encoder. Refused: notice, stays `Idle`. Else → `Starting`, commands `OpenSources`, `BuildPipeline`. | ignored | ignored | ignored |
+| `PipelineStarted` | — | → `Recording`; `ShowStatus`; dock, tray, taskbar, bubble on; Mode and Color range of the preview locked when its device is recorded | — | — |
+| `PipelineFailed(e)` | — | → `Idle`; notice with the reason (encoder failed, …); encoder marked failed when it was the encoder | → `Finishing { Error }` | — |
+| `Stop` (button, hotkey, tray) | hotkey/tray: open the panel (FR-035) | cancel → `Idle` | → `Finishing { User }`; command `SendEos` | ignored |
+| `WindowClosed` | — | → `Idle` | → `Finishing { WindowClosed }` | — |
+| `SharingStopped` (Linux) | — | → `Idle` | → `Finishing { SharingStopped }` | — |
+| `WriteFailed(DiskFull or NotWritable)` | — | → `Idle` | → `Finishing { DiskFull or NotWritable }` | — |
+| `SourceMissing` / `SourceBack` | — | — | sets / clears `missing_since`, adds to `missing_total` | — |
+| `Tick` (1 s) | — | — | elapsed and file size for the footer and the bubble | — |
+| `Finished` | — | — | — | → `Idle`; notice "Recording saved" with the name, the reason, "Source missing for …" when `missing_total > 0`, and **Show**; status off; locks released |
+| `Quit` | quit | → `Idle`, quit | → `Finishing { Quit }`, quit after `Finished` (at most 5 s) | quit after `Finished` |
+
+Volumes (FR-022) change in any state and, while `Recording`, are sent to the pipeline at once.
+
+## Source hub (`app/src/sources.rs`)
+
+`Hub { sessions: Map<DeviceId, Open { session, mode, range, consumers: Set<Preview | Recording> }> }`.
+
+| Call | Effect |
+|---|---|
+| `acquire(device, mode, range, consumer)` | The device's session if open (mode and range must match, as FR-024 guarantees), else opens one. Adds the consumer. |
+| `release(device, consumer)` | Removes the consumer; closes the session when none is left. |
+| `tap(device, consumer, on_buffer)` / `untap` | Adds or removes a recording or view tap (research R1). |
+| device monitor `Added(id)` with a session that lost its device | reopens it with the same mode and range and keeps the taps (FR-013a) |
+
+The preview's `Command::Open` and `Command::Close` become `acquire(…, Preview)` and
+`release(…, Preview)`. The preview state machine itself does not change, except that while its
+device is recorded, `ChooseMode` and `ChooseRange` are refused (FR-024; the toolbar locks them
+first).
+
+## Audio routing (`app/src/audio.rs`, additions)
+
+`InputHub`: one open input per endpoint, with consumers (the preview's bridge, recording taps).
+The preview's existing session keeps its input; a recording on another input opens a
+capture-only stream (research R12). Each recording tap is a `RateFollower` + resampler (research
+R2) writing 48 kHz stereo blocks with their `pts` into the recording's `appsrc`.
+
+## Recording status (UI)
+
+| Place | Idle | Recording |
+|---|---|---|
+| Dock Record button | dot icon, off | dot icon, toggled red (FR-001) |
+| Panel footer | **Start** | red dot, `HH:MM:SS`, size (`812 MB`, `1.4 GB`), **View in preview** (not for the preview's device), **Stop** (FR-003) |
+| Panel controls | enabled | locked except volumes (FR-004) |
+| Toolbar Mode, Color range | as today | locked, "In use by the recording", when the preview's device is recorded (FR-024) |
+| Recording bubble | hidden | red dot + `HH:MM:SS` (FR-034) |
+| Tray icon / menu | idle icon / **Record** | recording icon / **Stop recording** (FR-037, FR-038) |
+| Taskbar | no overlay | red dot overlay (Windows, FR-038) |
+
+## Hotkey binding (changes spec #5's rule)
+
+Several actions may share one key (FR-036). The table registers each distinct key once; a press
+runs each action bound to it in table order: `screenshot`, `recording_screenshot`, `record`
+(and `live`, `live_screenshot` in spec #10). The recorder's "Taken" refusal no longer applies.
