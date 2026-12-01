@@ -60,6 +60,13 @@ impl Recorder {
     pub fn stop(&self);
     pub fn stats(&self) -> RecordStats;           // contracts/stats.md
 }
+
+/// FR-028, research R3: copies a stopped recording into a plain MP4 without re-encoding (track
+/// titles kept) through `.<name>.part` in the same folder, then replaces it. Refused before it
+/// starts when the free space is below the file's size. Dropping the handle cancels it and
+/// deletes the part file; the recorded file always stays playable.
+pub fn copy_to_plain(path: &Path, on_done: impl FnOnce(Result<(), RecordError>) + Send + 'static)
+    -> Result<CopyHandle, RecordError>;
 ```
 
 ## `crates/capture` additions

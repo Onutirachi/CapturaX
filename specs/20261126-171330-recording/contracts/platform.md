@@ -8,8 +8,9 @@ callbacks, as the existing audio and hotkey modules do.
 ## Screens and windows (`capture.rs`, Windows; research R7, R21)
 
 ```rust
-pub struct Screen { pub path: String, pub number: u32, pub model: String, pub width: u32,
-                    pub height: u32, pub refresh_hz: u32, pub handle: u64 /* HMONITOR */ }
+pub struct Screen { pub path: String, pub model: String, pub left: i32, pub top: i32,
+                    pub width: u32, pub height: u32, pub refresh_hz: u32,
+                    pub handle: u64 /* HMONITOR */ }
 pub struct Window { pub handle: u64 /* HWND */, pub process_id: u32, pub app: String,
                     pub title: String, pub icon: Option<Rgba>, pub width: u32, pub height: u32,
                     pub minimized: bool }

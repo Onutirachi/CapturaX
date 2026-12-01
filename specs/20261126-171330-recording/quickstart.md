@@ -25,17 +25,17 @@ file with the software encoder and check tracks, titles, duration and the killed
 | P3 | Windows | minimize a captured window | the element's behavior (stall or error) |
 | P4 | Windows | process loopback include per app: 2 output devices, 30 streams, Chrome | captured on both outputs, < 2% CPU, Chrome whole |
 | P5 | CachyOS | virtual sink + links for System; app pause/resume | links kept, joins in < 100 ms, WirePlumber leaves streams alone |
-| P6 | both | track titles in DaVinci Resolve or Shotcut; the killed file in VLC, the system player, Firefox | names shown; plays to the end |
+| P6 | Windows | track titles in an editor; the killed and the stopped file in VLC, the system player, a browser | titles in the file; killed plays to the end; stopped seeks with sound |
 
 ## Manual checks (acceptance)
 
 | # | Steps | Expected |
 |---|---|---|
 | 1 | ezcap previewing; click the dock's Record (or Ctrl+Shift+F10) | Panel on Source → Devices, ezcap checked with **Preview**; Audio: System + the card's audio (US1 #1) |
-| 2 | **Start**; close the panel; play 10 min; Ctrl+Shift+F10 | Starts within 1 s; footer red dot, time, size; dock red; recording bubble; tray icon and taskbar badge; Mode and Color range locked "In use by the recording"; "Recording saved" within 2 s, **Show** opens the folder on the file (US1 #2–#4, #7, US5 #1, #2) |
-| 3 | Kill the app (Task Manager / `kill -9`) mid-recording, 10 times | Each file plays up to within 2 s of the kill (SC-004) |
+| 2 | **Start**; close the panel; play 10 min; Ctrl+Shift+F10 | Starts within 1 s; footer red dot, time, size; dock red; recording bubble; tray icon and taskbar badge; Mode and Color range locked "In use by the recording"; recording ends within 2 s and "Recording saved" follows the copy into a plain MP4 (no `.part` file left), **Show** opens the folder on the file; the file seeks with sound in VLC, the system player and a browser (US1 #2–#4, #7, US5 #1, #2) |
+| 3 | Kill the app (Task Manager / `kill -9`) mid-recording, 10 times | Each file plays up to within 2 s of the kill in VLC, the system player and a browser (SC-004) |
 | 4 | Full-range test image from the PC's HDMI into the card; record; compare with the preview | Same black and white levels in VLC and a browser (SC-009) |
-| 5 | Windows: Screens, then Windows tab with 5 screens and 20 windows | Cards in < 0.5 s, images in 1 s, names "Screen N - Model", minimized windows with their icon (US2 #1, SC-008) |
+| 5 | Windows: Screens, then Windows tab with 5 screens and 20 windows | Cards in < 0.5 s, images in 1 s, names by model ("27G2G4"), minimized windows with their icon (US2 #1, SC-008) |
 | 6 | Record a browser window: cover it, resize it, minimize, restore, close | Whole window under others; resized fits with bars; last frame while minimized, "Window minimized" in View in preview; close ends with "Window closed" (US2 #2–#7, SC-007) |
 | 7 | Record a 1080p screen at 60 FPS playing a 60 fps video for 30 min; turn the monitor off and on mid-way | ≥ 99.5% frames; last frame held while off, resumes; notice "Source missing for …" (SC-002, FR-013a) |
 | 6a | Windows tab: record a window with **Title bar** off, then on; restart | Off: content only; on: title bar and frame recorded; the switch is remembered (US2 #9) |

@@ -100,8 +100,7 @@ appsrc(video, raw or D3D12) ! [convert/scale/borders, R6/R7] ! encoder (R4) ! pa
 appsrc(source 1, F32LE 48k stereo) ! volume ! tee ─┬─ audioconvert ! AAC ! ──────────────┤
                                                    └─ audiomixer(mix) ! AAC ! ───────────┤
 … one appsrc ! volume ! tee per source …                                                 │
-                                     mp4mux fragment-duration=1000                       │
-                                     fragment-mode=first-moov-then-finalise ! filesink ◄─┘
+                                     mp4mux fragment-duration=1000 ! filesink ◄──────────┘
 ```
 
 - Track order is the order the mux's pads are requested: video, the mix ("Mix"), then System,
@@ -111,27 +110,48 @@ appsrc(source 1, F32LE 48k stereo) ! volume ! tee ─┬─ audioconvert ! AAC !
   and its share of the mix follow it. A property change applies to the next buffer (10 ms).
 - **AAC**: `avenc_aac` (FFmpeg's native encoder, LGPL, present on both systems), 48 kHz stereo,
   160 kbps per track. `fdkaacenc` is not on Windows and `voaacenc` not on Linux.
-- **Stop** (FR-028): EOS into every `appsrc`; the mux rewrites the file into a plain MP4 (its
-  "finalise" step) and the pipeline posts EOS. Measured below.
-- **Crash** (F22, FR-029): the file is a fragmented MP4 while recording, one fragment a second,
-  so a killed process leaves every fragment written so far.
+- **Stop** (FR-028): EOS into every `appsrc`; the mux writes its last fragment and the `mfra`
+  index, and the pipeline posts EOS. Then the **copy**: a second pipeline, `filesrc ! qtdemux`
+  with each pad through its parser (`h264parse`/`h265parse`/`av1parse`, `aacparse`) into a plain
+  `mp4mux` (no fragments) and a `filesink` on `.<name>.part` in the same folder; at its EOS the
+  part file replaces the recording (rename). No re-encoding; the track titles survive (probed).
+  It runs after the recording's state is back to idle, so a new recording can start; when free
+  space is below the file's size, on an error, or at quit, the part file is deleted and the
+  fragmented file stays.
+- **Crash** (F22, FR-029): the file is a fragmented MP4 while recording (`mp4mux`'s default
+  fragment mode: an empty `moov` with `mvex`, then one `moof`/`mdat` a second), so a killed
+  process leaves every fragment written so far, and players read them.
 - Encoder GOP: one key frame per second, so every fragment starts with one.
 
-**Probe** (2026-12-01, Windows):
+**Probe** (2026-12-01, Windows; P6 with the maintainer, [measurements/probes.md](measurements/probes.md)):
 
 - Three tracks with `taginject title=Mix` / `title=System`: `gst-discoverer` reads the titles
-  back per track (they are in each `trak/udta/meta`). The `hdlr` names stay `SoundHandler`.
-  **To probe**: whether DaVinci Resolve, Premiere or Shotcut show these names (SC-006). If they
-  read only `hdlr`, the plan adds a small rewrite of each `hdlr` name at finish (justified as
-  custom media code then).
-- A live 720p60 NVENC recording killed after 6 s: 12.7 MB, 7 fragments, video and audio both
-  demux. `gst-discoverer` reports the first `moov`'s 1 s as the duration. **To probe**: VLC, the
-  Windows player and Firefox play the killed file to its end (SC-004).
+  back per track (each `trak/udta/meta`); the `hdlr` names stay `SoundHandler`. Premiere and
+  HandBrake show no track names either way (HandBrake's "Unknown" is the language); a file with
+  the titles also written into each `hdlr` showed none in them either, so no `hdlr` rewrite:
+  SC-006 asks that each track carries its name, which the titles do.
+- `fragment-mode=first-moov-then-finalise` (the first choice): the stopped file is a plain MP4
+  that plays and seeks everywhere, but a killed one plays only in Chrome and Premiere; VLC and
+  the Windows player show one still frame. Its first `moov` comes after the first `mdat` and
+  declares the first fragment's length (0.98 s) as the movie's; zeroing those durations did not
+  help.
+- The default fragment mode: a killed file plays in VLC, the Windows player and Chrome (seeking
+  in it is poor, accepted); a stopped one (with `mfra`, 20 s duration) plays and seeks in the
+  Windows player, Chrome and Premiere, but VLC loses the sound after repeated seeks. Copied into
+  a plain MP4 (`qtdemux ! mp4mux`): 20 s of 720p60 in 165 ms, mostly start-up; titles kept. A
+  long recording costs one read and one write of the file (about 9 GB an hour at 20 Mb/s:
+  seconds on an SSD, about a minute on a hard disk).
+- `isofmp4mux` (CMAF): a killed file plays in the Windows player; a stopped one has no `mfra`
+  and reports 1 s. Not used.
+- **Decision** (maintainer, 2026-12-01): the default fragment mode while recording, and the copy
+  into a plain MP4 after Stop.
 
 **Alternatives**:
 
 - **`isofmp4mux` (Rust plugins)**: a clean CMAF file, but it is never turned into a plain MP4 at
   the end, so some players and editors seek badly in it.
+- **`first-moov-then-finalise`**: no copy at the end, but killed files fail in VLC and the
+  Windows player (probe above).
 - **`mp4mux` with `moov-recovery-file`**: experimental, and the file is unplayable until a
   recovery tool runs.
 - **Matroska while recording, remux at the end**: the constitution names fragmented MP4.
@@ -226,10 +246,13 @@ shows the same levels as the preview everywhere (SC-009).
 - **Listing** (`crates/platform/src/windows/capture.rs`):
   - Screens: `QueryDisplayConfig` gives each active target's monitor name
     (`DISPLAYCONFIG_TARGET_DEVICE_NAME.monitorFriendlyDeviceName`, "27G2G4") and its
-    `monitorDevicePath` (the identity remembered, FR-014). The number N is the GDI device number
-    (`\\.\DISPLAYn`), which is what Settings shows on ordinary setups (**to probe** on the
-    maintainer's 5 monitors; if it differs, the number follows the order of `QueryDisplayConfig`'s
-    paths, which Settings uses). Resolution and refresh rate from the same query; the aspect tag
+    `monitorDevicePath` (the identity remembered, FR-014). The shown name is the model; "Screen
+    N", N by desktop position (the source mode's position, left to right, then top to bottom),
+    only for a screen without a model or sharing it (FR-008). **Probe** P1
+    ([measurements/probes.md](measurements/probes.md)): Settings' numbers match neither the GDI
+    numbers (`\\.\DISPLAY11` to `14` and `5` there) nor `QueryDisplayConfig`'s path order nor the
+    target ids, and no public API gives them, so the app shows no number that may be wrong
+    (maintainer, 2026-12-01). Resolution and refresh rate from the same query; the aspect tag
     from the resolution (the device menu's tag rule).
   - Windows: `EnumWindows`, kept when visible, titled, not cloaked (`DWMWA_CLOAKED`), not
     `WS_EX_TOOLWINDOW`, without an owner or with `WS_EX_APPWINDOW`, and not CapturaX's process.
@@ -244,24 +267,28 @@ shows the same levels as the preview everywhere (SC-009).
   with normal-looking colors; checked by hand). Then `d3d12convert` scales into the recording's
   fixed size with `add-borders=true` (FR-012, black bars, aspect kept) and converts to NV12
   limited range, staying in D3D12 memory to the encoder where it accepts it.
-- **Minimized** (FR-013): WGC sends no frames; the video feeder repeats the last one (R8). The
-  platform's window watcher reports `IsIconic` for **View in preview**'s state.
-- **Closed** (FR-013): the watcher sees `IsWindow` false (or the element posts an error after
-  the item closes); the recording stops with the reason "Window closed".
+- **Minimized** (FR-013): the element itself keeps sending the last frame at a steady rate (probe
+  P3), and the feeder (R8) would repeat it anyway. The platform's window watcher reports
+  `IsIconic` for **View in preview**'s state.
+- **Closed** (FR-013): the element logs `Item closed` and ends its stream with **EOS**, not an
+  error (probe P3); the session reports it as `Closed`, and the watcher's `IsWindow` false is the
+  second signal; the recording stops with the reason "Window closed".
 - **Screen gone** (FR-013a): the element errors when its monitor leaves the topology; the
   feeder holds the last frame; when the screen list shows the same `monitorDevicePath` again,
   the source pipeline is built again with the new `HMONITOR`.
 
-**To probe** (first Windows task):
+**Probe** (2026-12-01, [measurements/probes.md](measurements/probes.md)):
 
-- **P1** `show-border=false` gives no yellow border for an unpackaged app on Windows 11 without
-  asking `GraphicsCaptureAccess` (if it does not, the platform asks for borderless access once,
-  at the first screen or window recording).
-- **P2** which encoders take D3D12 memory straight from `d3d12convert` (`nvh264enc` takes CUDA or
-  D3D11; `d3d12h264enc` takes D3D12). Where one does not, a `d3d12download` goes before it
-  (1080p60 NV12 is 190 MB/s, measured against SC-002).
-- **P3** a minimized window: WGC's last frame and the element's behavior (it may stall rather
-  than error).
+- **P1** passed: no yellow border with `show-border=false` from an unpackaged exe, without
+  `GraphicsCaptureAccess`. `window-capture-mode=client` removes the title bar of windows with a
+  standard one; apps that draw their own (Windows 11's Notepad, browsers) keep what they draw.
+  Screen numbers: see Listing above.
+- **P2**: `nvh264enc`, `nvh265enc`, `nvav1enc` and `d3d12h264enc` take D3D12 memory straight
+  from `d3d12convert`; `amfh264enc` and `amfh265enc` take only D3D11 and get a `d3d12download`
+  before them. Every chain runs at least 4× real time at 1080p60, and the real screen recorded
+  without drops through both kinds.
+- **P3**: minimized, the element keeps sending the last frame; restored, live frames again;
+  closed, EOS.
 
 **Rationale**: GStreamer's WGC source already does borderless, cursor, window-only and HDR
 tonemapping (constitution III: video capture in GStreamer). The listing and the names need Win32
@@ -366,10 +393,15 @@ tasks.
 
 - **Apps** are the `Stream/Output/Audio` nodes, grouped by `application.process.binary` (else
   `application.name`); name from `application.name`, icon from `application.icon-name` (theme
-  lookup, R13). **Playing**: a node in state `running`; **Open**: a node that exists otherwise.
+  lookup, R13). Each key is read from the node, else from its client (the node's `client.id`):
+  libpipewire puts the process keys only on the client (**probe** P5: mpv's node has
+  `application.name` and `application.icon-name`, its client `application.process.binary` and
+  `application.process.id`). **Playing**: a node in state `running`; **Open**: a node that
+  exists otherwise.
 - **System**: the app creates its own sink node (`support.null-audio-sink`,
-  `node.name=capturax.system.<n>`, `media.class=Audio/Sink`, `node.passive=true`, not a default
-  target) and links (`link-factory`) the output ports of every app node that is in System to it,
+  `node.name=capturax.system.<n>`, `media.class=Audio/Sink`, `node.passive=true`,
+  `node.virtual=true`, not a default target; `node.virtual` drops the PulseAudio `HARDWARE` flag,
+  so desktop sound settings that hide virtual devices, as KDE's by default, do not offer it) and links (`link-factory`) the output ports of every app node that is in System to it,
   re-linking as nodes come and go. The recording captures that sink's monitor as one stream. The
   apps keep playing to their real output too (a link adds a consumer).
 - **An app with its own source**: an input stream with `target.object` = the app node's serial
@@ -379,9 +411,13 @@ tasks.
 **Rationale**: PipeWire lets any client link any ports; one virtual sink makes "everything but
 these apps" a link rule, with no subtraction and one stream to follow.
 
-**To probe** (P5, on CachyOS): the links survive an app's pause and resume; latency of a new app
-node joining under 100 ms; WirePlumber does not move the app streams to the virtual sink (it is
-not a default target because of `node.passive` and no `priority.session`).
+**Probe** (P5, CachyOS, 2026-12-01, [measurements/probes.md](measurements/probes.md)): passed.
+The links survive an app's pause (node `idle`) and resume, with no gap beyond the pause itself; a
+new app node is linked 11 ms after the registry reports it and its sound reaches the sink's
+monitor within one quantum; WirePlumber never routes a stream to the sink (not as the default,
+not as the fallback when a stream's output disappears, not for a new stream) and the default
+output does not change when the sink is created. Two changes from the probe: `node.virtual=true`
+(without it the sink is listed as a hardware output) and the process keys read from the client.
 
 **Alternatives**: capturing the default sink's monitor: includes Discord. One stream per app node
 for System: works, more streams than needed.

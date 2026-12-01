@@ -1,43 +1,50 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-01 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-01 19:40 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
 
 ## State
 
-Spec and plan committed (`docs: add the recording spec`, `docs: add the recording plan`).
-tasks.md committed (`docs: add the recording tasks`, 69 tasks, T001–T069). `/speckit-analyze`
-run on 2026-12-01: no critical issue; its fixes were folded into the plan and tasks commits
-(full SC-001 run moved after System exists, T055/T056; D3D12 input in T036; empty states with
-their next action, FR-007 and FR-010). No code yet.
+Phase 1 done: the crate and dependencies are committed (T001, T002) and every probe (T003–T008)
+is recorded in [measurements/probes.md](measurements/probes.md), with the spec, research, plan,
+data model, contracts and tasks updated where a probe changed a decision. Next: Phase 2
+(Foundational), starting with the pure tasks.
 
 ## Done in the last session
 
-- `/speckit-plan`. Quick probes run while researching (research.md, top): the GStreamer elements
-  registered on Windows and CachyOS; `mp4mux` writes per-track titles (`trak/udta`) and a killed
-  fragmented recording keeps its fragments; the KDE portal's ScreenCast version and modes.
-- Key decisions: device shared through a `tee` tap + source hub (R1); one monotonic clock with a
-  rate follower per audio source (R2); `mp4mux` `first-moov-then-finalise` (R3); encoder table
-  validated at start, order "presenting GPU's vendor, then NVIDIA, AMD, Intel", software H.264
-  only (R4); recordings always limited range (R6); WGC through `d3d12screencapturesrc` (R7);
-  the feeder repeats the last frame (R8); the portal with a restore token on Linux (R9); Windows
-  System = one process-loopback include stream per app, summed (R10); Linux System = an
-  app-owned virtual sink linked to the apps (R11). New crate `crates/record`.
+- T001, T002: `crates/record` (`capturax-record`) with empty modules `bitrate`, `encoders`,
+  `feeder`, `name`, `pipeline`; in the workspace and the app; the boundary test scans it;
+  `gst-audio` workspace dependency; `crates/platform` gains the R20 `windows` features and, on
+  Linux, `libc`. Checks green on Windows and CachyOS. Commit `a4dbdb6`.
+- T007 (P5, CachyOS): passes. The System sink needs `node.virtual=true` (else it is listed as a
+  hardware output); the app's process keys are read from the node, else its client (R11, T047,
+  T050).
+- T003–T006, T008 (Windows, with the maintainer):
+  - P1: no yellow border. Settings' screen numbers are not available to apps → screens are
+    named by model, "Screen N" (N by desktop position) only for a missing or shared model
+    (maintainer; spec Clarifications and FR-008, R7, data model, contract, T034, T039,
+    product.md F5). `window-capture-mode=client` keeps the title bar apps draw themselves.
+  - P2: NVENC (H.264, HEVC, AV1) and `d3d12h264enc` take D3D12 directly; AMF needs
+    `d3d12download`. P3: minimized → the element repeats the last frame itself; closed → EOS.
+  - P4: process loopback per app passes (non-default output, 0.17 % CPU for 30 streams, a new
+    session heard 66 ms after `OnSessionCreated`, Chrome through its main process tree).
+  - P6: `first-moov-then-finalise` killed files fail in VLC and the Windows player → record in
+    the default fragment mode and copy into a plain MP4 after Stop (maintainer; spec
+    Clarifications, FR-028, SC-004, R3, data model `Copy`/`Copied`, contract `copy_to_plain`,
+    T014, T015, T020). No `hdlr` rewrite: no editor at hand shows track names.
+- Probe tools (throwaway, not committed): the Rust program `winprobe` (displays, sessions,
+  process-loopback capture, 30 streams, new-session watch) and the session script live in the
+  session's scratchpad and may be gone; the P5 scripts were deleted from the CachyOS PC.
 
 ## Decisions
 
-All recorded in spec.md (Clarifications), product.md, and now plan.md / research.md. Small visual
-issues found later go to roadmap #17 (UI review), not back to the mockup (maintainer,
-2026-11-26).
+All written into the spec, research and measurements (see above).
 
 ## Open questions
 
-None. Decided on 2026-12-01 and written into the spec's Clarifications, FR-010, FR-011a, FR-041,
-SC-011 and product.md F5: no own X11 list (the "not available" state where the desktop has no
-picker; X11 out of the acceptance); windows recorded without title bar by default with a **Title
-bar** switch on the Windows tab; Windows system sounds in no track.
+None.
 
 ## Next step
 
-Implementation, after the maintainer's explicit go (`/speckit-implement`). Start with T001–T002
-(crate and dependencies), then the probes: T007 (CachyOS, agent alone) and the grouped Windows
-session T003–T006 plus T008 with the maintainer (screen capture and sound: warn first).
+Phase 2: the pure tasks T009–T013 in parallel (settings, bitrate and names, encoder table,
+feeder, follower), committed after the checks pass (no manual test); then T014–T015 (the
+pipeline with `copy_to_plain`), T016, T017.

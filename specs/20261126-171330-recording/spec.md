@@ -76,6 +76,14 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
   (maintainer).
 - Q (2026-12-01): Windows' own system sounds? → A: In no track: Windows cannot capture them per
   app, as in the old app; not worth more effort (maintainer).
+- Q (2026-12-01, after probe P1): Settings' display numbers are not available to apps (on the
+  maintainer's 5 monitors no system order matches them), so how are screens named? → A: By the
+  monitor's model alone ("27G2G4"); "Screen N" only when two screens share a model or one has
+  none, N counting left to right on the desktop (maintainer).
+- Q (2026-12-01, after probe P6): the file while recording and after Stop? → A: Recorded as a
+  plainly fragmented MP4 (it plays after a kill in VLC, the Windows player and a browser); at
+  Stop it is copied, without re-encoding, into a plain MP4 that replaces it (seeking works
+  everywhere), and "Recording saved" shows when the copy is done (maintainer).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -104,7 +112,8 @@ preview statistics with a run without recording, and play the file.
 3. **Given** recording runs, **When** the user closes the panel, **Then** recording continues; the
    dock's Record button shows the recording state and the recording info bubble shows the time.
 4. **Given** recording runs, **When** the user presses Ctrl+Shift+F10 (or **Stop**), **Then** the
-   file is finished within 2 s and a notice says "Recording saved" with **Show**, which opens the
+   recording ends within 2 s, the file is made into a plain MP4 and a notice says "Recording
+   saved" with **Show**, which opens the
    file manager on it.
 5. **Given** recording runs, **When** the computer loses power or the app is killed, **Then** the
    file plays up to about the last second (F22).
@@ -131,7 +140,7 @@ record a whole screen; check the files and **View in preview**.
 **Acceptance Scenarios**:
 
 1. **Given** the panel on Windows, **When** the user opens **Screens**, **Then** each screen is a
-   card with a preview image, the name "Screen N - Model" (for example "Screen 2 - 27G2G4"), its
+   card with a preview image, the monitor's model as its name (for example "27G2G4"), its
    resolution, refresh rate and aspect tag; **Windows** lists the open windows with their app
    icon, title, size and preview image, a minimized one with its app icon in place of the image.
 2. **Given** a screen or window is chosen, **When** recording runs, **Then** the file shows it at
@@ -328,8 +337,9 @@ them with a game focused.
   devices: "No devices" with the line "Connect a video device" (the preview's texts), never an
   empty list.
 - **FR-008**: **Screens** (Windows) MUST show each screen as a card in a three-column grid: a
-  preview image in the screen's aspect, the name "Screen N - Model" (N as in the system's display
-  settings, Model the monitor's name; "Screen N" without one), and under it the resolution, the
+  preview image in the screen's aspect, the monitor's model as its name ("27G2G4"; when two screens share a
+  model or one has none, "Screen N" for those, N counting the screens left to right, then top to
+  bottom, by their place on the desktop), and under it the resolution, the
   refresh rate tag and the aspect tag. **Windows** MUST show the windows a user sees in the
   taskbar (titled, visible, not CapturaX's, not tool windows) the same way, with the app icon
   before the title and the size under it; a minimized one shows its app icon in place of the image.
@@ -433,7 +443,11 @@ them with a game focused.
 
 - **FR-028**: **Start** MUST begin a recording to `CapturaX <YYYY-MM-DD HH-MM-SS>.mp4` (local time;
   a number added if the name exists) in the recordings folder, within 1 s; Ctrl+Shift+F10 or
-  **Stop** ends it and the file is finished within 2 s.
+  **Stop** ends it within 2 s. The file is then copied, without re-encoding and with its track
+  titles, into a plain MP4 that replaces it (written next to it as a hidden `.part` file, then
+  renamed), and the "Recording saved" notice shows when that is done; a new recording may start
+  meanwhile. When the copy cannot be made (less free space than the file's size, an error) or the
+  app quits during it, the recorded file stays as it is (it plays) and the notice still shows.
 - **FR-029**: The file MUST stay playable up to about the last second after a crash or power loss
   (F22), and play in the common players (track 1).
 - **FR-030**: Audio and video MUST stay on one clock (constitution III): no drift over a long
@@ -488,7 +502,8 @@ them with a game focused.
   returned.
 - **Audio source**: System, an audio input, or an app; volume; its track number from its place.
 - **Known app**: name, executable, icon, state (playing, open, closed); remembered once seen.
-- **Recording**: file path, start time, elapsed time, size, state (idle, recording, finishing), end
+- **Recording**: file path, start time, elapsed time, size, state (idle, recording, finishing,
+  then the copy into a plain MP4), end
   reason.
 
 ## Success Criteria *(mandatory)*
@@ -510,8 +525,9 @@ Windows the same while recording a screen at 1440p or 1080p60.
 - **SC-003**: Audio and video stay within ±20 ms of each other at the start and after 60 minutes
   (a flash with a beep, recorded from the card).
 - **SC-004**: In 10 of 10 tries, a recording whose process is killed plays up to within 2 s of the
-  kill; a stopped recording is finished within 2 s and plays in VLC, the system's own player and a
-  browser (H.264).
+  kill in VLC, the system's own player and a browser; a stopped recording ends within 2 s, its
+  plain MP4 is ready within 2 s plus the time to copy the file once, and it plays and seeks
+  (sound kept) in VLC, the system's own player and a browser (H.264).
 - **SC-005**: With automatic bitrate, the size after 10 minutes of game footage is within ±15% of
   the estimate.
 - **SC-006**: In 10 tries each: an excluded app is in no track; an app with its own source is only

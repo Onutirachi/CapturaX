@@ -9,7 +9,7 @@
 A recording is one GStreamer pipeline per file, in a new crate `crates/record`: raw video and
 audio come in through `appsrc`s, stamped on the one monotonic clock the preview already uses; a
 hardware encoder (or x264) and AAC per track go into `mp4mux` writing a fragmented MP4 that is
-turned into a plain MP4 at stop (research R3, probed). Track 1 is the mix, then System, then each
+copied into a plain MP4 after stop, without re-encoding (research R3, probed). Track 1 is the mix, then System, then each
 source, each titled.
 
 Sources never open twice (constitution III). A device stays one capture session; the recording
@@ -57,7 +57,7 @@ screens and windows, which show the "not available" state where the desktop has 
 
 **Performance Goals**: SC-001 (median ready → presented +0.5 ms at most, p95 +1 ms, no extra
 drops, glass-to-glass unchanged), SC-002 (≥ 99.5% frames over 30 min), SC-003 (±20 ms A/V after
-60 min), SC-004 (finished within 2 s, killed file plays to within 2 s), SC-008 (cards < 0.5 s,
+60 min), SC-004 (ends within 2 s, plain MP4 after one copy, killed file plays to within 2 s), SC-008 (cards < 0.5 s,
 images < 1 s).
 
 **Constraints**: nothing added to the preview's present path; the tap's queue is leaky; no OS

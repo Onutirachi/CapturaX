@@ -43,11 +43,12 @@ System, FR-017). The track order is the list order (FR-021).
 | Kind | Fields | Source of truth |
 |---|---|---|
 | Device | the existing `capture::Device` | device monitor (spec #3) |
-| Screen (Windows) | `path` (monitor device path, identity), `number` (N), `model` (may be empty), `width`, `height`, `refresh_hz`, `handle` (current `HMONITOR`, as u64) | `platform::capture::screens()` |
+| Screen (Windows) | `path` (monitor device path, identity), `model` (may be empty), `left`, `top` (desktop position, for N), `width`, `height`, `refresh_hz`, `handle` (current `HMONITOR`, as u64) | `platform::capture::screens()` |
 | Window (Windows) | `handle` (HWND as u64), `process_id`, `app` (key), `title`, `icon` (RGBA 32 × 32), `width`, `height`, `minimized` | `platform::capture::windows()` |
 | Portal (Linux) | `fd`, `node`, `kind` (monitor or window), `name` (what the portal returns, may be empty), `width`, `height` | `platform::screencast` |
 
-Shown name: a screen "Screen N - Model" or "Screen N" (FR-008); a window its title; a portal
+Shown name: a screen its model, or "Screen N" when its model is empty or shared (N by desktop
+position, FR-008); a window its title; a portal
 source its name, else "Screen" or "Window".
 
 ## Known app (`crates/platform::apps`, app)
@@ -96,8 +97,11 @@ State: `Idle`, `Starting { plan }`, `Recording { started, path, size, missing_si
 | `WriteFailed(DiskFull or NotWritable)` | — | → `Idle` | → `Finishing { DiskFull or NotWritable }` | — |
 | `SourceMissing` / `SourceBack` | — | — | sets / clears `missing_since`, adds to `missing_total` | — |
 | `Tick` (1 s) | — | — | elapsed and file size for the footer and the bubble | — |
-| `Finished` | — | — | — | → `Idle`; notice "Recording saved" with the name, the reason, "Source missing for …" when `missing_total > 0`, and **Show**; status off; locks released |
+| `Finished` | — | — | — | → `Idle`; status off; locks released; command `Copy { path, notice }` (the notice: the name, the reason, "Source missing for …" when `missing_total > 0`) |
+| `Copied { notice }` (any state) | notice "Recording saved" with **Show** | same | same | same |
 | `Quit` | quit | → `Idle`, quit | → `Finishing { Quit }`, quit after `Finished` (at most 5 s) | quit after `Finished` |
+
+A running copy (FR-028) is cancelled at quit: its part file is deleted and the recorded file stays.
 
 Volumes (FR-022) change in any state and, while `Recording`, are sent to the pipeline at once.
 
