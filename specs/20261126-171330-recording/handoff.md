@@ -4,9 +4,11 @@
 
 ## State
 
-Spec approved and committed (`docs: add the recording spec`). Plan written on 2026-12-01
-(plan.md, research.md, data-model.md, contracts/, quickstart.md), not yet reviewed by the
-maintainer and not committed. No code yet.
+Spec and plan committed (`docs: add the recording spec`, `docs: add the recording plan`).
+tasks.md committed (`docs: add the recording tasks`, 69 tasks, T001–T069). `/speckit-analyze`
+run on 2026-12-01: no critical issue; its fixes were folded into the plan and tasks commits
+(full SC-001 run moved after System exists, T055/T056; D3D12 input in T036; empty states with
+their next action, FR-007 and FR-010). No code yet.
 
 ## Done in the last session
 
@@ -36,6 +38,6 @@ bar** switch on the Windows tab; Windows system sounds in no track.
 
 ## Next step
 
-Maintainer validates the plan; then commit it (`docs: add the recording plan`) with the spec and
-product.md changes and this handoff, then `/speckit-tasks`. The first tasks are
-the probes P1–P6 (quickstart.md), before the code that depends on them.
+Implementation, after the maintainer's explicit go (`/speckit-implement`). Start with T001–T002
+(crate and dependencies), then the probes: T007 (CachyOS, agent alone) and the grouped Windows
+session T003–T006 plus T008 with the maintainer (screen capture and sound: warn first).
