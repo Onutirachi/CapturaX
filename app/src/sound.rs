@@ -122,7 +122,7 @@ impl Feed {
 }
 
 impl Samples for Feed {
-    fn on_input(&self, samples: &[f32], format: Format) {
+    fn on_input(&self, samples: &[f32], format: Format, _captured: Instant) {
         if let Some(bridge) = self.bridge(format, true) {
             let frames = samples.len() / usize::from(format.channels.max(1));
             bridge.set_input_period(u32::try_from(frames).unwrap_or(u32::MAX));
@@ -678,7 +678,7 @@ mod tests {
     #[test]
     fn the_bridge_is_made_from_the_calls_formats_once_both_sides_called() {
         let feed = Feed::new(1.0);
-        feed.on_input(&[0.5; 960], format(48000, 2));
+        feed.on_input(&[0.5; 960], format(48000, 2), Instant::now());
         assert!(current(&feed).is_none(), "no output format yet");
         let mut out = [1.0; 64];
         feed.fill(&mut out, format(44100, 1));
@@ -699,7 +699,7 @@ mod tests {
             }
         );
         // Same formats keep the bridge; another output format makes a new one.
-        feed.on_input(&[0.5; 960], format(48000, 2));
+        feed.on_input(&[0.5; 960], format(48000, 2), Instant::now());
         assert!(Arc::ptr_eq(&bridge, &current(&feed).unwrap()));
         feed.fill(&mut out, format(48000, 1));
         assert!(!Arc::ptr_eq(&bridge, &current(&feed).unwrap()));
@@ -708,14 +708,14 @@ mod tests {
     #[test]
     fn an_input_reopen_starts_an_empty_bridge_with_the_new_format() {
         let feed = Feed::new(1.0);
-        feed.on_input(&[0.5; 960], format(48000, 2));
+        feed.on_input(&[0.5; 960], format(48000, 2), Instant::now());
         feed.fill(&mut [0.0; 64], format(48000, 2));
         assert!(current(&feed).is_some());
         feed.restart_input();
         assert!(current(&feed).is_none());
         feed.fill(&mut [0.0; 64], format(48000, 2));
         assert!(current(&feed).is_none(), "waits for the new input's first call");
-        feed.on_input(&[0.5; 32], format(32000, 1));
+        feed.on_input(&[0.5; 32], format(32000, 1), Instant::now());
         assert_eq!(
             current(&feed).unwrap().input(),
             resample::Format {

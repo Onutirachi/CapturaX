@@ -41,7 +41,7 @@ const TONE_LEVEL: f64 = 0.2;
 const TONE_SECONDS: u64 = 2;
 
 impl Samples for Passthrough {
-    fn on_input(&self, samples: &[f32], format: Format) {
+    fn on_input(&self, samples: &[f32], format: Format, _captured: Instant) {
         let channels = usize::from(format.channels);
         self.input_frames
             .fetch_add((samples.len() / channels) as u64, Ordering::Relaxed);

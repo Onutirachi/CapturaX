@@ -29,7 +29,7 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ::pipewire as pw;
 use pw::properties::properties;
@@ -64,6 +64,22 @@ const GROUP: &str = "capturax.preview";
 /// Room, in frames, of the buffer the samples pass through between PipeWire and [`Samples`]; a
 /// larger cycle makes it grow once.
 const SCRATCH_FRAMES: usize = 8192;
+
+/// When an input cycle's first frame was captured (recording research R2): the stream time's
+/// `now` minus its delay; the call's own time when the stream does not say.
+fn captured(stream: &pw::stream::Stream) -> Instant {
+    stream
+        .time()
+        .ok()
+        .and_then(|time| {
+            let rate = time.rate();
+            (rate.denom != 0 && time.now() != 0).then(|| {
+                let delay = i128::from(time.delay()) * 1_000_000_000 * i128::from(rate.num) / i128::from(rate.denom);
+                crate::os::instant_at_monotonic_ns(time.now() - delay as i64)
+            })
+        })
+        .unwrap_or_else(Instant::now)
+}
 
 /// How long after its first cycle a stream that reported no delay is asked again, in
 /// milliseconds, before its side is reported `Opened` with what it says then.
@@ -915,7 +931,7 @@ impl Sessions {
                         scratch.clear();
                         let samples_le = bytes[..frames * stride].as_chunks::<4>().0;
                         scratch.extend(samples_le.iter().map(|sample| f32::from_le_bytes(*sample)));
-                        samples.on_input(&scratch, format(rate));
+                        samples.on_input(&scratch, format(rate), captured(stream));
                         cycle.ran(frames, rate, serial, &commands);
                     } else {
                         let frames = {

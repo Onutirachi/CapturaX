@@ -691,6 +691,7 @@ impl Stream {
                 return next;
             }
             loop {
+                let captured;
                 // SAFETY: COM calls on this side's thread; the packet is read before it is
                 // released.
                 unsafe {
@@ -701,10 +702,13 @@ impl Stream {
                     if available == 0 {
                         break;
                     }
-                    let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
-                    if let Err(e) = capture.GetBuffer(&raw mut data, &raw mut frames, &raw mut flags, None, None) {
+                    let (mut data, mut frames, mut flags, mut qpc) = (std::ptr::null_mut(), 0u32, 0u32, 0u64);
+                    if let Err(e) =
+                        capture.GetBuffer(&raw mut data, &raw mut frames, &raw mut flags, None, Some(&raw mut qpc))
+                    {
                         return self.failed(&e);
                     }
+                    captured = crate::os::instant_at_qpc_100ns(qpc);
                     let count = frames as usize * channels;
                     samples.clear();
                     if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
@@ -717,7 +721,7 @@ impl Stream {
                         return self.failed(&e);
                     }
                 }
-                shared.samples.on_input(&samples, self.format);
+                shared.samples.on_input(&samples, self.format, captured);
             }
         }
     }

@@ -145,6 +145,14 @@ pub fn qpc() -> i64 {
     time.tv_sec * 1_000_000_000 + time.tv_nsec
 }
 
+/// The `Instant` of a `CLOCK_MONOTONIC` time in nanoseconds (PipeWire's `pw_time.now`,
+/// recording research R2). A time in the future is now.
+pub(crate) fn instant_at_monotonic_ns(time: i64) -> std::time::Instant {
+    let now = std::time::Instant::now();
+    let age = u64::try_from(qpc() - time).unwrap_or(0);
+    now.checked_sub(std::time::Duration::from_nanos(age)).unwrap_or(now)
+}
+
 /// KWin restores a tile itself after fullscreen (checked in the app shell).
 pub fn arranged_rect(_window: &Window) -> Option<crate::Rect> {
     None

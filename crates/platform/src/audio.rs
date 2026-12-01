@@ -12,6 +12,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::os;
 
@@ -243,8 +244,11 @@ pub enum SessionEvent {
 /// return quickly and never block. The `format` of a call is the samples' own: on Windows the
 /// device's, on Linux the graph's rate and the device's channels with `f32` as the sample format.
 pub trait Samples: Send + Sync {
-    /// The input's samples, `f32` interleaved in `format`'s rate and channels.
-    fn on_input(&self, samples: &[f32], format: Format);
+    /// The input's samples, `f32` interleaved in `format`'s rate and channels. `captured` is
+    /// when the first of them was captured (recording research R2): Windows the QPC position
+    /// `IAudioCaptureClient::GetBuffer` gives; Linux `pw_stream_get_time`'s `now` minus its
+    /// delay; the call's own time when the system does not say.
+    fn on_input(&self, samples: &[f32], format: Format, captured: Instant);
     /// Fills the output's samples, `f32` interleaved in `format`'s rate and channels; silence is
     /// zeros.
     fn fill(&self, out: &mut [f32], format: Format);

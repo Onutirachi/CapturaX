@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, HMONITOR, MONITORINFO};
 use windows_sys::Win32::Media::{TIMERR_NOERROR, timeBeginPeriod, timeEndPeriod};
-use windows_sys::Win32::System::Performance::QueryPerformanceCounter;
+use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
     PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
@@ -38,6 +38,22 @@ pub fn qpc() -> i64 {
     // SAFETY: the out pointer is to a local. The call cannot fail on Windows XP and later.
     unsafe { QueryPerformanceCounter(&mut count) };
     count
+}
+
+/// The `Instant` of a performance counter position in 100 ns units (WASAPI's `u64QPCPosition`,
+/// recording research R2). A position in the future, or none (0), is now.
+pub(crate) fn instant_at_qpc_100ns(position: u64) -> std::time::Instant {
+    let now = std::time::Instant::now();
+    let mut frequency = 0;
+    // SAFETY: the out pointer is to a local. The call cannot fail on Windows XP and later.
+    unsafe { QueryPerformanceFrequency(&mut frequency) };
+    if position == 0 || frequency <= 0 {
+        return now;
+    }
+    let now_100ns = i128::from(qpc()) * 10_000_000 / i128::from(frequency);
+    let age = u64::try_from(now_100ns - i128::from(position)).unwrap_or(0);
+    now.checked_sub(std::time::Duration::from_nanos(age.saturating_mul(100)))
+        .unwrap_or(now)
 }
 
 /// The window's native handle; None if winit gives no Win32 handle.
