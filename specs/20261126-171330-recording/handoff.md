@@ -1,43 +1,44 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-01 19:40 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-01 23:30 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
 
 ## State
 
-Phase 1 done: the crate and dependencies are committed (T001, T002) and every probe (T003–T008)
-is recorded in [measurements/probes.md](measurements/probes.md), with the spec, research, plan,
-data model, contracts and tasks updated where a probe changed a decision. Next: Phase 2
-(Foundational), starting with the pure tasks.
+Phase 1 done; Phase 2's pure tasks T009–T013 are committed (one commit each), with fmt, clippy,
+tests and `cargo deny` green on Windows and CachyOS. Next: T014–T015 (the pipeline with
+`copy_to_plain` and its tests), then T016, T017.
 
 ## Done in the last session
 
-- T001, T002: `crates/record` (`capturax-record`) with empty modules `bitrate`, `encoders`,
-  `feeder`, `name`, `pipeline`; in the workspace and the app; the boundary test scans it;
-  `gst-audio` workspace dependency; `crates/platform` gains the R20 `windows` features and, on
-  Linux, `libc`. Checks green on Windows and CachyOS. Commit `a4dbdb6`.
-- T007 (P5, CachyOS): passes. The System sink needs `node.virtual=true` (else it is listed as a
-  hardware output); the app's process keys are read from the node, else its client (R11, T047,
-  T050).
-- T003–T006, T008 (Windows, with the maintainer):
-  - P1: no yellow border. Settings' screen numbers are not available to apps → screens are
-    named by model, "Screen N" (N by desktop position) only for a missing or shared model
-    (maintainer; spec Clarifications and FR-008, R7, data model, contract, T034, T039,
-    product.md F5). `window-capture-mode=client` keeps the title bar apps draw themselves.
-  - P2: NVENC (H.264, HEVC, AV1) and `d3d12h264enc` take D3D12 directly; AMF needs
-    `d3d12download`. P3: minimized → the element repeats the last frame itself; closed → EOS.
-  - P4: process loopback per app passes (non-default output, 0.17 % CPU for 30 streams, a new
-    session heard 66 ms after `OnSessionCreated`, Chrome through its main process tree).
-  - P6: `first-moov-then-finalise` killed files fail in VLC and the Windows player → record in
-    the default fragment mode and copy into a plain MP4 after Stop (maintainer; spec
-    Clarifications, FR-028, SC-004, R3, data model `Copy`/`Copied`, contract `copy_to_plain`,
-    T014, T015, T020). No `hdlr` rewrite: no editor at hand shows track names.
-- Probe tools (throwaway, not committed): the Rust program `winprobe` (displays, sessions,
-  process-loopback capture, 30 streams, new-session watch) and the session script live in the
-  session's scratchpad and may be gone; the P5 scripts were deleted from the CachyOS PC.
+- T009 (`1746ece`): `Recording` (`[recording]`), `AudioSource`, `KnownApp`, `record_mode` and
+  `record_range` per device, with the contract's rules 1–6. `resolution`, `fps`, `bitrate` are
+  `Option<u32>` (none = native/automatic), written as integers or `"native"`/`"auto"`; a number
+  as text is read too. `[[recording.sources]]` and `[[recording.apps]]` entries are rebuilt on
+  write (keys unknown inside an entry are not kept; the table's are).
+- T010 (`ac8c392`): `auto_bitrate_kbps`, `gb_per_hour`, `file_name`. `crates/record::name` has
+  its own `LocalTime` (fields only); app's `screenshot::LocalTime` makes the time, T017/T020
+  convert.
+- T011 (`895645c`): one candidate list for both systems (R4's two columns; each system registers
+  only its own, so the boundary test needs no `cfg`). `probe_encoders` gives the validated list;
+  `order` makes the table and `mark_failed` works on the validated list, so a failed encoder's
+  next one takes its place (R4); contracts/record.md updated. The check runs
+  `videotestsrc ! NV12 ! videoconvert ! enc` (`openh264enc` takes only I420). Real tables:
+  Windows NVIDIA for H.264/HEVC/AV1 (AMF and `d3d12h264enc` also validate), 1.4 s in debug;
+  CachyOS NVIDIA H.264 and HEVC, no AV1, 0.6 s. `cargo test -p capturax-record -- --ignored
+  --nocapture` prints them. `va*` vendor: long name, else the presenting GPU's (untested: no VA
+  encoder on either PC).
+- T012 (`7783d34`): `Pacer` repeats after 1.5 intervals measured by **arrival** time, not pts (a
+  card's frames reach the tap tens of ms after capture; by pts every frame would look late);
+  repeats then keep the rate. `Feeder` pushes under its lock so repeats keep their order.
+- T013 (`0503dc9`): `crates/audio::follower` (PI loop, ω = 0.015 rad/s critically damped, error
+  low-passed over 10 s; restart past 100 ms off). Margins: 20 ppm for an hour peaks at 0.57 ms
+  (limit 1 ms); ±2 ms jitter moves the ratio 2.8 ppm (limit 5). `Samples::on_input` gains
+  `captured: Instant` (Windows `GetBuffer`'s QPC position; Linux `pw_stream_get_time` `now`
+  minus delay), unused by the preview.
 
 ## Decisions
 
-All written into the spec, research and measurements (see above).
+All in the code, the contract and the notes above.
 
 ## Open questions
 
@@ -45,6 +46,6 @@ None.
 
 ## Next step
 
-Phase 2: the pure tasks T009–T013 in parallel (settings, bitrate and names, encoder table,
-feeder, follower), committed after the checks pass (no manual test); then T014–T015 (the
-pipeline with `copy_to_plain`), T016, T017.
+T014 (pipeline): mind that the video convert must let `openh264enc` negotiate I420 (not force
+NV12 when the encoder is Software openh264). The CachyOS clone has T009–T013 as uncommitted
+files on `3c64d75`: send a new bundle and `git checkout -f -B` the branch before testing there.
