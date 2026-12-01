@@ -10,11 +10,14 @@ pub enum Codec { H264, Hevc, Av1 }
 pub enum Vendor { Nvidia, Amd, Intel, Software }
 pub struct Encoder { pub codec: Codec, pub element: &'static str, pub vendor: Vendor }
 
-/// Builds the encoder table on a worker (research R4); `preferred` is the presenting GPU's
-/// vendor. Calls `on_ready` once.
+/// Validates the encoders on a worker (research R4); `preferred` is the presenting GPU's
+/// vendor. Calls `on_ready` once with the validated encoders.
 pub fn probe_encoders(preferred: Option<Vendor>, on_ready: impl FnOnce(Vec<Encoder>) + Send + 'static);
-/// An encoder that failed at Start leaves the table for the rest of the run (research R4).
-pub fn mark_failed(table: &mut Vec<Encoder>, element: &str);
+/// The table: one per format by research R4's order rule.
+pub fn order(validated: &[Encoder], preferred: Option<Vendor>) -> Vec<Encoder>;
+/// An encoder that failed at Start leaves the validated list for the rest of the run; `order`
+/// then puts the next one in its place (research R4).
+pub fn mark_failed(validated: &mut Vec<Encoder>, element: &str);
 /// Variable bitrate with a 1.5× maximum, GOP = fps, the element's preset (research R4).
 pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32);
 
