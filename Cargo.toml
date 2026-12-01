@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app", "crates/settings", "crates/platform", "crates/capture", "crates/audio"]
+members = ["app", "crates/settings", "crates/platform", "crates/capture", "crates/audio", "crates/record"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,6 +22,8 @@ pollster = "1"
 gst = { package = "gstreamer", version = "0.25" }
 gst-app = { package = "gstreamer-app", version = "0.25" }
 gst-video = { package = "gstreamer-video", version = "0.25" }
+# Audio caps and `AudioInfo` for the recording (spec 20261126-171330-recording, research R20)
+gst-audio = { package = "gstreamer-audio", version = "0.25" }
 
 # General
 clap = { version = "4", features = ["derive"] }
@@ -101,6 +103,9 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 # and winit: the clipboard image (R4) and the global hotkeys on X11 (R9)
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 x11rb = "0.13"
+# `statvfs` for the recording folder's free space on Linux (spec 20261126-171330-recording,
+# research R20); already in the lock file
+libc = "0.2"
 
 [profile.release]
 debug = "line-tables-only"
