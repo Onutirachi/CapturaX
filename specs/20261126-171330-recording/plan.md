@@ -93,8 +93,8 @@ justifications in Complexity Tracking.*
 ### Video paths
 
 ```text
-device:  source ! caps [! jpegparse ! dec] ! tee ─┬─ appsink (preview, unchanged)
-                                                  └─ queue(leaky,2) ! appsink ─▶ tap ─┐
+device:  source ! caps [! jpegparse ! dec] [! convert] ! tee ─┬─ appsink (preview, unchanged)
+                                                              └─ queue(leaky,2) ! appsink ─▶ tap ─┐
 screen:  d3d12screencapturesrc(wgc) | pipewiresrc ! convert/scale+borders ! tee ─▶ tap ─┤
                                                          └─ view tap (R17) ─▶ preview │
 recording: feeder (R8: pts, repeat, drop) ─▶ appsrc ! [videoconvert→limited] ! enc ! parse ─▶ mp4mux

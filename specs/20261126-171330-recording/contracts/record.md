@@ -98,6 +98,14 @@ impl Session {
     pub fn set_presenting(&self, presenting: bool);
 }
 
+/// A tap's branch (research R1). Dropping it unlinks and removes the branch, waiting for a
+/// callback that is running.
+pub struct Tap { /* … */ }
+impl Tap {
+    /// Buffers its leaky queue dropped (the `[record]` line's `tapdrop`, contracts/stats.md).
+    pub fn dropped(&self) -> u64;
+}
+
 pub enum ScreenSource {
     /// Windows: `d3d12screencapturesrc capture-api=wgc` (research R7).
     Monitor { handle: u64 },

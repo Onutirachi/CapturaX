@@ -23,11 +23,17 @@ Probed on 2026-12-01:
 ## R1. Sharing a device between the preview and the recording
 
 **Decision**: a device stays one capture `Session` (constitution III). The session's pipeline
-gains a `tee` after the decoder (`source ! caps [! jpegparse ! decoder] ! tee`). Its first branch
-is today's path to the preview's appsink, unchanged. A consumer that is not the preview adds a
-**tap**: `queue leaky=downstream max-size-buffers=2 ! appsink sync=false drop=true` whose samples
-(the same `gst::Buffer`, no copy) go to the consumer's callback. Taps are added and removed while
-the pipeline plays (pad probe on the tee's request pad). A session may have no preview branch at
+gains a `tee` after the decoder and its conversion, right before the preview's appsink
+(`source ! caps [! jpegparse ! decoder] [! videoconvert] ! tee`), so a tap gets the format the
+session reports as `Playing` (the plan's `input_format`; `videoconvert` is there only for MJPG,
+in passthrough, and for formats the preview does not upload). Its first branch is today's
+appsink, unchanged and with no queue (same thread as before). A consumer that is not the preview
+adds a **tap**: `queue leaky=downstream max-size-buffers=2 ! appsink sync=false drop=true
+async=false` whose samples (the same `gst::Buffer`, no copy) go to the consumer's callback; the
+queue counts buffers only (no byte or time limit: a 4K frame is over the default 10 MB), and its
+`overrun` signals count the drops. Taps are added and removed while the pipeline plays (an idle
+probe on the tee's request pad removes one; a tap's `reconfigure` events are dropped, so adding
+it does not renegotiate the device). A session may have no preview branch at
 all (the recorded device is not the preview's, or the preview is hidden): the preview's appsink
 is then not linked to anything that presents.
 

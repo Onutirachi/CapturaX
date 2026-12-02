@@ -2,8 +2,9 @@
 //! with their planes and times, and events arrive in order. Skipped with a message when
 //! GStreamer cannot start.
 
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use capturax_capture::{DeviceError, Frame, PixelFormat, Range, RangeChoice, Session, SessionEvent};
 
@@ -121,6 +122,169 @@ fn set_range_applies_to_the_next_frames_without_a_restart() {
         !events.iter().any(|e| matches!(e, SessionEvent::Playing { .. })),
         "no restart: {events:?}"
     );
+    session.close();
+}
+
+/// The test video at 30 fps counting the preview's frames, events ignored.
+fn counted_video(session: u64) -> (Session, Arc<AtomicU64>) {
+    let frames = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&frames);
+    let session = Session::test_video(
+        640,
+        360,
+        30,
+        session,
+        move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        },
+        |_| {},
+    );
+    (session, frames)
+}
+
+/// Waits until the counter passes `at_least`, at most 10 s.
+fn wait_for(counter: &AtomicU64, at_least: u64) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while counter.load(Ordering::SeqCst) < at_least {
+        assert!(
+            Instant::now() < deadline,
+            "only {} frames",
+            counter.load(Ordering::SeqCst)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Preview frames over `span`.
+fn preview_frames_over(frames: &AtomicU64, span: Duration) -> u64 {
+    let before = frames.load(Ordering::SeqCst);
+    std::thread::sleep(span);
+    frames.load(Ordering::SeqCst) - before
+}
+
+#[test]
+fn a_tap_receives_the_buffers_with_their_capture_time() {
+    if !gstreamer_available() {
+        return;
+    }
+    // Asked for before the pipeline exists (it is built on a worker) and while it plays.
+    let (session, frames) = counted_video(11);
+    let (tx, early) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let first = session.tap(2, move |buffer, captured| {
+        let _ = tx.lock().unwrap().send((buffer.size(), captured, Instant::now()));
+    });
+    wait_for(&frames, 3);
+    let (tx, late) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let second = session.tap(2, move |buffer, captured| {
+        let _ = tx.lock().unwrap().send((buffer.size(), captured, Instant::now()));
+    });
+    for taps in [&early, &late] {
+        for _ in 0..5 {
+            let (size, captured, received) = taps
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the tap gets buffers");
+            assert_eq!(size, 640 * 360 * 3 / 2, "an NV12 frame");
+            assert!(captured <= received, "captured before received");
+            assert!(
+                received - captured < Duration::from_secs(1),
+                "captured {:?} ago",
+                received - captured
+            );
+        }
+    }
+    assert_eq!(first.dropped(), 0);
+    drop(second);
+    drop(first);
+    session.close();
+}
+
+#[test]
+fn removing_a_tap_while_playing_keeps_the_preview_flowing() {
+    if !gstreamer_available() {
+        return;
+    }
+    let (session, frames) = counted_video(12);
+    wait_for(&frames, 3);
+    let taps = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&taps);
+    let tap = session.tap(2, move |_, _| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    wait_for(&taps, 5);
+    drop(tap);
+    let after_drop = taps.load(Ordering::SeqCst);
+    let flowing = preview_frames_over(&frames, Duration::from_millis(1000));
+    assert!(flowing >= 20, "{flowing} preview frames in 1 s after the tap left");
+    assert_eq!(taps.load(Ordering::SeqCst), after_drop, "no buffer after the tap left");
+    // A new tap on the same tee works.
+    let again = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&again);
+    let _tap = session.tap(2, move |_, _| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    wait_for(&again, 3);
+    session.close();
+}
+
+#[test]
+fn a_blocked_tap_does_not_slow_the_preview() {
+    if !gstreamer_available() {
+        return;
+    }
+    let (session, frames) = counted_video(13);
+    wait_for(&frames, 3);
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let entered = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&entered);
+    let tap = session.tap(2, move |_, _| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        // Blocks until `release` is dropped.
+        let _ = gate.lock().unwrap().recv();
+    });
+    wait_for(&entered, 1);
+    let started = frames.load(Ordering::SeqCst);
+    let flowing = preview_frames_over(&frames, Duration::from_millis(1000));
+    assert!(flowing >= 20, "{flowing} preview frames in 1 s with the tap blocked");
+    // Every frame after the queue filled was dropped and counted (2 queued, 1 in the callback).
+    let pushed = frames.load(Ordering::SeqCst) - started;
+    let dropped = tap.dropped();
+    assert!(
+        dropped + 4 >= pushed && dropped <= pushed + 4,
+        "dropped {dropped} of about {pushed}"
+    );
+    drop(release);
+    drop(tap);
+    session.close();
+}
+
+#[test]
+fn not_presenting_stops_the_frames_but_not_the_taps() {
+    if !gstreamer_available() {
+        return;
+    }
+    let (session, frames) = counted_video(14);
+    wait_for(&frames, 3);
+    let taps = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&taps);
+    let _tap = session.tap(2, move |_, _| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    session.set_presenting(false);
+    // A frame already being copied may still arrive.
+    std::thread::sleep(Duration::from_millis(100));
+    let tapped = taps.load(Ordering::SeqCst);
+    assert_eq!(
+        preview_frames_over(&frames, Duration::from_millis(500)),
+        0,
+        "no frame while not presenting"
+    );
+    assert!(taps.load(Ordering::SeqCst) >= tapped + 10, "the tap keeps flowing");
+    session.set_presenting(true);
+    let flowing = preview_frames_over(&frames, Duration::from_millis(500));
+    assert!(flowing >= 10, "{flowing} frames after presenting again");
     session.close();
 }
 
