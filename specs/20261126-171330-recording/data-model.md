@@ -84,11 +84,12 @@ Built from the settings and the chosen source at Start, then fixed for the recor
 ## Recording (`app/src/recording.rs`, pure state machine)
 
 State: `Idle`, `Starting { plan }`, `Recording { started, path, size, missing_since, missing_total }`,
-`Finishing { reason }`. Events and effects:
+`Finishing { reason }` (it keeps the recording's path, size and missing time, and the stop time).
+`WriteFailed` is the pipeline's `Failed` with `DiskFull` or `NotWritable`. Events and effects:
 
 | Event | Idle | Starting | Recording | Finishing |
 |---|---|---|---|---|
-| `Start` (button) | Checks: folder creatable, ≥ 1 GB free, a source available, an encoder. Refused: notice, stays `Idle`. Else → `Starting`, commands `OpenSources`, `BuildPipeline`. | ignored | ignored | ignored |
+| `Start` (button) | Checks: folder creatable, ≥ 1 GB free, a source available, an encoder. Refused: notice, stays `Idle`. Else → `Starting`, commands `BuildPipeline`, `OpenSources` (the sources attach to the built recorder). | ignored | ignored | ignored |
 | `PipelineStarted` | — | → `Recording`; `ShowStatus`; dock, tray, taskbar, bubble on; Mode and Color range of the preview locked when its device is recorded | — | — |
 | `PipelineFailed(e)` | — | → `Idle`; notice with the reason (encoder failed, …); encoder marked failed when it was the encoder | → `Finishing { Error }` | — |
 | `Stop` (button, hotkey, tray) | hotkey/tray: open the panel (FR-035) | cancel → `Idle` | → `Finishing { User }`; command `SendEos` | ignored |
