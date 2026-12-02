@@ -1,5 +1,5 @@
-//! The screenshots folder and the system's file manager (screenshot spec, research R12,
-//! contracts/platform.md "Files").
+//! The screenshots and recordings folders, free space and the system's file manager (screenshot
+//! spec, research R12; recording spec, research R16; contracts/platform.md "Files").
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,27 @@ pub fn default_screenshots_folder() -> PathBuf {
         .or_else(|| dirs::home_dir().map(|home| home.join("Pictures")))
         .unwrap_or_else(|| PathBuf::from("Pictures"))
         .join("CapturaX")
+}
+
+/// The system's Videos folder (`FOLDERID_Videos`, `XDG_VIDEOS_DIR`); the home folder plus
+/// `Videos` when the system reports none, as [`default_screenshots_folder`]. None without a home
+/// folder.
+pub fn videos_folder() -> Option<PathBuf> {
+    dirs::video_dir().or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
+}
+
+/// The bytes available to the user on the volume holding `folder` (recording research R16). A
+/// folder not made yet is measured at its nearest existing parent. None when no parent exists or
+/// the system call fails.
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let existing = folder
+        .ancestors()
+        .find(|path| !path.as_os_str().is_empty() && path.is_dir())?;
+    let free = crate::os::files::free_space(existing);
+    if free.is_none() {
+        log::warn!("files: no free space for {}", existing.display());
+    }
+    free
 }
 
 /// Where [`pick_folder`] hands its answer: the folder chosen, None when cancelled or failed.
@@ -122,6 +143,19 @@ mod tests {
         assert_eq!(path_from_file_uri("file://server/share"), None);
         assert_eq!(path_from_file_uri("file:///tmp/%2"), None);
         assert_eq!(path_from_file_uri("file:///tmp/%zz"), None);
+    }
+
+    #[test]
+    fn the_temp_folder_has_free_space() {
+        let temp = std::env::temp_dir();
+        assert!(free_space(&temp).is_some_and(|free| free > 0));
+        // A folder not made yet is measured at its parent.
+        assert!(free_space(&temp.join("capturax-missing").join("deeper")).is_some());
+    }
+
+    #[test]
+    fn the_videos_folder_is_known() {
+        assert!(videos_folder().is_some());
     }
 
     #[test]

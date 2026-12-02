@@ -25,6 +25,22 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
+/// `GetDiskFreeSpaceExW`'s bytes available to the caller (quotas counted).
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let path = wide(folder);
+    let mut available = 0u64;
+    // SAFETY: `path` is NUL-terminated and outlives the call; the two other outputs may be null.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(available)
+}
+
 pub fn show_file(file: &Path) {
     let path = wide(file);
     // SAFETY: COM is set up on this short-lived thread and torn down at its end; `path` is

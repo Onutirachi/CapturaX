@@ -53,6 +53,21 @@ fn no_options() -> HashMap<&'static str, Value<'static>> {
     HashMap::new()
 }
 
+/// `statvfs`'s blocks available to unprivileged users times the fragment size.
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `path` is NUL-terminated; `stat` is written by the call and read only on success.
+    let stat = unsafe {
+        if libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) != 0 {
+            return None;
+        }
+        stat.assume_init()
+    };
+    #[allow(clippy::unnecessary_cast, reason = "the field types differ between targets")]
+    Some(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
 pub fn show_file(file: &Path) {
     let connection = match connect() {
         Ok(connection) => connection,
