@@ -304,6 +304,8 @@ them with a game focused.
 - The Linux system picker is cancelled: nothing changes. The system ends the sharing while
   recording (its indicator's stop): the recording ends, as for a closed window.
 - 8 sources reached: **+ Add** is disabled with the tooltip "Up to 8 sources".
+- Nothing to add (every input is in the list, or there is none): **+ Add** is disabled with the
+  tooltip "No inputs" (maintainer, 2026-12-02; US3 adds the apps to what it offers).
 - The window is 640 × 360: the panel uses the compact layout of the settings panel (icons only in
   the column) and stays usable.
 
@@ -397,7 +399,8 @@ them with a game focused.
   remove button; then **+ Add**, always under the last source.
 - **FR-017**: **+ Add** MUST open a menu with an **Inputs** group (every audio input of the
   computer not in the list, by name, with no automatic entry) and an **Apps** group (apps playing now or open, then ones seen before).
-  At most 8 sources counting System; at 8, **+ Add** is disabled with the tooltip "Up to 8 sources".
+  At most 8 sources counting System; at 8, **+ Add** is disabled with the tooltip "Up to 8 sources";
+  with nothing to add it is disabled with the tooltip "No inputs".
 - **FR-018**: The Audio list MUST NOT follow the video source: choosing a source adds nothing by
   itself (a device's paired audio included; the user adds the card's audio as an input), and the
   sources the user added stay when the source changes and across restarts (maintainer,

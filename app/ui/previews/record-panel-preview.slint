@@ -3,7 +3,7 @@
 // buttons switch the recording on and off, show View in preview, empty the device list and switch
 // the theme. Sample texts are plain strings: previews are left out of the translation check.
 import { Theme } from "../theme.slint";
-import { RecordPanel, Record, RecordDevice, LockMark } from "../components/record-panel.slint";
+import { RecordPanel, Record, RecordDevice, RecordAudioSource, LockMark, RecordCategory } from "../components/record-panel.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { TooltipLayer } from "../components/tooltip.slint";
 import "../assets/fonts/Inter.ttf";
@@ -51,8 +51,16 @@ export component RecordPanelPreview inherits Window {
             },
         },
     ];
+    property <[RecordAudioSource]> audio-sample: [
+        { name: "HDMI (ezcap Live GAMER ULTRA)", volume: 100 },
+        { name: "Microphone (Realtek USB Audio)", volume: 80 },
+    ];
     init => {
         Record.devices = root.sample;
+        Record.audio-sources = root.audio-sample;
+        Record.excluded = "Discord";
+        Record.inputs = [{ text: "Microphone (NVIDIA Broadcast)" }, { text: "Voicemeeter Out B1" }];
+        Record.category = RecordCategory.audio;
     }
 
     default-font-family: Theme.font;
@@ -133,6 +141,14 @@ export component RecordPanelPreview inherits Window {
         Switch {
             label: Record.devices.length == 0 ? "Show devices" : "No devices";
             clicked => { Record.devices = Record.devices.length == 0 ? root.sample : []; }
+        }
+        Switch {
+            label: Record.sources-full ? "Sources: room" : "Sources: full";
+            clicked => { Record.sources-full = !Record.sources-full; }
+        }
+        Switch {
+            label: Record.system ? "System off" : "System on";
+            clicked => { Record.system = !Record.system; }
         }
         Switch {
             label: "Theme";

@@ -12,11 +12,22 @@ import { Tooltips, Side } from "tooltip.slint";
 import { PanelShell } from "panel-shell.slint";
 import { ActionButton } from "action-button.slint";
 import { Rows, Row, Tabs } from "panel-rows.slint";
-import { MenuItem } from "menu.slint";
+import { MenuItem, Menus } from "menu.slint";
 import { Tag } from "tag.slint";
 import { FocusRing } from "focus-ring.slint";
+import { Toggle } from "toggle.slint";
+import { IconButton } from "icon-button.slint";
+import { Slider } from "slider-button.slint";
 
 export enum RecordCategory { source, audio, quality }
+
+// A source of the Audio list (FR-016), set by Rust (app/src/record_panel.rs): its name, its kind
+// (an app, else an input) and its volume, 0–100.
+export struct RecordAudioSource {
+    name: string,
+    app: bool,
+    volume: int,
+}
 
 // One row of the Devices tab (FR-007), set by Rust (app/src/record_panel.rs): the device menu's
 // row (its name; the mode it will record in as detail, with its rate, name and aspect tags;
@@ -31,6 +42,22 @@ export global Record {
     // index; Rust saves the choice and sets the rows again.
     in-out property <[RecordDevice]> devices;
     callback device-picked(int);
+    // The Audio category (FR-016–FR-018, FR-022), set by Rust from the settings: System's switch,
+    // volume and excluded apps' names ("Discord", empty for none); the added sources; the inputs
+    // **+ Add** offers (every input not in the list); `sources-full` at 8 sources counting System.
+    // The controls only ask: Rust saves each change and sets these again.
+    in-out property <bool> system: true;
+    in-out property <int> system-volume: 100;
+    in-out property <string> excluded;
+    in-out property <[RecordAudioSource]> audio-sources;
+    in-out property <[MenuItem]> inputs;
+    in-out property <bool> sources-full;
+    callback system-toggled(bool);
+    callback system-volume-changed(int);
+    callback source-volume-changed(int, int);
+    callback source-removed(int);
+    // The input at this index of `inputs` was chosen in **+ Add**'s menu.
+    callback input-added(int);
     // The category shown, the last one used: set by Rust at start from `recording.category` and
     // changed here, each change reported to Rust, which saves it.
     in-out property <RecordCategory> category: RecordCategory.source;
@@ -202,6 +229,389 @@ component DeviceRow inherits Row {
     }
 }
 
+// The measures of the Audio list's rows (the mockup page): the slider, its value in %, the slot
+// for the switch or the remove button, the gaps between them.
+global AudioRow {
+    out property <length> slider: 110px;
+    out property <length> percent: 40px;
+    out property <length> slot: 44px;
+    out property <length> gap: 12px;
+}
+
+// The Audio list's column heads (FR-016): Source over the names, Volume over the sliders.
+component AudioHeads inherits HorizontalLayout {
+    padding-left: Rows.pad;
+    padding-right: Rows.pad;
+    padding-top: Theme.gap-m;
+    padding-bottom: 4px;
+    spacing: AudioRow.gap;
+
+    Text {
+        text: @tr("Source");
+        color: Theme.c.text-faint;
+        font-size: Theme.text-s;
+        font-weight: 600;
+        horizontal-stretch: 1;
+    }
+
+    Text {
+        width: AudioRow.slider + AudioRow.percent + AudioRow.gap;
+        text: @tr("Volume");
+        color: Theme.c.text-faint;
+        font-size: Theme.text-s;
+        font-weight: 600;
+    }
+
+    Rectangle { width: AudioRow.slot; }
+}
+
+// A volume slider with its value in %. It takes the focus: Left and Down lower it by 5, Right
+// and Up raise it, Home and End go to 0 and 100 (FR-022). `moved` only asks: the owner sets
+// `value`. Stays enabled while recording (FR-004).
+component VolumeControl inherits HorizontalLayout {
+    in property <int> value;
+    in property <bool> enabled: true;
+    // Its source, for screen readers.
+    in property <string> name;
+    callback moved(int);
+
+    spacing: AudioRow.gap;
+    forward-focus: focus;
+
+    function set(value: int) {
+        root.moved(clamp(value, 0, 100));
+    }
+
+    Rectangle {
+        width: AudioRow.slider;
+
+        Slider {
+            width: parent.width;
+            y: (parent.height - self.height) / 2;
+            value: root.value;
+            enabled: root.enabled;
+            off: !root.enabled;
+            label: @tr("Volume of {}", root.name);
+            moved(value) => { root.moved(value); }
+        }
+
+        focus := FocusScope {
+            enabled: root.enabled;
+            focus-on-click: false;
+            key-pressed(event) => {
+                if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                    root.set(root.value - 5);
+                    return accept;
+                }
+                if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                    root.set(root.value + 5);
+                    return accept;
+                }
+                if (event.text == Key.Home) {
+                    root.set(0);
+                    return accept;
+                }
+                if (event.text == Key.End) {
+                    root.set(100);
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        FocusRing {
+            focused: focus.has-focus;
+            radius: Theme.radius-s;
+        }
+    }
+
+    Text {
+        width: AudioRow.percent;
+        text: @tr("{}%", root.value);
+        color: Theme.c.text-muted;
+        font-size: Theme.text-m;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        opacity: root.enabled ? 1 : 0.45;
+        accessible-role: none;
+    }
+}
+
+// System, the Audio list's first row (FR-016): its name and the line "Except <apps>" or "Off",
+// its volume (disabled while off) and its switch (locked while recording). The apps button comes
+// with US3 (T053).
+component SystemRow inherits Row {
+    height: max(Rows.height, layout.preferred-height);
+    hovered: area.has-hover;
+
+    area := TouchArea {}
+
+    layout := HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        padding-top: Theme.gap-m;
+        padding-bottom: Theme.gap-m;
+        spacing: AudioRow.gap;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: @tr("System");
+                color: Theme.c.text;
+                font-size: Rows.text;
+            }
+
+            if !Record.system || Record.excluded != "": Text {
+                text: Record.system ? @tr("Except {}", Record.excluded) : @tr("Off");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+            }
+        }
+
+        VolumeControl {
+            value: Record.system-volume;
+            enabled: Record.system;
+            name: @tr("System");
+            moved(value) => { Record.system-volume-changed(value); }
+        }
+
+        HorizontalLayout {
+            width: AudioRow.slot;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+
+                Toggle {
+                    held: true;
+                    checked: Record.system;
+                    enabled: !Record.recording;
+                    label: @tr("System");
+                    toggled(on) => { Record.system-toggled(on); }
+                }
+            }
+        }
+    }
+}
+
+// An added source (FR-016): its name, its kind under it, its volume, its remove button (locked
+// while recording).
+component SourceRow inherits Row {
+    in property <RecordAudioSource> source;
+    callback volume-changed(int);
+    callback removed();
+
+    height: max(Rows.height, layout.preferred-height);
+    hovered: area.has-hover;
+
+    area := TouchArea {}
+
+    layout := HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        padding-top: Theme.gap-m;
+        padding-bottom: Theme.gap-m;
+        spacing: AudioRow.gap;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.source.name;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.source.app ? @tr("App") : @tr("Input");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+            }
+        }
+
+        VolumeControl {
+            value: root.source.volume;
+            name: root.source.name;
+            moved(value) => { root.volume-changed(value); }
+        }
+
+        HorizontalLayout {
+            width: AudioRow.slot;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+
+                IconButton {
+                    size: 36px;
+                    icon-size: 18px;
+                    filled: true;
+                    icon: @image-url("../assets/icons/trash.svg");
+                    tooltip: @tr("Remove");
+                    label: @tr("Remove {}", root.source.name);
+                    enabled: !Record.recording;
+                    clicked => { root.removed(); }
+                }
+            }
+        }
+    }
+}
+
+// **+ Add**, always under the last source (FR-016, FR-017): opens a menu with the Inputs group
+// (every input not in the list). Disabled while recording (FR-004), and with a tooltip after
+// 500 ms of hover at 8 sources counting System ("Up to 8 sources") or with nothing to add ("No
+// inputs"). Enter or Space opens the menu.
+component AddRow inherits Rectangle {
+    property <bool> empty: Record.inputs.length == 0;
+    property <bool> enabled: !Record.recording && !Record.sources-full && !root.empty;
+    property <[MenuItem]> items: Menus.with-header(@tr("Inputs"), Record.inputs);
+    property <int> id;
+    init => { self.id = Menus.new-id(); }
+    property <bool> open: self.id != 0 && Menus.owner == self.id;
+    property <int> picks: Menus.picked-owner == self.id ? Menus.picks : 0;
+    changed picks => {
+        if (self.picks != 0) {
+            // The header is the menu's first row.
+            Record.input-added(Menus.picked-index - 1);
+        }
+    }
+    changed items => {
+        if (self.open) {
+            Menus.update(self.items, -1);
+        }
+    }
+    changed enabled => {
+        if (!self.enabled && self.open) {
+            Menus.close();
+        }
+    }
+    changed open => {
+        if (!self.open && !Menus.open) {
+            focus.focus();
+        }
+    }
+
+    // The token of the tooltip shown, 0 when none.
+    property <int> tip;
+    property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
+    property <string> tip-text: Record.sources-full ? @tr("Up to 8 sources") : @tr("No inputs");
+    // Why it is disabled, when not recording (the lock needs no tooltip here).
+    property <bool> tip-wanted: !Record.recording && (Record.sources-full || root.empty);
+    changed tip-wanted => {
+        if (!self.tip-wanted) {
+            root.hide-tip();
+        }
+    }
+    changed tip-text => {
+        if (root.tip-shown) {
+            root.show-tip();
+        }
+    }
+
+    function show-tip() {
+        root.tip = Tooltips.show(root.tip-text, Side.top, label.absolute-position.x, label.absolute-position.y,
+            label.width, label.height);
+    }
+
+    function hide-tip() {
+        Tooltips.hide(root.tip);
+        root.tip = 0;
+    }
+
+    function open-menu() {
+        if (root.enabled) {
+            Menus.show(root.id, root.items, -1, label.absolute-position.x, label.absolute-position.y, label.width,
+                label.height, 200px);
+        }
+    }
+
+    height: 52px;
+    accessible-role: button;
+    accessible-label: @tr("Add");
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.open-menu(); }
+    forward-focus: focus;
+
+    Rectangle {
+        background: @linear-gradient(90deg, Theme.c.accent-soft 0%, Theme.c.accent-soft.transparentize(1) 75%);
+        opacity: root.enabled && area.has-hover ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.open-menu();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.open-menu(); }
+        changed has-hover => {
+            if (!self.has-hover) {
+                root.hide-tip();
+            }
+        }
+    }
+
+    // As wide as its icon and text: the menu and the tooltip open at it, not over the row's middle.
+    label := HorizontalLayout {
+        x: Rows.pad - 8px;
+        y: (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        height: 36px;
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 10px;
+        opacity: root.enabled ? 1 : 0.45;
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: 18px;
+                height: 18px;
+                source: @image-url("../assets/icons/plus.svg");
+                colorize: area.has-hover && root.enabled ? Theme.c.text : Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            text: @tr("Add");
+            color: area.has-hover && root.enabled ? Theme.c.text : Theme.c.text-muted;
+            font-size: Rows.text;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: area.has-hover && root.tip-wanted && !root.tip-shown;
+        triggered => { root.show-tip(); }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: Theme.radius-s;
+        offset: -Theme.focus-ring;
+    }
+}
+
 export component RecordPanel inherits PanelShell {
     // The footer under the content: padding 10 px above and 18 px below a 36 px button.
     property <length> footer-height: 64px;
@@ -306,6 +716,30 @@ export component RecordPanel inherits PanelShell {
         width: root.content-width;
         height: root.area-height;
         visible: Record.category == RecordCategory.audio;
+
+        // System, the added sources, + Add (FR-016); the list scrolls when taller than the area.
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, audio-list.preferred-height);
+
+            audio-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                AudioHeads {}
+
+                SystemRow {}
+
+                for source[index] in Record.audio-sources: SourceRow {
+                    source: source;
+                    volume-changed(value) => { Record.source-volume-changed(index, value); }
+                    removed => { Record.source-removed(index); }
+                }
+
+                AddRow {}
+            }
+        }
     }
 
     quality-area := Rectangle {

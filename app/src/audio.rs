@@ -453,6 +453,12 @@ impl AudioController {
         (rows(&self.inputs, input), rows(&self.outputs, output))
     }
 
+    /// Every audio input of the computer, in the system's order (the Record panel's **+ Add**,
+    /// recording FR-017).
+    pub fn inputs(&self) -> &[Endpoint] {
+        &self.inputs
+    }
+
     /// The top of the Audio menu: the state's notice and its action, else the output fallback.
     fn notice(&self) -> Option<(Notice, Option<Action>)> {
         Some(match self.state() {

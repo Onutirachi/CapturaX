@@ -261,7 +261,7 @@ msgid "With ambient light"
 msgstr "Com luz ambiente"
 
 msgid "Off"
-msgstr "Desligada"
+msgstr "Desligado"
 
 msgid "Presentation"
 msgstr "Apresentação"
@@ -604,3 +604,36 @@ msgstr "O codificador não iniciou"
 
 msgid "Recording not started: {}"
 msgstr "Gravação não iniciada: {}"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Volume of {}"
+msgstr "Volume de {}"
+
+msgid "{}%"
+msgstr "{}%"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Except {}"
+msgstr "Exceto {}"
+
+msgid "App"
+msgstr "App"
+
+msgid "Remove"
+msgstr "Remover"
+
+msgid "Remove {}"
+msgstr "Remover {}"
+
+msgid "Up to 8 sources"
+msgstr "Até 8 fontes"
+
+msgid "No inputs"
+msgstr "Nenhuma entrada"
+
+msgid "Add"
+msgstr "Adicionar"

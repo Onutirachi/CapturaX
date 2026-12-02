@@ -2,7 +2,7 @@
 //! and the settings, without Slint; app.rs turns them into the panel's models.
 
 use capture::Device;
-use settings::{RecordSource, Settings};
+use settings::{AudioSource, AudioSourceKind, RECORD_SOURCES_LIMIT, RecordSource, Recording, Settings};
 
 use crate::preview::{self, Item};
 
@@ -67,6 +67,112 @@ pub fn device_choice(picked: &str, preview: Option<&str>) -> String {
     } else {
         picked.to_string()
     }
+}
+
+/// An audio input of the computer, as **+ Add** offers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The Audio category (FR-016, FR-017): System, the sources the user added and what **+ Add**
+/// offers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioRows {
+    /// System's switch and volume.
+    pub system: bool,
+    pub system_volume: u8,
+    /// The apps left out of System, by name, joined ("Discord"); empty when none.
+    pub excluded: String,
+    /// The added sources in list (track) order.
+    pub sources: Vec<SourceRow>,
+    /// **+ Add**'s Inputs group: every input of the computer not in the list, in the system's
+    /// order (FR-017); nothing is added by itself (FR-018).
+    pub inputs: Vec<InputChoice>,
+    /// 8 sources counting System: **+ Add** is disabled ("Up to 8 sources").
+    pub full: bool,
+}
+
+/// An added source's row: its name, its kind under it, its volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRow {
+    pub name: String,
+    pub kind: AudioSourceKind,
+    pub volume: u8,
+}
+
+/// The Audio category's rows from the settings and the inputs present now. A source shows the
+/// name it was added with, also while its input is absent.
+pub fn audio_rows(inputs: &[InputChoice], settings: &Settings) -> AudioRows {
+    let r = &settings.recording;
+    AudioRows {
+        system: r.system,
+        system_volume: r.system_volume.min(100),
+        excluded: excluded_names(r),
+        sources: r
+            .sources
+            .iter()
+            .map(|s| SourceRow {
+                name: s.name.clone(),
+                kind: s.kind,
+                volume: s.volume.min(100),
+            })
+            .collect(),
+        inputs: inputs
+            .iter()
+            .filter(|input| !listed(r, AudioSourceKind::Input, &input.id))
+            .cloned()
+            .collect(),
+        full: r.sources.len() >= RECORD_SOURCES_LIMIT,
+    }
+}
+
+/// The excluded apps' names: a known app's name, else its key with a capital first letter.
+fn excluded_names(r: &Recording) -> String {
+    r.exclude
+        .iter()
+        .map(|key| {
+            r.apps.iter().find(|app| &app.key == key).map_or_else(
+                || {
+                    let mut chars = key.chars();
+                    chars
+                        .next()
+                        .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+                },
+                |app| app.name.clone(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn listed(r: &Recording, kind: AudioSourceKind, id: &str) -> bool {
+    r.sources.iter().any(|s| s.kind == kind && s.id == id)
+}
+
+/// Adds an input at the end of the list (above **+ Add**) at 100 %; refused when it is listed
+/// already or the list is full (FR-017).
+pub fn add_input(r: &mut Recording, input: &InputChoice) -> bool {
+    if r.sources.len() >= RECORD_SOURCES_LIMIT || listed(r, AudioSourceKind::Input, &input.id) {
+        return false;
+    }
+    r.sources.push(AudioSource {
+        kind: AudioSourceKind::Input,
+        id: input.id.clone(),
+        name: input.name.clone(),
+        volume: settings::DEFAULT_RECORD_VOLUME,
+    });
+    true
+}
+
+/// Removes the source at `index`; false past the end.
+pub fn remove_source(r: &mut Recording, index: usize) -> bool {
+    if index >= r.sources.len() {
+        return false;
+    }
+    r.sources.remove(index);
+    true
 }
 
 #[cfg(test)]
@@ -178,5 +284,111 @@ mod tests {
         assert_eq!(device_choice("ezcap", Some("ezcap")), "");
         assert_eq!(device_choice("c920", Some("ezcap")), "c920");
         assert_eq!(device_choice("c920", None), "c920");
+    }
+
+    fn input(id: &str, name: &str) -> InputChoice {
+        InputChoice {
+            id: id.into(),
+            name: name.into(),
+        }
+    }
+
+    fn inputs() -> Vec<InputChoice> {
+        vec![
+            input("mic", "Microphone (Realtek(R) Audio)"),
+            input("card", "HDMI (ezcap Live GAMER ULTRA)"),
+            input("broadcast", "Microphone (NVIDIA Broadcast)"),
+        ]
+    }
+
+    #[test]
+    fn at_first_system_alone_and_every_input_offered() {
+        let rows = audio_rows(&inputs(), &Settings::default());
+        assert!(rows.system);
+        assert_eq!(rows.system_volume, 100);
+        assert_eq!(rows.excluded, "Discord");
+        assert!(rows.sources.is_empty());
+        assert_eq!(rows.inputs, inputs());
+        assert!(!rows.full);
+    }
+
+    #[test]
+    fn an_added_input_leaves_the_menu_and_joins_the_list() {
+        let mut settings = Settings::default();
+        assert!(add_input(&mut settings.recording, &inputs()[1]));
+        // Twice: refused, the list unchanged.
+        assert!(!add_input(&mut settings.recording, &inputs()[1]));
+        assert!(add_input(&mut settings.recording, &inputs()[0]));
+        let rows = audio_rows(&inputs(), &settings);
+        let names: Vec<&str> = rows.sources.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["HDMI (ezcap Live GAMER ULTRA)", "Microphone (Realtek(R) Audio)"]
+        );
+        assert!(
+            rows.sources
+                .iter()
+                .all(|s| s.kind == AudioSourceKind::Input && s.volume == 100)
+        );
+        assert_eq!(rows.inputs, [inputs()[2].clone()]);
+        let saved = &settings.recording.sources[0];
+        assert_eq!((saved.id.as_str(), saved.volume), ("card", 100));
+    }
+
+    #[test]
+    fn an_absent_input_keeps_its_row_and_name() {
+        let mut settings = Settings::default();
+        add_input(&mut settings.recording, &inputs()[1]);
+        // The card unplugged: its row stays, named as added; it is not offered.
+        let rows = audio_rows(&inputs()[..1], &settings);
+        assert_eq!(rows.sources[0].name, "HDMI (ezcap Live GAMER ULTRA)");
+        assert_eq!(rows.inputs, [inputs()[0].clone()]);
+    }
+
+    #[test]
+    fn eight_sources_counting_system_fill_the_list() {
+        let mut settings = Settings::default();
+        for n in 0..RECORD_SOURCES_LIMIT {
+            assert!(!audio_rows(&[], &settings).full);
+            assert!(add_input(&mut settings.recording, &input(&format!("in{n}"), "In")));
+        }
+        assert_eq!(settings.recording.sources.len() + 1, 8);
+        assert!(audio_rows(&[], &settings).full);
+        assert!(!add_input(&mut settings.recording, &input("one-more", "In")));
+        // A removal frees a place.
+        assert!(remove_source(&mut settings.recording, 0));
+        assert!(!audio_rows(&[], &settings).full);
+    }
+
+    #[test]
+    fn removing_keeps_the_order() {
+        let mut settings = Settings::default();
+        for choice in &inputs() {
+            add_input(&mut settings.recording, choice);
+        }
+        assert!(remove_source(&mut settings.recording, 1));
+        assert!(!remove_source(&mut settings.recording, 2));
+        let ids: Vec<&str> = settings.recording.sources.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["mic", "broadcast"]);
+        // The removed input is offered again.
+        assert!(audio_rows(&inputs(), &settings).inputs.contains(&inputs()[1]));
+    }
+
+    #[test]
+    fn system_off_and_the_excluded_names() {
+        let mut settings = Settings::default();
+        settings.recording.system = false;
+        settings.recording.system_volume = 40;
+        settings.recording.exclude = vec!["discord".into(), "obs64".into()];
+        settings.recording.apps = vec![settings::KnownApp {
+            key: "obs64".into(),
+            name: "OBS Studio".into(),
+        }];
+        let rows = audio_rows(&[], &settings);
+        assert!(!rows.system);
+        assert_eq!(rows.system_volume, 40);
+        assert_eq!(rows.excluded, "Discord, OBS Studio");
+        settings.recording.exclude.clear();
+        assert_eq!(audio_rows(&[], &settings).excluded, "");
     }
 }

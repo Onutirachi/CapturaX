@@ -37,7 +37,9 @@ use platform::snap::{self, ButtonRect, Snap, SnapEvent};
 use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 
 mod device_source;
+mod record_audio;
 mod recorder;
+use record_audio::AudioUi;
 use recorder::RecordUi;
 
 /// Exit code when no renderer could start (contracts/cli.md).
@@ -140,6 +142,8 @@ pub enum UserEvent {
     },
     /// The Record panel's Start and Stop (recording FR-003).
     RecordUi(RecordUi),
+    /// The Record panel's Audio category (recording FR-016).
+    RecordAudio(AudioUi),
     /// The encoders the probe validated (recording research R4).
     Encoders(Vec<record::encoders::Encoder>),
     /// An event of the recorder with this number.
@@ -360,6 +364,8 @@ pub struct App {
     audio_menus: Option<AudioMenus>,
     /// The Record panel's device rows last shown, whose picks index them (recording FR-007).
     record_devices: Option<Vec<crate::record_panel::DeviceRow>>,
+    /// The Record panel's Audio category last shown, whose picks index it (recording FR-016).
+    record_audio: Option<crate::record_panel::AudioRows>,
     /// The device monitor, unless the test video plays or GStreamer cannot start.
     monitor_devices: Option<capture::Monitor>,
     /// Camera access when the monitor started or was last checked: a monitor started while
@@ -630,6 +636,7 @@ impl App {
             menus: None,
             audio_menus: None,
             record_devices: None,
+            record_audio: None,
             monitor_devices: None,
             monitor_access: capture::Access::Unknown,
             relisting: None,
@@ -824,6 +831,7 @@ impl App {
             sound.video_chosen(chosen.as_ref(), &self.store.get());
         }
         self.show_audio();
+        self.show_record_audio();
         let menus = self.preview.menus(&self.store.get());
         self.ui.app.set_modes_reachable(self.preview.modes_reachable());
         // The range belongs to the open device, or while hidden to the one showing would open.
@@ -951,6 +959,7 @@ impl App {
         self.menus = None;
         self.audio_menus = None;
         self.record_devices = None;
+        self.record_audio = None;
         self.show_menus();
     }
 
@@ -2478,7 +2487,30 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
             on(UserEvent::RecordUi(RecordUi::Device(index)));
         }
     });
-    record.on_stop(move || send(UserEvent::RecordUi(RecordUi::Stop)));
+    let on = send.clone();
+    record.on_stop(move || on(UserEvent::RecordUi(RecordUi::Stop)));
+    let volume = |value: i32| u8::try_from(value.clamp(0, 100)).unwrap_or(100);
+    let on = send.clone();
+    record.on_system_toggled(move |on_| on(UserEvent::RecordAudio(AudioUi::System(on_))));
+    let on = send.clone();
+    record.on_system_volume_changed(move |value| on(UserEvent::RecordAudio(AudioUi::SystemVolume(volume(value)))));
+    let on = send.clone();
+    record.on_source_volume_changed(move |index, value| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::Volume(index, volume(value))));
+        }
+    });
+    let on = send.clone();
+    record.on_source_removed(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::Remove(index)));
+        }
+    });
+    record.on_input_added(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            send(UserEvent::RecordAudio(AudioUi::Add(index)));
+        }
+    });
 }
 
 /// The notification position's cell in the settings panel's grid (FR-032): top left, top right,
@@ -2792,6 +2824,7 @@ impl ApplicationHandler<UserEvent> for App {
             // A recording is finished first (recording T020).
             UserEvent::Tray(TrayEvent::Quit) => self.quit(),
             UserEvent::RecordUi(ui) => self.record_ui(ui),
+            UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
             UserEvent::Encoders(validated) => self.encoders_ready(validated),
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),

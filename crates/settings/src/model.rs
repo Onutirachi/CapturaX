@@ -172,7 +172,7 @@ pub enum RecordCodec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioSource {
     pub kind: AudioSourceKind,
-    /// The input endpoint id for `Device` and `Input`, the app key for `App`.
+    /// The input endpoint id for `Input`, the app key for `App`.
     pub id: String,
     /// For the panel while the source is absent, and for people reading the file.
     pub name: String,

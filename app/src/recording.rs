@@ -148,6 +148,14 @@ pub fn tracks(settings: &settings::Recording) -> Vec<Track> {
         .collect()
 }
 
+/// The plan's source number (`Recorder::set_volume`, `Recorder::audio`) of the list's source at
+/// `index`; none for a source that is not recorded (FR-022). The list is locked while recording,
+/// so the numbers hold from Start to the end.
+pub fn recorded_index(settings: &settings::Recording, index: usize) -> Option<usize> {
+    let source = settings.sources.get(index)?;
+    recorded_sources(settings).position(|recorded| std::ptr::eq(recorded, source))
+}
+
 /// What stopped a recording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -748,6 +756,20 @@ mod tests {
         assert_eq!(titles(&settings).len(), 2);
         settings.sources.clear();
         assert!(tracks(&settings).is_empty());
+    }
+
+    #[test]
+    fn a_list_index_maps_to_its_recorded_source() {
+        let settings = settings::Recording {
+            sources: vec![
+                source(AudioSourceKind::Input, "HDMI (ezcap Live GAMER ULTRA)", 100),
+                source(AudioSourceKind::App, "Discord", 50),
+                source(AudioSourceKind::Input, "Microphone", 0),
+            ],
+            ..Default::default()
+        };
+        let mapped: Vec<Option<usize>> = (0..4).map(|i| recorded_index(&settings, i)).collect();
+        assert_eq!(mapped, [Some(0), None, Some(1), None]);
     }
 
     #[test]
