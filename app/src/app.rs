@@ -29,8 +29,8 @@ use crate::sound::Sound;
 use crate::sources::Consumer;
 use crate::theme::{self, SystemTheme};
 use crate::ui::{
-    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, Texts, Theme as UiTheme, Ui,
-    WindowState,
+    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, RecordDevice, Texts,
+    Theme as UiTheme, Ui, WindowState,
 };
 use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
@@ -358,6 +358,8 @@ pub struct App {
     /// The device and mode menus last shown, whose rows the toolbar's picks index.
     menus: Option<(Vec<preview::Item>, Vec<preview::Item>)>,
     audio_menus: Option<AudioMenus>,
+    /// The Record panel's device rows last shown, whose picks index them (recording FR-007).
+    record_devices: Option<Vec<crate::record_panel::DeviceRow>>,
     /// The device monitor, unless the test video plays or GStreamer cannot start.
     monitor_devices: Option<capture::Monitor>,
     /// Camera access when the monitor started or was last checked: a monitor started while
@@ -627,6 +629,7 @@ impl App {
             preview: Preview::with_access(camera_access, preview_hidden),
             menus: None,
             audio_menus: None,
+            record_devices: None,
             monitor_devices: None,
             monitor_access: capture::Access::Unknown,
             relisting: None,
@@ -831,6 +834,7 @@ impl App {
             .app
             .set_device_missing(self.preview.missing_name().unwrap_or_default().into());
         self.show_locks();
+        self.show_record_devices();
         if self.menus.as_ref() == Some(&menus) {
             return;
         }
@@ -867,6 +871,66 @@ impl App {
         }
     }
 
+    /// The preview's device: the open one, or while hidden the one showing would open.
+    fn previews_device(&self) -> Option<&str> {
+        self.preview
+            .device()
+            .or_else(|| self.preview.hidden_device())
+            .map(|d| d.id.as_str())
+    }
+
+    /// Shows the Record panel's device rows when they changed (recording FR-007): a device came
+    /// or left, the preview's device or its mode changed, a choice was saved, a recording began
+    /// or ended.
+    fn show_record_devices(&mut self) {
+        let recorded = self.recordings.device.as_ref().map(|held| held.id.as_str());
+        let rows = crate::record_panel::device_rows(
+            self.preview.devices(),
+            self.previews_device(),
+            recorded,
+            &self.store.get(),
+        );
+        if self.record_devices.as_ref() == Some(&rows) {
+            return;
+        }
+        let texts = Texts::get(&self.ui.app);
+        let model: Vec<RecordDevice> = rows
+            .iter()
+            .map(|row| RecordDevice {
+                item: MenuItem {
+                    checked: row.item.current,
+                    ..crate::ui::menu_item(&row.item, &texts)
+                },
+                preview: row.preview,
+            })
+            .collect();
+        Record::get(&self.ui.app).set_devices(slint::ModelRc::new(slint::VecModel::from(model)));
+        self.record_devices = Some(rows);
+        self.request_redraw();
+    }
+
+    /// A device picked in the Devices tab: saved as the recording's source (FR-007, FR-014),
+    /// refused while recording (FR-004).
+    fn pick_record_device(&mut self, index: usize) {
+        if !self.recordings.machine.is_idle() {
+            return;
+        }
+        let Some(id) = self
+            .record_devices
+            .as_ref()
+            .and_then(|rows| rows.get(index))
+            .map(|row| row.id.clone())
+        else {
+            return;
+        };
+        let device = crate::record_panel::device_choice(&id, self.previews_device());
+        self.store.update(|s| {
+            s.recording.source = settings::RecordSource::Device;
+            s.recording.device = device;
+        });
+        self.show_record_devices();
+    }
+
     /// Shows the color range of the toolbar's device.
     fn show_range(&mut self) {
         let (choice, in_use) = self.preview.range(&self.store.get());
@@ -886,6 +950,7 @@ impl App {
     fn reset_menus(&mut self) {
         self.menus = None;
         self.audio_menus = None;
+        self.record_devices = None;
         self.show_menus();
     }
 
@@ -2407,6 +2472,12 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     let on = send.clone();
     record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
+    let on = send.clone();
+    record.on_device_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordUi(RecordUi::Device(index)));
+        }
+    });
     record.on_stop(move || send(UserEvent::RecordUi(RecordUi::Stop)));
 }
 

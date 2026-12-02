@@ -16,6 +16,7 @@ mod notices;
 mod placement;
 mod present_log;
 mod preview;
+mod record_panel;
 mod recording;
 mod render;
 mod screenshot;

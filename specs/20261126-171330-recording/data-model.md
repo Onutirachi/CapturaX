@@ -34,6 +34,13 @@ A window choice is never saved (FR-014): with `source = "screen"` on Windows and
 screen matching `recording.screen`, and after a window choice, the tab and choice fall back to
 the device.
 
+Picking a row of the **Devices** tab (FR-007) saves `source = "device"` and, for the preview's
+device, `device = ""` (the recording keeps following the preview's device), else the device's id.
+The check marks the recorded device while recording, else `recording.device` (the preview's
+device when empty); none when that device is not listed or another source kind is chosen. Each
+row shows the mode the device will record in: the preview's device its stored mode (FR-024),
+another device its default mode until T057's `record_mode`.
+
 `AudioSource { kind: Input | App, id: String, name: String, volume: u8 }`: `id` is the input
 endpoint id for `Input`, the app key for `App`. Only **+ Add** adds one and only its remove button
 removes one; the video source never changes the list (FR-018). At most 7 entries (8 with System,

@@ -1191,22 +1191,29 @@ pub fn device_items(devices: &[Device], open: Option<&str>, settings: &Settings)
     devices
         .iter()
         .map(|device| {
-            let choice = mode_choice(device, settings.device(&device.id).map(|c| c.mode.as_str()));
-            let mode = mode::resolve(&choice, &device.modes, device.signal);
-            Item {
-                text: Label::Plain(device.name.clone()),
-                detail: mode.as_ref().map(|m| Detail {
-                    automatic: choice.is_automatic().then(|| choice.clone()),
-                    mode: m.size_text(),
-                }),
-                rate: mode.as_ref().map(|m| mode::rate_text(m.fps)),
-                tags: mode.as_ref().map(Mode::tags),
-                current: open == Some(device.id.as_str()),
-                disabled: false,
-                pick: Some(Pick::Device(device.id.clone())),
-            }
+            let stored = settings.device(&device.id).map(|c| c.mode.as_str());
+            device_item(device, stored, open == Some(device.id.as_str()))
         })
         .collect()
+}
+
+/// A device's row: its name, the mode it opens in from `stored` (else its default) and that
+/// mode's tags (the device menu's, and the Record panel's device rows, recording FR-007).
+pub fn device_item(device: &Device, stored: Option<&str>, current: bool) -> Item {
+    let choice = mode_choice(device, stored);
+    let mode = mode::resolve(&choice, &device.modes, device.signal);
+    Item {
+        text: Label::Plain(device.name.clone()),
+        detail: mode.as_ref().map(|m| Detail {
+            automatic: choice.is_automatic().then(|| choice.clone()),
+            mode: m.size_text(),
+        }),
+        rate: mode.as_ref().map(|m| mode::rate_text(m.fps)),
+        tags: mode.as_ref().map(Mode::tags),
+        current,
+        disabled: false,
+        pick: Some(Pick::Device(device.id.clone())),
+    }
 }
 
 /// The mode menu of a device: the **Automatic** header and the automatic choices it shows (no

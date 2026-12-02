@@ -18,11 +18,13 @@ use crate::notices::EventNotice;
 use crate::recording::{self, Command, Event, Saved, StartFacts};
 use crate::ui::Record;
 
-/// The Record panel's footer buttons (FR-003).
+/// The Record panel's footer buttons (FR-003) and its choices.
 #[derive(Debug, Clone, Copy)]
 pub enum RecordUi {
     Start,
     Stop,
+    /// A row of the Devices tab, by its index in the rows last shown (FR-007).
+    Device(usize),
 }
 
 /// The encoder table's source (research R4): validated once per run on a worker, then less the
@@ -101,6 +103,7 @@ impl App {
         match ui {
             RecordUi::Start => self.start_recording(),
             RecordUi::Stop => self.recording_event(Event::Stop(recording::StopFrom::Button)),
+            RecordUi::Device(index) => self.pick_record_device(index),
         }
     }
 
@@ -318,6 +321,8 @@ impl App {
         if changed {
             // "Recording continues" under a hidden preview.
             self.show_preview_state();
+            // The recorded device's check.
+            self.show_record_devices();
         }
         self.request_redraw();
     }

@@ -7,13 +7,30 @@
 // Stop. Opening it opens no device or capture (FR-002). Its state lives in the global `Record`,
 // set by Rust.
 import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
 import { Tooltips, Side } from "tooltip.slint";
 import { PanelShell } from "panel-shell.slint";
 import { ActionButton } from "action-button.slint";
+import { Rows, Row, Tabs } from "panel-rows.slint";
+import { MenuItem } from "menu.slint";
+import { Tag } from "tag.slint";
+import { FocusRing } from "focus-ring.slint";
 
 export enum RecordCategory { source, audio, quality }
 
+// One row of the Devices tab (FR-007), set by Rust (app/src/record_panel.rs): the device menu's
+// row (its name; the mode it will record in as detail, with its rate, name and aspect tags;
+// `checked` for the chosen device) and the **Preview** tag on the preview's device.
+export struct RecordDevice {
+    item: MenuItem,
+    preview: bool,
+}
+
 export global Record {
+    // The Devices tab's rows; empty shows "No devices" (FR-007). A click on a row reports its
+    // index; Rust saves the choice and sets the rows again.
+    in-out property <[RecordDevice]> devices;
+    callback device-picked(int);
     // The category shown, the last one used: set by Rust at start from `recording.category` and
     // changed here, each change reported to Rust, which saves it.
     in-out property <RecordCategory> category: RecordCategory.source;
@@ -81,6 +98,110 @@ export component LockMark inherits Rectangle {
     }
 }
 
+// A device in the Devices tab: its name, under it the mode it will record in with its tags and
+// the Preview tag, and the orange check on the right when chosen. A click or Enter/Space picks it;
+// disabled (dimmed, no pick) while recording (FR-004).
+component DeviceRow inherits Row {
+    in property <RecordDevice> device;
+    in property <bool> enabled: true;
+    callback picked();
+
+    height: max(Rows.height, texts.preferred-height + 2 * Theme.gap-m);
+    hovered: self.enabled && area.has-hover;
+    opacity: self.enabled ? 1 : 0.5;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.device.item.text;
+    accessible-description: root.device.item.detail;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.device.item.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.picked(); } }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+
+        texts := VerticalLayout {
+            x: Rows.pad;
+            width: parent.width - check.width - 2 * Rows.pad - Theme.gap-m;
+            height: parent.height;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.device.item.text;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                wrap: word-wrap;
+            }
+
+            if root.device.item.detail != "" || root.device.preview: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+
+                if root.device.item.detail != "": Text {
+                    text: root.device.item.detail;
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Tag { value: root.device.item.rate; kind: "rate"; }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Tag { value: root.device.item.tag; kind: root.device.item.tag-kind; }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Tag { value: root.device.item.aspect; kind: "aspect"; }
+                }
+
+                if root.device.preview: VerticalLayout {
+                    alignment: center;
+                    Tag { value: @tr("Preview"); kind: "rate"; }
+                }
+            }
+        }
+
+        check := Image {
+            x: parent.width - self.width - Rows.pad;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            source: @image-url("../assets/icons/check.svg");
+            colorize: Theme.c.accent-text;
+            visible: root.device.item.checked;
+            accessible-role: none;
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: Theme.radius-s;
+        offset: -Theme.focus-ring;
+    }
+}
+
 export component RecordPanel inherits PanelShell {
     // The footer under the content: padding 10 px above and 18 px below a 36 px button.
     property <length> footer-height: 64px;
@@ -110,6 +231,10 @@ export component RecordPanel inherits PanelShell {
         index == 0 ? RecordCategory.source : index == 1 ? RecordCategory.audio : RecordCategory.quality
     }
 
+    // The Source category's tab (FR-006): 0 Devices; Screens and Windows (or Screen or window on
+    // Linux) come with US2.
+    property <int> source-tab;
+
     // Each category's content area (US1 to US4 fill them).
     source-area := Rectangle {
         x: 0;
@@ -117,6 +242,62 @@ export component RecordPanel inherits PanelShell {
         width: root.content-width;
         height: root.area-height;
         visible: Record.category == RecordCategory.source;
+
+        source-tabs := Tabs {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            label: @tr("Source");
+            tabs: [@tr("Devices")];
+            focusable: Record.category == RecordCategory.source;
+            current <=> root.source-tab;
+        }
+
+        // The devices (FR-007), never an empty list: "No devices" with the preview's texts.
+        if root.source-tab == 0 && Record.devices.length > 0: Flickable {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            content-height: max(self.height, device-list.preferred-height);
+
+            device-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                for device[index] in Record.devices: DeviceRow {
+                    device: device;
+                    enabled: !Record.recording && Record.category == RecordCategory.source;
+                    last: index == Record.devices.length - 1;
+                    picked => { Record.device-picked(index); }
+                }
+            }
+        }
+
+        if root.source-tab == 0 && Record.devices.length == 0: VerticalLayout {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            alignment: center;
+            padding: Theme.gap-m;
+            spacing: 4px;
+
+            Text {
+                text: Texts.preview-no-devices;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: Texts.preview-no-devices-detail;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                horizontal-alignment: center;
+            }
+        }
     }
 
     audio-area := Rectangle {
