@@ -5,33 +5,48 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022, T023 and T024 are done, green on Windows and
-CachyOS. The CachyOS clone is at `89e7388` (reset from a bundle) with T024's diff applied
-uncommitted; `git checkout -- . && git clean -fdq crates/platform/examples && git fetch
-/tmp/capturax.bundle <branch> && git reset --hard FETCH_HEAD` from a new bundle cleans it (check
-`git status` first: the auto-mode classifier refuses the reset until it sees nothing would be
-lost). `cargo deny` still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through
-`i-slint-core`, no fix upstream; the maintainer decides whether to ignore it in `deny.toml`).
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T025 are done, green on Windows and CachyOS.
+The CachyOS clone is at `0f47c13` with T025's diff applied uncommitted (`/tmp/t025.patch`);
+to clean it, fetch a new bundle, show with `git diff FETCH_HEAD --stat` that its changes are in
+the new head (the auto-mode classifier refuses the reset until it sees nothing would be lost),
+then `git checkout -- . && git clean -fdq app/src && git reset --hard FETCH_HEAD`. `cargo deny`
+still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
+upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
 ## Done in the last session
 
-- T024: `platform::audio::Capture` (crates/platform/src/audio.rs) with `CaptureTarget`,
-  `CaptureEvent`, `CaptureSamples` as contracts/platform.md (annotated: `Opened`'s format is
-  the device's, `Error` is final). An `Input` is an input-only session on the existing
-  machinery: Windows `Session::open_input` runs only the `audio-in` thread, shared; Linux
-  `Sides::InputOnly` on the `pipewire` thread, a stream named "Recording input" with
-  `media.role=Production`, `node.latency=1024/48000` and no `node.group`. `System` and `App`
-  report `Error(AudioError::Unsupported)` (new variant; the app maps it as `Failed`) then
-  `Closed`. Tests: event mapping, unsupported targets, a missing input is `Gone` (opens WASAPI /
-  PipeWire for real). New example `audio_capture` (events, rate, capture-time stray, close time).
-- Probed: Windows on the ezcap's HDMI input, opened in 17 ms, 48 kHz steady, capture times
-  stray ≈ 25 ppm (the follower's job), `Closed` 11 ms after close. CachyOS on the C920's mic:
-  opened in 196 ms, quantum 1024, USB unbind → `Error(Gone)` in ≈ 70 ms. There the capture
-  times drift ≈ +10 ms against the frames in the first 2 s, then hold (the stream's delay
-  settling): watch the start of a recording's sync in T025 and T033.
+- T025: app/src/inputs.rs, the input hub (data-model.md "Audio routing", rewritten with the
+  rules): pure, tested; recording taps on endpoints, the preview session's input (asked, live
+  at its input's `Opened`, lost, closed and released at its `Closed` or after 1 s), capture
+  events, the monitor's lists and a timer in; `Open`, `Close`, `Route { tap, None | Preview |
+  Capture(n) }` out. An exclusive preview asked on a recorded input closes its capture stream
+  first and waits for its `Closed` like an older session (`ClosingKind::{Preview, Sound,
+  Capture}` replaces `own: bool`); a shared one lets the stream feed until the preview's input
+  is live. `Gone` reopens when the endpoint is listed again; other errors retry after 2 s.
+- app/src/sound.rs runs it: `Feed` and each capture stream's `CaptureFeed` hand packets to their
+  routed `Taps`; `record_input(endpoint, AudioInput, zero) -> TapId` and
+  `drop_record_input(tap)` wait for T026 (`expect(dead_code)`, as `RecordTap::ratio` for T032).
+  New `UserEvent::Capture { number, event }`; app.rs ticks `tick_inputs` / `next_inputs`.
+- app/src/sound/tap.rs: `RecordTap` (thread, bounded `std::sync::mpsc` channel plus a buffer
+  pool: the audio thread copies only, no new dependency), the `Follower`, and `Track`: the track
+  is continuous from the recording's zero (cut before zero or overlap, silence for gaps, and
+  silence up to 200 ms behind real time when no samples come, so the mux never waits).
+  T026 must drop the tap before `Recorder::stop`.
+- Tests: the hub's rules (17), `Track` (4), a tap thread, and an end-to-end one: a 44.1 kHz mono
+  input 50 ppm fast with a 1 s gap through a tap into a real `Recorder` (x264, 3 s): the track and
+  the mix end at 3.03 s, silence 1.03–2.01 s. app gains `gst-app` as a dev-dependency (workspace).
+- Checked: the app on CachyOS opens the C920's preview audio as before (the hub idle).
+- Found: the read-back audio starts ≈ 21 ms late (1024 samples: AAC priming, `avenc_aac`'s
+  delay not removed by an edit list?). T033's sync run (SC-003 ±20 ms) must measure it; if it is
+  real in players, the fix belongs in crates/record (shift the audio pts or write the delay).
 
 ## Done earlier
 
+- T024: `platform::audio::Capture` (crates/platform/src/audio.rs) with `CaptureTarget`,
+  `CaptureEvent`, `CaptureSamples` as contracts/platform.md. Probed on Windows (ezcap HDMI
+  input, opened in 17 ms, `Closed` 11 ms after close) and CachyOS (C920 mic, opened in 196 ms,
+  USB unbind → `Error(Gone)` in ≈ 70 ms; capture times drift ≈ +10 ms in the first 2 s, then
+  hold: watch the start of a recording's sync in T033).
 - T023: app/src/sources.rs, the source hub (data-model.md "Source hub", updated): a pure core
   generic over `Backend` (tested with a fake), and `Sessions`, the app's backend on
   `capture::Session`. The hub numbers the sessions; app.rs keeps `Previewed { device, session,
@@ -68,5 +83,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T025 (input hub, on T024's `Capture`); T027 (preview locks) can go now (after
-T023); T026 (device source) after T025.
+Phase 3 (US1): T026 (device source: video through the source hub, the paired input through
+`Sound::record_input`) or T027 (preview locks); T026 is the first with something to see.
