@@ -125,8 +125,8 @@ recording: feeder (R8: pts, repeat, drop) ─▶ appsrc ! [videoconvert→limite
   `System`, `App` targets (contracts/platform.md); Windows `windows/audio/loopback.rs` (process
   loopback, sessions, process trees, R10); Linux `pipewire.rs` gains app nodes, the virtual sink
   and links (R11).
-- `app/src/audio.rs`: the input hub and recording taps (R12); Windows System parts become mixer
-  inputs.
+- `app/src/inputs.rs` (NEW): the input hub (R12, data-model "Audio routing"); `app/src/sound.rs`
+  runs it and the recording taps; Windows System parts become mixer inputs.
 
 ### Screens, windows and apps in the platform layer
 
@@ -199,8 +199,8 @@ crates/platform/src/
 ├── windows/{capture, thumbnails, apps, taskbar}.rs, windows/audio/loopback.rs   # NEW
 └── linux/{screencast, apps}.rs  # NEW; pipewire.rs, tray.rs additions
 crates/settings/src/model.rs     # [recording], record_mode/range, hotkeys, bubble kind
-app/src/{recording, record_panel, sources}.rs   # NEW
-app/src/{app, audio, hotkeys, screenshot, stats, preview, ui, bubbles}.rs
+app/src/{recording, record_panel, sources, inputs}.rs   # NEW
+app/src/{app, audio, sound, hotkeys, screenshot, stats, preview, ui, bubbles}.rs
 app/ui/components/{record-panel, choose-apps}.slint   # NEW
 app/ui/{main.slint, texts.slint, components/{settings-panel, dock, toolbar, info-bubbles}.slint}
 app/ui/assets/icons/             # new Tabler icons

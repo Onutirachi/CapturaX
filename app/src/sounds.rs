@@ -18,7 +18,7 @@ use platform::audio::{Session, SessionEvent, SessionRequest};
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
-use crate::sound::{Closed, Closing, Feed};
+use crate::sound::{Closed, Closing, ClosingKind, Feed};
 
 /// The capture sound, made by the maintainer (screenshot tasks T040); later sounds come from the
 /// same instrument and pattern.
@@ -356,7 +356,7 @@ impl Sounds {
                         own.session.close();
                         closing.push(Closing {
                             number,
-                            own: true,
+                            kind: ClosingKind::Sound,
                             closed: own.closed,
                             asked: Instant::now(),
                         });

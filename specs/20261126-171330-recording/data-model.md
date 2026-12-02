@@ -129,12 +129,31 @@ The preview's `Command::Open` and `Command::Close` become `acquire(…, Preview)
 device is recorded, `ChooseMode` and `ChooseRange` are refused (FR-024; the toolbar locks them
 first).
 
-## Audio routing (`app/src/audio.rs`, additions)
+## Audio routing (`app/src/inputs.rs`, `app/src/sound.rs`, `app/src/sound/tap.rs`)
 
-`InputHub`: one open input per endpoint, with consumers (the preview's bridge, recording taps).
-The preview's existing session keeps its input; a recording on another input opens a
-capture-only stream (research R12). Each recording tap is a `RateFollower` + resampler (research
-R2) writing 48 kHz stereo blocks with their `pts` into the recording's `appsrc`.
+`InputHub` (`inputs.rs`, pure, tested on its own): recording taps, each on an input endpoint;
+in come the taps added and removed, the preview session's input (asked, live after its input's
+`Opened`, released), capture events, the monitor's lists and a timer; out come commands
+`Open { endpoint, number }`, `Close { number }` and `Route { tap, Route }` with
+`Route::{Preview, Capture(number), None}`. Rules, for each endpoint with a tap:
+
+- the preview's input is live on it: the taps take the preview's samples; no capture stream;
+- the preview is opening on it: exclusive, a capture stream on it closes first (the preview
+  waits for its `Closed` as for an older session); shared, a capture stream open keeps feeding
+  until the preview's input is live, then closes;
+- otherwise a capture-only stream (research R12) opens, numbered; not while the preview's
+  closing session still holds the endpoint (its `Closed`, at most 1 s); one lost with `Gone`
+  opens again when the monitor lists the endpoint; any other error is retried after 2 s.
+
+`sound.rs` runs the commands (it owns the preview's session and its close queue): the preview's
+`Feed` and each capture's samples hand each packet to their routed taps. A **recording tap**
+(`RecordTap`) is a thread fed through a bounded `std::sync::mpsc` channel with a pool of sample
+buffers (the audio thread only copies; nothing blocks and nothing is allocated once warm); the
+thread runs a `Follower` (research R2) and pushes 48 kHz stereo into `Recorder::audio(i)` with
+`pts = captured − zero`. The track is continuous from zero: samples before zero or before what
+the track already has are cut, a gap is filled with silence, and when no samples come (no input,
+a disconnected one, a handover) silence is pushed up to 200 ms behind real time, so the mux never
+waits for a track.
 
 ## Recording status (UI)
 

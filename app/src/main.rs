@@ -9,6 +9,7 @@ mod frame;
 mod hotkeys;
 mod i18n;
 mod icon;
+mod inputs;
 mod latency;
 mod log;
 mod notices;

@@ -104,6 +104,11 @@ pub enum UserEvent {
     Audio(crate::audio::Event),
     /// An event of the sound player's output-only session (screenshot research R10).
     SoundSession(platform::audio::SessionEvent),
+    /// An event of a recording's capture stream (recording research R12).
+    Capture {
+        number: u64,
+        event: platform::audio::CaptureEvent,
+    },
     /// The video thread's answer to screenshot `serial`, asked at `asked`: its frame, or none.
     Still {
         serial: u64,
@@ -2720,6 +2725,11 @@ impl ApplicationHandler<UserEvent> for App {
                     sound.sound_session(event);
                 }
             }
+            UserEvent::Capture { number, event } => {
+                if let Some(sound) = &mut self.sound {
+                    sound.capture_event(number, event);
+                }
+            }
             // A select marks the row picked itself: the menus are shown again from the choices.
             UserEvent::AudioPicked(index) => {
                 self.audio_picked(index);
@@ -3038,9 +3048,15 @@ impl ApplicationHandler<UserEvent> for App {
             sound.print_stats(now);
             sound.open_queued(now);
             sound.tick_sounds(now);
-            for at in [sound.next_stats(), sound.next_open(), sound.next_sounds()]
-                .into_iter()
-                .flatten()
+            sound.tick_inputs(now);
+            for at in [
+                sound.next_stats(),
+                sound.next_open(),
+                sound.next_sounds(),
+                sound.next_inputs(),
+            ]
+            .into_iter()
+            .flatten()
             {
                 wake = Some(wake.map_or(at, |w| w.min(at)));
             }
