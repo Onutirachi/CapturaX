@@ -16,6 +16,7 @@ import { Dock } from "components/dock.slint";
 import { IconButton } from "components/icon-button.slint";
 import { SliderButton } from "components/slider-button.slint";
 import { SettingsPanel, Prefs, Category, AudioEndpointRow, HotkeyRowData } from "components/settings-panel.slint";
+import { PanelLayer } from "components/panel-shell.slint";
 import { Toolbar } from "components/toolbar.slint";
 import { ProgressRing } from "components/progress-ring.slint";
 import { InfoBubbles, BubbleControls, BubbleControlsLayer } from "components/info-bubbles.slint";
@@ -575,26 +576,17 @@ export component AppWindow inherits Window {
         dismiss => { root.dismiss-notice(); }
     }
 
-    // Settings panel layer: a backdrop over the video area dims it and takes every click (a click
-    // on it closes the panel); the panel is centered on it, at most 760 × 520, 24 px from the
-    // edges (8 px in the compact layout). Taller than the room, its rows scroll.
-    if root.settings-open: Rectangle {
+    // Settings panel layer (panel-shell.slint): the backdrop dims the video area and a click on it
+    // closes the panel. Taller than the room, its rows scroll.
+    if root.settings-open: PanelLayer {
         x: root.video-x;
         y: root.video-y;
         width: root.video-width;
         height: root.video-height;
-        background: Theme.c.scrim;
-
-        TouchArea {
-            clicked => { root.settings-open = false; }
-        }
+        compact: root.compact;
+        close => { root.settings-open = false; }
 
         SettingsPanel {
-            property <length> margin: root.compact ? 8px : 24px;
-            width: min(760px, parent.width - 2 * self.margin);
-            height: min(520px, parent.height - 2 * self.margin);
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
             compact: root.compact;
             close => { root.settings-open = false; }
         }
