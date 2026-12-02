@@ -5,40 +5,67 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T025 are done, green on Windows and CachyOS.
-The CachyOS clone is at `0f47c13` with T025's diff applied uncommitted (`/tmp/t025.patch`);
-to clean it, fetch a new bundle, show with `git diff FETCH_HEAD --stat` that its changes are in
-the new head (the auto-mode classifier refuses the reset until it sees nothing would be lost),
-then `git checkout -- . && git clean -fdq app/src && git reset --hard FETCH_HEAD`. `cargo deny`
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T026 are done (T026a open), green on Windows; T022–T025 on
+CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
+uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
+`git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
+refuses the reset until it sees nothing would be lost), then
+`git checkout -- . && git clean -fdq app/src && git reset --hard FETCH_HEAD`. `cargo deny`
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
 ## Done in the last session
 
-- T025: app/src/inputs.rs, the input hub (data-model.md "Audio routing", rewritten with the
-  rules): pure, tested; recording taps on endpoints, the preview session's input (asked, live
-  at its input's `Opened`, lost, closed and released at its `Closed` or after 1 s), capture
-  events, the monitor's lists and a timer in; `Open`, `Close`, `Route { tap, None | Preview |
-  Capture(n) }` out. An exclusive preview asked on a recorded input closes its capture stream
-  first and waits for its `Closed` like an older session (`ClosingKind::{Preview, Sound,
-  Capture}` replaces `own: bool`); a shared one lets the stream feed until the preview's input
-  is live. `Gone` reopens when the endpoint is listed again; other errors retry after 2 s.
-- app/src/sound.rs runs it: `Feed` and each capture stream's `CaptureFeed` hand packets to their
-  routed `Taps`; `record_input(endpoint, AudioInput, zero) -> TapId` and
-  `drop_record_input(tap)` wait for T026 (`expect(dead_code)`, as `RecordTap::ratio` for T032).
-  New `UserEvent::Capture { number, event }`; app.rs ticks `tick_inputs` / `next_inputs`.
-- app/src/sound/tap.rs: `RecordTap` (thread, bounded `std::sync::mpsc` channel plus a buffer
-  pool: the audio thread copies only, no new dependency), the `Follower`, and `Track`: the track
-  is continuous from the recording's zero (cut before zero or overlap, silence for gaps, and
-  silence up to 200 ms behind real time when no samples come, so the mux never waits).
-  T026 must drop the tap before `Recorder::stop`.
-- Tests: the hub's rules (17), `Track` (4), a tap thread, and an end-to-end one: a 44.1 kHz mono
-  input 50 ppm fast with a 1 s gap through a tap into a real `Recorder` (x264, 3 s): the track and
-  the mix end at 3.03 s, silence 1.03–2.01 s. app gains `gst-app` as a dev-dependency (workspace).
-- Checked: the app on CachyOS opens the C920's preview audio as before (the hub idle).
-- Found: the read-back audio starts ≈ 21 ms late (1024 samples: AAC priming, `avenc_aac`'s
-  delay not removed by an edit list?). T033's sync run (SC-003 ±20 ms) must measure it; if it is
-  real in players, the fix belongs in crates/record (shift the audio pts or write the delay).
+- Decision (maintainer, 2026-12-02), written into spec.md (US1 #1, US3 #7, FR-016–FR-018),
+  data-model.md, contracts/settings-file.md, research R12, plan.md, quickstart check 1 and
+  tasks T026, T029, T053: **the Audio list does not follow the video source**. Nothing is added
+  by itself (no "Device" kind, no paired audio, no automatic entry); the user adds the card's
+  audio as an input with **+ Add**, and the list stays across source changes and restarts. So
+  US1 needs **+ Add** with its **Inputs** group: moved into T029; T053 adds only the Apps group.
+  `AudioSourceKind::Device` removed from crates/settings (a `device` kind in a file is dropped
+  as unknown).
+- T026: app/src/app/device_source.rs, the device source behind T020's source-attach hook. The
+  device (the preview's, or `recording.device`) is held in the hub as `Recording` from Start to
+  the end of stream: the preview's open mode and range, or while closed its stored ones, or the
+  default mode for another device (T057 later). A device not playing at Start is opened for the
+  recording and Start waits for its `Playing` and range (`Hub::playing`, at most 5 s, else
+  "No source to record"). Tap of depth 2 into the feeder; each `Input` of the list recorded
+  through `Sound::record_input`; taps dropped and the device released before `Recorder::stop`
+  and when a start is refused. Session `Error` → `SourceMissing`; the reopened session's first
+  frame → `SourceBack`. "Preview hidden" gains "Recording continues" (pt-BR "A gravação
+  continua"). recording.rs `recorded_sources`/`tracks`: only inputs until T052 (System and apps
+  have no capture yet; an unfed track would stall the mux).
+- Checked by hand on Windows (ezcap + PS5, 2026-12-02): a recording of the preview's device
+  (34.6 s, tracks Mix and "HDMI (ezcap Live GAMER ULTRA)"); Start with the preview hidden (the
+  session opened for the recording, pipeline 74 ms after Start), preview shown and hidden while
+  recording (joins the session, its audio tap moves Preview ↔ Capture); the ezcap unplugged
+  19 s mid-recording: `missing: Gone`, reopened as session 3 with its tap, `back`, the file
+  60 fps throughout (1877 frames in 31.3 s, held frames meanwhile, two single-slot gaps after the
+  return).
+- Found and fixed after the first run: the files came out dark (Y 0–255 flagged limited).
+  `videoconvert` does not convert the range between YUV formats of one matrix (GStreamer 1.28
+  copies the planes; research R6 corrected). crates/record now declares a YUV input limited and
+  maps full range with a `videobalance` (exact 16–235 / 16–240), and `Recorder::set_input_range`
+  changes it in place; device_source.rs follows the recorded session's `Range` events (Auto's
+  inferred Full comes ≈ 0.5 s after `Playing`, so a Start with the preview hidden began
+  Limited). Tests in crates/record/tests/pipeline.rs (full → limited with x264 and, ignored,
+  NVENC; limited kept; the range changed while recording). Checked again on Windows: both
+  recordings (preview shown, preview hidden) at Y 12–237, colors as the preview (maintainer).
+- Decision (maintainer, 2026-12-02): the Record panel closes by itself when a recording begins
+  (`Started`); a refused or failed Start leaves it open. In spec.md (US1 #2, FR-003),
+  quickstart check 2 and the new task **T026a**, not built yet.
+- The maintainer finds the automatic bitrate's quality poor (12 Mbps at 1080p60 H.264); the
+  Quality category (T059) gives a choice. Revisit research R5's table there.
+- target/debug/capturax.toml has the ezcap's input in `[[recording.sources]]` (added by hand
+  until T029's **+ Add**).
+- Found: the files' caps read `framerate=60000/1001` though the plan's caps say 60/1 and the pts
+  step 1/60 s (the mux or the plain copy?). Look at it in T033 with the players.
+
+## Done before that
+
+- T025: app/src/inputs.rs (the input hub, pure, tested) run by app/src/sound.rs; recording taps
+  (app/src/sound/tap.rs: `RecordTap`, the `Follower`, `Track` continuous from zero). The
+  read-back audio starts ≈ 21 ms late (AAC priming?): T033's sync run must measure it.
 
 ## Done earlier
 
@@ -83,5 +110,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T026 (device source: video through the source hub, the paired input through
-`Sound::record_input`) or T027 (preview locks); T026 is the first with something to see.
+Phase 3 (US1): T026a (the panel closes at start, small), T027 (preview locks), then T028 (Devices tab) and T029 (Audio category with
+**+ Add** → Inputs); then T030–T032 and the maintainer's T033.
