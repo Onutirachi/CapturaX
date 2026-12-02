@@ -1,40 +1,34 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-01 23:30 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-01 23:59 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
 
 ## State
 
-Phase 1 done; Phase 2's pure tasks T009–T013 are committed (one commit each), with fmt, clippy,
-tests and `cargo deny` green on Windows and CachyOS. Next: T014–T015 (the pipeline with
-`copy_to_plain` and its tests), then T016, T017.
+Phase 1 done; Phase 2's pure tasks T009–T015 are committed (one commit each), with fmt, clippy
+and tests green on Windows and CachyOS (the CachyOS clone is now clean on the branch). `cargo
+deny` fails on a new advisory unrelated to this work: RUSTSEC-2026-0543, `chrono` unmaintained,
+through `i-slint-core` (no fix upstream; the maintainer decides whether to ignore it in
+`deny.toml`). Next: T016, T017.
 
 ## Done in the last session
 
-- T009 (`1746ece`): `Recording` (`[recording]`), `AudioSource`, `KnownApp`, `record_mode` and
-  `record_range` per device, with the contract's rules 1–6. `resolution`, `fps`, `bitrate` are
-  `Option<u32>` (none = native/automatic), written as integers or `"native"`/`"auto"`; a number
-  as text is read too. `[[recording.sources]]` and `[[recording.apps]]` entries are rebuilt on
-  write (keys unknown inside an entry are not kept; the table's are).
-- T010 (`ac8c392`): `auto_bitrate_kbps`, `gb_per_hour`, `file_name`. `crates/record::name` has
-  its own `LocalTime` (fields only); app's `screenshot::LocalTime` makes the time, T017/T020
-  convert.
-- T011 (`895645c`): one candidate list for both systems (R4's two columns; each system registers
-  only its own, so the boundary test needs no `cfg`). `probe_encoders` gives the validated list;
-  `order` makes the table and `mark_failed` works on the validated list, so a failed encoder's
-  next one takes its place (R4); contracts/record.md updated. The check runs
-  `videotestsrc ! NV12 ! videoconvert ! enc` (`openh264enc` takes only I420). Real tables:
-  Windows NVIDIA for H.264/HEVC/AV1 (AMF and `d3d12h264enc` also validate), 1.4 s in debug;
-  CachyOS NVIDIA H.264 and HEVC, no AV1, 0.6 s. `cargo test -p capturax-record -- --ignored
-  --nocapture` prints them. `va*` vendor: long name, else the presenting GPU's (untested: no VA
-  encoder on either PC).
-- T012 (`7783d34`): `Pacer` repeats after 1.5 intervals measured by **arrival** time, not pts (a
-  card's frames reach the tap tens of ms after capture; by pts every frame would look late);
-  repeats then keep the rate. `Feeder` pushes under its lock so repeats keep their order.
-- T013 (`0503dc9`): `crates/audio::follower` (PI loop, ω = 0.015 rad/s critically damped, error
-  low-passed over 10 s; restart past 100 ms off). Margins: 20 ppm for an hour peaks at 0.57 ms
-  (limit 1 ms); ±2 ms jitter moves the ratio 2.8 ppm (limit 5). `Samples::on_input` gains
-  `captured: Instant` (Windows `GetBuffer`'s QPC position; Linux `pw_stream_get_time` `now`
-  minus delay), unused by the preview.
+- T014 (`582cbc6`): `crates/record::pipeline` as research R3 draws it. `Plan` gains
+  `input_format` (`system_parts` waits for T051); `Recorder::zero()` is the pipeline's base time
+  (set by hand on the system clock), every pts is ns since it; `audio(i)` is an `Option`;
+  `Started` = the first buffer out of the video parser (an encoder failing on its first frame
+  gives `Failed(EncoderFailed)` first); `Failed` stops the pipeline and no `Finished` follows.
+  Live `appsrc`s (leaky past 1 s, never block a tap; `min-latency` 0, `max-latency` 10 s, else
+  `mp4mux`'s latency query fails), `audiomixer latency` 200 ms. Titles through `taginject`
+  (escaped). `copy_to_plain(path, free_bytes, on_done)`: free space comes in from the app (no OS
+  calls here); needs a `queue` per stream (the demuxer gives one track's fragment at a time and
+  the mux deadlocks without). `Feeder::halt` before EOS. **x264 now uses
+  `sliced-threads=true`** (research R4 updated): its frame threads held 47 frames on 32 threads,
+  and a killed recording lost about 2 s (FR-029).
+- T015 (`cb1943a`): `crates/record/tests/pipeline.rs`, 6 tests, about 30 s (the 1080p30 run is
+  real time): tracks, order, titles, durations, limited range (BT.709 and BT.601), `Finished`
+  28 ms after `stop()`, copy without `moof`, dropped copy, refused copy, killed file (≥ 3.9 s of
+  5 s: the last fragment is lost by design), mute (track silent, mix = the loud source),
+  openh264 (I420), unwritable folder.
 
 ## Decisions
 
@@ -46,6 +40,5 @@ None.
 
 ## Next step
 
-T014 (pipeline): mind that the video convert must let `openh264enc` negotiate I420 (not force
-NV12 when the encoder is Software openh264). The CachyOS clone has T009–T013 as uncommitted
-files on `3c64d75`: send a new bundle and `git checkout -f -B` the branch before testing there.
+T016 (folder and free space in `crates/platform`), then T017 (the recording state machine; map
+`Failed` while recording to `Finishing` and treat it as finished, since no `Finished` follows).
