@@ -764,6 +764,7 @@ dependencies = [
  "capturax-record",
  "capturax-settings",
  "clap",
+ "gstreamer",
  "log",
  "png",
  "pollster",

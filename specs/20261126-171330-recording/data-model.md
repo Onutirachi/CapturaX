@@ -113,10 +113,16 @@ Volumes (FR-022) change in any state and, while `Recording`, are sent to the pip
 
 | Call | Effect |
 |---|---|
-| `acquire(device, mode, range, consumer)` | The device's session if open (mode and range must match, as FR-024 guarantees), else opens one. Adds the consumer. |
-| `release(device, consumer)` | Removes the consumer; closes the session when none is left. |
-| `tap(device, consumer, on_buffer)` / `untap` | Adds or removes a recording or view tap (research R1). |
-| device monitor `Added(id)` with a session that lost its device | reopens it with the same mode and range and keeps the taps (FR-013a) |
+| `acquire(device, mode, range, consumer)` | The device's session if open (`Joined`, with what it reported so far: `Playing`, the range in use, the first frame; mode and range must match, as FR-024 guarantees, a mismatch is logged and the session's kept), else opens one (`Opened`). Adds the consumer; the preview joining sets `set_presenting(true)`, a session opened for another consumer starts with `set_presenting(false)`. |
+| `release(device, consumer)` | Removes the consumer and its tap; closes the session (taps first) when none is left; the preview leaving a session still held sets `set_presenting(false)`. |
+| `tap(device, consumer, depth, on_buffer)` | Adds the consumer's tap (one per consumer; research R1), kept to tap a reopened session; dropped by `release`. Its drops are summed across reopens. |
+| session `Error` | marks the session lost |
+| device monitor `Added(id)` with a lost session | reopens it with a new number, the same mode, range, taps and presenting state (FR-013a), before the preview handles the event |
+
+The hub numbers the sessions (frames and events carry the number). The app keeps the preview's
+own session number from its `Open` command and hands the preview only the events of the session
+the preview holds, under that number; on `Joined` it replays what the session reported, so the
+preview state machine sees the usual `Playing`, range and `FirstFrame` sequence.
 
 The preview's `Command::Open` and `Command::Close` become `acquire(…, Preview)` and
 `release(…, Preview)`. The preview state machine itself does not change, except that while its

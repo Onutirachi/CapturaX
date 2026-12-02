@@ -16,6 +16,7 @@ platform = { package = "capturax-platform", path = "../crates/platform" }
 capture = { package = "capturax-capture", path = "../crates/capture" }
 audio = { package = "capturax-audio", path = "../crates/audio" }
 record = { package = "capturax-record", path = "../crates/record" }
+gst.workspace = true
 slint.workspace = true
 winit.workspace = true
 bytemuck.workspace = true

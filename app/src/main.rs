@@ -21,6 +21,7 @@ mod screenshot;
 mod shadows;
 mod sound;
 mod sounds;
+mod sources;
 mod stats;
 mod theme;
 mod ui;

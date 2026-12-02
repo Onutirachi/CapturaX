@@ -26,6 +26,7 @@ use crate::present_log::{self, Event as LogEvent, Stage};
 use crate::preview::{self, Command, Preview, PreviewState};
 use crate::render::{Inbox, Presentation, Scene, VideoThread};
 use crate::sound::Sound;
+use crate::sources::Consumer;
 use crate::theme::{self, SystemTheme};
 use crate::ui::{
     Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, Texts, Theme as UiTheme, Ui,
@@ -146,6 +147,15 @@ pub enum UserEvent {
         saved: crate::recording::Saved,
         result: Result<(), record::pipeline::RecordError>,
     },
+}
+
+/// The device the preview holds in the source hub.
+struct Previewed {
+    device: String,
+    /// The preview's number for the session it asked for; its events reach the preview under it.
+    session: u64,
+    /// When the preview asked for it (SC-004).
+    asked: Instant,
 }
 
 /// The Audio select's menu and value last shown, whose rows the picks index.
@@ -376,8 +386,10 @@ pub struct App {
     relist_at: Instant,
     /// When microphone access is read next while the audio input is Blocked.
     audio_access_at: Instant,
-    /// The open device's session, and when it was asked for (SC-004).
-    session: Option<(capture::Session, Instant)>,
+    /// The capture sessions, shared by the preview and the recording (recording research R1).
+    sources: crate::sources::Hub<crate::sources::Sessions>,
+    /// The preview's device in the hub, its session number and when it was asked for (SC-004).
+    previewed: Option<Previewed>,
     /// The open device, for the `[source]` line of `--stats` (contracts/stats.md).
     source: Option<crate::stats::Source>,
     /// The video thread's summary of the last second, for the bubbles.
@@ -575,6 +587,20 @@ impl App {
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
         let preview_hidden = store.get().preview.hidden;
+        let sources = {
+            let inbox = Arc::clone(&inbox);
+            let proxy = sender.clone();
+            crate::sources::Hub::new(crate::sources::Sessions {
+                context: Box::new(|| capture::ErrorContext {
+                    windows: platform::IS_WINDOWS,
+                    access: Box::new(camera_access),
+                }),
+                on_frame: Arc::new(move |frame| inbox.send_frame(frame)),
+                on_event: Arc::new(move |session, event| {
+                    let _ = proxy.send_event(UserEvent::Session { session, event });
+                }),
+            })
+        };
         Self {
             options,
             process_start,
@@ -611,7 +637,8 @@ impl App {
             tick_wall: None,
             relist_at: Instant::now(),
             audio_access_at: Instant::now(),
-            session: None,
+            sources,
+            previewed: None,
             source: None,
             second: crate::stats::Summary::EMPTY,
             scene: None,
@@ -1007,28 +1034,17 @@ impl App {
                 // A new mode of the same device: the sound plays on (User Story 1 scenario 3).
                 let same = self.source.as_ref().is_some_and(|source| source.id == device.id);
                 self.close_video(!same);
+                let acquired = self.sources.acquire(&device, &mode, range, Consumer::Preview);
                 self.inbox.set_session(Some(crate::render::Feed {
-                    session,
+                    session: acquired.number(),
                     fps: mode.fps_f64(),
                     gpu_performance: true,
                 }));
-                let inbox = self.inbox.clone();
-                let proxy = self.proxy.clone();
-                let opened = capture::Session::open(
-                    &device,
-                    &mode,
-                    range,
+                self.previewed = Some(Previewed {
+                    device: device.id.clone(),
                     session,
-                    capture::ErrorContext {
-                        windows: platform::IS_WINDOWS,
-                        access: Box::new(camera_access),
-                    },
-                    move |frame| inbox.send_frame(frame),
-                    move |event| {
-                        let _ = proxy.send_event(UserEvent::Session { session, event });
-                    },
-                );
-                self.session = Some((opened, Instant::now()));
+                    asked: Instant::now(),
+                });
                 if let Some(sound) = &mut self.sound {
                     sound.video_opened(session, &device, &self.store.get());
                 }
@@ -1038,6 +1054,10 @@ impl App {
                     mode,
                     playing: None,
                 });
+                // A session the recording keeps plays already: the preview gets what it reported.
+                if let crate::sources::Acquired::Joined { number, seen } = acquired {
+                    self.joined(number, seen);
+                }
             }
             Command::Close => self.close_session(),
             Command::Relist => self.relist(false),
@@ -1051,8 +1071,8 @@ impl App {
             }
             Command::SaveHidden(hidden) => self.store.update(|s| s.preview.hidden = hidden),
             Command::SetRange(range) => {
-                if let Some((session, _)) = &self.session {
-                    session.set_range(range);
+                if let Some(previewed) = &self.previewed {
+                    self.sources.set_range(&previewed.device, range);
                 }
             }
             Command::SaveRange { id, name, range } => {
@@ -1537,37 +1557,58 @@ impl App {
         // The next device's bubbles wait for its own first second.
         self.second = crate::stats::Summary::EMPTY;
         self.info_ready = false;
-        if let Some((session, _)) = self.session.take() {
-            let number = session.id();
-            session.close();
+        if let Some(previewed) = self.previewed.take() {
+            // The session closes unless the recording keeps it (recording research R1).
+            self.sources.release(&previewed.device, Consumer::Preview);
             // The audio follows the video session (FR-018).
             if audio && let Some(sound) = &mut self.sound {
-                sound.video_closed(number, &self.store.get());
+                sound.video_closed(previewed.session, &self.store.get());
             }
         }
     }
 
-    /// A session event: the time from the choice to the first frame is logged (SC-004), then the
-    /// preview gets it.
-    fn session_event(&mut self, session: u64, event: capture::SessionEvent) {
-        if event == capture::SessionEvent::FirstFrame
-            && let Some((open, asked)) = &self.session
-            && open.id() == session
-        {
+    /// The preview joined a session that was already open (kept by the recording): it gets the
+    /// events the session sent before, under its own number.
+    fn joined(&mut self, number: u64, seen: crate::sources::Seen) {
+        log::info!("preview: joined the running session {number}");
+        if let Some((format, matrix)) = seen.playing {
+            self.session_event(number, capture::SessionEvent::Playing { format, matrix });
+        }
+        if let Some(range) = seen.range {
+            self.session_event(number, capture::SessionEvent::Range(range));
+        }
+        if seen.first_frame {
+            self.session_event(number, capture::SessionEvent::FirstFrame);
+        }
+    }
+
+    /// A session event: the hub keeps what it reports; for the preview's session, the time from
+    /// the choice to the first frame is logged (SC-004), then the preview gets it with its own
+    /// session number. Events of other sessions (a closed one, one only the recording holds) do
+    /// not reach the preview.
+    fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
+        self.sources.event(number, &event);
+        let Some(previewed) = &self.previewed else {
+            return;
+        };
+        if self.sources.number(&previewed.device) != Some(number) {
+            return;
+        }
+        let session = previewed.session;
+        if event == capture::SessionEvent::FirstFrame {
             log::info!(
-                "session {session}: first frame {:.0} ms after the choice",
-                asked.elapsed().as_secs_f64() * 1e3
+                "session {number}: first frame {:.0} ms after the choice",
+                previewed.asked.elapsed().as_secs_f64() * 1e3
             );
         }
-        let current = self.session.as_ref().is_some_and(|(open, _)| open.id() == session);
         let range = match &event {
-            capture::SessionEvent::Playing { format, matrix } if current => {
+            capture::SessionEvent::Playing { format, matrix } => {
                 if let Some(source) = &mut self.source {
                     source.playing = Some((*format, *matrix));
                 }
                 None
             }
-            capture::SessionEvent::Range(range) if current => Some(*range),
+            capture::SessionEvent::Range(range) => Some(*range),
             _ => None,
         };
         self.preview_event(preview::Event::Session { session, event });
@@ -2660,7 +2701,13 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::SystemTheme(theme) => self.system_theme_changed(theme.map(SystemTheme::from)),
-            UserEvent::Monitor(event) => self.preview_event(preview::Event::Monitor(event)),
+            UserEvent::Monitor(event) => {
+                // A session the recording keeps opens again before the preview sees the device.
+                if let capture::MonitorEvent::Added(device) = &event {
+                    self.sources.added(device);
+                }
+                self.preview_event(preview::Event::Monitor(event));
+            }
             UserEvent::Session { session, event } => self.session_event(session, event),
             UserEvent::Audio(event) => {
                 if let Some(sound) = &mut self.sound {
@@ -3009,6 +3056,7 @@ impl ApplicationHandler<UserEvent> for App {
         // ends with the process (`main` exits with `std::process::exit`).
         self.close_session();
         self.drop_recordings();
+        self.sources.close_all();
         if let Some(sound) = &mut self.sound {
             sound.quit();
         }
