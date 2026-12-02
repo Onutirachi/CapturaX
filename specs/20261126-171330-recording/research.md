@@ -250,8 +250,15 @@ the estimate against real files (variable bitrate stays near the target over 10 
 below, with the matrix, range and transfer written in the stream (`colorimetry` caps through to
 the encoder's VUI). A full-range source (as the preview reads it: the session's range in use,
 inferred when Auto) is converted to limited before the encoder. Device frames arrive in system
-memory: `videoconvert` with the input caps carrying the range does it (NV12, YUY2, I420 inputs;
-the conversion is in the same `videoconvert` that already turns YUY2 into the encoder's NV12).
+memory: a `videobalance` before the `videoconvert` does it (contrast 219/255, brightness
+16·219/255/256, saturation 224/255: Y 0–255 → 16–235, chroma 0–255 → 16–240, measured exact),
+and the input caps always declare limited range for YUV formats. `videoconvert` does **not**
+convert the range between YUV formats of the same matrix (GStreamer 1.28: NV12 full → NV12 or
+I420 limited copies the planes, Y 255 stays 255; found in T026, 2026-12-02, after the first
+recordings of the ezcap came out dark). The range follows the session's range in use while
+recording (`Recorder::set_input_range`, the balance changed in place): Auto's inferred range
+comes about 0.5 s after the session plays, and a reopened session infers it again. RGB inputs
+need no balance (`videoconvert` makes limited YUV from RGB).
 
 **Rationale**: players and editors widely ignore the full-range flag in H.264 and HEVC, which is
 exactly how full-range cards record with crushed or washed-out levels. Limited range everywhere
