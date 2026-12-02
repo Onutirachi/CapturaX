@@ -28,6 +28,7 @@ New table `[recording]` (the Recordings folder included), and additions to `[dev
 | `hotkeys.record` | key text | `Ctrl+Shift+F10` | FR-035 |
 | `hotkeys.recording_screenshot` | key text | `""` | FR-035 |
 | `overlay.bubbles` | adds kind `Recording` | bottom right, after the others, pinned | FR-034 |
+| `overlay.recording` | `time`, `size`, `time+size`, `rec` (the REC tag alone) | `time+size` | FR-034 |
 
 A window choice is never saved (FR-014): with `source = "screen"` on Windows and no listed
 screen matching `recording.screen`, and after a window choice, the tab and choice fall back to
@@ -137,7 +138,7 @@ R2) writing 48 kHz stereo blocks with their `pts` into the recording's `appsrc`.
 | Panel footer | **Start** | red dot, `HH:MM:SS`, size (`812 MB`, `1.4 GB`), **View in preview** (not for the preview's device), **Stop** (FR-003) |
 | Panel controls | enabled | locked except volumes (FR-004) |
 | Toolbar Mode, Color range | as today | locked, "In use by the recording", when the preview's device is recorded (FR-024) |
-| Recording bubble | hidden | red dot + `HH:MM:SS` (FR-034) |
+| Recording bubble | hidden | orange **REC** tag + time, size or both, per `overlay.recording` (FR-034) |
 | Tray icon / menu | idle icon / **Record** | recording icon / **Stop recording** (FR-037, FR-038) |
 | Taskbar | no overlay | red dot overlay (Windows, FR-038) |
 

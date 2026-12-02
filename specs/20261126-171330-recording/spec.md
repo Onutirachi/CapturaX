@@ -110,7 +110,8 @@ preview statistics with a run without recording, and play the file.
    within 1 s, **Start** becomes **Stop** (red), and the footer shows a red dot, the time and the
    file size, updated every second.
 3. **Given** recording runs, **When** the user closes the panel, **Then** recording continues; the
-   dock's Record button shows the recording state and the recording info bubble shows the time.
+   dock's Record button shows the recording state and the recording info bubble shows the time and
+   the size.
 4. **Given** recording runs, **When** the user presses Ctrl+Shift+F10 (or **Stop**), **Then** the
    recording ends within 2 s, the file is made into a plain MP4 and a notice says "Recording
    saved" with **Show**, which opens the
@@ -461,9 +462,13 @@ them with a game focused.
 - **FR-033**: The settings' **Folders** category MUST gain a **Recordings** row beside
   **Screenshots**, the same row (Change, Open, Reset), default the user's Videos folder as the system
   defines it, plus `CapturaX` (roadmap #9).
-- **FR-034**: An info bubble for the recording (F42) MUST join the bubbles while recording: a red
-  dot and the elapsed time, with the bubbles' pin, corner and order (spec #6), default bottom
-  right after the others, pinned.
+- **FR-034**: An info bubble for the recording (F42) MUST join the bubbles while recording: an
+  orange **REC** tag (the accent fill with its ink, the mode tags' shape) and what its display
+  shows, chosen from its menu like the other bubbles' displays (preview extras FR-016a, FR-017):
+  **Time** (`HH:MM:SS`), **Size** (`812 MB`, `1.4 GB`), **Time and size** (`00:12:34 · 1.4 GB`,
+  the default) or **REC only** (the tag alone, the elapsed time kept as its accessible label;
+  maintainer, 2026-12-03), saved as `overlay.recording`; with the bubbles' pin, corner, drag and order
+  (spec #6), default bottom right after the others, pinned (maintainer, 2026-12-02).
 
 **Hotkeys and status (F48, F50, F51)**
 

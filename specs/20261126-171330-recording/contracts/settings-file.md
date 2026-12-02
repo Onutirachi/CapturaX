@@ -39,6 +39,9 @@ record_range = "auto"              # auto | full | limited
 record = "Ctrl+Shift+F10"
 recording_screenshot = ""
 
+[overlay]
+recording = "time+size"            # time | size | time+size | rec: what the recording bubble shows
+
 [overlay.bubbles]                  # the existing arrangement gains the kind "recording"
 ```
 
@@ -58,4 +61,4 @@ Rules:
 7. Hotkeys: the screenshot spec's rules, except rule 3: two actions may now share a key (FR-036,
    data-model.md "Hotkey binding").
 8. `overlay.bubbles`: a file without the kind `recording` places it last at the bottom right,
-   pinned (FR-034).
+   pinned (FR-034). `overlay.recording`: an unknown or missing value reads as `time+size`.
