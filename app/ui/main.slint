@@ -84,6 +84,8 @@ export component AppWindow inherits Window {
     // The toolbar's choices for the open device (components/toolbar.slint), set by Rust.
     in property <bool> device-open;
     in property <bool> modes-reachable;
+    // The toolbar's device is recorded: Mode and Color range are locked (recording FR-024).
+    in property <bool> choices-locked;
     in property <[MenuItem]> devices;
     in property <string> device-missing;
     in-out property <int> device: -1;
@@ -379,6 +381,7 @@ export component AppWindow inherits Window {
                 focusable: !root.panel-open;
                 device-open: root.device-open;
                 modes-reachable: root.modes-reachable;
+                locked: root.choices-locked;
                 devices: root.devices;
                 device-missing: root.device-missing;
                 device <=> root.device;

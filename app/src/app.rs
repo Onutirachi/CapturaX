@@ -830,6 +830,7 @@ impl App {
         self.ui
             .app
             .set_device_missing(self.preview.missing_name().unwrap_or_default().into());
+        self.show_locks();
         if self.menus.as_ref() == Some(&menus) {
             return;
         }
@@ -855,6 +856,15 @@ impl App {
             self.show_range();
         }
         self.request_redraw();
+    }
+
+    /// Locks the toolbar's Mode and Color range while its device is recorded (recording FR-024).
+    fn show_locks(&mut self) {
+        let locked = self.preview.locked();
+        if self.ui.app.get_choices_locked() != locked {
+            self.ui.app.set_choices_locked(locked);
+            self.request_redraw();
+        }
     }
 
     /// Shows the color range of the toolbar's device.

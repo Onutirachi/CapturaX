@@ -232,6 +232,9 @@ pub struct Preview {
     access: AccessReader,
     /// Camera access read off since the blocked state showed: access read on then reopens once.
     access_was_denied: bool,
+    /// The device the recording holds (recording FR-024), set by the app: while it is the
+    /// toolbar's device, its mode and color range are locked ([`Self::locked`]).
+    recorded: Option<String>,
 }
 
 impl Preview {
@@ -393,6 +396,19 @@ impl Preview {
             .then(|| self.name(id))
     }
 
+    /// The device the recording holds, `None` when none (recording FR-024).
+    pub fn set_recorded(&mut self, device: Option<String>) {
+        self.recorded = device;
+    }
+
+    /// The toolbar's device is the one recorded: its Mode and Color range are locked and
+    /// [`Event::ChooseMode`] and [`Event::ChooseRange`] are refused (recording FR-024).
+    pub fn locked(&self) -> bool {
+        self.recorded
+            .as_deref()
+            .is_some_and(|recorded| self.shown_device() == Some(recorded))
+    }
+
     /// The mode menu can be used ([`Self::mode_device`]).
     pub fn modes_reachable(&self) -> bool {
         self.mode_device().is_some()
@@ -506,6 +522,9 @@ impl Preview {
                 } else {
                     self.open_device(&id, true, None, settings, &mut out);
                 }
+            }
+            Event::ChooseMode(_) | Event::ChooseRange(_) if self.locked() => {
+                log::info!("preview: the device is recorded; its mode and color range are locked");
             }
             Event::ChooseMode(choice) => self.choose_mode(choice, settings, &mut out),
             Event::ChooseRange(range) if self.preview_hidden => {
@@ -2089,6 +2108,53 @@ mod tests {
         assert_eq!(p.range(&settings).0, RangeChoice::Auto);
         // The same choice again does nothing.
         assert!(p.handle(Event::ChooseRange(RangeChoice::Auto), &settings).is_empty());
+    }
+
+    #[test]
+    fn mode_and_range_are_locked_while_the_device_is_recorded() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
+        p.handle(first_frame(session), &settings);
+        // Another device recorded: the preview's own stays free.
+        p.set_recorded(Some("cam".into()));
+        assert!(!p.locked());
+
+        p.set_recorded(Some("card".into()));
+        assert!(p.locked());
+        assert!(p.handle(Event::ChooseMode(choice("1280x720@60")), &settings).is_empty());
+        assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
+        assert_eq!(p.session(), Some(session));
+        assert_eq!(p.range(&settings).0, RangeChoice::Auto);
+
+        // The device choice stays free; the other device's choices are not locked.
+        let cam = opened(&p.handle(Event::ChooseDevice("cam".into()), &settings))
+            .unwrap()
+            .2;
+        assert!(!p.locked());
+        assert!(has(&p.handle(Event::ChooseRange(RangeChoice::Full), &settings), |c| {
+            matches!(c, Command::SetRange(RangeChoice::Full))
+        }));
+        assert_eq!(p.session(), Some(cam));
+
+        // Back on the recorded device, then the recording ends: free again.
+        p.handle(Event::ChooseDevice("card".into()), &settings);
+        assert!(p.locked());
+        p.set_recorded(None);
+        assert!(!p.locked());
+        assert!(opened(&p.handle(Event::ChooseMode(choice("1280x720@60")), &settings)).is_some());
+    }
+
+    #[test]
+    fn a_hidden_preview_locks_the_recorded_device_it_would_open() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        p.handle(listed(vec![card()]), &settings);
+        p.handle(Event::HidePreview, &settings);
+        p.set_recorded(Some("card".into()));
+        assert!(p.locked());
+        assert!(p.handle(Event::ChooseMode(choice("1280x720@60")), &settings).is_empty());
+        assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
     }
 
     #[test]

@@ -89,6 +89,8 @@ impl App {
         if !self.sources.holds(&device.id, Consumer::Recording) {
             self.sources.acquire(&device, &mode, range, Consumer::Recording);
         }
+        self.preview.set_recorded(Some(device.id.clone()));
+        self.show_locks();
         let held = self.recordings.device.get_or_insert_with(|| HeldDevice {
             id: device.id.clone(),
             waiting: None,
@@ -177,6 +179,8 @@ impl App {
         }
         self.sources.release(&held.id, Consumer::Recording);
         log::info!("recording: {} released", held.id);
+        self.preview.set_recorded(None);
+        self.show_locks();
     }
 
     /// An event of session `number` of `device`, for the device the recording holds: the wait of

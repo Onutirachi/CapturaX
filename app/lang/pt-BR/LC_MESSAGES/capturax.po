@@ -557,6 +557,9 @@ msgstr "Ver no preview"
 msgid "Locked while recording"
 msgstr "Travado durante a gravação"
 
+msgid "In use by the recording"
+msgstr "Em uso pela gravação"
+
 msgid "{} · {}"
 msgstr "{} · {}"
 

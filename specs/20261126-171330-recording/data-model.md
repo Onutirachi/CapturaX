@@ -91,7 +91,7 @@ State: `Idle`, `Starting { plan }`, `Recording { started, path, size, missing_si
 | Event | Idle | Starting | Recording | Finishing |
 |---|---|---|---|---|
 | `Start` (button) | Checks: folder creatable, ≥ 1 GB free, a source available, an encoder. Refused: notice, stays `Idle`. Else → `Starting`, commands `BuildPipeline`, `OpenSources` (the sources attach to the built recorder). | ignored | ignored | ignored |
-| `PipelineStarted` | — | → `Recording`; `ShowStatus`; dock, tray, taskbar, bubble on; Mode and Color range of the preview locked when its device is recorded | — | — |
+| `PipelineStarted` | — | → `Recording`; `ShowStatus`; dock, tray, taskbar, bubble on | — | — |
 | `PipelineFailed(e)` | — | → `Idle`; notice with the reason (encoder failed, …); encoder marked failed when it was the encoder | → `Finishing { Error }` | — |
 | `Stop` (button, hotkey, tray) | hotkey/tray: open the panel (FR-035) | cancel → `Idle` | → `Finishing { User }`; command `SendEos` | ignored |
 | `WindowClosed` | — | → `Idle` | → `Finishing { WindowClosed }` | — |
@@ -99,7 +99,7 @@ State: `Idle`, `Starting { plan }`, `Recording { started, path, size, missing_si
 | `WriteFailed(DiskFull or NotWritable)` | — | → `Idle` | → `Finishing { DiskFull or NotWritable }` | — |
 | `SourceMissing` / `SourceBack` | — | — | sets / clears `missing_since`, adds to `missing_total` | — |
 | `Tick` (1 s) | — | — | elapsed and file size for the footer and the bubble | — |
-| `Finished` | — | — | — | → `Idle`; status off; locks released; command `Copy { path, notice }` (the notice: the name, the reason, "Source missing for …" when `missing_total > 0`) |
+| `Finished` | — | — | — | → `Idle`; status off; command `Copy { path, notice }` (the notice: the name, the reason, "Source missing for …" when `missing_total > 0`) |
 | `Copied { notice }` (any state) | notice "Recording saved" with **Show** | same | same | same |
 | `Quit` | quit | → `Idle`, quit | → `Finishing { Quit }`, quit after `Finished` (at most 5 s) | quit after `Finished` |
 
@@ -127,7 +127,10 @@ preview state machine sees the usual `Playing`, range and `FirstFrame` sequence.
 The preview's `Command::Open` and `Command::Close` become `acquire(…, Preview)` and
 `release(…, Preview)`. The preview state machine itself does not change, except that while its
 device is recorded, `ChooseMode` and `ChooseRange` are refused (FR-024; the toolbar locks them
-first).
+first). The device source tells the preview which device it holds (`set_recorded`): from Start,
+the wait for the device to play included, to the device's release before the end of stream or
+after a refused start; the lock applies while that device is the toolbar's (open, or while hidden
+the one showing would open).
 
 ## Audio routing (`app/src/inputs.rs`, `app/src/sound.rs`, `app/src/sound/tap.rs`)
 
