@@ -94,10 +94,13 @@ pub enum CaptureTarget {
     App(String),
 }
 pub enum CaptureEvent {
+    /// `format`: what the device runs in; each `on_samples` call carries the samples' own.
     Opened { format: Format },
     /// Windows System and App: a stream for one process tree joined or left (the caller adds or
-    /// removes a mixer input). `part` identifies it in `on_part`.
+    /// removes a mixer input). `part` identifies it in `on_samples`.
     PartAdded(u64), PartRemoved(u64),
+    /// Final: a capture is not reopened (the device left: `Gone`); the caller opens a new one.
+    /// `System` and `App` report `Unsupported` until US3 (T049, T050).
     Error(AudioError),
     Closed,
 }

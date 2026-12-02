@@ -100,37 +100,49 @@ pub struct Session {
     shared: Arc<Shared>,
     /// None for an output-only session.
     input: Option<Sender<Open>>,
-    output: Sender<Open>,
+    /// None for an input-only session (a capture, recording research R12).
+    output: Option<Sender<Open>>,
 }
 
 impl Session {
     pub fn open(request: SessionRequest, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
+        let input = request.input.map(|input| Open {
+            device: Some(input),
+            exclusive: request.input_exclusive,
+        });
+        let output = Open {
+            device: request.output,
+            exclusive: request.output_exclusive,
+        };
+        Self::start(request.number, input, Some(output), samples, on_event)
+    }
+
+    /// An input alone, shared (recording research R12): only the `audio-in` thread runs.
+    pub fn open_input(number: u64, input: String, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
+        let input = Open {
+            device: Some(input),
+            exclusive: false,
+        };
+        Self::start(number, Some(input), None, samples, on_event)
+    }
+
+    fn start(
+        number: u64,
+        input: Option<Open>,
+        output: Option<Open>,
+        samples: Arc<dyn Samples>,
+        on_event: OnSessionEvent,
+    ) -> Self {
         let shared = Arc::new(Shared {
-            number: request.number,
+            number,
             samples,
             on_event,
             stop: AtomicBool::new(false),
-            running: AtomicUsize::new(if request.input.is_some() { 2 } else { 1 }),
+            running: AtomicUsize::new(usize::from(input.is_some()) + usize::from(output.is_some())),
             rates: [AtomicU32::new(0), AtomicU32::new(0)],
         });
-        let input = request.input.map(|input| {
-            spawn(
-                Side::Input,
-                Open {
-                    device: Some(input),
-                    exclusive: request.input_exclusive,
-                },
-                &shared,
-            )
-        });
-        let output = spawn(
-            Side::Output,
-            Open {
-                device: request.output,
-                exclusive: request.output_exclusive,
-            },
-            &shared,
-        );
+        let input = input.map(|open| spawn(Side::Input, open, &shared));
+        let output = output.map(|open| spawn(Side::Output, open, &shared));
         Self { shared, input, output }
     }
 
@@ -144,11 +156,14 @@ impl Session {
         }
     }
 
+    /// Ignored by an input-only session.
     pub fn reopen_output(&self, output: Option<String>, exclusive: bool) {
-        let _ = self.output.send(Open {
-            device: output,
-            exclusive,
-        });
+        if let Some(sender) = &self.output {
+            let _ = sender.send(Open {
+                device: output,
+                exclusive,
+            });
+        }
     }
 
     pub fn close(&self) {

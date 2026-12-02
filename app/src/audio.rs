@@ -987,9 +987,10 @@ impl AudioController {
                         self.state = Some(match error {
                             AudioError::Gone => AudioState::Opening,
                             AudioError::InUse => AudioState::Held(name),
-                            AudioError::Blocked | AudioError::Format | AudioError::Failed(_) => {
-                                AudioState::Failed(name)
-                            }
+                            AudioError::Blocked
+                            | AudioError::Format
+                            | AudioError::Unsupported
+                            | AudioError::Failed(_) => AudioState::Failed(name),
                         });
                     }
                 }
@@ -1015,7 +1016,7 @@ impl AudioController {
                         AudioState::Blocked
                     }
                     AudioError::InUse => AudioState::Held(name),
-                    AudioError::Format | AudioError::Failed(_) => AudioState::Failed(name),
+                    AudioError::Format | AudioError::Unsupported | AudioError::Failed(_) => AudioState::Failed(name),
                 });
             }
             SessionEvent::Closed { .. } => {}

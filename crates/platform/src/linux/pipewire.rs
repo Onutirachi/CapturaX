@@ -22,6 +22,9 @@
 //! that is not there is `Gone` and never replaced by the default. The streams belong to the
 //! connection: when it is lost each side reports `Failed`, and the app's retry opens them on the
 //! new one.
+//!
+//! A capture (recording research R12) is a session with an input alone: its stream is outside the
+//! preview's group and asks the graph for no short quantum, as a recording has no use for one.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -61,6 +64,10 @@ const LATENCY: &str = "128/48000";
 /// `node.group` of both streams: PipeWire schedules a group under one driver.
 const GROUP: &str = "capturax.preview";
 
+/// `node.latency` of a capture's stream: 1024 frames, the graph's usual quantum, so a recording
+/// never makes the graph run faster than it otherwise would.
+const CAPTURE_LATENCY: &str = "1024/48000";
+
 /// Room, in frames, of the buffer the samples pass through between PipeWire and [`Samples`]; a
 /// larger cycle makes it grow once.
 const SCRATCH_FRAMES: usize = 8192;
@@ -91,8 +98,9 @@ pub(super) enum Command {
     Watch(u64, OnAudioEvent),
     /// Stop reporting to the watcher with this number.
     Unwatch(u64),
-    /// Open a session's two sides.
+    /// Open a session's sides.
     Open {
+        sides: Sides,
         request: SessionRequest,
         samples: Arc<dyn Samples>,
         on_event: OnSessionEvent,
@@ -182,10 +190,11 @@ fn run(
             Command::Watch(number, on_event) => reports.watch(number, on_event),
             Command::Unwatch(number) => reports.unwatch(number),
             Command::Open {
+                sides,
                 request,
                 samples,
                 on_event,
-            } => sessions.open(request, samples, on_event),
+            } => sessions.open(sides, request, samples, on_event),
             Command::Reopen { number, side, target } => sessions.reopen(number, side, target),
             Command::Close(number) => sessions.close(number),
             Command::Running(serial) => sessions.running(serial),
@@ -619,11 +628,48 @@ struct Sessions {
     commands: pw::channel::Sender<Command>,
 }
 
+/// Which sides a session has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sides {
+    /// The preview's input and output.
+    Both,
+    /// The app's sounds (screenshot research R10): the input is never opened.
+    OutputOnly,
+    /// A capture (recording research R12): the output is never opened.
+    InputOnly,
+}
+
+impl Sides {
+    pub(super) fn of(request: &SessionRequest) -> Self {
+        if request.input.is_some() {
+            Self::Both
+        } else {
+            Self::OutputOnly
+        }
+    }
+
+    pub(super) fn has(self, side: Side) -> bool {
+        match self {
+            Self::Both => true,
+            Self::OutputOnly => side == Side::Output,
+            Self::InputOnly => side == Side::Input,
+        }
+    }
+
+    /// The sides, the input first.
+    pub(super) fn list(self) -> &'static [Side] {
+        match self {
+            Self::Both => &[Side::Input, Side::Output],
+            Self::OutputOnly => &[Side::Output],
+            Self::InputOnly => &[Side::Input],
+        }
+    }
+}
+
 struct Session {
     samples: Arc<dyn Samples>,
     on_event: OnSessionEvent,
-    /// An output-only session (screenshot research R10): its input is never opened.
-    output_only: bool,
+    sides: Sides,
     input: Wanted,
     output: Wanted,
 }
@@ -726,13 +772,18 @@ impl Sessions {
         }
     }
 
-    fn open(self: &Rc<Self>, request: SessionRequest, samples: Arc<dyn Samples>, on_event: OnSessionEvent) {
+    fn open(
+        self: &Rc<Self>,
+        sides: Sides,
+        request: SessionRequest,
+        samples: Arc<dyn Samples>,
+        on_event: OnSessionEvent,
+    ) {
         let number = request.number;
-        let output_only = request.input.is_none();
         let session = Session {
             samples,
             on_event,
-            output_only,
+            sides,
             input: Wanted::new(request.input),
             output: Wanted::new(request.output),
         };
@@ -746,10 +797,9 @@ impl Sessions {
             }
         }
         // The capture first, as the probe: it runs first in the cycle.
-        if !output_only {
-            self.open_side(number, Side::Input);
+        for &side in sides.list() {
+            self.open_side(number, side);
         }
-        self.open_side(number, Side::Output);
     }
 
     fn reopen(self: &Rc<Self>, number: u64, side: Side, target: Option<String>) {
@@ -758,7 +808,7 @@ impl Sessions {
             let Some(session) = list.get_mut(&number) else {
                 return;
             };
-            if side == Side::Input && session.output_only {
+            if !session.sides.has(side) {
                 return;
             }
             let wanted = session.side(side);
@@ -787,22 +837,23 @@ impl Sessions {
     /// connection's first list; reports the error when it cannot.
     fn open_side(self: &Rc<Self>, number: u64, side: Side) {
         let state = self.state.borrow().upgrade();
-        let (target, samples, on_event) = {
+        let (target, samples, on_event, capture) = {
             let mut list = self.list.borrow_mut();
             let Some(session) = list.get_mut(&number) else {
                 return;
             };
             let (samples, on_event) = (session.samples.clone(), session.on_event.clone());
+            let capture = session.sides == Sides::InputOnly;
             let wanted = session.side(side);
             wanted.waiting = state.as_ref().is_some_and(|state| !state.listed.get());
             if wanted.waiting {
                 return;
             }
-            (wanted.target.clone(), samples, on_event)
+            (wanted.target.clone(), samples, on_event, capture)
         };
         // Not while the list is borrowed: connecting a stream calls its listener.
         let result = match state {
-            Some(state) => self.stream(&state, side, target.as_deref(), samples),
+            Some(state) => self.stream(&state, side, capture, target.as_deref(), samples),
             None => Err(AudioError::Failed("PipeWire is not running".into())),
         };
         match result {
@@ -815,16 +866,19 @@ impl Sessions {
         }
     }
 
-    /// Creates and connects a side's stream with the properties of research R3. `target` is the
-    /// node's `node.name`; None leaves the choice to PipeWire, which follows the default output.
+    /// Creates and connects a side's stream with the properties of research R3, or a capture's
+    /// (`capture`: outside the preview's group, the usual quantum). `target` is the node's
+    /// `node.name`; None leaves the choice to PipeWire, which follows the default output.
     fn stream(
         self: &Rc<Self>,
         state: &State,
         side: Side,
+        capture: bool,
         target: Option<&str>,
         samples: Arc<dyn Samples>,
     ) -> Result<Stream, AudioError> {
         let (flow, direction, category, name) = match side {
+            Side::Input if capture => (Flow::Input, Direction::Input, "Capture", "Recording input"),
             Side::Input => (Flow::Input, Direction::Input, "Capture", "Preview audio input"),
             Side::Output => (Flow::Output, Direction::Output, "Playback", "Preview audio"),
         };
@@ -849,10 +903,15 @@ impl Sessions {
         let mut properties = properties! {
             *pw::keys::MEDIA_TYPE => "Audio",
             *pw::keys::MEDIA_CATEGORY => category,
-            *pw::keys::MEDIA_ROLE => "Game",
-            *pw::keys::NODE_LATENCY => LATENCY,
-            *pw::keys::NODE_GROUP => GROUP,
         };
+        if capture {
+            properties.insert(*pw::keys::MEDIA_ROLE, "Production");
+            properties.insert(*pw::keys::NODE_LATENCY, CAPTURE_LATENCY);
+        } else {
+            properties.insert(*pw::keys::MEDIA_ROLE, "Game");
+            properties.insert(*pw::keys::NODE_LATENCY, LATENCY);
+            properties.insert(*pw::keys::NODE_GROUP, GROUP);
+        }
         if let Some(target) = target {
             properties.insert(*pw::keys::TARGET_OBJECT, target);
         }
