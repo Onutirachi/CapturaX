@@ -42,6 +42,8 @@ jobs:
 
       # gstreamer1.0-plugins-base: videotestsrc, videoconvert and appsink for the capture
       # pipeline tests (device preview); the Windows installer already ships them.
+      # gstreamer1.0-plugins-good (mp4mux), -ugly (x264enc), -bad (openh264enc where packaged)
+      # and gstreamer1.0-libav (avenc_aac): the recording pipeline tests.
       # libpipewire-0.3-dev and clang: the pipewire crate builds its bindings with bindgen
       # (preview audio research R14).
       - name: Install system libraries (Linux)
@@ -50,6 +52,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly gstreamer1.0-plugins-bad \
+            gstreamer1.0-libav \
             libxkbcommon-dev libwayland-dev libdbus-1-dev libfontconfig1-dev \
             libpipewire-0.3-dev clang
 

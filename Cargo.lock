@@ -827,6 +827,7 @@ dependencies = [
  "gstreamer-audio",
  "gstreamer-video",
  "log",
+ "tempfile",
 ]
 
 [[package]]

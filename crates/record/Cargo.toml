@@ -13,3 +13,6 @@ gst-app.workspace = true
 gst-audio.workspace = true
 gst-video.workspace = true
 log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
