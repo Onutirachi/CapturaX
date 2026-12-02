@@ -311,6 +311,15 @@ item here when it is found (with the date), instead of fixing it inside an unrel
 - Event notices show above an open panel (settings or Record) and its backdrop, every kind, not
   only the recording's over the Record panel; today the others stay dimmed under the panels
   (app shell FR-027 and main.slint's `event-notice-above`; maintainer, 2026-12-02).
+- Every scrollable area (the settings categories, the Record panel's lists, the menus, the Log)
+  shows that it scrolls (a scroll bar or a fade at the cut edge while there is more) and scrolls
+  smoothly with the wheel; today the Record panel's Audio list with many sources gives no sign
+  that there is more below (maintainer, 2026-12-02).
+- Long names (devices, inputs, windows, apps) stay on one line instead of wrapping: cut with an
+  ellipsis and, on hover or keyboard focus, scrolled sideways to show the whole name (as a
+  marquee), in rows, menus, selects and bubbles (maintainer, 2026-12-02).
+- Segmented controls (two or three choices, as **Color range** and the shadow options) slide
+  their chosen fill to the new choice instead of jumping (maintainer, 2026-12-02).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the

@@ -5,7 +5,7 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T028 are done, green on Windows; T022–T025 on
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -15,6 +15,30 @@ still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`,
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
 ## Done in the last session
+
+- T029: the Audio category. app/src/record_panel.rs (pure, tested): `audio_rows` (System's
+  switch, volume and excluded names, a known app's name else its key capitalized; the sources;
+  the inputs not in the list; `full` at 7 sources + System), `add_input`, `remove_source`.
+  app/src/recording.rs `recorded_index` (list index → the plan's source number, for
+  `Recorder::set_volume`). `AudioController::inputs()`. The new app/src/app/record_audio.rs:
+  `show_record_audio` (from `show_menus`, reset by `reset_menus`), `AudioUi` (System, volumes,
+  remove, add; all but the volumes refused unless idle; a recorded source's volume sent at once,
+  System's only saved until T052). record-panel.slint: column heads, `SystemRow` (line "Except
+  …" or "Off", slider disabled while off, held switch), `SourceRow` (name, "Input"/"App", volume,
+  trash button), `VolumeControl` (the toolbar's `Slider`, now exported with `enabled`, plus focus
+  and keys ±5, Home, End, and the %), `AddRow` (menu: header **Inputs** then the inputs;
+  disabled while recording, at 8 with the tooltip "Up to 8 sources", with nothing to add with
+  the tooltip "No inputs").
+  `plus.svg`, `trash.svg` (Tabler). pt-BR texts. The panel preview opens on Audio with samples.
+  Checked by hand on Windows (maintainer, 2026-12-02): add, remove, volumes, System off, kept
+  across a restart, the lock while recording, two inputs recorded with each volume lowered
+  mid-recording, pt-BR. The hand-added ezcap entry in target/debug/capturax.toml was removed
+  before the test and added again with **+ Add**.
+- Decisions (maintainer, 2026-12-02): with nothing to add, **+ Add** is disabled with the
+  tooltip "No inputs" (spec.md FR-017 and edge cases); "Off" reads "Desligado" in pt-BR
+  everywhere (the ambient light and shadow options too).
+
+## Done before that (2026-12-02)
 
 - T028: the Devices tab. app/src/record_panel.rs (pure, tested) builds the rows from
   `preview::device_item` (split out of `device_items`, the toolbar's menu uses it too): name,
@@ -92,8 +116,6 @@ upstream; the maintainer decides whether to ignore it in `deny.toml`).
   quickstart check 2 and the new task **T026a**, not built yet.
 - The maintainer finds the automatic bitrate's quality poor (12 Mbps at 1080p60 H.264); the
   Quality category (T059) gives a choice. Revisit research R5's table there.
-- target/debug/capturax.toml has the ezcap's input in `[[recording.sources]]` (added by hand
-  until T029's **+ Add**).
 - Found: the files' caps read `framerate=60000/1001` though the plan's caps say 60/1 and the pts
   step 1/60 s (the mux or the plain copy?). Look at it in T033 with the players.
 
@@ -146,5 +168,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T029 (Audio category with **+ Add** → Inputs, reusing panel-rows.slint); then
-T030–T032 and the maintainer's T033.
+Phase 3 (US1): T030 (Recording bubble), T031 (Record hotkey), T032 (`[record]` stats line), then
+the maintainer's T033.
