@@ -5,7 +5,7 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T027 are done, green on Windows; T022–T025 on
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T028 are done, green on Windows; T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -15,6 +15,26 @@ still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`,
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
 ## Done in the last session
+
+- T028: the Devices tab. app/src/record_panel.rs (pure, tested) builds the rows from
+  `preview::device_item` (split out of `device_items`, the toolbar's menu uses it too): name,
+  the mode it will record in (the preview's device its stored mode, another its default until
+  T057) with its tags, the **Preview** tag, the check on the chosen device (the recorded one
+  while recording, else `recording.device`, the preview's when empty). A pick saves
+  `source = "device"` and `device = ""` for the preview's device, else its id (data-model.md);
+  refused unless idle. app.rs `show_record_devices` (from `show_menus`, `reset_menus` and
+  `show_recording`) and `pick_record_device`; `RecordUi::Device(index)`. record-panel.slint:
+  the **Devices** tab, `DeviceRow` (click, Enter/Space, dimmed and disabled while recording),
+  "No devices" with the preview's texts. `Rows`, `Row` and `Tabs` moved from settings-panel.slint
+  to the new components/panel-rows.slint. `check.svg` (Tabler). pt-BR "Dispositivos". The panel
+  preview file has sample rows; `slint-viewer --check` and `--screenshot` work without a window
+  (the panel's surface does not show in its screenshots, already so at HEAD). Checked by hand on
+  Windows (maintainer, 2026-12-02): the rows, the mode following the toolbar, a device plugged in
+  while the panel shows, the choice kept across a restart, the lock while recording, pt-BR.
+- Decision (maintainer, 2026-12-02): every event notice should show above an open panel, not only
+  the recording's over the Record panel; noted in docs/roadmap.md #17 (UI review), not done here.
+
+## Done before that (2026-12-02)
 
 - T027: `Preview::set_recorded(Option<id>)` / `locked()` (app/src/preview.rs, tested): while the
   toolbar's device (open, or while hidden the one showing would open) is the recorded one,
@@ -126,5 +146,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T028 (Devices tab) and T029 (Audio category with
-**+ Add** → Inputs); then T030–T032 and the maintainer's T033.
+Phase 3 (US1): T029 (Audio category with **+ Add** → Inputs, reusing panel-rows.slint); then
+T030–T032 and the maintainer's T033.

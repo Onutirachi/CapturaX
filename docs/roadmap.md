@@ -308,6 +308,9 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   screen (maintainer, 2026-12-02). Likely the same cause as the item above.
 - Fullscreen: the pointer hides together with the controls and comes back when the mouse moves,
   as in YouTube's fullscreen (maintainer, 2026-11-26).
+- Event notices show above an open panel (settings or Record) and its backdrop, every kind, not
+  only the recording's over the Record panel; today the others stay dimmed under the panels
+  (app shell FR-027 and main.slint's `event-notice-above`; maintainer, 2026-12-02).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the
