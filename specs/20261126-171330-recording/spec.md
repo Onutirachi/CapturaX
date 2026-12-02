@@ -91,7 +91,8 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
 
 A user playing on the console through the preview wants to record the session. They click the
 Record button on the right dock (or press Ctrl+Shift+F10), see the Record panel with the card
-already chosen and its audio already in the list, and press **Start**. They close the panel and keep
+already chosen and the card's audio in the list (added once with **+ Add**, then kept), and press
+**Start**. They close the panel and keep
 playing; the preview is exactly as fast as before. Later they press Ctrl+Shift+F10, the recording
 stops, and a notice offers to show the file in Videos/CapturaX.
 
@@ -105,7 +106,8 @@ preview statistics with a run without recording, and play the file.
 
 1. **Given** the preview shows the ezcap, **When** the user opens the Record panel, **Then** it
    opens on **Source**, **Devices** tab, with the ezcap chosen (orange check) and tagged
-   **Preview**, and the Audio list holds **System** and the card's audio.
+   **Preview**, and the Audio list holds **System** and the sources the user added before (none
+   at first; nothing is added by itself, FR-018).
 2. **Given** the panel is ready, **When** the user presses **Start**, **Then** recording begins
    within 1 s, **Start** becomes **Stop** (red), and the footer shows a red dot, the time and the
    file size, updated every second.
@@ -172,12 +174,12 @@ record a whole screen; check the files and **View in preview**.
 ### User Story 3 - Record the computer's sound per app (Priority: P2)
 
 A user records a game and wants the game's sound and their microphone, but not Discord. The
-**Audio** category lists **System** (on, "Except Discord") and the card's audio; they add their
-microphone with **+ Add**. In the file, track 1 has everything mixed, track 2 the system sound,
+**Audio** category lists **System** (on, "Except Discord") and the card's audio, which they added
+before; they add their microphone with **+ Add**. In the file, track 1 has everything mixed, track 2 the system sound,
 track 3 the card and track 4 the microphone, each named.
 
-**Why this priority**: sound makes a recording usable, but a video-only recording of a device with
-its own audio (story 1) already works without it.
+**Why this priority**: sound makes a recording usable, but a device with the card's audio added as
+an input (story 1) already records without it.
 
 **Independent Test**: play music in Spotify, talk in Discord and speak into the microphone while
 recording; open the file in an editor and check each track.
@@ -200,8 +202,9 @@ recording; open the file in an editor and check each track.
    track 2 System (when on), and the others follow the list, each named after its source; a player
    plays track 1.
 6. **Given** an excluded app plays sound, **When** recording runs, **Then** its sound is in no track.
-7. **Given** a device source with its own audio, **When** it is chosen, **Then** its audio is added
-   to the list by itself and can be removed.
+7. **Given** sources in the Audio list, **When** the user chooses another source (a device, a
+   screen or a window) or restarts the app, **Then** the list is unchanged: audio sources are not
+   tied to the video source, and none is added by itself.
 
 ---
 
@@ -388,14 +391,15 @@ them with a game focused.
 - **FR-016**: **Audio** MUST list, under the column heads **Source** and **Volume**: **System**
   first (not removable), its line "Except <apps>" or "Off", the apps icon button (tooltip "Choose
   apps"), its volume slider with the value in %, and its switch; then each added source (its name,
-  its kind "Device", "Input" or "App" under it, an app with its icon), its volume with % and a
+  its kind "Input" or "App" under it, an app with its icon), its volume with % and a
   remove button; then **+ Add**, always under the last source.
 - **FR-017**: **+ Add** MUST open a menu with an **Inputs** group (every audio input of the
-  computer not in the list) and an **Apps** group (apps playing now or open, then ones seen before).
+  computer not in the list, by name, with no automatic entry) and an **Apps** group (apps playing now or open, then ones seen before).
   At most 8 sources counting System; at 8, **+ Add** is disabled with the tooltip "Up to 8 sources".
-- **FR-018**: When the source is a device with paired audio (spec #4's pairing), its audio MUST be
-  added to the list as "Device" when the source is chosen, removable; choosing another source
-  replaces it.
+- **FR-018**: The Audio list MUST NOT follow the video source: choosing a source adds nothing by
+  itself (a device's paired audio included; the user adds the card's audio as an input), and the
+  sources the user added stay when the source changes and across restarts (maintainer,
+  2026-12-02).
 - **FR-019**: **System** MUST capture the sound of every app except the excluded ones, the apps
   that have a source of their own, and CapturaX itself. Default exclusion: Discord. Each output has
   its own exclusions (spec #10 adds the live's).

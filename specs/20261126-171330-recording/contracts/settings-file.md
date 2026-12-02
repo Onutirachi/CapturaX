@@ -22,7 +22,7 @@ system_volume = 100
 exclude = ["discord"]              # app keys left out of System
 
 [[recording.sources]]
-kind = "device"                    # device | input | app
+kind = "input"                     # input | app
 id = "{0.0.1.00000000}.{…}"        # input endpoint id, or the app key
 name = "HDMI (ezcap Live GAMER ULTRA)"
 volume = 100

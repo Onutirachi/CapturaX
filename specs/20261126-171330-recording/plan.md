@@ -79,7 +79,7 @@ justifications in Complexity Tracking.*
 | Principle | How the plan complies |
 |---|---|
 | I. Preview latency | The recording taps the device after the decoder through a leaky 2-buffer queue (R1); encoding, muxing and file writes run on their own threads and pipelines; the present path is untouched. Budget and method: SC-001, measured on both systems (quickstart). |
-| II. Simple by default | One source per recording. Defaults record the preview's device with its audio and System at a good bitrate with no setting touched. The GPU is chosen by a rule, not by the user (R4). Empty and error states with their next action: "No devices" with "Connect a video device", the X11 "not available" state with "Record a device instead", refused Start with the reason. |
+| II. Simple by default | One source per recording. Defaults record the preview's device and System at a good bitrate with no setting touched. The GPU is chosen by a rule, not by the user (R4). Empty and error states with their next action: "No devices" with "Connect a video device", the X11 "not available" state with "Record a device instead", refused Start with the reason. |
 | III. One native pipeline | Devices open once, shared by the hub (R1); audio inputs open once (R12). Capture, encoding and muxing are GStreamer. One monotonic clock for audio and video (R2). Hardware encoders first, x264 as fallback (R4). |
 | IV. Platform layer | Listing, thumbnails, the portal, per-app audio, taskbar, free space: `crates/platform` (contracts/platform.md). `crates/record` and `crates/capture` take handles as integers. The boundary test (`app/tests/platform_boundary.rs`) gains `crates/record`. |
 | V. Private and safe | No network. Files only in the chosen folder. |

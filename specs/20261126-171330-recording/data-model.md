@@ -21,7 +21,7 @@ New table `[recording]` (the Recordings folder included), and additions to `[dev
 | `recording.system` | bool | true | FR-016 |
 | `recording.system_volume` | u8, 0–100 | 100 | FR-022 |
 | `recording.exclude` | list of app keys | `["discord"]` | FR-019 |
-| `recording.sources` | list of `AudioSource` | `[]` (device audio is added when a device is chosen) | FR-016–FR-018 |
+| `recording.sources` | list of `AudioSource` | `[]` (only the user adds sources; none follows the video source) | FR-016–FR-018 |
 | `recording.apps` | list of `KnownApp` (key, name) | `[]` | FR-020 |
 | `devices."<id>".record_mode` | mode text, as `mode` | `""` (the preview's default mode) | FR-024 |
 | `devices."<id>".record_range` | `auto`, `full`, `limited` | `auto` | FR-024 |
@@ -34,10 +34,10 @@ A window choice is never saved (FR-014): with `source = "screen"` on Windows and
 screen matching `recording.screen`, and after a window choice, the tab and choice fall back to
 the device.
 
-`AudioSource { kind: Device | Input | App, id: String, name: String, volume: u8 }`. `Device` is
-the chosen device's paired input (kept in the list so its volume and place persist); `id` is the
-input endpoint id for `Device` and `Input`, the app key for `App`. At most 7 entries (8 with
-System, FR-017). The track order is the list order (FR-021).
+`AudioSource { kind: Input | App, id: String, name: String, volume: u8 }`: `id` is the input
+endpoint id for `Input`, the app key for `App`. Only **+ Add** adds one and only its remove button
+removes one; the video source never changes the list (FR-018). At most 7 entries (8 with System,
+FR-017). The track order is the list order (FR-021).
 
 ## Capture source (`crates/platform`, `crates/capture`)
 

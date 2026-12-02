@@ -455,7 +455,8 @@ for System: works, more streams than needed.
   hidden or switched) opens a **capture-only** platform stream (`platform::audio::Capture`, new):
   input only, shared mode, same events. The app's audio module keeps the endpoint open while any
   consumer remains, as the hub does for video (R1).
-- Device audio (FR-018): the paired input from spec #4's pairing, as "Device".
+- No device audio of its own (FR-018, maintainer 2026-12-02): the card's audio is an input the
+  user adds; the list does not follow the video source.
 - Disconnect (edge case): the stream reports its error, the track gets silence by the feeder's
   gap rule (R2), and the module reopens the input when the endpoint is listed again.
 
