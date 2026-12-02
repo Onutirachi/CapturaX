@@ -311,6 +311,9 @@ pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
         set(encoder, "bitrate", &target.to_string());
         set(encoder, "key-int-max", &gop);
         set(encoder, "speed-preset", "veryfast");
+        // Frame threads hold about one frame per thread (47 frames at 1080p60 on 32 threads):
+        // slices keep the latency at the lookahead's 10 frames on any CPU (FR-029).
+        set(encoder, "sliced-threads", "true");
         set(
             encoder,
             "option-string",
@@ -470,6 +473,7 @@ mod tests {
         configure(&x264, 12_000, 60);
         assert_eq!(x264.property::<u32>("bitrate"), 12_000);
         assert_eq!(x264.property::<u32>("key-int-max"), 60);
+        assert!(x264.property::<bool>("sliced-threads"));
         assert_eq!(
             x264.property::<String>("option-string"),
             "vbv-maxrate=18000:vbv-bufsize=18000"

@@ -180,7 +180,12 @@ appsrc(source 1, F32LE 48k stereo) ! volume ! tee ─┬─ audioconvert ! AAC !
 - The tag (FR-025) is the vendor of the element (`nv*` NVIDIA, `amf*` AMD, `qsv*` Intel, `va*`
   and `d3d12*` the vendor of the adapter they open), Software for `x264enc` and `openh264enc`.
 - **Software** (constitution III, SC-010): only H.264 is offered in software (`x264enc`
-  `speed-preset=veryfast tune=zerolatency` off; `openh264enc` if x264 is missing). HEVC and AV1
+  `speed-preset=veryfast tune=zerolatency` off; `openh264enc` if x264 is missing). `x264enc`
+  uses `sliced-threads=true` (T014): its default frame threads hold about one frame per thread
+  (47 frames at 1080p60 on the maintainer's 32 threads, 1.6 s at 30 FPS), which the mux waits
+  for, so a killed recording lost about 2 s (FR-029); with slices the latency is the
+  lookahead's 10 frames on any CPU, and 1080p60 still encodes far above real time (about
+  600 fps on the maintainer's PC). HEVC and AV1
   appear only with a hardware encoder (FR-025).
 - Common settings: variable bitrate with the target from R5 and a 1.5× maximum, GOP = frame rate
   (1 s, R3), B-frames as each encoder's quality preset defaults, 8-bit 4:2:0, the

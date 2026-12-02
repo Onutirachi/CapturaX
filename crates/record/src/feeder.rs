@@ -95,6 +95,8 @@ impl Pacer {
 struct State {
     pacer: Pacer,
     last: Option<gst::Buffer>,
+    /// Set by [`Feeder::halt`]: nothing more is pushed.
+    halted: bool,
 }
 
 /// Feeds an `appsrc` from source frames (research R8): pushes or drops each frame through a
@@ -113,6 +115,7 @@ impl Feeder {
         let state = Arc::new(Mutex::new(State {
             pacer: Pacer::new(fps),
             last: None,
+            halted: false,
         }));
         let (stop, stopped) = mpsc::channel::<()>();
         let timer = {
@@ -124,6 +127,9 @@ impl Feeder {
                     while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(period) {
                         let now = elapsed_ns(start, Instant::now());
                         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                        if state.halted {
+                            break;
+                        }
                         let Some(pts) = state.pacer.tick(now) else {
                             continue;
                         };
@@ -150,13 +156,20 @@ impl Feeder {
         let now = Instant::now();
         let pts = elapsed_ns(self.start, captured);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if !state.pacer.frame(pts, elapsed_ns(self.start, now)) {
+        if state.halted || !state.pacer.frame(pts, elapsed_ns(self.start, now)) {
             return;
         }
         state.last = Some(buffer.clone());
         let interval = state.pacer.interval();
         // Pushed under the lock so the timer's repeats keep their order.
         send(&self.source, buffer, pts, interval);
+    }
+
+    /// Stops pushing: frames and repeats after this are ignored (before the end of the stream).
+    pub fn halt(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.halted = true;
+        state.last = None;
     }
 
     pub fn counts(&self) -> Counts {

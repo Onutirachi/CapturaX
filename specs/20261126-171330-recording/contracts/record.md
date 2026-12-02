@@ -31,45 +31,60 @@ pub struct Track { pub title: String, pub volume: f32 }   // 0.0–1.0
 pub struct Plan {
     pub path: PathBuf,
     pub width: u32, pub height: u32, pub fps: u32,
+    /// The format the video input pushes (system memory; screens add D3D12 in T036).
+    pub input_format: capture::PixelFormat,
     pub input_range: capture::Range,
     pub encoder: Encoder, pub bitrate_kbps: u32,
     /// Index 0 is System when on; the mix ("Mix") is made by the pipeline, first in the file.
     pub sources: Vec<Track>,
-    /// Windows System: summed from parts (research R10).
-    pub system_parts: bool,
+    // T051 adds `system_parts: bool` (Windows System summed from parts, research R10).
 }
 
 pub enum RecordEvent {
+    /// The first frame came out of the encoder (an encoder that fails on its first frame gives
+    /// `Failed(EncoderFailed)` instead).
     Started,
     /// The file's current size, every second.
     Size(u64),
+    /// The pipeline stopped; the file keeps every fragment written. No `Finished` follows.
     Failed(RecordError),            // EncoderFailed, DiskFull, NotWritable, Other(String)
-    /// EOS reached: the file is a finished MP4.
+    /// EOS reached: the file is a finished (fragmented) MP4, ready for `copy_to_plain`.
     Finished,
 }
 
+pub struct RecordStats { pub video: feeder::Counts /* pushed, repeated, dropped */, pub queue: u64, pub size: u64 }
+
 pub struct Recorder { /* the pipeline and its feeder */ }
 impl Recorder {
+    /// A file that cannot be created is refused here (`NotWritable`).
     pub fn start(plan: Plan, on_event: impl Fn(RecordEvent) + Send + Sync + 'static) -> Result<Recorder, RecordError>;
-    /// Video in: a raw or D3D12 buffer from a tap, with its capture time (research R1, R2, R8).
+    /// Time zero of every pts: the pipeline's base time on the monotonic clock (research R2).
+    pub fn zero(&self) -> Instant;
+    /// Video in: a buffer from a tap, with its capture time (research R1, R2, R8).
     pub fn video(&self) -> VideoInput;            // Clone + Send; push(buffer, captured)
-    /// Audio in: 48 kHz stereo f32, already on the monotonic clock (research R2).
-    pub fn audio(&self, source: usize) -> AudioInput;   // push(samples, pts); for System parts,
-                                                        // add_part(id) / remove_part(id)
-    pub fn set_volume(&self, source: usize, volume: f32);   // FR-022
-    /// The next frame before the encoder, downloaded (FR-036, research R18).
+    /// Audio in: 48 kHz stereo f32 with its pts in ns since `zero()` (the follower's output,
+    /// research R2); none past the last source.
+    pub fn audio(&self, source: usize) -> Option<AudioInput>;   // Clone + Send; push(samples, pts);
+                                                                // T051: add_part(id) / remove_part(id)
+    pub fn set_volume(&self, source: usize, volume: f32);   // FR-022, from the next buffer
+    /// The next frame before the encoder, downloaded (FR-036, research R18; T063).
     pub fn still(&self, on_still: impl FnOnce(capture::Still) + Send + 'static);
-    /// EOS; `Finished` follows (FR-028: within 2 s).
+    /// Halts the feeder and sends EOS into every `appsrc`; `Finished` follows (FR-028: within 2 s).
     pub fn stop(&self);
     pub fn stats(&self) -> RecordStats;           // contracts/stats.md
 }
+// Dropping a Recorder without `stop()` keeps every fragment written (F22).
 
 /// FR-028, research R3: copies a stopped recording into a plain MP4 without re-encoding (track
-/// titles kept) through `.<name>.part` in the same folder, then replaces it. Refused before it
-/// starts when the free space is below the file's size. Dropping the handle cancels it and
-/// deletes the part file; the recorded file always stays playable.
-pub fn copy_to_plain(path: &Path, on_done: impl FnOnce(Result<(), RecordError>) + Send + 'static)
+/// order and titles kept) through `part_path(path)` (`.<name>.part` in the same folder), then
+/// replaces it. Refused (`DiskFull`) before it starts when `free_bytes` (the folder's free space,
+/// from `platform::files::free_space`: this crate makes no OS calls) is below the file's size.
+/// Dropping the handle cancels it and deletes the part file (`on_done` is then not called); on
+/// an error the part file is deleted too. The recorded file always stays playable.
+pub fn copy_to_plain(path: &Path, free_bytes: Option<u64>,
+                     on_done: impl FnOnce(Result<(), RecordError>) + Send + 'static)
     -> Result<CopyHandle, RecordError>;
+pub fn part_path(path: &Path) -> PathBuf;
 ```
 
 ## `crates/capture` additions
