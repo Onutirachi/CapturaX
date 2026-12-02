@@ -118,8 +118,8 @@ pub enum UserEvent {
     Hotkey(platform::HotkeyEvent),
     /// The Hotkeys category's controls (screenshot FR-016).
     HotkeyUi(HotkeyUi),
-    /// The Folders category's screenshots row (screenshot FR-020).
-    FolderUi(FolderUi),
+    /// The Folders category's rows (screenshot FR-020, recording FR-033).
+    FolderUi(Folder, FolderUi),
     /// The wheel over the volume button, in logical pixels (preview audio FR-011).
     VolumeWheel(f32),
     /// The wheel over the ambient light button, in logical pixels (preview extras FR-001a).
@@ -202,7 +202,58 @@ pub enum HotkeyUi {
     Reset(String),
 }
 
-/// What the screenshots folder row asks for (screenshot FR-020).
+/// A folder of the Folders category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folder {
+    /// `[screenshot] folder` (screenshot FR-020).
+    Screenshots,
+    /// `[recording] folder` (recording FR-033).
+    Recordings,
+}
+
+impl Folder {
+    /// The setting's value.
+    fn setting(self, s: &settings::Settings) -> &str {
+        match self {
+            Folder::Screenshots => &s.screenshot.folder,
+            Folder::Recordings => &s.recording.folder,
+        }
+    }
+
+    /// The setting itself, to change it.
+    fn setting_mut(self, s: &mut settings::Settings) -> &mut String {
+        match self {
+            Folder::Screenshots => &mut s.screenshot.folder,
+            Folder::Recordings => &mut s.recording.folder,
+        }
+    }
+
+    /// The folder the setting names.
+    fn path(self, setting: &str) -> std::path::PathBuf {
+        match self {
+            Folder::Screenshots => crate::screenshot::folder(setting),
+            Folder::Recordings => crate::recording::folder(setting),
+        }
+    }
+
+    /// Its row in the settings panel (`Prefs.folder-picker-row`).
+    fn row(self) -> i32 {
+        match self {
+            Folder::Screenshots => 0,
+            Folder::Recordings => 1,
+        }
+    }
+
+    /// Its name in the log.
+    fn name(self) -> &'static str {
+        match self {
+            Folder::Screenshots => "screenshot",
+            Folder::Recordings => "recording",
+        }
+    }
+}
+
+/// What a folder row asks for (screenshot FR-020, recording FR-033).
 #[derive(Debug, Clone)]
 pub enum FolderUi {
     /// **Change**: the system's folder dialog.
@@ -1187,10 +1238,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// The Folders category's screenshots row (FR-020, FR-022): the dialog's answer is kept as an
-    /// absolute path, Reset keeps `"default"`.
-    fn folder_ui(&mut self, ui: FolderUi) {
-        let current = crate::screenshot::folder(&self.store.get().screenshot.folder);
+    /// The Folders category's rows (screenshot FR-020, FR-022, recording FR-033): the dialog's
+    /// answer is kept as an absolute path, Reset keeps `"default"`. One folder dialog at a time.
+    fn folder_ui(&mut self, folder: Folder, ui: FolderUi) {
+        let current = folder.path(folder.setting(&self.store.get()));
+        let name = folder.name();
         match ui {
             FolderUi::Change => {
                 let Some(window) = self.window.clone() else {
@@ -1201,10 +1253,12 @@ impl App {
                 }
                 let proxy = self.proxy.clone();
                 let shown = platform::pick_folder(&window, &current, move |picked| {
-                    let _ = proxy.send_event(UserEvent::FolderUi(FolderUi::Picked(picked)));
+                    let _ = proxy.send_event(UserEvent::FolderUi(folder, FolderUi::Picked(picked)));
                 });
                 self.picking_folder = shown;
-                self.ui.app.global::<Prefs>().set_folder_picker_missing(!shown);
+                let prefs = self.ui.app.global::<Prefs>();
+                prefs.set_folder_picker_row(folder.row());
+                prefs.set_folder_picker_missing(!shown);
             }
             FolderUi::Picked(picked) => {
                 self.picking_folder = false;
@@ -1213,30 +1267,35 @@ impl App {
                 };
                 let Some(text) = path.is_absolute().then(|| path.to_str()).flatten() else {
                     log::warn!(
-                        "screenshot folder {} cannot be kept (not absolute or not UTF-8)",
+                        "{name} folder {} cannot be kept (not absolute or not UTF-8)",
                         path.display()
                     );
                     return;
                 };
                 let text = crate::screenshot::picked_folder(text);
-                log::info!("screenshot folder: {text}");
-                self.store.update(|s| s.screenshot.folder = text.to_string());
+                log::info!("{name} folder: {text}");
+                self.store.update(|s| *folder.setting_mut(s) = text.to_string());
             }
-            // The folder is made at the first screenshot: Open makes it too, as a screenshot
-            // would, so the file manager has something to show (FR-021).
+            // The folder is made at the first screenshot or recording: Open makes it too, as they
+            // would, so the file manager has something to show (screenshot FR-021; a recording's
+            // Start makes it with its parents).
             FolderUi::Open => {
-                if let Err(err) = crate::screenshot::make_folder(&current) {
-                    log::warn!("screenshot folder {}: {err:?}", current.display());
+                let made = match folder {
+                    Folder::Screenshots => crate::screenshot::make_folder(&current).map_err(|e| format!("{e:?}")),
+                    Folder::Recordings => std::fs::create_dir_all(&current).map_err(|e| e.to_string()),
+                };
+                if let Err(err) = made {
+                    log::warn!("{name} folder {}: {err}", current.display());
                 }
                 platform::open_folder(&current);
             }
             FolderUi::Reset => {
-                log::info!("screenshot folder: default");
+                log::info!("{name} folder: default");
                 self.store
-                    .update(|s| s.screenshot.folder = settings::DEFAULT_FOLDER.to_string());
+                    .update(|s| *folder.setting_mut(s) = settings::DEFAULT_FOLDER.to_string());
             }
         }
-        show_screenshot_folder(&self.ui, &self.store.get().screenshot.folder);
+        show_folders(&self.ui, &self.store.get());
         self.request_redraw();
     }
 
@@ -2126,15 +2185,23 @@ impl App {
     }
 }
 
-/// The Folders category's screenshots row for `[screenshot] folder` (screenshot FR-020).
-fn show_screenshot_folder(ui: &Ui, setting: &str) {
+/// The Folders category's rows: `[screenshot] folder` (screenshot FR-020) and `[recording]
+/// folder` (recording FR-033).
+fn show_folders(ui: &Ui, settings: &settings::Settings) {
+    use crate::screenshot::short_folder;
     let prefs = ui.app.global::<Prefs>();
+    let setting = &settings.screenshot.folder;
     let folder = crate::screenshot::folder(setting);
-    prefs.set_screenshot_folder(crate::screenshot::short_folder(&folder).into());
+    prefs.set_screenshot_folder(short_folder(&folder).into());
     prefs.set_screenshot_folder_path(folder.display().to_string().into());
-    prefs
-        .set_screenshot_default_folder(crate::screenshot::short_folder(&platform::default_screenshots_folder()).into());
+    prefs.set_screenshot_default_folder(short_folder(&platform::default_screenshots_folder()).into());
     prefs.set_screenshot_folder_is_default(setting == settings::DEFAULT_FOLDER);
+    let setting = &settings.recording.folder;
+    let folder = crate::recording::folder(setting);
+    prefs.set_recording_folder(short_folder(&folder).into());
+    prefs.set_recording_folder_path(folder.display().to_string().into());
+    prefs.set_recording_default_folder(short_folder(&crate::recording::default_folder()).into());
+    prefs.set_recording_folder_is_default(setting == settings::DEFAULT_FOLDER);
 }
 
 /// Shows the saved settings in the settings panel and saves each change from it (FR-025, FR-029).
@@ -2168,13 +2235,17 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     prefs.on_hotkey_clear(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Clear(action.into()))));
     let on = send.clone();
     prefs.on_hotkey_reset(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Reset(action.into()))));
-    show_screenshot_folder(ui, &store.get().screenshot.folder);
-    let on = send.clone();
-    prefs.on_screenshot_folder_change(move || on(UserEvent::FolderUi(FolderUi::Change)));
-    let on = send.clone();
-    prefs.on_screenshot_folder_open(move || on(UserEvent::FolderUi(FolderUi::Open)));
-    let on = send.clone();
-    prefs.on_screenshot_folder_reset(move || on(UserEvent::FolderUi(FolderUi::Reset)));
+    show_folders(ui, &store.get());
+    let folder_ui = |folder: Folder, ui: FolderUi| {
+        let on = send.clone();
+        move || on(UserEvent::FolderUi(folder, ui.clone()))
+    };
+    prefs.on_screenshot_folder_change(folder_ui(Folder::Screenshots, FolderUi::Change));
+    prefs.on_screenshot_folder_open(folder_ui(Folder::Screenshots, FolderUi::Open));
+    prefs.on_screenshot_folder_reset(folder_ui(Folder::Screenshots, FolderUi::Reset));
+    prefs.on_recording_folder_change(folder_ui(Folder::Recordings, FolderUi::Change));
+    prefs.on_recording_folder_open(folder_ui(Folder::Recordings, FolderUi::Open));
+    prefs.on_recording_folder_reset(folder_ui(Folder::Recordings, FolderUi::Reset));
     set_language_items(ui);
     prefs.set_language(i18n::choice_index(&general.language));
     prefs.set_theme(theme::choice_index(general.theme));
@@ -2625,7 +2696,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::HotkeyUi(ui) => self.hotkey_ui(ui),
-            UserEvent::FolderUi(ui) => self.folder_ui(ui),
+            UserEvent::FolderUi(folder, ui) => self.folder_ui(folder, ui),
             // The level moves and the sound plays again, as with the slider.
             UserEvent::VolumeWheel(delta) => {
                 let notches = self.volume_wheel.notches(delta);
