@@ -303,6 +303,9 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   **Notification position**'s) leaves the tooltip on screen, since the control is gone and never
   hides it. Calling `Tooltips.dismiss()` in main.slint's `changed settings-open` when it closes
   fixed it in a test (maintainer, 2026-11-26).
+- Settings panel: pressing Esc while the close control's tooltip (**Close (Esc)**) shows, with
+  the pointer still over the control, leaves the tooltip floating alone in the middle of the
+  screen (maintainer, 2026-12-02). Likely the same cause as the item above.
 - Fullscreen: the pointer hides together with the controls and comes back when the mouse moves,
   as in YouTube's fullscreen (maintainer, 2026-11-26).
 
