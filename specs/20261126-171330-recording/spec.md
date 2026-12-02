@@ -92,7 +92,7 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
 A user playing on the console through the preview wants to record the session. They click the
 Record button on the right dock (or press Ctrl+Shift+F10), see the Record panel with the card
 already chosen and the card's audio in the list (added once with **+ Add**, then kept), and press
-**Start**. They close the panel and keep
+**Start**. The panel closes by itself once recording begins, and they keep
 playing; the preview is exactly as fast as before. Later they press Ctrl+Shift+F10, the recording
 stops, and a notice offers to show the file in Videos/CapturaX.
 
@@ -109,9 +109,9 @@ preview statistics with a run without recording, and play the file.
    **Preview**, and the Audio list holds **System** and the sources the user added before (none
    at first; nothing is added by itself, FR-018).
 2. **Given** the panel is ready, **When** the user presses **Start**, **Then** recording begins
-   within 1 s, **Start** becomes **Stop** (red), and the footer shows a red dot, the time and the
-   file size, updated every second.
-3. **Given** recording runs, **When** the user closes the panel, **Then** recording continues; the
+   within 1 s and the panel closes by itself; opened again, **Start** has become **Stop** (red),
+   and the footer shows a red dot, the time and the file size, updated every second.
+3. **Given** recording runs, **When** the panel is closed, **Then** recording continues; the
    dock's Record button shows the recording state and the recording info bubble shows the time and
    the size.
 4. **Given** recording runs, **When** the user presses Ctrl+Shift+F10 (or **Stop**), **Then** the
@@ -324,7 +324,9 @@ them with a game focused.
   category used. Opening it does not open any device or capture.
 - **FR-003**: The panel's footer MUST hold, at the right, **Start** (the primary button) when idle,
   and while recording a red dot, the elapsed time (HH:MM:SS) and the file size on the left, **View
-  in preview** and **Stop** (red) on the right.
+  in preview** and **Stop** (red) on the right. The panel MUST close by itself when a recording
+  begins (the pipeline started); a refused or failed Start leaves it open with its notice
+  (maintainer, 2026-12-02).
 - **FR-004**: While recording, every choice in the panel MUST be locked (a lock icon beside
   selects and segmented controls, tooltip "Locked while recording"; switches, cards, rows and
   buttons disabled), except the volumes (F27).
