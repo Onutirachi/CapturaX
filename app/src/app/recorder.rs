@@ -272,6 +272,7 @@ impl App {
                 self.ui.app.set_record_open(true);
                 self.recordings.show_window = true;
             }
+            Command::ClosePanel => self.ui.app.set_record_open(false),
             Command::Quit => self.recordings.quit = true,
         }
         None

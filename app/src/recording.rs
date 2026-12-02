@@ -260,6 +260,8 @@ pub enum Command {
     ShowSaved(Saved),
     /// Show the main window with the Record panel open (FR-035, FR-037).
     OpenPanel,
+    /// Close the Record panel: the recording began (FR-003).
+    ClosePanel,
     /// Quit the app.
     Quit,
 }
@@ -391,7 +393,7 @@ impl Recording {
                     missing_since: None,
                     missing_total: Duration::ZERO,
                 }),
-                vec![C::ShowStatus],
+                vec![C::ClosePanel, C::ShowStatus],
             ),
             (State::Starting { plan }, Event::Failed(error)) => {
                 let mut commands = vec![C::Discard { path: plan.path }];
@@ -811,6 +813,7 @@ mod tests {
                 Command::Copy { .. } => "copy",
                 Command::ShowSaved(_) => "saved",
                 Command::OpenPanel => "panel",
+                Command::ClosePanel => "close-panel",
                 Command::Quit => "quit",
             })
             .collect()
@@ -859,7 +862,10 @@ mod tests {
         // A second Start is ignored.
         assert!(machine.handle(Event::Start(Ok(a_plan())), at).is_empty());
 
-        assert_eq!(kinds(&machine.handle(Event::Started, at + secs(1))), ["status"]);
+        assert_eq!(
+            kinds(&machine.handle(Event::Started, at + secs(1))),
+            ["close-panel", "status"]
+        );
         assert!(machine.is_recording());
         assert_eq!(
             machine.status(at + secs(3)),
