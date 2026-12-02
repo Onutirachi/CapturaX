@@ -197,6 +197,7 @@ fn validate_all(preferred: Option<Vendor>, software_only: bool) -> Vec<Encoder> 
         log::error!("encoders: GStreamer: {e}");
         return Vec::new();
     }
+    load_media_foundation();
     let mut validated = Vec::new();
     for (codec, list) in CANDIDATES {
         for element in *list {
@@ -217,6 +218,22 @@ fn validate_all(preferred: Option<Vendor>, software_only: bool) -> Vec<Encoder> 
         }
     }
     validated
+}
+
+/// Loads GStreamer's Media Foundation plugin before NVENC is first used (research R4 "Media
+/// Foundation first"): the plugin activates NVIDIA's encoder MFTs as it loads, and once NVENC
+/// has run in the process, every later NVENC session is refused. Loaded first, both work. Does
+/// nothing where the plugin is missing (every system but Windows).
+fn load_media_foundation() {
+    let started = Instant::now();
+    match gst::Registry::get().find_plugin("mediafoundation").map(|p| p.load()) {
+        Some(Ok(_)) => log::info!(
+            "encoders: Media Foundation loaded first in {} ms",
+            started.elapsed().as_millis()
+        ),
+        Some(Err(e)) => log::warn!("encoders: Media Foundation not loaded: {e}"),
+        None => {}
+    }
 }
 
 /// Encodes test frames with `element`; its vendor when a key frame comes out in time.
@@ -485,6 +502,9 @@ mod tests {
         if gst::init().is_err() {
             return;
         }
+        // A probe in a parallel test may be loading the plugin, which holds element creation
+        // for about 1 s: wait for it outside the check's limit, as the probe does.
+        load_media_foundation();
         for element in ["x264enc", "openh264enc"] {
             if gst::ElementFactory::find(element).is_some() {
                 assert_eq!(check(element, None), Ok(Vendor::Software), "{element}");
@@ -504,5 +524,20 @@ mod tests {
         let validated = receiver.recv().unwrap();
         println!("{} ms: validated {validated:?}", started.elapsed().as_millis());
         println!("table {:?}", order(&validated, Some(Vendor::Nvidia)));
+    }
+
+    /// NVENC still opens after a Media Foundation element is made, as the preview's
+    /// `mfvideosrc` does after the probe (research R4 "Media Foundation first").
+    #[test]
+    #[ignore = "needs an NVIDIA GPU on Windows"]
+    fn nvenc_survives_media_foundation() {
+        gst::init().unwrap();
+        let validated = validate_all(Some(Vendor::Nvidia), false);
+        let nvenc: Vec<_> = validated.iter().filter(|e| e.element.starts_with("nv")).collect();
+        assert!(!nvenc.is_empty(), "no NVENC validated: {validated:?}");
+        let _source = gst::ElementFactory::make("mfvideosrc").build().unwrap();
+        for e in nvenc {
+            assert_eq!(check(e.element, None), Ok(Vendor::Nvidia), "{}", e.element);
+        }
     }
 }

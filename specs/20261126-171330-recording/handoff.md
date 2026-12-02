@@ -13,6 +13,16 @@ through `i-slint-core`, no fix upstream; the maintainer decides whether to ignor
 
 ## Done in the last session
 
+- NVENC probe failure (open question of the session before): GStreamer's `mediafoundation`
+  plugin, as it loads, activates NVIDIA's encoder MFTs, and once NVENC has run in the process
+  every later NVENC session is refused (`NV_ENC_ERR_INVALID_VERSION`, CUDA and D3D11 modes, H.264
+  too). The probe ran `nvh264enc` before the preview loaded the plugin, so HEVC and AV1 failed
+  after it. Fix: `load_media_foundation()` at the start of `validate_all` (encoders.rs); research
+  R4 "Media Foundation first"; T011 amended; ignored hardware test
+  `nvenc_survives_media_foundation`. Checked with `--include-ignored` on Windows.
+
+## Done in the session before
+
 - T020: `app/src/app/recorder.rs` (NEW, a child module of app.rs with its own
   `impl App`): `Recordings` (the state machine, the encoder table, the running `Recorder` with a
   serial its events carry, the copies' handles, the `quit` and `show_window` flags the main loop
@@ -49,9 +59,7 @@ In the code, the data-model and the notes above.
 
 - Event notices went to Windows notifications once on 2026-12-02 (the window not focused); the
   next run gave them in the app. `window focus true/false` is logged if it comes back.
-- `nvh265enc` and `nvav1enc` fail T011's probe on the RTX 5070 Ti ("Could not encode stream"),
-  so HEVC falls to `amfh265enc` and AV1 is missing: investigate in its own task after T020.
 
 ## Next step
 
-The NVENC HEVC/AV1 probe failure (open questions), then T021 (Recordings folder row).
+T021 (Recordings folder row).

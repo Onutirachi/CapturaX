@@ -172,6 +172,15 @@ appsrc(source 1, F32LE 48k stereo) ! volume ! tee ─┬─ audioconvert ! AAC !
   working one (`nvh264enc` registers on a PC whose driver refuses NVENC, and AMF registers per
   adapter). The probe runs once per start, on a worker thread, a few hundred ms in all; the Codec
   list is ready long before the panel is opened.
+- **Media Foundation first** (Windows, found 2026-12-02 on driver 621.40): loading GStreamer's
+  `mediafoundation` plugin enumerates the encoder MFTs and activates NVIDIA's
+  (`nvEncMFTH264x.dll`, `nvEncMFThevcx.dll`); if NVENC was used earlier in the process, every
+  later NVENC session is refused (`NvEncOpenEncodeSessionEx`: `NV_ENC_ERR_INVALID_VERSION`), in
+  CUDA and D3D11 modes, for the rest of the run. Any `mf*` element triggers it (`mfvideosrc` for
+  the preview, the device monitor). With the plugin loaded before the first NVENC use, NVENC works
+  before, during and after a capture. So the probe, the process's first NVENC user (the table is
+  H.264 Software until it ends), loads the plugin before any candidate (about 1 s, on its worker
+  thread; the preview loads it anyway).
 - **Several GPUs** (FR-025): for each format, the first validated hardware encoder in the order
   **the GPU that presents the preview** (the wgpu adapter's vendor), then NVIDIA, AMD, Intel.
   Encoding on the presenting GPU keeps frames on one GPU, and NVIDIA first is the best quality
