@@ -35,6 +35,9 @@ use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
 use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 
+mod recorder;
+use recorder::RecordUi;
+
 /// Exit code when no renderer could start (contracts/cli.md).
 pub const EXIT_NO_RENDERER: i32 = 2;
 /// Exit code when `--test-video` cannot play: GStreamer or `videotestsrc` is missing.
@@ -127,6 +130,21 @@ pub enum UserEvent {
     Exclusive {
         id: String,
         on: bool,
+    },
+    /// The Record panel's Start and Stop (recording FR-003).
+    RecordUi(RecordUi),
+    /// The encoders the probe validated (recording research R4).
+    Encoders(Vec<record::encoders::Encoder>),
+    /// An event of the recorder with this number.
+    Recorder {
+        serial: u64,
+        event: record::pipeline::RecordEvent,
+    },
+    /// The copy into a plain MP4 with this number ended (recording FR-028).
+    Copied {
+        serial: u64,
+        saved: crate::recording::Saved,
+        result: Result<(), record::pipeline::RecordError>,
     },
 }
 
@@ -372,6 +390,8 @@ pub struct App {
     volume_wheel: crate::audio::Wheel,
     /// The same over the ambient light button (preview extras FR-001a).
     ambient_wheel: crate::audio::Wheel,
+    /// The recording, its recorder, encoders and copies (recording T020).
+    recordings: recorder::Recordings,
     proxy: EventLoopProxy<UserEvent>,
     pub exit_code: i32,
 }
@@ -567,6 +587,7 @@ impl App {
             sound,
             volume_wheel: crate::audio::Wheel::default(),
             ambient_wheel: crate::audio::Wheel::default(),
+            recordings: Default::default(),
             proxy: sender,
             exit_code: 0,
         }
@@ -669,6 +690,8 @@ impl App {
             .and_then(|last| wall.duration_since(last).ok())
             .unwrap_or_default();
         self.tick_at = now + TICK;
+        // The footer's time and size; a quit gives up waiting for the file (recording T020).
+        self.recording_event(crate::recording::Event::Tick);
         if since > WAKE_GAP {
             log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
             self.preview_event(preview::Event::Resumed);
@@ -1509,9 +1532,10 @@ impl App {
 
     /// Closing the window: hidden in the tray while there is one, else the app quits (FR-014,
     /// FR-014a). Hidden, the video thread stops presenting.
-    fn close(&mut self, event_loop: &ActiveEventLoop) {
+    fn close(&mut self) {
         let (Some(window), Some(_)) = (self.window.clone(), &self.tray) else {
-            event_loop.exit();
+            // A recording is finished first (recording T020).
+            self.quit();
             return;
         };
         window.set_visible(false);
@@ -1847,10 +1871,10 @@ impl App {
         }
     }
 
-    fn act(&mut self, event_loop: &ActiveEventLoop, action: WindowAction) {
+    fn act(&mut self, action: WindowAction) {
         let Some(w) = self.window.clone() else { return };
         match action {
-            WindowAction::Close => self.close(event_loop),
+            WindowAction::Close => self.close(),
             WindowAction::Minimize => w.set_minimized(true),
             WindowAction::ToggleMaximize => w.set_maximized(!w.is_maximized()),
             WindowAction::ToggleFullscreen => self.set_fullscreen(&w, w.fullscreen().is_none()),
@@ -2057,7 +2081,11 @@ impl App {
             self.options.stats,
             on_second,
         ) {
-            Ok(video) => self.video = Some(video),
+            Ok(video) => {
+                // Once per run, with the presenting GPU's vendor (recording research R4).
+                self.probe_encoders(video.vendor());
+                self.video = Some(video);
+            }
             Err(err) => {
                 // main.rs shows the system message `renderer-unavailable` once the loop ends.
                 log::error!("no usable renderer: {err}");
@@ -2225,21 +2253,25 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
 }
 
 /// The Record panel's state (recording FR-002): the last category used, its changes saved.
-fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + 'static) {
+fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
     let record = ui.app.global::<Record>();
     record.set_category(match store.get().recording.category {
         settings::RecordCategory::Source => RecordCategory::Source,
         settings::RecordCategory::Audio => RecordCategory::Audio,
         settings::RecordCategory::Quality => RecordCategory::Quality,
     });
+    let on = send.clone();
     record.on_category_changed(move |category| {
         let category = match category {
             RecordCategory::Source => settings::RecordCategory::Source,
             RecordCategory::Audio => settings::RecordCategory::Audio,
             RecordCategory::Quality => settings::RecordCategory::Quality,
         };
-        send(UserEvent::Setting(SettingChange::RecordCategory(category)));
+        on(UserEvent::Setting(SettingChange::RecordCategory(category)));
     });
+    let on = send.clone();
+    record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
+    record.on_stop(move || send(UserEvent::RecordUi(RecordUi::Stop)));
 }
 
 /// The notification position's cell in the settings panel's grid (FR-032): top left, top right,
@@ -2441,7 +2473,7 @@ impl ApplicationHandler<UserEvent> for App {
         // here would start an animation already partly or fully over. Move it to now first.
         self.ui.update_timers();
         match event {
-            UserEvent::Window(action) => self.act(event_loop, action),
+            UserEvent::Window(action) => self.act(action),
             UserEvent::TryAgain => self.preview_event(preview::Event::TryAgain),
             UserEvent::Screenshot => {
                 log::info!("screenshot: dock button");
@@ -2550,7 +2582,12 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             },
             UserEvent::ShowWindow | UserEvent::Tray(TrayEvent::Open) => self.show_window(event_loop),
-            UserEvent::Tray(TrayEvent::Quit) => event_loop.exit(),
+            // A recording is finished first (recording T020).
+            UserEvent::Tray(TrayEvent::Quit) => self.quit(),
+            UserEvent::RecordUi(ui) => self.record_ui(ui),
+            UserEvent::Encoders(validated) => self.encoders_ready(validated),
+            UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
+            UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::SystemTheme(theme) => self.system_theme_changed(theme.map(SystemTheme::from)),
             UserEvent::Monitor(event) => self.preview_event(preview::Event::Monitor(event)),
             UserEvent::Session { session, event } => self.session_event(session, event),
@@ -2670,7 +2707,7 @@ impl ApplicationHandler<UserEvent> for App {
                 match event {
                     SnapEvent::Hover(on) => state.set_max_hover(on),
                     SnapEvent::Press(on) => state.set_max_pressed(on),
-                    SnapEvent::Click => self.act(event_loop, WindowAction::ToggleMaximize),
+                    SnapEvent::Click => self.act(WindowAction::ToggleMaximize),
                 }
                 self.request_redraw();
             }
@@ -2683,9 +2720,11 @@ impl ApplicationHandler<UserEvent> for App {
         // here would start an animation already partly or fully over. Move it to now first.
         self.ui.update_timers();
         match event {
-            WindowEvent::CloseRequested => self.close(event_loop),
+            WindowEvent::CloseRequested => self.close(),
             WindowEvent::Focused(focused) => {
                 present_log::event(LogEvent::Focus(focused));
+                // Where event notices go (FR-027): the app's balloon while focused.
+                log::info!("window focus {focused}");
                 self.focused = focused;
                 // Where minimizing cannot be read (Wayland), focus is the sign the window is back.
                 if focused {
@@ -2803,6 +2842,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // The recording asked to show the window with its panel (recording T020).
+        if std::mem::take(&mut self.recordings.show_window) {
+            self.show_window(event_loop);
+        }
         if std::mem::take(&mut self.placement_changed)
             && let Some(w) = self.window.clone()
         {
@@ -2861,6 +2904,18 @@ impl ApplicationHandler<UserEvent> for App {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
+        // A quit waiting for the recording's file gives up at its limit (recording T020).
+        if let Some(at) = self.recordings.machine.quit_by() {
+            if now >= at {
+                self.recording_event(crate::recording::Event::Tick);
+            } else {
+                wake = Some(wake.map_or(at, |w| w.min(at)));
+            }
+        }
+        if std::mem::take(&mut self.recordings.quit) {
+            event_loop.exit();
+            return;
+        }
         if let Some(sound) = &mut self.sound {
             sound.print_stats(now);
             sound.open_queued(now);
@@ -2882,6 +2937,7 @@ impl ApplicationHandler<UserEvent> for App {
         // then the settings are flushed and the window destroyed. An audio thread still alive
         // ends with the process (`main` exits with `std::process::exit`).
         self.close_session();
+        self.drop_recordings();
         if let Some(sound) = &mut self.sound {
             sound.quit();
         }

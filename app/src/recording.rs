@@ -7,8 +7,6 @@
 //! [`RecordError::NotWritable`]: the pipeline reports write errors as failures. A failure while
 //! recording finishes the recording at once, since no `Finished` follows it (crates/record).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "wired in T020 and T021"))]
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -191,6 +189,7 @@ pub struct Saved {
 /// Who asked to stop: the hotkey and the tray open the panel when nothing records (FR-035,
 /// FR-037).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "the hotkey (T031) and the tray (T064) stop"))]
 pub enum StopFrom {
     Button,
     Hotkey,
@@ -199,6 +198,10 @@ pub enum StopFrom {
 
 /// What goes into [`Recording::handle`].
 #[derive(Debug, Clone)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the sources' events come with their kinds (T026, T040)")
+)]
 pub enum Event {
     /// **Start**, with the result of [`plan`].
     Start(Result<Plan, Refusal>),
@@ -325,6 +328,7 @@ impl Recording {
         }
     }
 
+    #[cfg(test)]
     pub fn state(&self) -> &State {
         &self.state
     }

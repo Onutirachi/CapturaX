@@ -2,11 +2,14 @@
 //! notice"): one notice shown at a time in the notice balloon, in the corner of the Notification
 //! position setting, the rest waiting; each id is shown at most once per run.
 //!
-//! And the event notices (device preview FR-027, screenshot FR-008, research R13): one at a time,
-//! the latest replacing the one shown, in the event notice balloon or as a system notification.
+//! And the event notices (device preview FR-027, screenshot FR-008, research R13; recording
+//! FR-032): one at a time, the latest replacing the one shown, in the event notice balloon or as a
+//! system notification.
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+
+use record::pipeline::RecordError;
 
 use crate::ui::Texts;
 
@@ -118,6 +121,13 @@ pub enum EventNotice {
     SavedNotCopied(PathBuf),
     CopiedNotSaved(Reason),
     Failed(Reason),
+    /// Recording FR-032: the file is saved, with why it ended by itself and how long its source
+    /// was missing.
+    RecordingSaved(crate::recording::Saved),
+    /// Recording edge cases: Start was refused.
+    RecordingRefused(crate::recording::Refusal),
+    /// The recording's pipeline did not start (FR-025 edge case).
+    RecordingNotStarted(record::pipeline::RecordError),
 }
 
 /// Why a screenshot was not saved or not taken, in a few words (data-model.md "Outcome").
@@ -144,6 +154,9 @@ impl EventNotice {
             Self::SavedNotCopied(_) => "saved-not-copied",
             Self::CopiedNotSaved(_) => "copied-not-saved",
             Self::Failed(_) => "failed",
+            Self::RecordingSaved(saved) if saved.reason.is_none() && saved.missing.is_zero() => "recording-saved",
+            Self::RecordingSaved(_) => "recording-ended",
+            Self::RecordingRefused(_) | Self::RecordingNotStarted(_) => "recording-failed",
         }
     }
 
@@ -163,6 +176,12 @@ impl EventNotice {
             Self::SavedNotCopied(_) => texts.get_notice_screenshot_saved_not_copied(),
             Self::CopiedNotSaved(reason) => texts.invoke_notice_screenshot_copied_not_saved(reason.text(texts)),
             Self::Failed(reason) => texts.invoke_notice_screenshot_failed(reason.text(texts)),
+            Self::RecordingSaved(saved) => saved_text(texts, saved),
+            Self::RecordingRefused(refusal) => refusal_text(texts, refusal),
+            Self::RecordingNotStarted(error) => match error {
+                RecordError::EncoderFailed => texts.get_recording_encoder_failed(),
+                other => texts.invoke_recording_not_started(error_text(texts, other)),
+            },
         }
     }
 
@@ -172,8 +191,55 @@ impl EventNotice {
             Self::Device { device, open, .. } => open.then(|| NoticeAction::Open(device.clone())),
             Self::Saved(path) | Self::SavedNotCopied(path) => Some(NoticeAction::Show(path.clone())),
             Self::CopiedNotSaved(_) => Some(NoticeAction::Settings),
-            Self::Failed(_) => None,
+            Self::Failed(_) | Self::RecordingRefused(_) | Self::RecordingNotStarted(_) => None,
+            Self::RecordingSaved(saved) => Some(NoticeAction::Show(saved.path.clone())),
         }
+    }
+}
+
+/// "Recording saved: <file>", then " · " and the reason when it ended by itself, then " · Source
+/// missing for 2 min 10 s" when it was (FR-013a, FR-032).
+fn saved_text(texts: &Texts<'_>, saved: &crate::recording::Saved) -> slint::SharedString {
+    use crate::recording::Reason as R;
+    let file = saved
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut parts = vec![texts.invoke_notice_recording_saved(file.into())];
+    parts.extend(saved.reason.map(|reason| match reason {
+        R::WindowClosed => texts.get_recording_window_closed(),
+        R::SharingStopped => texts.get_recording_sharing_stopped(),
+        R::DiskFull => texts.get_recording_disk_full(),
+        R::NotWritable => texts.get_recording_folder_not_writable(),
+        R::User | R::Quit | R::Error => texts.get_recording_error(),
+    }));
+    if !saved.missing.is_zero() {
+        let time = crate::recording::missing_text(saved.missing);
+        parts.push(texts.invoke_recording_source_missing(time.into()));
+    }
+    parts.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(" · ").into()
+}
+
+/// Why Start was refused (recording edge cases).
+fn refusal_text(texts: &Texts<'_>, refusal: &crate::recording::Refusal) -> slint::SharedString {
+    use crate::recording::Refusal as R;
+    match refusal {
+        R::FolderNotCreatable(folder) => {
+            texts.invoke_recording_folder_not_creatable(folder.display().to_string().into())
+        }
+        R::LowSpace(folder) => texts.invoke_recording_low_space(folder.display().to_string().into()),
+        R::NoSource => texts.get_recording_no_source(),
+        R::NoEncoder => texts.get_recording_no_encoder(),
+    }
+}
+
+/// A pipeline error in a few words.
+fn error_text(texts: &Texts<'_>, error: &RecordError) -> slint::SharedString {
+    match error {
+        RecordError::DiskFull => texts.get_recording_disk_full(),
+        RecordError::NotWritable => texts.get_recording_folder_not_writable(),
+        RecordError::EncoderFailed | RecordError::Other(_) => texts.get_recording_error(),
     }
 }
 
@@ -269,6 +335,31 @@ mod tests {
             assert_eq!(notice.kind(), kind);
             assert_eq!(notice.action(), action, "{kind}");
         }
+        // Recordings: saved plainly, ended by itself or with a missing source, refused.
+        let saved = |reason, missing| {
+            EventNotice::RecordingSaved(crate::recording::Saved {
+                path: PathBuf::from("D:/Videos/CapturaX/CapturaX 2026-12-02 10-00-00.mp4"),
+                reason,
+                missing: std::time::Duration::from_secs(missing),
+            })
+        };
+        let show = Some(NoticeAction::Show(PathBuf::from(
+            "D:/Videos/CapturaX/CapturaX 2026-12-02 10-00-00.mp4",
+        )));
+        assert_eq!(saved(None, 0).kind(), "recording-saved");
+        assert_eq!(saved(None, 0).action(), show);
+        assert_eq!(
+            saved(Some(crate::recording::Reason::DiskFull), 0).kind(),
+            "recording-ended"
+        );
+        assert_eq!(saved(None, 3).kind(), "recording-ended");
+        assert_eq!(saved(None, 3).action(), show);
+        let refused = EventNotice::RecordingRefused(crate::recording::Refusal::NoEncoder);
+        assert_eq!(refused.kind(), "recording-failed");
+        assert_eq!(refused.action(), None);
+        let failed = EventNotice::RecordingNotStarted(RecordError::EncoderFailed);
+        assert_eq!(failed.kind(), "recording-failed");
+        assert_eq!(failed.action(), None);
         // The reason changes the text only.
         use Reason::*;
         for reason in [FolderNotFound, NoPermission, DiskFull, WriteError, ImageError] {

@@ -1,0 +1,303 @@
+//! The recorder's wiring (recording T020): the Record panel's Start and Stop go into the
+//! recording's state machine (app/src/recording.rs) and its commands run here: the `Recorder`
+//! built from the plan, the footer's status, the copy into a plain MP4, the notices and the quit
+//! that waits for the file. The sources attach through [`App::attach_sources`] and
+//! [`App::recording_source`], which each story's source kind fills (devices T026, screens and
+//! windows T040).
+
+use std::path::Path;
+use std::time::{Instant, SystemTime};
+
+use record::encoders::{self, Codec, Encoder, Vendor};
+use record::pipeline::{CopyHandle, RecordError, RecordEvent, Recorder};
+use slint::Global;
+
+use super::{App, UserEvent};
+use crate::notices::EventNotice;
+use crate::recording::{self, Command, Event, Saved, SourceVideo, StartFacts};
+use crate::ui::Record;
+
+/// The Record panel's footer buttons (FR-003).
+#[derive(Debug, Clone, Copy)]
+pub enum RecordUi {
+    Start,
+    Stop,
+}
+
+/// The encoder table's source (research R4): validated once per run on a worker, then less the
+/// encoders that failed at Start.
+#[derive(Debug, Default)]
+pub struct Encoders {
+    /// The presenting GPU's vendor, ranked first.
+    preferred: Option<Vendor>,
+    /// None until the probe started; `Some(None)` while it runs.
+    validated: Option<Option<Vec<Encoder>>>,
+}
+
+/// While the table is probed, H.264 in software (T059: "H.264 Software while the table is
+/// probing").
+const PROBING: Encoder = Encoder {
+    codec: Codec::H264,
+    element: "x264enc",
+    vendor: Vendor::Software,
+};
+
+impl Encoders {
+    /// The table in effect: one per format (research R4).
+    pub fn table(&self) -> Vec<Encoder> {
+        match &self.validated {
+            Some(Some(validated)) => encoders::order(validated, self.preferred),
+            _ => vec![PROBING],
+        }
+    }
+}
+
+/// The recorder that runs, with the number its events carry: events of a recorder already gone
+/// are left out.
+pub struct Running {
+    serial: u64,
+    recorder: Recorder,
+}
+
+/// The recordings' state in the app.
+#[derive(Default)]
+pub struct Recordings {
+    pub machine: recording::Recording,
+    pub encoders: Encoders,
+    pub running: Option<Running>,
+    serial: u64,
+    /// The copies into plain MP4s under way (FR-028), by number: dropped at quit, which cancels
+    /// them and keeps the recorded files.
+    copies: Vec<(u64, CopyHandle)>,
+    /// Set by `Command::Quit`: the main loop exits when it next waits.
+    pub quit: bool,
+    /// Set by `Command::OpenPanel`: the main loop shows the window when it next waits.
+    pub show_window: bool,
+}
+
+impl App {
+    /// Validates the encoders once, with the presenting adapter's vendor (PCI id, 0 unknown).
+    pub(super) fn probe_encoders(&mut self, vendor: u32) {
+        let encoders = &mut self.recordings.encoders;
+        if encoders.validated.is_some() {
+            return;
+        }
+        encoders.preferred = Vendor::from_pci_id(vendor);
+        encoders.validated = Some(None);
+        let proxy = self.proxy.clone();
+        encoders::probe_encoders(encoders.preferred, move |validated| {
+            let _ = proxy.send_event(UserEvent::Encoders(validated));
+        });
+    }
+
+    pub(super) fn encoders_ready(&mut self, validated: Vec<Encoder>) {
+        self.recordings.encoders.validated = Some(Some(validated));
+    }
+
+    pub(super) fn record_ui(&mut self, ui: RecordUi) {
+        match ui {
+            RecordUi::Start => self.start_recording(),
+            RecordUi::Stop => self.recording_event(Event::Stop(recording::StopFrom::Button)),
+        }
+    }
+
+    /// **Start**: the checks and the plan from what is measured now (data-model.md "Recording").
+    fn start_recording(&mut self) {
+        let settings = self.store.get();
+        let folder = recording::folder(&settings.recording.folder);
+        let folder_ready = match std::fs::create_dir_all(&folder) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("recording: cannot create {}: {e}", folder.display());
+                false
+            }
+        };
+        let table = self.recordings.encoders.table();
+        let time = crate::screenshot::LocalTime::at(SystemTime::now());
+        let facts = StartFacts {
+            settings: &settings.recording,
+            folder: &folder,
+            folder_ready,
+            free: platform::free_space(&folder),
+            source: self.recording_source(),
+            encoders: &table,
+            now: record::name::LocalTime {
+                year: time.year,
+                month: time.month,
+                day: time.day,
+                hour: time.hour,
+                minute: time.minute,
+                second: time.second,
+            },
+        };
+        let plan = recording::plan(&facts, Path::exists);
+        if let Err(refusal) = &plan {
+            log::info!("recording: start refused: {refusal:?}");
+        }
+        self.recording_event(Event::Start(plan));
+    }
+
+    /// The source-attach hook's video: the chosen source's size, rate, format and range, or none
+    /// when it cannot be recorded. Filled by each source kind (T026 devices, T040 screens and
+    /// windows); none until then.
+    fn recording_source(&self) -> Option<SourceVideo> {
+        None
+    }
+
+    /// The source-attach hook: the chosen sources feed the recorder just built (`OpenSources`).
+    /// Filled by each source kind (T026, T040), and the audio sources by T025 and T052.
+    fn attach_sources(&mut self) {}
+
+    /// Releases what [`Self::attach_sources`] opened. Filled with it.
+    fn release_sources(&mut self) {}
+
+    /// The recorder's event `event` of recorder `serial`.
+    pub(super) fn recorder_event(&mut self, serial: u64, event: RecordEvent) {
+        if self.recordings.running.as_ref().is_none_or(|r| r.serial != serial) {
+            log::debug!("recording: {event:?} of an old recorder left out");
+            return;
+        }
+        let event = match event {
+            RecordEvent::Started => Event::Started,
+            RecordEvent::Size(size) => Event::Size(size),
+            RecordEvent::Failed(error) => {
+                log::warn!("recording: failed: {error}");
+                Event::Failed(error)
+            }
+            RecordEvent::Finished => Event::Finished,
+        };
+        self.recording_event(event);
+    }
+
+    /// A copy into a plain MP4 ended (FR-028).
+    pub(super) fn copied(&mut self, serial: u64, saved: Saved, result: Result<(), RecordError>) {
+        self.recordings.copies.retain(|(s, _)| *s != serial);
+        match result {
+            Ok(()) => log::info!("recording: {} copied into a plain MP4", saved.path.display()),
+            Err(e) => log::warn!("recording: {} not copied ({e}); kept as recorded", saved.path.display()),
+        }
+        self.recording_event(Event::Copied(saved));
+    }
+
+    /// Tray **Quit**, or the window closed to quit: the file is finished first (at most 5 s).
+    pub(super) fn quit(&mut self) {
+        self.recording_event(Event::Quit);
+    }
+
+    /// Hands an event to the recording's state machine and runs its commands; an event a command
+    /// gives back (the recorder refused to start) is handled after them.
+    pub(super) fn recording_event(&mut self, event: Event) {
+        let mut events = std::collections::VecDeque::from([event]);
+        while let Some(event) = events.pop_front() {
+            for command in self.recordings.machine.handle(event, Instant::now()) {
+                if let Some(next) = self.run_recording(command) {
+                    events.push_back(next);
+                }
+            }
+        }
+    }
+
+    fn run_recording(&mut self, command: Command) -> Option<Event> {
+        match command {
+            Command::Refuse(refusal) => self.event_notice(EventNotice::RecordingRefused(refusal)),
+            Command::BuildPipeline(plan) => {
+                self.recordings.serial += 1;
+                let serial = self.recordings.serial;
+                let proxy = self.proxy.clone();
+                match Recorder::start(plan, move |event| {
+                    let _ = proxy.send_event(UserEvent::Recorder { serial, event });
+                }) {
+                    Ok(recorder) => self.recordings.running = Some(Running { serial, recorder }),
+                    Err(e) => {
+                        log::warn!("recording: not started: {e}");
+                        return Some(Event::Failed(e));
+                    }
+                }
+            }
+            Command::OpenSources => {
+                if self.recordings.running.is_some() {
+                    self.attach_sources();
+                }
+            }
+            Command::ShowStatus => self.show_recording(),
+            Command::SendEos => {
+                if let Some(running) = &self.recordings.running {
+                    running.recorder.stop();
+                }
+            }
+            Command::Discard { path } => {
+                self.release_recorder();
+                match std::fs::remove_file(&path) {
+                    Ok(()) => log::info!("recording: {} removed (not started)", path.display()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => log::warn!("recording: {} not removed: {e}", path.display()),
+                }
+            }
+            Command::Release => self.release_recorder(),
+            Command::StartFailed(error) => self.event_notice(EventNotice::RecordingNotStarted(error)),
+            Command::EncoderFailed(element) => {
+                log::warn!("recording: {element} left out for this run");
+                if let Some(Some(validated)) = &mut self.recordings.encoders.validated {
+                    encoders::mark_failed(validated, element);
+                }
+            }
+            Command::Copy { path, saved } => self.copy(&path, saved),
+            Command::ShowSaved(saved) => self.event_notice(EventNotice::RecordingSaved(saved)),
+            Command::OpenPanel => {
+                // The hotkey (T031) and the tray's Record (T064): the window with the panel.
+                self.ui.app.set_record_open(true);
+                self.recordings.show_window = true;
+            }
+            Command::Quit => self.recordings.quit = true,
+        }
+        None
+    }
+
+    /// Drops the recorder (a recorder dropped without its end of stream keeps every fragment
+    /// written, F22) and releases the sources.
+    fn release_recorder(&mut self) {
+        self.release_sources();
+        self.recordings.running = None;
+    }
+
+    /// FR-028: the copy into a plain MP4, its handle kept until done; the notice follows it, also
+    /// when it cannot start.
+    fn copy(&mut self, path: &Path, saved: Saved) {
+        self.recordings.serial += 1;
+        let serial = self.recordings.serial;
+        let free = path.parent().and_then(platform::free_space);
+        let proxy = self.proxy.clone();
+        let done = saved.clone();
+        match record::pipeline::copy_to_plain(path, free, move |result| {
+            let _ = proxy.send_event(UserEvent::Copied {
+                serial,
+                saved: done,
+                result,
+            });
+        }) {
+            Ok(handle) => self.recordings.copies.push((serial, handle)),
+            Err(e) => self.copied(serial, saved, Err(e)),
+        }
+    }
+
+    /// The footer and the dock (FR-003): recording, its elapsed time and its size.
+    pub(super) fn show_recording(&mut self) {
+        let record = Record::get(&self.ui.app);
+        record.set_recording(self.recordings.machine.is_recording());
+        if let Some(status) = self.recordings.machine.status(Instant::now()) {
+            record.set_elapsed(recording::elapsed_text(status.elapsed).into());
+            record.set_size(recording::size_text(status.size).into());
+        }
+        self.request_redraw();
+    }
+
+    /// At quit: a recorder still running keeps what it wrote (F22) and the copies under way are
+    /// cancelled, the recorded files kept (data-model.md).
+    pub(super) fn drop_recordings(&mut self) {
+        if self.recordings.running.is_some() {
+            log::warn!("recording: quit before the file was finished; it keeps what was written");
+        }
+        self.release_recorder();
+        self.recordings.copies.clear();
+    }
+}

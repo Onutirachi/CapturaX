@@ -76,6 +76,32 @@ export global Texts {
     out property <string> screenshot-write-error: @tr("write error");
     out property <string> screenshot-image-error: @tr("image error");
     out property <string> notice-show: @tr("Show");
+    // Recording notices (recording FR-032, edge cases), in the same balloon and system
+    // notifications: the saved file with **Show**, then why it ended by itself and how long the
+    // source was missing, each after " · "; or why Start was refused.
+    public pure function notice-recording-saved(file: string) -> string {
+        @tr("Recording saved: {}", file)
+    }
+    out property <string> recording-window-closed: @tr("Window closed");
+    out property <string> recording-disk-full: @tr("Disk full");
+    out property <string> recording-folder-not-writable: @tr("Folder not writable");
+    out property <string> recording-sharing-stopped: @tr("Sharing stopped");
+    out property <string> recording-error: @tr("Recording error");
+    public pure function recording-source-missing(time: string) -> string {
+        @tr("Source missing for {}", time)
+    }
+    public pure function recording-low-space(folder: string) -> string {
+        @tr("Less than 1 GB free in {}", folder)
+    }
+    public pure function recording-folder-not-creatable(folder: string) -> string {
+        @tr("Cannot create the folder {}", folder)
+    }
+    out property <string> recording-no-source: @tr("No source to record");
+    out property <string> recording-no-encoder: @tr("No encoder");
+    out property <string> recording-encoder-failed: @tr("The encoder failed to start");
+    public pure function recording-not-started(reason: string) -> string {
+        @tr("Recording not started: {}", reason)
+    }
     // The hotkey actions' names (screenshot FR-013), also given to the desktop's shortcut list.
     out property <string> hotkey-screenshot: @tr("Screenshot");
     // Why the Hotkeys category refused a key (FR-016): the rules, with the platform's name of the

@@ -580,15 +580,19 @@ export component AppWindow inherits Window {
     }
 
     // The event notice balloon, placed by the properties under "Top layer" below. It is drawn
-    // before the settings panel: while the panel is open the balloon stays under it and its
-    // backdrop (FR-027, maintainer, 2026-11-10).
+    // before the panels: while one is open the balloon stays under it and its backdrop (FR-027,
+    // maintainer, 2026-11-10), except a recording's notice while the Record panel is open, which
+    // answers its Start and Stop and comes above it (maintainer, 2026-12-02).
+    property <bool> event-notice-above: root.record-open && (root.event-notice-kind == "recording-saved"
+        || root.event-notice-kind == "recording-ended" || root.event-notice-kind == "recording-failed");
     event-notice := EventNotice {
+        z: root.event-notice-above ? 1 : 0;
         x: root.video-x + root.notice-hidden-at.x + (root.notice-clear-of.x - root.notice-hidden-at.x) * (1 - root.hidden);
         y: root.video-y + root.notice-hidden-at.y + (root.notice-clear-of.y - root.notice-hidden-at.y) * (1 - root.hidden);
         room: root.video-width - 2 * root.notice-edge;
         top: root.notice-top;
         left: root.notice-left;
-        focusable: !root.panel-open;
+        focusable: !root.panel-open || root.event-notice-above;
         kind: root.event-notice-kind;
         text: root.event-notice-text;
         action-label: root.event-notice-action-label;

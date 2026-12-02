@@ -553,3 +553,42 @@ msgstr "Travado durante a gravação"
 
 msgid "{} · {}"
 msgstr "{} · {}"
+
+msgid "Recording saved: {}"
+msgstr "Gravação salva: {}"
+
+msgid "Window closed"
+msgstr "Janela fechada"
+
+msgid "Disk full"
+msgstr "Disco cheio"
+
+msgid "Folder not writable"
+msgstr "Pasta sem permissão de escrita"
+
+msgid "Sharing stopped"
+msgstr "Compartilhamento encerrado"
+
+msgid "Recording error"
+msgstr "Erro na gravação"
+
+msgid "Source missing for {}"
+msgstr "Fonte ausente por {}"
+
+msgid "Less than 1 GB free in {}"
+msgstr "Menos de 1 GB livre em {}"
+
+msgid "Cannot create the folder {}"
+msgstr "Não foi possível criar a pasta {}"
+
+msgid "No source to record"
+msgstr "Nenhuma fonte para gravar"
+
+msgid "No encoder"
+msgstr "Nenhum codificador"
+
+msgid "The encoder failed to start"
+msgstr "O codificador não iniciou"
+
+msgid "Recording not started: {}"
+msgstr "Gravação não iniciada: {}"

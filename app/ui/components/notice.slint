@@ -138,7 +138,9 @@ export component SettingsNotice inherits Rectangle {
 // The owner places it (main.slint) and gives it the room it may take.
 export component EventNotice inherits Rectangle {
     // Devices: `connected`, `reconnected`, `disconnected`. Screenshots: `saved`,
-    // `saved-not-copied`, `copied-not-saved`, `failed`.
+    // `saved-not-copied`, `copied-not-saved`, `failed`. Recordings (recording FR-032):
+    // `recording-saved`, `recording-ended` (it ended by itself or its source went missing),
+    // `recording-failed` (Start refused or not started).
     in property <string> kind;
     in property <string> text;
     // The action button's label; empty for none.
@@ -159,11 +161,13 @@ export component EventNotice inherits Rectangle {
     callback action();
 
     property <bool> showing;
-    property <bool> screenshot: root.kind != "connected" && root.kind != "reconnected" && root.kind != "disconnected";
-    // Nothing went wrong: the plug or camera in the success color.
-    property <bool> good: root.kind == "connected" || root.kind == "reconnected" || root.kind == "saved";
-    // Done in part: the camera in the warning color.
-    property <bool> partial: root.kind == "saved-not-copied" || root.kind == "copied-not-saved";
+    property <bool> recording: root.kind == "recording-saved" || root.kind == "recording-ended" || root.kind == "recording-failed";
+    property <bool> screenshot: !root.recording && root.kind != "connected" && root.kind != "reconnected" && root.kind != "disconnected";
+    // Nothing went wrong: the plug, camera or video in the success color.
+    property <bool> good: root.kind == "connected" || root.kind == "reconnected" || root.kind == "saved" || root.kind == "recording-saved";
+    // Done in part: the camera or video in the warning color.
+    property <bool> partial: root.kind == "saved-not-copied" || root.kind == "copied-not-saved" || root.kind == "recording-ended";
+    property <bool> failed: root.kind == "failed" || root.kind == "recording-failed";
     // The time left before it leaves.
     property <duration> left-time;
     property <bool> open-focused;
@@ -223,12 +227,13 @@ export component EventNotice inherits Rectangle {
             Image {
                 width: 20px;
                 height: 20px;
-                source: !root.screenshot
+                source: root.recording ? @image-url("../assets/icons/video.svg")
+                    : !root.screenshot
                     ? (root.kind == "disconnected" ? @image-url("../assets/icons/plug_connected_x.svg")
                         : @image-url("../assets/icons/plug_connected.svg"))
                     : (root.good || root.partial ? @image-url("../assets/icons/camera.svg")
                         : @image-url("../assets/icons/camera_off.svg"));
-                colorize: root.good ? Theme.c.ok : root.partial || root.kind == "failed" ? Theme.c.warn : Theme.c.text-muted;
+                colorize: root.good ? Theme.c.ok : root.partial || root.failed ? Theme.c.warn : Theme.c.text-muted;
                 accessible-role: none;
             }
         }
