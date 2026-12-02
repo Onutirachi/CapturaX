@@ -5,7 +5,7 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T026 are done (T026a open), green on Windows; T022–T025 on
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T026a are done, green on Windows; T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -15,6 +15,12 @@ still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`,
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
 ## Done in the last session
+
+- T026a: `Command::ClosePanel` from `Starting` → `Started` only (app/src/recording.rs, tested;
+  the refusal and failure tests keep their exact command lists); app/src/app/recorder.rs runs
+  `set_record_open(false)`. Checked by hand on Windows (maintainer, 2026-12-02).
+
+## Done before that (2026-12-02)
 
 - Decision (maintainer, 2026-12-02), written into spec.md (US1 #1, US3 #7, FR-016–FR-018),
   data-model.md, contracts/settings-file.md, research R12, plan.md, quickstart check 1 and
@@ -110,5 +116,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T026a (the panel closes at start, small), T027 (preview locks), then T028 (Devices tab) and T029 (Audio category with
+Phase 3 (US1): T027 (preview locks), then T028 (Devices tab) and T029 (Audio category with
 **+ Add** → Inputs); then T030–T032 and the maintainer's T033.
