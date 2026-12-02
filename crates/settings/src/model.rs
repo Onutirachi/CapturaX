@@ -376,23 +376,26 @@ pub struct Overlay {
     pub latency: LatencyDisplay,
     pub fps: FpsDisplay,
     pub mode: ModeDisplay,
+    /// What the recording bubble shows (recording FR-034).
+    pub recording: RecordingDisplay,
     /// Where each bubble sits and which are pinned (preview extras FR-013, FR-014).
     pub bubbles: Arrangement,
 }
 
-/// An info bubble (preview extras data-model.md "Settings"). Specs #9 and #10 add `Recording`
-/// and `Live`.
+/// An info bubble (preview extras data-model.md "Settings"). Spec #10 adds `Live`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BubbleKind {
     Source,
     Mode,
     Fps,
     Latency,
+    /// Shown only while recording (recording FR-034).
+    Recording,
 }
 
 impl BubbleKind {
     /// Every kind, in the order of contracts/settings-file.md rule 3 (also the default order).
-    pub const ALL: [BubbleKind; 4] = [Self::Source, Self::Mode, Self::Fps, Self::Latency];
+    pub const ALL: [BubbleKind; 5] = [Self::Source, Self::Mode, Self::Fps, Self::Latency, Self::Recording];
 
     /// The name in the settings file.
     pub fn as_str(self) -> &'static str {
@@ -401,6 +404,7 @@ impl BubbleKind {
             Self::Mode => "mode",
             Self::Fps => "fps",
             Self::Latency => "latency",
+            Self::Recording => "recording",
         }
     }
 
@@ -427,13 +431,13 @@ pub struct Arrangement {
 }
 
 impl Default for Arrangement {
-    /// All four at the bottom right, in order, none pinned (today's layout).
+    /// All at the bottom right, in order; only the recording bubble pinned (recording FR-034).
     fn default() -> Self {
         let mut corners: [Vec<BubbleKind>; 4] = Default::default();
         corners[BOTTOM_RIGHT] = BubbleKind::ALL.to_vec();
         Self {
             corners,
-            pinned: Vec::new(),
+            pinned: vec![BubbleKind::Recording],
         }
     }
 }
@@ -462,6 +466,17 @@ pub enum ModeDisplay {
     SizeAspect,
     #[default]
     SizeNameAspect,
+}
+
+/// The recording bubble: the elapsed time, the file size, both, or the REC tag alone
+/// (recording FR-034).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordingDisplay {
+    Time,
+    Size,
+    #[default]
+    TimeSize,
+    Rec,
 }
 
 /// A `[devices."<id>"]` entry.
@@ -538,6 +553,7 @@ text_values!(ModeDisplay {
     SizeAspect = "size+aspect",
     SizeNameAspect = "size+name+aspect"
 });
+text_values!(RecordingDisplay { Time = "time", Size = "size", TimeSize = "time+size", Rec = "rec" });
 text_values!(ColorRange { Auto = "auto", Full = "full", Limited = "limited" });
 text_values!(RecordCategory { Source = "source", Audio = "audio", Quality = "quality" });
 text_values!(RecordSource { Device = "device", Screen = "screen" });
@@ -677,6 +693,7 @@ impl Settings {
                 latency: LatencyDisplay::parse(get(overlay, "latency").and_then(Value::as_str)),
                 fps: FpsDisplay::parse(get(overlay, "fps").and_then(Value::as_str)),
                 mode: ModeDisplay::parse(get(overlay, "mode").and_then(Value::as_str)),
+                recording: RecordingDisplay::parse(get(overlay, "recording").and_then(Value::as_str)),
                 bubbles: read_arrangement(get(overlay, "bubbles").and_then(Value::as_table)),
             },
             devices: read_devices(table.get("devices").and_then(Value::as_table)),
@@ -759,6 +776,10 @@ impl Settings {
         overlay.insert("latency".into(), Value::String(self.overlay.latency.as_str().into()));
         overlay.insert("fps".into(), Value::String(self.overlay.fps.as_str().into()));
         overlay.insert("mode".into(), Value::String(self.overlay.mode.as_str().into()));
+        overlay.insert(
+            "recording".into(),
+            Value::String(self.overlay.recording.as_str().into()),
+        );
         let names =
             |kinds: &[BubbleKind]| Value::Array(kinds.iter().map(|k| Value::String(k.as_str().into())).collect());
         let arrangement = &self.overlay.bubbles;
@@ -1062,6 +1083,8 @@ fn read_ambient_intensity(value: Option<&Value>) -> u8 {
 /// is the default; in the corner lists an unknown kind is dropped (logged), a kind listed twice
 /// keeps its first place and a kind in no list is appended to the bottom right; `pinned` keeps
 /// only known kinds, without duplicates. A key that is not an array reads as an empty list.
+/// The recording bubble in no list is also pinned (recording contracts/settings-file.md rule 8):
+/// a file from before it places it as the defaults do.
 fn read_arrangement(table: Option<&Table>) -> Arrangement {
     let Some(table) = table else {
         return Arrangement::default();
@@ -1095,12 +1118,15 @@ fn read_arrangement(table: Option<&Table>) -> Arrangement {
             }
         }
     }
+    let mut pinned = kinds("pinned");
     for kind in BubbleKind::ALL {
         if !placed.contains(&kind) {
             corners[BOTTOM_RIGHT].push(kind);
+            if kind == BubbleKind::Recording {
+                pinned.push(kind);
+            }
         }
     }
-    let mut pinned = kinds("pinned");
     pinned.sort();
     pinned.dedup();
     Arrangement { corners, pinned }
@@ -1391,6 +1417,7 @@ mod tests {
                 latency: LatencyDisplay::Total,
                 fps: FpsDisplay::Nominal,
                 mode: ModeDisplay::SizeAspect,
+                recording: RecordingDisplay::TimeSize,
                 bubbles: Arrangement::default(),
             }
         );
@@ -1551,7 +1578,7 @@ mod tests {
         assert_eq!(Settings::read(&table, LANGUAGES), s);
     }
 
-    use BubbleKind::{Fps, Latency, Mode, Source};
+    use BubbleKind::{Fps, Latency, Mode, Recording as Rec, Source};
 
     fn bubbles(text: &str) -> Arrangement {
         read(&format!("[overlay.bubbles]\n{text}")).overlay.bubbles
@@ -1565,8 +1592,8 @@ mod tests {
     fn missing_bubbles_table_reads_as_the_defaults() {
         let a = read("[overlay]\nfps = \"nominal\"").overlay.bubbles;
         assert_eq!(a, Arrangement::default());
-        assert_eq!(corners(&a), [&[][..], &[], &[], &[Source, Mode, Fps, Latency]]);
-        assert!(a.pinned.is_empty());
+        assert_eq!(corners(&a), [&[][..], &[], &[], &[Source, Mode, Fps, Latency, Rec]]);
+        assert_eq!(a.pinned, [Rec]);
         assert_eq!(read("").overlay.bubbles, Arrangement::default());
         // A table of the wrong type is missing too.
         assert_eq!(read("[overlay]\nbubbles = 3").overlay.bubbles, Arrangement::default());
@@ -1579,23 +1606,74 @@ mod tests {
             top-left = ["latency", "fps"]
             top-right = []
             bottom-left = ["source"]
-            bottom-right = ["mode"]
+            bottom-right = ["mode", "recording"]
             pinned = ["fps", "latency"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Latency, Fps][..], &[], &[Source], &[Mode]]);
+        assert_eq!(corners(&a), [&[Latency, Fps][..], &[], &[Source], &[Mode, Rec]]);
+        // Listed and not pinned: the user unpinned it.
         assert_eq!(a.pinned, [Fps, Latency]);
+    }
+
+    #[test]
+    fn a_file_without_the_recording_bubble_places_it_last_at_the_bottom_right_pinned() {
+        let a = bubbles(
+            r#"
+            top-left = ["latency"]
+            bottom-right = ["mode", "fps", "source"]
+            pinned = ["mode"]
+            "#,
+        );
+        assert_eq!(corners(&a), [&[Latency][..], &[], &[], &[Mode, Fps, Source, Rec]]);
+        assert_eq!(a.pinned, [Mode, Rec]);
+        // Pinned in the file but in no list: once.
+        assert_eq!(bubbles("pinned = [\"recording\"]").pinned, [Rec]);
+        // Listed elsewhere, it keeps its place and the file's pin.
+        let b = bubbles("top-right = [\"recording\"]");
+        assert_eq!(corners(&b), [&[][..], &[Rec], &[], &[Source, Mode, Fps, Latency]]);
+        assert!(b.pinned.is_empty());
+    }
+
+    #[test]
+    fn recording_display_reads_and_writes() {
+        assert_eq!(read("").overlay.recording, RecordingDisplay::TimeSize);
+        for (text, display) in [
+            ("time", RecordingDisplay::Time),
+            ("size", RecordingDisplay::Size),
+            ("time+size", RecordingDisplay::TimeSize),
+            ("rec", RecordingDisplay::Rec),
+            ("bitrate", RecordingDisplay::TimeSize),
+        ] {
+            assert_eq!(
+                read(&format!("[overlay]\nrecording = \"{text}\"")).overlay.recording,
+                display
+            );
+        }
+        assert_eq!(
+            read("[overlay]\nrecording = 2").overlay.recording,
+            RecordingDisplay::TimeSize
+        );
+        let mut s = Settings::default();
+        s.overlay.recording = RecordingDisplay::Size;
+        let mut table = Table::new();
+        s.write_into(&mut table);
+        assert_eq!(table["overlay"]["recording"].as_str(), Some("size"));
+        assert_eq!(Settings::read(&table, LANGUAGES), s);
+        s.overlay.recording = RecordingDisplay::Rec;
+        s.write_into(&mut table);
+        assert_eq!(table["overlay"]["recording"].as_str(), Some("rec"));
+        assert_eq!(Settings::read(&table, LANGUAGES), s);
     }
 
     #[test]
     fn unknown_bubble_kinds_are_dropped() {
         let a = bubbles(
             r#"
-            top-left = ["recording", "fps", 3, "live"]
-            bottom-right = ["source", "mode", "latency"]
+            top-left = ["live", "fps", 3, "rec"]
+            bottom-right = ["source", "mode", "latency", "recording"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Fps][..], &[], &[], &[Source, Mode, Latency]]);
+        assert_eq!(corners(&a), [&[Fps][..], &[], &[], &[Source, Mode, Latency, Rec]]);
     }
 
     #[test]
@@ -1604,16 +1682,16 @@ mod tests {
             r#"
             top-left = ["fps", "mode", "fps"]
             top-right = ["mode", "latency"]
-            bottom-right = ["source", "latency"]
+            bottom-right = ["source", "latency", "recording"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Fps, Mode][..], &[Latency], &[], &[Source]]);
+        assert_eq!(corners(&a), [&[Fps, Mode][..], &[Latency], &[], &[Source, Rec]]);
     }
 
     #[test]
     fn a_bubble_in_no_list_goes_to_the_bottom_right_in_kind_order() {
         let a = bubbles("top-left = [\"mode\"]\nbottom-right = [\"fps\"]");
-        assert_eq!(corners(&a), [&[Mode][..], &[], &[], &[Fps, Source, Latency]]);
+        assert_eq!(corners(&a), [&[Mode][..], &[], &[], &[Fps, Source, Latency, Rec]]);
         // An empty table, or lists that are not arrays, give the defaults.
         assert_eq!(bubbles(""), Arrangement::default());
         assert_eq!(bubbles("top-left = \"fps\"\nbottom-right = 2"), Arrangement::default());
@@ -1621,10 +1699,13 @@ mod tests {
 
     #[test]
     fn pinned_keeps_known_kinds_once_in_any_order() {
-        let a = bubbles("pinned = [\"latency\", \"recording\", \"source\", \"latency\", 1]");
+        let list = "bottom-right = [\"source\", \"mode\", \"fps\", \"latency\", \"recording\"]\n";
+        let a = bubbles(&format!(
+            "{list}pinned = [\"latency\", \"live\", \"source\", \"latency\", 1]"
+        ));
         assert_eq!(a.pinned, [Source, Latency]);
         assert_eq!(corners(&a), corners(&Arrangement::default()));
-        assert!(bubbles("pinned = \"fps\"").pinned.is_empty());
+        assert!(bubbles(&format!("{list}pinned = \"fps\"")).pinned.is_empty());
     }
 
     #[test]
@@ -1632,7 +1713,7 @@ mod tests {
         let mut s = Settings::default();
         s.overlay.fps = FpsDisplay::Nominal;
         s.overlay.bubbles = Arrangement {
-            corners: [vec![Latency], vec![], vec![Mode, Source], vec![Fps]],
+            corners: [vec![Latency], vec![Rec], vec![Mode, Source], vec![Fps]],
             pinned: vec![Mode, Fps],
         };
         let mut table = parse("[overlay]\nlater = 1\n[overlay.bubbles]\ncenter = [\"x\"]");
@@ -1641,7 +1722,7 @@ mod tests {
         let b = &written["overlay"]["bubbles"];
         let names = |key: &str| -> Vec<&str> { b[key].as_array().unwrap().iter().filter_map(Value::as_str).collect() };
         assert_eq!(names("top-left"), ["latency"]);
-        assert!(names("top-right").is_empty());
+        assert_eq!(names("top-right"), ["recording"]);
         assert_eq!(names("bottom-left"), ["mode", "source"]);
         assert_eq!(names("bottom-right"), ["fps"]);
         assert_eq!(names("pinned"), ["mode", "fps"]);
@@ -1655,8 +1736,9 @@ mod tests {
         Settings::default().write_into(&mut table);
         let b = &table["overlay"]["bubbles"];
         let names = |key: &str| -> Vec<&str> { b[key].as_array().unwrap().iter().filter_map(Value::as_str).collect() };
-        assert_eq!(names("bottom-right"), ["source", "mode", "fps", "latency"]);
-        assert!(names("top-left").is_empty() && names("pinned").is_empty());
+        assert_eq!(names("bottom-right"), ["source", "mode", "fps", "latency", "recording"]);
+        assert!(names("top-left").is_empty());
+        assert_eq!(names("pinned"), ["recording"]);
     }
 
     #[test]

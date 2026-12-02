@@ -14,7 +14,7 @@ pub use model::{
     DEFAULT_SCREENSHOT_KEY, DEFAULT_VOLUME, DEVICES_LIMIT, DeviceChoices, FpsDisplay, General, Hotkeys, KnownApp,
     LanguageSetting, LatencyDisplay, MIN_HEIGHT, MIN_WIDTH, ModeDisplay, NotificationPosition, Overlay, Presentation,
     Preview, RECENT_LIMIT, RECORD_BITRATE_MBPS, RECORD_FPS, RECORD_HEIGHTS, RECORD_SOURCES_LIMIT, RecordCategory,
-    RecordCodec, RecordSource, Recording, Settings, Shadow, ThemeSetting, VERSION, WindowSettings,
+    RecordCodec, RecordSource, Recording, RecordingDisplay, Settings, Shadow, ThemeSetting, VERSION, WindowSettings,
 };
 pub use store::Store;
 

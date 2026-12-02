@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use record::encoders::{Codec, Encoder};
 use record::name::{LocalTime, file_name};
 use record::pipeline::{Plan, RecordError, Track};
-use settings::RecordCodec;
+use settings::{RecordCodec, RecordingDisplay};
 
 /// Start is refused below this much free space in the folder (edge cases).
 pub const MIN_FREE: u64 = 1_000_000_000;
@@ -561,6 +561,38 @@ pub fn size_text(bytes: u64) -> String {
         format!("{mb} MB")
     } else {
         format!("{:.1} GB", bytes as f64 / 1e9)
+    }
+}
+
+/// What the recording bubble shows (FR-034): `00:12:34`, `1.4 GB` or `00:12:34 · 1.4 GB`. With
+/// the REC tag alone the bubble hides its text, and the time is still sent: the bubble shows while
+/// its text is not empty, and the time is its accessible label.
+pub fn bubble_text(display: RecordingDisplay, status: Status) -> String {
+    match display {
+        RecordingDisplay::Time | RecordingDisplay::Rec => elapsed_text(status.elapsed),
+        RecordingDisplay::Size => size_text(status.size),
+        RecordingDisplay::TimeSize => format!("{} · {}", elapsed_text(status.elapsed), size_text(status.size)),
+    }
+}
+
+/// The recording bubble's display at this row of its menu (after the header): Time 0, Size 1,
+/// Time and size 2, REC only 3; another index is the default.
+pub fn bubble_display(index: i32) -> RecordingDisplay {
+    match index {
+        0 => RecordingDisplay::Time,
+        1 => RecordingDisplay::Size,
+        3 => RecordingDisplay::Rec,
+        _ => RecordingDisplay::TimeSize,
+    }
+}
+
+/// The menu row of a display, as [`bubble_display`] reads it.
+pub fn bubble_index(display: RecordingDisplay) -> i32 {
+    match display {
+        RecordingDisplay::Time => 0,
+        RecordingDisplay::Size => 1,
+        RecordingDisplay::TimeSize => 2,
+        RecordingDisplay::Rec => 3,
     }
 }
 
@@ -1140,6 +1172,38 @@ mod tests {
     }
 
     // Texts.
+
+    #[test]
+    fn bubble_text_per_display() {
+        let status = Status {
+            elapsed: secs(12 * 60 + 34),
+            size: 1_420_000_000,
+        };
+        assert_eq!(bubble_text(RecordingDisplay::Time, status), "00:12:34");
+        assert_eq!(bubble_text(RecordingDisplay::Size, status), "1.4 GB");
+        assert_eq!(bubble_text(RecordingDisplay::TimeSize, status), "00:12:34 · 1.4 GB");
+        assert_eq!(bubble_text(RecordingDisplay::Rec, status), "00:12:34");
+        let start = Status {
+            elapsed: Duration::ZERO,
+            size: 0,
+        };
+        assert_eq!(bubble_text(RecordingDisplay::TimeSize, start), "00:00:00 · 0 MB");
+    }
+
+    #[test]
+    fn bubble_display_follows_the_menu() {
+        for display in [
+            RecordingDisplay::Time,
+            RecordingDisplay::Size,
+            RecordingDisplay::TimeSize,
+            RecordingDisplay::Rec,
+        ] {
+            assert_eq!(bubble_display(bubble_index(display)), display);
+        }
+        assert_eq!(bubble_display(3), RecordingDisplay::Rec);
+        assert_eq!(bubble_display(-1), RecordingDisplay::TimeSize);
+        assert_eq!(bubble_display(7), RecordingDisplay::TimeSize);
+    }
 
     #[test]
     fn elapsed_is_hours_minutes_seconds() {

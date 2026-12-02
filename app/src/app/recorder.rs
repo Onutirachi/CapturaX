@@ -308,16 +308,23 @@ impl App {
         }
     }
 
-    /// The footer and the dock (FR-003): recording, its elapsed time and its size.
+    /// The footer, the dock and the recording bubble (FR-003, FR-034): recording, its elapsed
+    /// time and its size. The bubble's text is empty when not recording, so it slides out.
     pub(super) fn show_recording(&mut self) {
         let record = Record::get(&self.ui.app);
         let recording = self.recordings.machine.is_recording();
         let changed = record.get_recording() != recording;
         record.set_recording(recording);
-        if let Some(status) = self.recordings.machine.status(Instant::now()) {
+        let status = self.recordings.machine.status(Instant::now());
+        if let Some(status) = status {
             record.set_elapsed(recording::elapsed_text(status.elapsed).into());
             record.set_size(recording::size_text(status.size).into());
         }
+        let bubble = status
+            .filter(|_| recording)
+            .map(|status| recording::bubble_text(self.store.get().overlay.recording, status))
+            .unwrap_or_default();
+        self.ui.app.set_info_recording(bubble.into());
         if changed {
             // "Recording continues" under a hidden preview.
             self.show_preview_state();

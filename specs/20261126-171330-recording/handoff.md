@@ -5,7 +5,8 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T022–T025 on
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030 is done and checked by hand on
+Windows; T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -15,6 +16,26 @@ still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`,
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
 ## Done in the last session
+
+- T030: the recording bubble. crates/settings: `BubbleKind::Recording` (`recording`, fifth in
+  `ALL`), the default arrangement pins it (last at the bottom right), and a file without it in
+  any corner list gets it there pinned (rule 8; listed and unpinned stays unpinned);
+  `overlay.recording` (`RecordingDisplay`: `time`, `size`, `time+size`, unknown → default),
+  tested. app/src/recording.rs `bubble_text` (`00:12:34`, `1.4 GB`, `00:12:34 · 1.4 GB`),
+  `bubble_display`/`bubble_index` (menu rows), tested; bubbles.rs tests for five kinds.
+  recorder.rs `show_recording` sets `info-recording` (empty when not recording, so it slides
+  out; shown while finishing with the time frozen, and also with the preview hidden).
+  `SettingChange::RecordingDisplay`. info-bubbles.slint: `recording-bubble` (kind 4: `Tag`
+  "REC" kind `accent`, then the text; held text and `recording-live` as fps/latency; menu
+  **Recording**: Time, Size, Time and size), main.slint arrays of five. pt-BR: Gravação, Tempo,
+  Tamanho, Tempo e tamanho, "Gravação: {}" (accessible label). The bubbles preview has it
+  (`slint-viewer --screenshot` checked). The bubble only widens (the digits' widths differ, a
+  width per second jittered): `recording-widest` from a hidden measuring text, back to the text's
+  own width with a new recording or another display (maintainer, 2026-12-02). Checked by hand on
+  Windows (maintainer, 2026-12-02), an old file without the kind included.
+- The maintainer noticed System is not recorded yet: expected, it is T052 (US3).
+
+## Done before that (2026-12-02, T029)
 
 - T029: the Audio category. app/src/record_panel.rs (pure, tested): `audio_rows` (System's
   switch, volume and excluded names, a known app's name else its key capitalized; the sources;
@@ -168,5 +189,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T030 (Recording bubble), T031 (Record hotkey), T032 (`[record]` stats line), then
+Phase 3 (US1): T031 (Record hotkey), T032 (`[record]` stats line), then
 the maintainer's T033.

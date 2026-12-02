@@ -323,6 +323,24 @@ msgstr "Resolução + proporção"
 msgid "Resolution + name + aspect ratio"
 msgstr "Resolução + nome + proporção"
 
+msgid "Recording"
+msgstr "Gravação"
+
+msgid "Time"
+msgstr "Tempo"
+
+msgid "Size"
+msgstr "Tamanho"
+
+msgid "Time and size"
+msgstr "Tempo e tamanho"
+
+msgid "REC only"
+msgstr "Só REC"
+
+msgid "Recording: {}"
+msgstr "Gravação: {}"
+
 msgid "{}: inside CapturaX (measured)"
 msgstr "{}: dentro do CapturaX (medido)"
 

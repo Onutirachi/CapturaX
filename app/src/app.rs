@@ -24,6 +24,7 @@ use crate::notices::{EventNotice, Kind, NoticeAction, Notices};
 use crate::placement::{self, Rect};
 use crate::present_log::{self, Event as LogEvent, Stage};
 use crate::preview::{self, Command, Preview, PreviewState};
+use crate::recording;
 use crate::render::{Inbox, Presentation, Scene, VideoThread};
 use crate::sound::Sound;
 use crate::sources::Consumer;
@@ -304,6 +305,7 @@ pub enum SettingChange {
     LatencyDisplay(settings::LatencyDisplay),
     FpsDisplay(settings::FpsDisplay),
     ModeDisplay(settings::ModeDisplay),
+    RecordingDisplay(settings::RecordingDisplay),
     /// A bubble pinned or unpinned (preview extras FR-015), from its Pin toggle or menu item.
     BubblePin(settings::BubbleKind),
     /// A bubble dragged to a corner, at an index of that corner's list (preview extras FR-015).
@@ -529,6 +531,7 @@ impl App {
         ui.app.set_latency_display(latency::latency_index(overlay.latency));
         ui.app.set_fps_display(latency::fps_index(overlay.fps));
         ui.app.set_mode_display(latency::mode_index(overlay.mode));
+        ui.app.set_recording_display(recording::bubble_index(overlay.recording));
         show_arrangement(&ui.app, &overlay.bubbles);
         let on = send.clone();
         ui.app.on_bubble_pin_toggled(move |index| {
@@ -563,6 +566,12 @@ impl App {
             on(UserEvent::Setting(SettingChange::ModeDisplay(latency::mode_display(
                 index,
             ))));
+        });
+        let on = send.clone();
+        ui.app.on_recording_display_changed(move |index| {
+            on(UserEvent::Setting(SettingChange::RecordingDisplay(
+                recording::bubble_display(index),
+            )));
         });
         // The saved volume shows at start; the session's bridge reads it when it opens.
         let audio = &store.get().audio;
@@ -2789,6 +2798,10 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 // The bubble shows its tags itself; only the setting is stored.
                 SettingChange::ModeDisplay(display) => self.store.update(|s| s.overlay.mode = display),
+                SettingChange::RecordingDisplay(display) => {
+                    self.store.update(|s| s.overlay.recording = display);
+                    self.show_recording();
+                }
                 // Saved at once; the layout takes the new arrays (FR-016).
                 SettingChange::BubblePin(kind) => {
                     self.store.update(|s| bubbles::toggle_pin(&mut s.overlay.bubbles, kind));
