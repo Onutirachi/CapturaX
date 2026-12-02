@@ -5,30 +5,36 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3 started: T022 is done, green on Windows and
-CachyOS. The CachyOS clone is at `66fae7d` (reset from a bundle) with T022's diff applied
-uncommitted; `git checkout -- . && git fetch /tmp/capturax.bundle <branch> && git reset --hard
-FETCH_HEAD` from a new bundle cleans it. T020 and T021 were checked by the maintainer on
-Windows. `cargo deny` still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through
-`i-slint-core`, no fix upstream; the maintainer decides whether to ignore it in `deny.toml`).
+Windows (T009–T017 on CachyOS too). Phase 3: T022 and T023 are done, green on Windows and
+CachyOS. The CachyOS clone is at `70ed082` (reset from a bundle) with T023's diff applied
+uncommitted; `git checkout -- . && git clean -fdq app/src && git fetch /tmp/capturax.bundle
+<branch> && git reset --hard FETCH_HEAD` from a new bundle cleans it. `cargo deny` still fails on
+RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix upstream; the
+maintainer decides whether to ignore it in `deny.toml`).
 
 ## Done in the last session
 
-- T022: crates/capture/src/session.rs has a `tee` (`allow-not-linked`) right before the
-  preview's appsink, **after** the conversion (`[! videoconvert] ! tee`), not right after the
-  decoder: a tap then gets the format `Playing` reports, which is the plan's `input_format`
-  (research R1, plan and T022's text updated). `Session::tap(depth, on_buffer) -> Tap`: `queue
-  leaky=downstream` (buffers only, no byte or time limit) `! appsink sync=false drop=true
-  async=false`; taps asked for before the pipeline exists are attached when it is built; the
-  tee pad drops the tap's `reconfigure` events (no renegotiation of the device); `Tap::dropped()`
-  counts the queue's `overrun` signals (one per drop, checked by the blocked-tap test); dropping
-  the `Tap` unlinks it in an idle probe, then sets its elements to Null and removes them (it
-  waits for a running callback). `set_presenting(false)`: no copy and no `on_frame`, the range
-  detector still samples the mapped buffer. Tests in crates/capture/tests/pipeline.rs.
-- The preview's path now goes through the tee (no queue, same thread). Nothing visible; the
-  preview's opening time and behavior with the ezcap are checked by hand with T023.
+- T023: app/src/sources.rs, the source hub (data-model.md "Source hub", updated): a pure core
+  generic over `Backend` (tested with a fake), and `Sessions`, the app's backend on
+  `capture::Session`. The hub numbers the sessions; app.rs keeps `Previewed { device, session,
+  asked }` (the preview's own number) and hands the preview only its session's events under that
+  number; on `Acquired::Joined` it replays `Seen` (Playing, range, first frame). `release`
+  drops the consumer's tap; a session `Error` marks it lost and the monitor's `Added` reopens it
+  (new number, same mode, range, taps) before the preview sees the event; `close_all` at quit.
+  `tap`, `tap_dropped`, `holds` and `Consumer::Recording` wait for T026 (`expect(dead_code)`).
+  The app depends on `gst` now (the tap callback's type).
+- Checked by hand on Windows with the ezcap: first frame 478–493 ms after the choice (470–520
+  before), mode change, color range, hide and show, unplug and replug all as before.
 
-## Done in the session before
+## Done earlier
+
+- T022: crates/capture/src/session.rs has the `tee` before the preview's appsink, after the
+  conversion; `Session::tap(depth, on_buffer) -> Tap` (leaky queue of buffers, `Tap::dropped()`
+  from the queue's `overrun`), taps attached when the pipeline is built, removed in an idle
+  probe; `set_presenting(false)` stops copies and `on_frame`. Tests in
+  crates/capture/tests/pipeline.rs.
+
+## Done before that
 
 - T021: the Folders category has **Recordings** under **Screenshots** (`FolderRow`,
   `UserEvent::FolderUi(Folder, FolderUi)`, pt-BR "Gravações").
@@ -47,5 +53,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T023 (source hub, after T022) and T024 (capture-only input stream) can go in
-parallel; T023 ends with a hand check of the preview with the ezcap (opening time, behavior).
+Phase 3 (US1): T024 (capture-only input stream), then T025 (input hub); T027 (preview locks)
+can go now (after T023); T026 (device source) after T025.
