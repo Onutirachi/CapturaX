@@ -529,3 +529,27 @@ msgstr "Alterar"
 
 msgid "No folder picker on this desktop"
 msgstr "Sem seletor de pastas neste ambiente"
+
+msgid "Record"
+msgstr "Gravar"
+
+msgid "Source"
+msgstr "Fonte"
+
+msgid "Quality"
+msgstr "Qualidade"
+
+msgid "Start"
+msgstr "Iniciar"
+
+msgid "Stop"
+msgstr "Parar"
+
+msgid "View in preview"
+msgstr "Ver no preview"
+
+msgid "Locked while recording"
+msgstr "Travado durante a gravação"
+
+msgid "{} · {}"
+msgstr "{} · {}"

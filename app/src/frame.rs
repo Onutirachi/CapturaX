@@ -79,17 +79,18 @@ pub fn snap_button(
 pub enum Escape {
     /// A menu is open: Slint gets the key and the menu closes itself.
     ToSlint,
-    CloseSettings,
+    /// The settings or the Record panel is open: it closes.
+    ClosePanel,
     LeaveFullscreen,
     /// Nothing to close: the key still reaches Slint.
     Nothing,
 }
 
-pub fn escape(menu_open: bool, settings_open: bool, fullscreen: bool) -> Escape {
+pub fn escape(menu_open: bool, panel_open: bool, fullscreen: bool) -> Escape {
     if menu_open {
         Escape::ToSlint
-    } else if settings_open {
-        Escape::CloseSettings
+    } else if panel_open {
+        Escape::ClosePanel
     } else if fullscreen {
         Escape::LeaveFullscreen
     } else {
@@ -179,7 +180,7 @@ mod tests {
     #[test]
     fn escape_order() {
         assert_eq!(escape(true, true, true), Escape::ToSlint);
-        assert_eq!(escape(false, true, true), Escape::CloseSettings);
+        assert_eq!(escape(false, true, true), Escape::ClosePanel);
         assert_eq!(escape(false, false, true), Escape::LeaveFullscreen);
         assert_eq!(escape(false, false, false), Escape::Nothing);
     }

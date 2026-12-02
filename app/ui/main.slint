@@ -1,8 +1,8 @@
 // The window root (plan, UI structure). The UI is drawn into a transparent image that the video
 // thread composites over the video, so the window background stays transparent; the ground around
 // the video is the theme's deepest tone, read by Rust and cleared by the video thread.
-// Layers from bottom to top: video area, state message, chrome, notices, settings panel, then the
-// top layer for menus, dropdowns and tooltips.
+// Layers from bottom to top: video area, state message, chrome, notices, the settings and Record
+// panels, then the top layer for menus, dropdowns and tooltips.
 import { Theme, Palette } from "theme.slint";
 import { Texts } from "texts.slint";
 import { WindowState } from "window-state.slint";
@@ -17,11 +17,12 @@ import { IconButton } from "components/icon-button.slint";
 import { SliderButton } from "components/slider-button.slint";
 import { SettingsPanel, Prefs, Category, AudioEndpointRow, HotkeyRowData } from "components/settings-panel.slint";
 import { PanelLayer } from "components/panel-shell.slint";
+import { RecordPanel, Record, RecordCategory } from "components/record-panel.slint";
 import { Toolbar } from "components/toolbar.slint";
 import { ProgressRing } from "components/progress-ring.slint";
 import { InfoBubbles, BubbleControls, BubbleControlsLayer } from "components/info-bubbles.slint";
 
-export { Theme, Palette, Texts, WindowState, NoticeKind, Input, Menus, MenuItem, Tooltips, Prefs, Category, AudioEndpointRow, HotkeyRowData }
+export { Theme, Palette, Texts, WindowState, NoticeKind, Input, Menus, MenuItem, Tooltips, Prefs, Category, AudioEndpointRow, HotkeyRowData, Record, RecordCategory }
 
 export component AppWindow inherits Window {
     background: transparent;
@@ -245,6 +246,8 @@ export component AppWindow inherits Window {
         if (self.settings-open) {
             volume-button.close();
             ambient-button.close();
+            // One panel at a time (recording FR-005).
+            root.record-open = false;
         }
         // A key being recorded is left as it was (screenshot FR-016).
         if (!self.settings-open) {
@@ -252,11 +255,29 @@ export component AppWindow inherits Window {
             // It opens on General next time (Rust picks Folders for a notice's Settings).
             Prefs.settings-category = Category.general;
         }
-        if (!self.settings-open && Input.keyboard) {
+        if (!self.settings-open && !root.record-open && Input.keyboard) {
             root.reveal-chrome();
             settings-button.focus();
         }
     }
+
+    // The Record panel is open (recording FR-001, FR-002): its button is in the right dock, Esc,
+    // its close control or a click outside it close it; opening it closes the settings panel
+    // (FR-005). Closed from the keyboard, the focus goes back to its button.
+    in-out property <bool> record-open;
+    changed record-open => {
+        if (self.record-open) {
+            volume-button.close();
+            ambient-button.close();
+            root.settings-open = false;
+        }
+        if (!self.record-open && !root.settings-open && Input.keyboard) {
+            root.reveal-chrome();
+            record-button.focus();
+        }
+    }
+    // Either panel is open: the chrome under it leaves the focus order.
+    property <bool> panel-open: root.settings-open || root.record-open;
 
     // Float at 800 × 520 and above; below it the compact layout centers the side docks under
     // the toolbar, so nothing overlaps (FR-002a).
@@ -277,7 +298,8 @@ export component AppWindow inherits Window {
     property <bool> engaged: top-zone.has-hover || toolbar-area.has-hover || left-area.has-hover
         || right-area.has-hover || Menus.open || info.engaged || volume-button.open || ambient-button.open
         || ((fullscreen-button.has-focus || ambient-button.has-focus || volume-button.has-focus || settings-button.has-focus
-            || preview-button.has-focus || screenshot-button.has-focus || toolbar.has-focus) && Input.keyboard);
+            || preview-button.has-focus || screenshot-button.has-focus || record-button.has-focus || toolbar.has-focus)
+            && Input.keyboard);
     changed engaged => {
         if (self.engaged) {
             self.chrome-shown = true;
@@ -293,10 +315,10 @@ export component AppWindow inherits Window {
     animate hidden { duration: root.slide; easing: ease-out; }
 
     // Called by Rust before a Tab reaches Slint: the focus chain skips controls outside the window,
-    // so the hidden docks must be in place before the key moves the focus (FR-020). Not while the
-    // settings panel is open: the focus stays inside it.
+    // so the hidden docks must be in place before the key moves the focus (FR-020). Not while a
+    // panel is open: the focus stays inside it.
     public function reveal-chrome() {
-        if (!root.chrome-shown && !root.settings-open) {
+        if (!root.chrome-shown && !root.panel-open) {
             root.instant = true;
             root.chrome-shown = true;
         }
@@ -305,7 +327,7 @@ export component AppWindow inherits Window {
     // Shows the chrome at once (the menu opens under the select where it stands, not where it
     // slides from) and opens the device menu, which takes the keyboard (US2 scenario 5).
     public function open-device-menu() {
-        if (!root.settings-open) {
+        if (!root.panel-open) {
             root.reveal-chrome();
             toolbar.open-device-menu();
         }
@@ -354,7 +376,7 @@ export component AppWindow inherits Window {
 
             toolbar := Toolbar {
                 room: chrome.width - 2 * chrome.edge;
-                focusable: !root.settings-open;
+                focusable: !root.panel-open;
                 device-open: root.device-open;
                 modes-reachable: root.modes-reachable;
                 devices: root.devices;
@@ -402,7 +424,7 @@ export component AppWindow inherits Window {
                         : @image-url("assets/icons/fullscreen.svg");
                     tooltip: WindowState.fullscreen ? @tr("Exit fullscreen (F11)") : @tr("Fullscreen (F11)");
                     tooltip-side: Side.right;
-                    focusable: !root.settings-open;
+                    focusable: !root.panel-open;
                     clicked => { WindowState.toggle-fullscreen(); }
                 }
 
@@ -410,8 +432,8 @@ export component AppWindow inherits Window {
                 // value, and nothing glows until video returns.
                 ambient-button := SliderButton {
                     size: chrome.dock-button;
-                    focusable: !root.settings-open;
-                    active: root.chrome-shown && !root.settings-open;
+                    focusable: !root.panel-open;
+                    active: root.chrome-shown && !root.panel-open;
                     window-width: root.width;
                     window-height: root.height;
                     // The rays show only while it glows: on and above 0 %, as the volume's icon.
@@ -433,8 +455,8 @@ export component AppWindow inherits Window {
 
                 volume-button := SliderButton {
                     size: chrome.dock-button;
-                    focusable: !root.settings-open;
-                    active: root.chrome-shown && !root.settings-open;
+                    focusable: !root.panel-open;
+                    active: root.chrome-shown && !root.panel-open;
                     window-width: root.width;
                     window-height: root.height;
                     icon: root.volume-icon == "off" ? @image-url("assets/icons/volume_off.svg")
@@ -461,14 +483,14 @@ export component AppWindow inherits Window {
                     tooltip: @tr("Settings");
                     tooltip-side: Side.right;
                     active: root.settings-open;
-                    focusable: !root.settings-open;
+                    focusable: !root.panel-open;
                     clicked => { root.settings-open = !root.settings-open; }
                 }
             }
         }
 
-        // The right dock holds the features (FR-002a): preview, then screenshot (record and
-        // stream come with their specs). Slides out to the right. The screenshot button is
+        // The right dock holds the features (FR-002a): preview, screenshot, then record (stream
+        // comes with its spec). Slides out to the right. The screenshot button is
         // disabled while the video area shows a state, not an image (screenshot FR-004, FR-011).
         right-area := TouchArea {
             x: chrome.right-x + (chrome.edge + self.width + chrome.away) * root.hidden;
@@ -484,7 +506,7 @@ export component AppWindow inherits Window {
                     tooltip-side: Side.left;
                     active: root.preview-hidden;
                     enabled: root.preview-enabled;
-                    focusable: !root.settings-open;
+                    focusable: !root.panel-open;
                     clicked => { root.preview-toggled(); }
                 }
 
@@ -494,8 +516,21 @@ export component AppWindow inherits Window {
                     tooltip: root.screenshot-key == "" ? @tr("Screenshot") : @tr("Screenshot ({})", root.screenshot-key);
                     tooltip-side: Side.left;
                     enabled: root.preview-state == "playing";
-                    focusable: !root.settings-open;
+                    focusable: !root.panel-open;
                     clicked => { root.screenshot(); }
+                }
+
+                // Toggled while the panel is open, red while recording; a click opens or closes
+                // the panel, also while recording (recording FR-001).
+                record-button := IconButton {
+                    size: chrome.dock-button;
+                    icon: @image-url("assets/icons/record.svg");
+                    tooltip: @tr("Record");
+                    tooltip-side: Side.left;
+                    active: root.record-open || Record.recording;
+                    danger: Record.recording;
+                    focusable: !root.panel-open;
+                    clicked => { root.record-open = !root.record-open; }
                 }
             }
         }
@@ -512,8 +547,8 @@ export component AppWindow inherits Window {
             height: parent.height;
             controls-shown: root.chrome-shown;
             instant: root.instant;
-            active: root.chrome-shown && !root.settings-open;
-            focusable: !root.settings-open;
+            active: root.chrome-shown && !root.panel-open;
+            focusable: !root.panel-open;
             bubble-corner: root.bubble-corner;
             bubble-rank: root.bubble-rank;
             bubble-pinned: root.bubble-pinned;
@@ -553,7 +588,7 @@ export component AppWindow inherits Window {
         room: root.video-width - 2 * root.notice-edge;
         top: root.notice-top;
         left: root.notice-left;
-        focusable: !root.settings-open;
+        focusable: !root.panel-open;
         kind: root.event-notice-kind;
         text: root.event-notice-text;
         action-label: root.event-notice-action-label;
@@ -568,7 +603,7 @@ export component AppWindow inherits Window {
         room: root.video-width - 2 * root.notice-edge;
         top: root.notice-top;
         left: root.notice-left;
-        focusable: !root.settings-open;
+        focusable: !root.panel-open;
         shown: root.notice-visible;
         kind: root.notice-kind;
         title: root.notice-title;
@@ -589,6 +624,21 @@ export component AppWindow inherits Window {
         SettingsPanel {
             compact: root.compact;
             close => { root.settings-open = false; }
+        }
+    }
+
+    // Record panel layer, the same as the settings panel's (recording FR-002).
+    if root.record-open: PanelLayer {
+        x: root.video-x;
+        y: root.video-y;
+        width: root.video-width;
+        height: root.video-height;
+        compact: root.compact;
+        close => { root.record-open = false; }
+
+        RecordPanel {
+            compact: root.compact;
+            close => { root.record-open = false; }
         }
     }
 

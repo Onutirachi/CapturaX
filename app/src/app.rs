@@ -28,7 +28,8 @@ use crate::render::{Inbox, Presentation, Scene, VideoThread};
 use crate::sound::Sound;
 use crate::theme::{self, SystemTheme};
 use crate::ui::{
-    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Texts, Theme as UiTheme, Ui, WindowState,
+    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, Texts, Theme as UiTheme, Ui,
+    WindowState,
 };
 use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
@@ -235,6 +236,8 @@ pub enum SettingChange {
         intensity: u8,
         on: bool,
     },
+    /// The Record panel's category, opened next time (recording FR-002).
+    RecordCategory(settings::RecordCategory),
 }
 
 /// What the UI asks the window to do.
@@ -494,6 +497,8 @@ impl App {
         ui.app.on_volume_wheel(move |delta| on(UserEvent::VolumeWheel(delta)));
         let on = send.clone();
         ui.app.on_audio_picked(move |index| on(UserEvent::AudioPicked(index)));
+        let on = send.clone();
+        bind_record(&ui, &store, on);
         bind_prefs(&ui, &store, send);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
@@ -1941,10 +1946,12 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => {
                 let open = self.ui.app.global::<Menus>().get_open();
-                match frame::escape(open, self.ui.app.get_settings_open(), w.fullscreen().is_some()) {
+                let panel = self.ui.app.get_settings_open() || self.ui.app.get_record_open();
+                match frame::escape(open, panel, w.fullscreen().is_some()) {
                     Escape::ToSlint | Escape::Nothing => false,
-                    Escape::CloseSettings => {
+                    Escape::ClosePanel => {
                         self.ui.app.set_settings_open(false);
+                        self.ui.app.set_record_open(false);
                         true
                     }
                     Escape::LeaveFullscreen => {
@@ -2214,6 +2221,24 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
             settings::Presentation::LowestLatency
         };
         send(UserEvent::Setting(SettingChange::Presentation(presentation)));
+    });
+}
+
+/// The Record panel's state (recording FR-002): the last category used, its changes saved.
+fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + 'static) {
+    let record = ui.app.global::<Record>();
+    record.set_category(match store.get().recording.category {
+        settings::RecordCategory::Source => RecordCategory::Source,
+        settings::RecordCategory::Audio => RecordCategory::Audio,
+        settings::RecordCategory::Quality => RecordCategory::Quality,
+    });
+    record.on_category_changed(move |category| {
+        let category = match category {
+            RecordCategory::Source => settings::RecordCategory::Source,
+            RecordCategory::Audio => settings::RecordCategory::Audio,
+            RecordCategory::Quality => settings::RecordCategory::Quality,
+        };
+        send(UserEvent::Setting(SettingChange::RecordCategory(category)));
     });
 }
 
@@ -2508,6 +2533,9 @@ impl ApplicationHandler<UserEvent> for App {
                     show_arrangement(&self.ui.app, &self.store.get().overlay.bubbles);
                 }
                 SettingChange::Volume { level, muted } => self.set_volume(level, muted),
+                SettingChange::RecordCategory(category) => {
+                    self.store.update(|s| s.recording.category = category);
+                }
                 SettingChange::KeepInTray(on) => {
                     self.store.update(|s| s.general.keep_in_tray = on);
                     self.sync_tray();

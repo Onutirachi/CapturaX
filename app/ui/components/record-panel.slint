@@ -1,0 +1,203 @@
+// The Record panel (recording FR-001 to FR-005), on the panel shell (panel-shell.slint): opened
+// and closed by the right dock's Record button, also while recording, and closed with Esc, its
+// close control or a click outside it, like the settings panel; only one of the two is open at a
+// time (main.slint). The dot icon and "Record" top its column, then Source, Audio and Quality; it
+// opens on the last category used (`recording.category`). The categories' contents come with the
+// stories; the footer holds Start, or while recording the time, the size, View in preview and
+// Stop. Opening it opens no device or capture (FR-002). Its state lives in the global `Record`,
+// set by Rust.
+import { Theme } from "../theme.slint";
+import { Tooltips, Side } from "tooltip.slint";
+import { PanelShell } from "panel-shell.slint";
+import { ActionButton } from "action-button.slint";
+
+export enum RecordCategory { source, audio, quality }
+
+export global Record {
+    // The category shown, the last one used: set by Rust at start from `recording.category` and
+    // changed here, each change reported to Rust, which saves it.
+    in-out property <RecordCategory> category: RecordCategory.source;
+    callback category-changed(RecordCategory);
+    // A recording runs: the footer shows its state and every choice in the panel locks but the
+    // volumes (FR-003, FR-004). Set by Rust from the recorder (in-out only for the preview file).
+    in-out property <bool> recording;
+    // The footer while recording, set by Rust each second: the elapsed time (`HH:MM:SS`) and the
+    // file size (`812 MB`, `1.4 GB`).
+    in-out property <string> elapsed: "00:00:00";
+    in-out property <string> size;
+    // The footer's View in preview shows (FR-015): while recording a source that is not the
+    // preview's device (screens and windows come with US2).
+    in-out property <bool> can-view;
+    callback start();
+    callback stop();
+    callback view();
+}
+
+// The lock beside a select or segmented control while recording (FR-004), with the tooltip
+// "Locked while recording" after 500 ms of hover.
+export component LockMark inherits Rectangle {
+    // The token of the tooltip shown, 0 when none.
+    property <int> tip;
+    property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
+    property <string> text: @tr("Locked while recording");
+
+    width: 24px;
+    height: 24px;
+    accessible-role: AccessibleRole.image;
+    accessible-label: root.text;
+
+    // A language switch changes the text of a tooltip that shows.
+    changed text => {
+        if (root.tip-shown) {
+            root.show-tip();
+        }
+    }
+
+    function show-tip() {
+        root.tip = Tooltips.show(root.text, Side.top,
+            root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+    }
+
+    Image {
+        width: 18px;
+        height: 18px;
+        source: @image-url("../assets/icons/lock.svg");
+        colorize: Theme.c.text-faint;
+    }
+
+    area := TouchArea {
+        changed has-hover => {
+            if (!self.has-hover) {
+                Tooltips.hide(root.tip);
+                root.tip = 0;
+            }
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: area.has-hover && !root.tip-shown;
+        triggered => { root.show-tip(); }
+    }
+}
+
+export component RecordPanel inherits PanelShell {
+    // The footer under the content: padding 10 px above and 18 px below a 36 px button.
+    property <length> footer-height: 64px;
+    // The space between the close control and the footer, where each category's content goes.
+    property <length> area-height: root.height - root.content-y - root.footer-height;
+
+    icon: @image-url("../assets/icons/record.svg");
+    title: @tr("Record");
+    category-count: 3;
+    category-icon(index) => {
+        index == 0 ? @image-url("../assets/icons/video.svg")
+            : index == 1 ? @image-url("../assets/icons/volume.svg")
+            : @image-url("../assets/icons/adjustments_horizontal.svg")
+    }
+    category-name(index) => {
+        index == 0 ? @tr("Source") : index == 1 ? @tr("Audio") : @tr("Quality")
+    }
+    category-selected(index) => { root.category-at(index) == Record.category }
+    category-chosen(index) => {
+        if (root.category-at(index) != Record.category) {
+            Record.category = root.category-at(index);
+            Record.category-changed(Record.category);
+        }
+    }
+
+    pure function category-at(index: int) -> RecordCategory {
+        index == 0 ? RecordCategory.source : index == 1 ? RecordCategory.audio : RecordCategory.quality
+    }
+
+    // Each category's content area (US1 to US4 fill them).
+    source-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Record.category == RecordCategory.source;
+    }
+
+    audio-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Record.category == RecordCategory.audio;
+    }
+
+    quality-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Record.category == RecordCategory.quality;
+    }
+
+    // The footer (FR-003): Start at the right when idle; while recording a blinking red dot, the
+    // time and the size at the left, View in preview and Stop at the right.
+    HorizontalLayout {
+        x: 0;
+        y: root.height - root.footer-height;
+        width: root.content-width;
+        height: root.footer-height;
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 10px;
+        padding-bottom: 18px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            alignment: start;
+
+            if Record.recording: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    property <bool> dim;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.c.bad;
+                    opacity: self.dim ? 0.35 : 1;
+                    animate opacity { duration: 600ms; easing: ease-in-out; }
+                    accessible-role: none;
+
+                    Timer {
+                        interval: 600ms;
+                        running: true;
+                        triggered => { parent.dim = !parent.dim; }
+                    }
+                }
+            }
+
+            if Record.recording: Text {
+                // The time and the size.
+                text: Record.size == "" ? Record.elapsed : @tr("{} · {}", Record.elapsed, Record.size);
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if Record.recording && Record.can-view: ActionButton {
+            label: @tr("View in preview");
+            clicked => { Record.view(); }
+        }
+
+        if Record.recording: ActionButton {
+            label: @tr("Stop");
+            danger: true;
+            clicked => { Record.stop(); }
+        }
+
+        if !Record.recording: ActionButton {
+            label: @tr("Start");
+            primary: true;
+            clicked => { Record.start(); }
+        }
+    }
+}

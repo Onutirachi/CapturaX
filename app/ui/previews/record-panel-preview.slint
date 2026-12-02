@@ -1,0 +1,115 @@
+// The Record panel for `slint-viewer` (not built into the app), at its full size and in the compact
+// layout, over a video stand-in, with the dock's Record button and the lock mark beside them. The
+// buttons switch the recording on and off, show View in preview and switch the theme. Sample texts
+// are plain strings: previews are left out of the translation check.
+import { Theme } from "../theme.slint";
+import { RecordPanel, Record, LockMark } from "../components/record-panel.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { TooltipLayer } from "../components/tooltip.slint";
+import "../assets/fonts/Inter.ttf";
+
+component Switch inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 170px;
+    height: 32px;
+    border-radius: 8px;
+    background: area.has-hover ? #3060c0 : #2050a0;
+    Text {
+        text: root.label;
+        color: white;
+        font-size: 13px;
+    }
+    area := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component RecordPanelPreview inherits Window {
+    title: "Record panel preview";
+    default-font-family: Theme.font;
+    preferred-width: 1460px;
+    preferred-height: 640px;
+    background: Theme.c.deep;
+
+    Rectangle {
+        x: 16px;
+        y: 56px;
+        width: 800px;
+        height: 568px;
+        background: #3b5f8a;
+        Rectangle { background: Theme.c.scrim; }
+
+        RecordPanel {
+            x: 20px;
+            y: 24px;
+            width: 760px;
+            height: 520px;
+            close => { debug("close"); }
+        }
+    }
+
+    Rectangle {
+        x: 832px;
+        y: 56px;
+        width: 520px;
+        height: 400px;
+        background: #3b5f8a;
+        Rectangle { background: Theme.c.scrim; }
+
+        RecordPanel {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            compact: true;
+            close => { debug("close"); }
+        }
+    }
+
+    VerticalLayout {
+        x: 1368px;
+        y: 56px;
+        spacing: 16px;
+        alignment: start;
+
+        IconButton {
+            size: 48px;
+            icon: @image-url("../assets/icons/record.svg");
+            tooltip: "Record";
+            active: Record.recording;
+            danger: Record.recording;
+        }
+
+        LockMark { }
+    }
+
+    HorizontalLayout {
+        x: 16px;
+        y: 12px;
+        spacing: 8px;
+        alignment: start;
+
+        Switch {
+            label: Record.recording ? "Stop recording" : "Start recording";
+            clicked => {
+                Record.recording = !Record.recording;
+                Record.elapsed = "00:12:34";
+                Record.size = "1.4 GB";
+            }
+        }
+        Switch {
+            label: Record.can-view ? "Hide View in preview" : "Show View in preview";
+            clicked => { Record.can-view = !Record.can-view; }
+        }
+        Switch {
+            label: "Theme";
+            clicked => { Theme.dark = !Theme.dark; }
+        }
+    }
+
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}
