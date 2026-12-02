@@ -4,32 +4,36 @@
 
 ## State
 
-Phase 1 done; Phase 2's T009–T018 are committed (one commit each), with fmt, clippy and tests
+Phase 1 done; Phase 2's T009–T019 are committed (one commit each), with fmt, clippy and tests
 green on Windows (T009–T017 on CachyOS too; the CachyOS clone is on `0fe93dc` with T017's
 `app/src/recording.rs` copied over; `git checkout -- . && git pull` from a new bundle cleans
 it). `cargo deny` still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through
 `i-slint-core`, no fix upstream; the maintainer decides whether to ignore it in `deny.toml`).
-Next: T019 (Record panel and dock button, visible: needs the maintainer's check on Windows).
+Next: T020 (recorder wiring).
 
 ## Done in the last session
 
-- T018 (`d9b15aa`): `app/ui/components/panel-shell.slint`, checked by hand on Windows (the
-  settings panel looks and behaves as before).
-  - `PanelLayer` (backdrop, click outside → `close`, the child centered at most 760 × 520 with
-    24 px margins, 8 px compact). main.slint wraps `SettingsPanel` in it.
-  - `PanelShell inherits Raised`: `icon`, `title`, `compact`, `category-count` and the pure
-    callbacks `category-icon(i)`, `category-name(i)`, `category-selected(i)`,
-    `category-chosen(i)` (no list holds the translated names, so a language switch does not
-    rebuild the items); `close`. Its children go in the content area right of the column; out
-    properties `nav-width`, `content-width`, `content-y` (52 px, under the close control). The
-    focus order stays categories, content, close.
-  - `SettingsPanel inherits PanelShell` and maps its `Category` list through those callbacks;
-    the rows, the Audio head and the scroll indicator stay in it (the indicator and the row
-    components can move to the shell when the Record panel needs them).
-  - Esc is still Rust's `frame::escape(menu, settings_open, fullscreen)`: T019 extends it to the
-    Record panel. The `@tr` texts have no context, so the move needed no catalog change.
-- UI review note (`cc34dfa`, roadmap #17): Esc while the close control's tooltip shows leaves it
-  floating.
+- T019: `app/ui/components/record-panel.slint` on the panel shell, checked by the maintainer on
+  Windows (app and `app/ui/previews/record-panel-preview.slint` in `slint-viewer`).
+  - Global `Record`: `category` (`RecordCategory` source/audio/quality, set by Rust from
+    `recording.category`, `category-changed` saves it through `SettingChange::RecordCategory`,
+    `bind_record` in app.rs), `recording`, `elapsed`, `size`, `can-view` (in-out only so the
+    preview file can set them; Rust sets them from T020), callbacks `start`, `stop`, `view`
+    (not bound yet: T020).
+  - Three empty content areas (`source-area`, `audio-area`, `quality-area`) between
+    `content-y` and the 64 px footer; footer: Start (primary) idle; recording a blinking red dot,
+    `@tr("{} · {}", elapsed, size)`, View in preview (when `can-view`) and Stop (`danger`).
+  - `LockMark` (lock icon, tooltip "Locked while recording") exported for the stories' selects
+    and segmented controls (FR-004); nothing uses it yet.
+  - main.slint: `record-open`, the right dock's `record-button` (icon `record.svg`, active while
+    open or recording, `danger` red while recording); opening either panel closes the other;
+    `panel-open` replaces `settings-open` for the chrome's focusable/active; closed from the
+    keyboard the focus goes back to the panel's button.
+  - `IconButton.danger` and `ActionButton.danger`, theme token `bad-ink` (white on red).
+  - Esc: `frame::escape(menu, panel_open, fullscreen)`, `Escape::ClosePanel` closes both panels.
+- Spec change (maintainer, 2026-12-02): the recording bubble (FR-034, T030) shows an orange
+  **REC** tag and, from its menu, Time, Size or Time and size (default), saved as
+  `overlay.recording` (data-model, contracts/settings-file.md rule 8, quickstart check 2).
 
 ## Decisions
 
@@ -41,5 +45,5 @@ None.
 
 ## Next step
 
-T019 (Record panel and dock button on the panel shell), then T020 (recorder wiring) and T021
+T020 (recorder wiring: Start/Stop, ticks into `Record.elapsed`/`size`, notices), then T021
 (Recordings folder row).
