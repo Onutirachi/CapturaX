@@ -2,8 +2,8 @@
 //! recording's state machine (app/src/recording.rs) and its commands run here: the `Recorder`
 //! built from the plan, the footer's status, the copy into a plain MP4, the notices and the quit
 //! that waits for the file. The sources attach through [`App::attach_sources`] and
-//! [`App::recording_source`], which each story's source kind fills (devices T026, screens and
-//! windows T040).
+//! [`App::recording_source`], which each story's source kind fills (devices T026 in
+//! app/src/app/device_source.rs, screens and windows T040).
 
 use std::path::Path;
 use std::time::{Instant, SystemTime};
@@ -12,9 +12,10 @@ use record::encoders::{self, Codec, Encoder, Vendor};
 use record::pipeline::{CopyHandle, RecordError, RecordEvent, Recorder};
 use slint::Global;
 
+use super::device_source::{HeldDevice, Prepared};
 use super::{App, UserEvent};
 use crate::notices::EventNotice;
-use crate::recording::{self, Command, Event, Saved, SourceVideo, StartFacts};
+use crate::recording::{self, Command, Event, Saved, StartFacts};
 use crate::ui::Record;
 
 /// The Record panel's footer buttons (FR-003).
@@ -56,7 +57,7 @@ impl Encoders {
 /// are left out.
 pub struct Running {
     serial: u64,
-    recorder: Recorder,
+    pub recorder: Recorder,
 }
 
 /// The recordings' state in the app.
@@ -65,6 +66,8 @@ pub struct Recordings {
     pub machine: recording::Recording,
     pub encoders: Encoders,
     pub running: Option<Running>,
+    /// The device held for the recording, from Start (or its wait) to the end of stream.
+    pub device: Option<HeldDevice>,
     serial: u64,
     /// The copies into plain MP4s under way (FR-028), by number: dropped at quit, which cancels
     /// them and keeps the recorded files.
@@ -102,7 +105,16 @@ impl App {
     }
 
     /// **Start**: the checks and the plan from what is measured now (data-model.md "Recording").
-    fn start_recording(&mut self) {
+    /// A source that is opening comes back here once it plays.
+    pub(super) fn start_recording(&mut self) {
+        if !self.recordings.machine.is_idle() || self.device_waiting() {
+            return;
+        }
+        let source = match self.recording_source() {
+            Prepared::Ready(video) => Some(video),
+            Prepared::Waiting => return,
+            Prepared::None => None,
+        };
         let settings = self.store.get();
         let folder = recording::folder(&settings.recording.folder);
         let folder_ready = match std::fs::create_dir_all(&folder) {
@@ -119,7 +131,7 @@ impl App {
             folder: &folder,
             folder_ready,
             free: platform::free_space(&folder),
-            source: self.recording_source(),
+            source,
             encoders: &table,
             now: record::name::LocalTime {
                 year: time.year,
@@ -137,19 +149,24 @@ impl App {
         self.recording_event(Event::Start(plan));
     }
 
-    /// The source-attach hook's video: the chosen source's size, rate, format and range, or none
-    /// when it cannot be recorded. Filled by each source kind (T026 devices, T040 screens and
-    /// windows); none until then.
-    fn recording_source(&self) -> Option<SourceVideo> {
-        None
+    /// The source-attach hook's video: the chosen source's size, rate, format and range, held
+    /// for the recording; `Waiting` while it opens. Filled by each source kind (T026 devices,
+    /// T040 screens and windows).
+    fn recording_source(&mut self) -> Prepared {
+        self.prepare_device()
     }
 
     /// The source-attach hook: the chosen sources feed the recorder just built (`OpenSources`).
     /// Filled by each source kind (T026, T040), and the audio sources by T025 and T052.
-    fn attach_sources(&mut self) {}
+    fn attach_sources(&mut self) {
+        self.attach_device();
+    }
 
-    /// Releases what [`Self::attach_sources`] opened. Filled with it.
-    fn release_sources(&mut self) {}
+    /// Releases what [`Self::recording_source`] and [`Self::attach_sources`] hold: before the end
+    /// of stream, and when a start does not record.
+    fn release_sources(&mut self) {
+        self.release_device();
+    }
 
     /// The recorder's event `event` of recorder `serial`.
     pub(super) fn recorder_event(&mut self, serial: u64, event: RecordEvent) {
@@ -199,7 +216,12 @@ impl App {
 
     fn run_recording(&mut self, command: Command) -> Option<Event> {
         match command {
-            Command::Refuse(refusal) => self.event_notice(EventNotice::RecordingRefused(refusal)),
+            Command::Refuse(refusal) => {
+                if self.recordings.running.is_none() {
+                    self.release_sources();
+                }
+                self.event_notice(EventNotice::RecordingRefused(refusal));
+            }
             Command::BuildPipeline(plan) => {
                 self.recordings.serial += 1;
                 let serial = self.recordings.serial;
@@ -221,6 +243,8 @@ impl App {
             }
             Command::ShowStatus => self.show_recording(),
             Command::SendEos => {
+                // The taps push nothing after the end of stream.
+                self.release_sources();
                 if let Some(running) = &self.recordings.running {
                     running.recorder.stop();
                 }
@@ -283,10 +307,16 @@ impl App {
     /// The footer and the dock (FR-003): recording, its elapsed time and its size.
     pub(super) fn show_recording(&mut self) {
         let record = Record::get(&self.ui.app);
-        record.set_recording(self.recordings.machine.is_recording());
+        let recording = self.recordings.machine.is_recording();
+        let changed = record.get_recording() != recording;
+        record.set_recording(recording);
         if let Some(status) = self.recordings.machine.status(Instant::now()) {
             record.set_elapsed(recording::elapsed_text(status.elapsed).into());
             record.set_size(recording::size_text(status.size).into());
+        }
+        if changed {
+            // "Recording continues" under a hidden preview.
+            self.show_preview_state();
         }
         self.request_redraw();
     }

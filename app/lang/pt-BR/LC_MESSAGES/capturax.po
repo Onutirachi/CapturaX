@@ -134,6 +134,9 @@ msgstr "Escolher dispositivo"
 msgid "Preview hidden"
 msgstr "Preview oculto"
 
+msgid "Recording continues"
+msgstr "A gravação continua"
+
 msgid "Hide preview"
 msgstr "Ocultar preview"
 

@@ -358,7 +358,6 @@ impl Preview {
     }
 
     /// The devices listed now.
-    #[cfg(test)]
     pub fn devices(&self) -> &[Device] {
         &self.devices
     }

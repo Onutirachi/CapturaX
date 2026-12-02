@@ -726,7 +726,6 @@ impl Sound {
     /// Records input `endpoint` into `input` (one source of the recording that started at
     /// `zero`): a tap on the preview's input when it has it open, else on a capture stream of its
     /// own (recording research R12). None when the tap's thread cannot start.
-    #[expect(dead_code, reason = "the device source records its paired input (T026)")]
     pub fn record_input(
         &mut self,
         endpoint: &str,
@@ -748,7 +747,6 @@ impl Sound {
     }
 
     /// The recording stopped reading this tap; a capture stream no tap reads closes.
-    #[expect(dead_code, reason = "the device source drops its tap at stop (T026)")]
     pub fn drop_record_input(&mut self, tap: TapId) {
         self.detach(tap);
         self.taps.remove(&tap);

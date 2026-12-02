@@ -20,6 +20,7 @@ pub const MIN_FREE: u64 = 1_000_000_000;
 /// How long a quit waits for the file to be finished (data-model.md "Recording", `Quit`).
 pub const QUIT_LIMIT: Duration = Duration::from_secs(5);
 /// The System track's title (FR-021).
+#[expect(dead_code, reason = "System records from T052")]
 pub const SYSTEM_TITLE: &str = "System";
 
 /// The folder for `[recording] folder` (data-model.md "Settings", research R16): the path, or the
@@ -126,20 +127,24 @@ pub fn encoder(codec: RecordCodec, table: &[Encoder]) -> Option<Encoder> {
     entry(wanted).or_else(|| entry(Codec::H264))
 }
 
-/// The audio sources in track order (FR-021): System when on, then each source with its name as
-/// its title. The mix, first in the file, is made by the pipeline.
+/// The sources recorded now, in track order (FR-021): the inputs of the list. System and the
+/// apps' sources join in T052, when their sound can be captured; until then a track nothing feeds
+/// is left out of the plan.
+pub fn recorded_sources(settings: &settings::Recording) -> impl Iterator<Item = &settings::AudioSource> {
+    settings
+        .sources
+        .iter()
+        .filter(|source| source.kind == settings::AudioSourceKind::Input)
+}
+
+/// The tracks of [`recorded_sources`], each with its name as its title. The mix, first in the
+/// file, is made by the pipeline.
 pub fn tracks(settings: &settings::Recording) -> Vec<Track> {
-    let volume = |volume: u8| f32::from(volume.min(100)) / 100.0;
-    let system = settings.system.then(|| Track {
-        title: SYSTEM_TITLE.into(),
-        volume: volume(settings.system_volume),
-    });
-    system
-        .into_iter()
-        .chain(settings.sources.iter().map(|source| Track {
+    recorded_sources(settings)
+        .map(|source| Track {
             title: source.name.clone(),
-            volume: volume(source.volume),
-        }))
+            volume: f32::from(source.volume.min(100)) / 100.0,
+        })
         .collect()
 }
 
@@ -331,6 +336,11 @@ impl Recording {
     #[cfg(test)]
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// Nothing records or starts: Start can be pressed.
+    pub fn is_idle(&self) -> bool {
+        matches!(self.state, State::Idle)
     }
 
     /// A recording is running or being finished: the dock's button is red, the panel is locked
@@ -707,13 +717,13 @@ mod tests {
     }
 
     #[test]
-    fn the_tracks_are_system_then_the_sources_in_order() {
+    fn the_tracks_are_the_inputs_in_order_until_system_and_apps_record() {
         let mut settings = settings::Recording {
             system_volume: 80,
             sources: vec![
-                source(AudioSourceKind::Device, "HDMI (ezcap Live GAMER ULTRA)", 100),
-                source(AudioSourceKind::Input, "Microphone", 0),
+                source(AudioSourceKind::Input, "HDMI (ezcap Live GAMER ULTRA)", 100),
                 source(AudioSourceKind::App, "Discord", 50),
+                source(AudioSourceKind::Input, "Microphone", 0),
             ],
             ..Default::default()
         };
@@ -726,15 +736,14 @@ mod tests {
         assert_eq!(
             titles(&settings),
             [
-                ("System".to_string(), 0.8),
                 ("HDMI (ezcap Live GAMER ULTRA)".to_string(), 1.0),
                 ("Microphone".to_string(), 0.0),
-                ("Discord".to_string(), 0.5),
             ]
         );
+        // System, on by default, has no track until T052.
+        assert!(settings.system);
         settings.system = false;
-        assert_eq!(titles(&settings).len(), 3);
-        assert_eq!(titles(&settings)[0].0, "HDMI (ezcap Live GAMER ULTRA)");
+        assert_eq!(titles(&settings).len(), 2);
         settings.sources.clear();
         assert!(tracks(&settings).is_empty());
     }

@@ -36,6 +36,7 @@ use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
 use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 
+mod device_source;
 mod recorder;
 use recorder::RecordUi;
 
@@ -1478,6 +1479,12 @@ impl App {
         app.set_preview_enabled(button.enabled);
         app.set_preview_state(id.into());
         app.set_state_title(title.into());
+        // Hidden while the recording holds a device: "Recording continues" (spec #6 FR-008).
+        let detail = if id == "hidden" && self.recording_continues() {
+            Texts::get(app).get_recording_continues().to_string()
+        } else {
+            detail
+        };
         app.set_state_detail(detail.into());
         // The range is named only while video shows (preview extras FR-010b).
         self.show_range();
@@ -1592,7 +1599,9 @@ impl App {
     /// session number. Events of other sessions (a closed one, one only the recording holds) do
     /// not reach the preview.
     fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
-        self.sources.event(number, &event);
+        if let Some(device) = self.sources.event(number, &event).map(str::to_string) {
+            self.recorded_session_event(&device, &event);
+        }
         let Some(previewed) = &self.previewed else {
             return;
         };
@@ -3032,6 +3041,11 @@ impl ApplicationHandler<UserEvent> for App {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
+        // Start waiting for the recorded device to play gives up at its limit (recording T026).
+        self.tick_device(now);
+        if let Some(at) = self.device_wait_until() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
         // A quit waiting for the recording's file gives up at its limit (recording T020).
         if let Some(at) = self.recordings.machine.quit_by() {
             if now >= at {

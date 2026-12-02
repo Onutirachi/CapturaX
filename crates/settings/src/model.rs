@@ -183,8 +183,8 @@ pub struct AudioSource {
 /// What an audio source is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioSourceKind {
-    /// The chosen device's paired input.
-    Device,
+    /// An audio input (a microphone, a capture card's audio). Nothing follows the video source
+    /// (FR-018): the card's audio is an input the user adds.
     Input,
     App,
 }
@@ -192,7 +192,6 @@ pub enum AudioSourceKind {
 impl AudioSourceKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Device => "device",
             Self::Input => "input",
             Self::App => "app",
         }
@@ -200,9 +199,7 @@ impl AudioSourceKind {
 
     /// The kind with this name; none for an unknown name.
     pub fn parse(text: &str) -> Option<Self> {
-        [Self::Device, Self::Input, Self::App]
-            .into_iter()
-            .find(|kind| kind.as_str() == text)
+        [Self::Input, Self::App].into_iter().find(|kind| kind.as_str() == text)
     }
 }
 
@@ -2185,10 +2182,13 @@ later = true",
         let mut text = String::from(
             r#"
             [[recording.sources]]
-            kind = "device"
+            kind = "input"
             id = "{0.0.1}.{card}"
             name = "HDMI (ezcap)"
             volume = 90
+            [[recording.sources]]
+            kind = "device"
+            id = "{0.0.2}.{mic}"
             [[recording.sources]]
             kind = "speaker"
             id = "x"
@@ -2200,11 +2200,11 @@ later = true",
             id = "spotify"
             name = "Spotify"
             [[recording.sources]]
-            kind = "device"
+            kind = "input"
             id = "{0.0.1}.{card}"
             name = "again"
             [[recording.sources]]
-            kind = "input"
+            kind = "app"
             id = "{0.0.1}.{card}"
             name = "same id, other kind"
             "#,
@@ -2214,7 +2214,7 @@ later = true",
             r.sources,
             [
                 AudioSource {
-                    kind: AudioSourceKind::Device,
+                    kind: AudioSourceKind::Input,
                     id: "{0.0.1}.{card}".into(),
                     name: "HDMI (ezcap)".into(),
                     volume: 90
@@ -2226,7 +2226,7 @@ later = true",
                     volume: 100
                 },
                 AudioSource {
-                    kind: AudioSourceKind::Input,
+                    kind: AudioSourceKind::App,
                     id: "{0.0.1}.{card}".into(),
                     name: "same id, other kind".into(),
                     volume: 100
@@ -2342,7 +2342,7 @@ later = true",
         r.exclude = Vec::new();
         r.sources = vec![
             AudioSource {
-                kind: AudioSourceKind::Device,
+                kind: AudioSourceKind::Input,
                 id: "{0.0.1}.{card}".into(),
                 name: "HDMI".into(),
                 volume: 80,

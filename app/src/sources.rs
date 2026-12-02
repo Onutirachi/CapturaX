@@ -17,7 +17,6 @@ use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEven
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Consumer {
     Preview,
-    #[cfg_attr(not(test), expect(dead_code, reason = "the device source acquires for it (T026)"))]
     Recording,
 }
 
@@ -196,7 +195,6 @@ impl<B: Backend> Hub<B> {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the device source (T026)"))]
     /// Adds a tap for `consumer` on the device's session (research R1); `false` when the
     /// consumer does not hold the device. One tap per consumer: a second replaces the first.
     pub fn tap(&mut self, device: &str, consumer: Consumer, depth: u32, on_buffer: B::OnBuffer) -> bool {
@@ -218,7 +216,7 @@ impl<B: Backend> Hub<B> {
         true
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the device source (T026)"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "the [record] stats line (T032)"))]
     /// The buffers the consumer's tap dropped, across reopens.
     pub fn tap_dropped(&self, device: &str, consumer: Consumer) -> u64 {
         self.open
@@ -244,10 +242,16 @@ impl<B: Backend> Hub<B> {
         self.open.get(device).map(|e| e.number)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the device source (T026)"))]
     /// Whether `consumer` holds the device.
     pub fn holds(&self, device: &str, consumer: Consumer) -> bool {
         self.open.get(device).is_some_and(|e| e.consumers.contains(&consumer))
+    }
+
+    /// The device's session while it plays: its mode, what it plays and the range in use; none
+    /// before its `Playing` and range, or once it reported an error.
+    pub fn playing(&self, device: &str) -> Option<(&Mode, (PixelFormat, Matrix), Range)> {
+        let entry = self.open.get(device).filter(|e| !e.lost)?;
+        Some((&entry.mode, entry.seen.playing?, entry.seen.range?))
     }
 
     /// A session event: what it reported is kept for consumers that join later, and an error
@@ -509,6 +513,33 @@ mod tests {
         );
         hub.release("card", Recording);
         assert_eq!(take(&log), [Call::Close(1)]);
+    }
+
+    #[test]
+    fn playing_needs_the_format_and_the_range_and_ends_with_an_error() {
+        let (mut hub, _log) = hub();
+        let number = hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording).number();
+        assert!(hub.playing("card").is_none());
+        let playing = SessionEvent::Playing {
+            format: PixelFormat::Nv12,
+            matrix: Matrix::Bt709,
+        };
+        hub.event(number, &playing);
+        assert!(hub.playing("card").is_none());
+        hub.event(number, &SessionEvent::Range(Range::Full));
+        let (mode, format, range) = hub.playing("card").unwrap();
+        assert_eq!(
+            (mode.height, format, range),
+            (1080, (PixelFormat::Nv12, Matrix::Bt709), Range::Full)
+        );
+        hub.event(number, &SessionEvent::Error(capture::DeviceError::Gone));
+        assert!(hub.playing("card").is_none());
+        // Reopened, it plays again once it reports.
+        let number = hub.added(&card()).unwrap();
+        assert!(hub.playing("card").is_none());
+        hub.event(number, &playing);
+        hub.event(number, &SessionEvent::Range(Range::Limited));
+        assert_eq!(hub.playing("card").unwrap().2, Range::Limited);
     }
 
     #[test]
