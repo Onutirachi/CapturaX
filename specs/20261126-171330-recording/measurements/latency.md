@@ -121,3 +121,19 @@ The **fixed +46 ms** splits in two:
 So after the priming fix the file should hold the source's own offset (≈ +25 ms here), constant
 for an hour. SC-003's ±20 ms at the start cannot be shown with this source: no reference here
 plays sound and picture in step.
+
+### SC-003 after T032a (the AAC priming dropped, B-frames off)
+
+2026-12-03, release build with T032a's change, same chain and analysis as above (`nvh264enc`
+12 000 kbps, the card's input), two recordings of 22 s from the Record hotkey:
+
+| Recording | Pairs | Offset median | min–max |
+|---|---|---|---|
+| 1 | 22 | +20.4 ms | 19.6–21.2 |
+| 2 | 22 | +22.4 ms | 21.1–22.6 |
+
+From +46.3 ms to ≈ +21 ms: the priming is gone, and what is left is below ffmpeg DirectShow's
++31.6 ms on the same chain, i.e. the source's own. The test pushing a flash and a beep with
+identical times (`a_flash_and_a_beep_pushed_together_stay_together`) reads 0.0 ms picture and
++0.04 ms sound with `x264enc` and `nvh264enc`, in the fragmented file and its plain copy (before:
+picture +33.3 ms with x264, sound +21.4 ms with both). **Pass** for what CapturaX adds.

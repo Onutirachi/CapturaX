@@ -6,9 +6,9 @@
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
 Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031, T031a, T031b
-and T032 are done and checked by hand on Windows; T033 (manual) is measured on Windows (see
-below: SC-003 fails at the start by the AAC priming, a fix awaits the maintainer; the CachyOS
-run is left); T022–T025 on
+and T032 are done and checked by hand on Windows; T032a is done (tests and a real run on
+Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the CachyOS run is
+left); T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -17,7 +17,32 @@ refuses the reset until it sees nothing would be lost), then
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
-## Done in the last session (2026-12-03, T033 part 3, Windows, the CachyOS PC's HDMI)
+## Done in the last session (2026-12-03, T032a)
+
+- The cause, from `mp4mux`'s log: `avenc_aac` stamps its priming packet (1024 samples) with the
+  first input's time; x264's `veryfast` preset turns on 3 B-frames (the property's default 0
+  is overridden by the preset), the first frame comes with DTS −33.3 ms and `mp4mux` moves the
+  video forward by it. The fragmented file has no edit list at all, so B-frames cannot be
+  cancelled there with `mp4mux`.
+- Fix (approved by the maintainer, 2026-12-03): crates/record/src/pipeline.rs
+  `skip_aac_priming` (a probe on each `avenc_aac`'s output drops the first packet and moves the
+  rest back by 1024 samples; the first 21 ms of sound fade in); crates/record/src/encoders.rs
+  `configure` sets `bframes=0` and `b-frames=0` on every encoder that has them. Research R4
+  updated (with the note that B-frames for T059 would need a muxer writing an edit list in the
+  fMP4, e.g. `isofmp4mux`).
+- Test: crates/record/tests/pipeline.rs `a_flash_and_a_beep_pushed_together_stay_together`
+  (x264) and `…_with_nvenc` (ignored): a flash and a beep at each half second (not on 0: the
+  fade-in), onsets as running times through `qtdemux` (edit lists applied), within ±2 ms in the
+  fragmented file and its copy. Failed before the fix (+33.3 / +21.4 ms), now 0.0 / +0.04 ms.
+  fmt, clippy and the workspace's tests green on Windows; not run on CachyOS.
+- Real run (release, `--stats`, the CachyOS PC's HDMI with `mpv --fs` of the sync video into
+  the ezcap, two 22 s recordings from the hotkey): +20.4 and +22.4 ms (before +46.3), below
+  DirectShow's +31.6 ms on the same chain. measurements/latency.md "SC-003 after T032a".
+  Scratch files in `target/t032a/` (hdmi-fix*.mp4, the experiments).
+- The maintainer's CapturaX (release, open since 17:04) was closed for the build and left
+  closed; the test recordings were deleted from Videos/CapturaX (copies in `target/t032a/`).
+
+## Done before that (2026-12-03, T033 part 3, Windows, the CachyOS PC's HDMI)
 
 Results in [measurements/latency.md](measurements/latency.md) (SC-003) and
 [measurements/acceptance.md](measurements/acceptance.md) (check 4).
@@ -364,10 +389,8 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-T032a (approved as a task by the maintainer, 2026-12-03; ask before writing its code): every
-track starts at the recording's zero, the AAC priming (+21.4 ms) and x264's empty edit (−33.3 ms
-on the picture) removed, with the flash-and-beep regression test; then the 15 s CachyOS-HDMI run
-again (expect ≈ +25 ms, the source's own). Then T033 on CachyOS over SSH, before the ezcap
-moves. Nothing in US2 onwards depends on T033.
+Commit T032a after the maintainer validates it (one `fix:` commit for the code and test, the
+docs with it or in a `docs:` commit). Then T033 on CachyOS over SSH, before the ezcap moves
+(the workspace's tests there too, T032a's included). Nothing in US2 onwards depends on T033.
 Maintainer's decision pending: repair a killed recording (copy it into a plain MP4) at the next
 start so it seeks in VLC and the Media Player app too (a spec change).

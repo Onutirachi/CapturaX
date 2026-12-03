@@ -203,9 +203,33 @@ appsrc(source 1, F32LE 48k stereo) ! volume ! tee ─┬─ audioconvert ! AAC !
   600 fps on the maintainer's PC). HEVC and AV1
   appear only with a hardware encoder (FR-025).
 - Common settings: variable bitrate with the target from R5 and a 1.5× maximum, GOP = frame rate
-  (1 s, R3), B-frames as each encoder's quality preset defaults, 8-bit 4:2:0, the
+  (1 s, R3), **no B-frames** (below), 8-bit 4:2:0, the
   quality-over-speed preset each encoder offers that still keeps 1080p120 real time on the
   maintainer's GPUs (`p5` for NVENC, `quality` for AMF; **tune** at T-time with SC-002).
+- **Every track starts at the recording's zero** (task T032a, found in T033: a flash and a beep
+  pushed with identical times read back with the beep +21.4 ms late, and with `x264enc` the
+  picture +33.3 ms late too):
+  - **AAC priming**: `avenc_aac` puts 1024 samples before the first input sample and stamps that
+    packet with the first input's time; `mp4mux` writes no edit list in a fragmented file and
+    starts the plain file's audio at `media_time = 0`, so the priming was played. A probe on each
+    `avenc_aac`'s output drops the first packet and moves the later ones back by 1024 samples.
+    The decoder then starts without that packet's overlap: the first 21 ms of a recording's sound
+    fade in. (`mp4mux` cannot trim with an edit list; it only writes empty edits for gaps.)
+  - **B-frames off** on every encoder (`bframes=0` or `b-frames=0` set explicitly: x264's
+    `veryfast` preset turns on 3 though the property's default is 0; NVENC, AMF and the others
+    default to 0). With B-frames the first frame comes with a negative DTS; `mp4mux` moves the
+    track forward by it, and the fragmented file has no edit list to cancel the composition
+    offset. Costs x264 (the Software fallback) some efficiency. B-frames for quality (T059) would
+    need a muxer that writes an edit list in the fragmented file's `moov` (`isofmp4mux` of
+    gst-plugins-rs, not probed).
+  - **The video starts at zero too** (found on Linux, 2026-12-09: the sound read back 97–136 ms
+    late, a different amount each run). The source's first frame comes some time after the
+    recording's zero (75 ms for the ezcap on Linux), and `mp4mux` starts the video at
+    `media_time = 0` all the same, so the whole picture moved earlier by that time. The feeder
+    (R8) pushes the first frame also in every slot before its own, from zero.
+  - Test: crates/record/tests/pipeline.rs `a_flash_and_a_beep_pushed_together_stay_together`
+    (x264, and ignored NVENC): 0.0 ms picture, +0.04 ms sound, in the fragmented file and its
+    plain copy.
 - A hardware encoder that fails at **Start** (FR-025 edge case): the recording does not start; a
   notice says so; the table marks it failed for this run and the next one in the table takes its
   place in the Codec list.
