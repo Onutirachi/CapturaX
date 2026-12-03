@@ -36,8 +36,8 @@ impl Thumbnails {
 
 ```rust
 pub enum CastKind { Monitor, Window }
-pub struct Cast { pub fd: OwnedFd, pub node: u32, pub kind: CastKind, pub name: String,
-                  pub width: u32, pub height: u32 }
+pub struct Cast { pub fd: OwnedFd /* Linux only */, pub node: u32, pub kind: CastKind,
+                  pub name: String, pub width: u32, pub height: u32 }
 pub enum CastEvent {
     /// The picker was answered (or skipped with a valid token); `token` replaces the saved one.
     Started { cast: Cast, token: Option<String> },
@@ -58,6 +58,13 @@ impl ScreenCast {
 ```
 
 On Windows `available()` is false and `start` reports `Unavailable`.
+
+Each cast has its own bus connection and `screencast` thread; the callback runs there and must not
+call `close()`. `close()` closes the portal session (and the picker, if open) and the connection,
+which ends the thread; no event comes after it. `name` is empty: KDE's and GNOME's portals give no
+source name. `width` and `height` are the portal's `size`, 0 when it gives none (KDE gives none for
+a window): read the size from the stream's caps. A token the portal refuses (`InvalidArgument`) is
+dropped and the picker shown. Closing a shared window ends the session (`Closed`).
 
 ## Apps (`apps.rs`; research R10, R11, R13)
 

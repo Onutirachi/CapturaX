@@ -24,6 +24,8 @@ pub mod audio;
 
 pub mod capture;
 
+pub mod screencast;
+
 pub mod hotkeys;
 pub use hotkeys::{Binding, Hotkey, HotkeyEvent, Hotkeys, Key, Modifier, Modifiers};
 

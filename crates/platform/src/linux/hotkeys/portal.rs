@@ -18,16 +18,10 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{MatchRule, Message};
 
 use super::super::desktop_entry::{self, Ensured};
+use super::super::portal::{self, DESTINATION, PATH, REQUEST, SESSION};
 use crate::hotkeys::{Binding, Command, HotkeyEvent, OnHotkeyEvent};
 
-const DESTINATION: &str = "org.freedesktop.portal.Desktop";
-const PATH: &str = "/org/freedesktop/portal/desktop";
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
-const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
-const REQUEST: &str = "org.freedesktop.portal.Request";
-const SESSION: &str = "org.freedesktop.portal.Session";
-/// The app id: the desktop entry's name (research R12).
-const APP_ID: &str = "capturax";
 
 type Results = HashMap<String, OwnedValue>;
 type Shortcuts = Vec<(String, Results)>;
@@ -161,7 +155,7 @@ fn run(
         })
         .map_err(|err| zbus::Error::Failure(format!("cannot start the signals thread: {err}")))?;
 
-    register(&connection);
+    portal::register(&connection, "hotkeys");
     let shortcuts = Proxy::new_owned(connection.clone(), DESTINATION, PATH, SHORTCUTS)?;
     let version: u32 = shortcuts
         .get_property("version")
@@ -169,10 +163,7 @@ fn run(
     shared.version.store(version, Ordering::Relaxed);
     log::info!("hotkeys: GlobalShortcuts portal version {version}");
 
-    let sender = connection
-        .unique_name()
-        .map(|name| name.trim_start_matches(':').replace('.', "_"))
-        .unwrap_or_default();
+    let sender = portal::sender(&connection);
     let mut state = State {
         connection,
         shortcuts,
@@ -203,24 +194,12 @@ fn run(
     Ok(())
 }
 
-/// Registers the app id (an unsandboxed app has none otherwise); must come before any other
-/// portal call on this connection. Older portals have no registry: the session call then decides.
-fn register(connection: &Connection) {
-    let result = Proxy::new(connection, DESTINATION, PATH, REGISTRY).and_then(|registry| {
-        let options: HashMap<&str, Value> = HashMap::new();
-        registry.call_method("Register", &(APP_ID, options)).map(|_| ())
-    });
-    if let Err(err) = result {
-        log::info!("hotkeys: app id not registered: {err}");
-    }
-}
-
 impl State<'_> {
     /// A new `handle_token` and the `Request` path it gives.
     fn token(&mut self, kind: &str) -> (String, String) {
         self.next_token += 1;
         let token = format!("capturax_{kind}_{}", self.next_token);
-        let path = format!("{PATH}/request/{}/{token}", self.sender);
+        let path = portal::request_path(&self.sender, &token);
         (token, path)
     }
 

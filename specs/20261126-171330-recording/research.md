@@ -405,6 +405,18 @@ works in some players only.
   own X11 list for now (Discord and OBS have one); added later if a need shows. X11 leaves the
   acceptance (SC-011).
 
+- **Checked on CachyOS (KDE Plasma 6.8, portal 1.22.1, ScreenCast version 6, T037)**: the picker
+  names the app "CapturaX" (the app id registered on the cast's own connection) and lists the
+  screen, KDE's region and virtual screen, and the open windows. A screen gives `source_type` 1
+  and `size`; a window `source_type` 2 and **no size**. A valid token skips the picker (`Started`
+  in 12 ms) and comes back unchanged; a malformed one is refused by `SelectSources`
+  (`InvalidArgument`), so the app asks again without it; a well-formed unknown one shows the
+  picker. Closing the shared window closes the session (`Closed`). Plasma 6.8 shows no sharing
+  indicator in the tray (only Do Not Disturb "while CapturaX is sharing the screen"). A static
+  screen sends frames only when it changes (60 frames of `pipewiresrc` from the fd took 13 s with
+  the mouse moving): the recording's feeder repeats the last frame, as for Windows' static windows
+  (R7). Cancelling the picker ends the session on the portal's side.
+
 **Rationale**: the spec chose the picker on every Linux (Clarifications). The portal gives
 cursor and persistence, and works for every Wayland compositor.
 
