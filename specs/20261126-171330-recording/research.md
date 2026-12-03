@@ -416,6 +416,27 @@ works in some players only.
   screen sends frames only when it changes (60 frames of `pipewiresrc` from the fd took 13 s with
   the mouse moving): the recording's feeder repeats the last frame, as for Windows' static windows
   (R7). Cancelling the picker ends the session on the portal's side.
+- **The screen session (T038, same PC, GStreamer 1.28.8, PipeWire 1.6.10, KWin 6.8.2)**:
+  `pipewiresrc fd path always-copy=true provide-clock=false ! capsfilter pixel-aspect-ratio=1/1
+  ! videoconvert ! videoscale add-borders=true ! NV12 limited` in system memory. The stream
+  comes as BGRA `framerate=0/1` (`max-framerate` gives the rate). Found and handled:
+  - **Pixel aspect**: `pipewiresrc` offers any pixel aspect and settles on the lowest
+    (1:2147483647), so `videoscale` stretched a window into the frame instead of adding bars;
+    the capsfilter pins square pixels.
+  - **A resized window stalls the stream**: after KWin renegotiates the size, `pipewiresrc`
+    dequeues frames seconds late (KWin queues them on time: their timestamps are 16.7 ms apart),
+    about one every 3–4 s; the same with plain `gst-launch`, with `vkcube` as with mpv, and with
+    `always-copy=false`, `use-bufferpool=false` or `keepalive-time` (`min-buffers=8` fails to
+    negotiate). A new connection negotiates the new size from the start and streams normally, so
+    the session restarts the source element when its size changes (12–16 ms, the fd duplicated
+    again from the cast's; `provide-clock=false` keeps the pipeline's clock out of the restarted
+    element). Two resizes in a 60 fps recording: 2 frames repeated, capture age still 2 ms.
+  - A window's size is its caps' (KWin gives a window with its title bar: mpv's 800 × 450 came
+    as 800 × 478). Closing the window gives the portal's `Closed` with no error from the
+    session; the app ends the recording on `Closed` (T040).
+  - Runs (`crates/record/examples/screen_record.rs … portal [<token>]`): the screen by token
+    (`Started` in 11 ms, first frame 44 ms after open, 60 fps with no repeat, Y 15–236 with
+    NVENC and 16–235 with x264, cursor embedded), a window by the picker (bars right).
 
 **Rationale**: the spec chose the picker on every Linux (Clarifications). The portal gives
 cursor and persistence, and works for every Wayland compositor.

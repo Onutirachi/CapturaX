@@ -1,10 +1,16 @@
-//! Records a screen or a window through a `ScreenSession` (task T036, research R7), to check by
-//! hand on Windows:
+//! Records a screen or a window through a `ScreenSession` (tasks T036 and T038, research R7, R9),
+//! to check by hand:
 //!
 //! ```sh
 //! cargo run --release -p capturax-record --example screen_record -- <folder> <encoder> <seconds> screen [<model>]
 //! cargo run --release -p capturax-record --example screen_record -- <folder> <encoder> <seconds> window <title part> [title-bar]
+//! cargo run --release -p capturax-record --example screen_record -- <folder> <encoder> <seconds> portal [<token>]
 //! ```
+//!
+//! `screen` and `window` are Windows'. `portal` is Linux': the system's picker (skipped with a
+//! saved `<token>`, printed after each start), recorded at the cast's size (a window, whose size
+//! the portal does not give, into 1920 × 1080) and at its maximum rate; the cast's `Closed` stops
+//! the recording.
 //!
 //! A screen (the first listed whose model contains `<model>`, else the first) or the first window
 //! whose title contains `<title part>` (or `hwnd:<handle>`), at its native size and refresh rate, for `<seconds>` into
@@ -12,15 +18,16 @@
 //! feeder's counts; a window that closes stops the recording. The process is not DPI aware: on a
 //! scaled screen a window's listed size is scaled too (the picture keeps its aspect in bars).
 
+use std::time::Instant;
+
+use capture::ScreenSource;
+
 fn main() {
-    #[cfg(windows)]
     run();
 }
 
-#[cfg(windows)]
 struct Stderr;
 
-#[cfg(windows)]
 impl log::Log for Stderr {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
         metadata.level() <= log::Level::Info
@@ -35,34 +42,24 @@ impl log::Log for Stderr {
     fn flush(&self) {}
 }
 
-#[cfg(windows)]
-fn run() {
-    use std::sync::mpsc;
-    use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
+/// The chosen source, its size and rate, its name, where its frames are, and (Linux) the
+/// portal's cast, kept open while recording.
+struct Chosen {
+    source: ScreenSource,
+    width: u32,
+    height: u32,
+    fps: u32,
+    name: String,
+    memory: capturax_record::pipeline::InputMemory,
+    cast: Option<platform::screencast::ScreenCast>,
+}
 
-    use capturax_record::encoders::{Codec, Encoder, Vendor};
-    use capturax_record::pipeline::{InputMemory, Plan, RecordEvent, Recorder};
-    use capture::{ScreenEvent, ScreenSession, ScreenSource};
+#[cfg(windows)]
+fn choose(kind: &str, rest: &[String], usage: &str, _events: std::sync::mpsc::Sender<String>) -> Chosen {
+    use capturax_record::pipeline::InputMemory;
     use platform::capture as listing;
 
-    let _ = log::set_logger(&Stderr).map(|()| log::set_max_level(log::LevelFilter::Info));
-    // As the app: 1 ms timers, else the capture comes in bursts every 15.6 ms.
-    let _timers = platform::precise_timers();
-    gst::init().unwrap();
-
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "<folder> <encoder> <seconds> screen [<model>] | window <title part> [title-bar]";
-    let [folder, encoder, seconds, kind, rest @ ..] = args.as_slice() else {
-        panic!("usage: {usage}");
-    };
-    let folder = std::path::PathBuf::from(folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let element: &'static str = Box::leak(encoder.clone().into_boxed_str());
-    let seconds: f64 = seconds.parse().unwrap();
-    let even = |n: u32| n & !1;
-
-    let (source, width, height, fps, name) = match kind.as_str() {
+    let (source, width, height, fps, name) = match kind {
         "screen" => {
             let screens = listing::screens();
             let wanted = rest.first().map(String::as_str).unwrap_or("");
@@ -101,6 +98,123 @@ fn run() {
         }
         _ => panic!("usage: {usage}"),
     };
+    Chosen {
+        source,
+        width,
+        height,
+        fps,
+        name,
+        memory: InputMemory::D3d12,
+        cast: None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn choose(kind: &str, rest: &[String], usage: &str, events: std::sync::mpsc::Sender<String>) -> Chosen {
+    use std::os::fd::AsRawFd;
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+
+    use capturax_record::pipeline::InputMemory;
+    use platform::screencast::{CastEvent, ScreenCast};
+
+    assert_eq!(kind, "portal", "usage: {usage}");
+    let token = rest.first().cloned();
+    let (sender, started) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let events = Mutex::new(events);
+    let asked = Instant::now();
+    let cast = ScreenCast::start(token, move |event| match event {
+        CastEvent::Started { cast, token } => {
+            let _ = sender.lock().unwrap().send(Ok((cast, token)));
+        }
+        CastEvent::Closed => {
+            let _ = events.lock().unwrap().send("cast: Closed".into());
+            let _ = events.lock().unwrap().send("lost".into());
+        }
+        other => {
+            let _ = sender.lock().unwrap().send(Err(format!("{other:?}")));
+        }
+    });
+    let (stream, token) = match started.recv_timeout(Duration::from_secs(120)) {
+        Ok(Ok(started)) => started,
+        Ok(Err(event)) => panic!("the cast did not start: {event}"),
+        Err(_) => panic!("no answer from the picker in 120 s"),
+    };
+    println!(
+        "cast started in {} ms: {:?} node {} {}x{} token {}",
+        asked.elapsed().as_millis(),
+        stream.kind,
+        stream.node,
+        stream.width,
+        stream.height,
+        token.as_deref().unwrap_or("-")
+    );
+    let (width, height) = if stream.width > 0 && stream.height > 0 {
+        (stream.width, stream.height)
+    } else {
+        (1920, 1080)
+    };
+    let source = ScreenSource::Portal {
+        fd: stream.fd.as_raw_fd(),
+        node: stream.node,
+    };
+    // The fd stays open with the cast: `stream` is leaked for the run.
+    std::mem::forget(stream);
+    Chosen {
+        source,
+        width,
+        height,
+        fps: 60,
+        name: format!("portal node {}", source_node(source)),
+        memory: InputMemory::System,
+        cast: Some(cast),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn source_node(source: ScreenSource) -> u32 {
+    match source {
+        ScreenSource::Portal { node, .. } => node,
+        _ => 0,
+    }
+}
+
+fn run() {
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use capturax_record::encoders::{Codec, Encoder, Vendor};
+    use capturax_record::pipeline::{Plan, RecordEvent, Recorder};
+    use capture::{ScreenEvent, ScreenSession};
+
+    let _ = log::set_logger(&Stderr).map(|()| log::set_max_level(log::LevelFilter::Info));
+    // As the app: 1 ms timers, else the capture comes in bursts every 15.6 ms.
+    let _timers = platform::precise_timers();
+    gst::init().unwrap();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let usage = "<folder> <encoder> <seconds> screen [<model>] | window <title part> [title-bar] | portal [<token>]";
+    let [folder, encoder, seconds, kind, rest @ ..] = args.as_slice() else {
+        panic!("usage: {usage}");
+    };
+    let folder = std::path::PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let element: &'static str = Box::leak(encoder.clone().into_boxed_str());
+    let seconds: f64 = seconds.parse().unwrap();
+    let even = |n: u32| n & !1;
+
+    let (sender, events) = mpsc::channel::<String>();
+    let Chosen {
+        source,
+        width,
+        height,
+        fps,
+        name,
+        memory,
+        mut cast,
+    } = choose(kind, rest, usage, sender.clone());
     let (width, height) = (even(width), even(height));
     println!("{name}: {width}x{height}@{fps} with {element}");
 
@@ -118,7 +232,7 @@ fn run() {
         height,
         fps,
         input_format: capture::PixelFormat::Nv12,
-        input_memory: InputMemory::D3d12,
+        input_memory: memory,
         input_range: capture::Range::Limited,
         encoder: Encoder {
             codec,
@@ -129,7 +243,6 @@ fn run() {
         sources: Vec::new(),
     };
     let path = plan.path.clone();
-    let (sender, events) = mpsc::channel::<String>();
     let record_events = Mutex::new(sender.clone());
     let recorder = Arc::new(
         Recorder::start(plan, move |event| {
@@ -183,6 +296,9 @@ fn run() {
     let stats = recorder.stats();
     drop(tap);
     session.close();
+    if let Some(cast) = cast.as_mut() {
+        cast.close();
+    }
     recorder.stop();
     loop {
         match events.recv_timeout(Duration::from_secs(5)) {

@@ -115,16 +115,20 @@ pub enum ScreenSource {
     Monitor { handle: u64 },
     /// `title_bar`: the whole window (FR-011a); else its client area.
     Window { handle: u64, title_bar: bool },
-    /// Linux: `pipewiresrc` on the portal's fd and node (research R9).
-    Portal { fd: RawFd, node: u32 },
+    /// Linux: `pipewiresrc` on the portal's fd (the raw descriptor) and node (research R9). The
+    /// variant exists everywhere (no platform condition in `crates/capture`); elsewhere the session
+    /// reports `Error` (no `pipewiresrc`). The cast stays open for the whole session.
+    Portal { fd: i32, node: u32 },
 }
 /// `Playing`: the source's own size and rate, once. `Lost`: a window closed (EOS, probe P3), or a
 /// screen that gave frames errored (its monitor left the topology). `Error`: anything else. One of
 /// `Lost`/`Error` at most; nothing after `close()`.
 pub enum ScreenEvent { Playing { width: u32, height: u32, fps: u32 }, Lost, Error(String) }
 
-/// A screen, window or portal capture, scaled with borders to `width × height` NV12 (research
-/// R7, R9): on Windows in D3D12 memory and limited range. Taps as a `Session` (the tap code is
+/// A screen, window or portal capture, scaled with borders to `width × height` NV12 in limited
+/// range (research R7, R9): on Windows in D3D12 memory (`InputMemory::D3d12`), from the portal in
+/// system memory (`InputMemory::System`), its rate the stream's own (`fps` is Windows'). A portal
+/// source that changes size is restarted (research R9). Taps as a `Session` (the tap code is
 /// shared, `crates/capture/src/tap.rs`). `output_caps(width, height)` gives the Windows caps.
 pub struct ScreenSession { /* … */ }
 impl ScreenSession {

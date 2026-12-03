@@ -54,7 +54,6 @@ impl Taps {
     }
 
     /// The pipeline, while installed.
-    #[cfg(test)]
     pub(crate) fn pipeline(&self) -> Option<gst::Pipeline> {
         self.pipeline.lock().ok().and_then(|p| p.clone())
     }

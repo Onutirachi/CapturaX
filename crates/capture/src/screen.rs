@@ -1,5 +1,5 @@
-//! A screen or window capture for the recording (recording spec, research R7, contracts/record.md
-//! `ScreenSession`):
+//! A screen or window capture for the recording (recording spec, research R7, R9,
+//! contracts/record.md `ScreenSession`). On Windows:
 //!
 //! ```text
 //! d3d12screencapturesrc capture-api=wgc show-border=false show-cursor=true tonemap=reinhard
@@ -11,11 +11,21 @@
 //!
 //! The frames stay in D3D12 memory, already in the recording's fixed size (black bars keep the
 //! aspect, FR-012) and in limited range (research R6): the recording takes them as they are
-//! (`record::pipeline::InputMemory::D3d12`). Windows only; elsewhere the session reports an
-//! error (the Linux portal source is task T038).
+//! (`record::pipeline::InputMemory::D3d12`). On Linux, the portal's stream (research R9):
+//!
+//! ```text
+//! pipewiresrc fd=<fd> path=<node> always-copy=true
+//!   ! videoconvert ! videoscale add-borders=true
+//!   ! video/x-raw,format=NV12,width=<w>,height=<h>,colorimetry=<limited>
+//!   ! tee ─ taps
+//! ```
+//!
+//! in system memory, the same size and range (`InputMemory::System`). The portal's rate is not
+//! forced: a static screen sends frames only when it changes, and the recording's feeder repeats
+//! the last one.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gst::prelude::*;
@@ -23,13 +33,47 @@ use gst::prelude::*;
 use crate::frame::{self, Range};
 use crate::tap::{Tap, Taps};
 
-/// What a screen session captures (research R7). Handles come from `crates/platform`.
+/// What a screen session captures (research R7, R9). Handles and casts come from
+/// `crates/platform`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenSource {
-    /// A screen by its current `HMONITOR`.
+    /// Windows: a screen by its current `HMONITOR`.
     Monitor { handle: u64 },
-    /// A window by its `HWND`: its client area, or with `title_bar` the whole window (FR-011a).
+    /// Windows: a window by its `HWND`: its client area, or with `title_bar` the whole window
+    /// (FR-011a).
     Window { handle: u64, title_bar: bool },
+    /// Linux: a portal cast, by its PipeWire remote's fd (the raw descriptor) and its stream's
+    /// node (research R9). `pipewiresrc` duplicates the fd at each connection: the caller keeps
+    /// the cast (its fd) open for the whole session and closes it after the session. Elsewhere
+    /// the session reports an error (no `pipewiresrc`).
+    Portal { fd: i32, node: u32 },
+}
+
+impl ScreenSource {
+    /// An error after frames came means the source went away (`Lost`): a screen that left the
+    /// topology, or a portal stream that ended.
+    fn lost_on_error(self) -> bool {
+        match self {
+            ScreenSource::Monitor { .. } => true,
+            ScreenSource::Window { .. } => false,
+            ScreenSource::Portal { .. } => true,
+        }
+    }
+
+    fn memory(self) -> Memory {
+        match self {
+            ScreenSource::Monitor { .. } | ScreenSource::Window { .. } => Memory::D3d12,
+            ScreenSource::Portal { .. } => Memory::System,
+        }
+    }
+}
+
+/// Where the session's frames are: D3D12 memory (Windows' capture) or system memory (the
+/// portal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Memory {
+    D3d12,
+    System,
 }
 
 /// What a screen session reports, on a GStreamer thread.
@@ -49,15 +93,26 @@ type EventSink = dyn Fn(ScreenEvent) + Send + Sync;
 /// How the pipeline's source is made.
 enum Source {
     Screen(ScreenSource),
-    /// Tests: `videotestsrc` uploaded to D3D12 as BGRA, as the capture gives; `frames` ends the
-    /// stream after that many.
+    /// Tests: `videotestsrc` as BGRA, as the captures give (uploaded to D3D12 for `D3d12`);
+    /// `frames` ends the stream after that many.
     #[cfg(test)]
     Test {
+        memory: Memory,
         width: u32,
         height: u32,
         pattern: &'static str,
         frames: Option<u32>,
     },
+}
+
+impl Source {
+    fn memory(&self) -> Memory {
+        match self {
+            Source::Screen(screen) => screen.memory(),
+            #[cfg(test)]
+            Source::Test { memory, .. } => *memory,
+        }
+    }
 }
 
 struct Shared {
@@ -67,9 +122,18 @@ struct Shared {
     /// `Lost` or `Error` was sent: nothing more.
     ended: AtomicBool,
     playing: AtomicBool,
-    /// A frame went through: an error now means a screen left (`Lost`).
+    /// A frame went through: an error now means the source left (`Lost`) when `lost_on_error`.
     framed: AtomicBool,
-    monitor: bool,
+    lost_on_error: bool,
+    /// System memory (the portal): a change of the source's size restarts the source element
+    /// (see [`restart_source`]).
+    restart_on_resize: bool,
+    /// The source's last size, from its caps.
+    size: Mutex<Option<(u32, u32)>>,
+    /// Held while the source restarts: one restart at a time.
+    restarting: Mutex<()>,
+    /// Restarts done, for the tests.
+    restarts: AtomicU64,
     on_event: Box<EventSink>,
 }
 
@@ -92,7 +156,8 @@ pub struct ScreenSession {
 }
 
 impl ScreenSession {
-    /// Opens a capture of `source` at `fps` into `width × height` (even numbers). Returns at once:
+    /// Opens a capture of `source` at `fps` (Windows; the portal's stream keeps its own rate) into
+    /// `width × height` (even numbers). Returns at once:
     /// the pipeline is built and set to Playing on a short-lived worker, and the outcome arrives
     /// as events. `session` is the number in the log (and in T043's viewed frames).
     pub fn open(
@@ -104,16 +169,12 @@ impl ScreenSession {
         on_event: impl Fn(ScreenEvent) + Send + Sync + 'static,
     ) -> ScreenSession {
         log::info!("session {session}: opening the screen capture {source:?} into {width}x{height}@{fps}");
-        let this = Self::new(
-            session,
-            matches!(source, ScreenSource::Monitor { .. }),
-            Box::new(on_event),
-        );
+        let this = Self::new(session, source.lost_on_error(), source.memory(), Box::new(on_event));
         this.start(Source::Screen(source), width, height, fps);
         this
     }
 
-    fn new(session: u64, monitor: bool, on_event: Box<EventSink>) -> ScreenSession {
+    fn new(session: u64, lost_on_error: bool, memory: Memory, on_event: Box<EventSink>) -> ScreenSession {
         ScreenSession {
             shared: Arc::new(Shared {
                 session,
@@ -122,7 +183,11 @@ impl ScreenSession {
                 ended: AtomicBool::new(false),
                 playing: AtomicBool::new(false),
                 framed: AtomicBool::new(false),
-                monitor,
+                lost_on_error,
+                restart_on_resize: memory == Memory::System,
+                size: Mutex::new(None),
+                restarting: Mutex::new(()),
+                restarts: AtomicU64::new(0),
                 on_event,
             }),
         }
@@ -165,8 +230,8 @@ impl ScreenSession {
         }
     }
 
-    /// Adds a branch after the scaling (research R1) whose buffers, NV12 in D3D12 memory, reach
-    /// `on_buffer` with their capture time on the branch's own streaming thread. Works before the
+    /// Adds a branch after the scaling (research R1) whose buffers, NV12 (in D3D12 memory on
+    /// Windows, in system memory from the portal), reach `on_buffer` with their capture time on the branch's own streaming thread. Works before the
     /// pipeline exists and while it plays. Removed by dropping the [`Tap`].
     pub fn tap(&self, depth: u32, on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static) -> Tap {
         self.shared
@@ -199,15 +264,17 @@ impl ScreenSession {
 
     #[cfg(test)]
     fn open_test(
+        memory: Memory,
         (source_width, source_height): (u32, u32),
         pattern: &'static str,
         frames: Option<u32>,
         (width, height, fps): (u32, u32, u32),
         on_event: impl Fn(ScreenEvent) + Send + Sync + 'static,
     ) -> ScreenSession {
-        let this = Self::new(0, false, Box::new(on_event));
+        let this = Self::new(0, false, memory, Box::new(on_event));
         this.start(
             Source::Test {
+                memory,
                 width: source_width,
                 height: source_height,
                 pattern,
@@ -237,8 +304,25 @@ fn to_i32(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
 
-/// The capture element for a screen or window (research R7).
+/// The capture element for a screen or window (research R7) or a portal cast (research R9).
 fn capture(source: ScreenSource) -> Result<gst::Element, String> {
+    let (handle, window) = match source {
+        ScreenSource::Portal { fd, node } => {
+            // `always-copy`: the buffers leave PipeWire's pool at once, so a tap holding frames
+            // never starves the stream.
+            return gst::ElementFactory::make("pipewiresrc")
+                .name("source")
+                .property("fd", fd)
+                .property("path", node.to_string())
+                .property("always-copy", true)
+                // The system clock stays the pipeline's: the source restarts on a resize.
+                .property("provide-clock", false)
+                .build()
+                .map_err(|_| "the GStreamer element pipewiresrc is missing".to_string());
+        }
+        ScreenSource::Monitor { handle } => (handle, None),
+        ScreenSource::Window { handle, title_bar } => (handle, Some(title_bar)),
+    };
     // `capture-api` first: the window properties exist only for WGC.
     let element = gst::ElementFactory::make("d3d12screencapturesrc")
         .name("source")
@@ -249,9 +333,9 @@ fn capture(source: ScreenSource) -> Result<gst::Element, String> {
     element.set_property("show-cursor", true);
     // An HDR screen recorded in SDR with normal-looking colors (edge cases).
     element.set_property_from_str("tonemap", "reinhard");
-    match source {
-        ScreenSource::Monitor { handle } => element.set_property("monitor-handle", handle),
-        ScreenSource::Window { handle, title_bar } => {
+    match window {
+        None => element.set_property("monitor-handle", handle),
+        Some(title_bar) => {
             element.set_property("window-handle", handle);
             element.set_property_from_str("window-capture-mode", if title_bar { "default" } else { "client" });
         }
@@ -259,21 +343,32 @@ fn capture(source: ScreenSource) -> Result<gst::Element, String> {
     Ok(element)
 }
 
-/// The scaled frames' caps: NV12 in D3D12 memory, `width × height`, square pixels (so the
-/// conversion adds bars rather than stretching), limited range (research R6).
+/// The scaled frames' caps on Windows: NV12 in D3D12 memory, `width × height`, square pixels (so
+/// the conversion adds bars rather than stretching), limited range (research R6).
 pub fn output_caps(width: u32, height: u32) -> gst::Caps {
-    gst::Caps::builder("video/x-raw")
-        .features(["memory:D3D12Memory"])
+    scaled_caps(Memory::D3d12, width, height)
+}
+
+/// The scaled frames' caps in `memory`.
+fn scaled_caps(memory: Memory, width: u32, height: u32) -> gst::Caps {
+    let mut caps = gst::Caps::builder("video/x-raw")
         .field("format", "NV12")
         .field("width", to_i32(width))
         .field("height", to_i32(height))
         .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
         .field("colorimetry", frame::colorimetry(height, Range::Limited).to_string())
-        .build()
+        .build();
+    if memory == Memory::D3d12
+        && let Some(caps) = caps.get_mut()
+    {
+        caps.set_features(0, Some(gst::CapsFeatures::new(["memory:D3D12Memory"])));
+    }
+    caps
 }
 
 fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared>) -> Result<gst::Pipeline, String> {
     let pipeline = gst::Pipeline::with_name(&format!("screen-{}", shared.session));
+    let memory = source.memory();
     let mut chain: Vec<gst::Element> = match source {
         Source::Screen(screen) => vec![capture(*screen)?],
         #[cfg(test)]
@@ -282,6 +377,7 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
             height,
             pattern,
             frames,
+            ..
         } => {
             let test = gst::ElementFactory::make("videotestsrc")
                 .name("source")
@@ -302,32 +398,57 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                     .field("height", to_i32(*height))
                     .build(),
             );
-            vec![test, caps, make("d3d12upload")?]
+            match memory {
+                Memory::D3d12 => vec![test, caps, make("d3d12upload")?],
+                Memory::System => vec![test, caps],
+            }
         }
     };
-    let rate = make("capsfilter")?;
-    rate.set_property(
-        "caps",
-        gst::Caps::builder("video/x-raw")
-            .features(["memory:D3D12Memory"])
-            .field("framerate", gst::Fraction::new(to_i32(fps.max(1)), 1))
-            .build(),
-    );
-    let convert = make("d3d12convert")?;
-    convert.set_property("add-borders", true);
+    // The first element after the source: its sink pad sees the source's own caps.
+    let first = chain.len();
+    match memory {
+        Memory::D3d12 => {
+            let rate = make("capsfilter")?;
+            rate.set_property(
+                "caps",
+                gst::Caps::builder("video/x-raw")
+                    .features(["memory:D3D12Memory"])
+                    .field("framerate", gst::Fraction::new(to_i32(fps.max(1)), 1))
+                    .build(),
+            );
+            let convert = make("d3d12convert")?;
+            convert.set_property("add-borders", true);
+            chain.extend([rate, convert]);
+        }
+        Memory::System => {
+            // Square pixels: `pipewiresrc` offers any pixel aspect and settles on the lowest
+            // (1:2147483647), which `videoscale` would stretch instead of adding bars.
+            let square = make("capsfilter")?;
+            square.set_property(
+                "caps",
+                gst::Caps::builder("video/x-raw")
+                    .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+                    .build(),
+            );
+            let scale = make("videoscale")?;
+            scale.set_property("add-borders", true);
+            chain.extend([square, make("videoconvert")?, scale]);
+        }
+    }
+    let first = chain[first].clone();
     let scaled = make("capsfilter")?;
-    scaled.set_property("caps", output_caps(width, height));
+    scaled.set_property("caps", scaled_caps(memory, width, height));
     let tee = gst::ElementFactory::make("tee")
         .name("tee")
         .property("allow-not-linked", true)
         .build()
         .map_err(|_| "the GStreamer element tee is missing".to_string())?;
-    chain.extend([rate.clone(), convert, scaled, tee.clone()]);
+    chain.extend([scaled, tee.clone()]);
     pipeline.add_many(&chain).map_err(|e| format!("pipeline: {e}"))?;
     gst::Element::link_many(&chain).map_err(|e| format!("pipeline: {e}"))?;
 
     // Playing: the source's first caps, its own size and rate.
-    if let Some(pad) = rate.static_pad("sink") {
+    if let Some(pad) = first.static_pad("sink") {
         let weak = Arc::downgrade(shared);
         pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
             if let Some(gst::PadProbeData::Event(event)) = &info.data
@@ -336,26 +457,28 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                 && let Ok(video) = gst_video::VideoInfo::from_caps(caps.caps())
             {
                 log::info!(
-                    "session {}: source {}x{} {} {}/{}",
+                    "session {}: source {}x{} {} {}/{} pixel aspect {}:{}",
                     shared.session,
                     video.width(),
                     video.height(),
                     video.format().to_str(),
                     video.fps().numer(),
-                    video.fps().denom()
+                    video.fps().denom(),
+                    video.par().numer(),
+                    video.par().denom()
                 );
                 if !shared.playing.swap(true, Ordering::SeqCst) {
-                    let rate = video.fps();
-                    let fps = if rate.numer() > 0 && rate.denom() > 0 {
-                        (f64::from(rate.numer()) / f64::from(rate.denom())).round() as u32
-                    } else {
-                        fps
-                    };
+                    let fps = caps.caps().structure(0).map_or(fps, |s| source_fps(s, fps));
                     shared.event(ScreenEvent::Playing {
                         width: video.width(),
                         height: video.height(),
                         fps,
                     });
+                }
+                let size = (video.width(), video.height());
+                let previous = shared.size.lock().ok().and_then(|mut last| last.replace(size));
+                if shared.restart_on_resize && previous.is_some_and(|previous| previous != size) {
+                    restart_source(&shared);
                 }
             }
             gst::PadProbeReturn::Ok
@@ -399,8 +522,60 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
     Ok(pipeline)
 }
 
-/// Logs every error and warning; the first error ends the session: a screen that gave frames has
-/// left (`Lost`, research R7), anything else is an `Error`.
+/// Restarts the source element (Null, then the pipeline's state) on a worker thread, as the
+/// caps come on its streaming thread. `pipewiresrc` (PipeWire 1.6.10) delivers frames once every
+/// few seconds after the stream renegotiates a new size (a window resized; KWin queues the frames
+/// on time, the element dequeues them late, research R9); a new connection negotiates the new size
+/// from the start and streams normally. The fd is duplicated again: the cast keeps it open.
+fn restart_source(shared: &Arc<Shared>) {
+    let session = shared.session;
+    let shared = Arc::clone(shared);
+    let spawned = std::thread::Builder::new()
+        .name(format!("screen-{session}-restart"))
+        .spawn(move || {
+            let Ok(_one) = shared.restarting.lock() else {
+                return;
+            };
+            if shared.closed.load(Ordering::SeqCst) {
+                return;
+            }
+            let Some(source) = shared.taps.pipeline().and_then(|p| p.by_name("source")) else {
+                return;
+            };
+            let started = Instant::now();
+            if let Err(err) = source.set_state(gst::State::Null) {
+                log::warn!("session {}: cannot stop the source: {err}", shared.session);
+            }
+            if let Err(err) = source.sync_state_with_parent() {
+                log::warn!("session {}: cannot restart the source: {err}", shared.session);
+            }
+            shared.restarts.fetch_add(1, Ordering::SeqCst);
+            log::info!(
+                "session {}: source restarted for its new size in {} ms",
+                shared.session,
+                started.elapsed().as_millis()
+            );
+        });
+    if let Err(err) = spawned {
+        log::warn!("session {session}: cannot restart the source: {err}");
+    }
+}
+
+/// The source's rate in whole frames per second: its `framerate`, else its `max-framerate` (a
+/// PipeWire stream's variable rate is `0/1` with a maximum), else `fallback`.
+fn source_fps(caps: &gst::StructureRef, fallback: u32) -> u32 {
+    let whole = |rate: gst::Fraction| {
+        (rate.numer() > 0 && rate.denom() > 0)
+            .then(|| (f64::from(rate.numer()) / f64::from(rate.denom())).round() as u32)
+    };
+    ["framerate", "max-framerate"]
+        .into_iter()
+        .find_map(|field| caps.get::<gst::Fraction>(field).ok().and_then(whole))
+        .unwrap_or(fallback)
+}
+
+/// Logs every error and warning; the first error ends the session: a screen or a portal stream
+/// that gave frames has left (`Lost`, research R7, R9), anything else is an `Error`.
 fn on_message(shared: &Shared, message: &gst::Message) {
     match message.view() {
         gst::MessageView::Error(err) => {
@@ -411,7 +586,7 @@ fn on_message(shared: &Shared, message: &gst::Message) {
                 err.debug().map(|d| d.to_string()).unwrap_or_default(),
                 err.src().map(|s| s.path_string())
             );
-            if shared.monitor && shared.framed.load(Ordering::SeqCst) {
+            if shared.lost_on_error && shared.framed.load(Ordering::SeqCst) {
                 shared.event(ScreenEvent::Lost);
             } else {
                 shared.event(ScreenEvent::Error(err.error().to_string()));
@@ -430,6 +605,7 @@ fn on_message(shared: &Shared, message: &gst::Message) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
 
@@ -449,127 +625,192 @@ mod tests {
         )
     }
 
-    /// The luma of row `y` of an NV12 buffer in D3D12 memory (mapped through a staging copy).
+    /// The luma of row `y` of an NV12 buffer (in D3D12 memory, mapped through a staging copy).
+    /// Without a video meta the planes are GStreamer's default layout: the luma first, its
+    /// stride the width rounded up to 4.
     fn luma_row(buffer: &gst::Buffer, y: usize, width: usize) -> Vec<u8> {
-        let meta = buffer.meta::<gst_video::VideoMeta>().expect("a video meta");
-        let (offset, stride) = (meta.offset()[0], meta.stride()[0] as usize);
+        let (offset, stride) = buffer
+            .meta::<gst_video::VideoMeta>()
+            .map_or((0, width.next_multiple_of(4)), |meta| {
+                (meta.offset()[0], meta.stride()[0] as usize)
+            });
         let map = buffer.map_readable().unwrap();
         let start = offset + y * stride;
         map[start..start + width].to_vec()
     }
 
-    /// The D3D12 elements exist (Windows); the tests pass without them.
-    fn d3d12() -> bool {
+    /// The memories whose elements exist: system memory everywhere, D3D12 on Windows.
+    fn memories() -> Vec<Memory> {
         gst::init().unwrap();
-        gst::ElementFactory::find("d3d12upload").is_some()
+        let mut memories = vec![Memory::System];
+        if gst::ElementFactory::find("d3d12upload").is_some() {
+            memories.push(Memory::D3d12);
+        }
+        memories
     }
 
     #[test]
     fn a_picture_is_scaled_with_bars_into_limited_nv12() {
-        if !d3d12() {
-            return;
-        }
-        let (on_event, events) = events();
-        // 4:3 white into 16:9: bars of 160 pixels on each side.
-        let session = ScreenSession::open_test((640, 480), "white", None, (1280, 720, 30), on_event);
-        let (sender, buffers) = mpsc::sync_channel(4);
-        let _tap = session.tap(2, move |buffer, _| {
-            let _ = sender.try_send(buffer);
-        });
-        assert_eq!(
-            events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::Playing {
-                width: 640,
-                height: 480,
-                fps: 30
+        for memory in memories() {
+            let (on_event, events) = events();
+            // 4:3 white into 16:9: bars of 160 pixels on each side.
+            let session = ScreenSession::open_test(memory, (640, 480), "white", None, (1280, 720, 30), on_event);
+            let (sender, buffers) = mpsc::sync_channel(4);
+            let _tap = session.tap(2, move |buffer, _| {
+                let _ = sender.try_send(buffer);
+            });
+            // The test source's own rate: 30/1.
+            assert_eq!(
+                events.recv_timeout(WAIT).unwrap(),
+                ScreenEvent::Playing {
+                    width: 640,
+                    height: 480,
+                    fps: 30
+                },
+                "{memory:?}"
+            );
+            let buffer = buffers.recv_timeout(WAIT).unwrap();
+            let row = luma_row(&buffer, 360, 1280);
+            for x in [0, 80, 150, 1130, 1200, 1279] {
+                assert!((15..=17).contains(&row[x]), "{memory:?}: bar at {x}: {}", row[x]);
             }
-        );
-        let buffer = buffers.recv_timeout(WAIT).unwrap();
-        let row = luma_row(&buffer, 360, 1280);
-        for x in [0, 80, 150, 1130, 1200, 1279] {
-            assert!((15..=17).contains(&row[x]), "bar at {x}: {}", row[x]);
+            for x in [170, 640, 1110] {
+                assert!((234..=236).contains(&row[x]), "{memory:?}: picture at {x}: {}", row[x]);
+            }
+            session.close();
         }
-        for x in [170, 640, 1110] {
-            assert!((234..=236).contains(&row[x]), "picture at {x}: {}", row[x]);
-        }
-        session.close();
     }
 
     #[test]
     fn a_source_that_changes_size_keeps_the_size_with_new_bars() {
-        if !d3d12() {
-            return;
-        }
-        let (on_event, events) = events();
-        // A window resized from wide (16:9) to tall (3:4).
-        let session = ScreenSession::open_test((640, 360), "white", None, (1280, 720, 30), on_event);
-        let (sender, buffers) = mpsc::sync_channel(1);
-        let _tap = session.tap(1, move |buffer, _| {
-            let _ = sender.try_send(buffer);
-        });
-        assert!(matches!(
-            events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::Playing { .. }
-        ));
-        let wide = luma_row(&buffers.recv_timeout(WAIT).unwrap(), 360, 1280);
-        assert!((234..=236).contains(&wide[5]), "no bars when wide: {}", wide[5]);
-        let size = session.shared.taps.pipeline().unwrap().by_name("test-size").unwrap();
-        size.set_property(
-            "caps",
-            gst::Caps::builder("video/x-raw")
-                .field("format", "BGRA")
-                .field("width", 480)
-                .field("height", 640)
-                .build(),
-        );
-        // 3:4 into 1280 × 720: 540 wide, bars of 370.
-        let deadline = std::time::Instant::now() + WAIT;
-        let tall = loop {
-            let buffer = buffers.recv_timeout(WAIT).unwrap();
-            let meta = buffer.meta::<gst_video::VideoMeta>().unwrap();
-            assert_eq!((meta.width(), meta.height()), (1280, 720));
-            let row = luma_row(&buffer, 360, 1280);
-            if row[5] < 100 || std::time::Instant::now() > deadline {
-                break row;
+        for memory in memories() {
+            let (on_event, events) = events();
+            // A window resized from wide (16:9) to tall (3:4).
+            let session = ScreenSession::open_test(memory, (640, 360), "white", None, (1280, 720, 30), on_event);
+            let (sender, buffers) = mpsc::sync_channel(1);
+            let _tap = session.tap(1, move |buffer, _| {
+                let _ = sender.try_send(buffer);
+            });
+            assert!(matches!(
+                events.recv_timeout(WAIT).unwrap(),
+                ScreenEvent::Playing { .. }
+            ));
+            let wide = luma_row(&buffers.recv_timeout(WAIT).unwrap(), 360, 1280);
+            assert!(
+                (234..=236).contains(&wide[5]),
+                "{memory:?}: no bars when wide: {}",
+                wide[5]
+            );
+            let size = session.shared.taps.pipeline().unwrap().by_name("test-size").unwrap();
+            size.set_property(
+                "caps",
+                gst::Caps::builder("video/x-raw")
+                    .field("format", "BGRA")
+                    .field("width", 480)
+                    .field("height", 640)
+                    .build(),
+            );
+            // 3:4 into 1280 × 720: 540 wide, bars of 370.
+            let deadline = std::time::Instant::now() + WAIT;
+            let tall = loop {
+                let buffer = buffers.recv_timeout(WAIT).unwrap();
+                let size = buffer
+                    .meta::<gst_video::VideoMeta>()
+                    .map_or(buffer.size(), |meta| (meta.width() * meta.height()) as usize * 3 / 2);
+                assert_eq!(size, 1280 * 720 * 3 / 2, "{memory:?}");
+                let row = luma_row(&buffer, 360, 1280);
+                if row[5] < 100 || std::time::Instant::now() > deadline {
+                    break row;
+                }
+            };
+            for x in [5, 360, 920, 1275] {
+                assert!((15..=17).contains(&tall[x]), "{memory:?}: bar at {x}: {}", tall[x]);
             }
-        };
-        for x in [5, 360, 920, 1275] {
-            assert!((15..=17).contains(&tall[x]), "bar at {x}: {}", tall[x]);
+            for x in [380, 640, 900] {
+                assert!(
+                    (234..=236).contains(&tall[x]),
+                    "{memory:?}: picture at {x}: {}",
+                    tall[x]
+                );
+            }
+            // The portal's path restarts its source once for the new size, and frames keep
+            // coming after it; Windows' does not restart.
+            let restarted = memory == Memory::System;
+            let deadline = std::time::Instant::now() + WAIT;
+            while restarted
+                && session.shared.restarts.load(Ordering::SeqCst) == 0
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            for _ in 0..5 {
+                buffers.recv_timeout(WAIT).unwrap();
+            }
+            assert_eq!(
+                session.shared.restarts.load(Ordering::SeqCst),
+                u64::from(restarted),
+                "{memory:?}"
+            );
+            session.close();
         }
-        for x in [380, 640, 900] {
-            assert!((234..=236).contains(&tall[x]), "picture at {x}: {}", tall[x]);
-        }
-        session.close();
     }
 
     #[test]
     fn the_end_of_the_stream_is_lost() {
-        if !d3d12() {
-            return;
+        for memory in memories() {
+            let (on_event, events) = events();
+            let session = ScreenSession::open_test(memory, (320, 240), "ball", Some(10), (320, 180, 30), on_event);
+            let _tap = session.tap(2, |_, _| {});
+            assert!(matches!(
+                events.recv_timeout(WAIT).unwrap(),
+                ScreenEvent::Playing { .. }
+            ));
+            assert_eq!(events.recv_timeout(WAIT).unwrap(), ScreenEvent::Lost, "{memory:?}");
+            session.close();
         }
-        let (on_event, events) = events();
-        let session = ScreenSession::open_test((320, 240), "ball", Some(10), (320, 180, 30), on_event);
-        let _tap = session.tap(2, |_, _| {});
-        assert!(matches!(
-            events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::Playing { .. }
-        ));
-        assert_eq!(events.recv_timeout(WAIT).unwrap(), ScreenEvent::Lost);
-        session.close();
     }
 
     #[test]
     fn nothing_is_reported_after_close() {
-        if !d3d12() {
+        for memory in memories() {
+            let (on_event, events) = events();
+            let session = ScreenSession::open_test(memory, (320, 240), "ball", Some(30), (320, 180, 30), on_event);
+            assert!(matches!(
+                events.recv_timeout(WAIT).unwrap(),
+                ScreenEvent::Playing { .. }
+            ));
+            session.close();
+            assert!(events.recv_timeout(Duration::from_millis(1500)).is_err(), "{memory:?}");
+        }
+    }
+
+    #[test]
+    fn a_portal_cast_without_pipewiresrc_is_an_error() {
+        gst::init().unwrap();
+        if gst::ElementFactory::find("pipewiresrc").is_some() {
             return;
         }
         let (on_event, events) = events();
-        let session = ScreenSession::open_test((320, 240), "ball", Some(30), (320, 180, 30), on_event);
-        assert!(matches!(
+        let session = ScreenSession::open(ScreenSource::Portal { fd: -1, node: 0 }, 320, 180, 30, 0, on_event);
+        assert_eq!(
             events.recv_timeout(WAIT).unwrap(),
-            ScreenEvent::Playing { .. }
-        ));
+            ScreenEvent::Error("the GStreamer element pipewiresrc is missing".into())
+        );
+        assert!(events.recv_timeout(Duration::from_millis(300)).is_err());
         session.close();
-        assert!(events.recv_timeout(Duration::from_millis(1500)).is_err());
+    }
+
+    #[test]
+    fn the_source_rate_is_its_frame_rate_else_its_maximum() {
+        gst::init().unwrap();
+        let caps = |text: &str| gst::Caps::from_str(text).unwrap();
+        let fps = |text: &str| source_fps(caps(text).structure(0).unwrap(), 60);
+        assert_eq!(fps("video/x-raw,framerate=144/1"), 144);
+        assert_eq!(fps("video/x-raw,framerate=60000/1001"), 60);
+        // A PipeWire screen cast: a variable rate with a maximum.
+        assert_eq!(fps("video/x-raw,framerate=0/1,max-framerate=60/1"), 60);
+        assert_eq!(fps("video/x-raw,framerate=0/1,max-framerate=120/1"), 120);
+        assert_eq!(fps("video/x-raw,framerate=0/1"), 60);
+        assert_eq!(fps("video/x-raw"), 60);
     }
 }
