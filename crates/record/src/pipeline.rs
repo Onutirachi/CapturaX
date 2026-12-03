@@ -31,6 +31,8 @@ pub const AUDIO_RATE: u32 = 48_000;
 pub const AUDIO_CHANNELS: u32 = 2;
 /// Each AAC track's bitrate in bits per second (research R3).
 const AAC_BITRATE: i32 = 160_000;
+/// The samples `avenc_aac` (FFmpeg's AAC encoder) puts before the first input sample: one packet.
+const AAC_PRIMING: u64 = 1024;
 /// One fragment a second (research R3): a killed recording keeps every second written.
 const FRAGMENT_MS: u32 = 1000;
 /// How long the mix waits for a late source before it mixes without it.
@@ -429,6 +431,32 @@ fn title_tags(title: &str) -> String {
     format!("title=\"{escaped}\"")
 }
 
+/// Drops `avenc_aac`'s first packet, its priming, and moves every later packet back by its length
+/// (research R4, task T032a). The encoder stamps the priming packet with the first input's time,
+/// so without this every sound plays 1024 samples (21.3 ms) late: `mp4mux` writes no edit list
+/// to skip it in the fragmented file, and starts the plain file's audio at `media_time = 0`. The
+/// decoder starts without the dropped packet's overlap, a fade-in of the first 21 ms.
+fn skip_aac_priming(encoder: &gst::Element) {
+    let priming = gst::ClockTime::from_nseconds(AAC_PRIMING * 1_000_000_000 / u64::from(AUDIO_RATE));
+    let first = AtomicBool::new(true);
+    let pad = encoder.static_pad("src").expect("an encoder has a src pad");
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        if first.swap(false, Ordering::Relaxed) {
+            return gst::PadProbeReturn::Drop;
+        }
+        if let Some(gst::PadProbeData::Buffer(buffer)) = &mut info.data {
+            let buffer = buffer.make_mut();
+            if let Some(pts) = buffer.pts() {
+                buffer.set_pts(pts.saturating_sub(priming));
+            }
+            if let Some(dts) = buffer.dts() {
+                buffer.set_dts(dts.saturating_sub(priming));
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
+
 /// `avenc_aac ! taginject title=… ` linked into `mux` on a new audio pad; returns the encoder.
 fn aac_into_mux(pipeline: &gst::Pipeline, mux: &gst::Element, title: &str) -> Result<gst::Element, RecordError> {
     let encoder = make("avenc_aac")?;
@@ -437,6 +465,7 @@ fn aac_into_mux(pipeline: &gst::Pipeline, mux: &gst::Element, title: &str) -> Re
     tags.set_property("tags", title_tags(title));
     pipeline.add_many([&encoder, &tags]).map_err(other)?;
     encoder.link(&tags).map_err(other)?;
+    skip_aac_priming(&encoder);
     let pad = mux
         .request_pad_simple("audio_%u")
         .ok_or_else(|| RecordError::Other("mp4mux gave no audio pad".into()))?;

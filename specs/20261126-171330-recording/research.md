@@ -332,8 +332,9 @@ apps; the client area is what users record, and OBS's window capture records it 
 it pushes each new frame from the source with its `pts` (R2); when the source has given nothing
 for 1.5 frame intervals (a minimized window, a disconnected device, a screen that left), it
 pushes the last frame again with the next `pts`, at the recording's frame rate, until frames
-return. Frames that arrive faster than the recording's rate (a 120 Hz screen recorded at 60 FPS)
-are dropped by `pts` slot. The feeder counts frames pushed, repeated and dropped (SC-002 log).
+return. The first frame is also pushed in every slot before its own, from the recording's zero
+(R4 "Every track starts at the recording's zero"). Frames that arrive faster than the
+recording's rate (a 120 Hz screen recorded at 60 FPS) are dropped by `pts` slot. The feeder counts frames pushed, repeated and dropped (SC-002 log).
 
 **Rationale**: the encoder and the mux always see a steady stream; FR-013 and FR-013a ("keeps the
 last frame") fall out of one rule, and so does the FPS choice for screens (FR-023).

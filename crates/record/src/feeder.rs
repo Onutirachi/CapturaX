@@ -1,5 +1,5 @@
 //! The video feeder (research R8): a steady stream into the encoder. Each source frame is pushed
-//! with its `pts`; frames faster than the recording's rate are dropped by output slot; when the
+//! with its `pts`, the first one also in every slot before its own, from zero; frames faster than the recording's rate are dropped by output slot; when the
 //! source gives nothing for 1.5 frame intervals, the last frame is pushed again at the
 //! recording's rate until frames return.
 
@@ -45,6 +45,18 @@ impl Pacer {
     /// One output frame's length in ns.
     pub fn interval(&self) -> u64 {
         self.interval
+    }
+
+    /// Before the first frame, stamped `pts`: the slots before its own, which it fills too
+    /// (counted as repeats), so the video starts at the recording's zero like every track
+    /// (research R4: `mp4mux` starts each track at `media_time = 0`). 0 after the first.
+    pub fn lead(&mut self, pts: u64) -> u64 {
+        if self.slot.is_some() {
+            return 0;
+        }
+        let slots = pts / self.interval;
+        self.counts.repeated += slots;
+        slots
     }
 
     /// A source frame stamped `pts` arrived at `now`: true to push it, false to drop it (a frame
@@ -156,11 +168,17 @@ impl Feeder {
         let now = Instant::now();
         let pts = elapsed_ns(self.start, captured);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.halted || !state.pacer.frame(pts, elapsed_ns(self.start, now)) {
+        if state.halted {
+            return;
+        }
+        let interval = state.pacer.interval();
+        for slot in 0..state.pacer.lead(pts) {
+            send(&self.source, buffer.clone(), slot * interval, interval);
+        }
+        if !state.pacer.frame(pts, elapsed_ns(self.start, now)) {
             return;
         }
         state.last = Some(buffer.clone());
-        let interval = state.pacer.interval();
         // Pushed under the lock so the timer's repeats keep their order.
         send(&self.source, buffer, pts, interval);
     }
@@ -306,6 +324,26 @@ mod tests {
     }
 
     #[test]
+    fn the_first_frame_fills_the_slots_from_zero() {
+        let mut pacer = Pacer::new(60);
+        let interval = pacer.interval();
+        // The ezcap's first frame on Linux: 75 ms after the recording's zero.
+        assert_eq!(pacer.lead(75 * MS), 4);
+        assert!(pacer.frame(75 * MS, 85 * MS));
+        assert_eq!(pacer.lead(10 * interval), 0);
+        assert_eq!(
+            pacer.counts(),
+            Counts {
+                pushed: 1,
+                repeated: 4,
+                dropped: 0
+            }
+        );
+        // A first frame in slot 0 has nothing before it.
+        assert_eq!(Pacer::new(60).lead(interval - 1), 0);
+    }
+
+    #[test]
     fn nothing_is_repeated_before_the_first_frame() {
         let mut pacer = Pacer::new(60);
         assert_eq!(pacer.tick(10_000_000_000), None);
@@ -330,7 +368,8 @@ mod tests {
 
         let start = Instant::now();
         let feeder = Feeder::new(source, 100, start);
-        feeder.push(gst::Buffer::with_size(4).unwrap(), start);
+        // Captured 30 ms after zero: it fills the three slots before its own.
+        feeder.push(gst::Buffer::with_size(4).unwrap(), start + Duration::from_millis(30));
         std::thread::sleep(Duration::from_millis(100));
         let counts = feeder.counts();
         drop(feeder);

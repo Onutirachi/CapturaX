@@ -318,9 +318,14 @@ fn set(element: &gst::Element, name: &str, value: &str) {
 }
 
 /// Variable bitrate with `bitrate_kbps` as the target and a 1.5× maximum, a key frame every `fps`
-/// frames (1 s), and each encoder's quality preset (research R4 "Common settings").
+/// frames (1 s), no B-frames, and each encoder's quality preset (research R4 "Common settings").
 pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
     let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
+    // B-frames shift the picture by their composition offset: `mp4mux` writes no edit list in a
+    // fragmented file to cancel it (task T032a). Set even where 0 is the default: x264's presets
+    // turn them on (3 in `veryfast`).
+    set(encoder, "bframes", "0");
+    set(encoder, "b-frames", "0");
     let target = bitrate_kbps.max(1);
     let maximum = target.saturating_mul(3) / 2;
     let gop = fps.max(1).to_string();

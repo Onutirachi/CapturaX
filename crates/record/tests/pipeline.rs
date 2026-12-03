@@ -644,3 +644,197 @@ fn a_full_range_input_is_recorded_in_limited_range_by_nvenc() {
     };
     assert!(limited(got), "{got:?}");
 }
+
+/// One flash and one beep a second, both at half past: the first 21 ms of a recording's sound
+/// fade in (the AAC priming dropped, research R4).
+const FLASH_SECONDS: u64 = 4;
+/// The beep: 1 kHz for 50 ms.
+const BEEP_HZ: f64 = 1000.0;
+const BEEP_SECONDS: f64 = 0.05;
+
+/// Records [`FLASH_SECONDS`] of a white frame and a beep each second, both pushed with identical
+/// times, through `encoder` (task T032a); returns the stopped recording's path (fragmented).
+fn record_flash_and_beep(dir: &Path, encoder: Encoder) -> PathBuf {
+    gst::init().unwrap();
+    let mut plan = plan(dir, 720, 60, &[("Beep", 1.0)]);
+    plan.encoder = encoder;
+    let path = plan.path.clone();
+    let (width, height) = (plan.width as usize, plan.height as usize);
+    let frame = |white: bool| {
+        let mut data = vec![if white { 255u8 } else { 0 }; width * height];
+        data.extend(std::iter::repeat_n(128u8, width * height / 2));
+        gst::Buffer::from_mut_slice(data)
+    };
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let zero = recorder.zero();
+    let (video, audio) = (recorder.video(), recorder.audio(0).unwrap());
+    let per_packet = (PACKET_NS * u64::from(AUDIO_RATE) / 1_000_000_000) as usize;
+    let (frames, packets) = (FLASH_SECONDS * 60, FLASH_SECONDS * 1_000_000_000 / PACKET_NS);
+    // The source's first frame comes 83 ms after the recording's zero, as a device's does (the
+    // ezcap's on Linux: 75 ms); the sound starts at zero.
+    let (mut frame_index, mut packet) = (5u64, 0u64);
+    while frame_index < frames || packet < packets {
+        let next_frame = (frame_index < frames).then_some(frame_index * 1_000_000_000 / 60);
+        let next_packet = (packet < packets).then_some(packet * PACKET_NS);
+        let next = next_frame.into_iter().chain(next_packet).min().unwrap();
+        let at = zero + Duration::from_nanos(next);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        if Some(next) == next_frame {
+            video.push(frame((30..33).contains(&(frame_index % 60))), at);
+            frame_index += 1;
+        } else {
+            let mut samples = Vec::with_capacity(per_packet * 2);
+            for i in 0..per_packet {
+                let t = (packet as usize * per_packet + i) as f64 / f64::from(AUDIO_RATE);
+                let s = if (t + 0.5) % 1.0 < BEEP_SECONDS && t >= 0.5 {
+                    0.5 * (2.0 * std::f64::consts::PI * BEEP_HZ * t).sin()
+                } else {
+                    0.0
+                };
+                samples.extend([s as f32, s as f32]);
+            }
+            audio.push(&samples, next);
+            packet += 1;
+        }
+    }
+    recorder.stop();
+    finished(&events, Duration::from_secs(10));
+    drop(recorder);
+    path
+}
+
+/// Onsets found in one stream: their running times, and whether the stream is loud now.
+type Onsets = Arc<Mutex<(Vec<u64>, bool)>>;
+
+/// Collects into the returned list the running time (as a player presents it, edit lists
+/// applied) of each buffer of appsink `name` where `loud` first finds a loud sample after a quiet
+/// buffer; `rate` turns the sample's index into time (none: the buffer's start).
+fn onsets(pipeline: &gst::Pipeline, name: &str, loud: fn(&[u8]) -> Option<usize>, rate: Option<u64>) -> Onsets {
+    let found = Onsets::default();
+    let sink = pipeline.by_name(name).unwrap().downcast::<gst_app::AppSink>().unwrap();
+    let state = found.clone();
+    sink.set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |sink| {
+                let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                let buffer = sample.buffer().unwrap();
+                let segment = sample.segment().unwrap().downcast_ref::<gst::ClockTime>().unwrap();
+                let Some(running) = segment.to_running_time(buffer.pts().unwrap()) else {
+                    return Ok(gst::FlowSuccess::Ok);
+                };
+                let map = buffer.map_readable().unwrap();
+                let mut state = state.lock().unwrap();
+                match loud(map.as_slice()) {
+                    Some(index) if !state.1 => {
+                        let into = rate.map_or(0, |rate| index as u64 * 1_000_000_000 / rate);
+                        state.0.push(running.nseconds() + into);
+                        state.1 = true;
+                    }
+                    None => state.1 = false,
+                    _ => {}
+                }
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+    found
+}
+
+/// Each flash's first frame and each beep's first loud sample in `path`'s video and first audio
+/// track (the mix), as running times.
+fn flash_and_beep_onsets(path: &Path) -> (Vec<u64>, Vec<u64>) {
+    gst::init().unwrap();
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d \
+         d.video_0 ! queue ! h264parse ! avdec_h264 ! videoconvert ! video/x-raw,format=GRAY8 ! \
+         appsink name=video sync=false \
+         d.audio_0 ! queue ! aacparse ! avdec_aac ! audioconvert ! \
+         audio/x-raw,format=F32LE,channels=1 ! appsink name=audio sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let video = onsets(&pipeline, "video", |luma| (luma[0] > 128).then_some(0), None);
+    let audio = onsets(
+        &pipeline,
+        "audio",
+        |bytes| {
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .position(|b| f32::from_le_bytes(*b).abs() > 0.1)
+        },
+        Some(u64::from(AUDIO_RATE)),
+    );
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let message = pipeline
+        .bus()
+        .unwrap()
+        .timed_pop_filtered(
+            gst::ClockTime::from_seconds(30),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        )
+        .expect("the read-back ends");
+    if let gst::MessageView::Error(e) = message.view() {
+        panic!("read-back of {}: {} {:?}", path.display(), e.error(), e.debug());
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+    let take = |found: Onsets| found.lock().unwrap().0.clone();
+    (take(video), take(audio))
+}
+
+/// Each flash and beep within ±2 ms of its half second (SC-003).
+fn assert_in_step(path: &Path) {
+    let (flashes, beeps) = flash_and_beep_onsets(path);
+    assert_eq!(flashes.len() as u64, FLASH_SECONDS, "flashes {flashes:?}");
+    assert_eq!(beeps.len() as u64, FLASH_SECONDS, "beeps {beeps:?}");
+    let ms = |ns: u64, second: usize| (ns as f64 - (second as f64 + 0.5) * 1e9) / 1e6;
+    for (second, (flash, beep)) in flashes.iter().zip(&beeps).enumerate() {
+        let (flash, beep) = (ms(*flash, second), ms(*beep, second));
+        println!(
+            "{}: second {second}: flash {flash:+.2} ms, beep {beep:+.2} ms",
+            path.display()
+        );
+        assert!(
+            flash.abs() <= 2.0 && beep.abs() <= 2.0,
+            "{}: second {second}: flash {flash:+.1} ms, beep {beep:+.1} ms",
+            path.display()
+        );
+    }
+}
+
+/// The recording (fragmented, as a killed one stays) and its plain copy both start every track at
+/// the recording's zero: no AAC priming, no B-frames' composition offset (task T032a).
+fn flash_and_beep_in_step(encoder: Encoder) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = record_flash_and_beep(dir.path(), encoder);
+    let fragmented = dir.path().join("fragmented.mp4");
+    std::fs::copy(&path, &fragmented).unwrap();
+    assert_in_step(&fragmented);
+    copy(&path).unwrap();
+    assert_in_step(&path);
+}
+
+#[test]
+fn a_flash_and_a_beep_pushed_together_stay_together() {
+    flash_and_beep_in_step(software("x264enc"));
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn a_flash_and_a_beep_pushed_together_stay_together_with_nvenc() {
+    flash_and_beep_in_step(Encoder {
+        codec: Codec::H264,
+        element: "nvh264enc",
+        vendor: Vendor::Nvidia,
+    });
+}
