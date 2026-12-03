@@ -9,12 +9,12 @@ Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Wi
 and T032 are done and checked by hand on Windows; T032a is done (tests and a real run on
 Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the CachyOS run is
 left); T022–T025 on
-CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows; the Linux build not
-checked yet). The CachyOS clone is at `0f47c13` with T025's diff applied
-uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
-`git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
-refuses the reset until it sees nothing would be lost), then
-`git checkout -- . && git clean -fdq app/src && git reset --hard FETCH_HEAD`. CI runs only
+CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows; they build
+and pass on CachyOS since T037); T037 is done and checked on CachyOS. The CachyOS clone is at
+`0e70422` with T037's diff applied uncommitted (`/tmp/t037.patch`); to clean it, fetch a new
+bundle, show with `git diff FETCH_HEAD --stat` that its changes are in the new head (the
+auto-mode classifier refuses the reset until it sees nothing would be lost), then
+`git checkout -- . && git clean -fdq crates && git reset --hard FETCH_HEAD`. CI runs only
 `cargo deny check licenses bans` (green). The full `cargo deny check` fails on advisories, all
 in dependencies of Slint, tray-icon or zbus: RUSTSEC-2026-0543 (`chrono`) is ignored in
 `deny.toml` (maintainer, 2026-12-03); the others wait for the maintainer: `url` 2.5.8
@@ -23,7 +23,34 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-03, T036)
+## Done in the last session (2026-12-03, T037)
+
+- T037: crates/platform/src/screencast.rs (`ScreenCast`, `Cast`, `CastKind`, `CastEvent` as
+  contracts/platform.md; pure, tested: `selection` (types masked by what the portal offers,
+  `cursor_mode` embedded from version 2, `persist_mode` 2 and the token from version 4, an empty
+  token none), `kind_of`, `size_of`; Windows: `available()` false, `start` reports `Unavailable`
+  at once, tested). crates/platform/src/linux/screencast.rs: per cast a bus connection of its own
+  and a `screencast` thread (app id registered, `CreateSession`, `SelectSources`, `Start`,
+  `OpenPipeWireRemote`, then the session's `Closed`); `close()` closes the session and the
+  connection, which ends the thread; no event after close. A token the portal refuses
+  (`InvalidArgument`) is dropped and the picker shown. crates/platform/src/linux/portal.rs: the
+  portal names, `register`, `sender`, `request_path`, now shared with the hotkeys portal
+  (refactor only). Not wired into the app (T040, T042).
+- Checked on CachyOS over SSH with the new example `crates/platform/examples/screencast.rs`
+  (`--token`, `--gst`, `--hold`, `--wait`): picker ("CapturaX"), screen picked → node,
+  `Monitor`, 1920×1080, token; `--gst` read 60 frames from the fd with `pipewiresrc` (a static
+  screen sends frames only when it changes); token restore skips the picker (12 ms, same token
+  back); a Dolphin window → `Window` with no size (0×0: T038 must take the size from the caps);
+  closing that window → `Closed`; Esc → `Cancelled`; close with the picker open removes it;
+  malformed and unknown tokens show the picker; the worker thread gone after every close. Plasma
+  6.8 has no sharing indicator to stop from (only Do Not Disturb), so "the system's stop" was
+  checked by closing the shared window. Findings in research R9. KDE now remembers two CapturaX
+  screen-share permissions (the screen and a Dolphin window; System Settings → Application
+  Permissions can revoke them).
+- fmt, clippy and the workspace's tests green on Windows (757, 6 ignored) and on CachyOS (751,
+  6 ignored: the first Linux build of T034–T036, clean).
+
+## Done before that (2026-12-03, T036)
 
 - T036: crates/capture/src/screen.rs `ScreenSession` (`d3d12screencapturesrc` WGC, no border,
   cursor, `tonemap=reinhard`, `monitor-handle` or `window-handle` with `client`/`default`, then
@@ -485,7 +512,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
    T068. Glass to glass on Linux only if the maintainer wants it.
 
-Next: T037 (portal, Linux over SSH; also build T034–T036's code there), then T038, T039. Nothing in US2 onwards depends on T033.
+Next: T038 (portal screen session; CachyOS over SSH, the example's `--token` restores the saved
+screen without the picker), then T039. Nothing in US2 onwards depends on T033.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
 come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
