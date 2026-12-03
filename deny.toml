@@ -37,3 +37,10 @@ deny = [
     { crate = "muda", wrappers = ["tray-icon", "i-slint-backend-winit"] },
     { crate = "ksni", wrappers = ["capturax-platform", "i-slint-core"] },
 ]
+
+[advisories]
+ignore = [
+    # chrono is unmaintained (no fix, no vulnerability); only Slint's i-slint-core uses it. Drop
+    # this when Slint moves off it.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, only through Slint, no upgrade" },
+]
