@@ -3,8 +3,8 @@
 //! appsink`, handing the device's own planes to the video thread. Other consumers (the recording)
 //! add taps on the tee (recording spec, research R1).
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gst::prelude::*;
@@ -14,6 +14,7 @@ use crate::analysis::{self, RangeChoice, RangeDetector};
 use crate::device::Device;
 use crate::frame::{self, Frame, Matrix, PixelFormat, Plane, PlanePool, Range};
 use crate::mode::{Format, Mode};
+use crate::tap::{Tap, Taps};
 
 /// Why a device cannot play (research R6).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,8 +172,8 @@ type EventSink = dyn Fn(SessionEvent) + Send + Sync;
 
 /// What the streaming thread and the session share.
 struct Shared {
-    /// The pipeline once built; `None` before and after.
-    pipeline: Mutex<Option<gst::Pipeline>>,
+    /// The pipeline once built, and the taps on its tee.
+    taps: Arc<Taps>,
     closed: AtomicBool,
     errored: AtomicBool,
     /// An error is being mapped (the first one; later ones are only logged).
@@ -190,8 +191,6 @@ struct Shared {
     play_requested: Mutex<Option<Instant>>,
     /// The preview branch hands frames over (recording spec, research R1).
     presenting: AtomicBool,
-    /// The taps not dropped, attached when the pipeline is built. Locked after `pipeline`.
-    taps: Mutex<Vec<Arc<Branch>>>,
     on_frame: Box<FrameSink>,
     on_event: Box<EventSink>,
 }
@@ -323,7 +322,7 @@ impl Session {
     ) -> Self {
         Self {
             shared: Arc::new(Shared {
-                pipeline: Mutex::new(None),
+                taps: Taps::new(session),
                 closed: AtomicBool::new(false),
                 errored: AtomicBool::new(false),
                 mapping: AtomicBool::new(false),
@@ -335,7 +334,6 @@ impl Session {
                 context,
                 play_requested: Mutex::new(None),
                 presenting: AtomicBool::new(true),
-                taps: Mutex::new(Vec::new()),
                 on_frame,
                 on_event,
             }),
@@ -356,20 +354,9 @@ impl Session {
                         return;
                     }
                 };
-                {
-                    let Ok(mut slot) = shared.pipeline.lock() else {
-                        return;
-                    };
-                    if shared.closed.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    // Taps asked for before the pipeline existed join it before it plays.
-                    if let Ok(taps) = shared.taps.lock() {
-                        for branch in taps.iter() {
-                            branch.attach(&pipeline, shared.session);
-                        }
-                    }
-                    *slot = Some(pipeline.clone());
+                // Taps asked for before the pipeline existed join it before it plays.
+                if !shared.taps.install(&pipeline, || shared.closed.load(Ordering::SeqCst)) {
+                    return;
                 }
                 if let Ok(mut requested) = shared.play_requested.lock() {
                     *requested = Some(Instant::now());
@@ -423,27 +410,9 @@ impl Session {
     /// Works before the pipeline exists and while it plays; on a closed session the tap gets
     /// nothing. Removed by dropping the [`Tap`].
     pub fn tap(&self, depth: u32, on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static) -> Tap {
-        let branch = Arc::new(Branch {
-            depth: depth.max(1),
-            on_buffer: Box::new(on_buffer),
-            removed: AtomicBool::new(false),
-            dropped: Arc::new(AtomicU64::new(0)),
-            attached: Mutex::new(None),
-        });
-        if !self.shared.closed.load(Ordering::SeqCst)
-            && let Ok(pipeline) = self.shared.pipeline.lock()
-            && let Ok(mut taps) = self.shared.taps.lock()
-        {
-            if let Some(pipeline) = pipeline.as_ref() {
-                branch.attach(pipeline, self.shared.session);
-            }
-            taps.push(Arc::clone(&branch));
-        }
-        log::info!("session {}: tap added (depth {})", self.shared.session, branch.depth);
-        Tap {
-            branch,
-            shared: Arc::downgrade(&self.shared),
-        }
+        self.shared
+            .taps
+            .add(depth, self.shared.closed.load(Ordering::SeqCst), on_buffer)
     }
 
     /// Whether the preview branch hands frames over (research R1). Off, the pipeline keeps
@@ -465,7 +434,7 @@ impl Session {
         if self.shared.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        let pipeline = self.shared.pipeline.lock().ok().and_then(|mut p| p.take());
+        let pipeline = self.shared.taps.take();
         if let Some(pipeline) = pipeline {
             let started = Instant::now();
             if let Err(err) = pipeline.set_state(gst::State::Null) {
@@ -483,198 +452,6 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.close();
-    }
-}
-
-type BufferSink = dyn Fn(gst::Buffer, Instant) + Send + Sync;
-
-/// A tap's branch on the session's tee (research R1). Dropping it unlinks and removes the
-/// branch; a callback that is running is waited for.
-pub struct Tap {
-    branch: Arc<Branch>,
-    shared: Weak<Shared>,
-}
-
-impl Tap {
-    /// Buffers its leaky queue dropped because the consumer was slow (the `[record]` line's
-    /// `tapdrop`, contracts/stats.md).
-    pub fn dropped(&self) -> u64 {
-        self.branch.dropped.load(Ordering::Relaxed)
-    }
-}
-
-impl Drop for Tap {
-    fn drop(&mut self) {
-        self.branch.removed.store(true, Ordering::SeqCst);
-        // Under the session's locks, so a pipeline being built does not attach it meanwhile.
-        let attached = match self.shared.upgrade() {
-            Some(shared) => {
-                let _pipeline = shared.pipeline.lock();
-                if let Ok(mut taps) = shared.taps.lock() {
-                    taps.retain(|branch| !Arc::ptr_eq(branch, &self.branch));
-                }
-                self.branch.attached.lock().ok().and_then(|mut a| a.take())
-            }
-            None => self.branch.attached.lock().ok().and_then(|mut a| a.take()),
-        };
-        if let Some(attached) = attached {
-            attached.detach();
-        }
-    }
-}
-
-/// What a tap shares with its branch's streaming thread.
-struct Branch {
-    depth: u32,
-    on_buffer: Box<BufferSink>,
-    /// Set by dropping the tap: no callback after it.
-    removed: AtomicBool,
-    dropped: Arc<AtomicU64>,
-    attached: Mutex<Option<Attached>>,
-}
-
-/// A branch's elements in a pipeline.
-struct Attached {
-    pipeline: gst::Pipeline,
-    tee_pad: gst::Pad,
-    queue: gst::Element,
-    sink: gst::Element,
-    session: u64,
-}
-
-impl Branch {
-    /// Adds `queue ! appsink` to the pipeline and links it to a new tee pad, while the pipeline
-    /// plays or before; a failure is logged and the tap gets nothing.
-    fn attach(self: &Arc<Self>, pipeline: &gst::Pipeline, session: u64) {
-        match self.build(pipeline, session) {
-            Ok(attached) => {
-                if let Ok(mut slot) = self.attached.lock() {
-                    *slot = Some(attached);
-                }
-            }
-            Err(text) => log::error!("session {session}: cannot add the tap: {text}"),
-        }
-    }
-
-    fn build(self: &Arc<Self>, pipeline: &gst::Pipeline, session: u64) -> Result<Attached, String> {
-        let tee = pipeline.by_name("tee").ok_or("the pipeline has no tee")?;
-        // Buffers only: a 4K frame is over the default 10 MB, which would hold one at most.
-        let queue = gst::ElementFactory::make("queue")
-            .property_from_str("leaky", "downstream")
-            .property("max-size-buffers", self.depth)
-            .property("max-size-bytes", 0u32)
-            .property("max-size-time", 0u64)
-            .build()
-            .map_err(|_| "the GStreamer element queue is missing".to_string())?;
-        // A leaky downstream queue signals `overrun` once per buffer it drops.
-        let dropped = Arc::clone(&self.dropped);
-        queue.connect("overrun", false, move |_| {
-            dropped.fetch_add(1, Ordering::Relaxed);
-            None
-        });
-        // `async=false`: a sink added to a playing pipeline must not ask it to preroll again.
-        let sink = gst_app::AppSink::builder()
-            .sync(false)
-            .max_buffers(1)
-            .drop(true)
-            .async_(false)
-            .build();
-        let weak = Arc::downgrade(self);
-        sink.set_callbacks(
-            gst_app::AppSinkCallbacks::builder()
-                .new_sample(move |sink| {
-                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    let Some(branch) = weak.upgrade() else {
-                        return Ok(gst::FlowSuccess::Ok);
-                    };
-                    if branch.removed.load(Ordering::SeqCst) {
-                        return Ok(gst::FlowSuccess::Ok);
-                    }
-                    let Some(buffer) = sample.buffer_owned() else {
-                        return Ok(gst::FlowSuccess::Ok);
-                    };
-                    let now = Instant::now();
-                    let captured = match (sink.clock(), buffer.pts(), sink.base_time()) {
-                        (Some(clock), Some(pts), Some(base)) => {
-                            frame::captured_at(now, clock.time().nseconds(), pts.nseconds(), base.nseconds())
-                        }
-                        _ => now,
-                    };
-                    (branch.on_buffer)(buffer, captured);
-                    Ok(gst::FlowSuccess::Ok)
-                })
-                .build(),
-        );
-        let sink: gst::Element = sink.upcast();
-        pipeline
-            .add_many([&queue, &sink])
-            .and_then(|()| queue.link(&sink))
-            .map_err(|e| format!("pipeline: {e}"))?;
-        let added = (|| {
-            sink.sync_state_with_parent().map_err(|e| e.to_string())?;
-            queue.sync_state_with_parent().map_err(|e| e.to_string())?;
-            let tee_pad = tee.request_pad_simple("src_%u").ok_or("the tee gave no pad")?;
-            // The tap takes any caps: linking it must not renegotiate the device.
-            tee_pad.add_probe(gst::PadProbeType::EVENT_UPSTREAM, |_, info| match &info.data {
-                Some(gst::PadProbeData::Event(event)) if event.type_() == gst::EventType::Reconfigure => {
-                    gst::PadProbeReturn::Drop
-                }
-                _ => gst::PadProbeReturn::Ok,
-            });
-            let queue_pad = queue.static_pad("sink").ok_or("the queue has no sink pad")?;
-            if let Err(err) = tee_pad.link(&queue_pad) {
-                tee.release_request_pad(&tee_pad);
-                return Err(format!("cannot link the tee: {err}"));
-            }
-            Ok(tee_pad)
-        })();
-        match added {
-            Ok(tee_pad) => {
-                log::info!("session {session}: tap linked ({})", tee_pad.name());
-                Ok(Attached {
-                    pipeline: pipeline.clone(),
-                    tee_pad,
-                    queue,
-                    sink,
-                    session,
-                })
-            }
-            Err(text) => {
-                let _ = sink.set_state(gst::State::Null);
-                let _ = queue.set_state(gst::State::Null);
-                let _ = pipeline.remove_many([&queue, &sink]);
-                Err(text)
-            }
-        }
-    }
-}
-
-/// How long removing a tap waits for the tee's pad to be idle (it is unless a buffer is being
-/// pushed, which takes far less).
-const IDLE_WITHIN: Duration = Duration::from_secs(1);
-
-impl Attached {
-    /// Unlinks the branch when the tee's pad is idle, then stops and removes its elements; the
-    /// other branches keep flowing.
-    fn detach(self) {
-        let (done, idle) = mpsc::sync_channel(1);
-        self.tee_pad.add_probe(gst::PadProbeType::IDLE, move |pad, _| {
-            if let Some(peer) = pad.peer() {
-                let _ = pad.unlink(&peer);
-            }
-            if let Some(tee) = pad.parent_element() {
-                tee.release_request_pad(pad);
-            }
-            let _ = done.try_send(());
-            gst::PadProbeReturn::Remove
-        });
-        if idle.recv_timeout(IDLE_WITHIN).is_err() {
-            log::warn!("session {}: the tap's pad never went idle", self.session);
-        }
-        let _ = self.sink.set_state(gst::State::Null);
-        let _ = self.queue.set_state(gst::State::Null);
-        let _ = self.pipeline.remove_many([&self.queue, &self.sink]);
-        log::info!("session {}: tap removed", self.session);
     }
 }
 

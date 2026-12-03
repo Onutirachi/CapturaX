@@ -824,6 +824,7 @@ name = "capturax-record"
 version = "0.1.0"
 dependencies = [
  "capturax-capture",
+ "capturax-platform",
  "gstreamer",
  "gstreamer-app",
  "gstreamer-audio",

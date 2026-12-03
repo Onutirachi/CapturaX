@@ -487,6 +487,7 @@ mod tests {
             height: 180,
             fps: 30,
             input_format: capture::PixelFormat::Nv12,
+            input_memory: record::pipeline::InputMemory::System,
             input_range: capture::Range::Limited,
             encoder: Encoder {
                 codec: Codec::H264,

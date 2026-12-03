@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use capture::{Device, Mode, RangeChoice, SessionEvent};
+use record::pipeline::InputMemory;
 
 use super::App;
 use crate::inputs::TapId;
@@ -105,6 +106,7 @@ impl App {
                 fps: mode.fps_f64().round().max(1.0) as u32,
                 format,
                 range,
+                memory: InputMemory::System,
             }),
             None => {
                 log::info!("recording: waiting for {} to play", device.id);

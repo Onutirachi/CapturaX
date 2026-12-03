@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use capturax_record::encoders::{Codec, Encoder, Vendor};
-use capturax_record::pipeline::{self, AUDIO_CHANNELS, AUDIO_RATE, Plan, RecordError, RecordEvent, Recorder, Track};
+use capturax_record::pipeline::{
+    self, AUDIO_CHANNELS, AUDIO_RATE, InputMemory, Plan, RecordError, RecordEvent, Recorder, Track,
+};
 use gst::prelude::*;
 
 const MS: u64 = 1_000_000;
@@ -30,6 +32,7 @@ fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
         height,
         fps,
         input_format: capture::PixelFormat::Nv12,
+        input_memory: InputMemory::System,
         input_range: capture::Range::Full,
         encoder: software("x264enc"),
         bitrate_kbps: 4000,
@@ -643,6 +646,82 @@ fn a_full_range_input_is_recorded_in_limited_range_by_nvenc() {
         return;
     };
     assert!(limited(got), "{got:?}");
+}
+
+/// Records 3 s of a white bar on black, 1280 × 720 at 30 fps, pushed as NV12 in D3D12 memory in
+/// limited range as a screen session gives (task T036: `d3d12convert` in another pipeline), through
+/// `encoder`; the frames pushed, the video's end in seconds and the first frame's lowest and
+/// highest luma. None without the encoder or the D3D12 elements (Windows).
+fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8, u8))> {
+    gst::init().unwrap();
+    gst::ElementFactory::find(encoder)?;
+    gst::ElementFactory::find("d3d12upload")?;
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 720, 30, &[]);
+    plan.input_memory = InputMemory::D3d12;
+    plan.input_range = capture::Range::Limited;
+    plan.encoder = Encoder {
+        codec: Codec::H264,
+        element: encoder,
+        vendor,
+    };
+    let path = plan.path.clone();
+    let frames = Pulled::new(&format!(
+        "videotestsrc pattern=bar ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 !          d3d12upload ! d3d12convert add-borders=true ! {}",
+        capture::screen::output_caps(1280, 720)
+    ));
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let input = recorder.video();
+    for n in 0..90u64 {
+        let at = recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / 30);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        input.push(frames.pull(), at);
+    }
+    recorder.stop();
+    finished(&events, Duration::from_secs(10));
+    let pushed = recorder.stats().video.pushed;
+    drop(recorder);
+    let end = read_back(&path)[0].seconds();
+    Some((pushed, end, first_luma_range(&path)))
+}
+
+#[test]
+fn d3d12_frames_are_downloaded_for_a_software_encoder() {
+    let Some((pushed, end, levels)) = record_d3d12("x264enc", Vendor::Software) else {
+        return;
+    };
+    assert_eq!(pushed, 90);
+    assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
+    assert!(limited(levels), "{levels:?}");
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn d3d12_frames_go_straight_into_nvenc() {
+    let Some((pushed, end, levels)) = record_d3d12("nvh264enc", Vendor::Nvidia) else {
+        return;
+    };
+    assert_eq!(pushed, 90);
+    assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
+    assert!(limited(levels), "{levels:?}");
+}
+
+#[test]
+#[ignore = "needs a GPU with a D3D12 video encoder"]
+fn d3d12_frames_go_straight_into_the_d3d12_encoder() {
+    let Some((pushed, end, levels)) = record_d3d12("d3d12h264enc", Vendor::Nvidia) else {
+        return;
+    };
+    assert_eq!(pushed, 90);
+    assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
+    assert!(limited(levels), "{levels:?}");
 }
 
 /// One flash and one beep a second, both at half past: the first 21 ms of a recording's sound

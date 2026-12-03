@@ -317,15 +317,30 @@ shows the same levels as the preview everywhere (SC-009).
   bar** switch is on (FR-011a). `tonemap=reinhard` for an HDR screen (edge case: SDR
   with normal-looking colors; checked by hand). Then `d3d12convert` scales into the recording's
   fixed size with `add-borders=true` (FR-012, black bars, aspect kept) and converts to NV12
-  limited range, staying in D3D12 memory to the encoder where it accepts it.
-- **Minimized** (FR-013): the element itself keeps sending the last frame at a steady rate (probe
-  P3), and the feeder (R8) would repeat it anyway. The platform's window watcher reports
+  limited range, staying in D3D12 memory to the encoder where it accepts it. The recording's
+  `appsrc` takes these frames from the session's tap (another pipeline): the D3D12 elements of
+  both pipelines open the same device, and nothing is copied (T036). The encoder's sink template
+  decides the download (D3D12 memory in it or not), and the input caps say
+  `interlace-mode=progressive` (`d3d12h264enc` refuses caps without it).
+- **Pacing** (T036): the element waits on the clock for each frame, so with Windows' default
+  15.6 ms timer a 144 Hz screen came in pairs every 15.6 ms (the feeder repeated 609 and dropped
+  887 of 1514 frames in 10 s); with the app's `platform::precise_timers()` (1 ms) 1288 pushed, 3
+  repeated, 4 dropped, captured to delivered 1–2 ms. Whatever records a screen holds that guard.
+- **Static windows** (T036): the element hands a frame only when WGC delivers one, and a window
+  that does not repaint delivers almost none: Character Map with `default` mode gave 30 frames in
+  10 s, its first 3.9 s after opening (16 s in another run, when the window was closed). The feeder
+  repeats the last frame, so the file is right; but Start must not wait long for a window's first
+  frame (T040).
+- **Minimized** (FR-013): the element kept sending the last frame at a steady rate in probe P3
+  (a Notepad, whose caret blinks; see Static windows), and the feeder (R8) repeats it anyway. The platform's window watcher reports
   `IsIconic` for **View in preview**'s state.
 - **Closed** (FR-013): the element logs `Item closed` and ends its stream with **EOS**, not an
-  error (probe P3); the session reports it as `Closed`, and the watcher's `IsWindow` false is the
+  error (probe P3, and T036's Character Map: `Lost` 7.7 s after opening, 9 s into the script);
+  the session reports it as `Lost`, and the watcher's `IsWindow` false is the
   second signal; the recording stops with the reason "Window closed".
-- **Screen gone** (FR-013a): the element errors when its monitor leaves the topology; the
-  feeder holds the last frame; when the screen list shows the same `monitorDevicePath` again,
+- **Screen gone** (FR-013a): the element errors when its monitor leaves the topology (not tried
+  yet: the session reports an error of a screen that gave frames as `Lost`, any other as `Error`;
+  T040 checks the screen list); the feeder holds the last frame; when the screen list shows the same `monitorDevicePath` again,
   the source pipeline is built again with the new `HMONITOR`.
 
 **Probe** (2026-12-01, [measurements/probes.md](measurements/probes.md)):

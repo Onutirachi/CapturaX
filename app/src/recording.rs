@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use audio::sound::Sound;
 use record::encoders::{Codec, Encoder};
 use record::name::{LocalTime, file_name};
-use record::pipeline::{Plan, RecordError, Track};
+use record::pipeline::{InputMemory, Plan, RecordError, Track};
 use settings::{RecordCodec, RecordingDisplay};
 
 /// Start is refused below this much free space in the folder (edge cases).
@@ -51,6 +51,8 @@ pub struct SourceVideo {
     pub fps: u32,
     pub format: capture::PixelFormat,
     pub range: capture::Range,
+    /// System memory for a device; D3D12 for a screen or window (T040).
+    pub memory: InputMemory,
 }
 
 /// Why Start was refused (edge cases, T020's notices).
@@ -108,6 +110,7 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
         height: source.height,
         fps: source.fps,
         input_format: source.format,
+        input_memory: source.memory,
         // The file is always limited range; this is what the input holds (research R6).
         input_range: source.range,
         encoder,
@@ -642,6 +645,7 @@ mod tests {
         fps: 60,
         format: capture::PixelFormat::Nv12,
         range: capture::Range::Full,
+        memory: InputMemory::System,
     };
 
     fn entry(codec: Codec, element: &'static str, vendor: Vendor) -> Encoder {

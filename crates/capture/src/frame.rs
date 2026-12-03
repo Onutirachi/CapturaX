@@ -77,6 +77,30 @@ pub fn matrix_for(colorimetry: Option<Matrix>, height: u32) -> Matrix {
     colorimetry.unwrap_or(if height >= 720 { Matrix::Bt709 } else { Matrix::Bt601 })
 }
 
+/// The colorimetry of a frame `height` rows tall in `range` (recording spec, research R6): BT.709
+/// at 720p and above, BT.601 below.
+pub fn colorimetry(height: u32, range: Range) -> gst_video::VideoColorimetry {
+    use gst_video::{VideoColorMatrix, VideoColorPrimaries, VideoColorRange, VideoTransferFunction};
+    let range = match range {
+        Range::Full => VideoColorRange::Range0_255,
+        Range::Limited => VideoColorRange::Range16_235,
+    };
+    match matrix_for(None, height) {
+        Matrix::Bt709 => gst_video::VideoColorimetry::new(
+            range,
+            VideoColorMatrix::Bt709,
+            VideoTransferFunction::Bt709,
+            VideoColorPrimaries::Bt709,
+        ),
+        Matrix::Bt601 => gst_video::VideoColorimetry::new(
+            range,
+            VideoColorMatrix::Bt601,
+            VideoTransferFunction::Bt709,
+            VideoColorPrimaries::Smpte170m,
+        ),
+    }
+}
+
 /// When a frame was captured (research R11): `now − (clock_time − (pts + base_time))`, all in
 /// nanoseconds of the pipeline clock. A frame stamped after the clock's present time (negative
 /// age) counts as captured now.
@@ -238,6 +262,17 @@ impl Drop for PooledBytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colorimetry_follows_the_height_and_range() {
+        use gst_video::{VideoColorMatrix, VideoColorRange};
+        let hd = colorimetry(1080, Range::Full);
+        assert_eq!(hd.range(), VideoColorRange::Range0_255);
+        assert_eq!(hd.matrix(), VideoColorMatrix::Bt709);
+        let sd = colorimetry(480, Range::Limited);
+        assert_eq!(sd.range(), VideoColorRange::Range16_235);
+        assert_eq!(sd.matrix(), VideoColorMatrix::Bt601);
+    }
 
     #[test]
     fn matrix_from_colorimetry_or_height() {

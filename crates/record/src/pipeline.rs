@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! appsrc(video) ! videoconvert ! limited-range caps ! encoder ! parser ───────────────┐
+//!   (D3D12 input: appsrc ! [d3d12download ! videoconvert ! caps] ! encoder ! parser)  │
 //! appsrc(source) ! volume ! tee ─┬─ queue ! audioconvert ! avenc_aac ! taginject ────┤
 //!                                └─ queue ─┐                                          │
 //! … one appsrc ! volume ! tee per source … ├ audiomixer ! avenc_aac ! taginject(Mix) ─┤
@@ -57,6 +58,16 @@ pub struct Track {
     pub volume: f32,
 }
 
+/// Where the video input's frames are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputMemory {
+    /// System memory: a device's tap, in its own format and range (mapped to limited range here).
+    System,
+    /// NV12 in D3D12 memory, already in the plan's size and limited range: a screen session's
+    /// tap (Windows, research R7). Downloaded only for an encoder that takes no D3D12 memory.
+    D3d12,
+}
+
 /// The recording settings in effect (data-model.md), fixed at Start.
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -64,8 +75,9 @@ pub struct Plan {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    /// The pixel format the video input pushes, in system memory.
+    /// The pixel format the video input pushes (NV12 for [`InputMemory::D3d12`]).
     pub input_format: capture::PixelFormat,
+    pub input_memory: InputMemory,
     /// The range of the input's values; the file is always limited range (research R6).
     pub input_range: capture::Range,
     pub encoder: Encoder,
@@ -174,8 +186,9 @@ pub struct Recorder {
     path: PathBuf,
     video_source: gst_app::AppSrc,
     video: VideoInput,
-    /// Maps a full-range input to limited range (research R6).
-    balance: gst::Element,
+    /// Maps a full-range input to limited range (research R6); none for a D3D12 input, already
+    /// limited.
+    balance: Option<gst::Element>,
     input_format: capture::PixelFormat,
     audio: Vec<AudioInput>,
     volumes: Vec<gst::Element>,
@@ -280,7 +293,9 @@ impl Recorder {
 
     /// The input's color range in use changed (FR-027): the next frames are mapped with it.
     pub fn set_input_range(&self, range: capture::Range) {
-        set_balance(&self.balance, self.input_format, range);
+        if let Some(balance) = &self.balance {
+            set_balance(balance, self.input_format, range);
+        }
     }
 
     /// Source `source`'s volume, 0.0–1.0, from the next buffer on (FR-022).
@@ -326,7 +341,7 @@ struct Built {
     pipeline: gst::Pipeline,
     encoder: gst::Element,
     video_source: gst_app::AppSrc,
-    balance: gst::Element,
+    balance: Option<gst::Element>,
     audio_sources: Vec<gst_app::AppSrc>,
     volumes: Vec<gst::Element>,
 }
@@ -357,30 +372,6 @@ fn source(caps: &gst::Caps) -> gst_app::AppSrc {
     source.set_property("min-latency", 0i64);
     source.set_property("max-latency", MAX_LATENCY.as_nanos() as i64);
     source
-}
-
-/// The colorimetry of a frame `height` rows tall in `range` (research R6): BT.709 at 720p and
-/// above, BT.601 below.
-pub fn colorimetry(height: u32, range: capture::Range) -> gst_video::VideoColorimetry {
-    use gst_video::{VideoColorMatrix, VideoColorPrimaries, VideoColorRange, VideoTransferFunction};
-    let range = match range {
-        capture::Range::Full => VideoColorRange::Range0_255,
-        capture::Range::Limited => VideoColorRange::Range16_235,
-    };
-    match capture::frame::matrix_for(None, height) {
-        capture::Matrix::Bt709 => gst_video::VideoColorimetry::new(
-            range,
-            VideoColorMatrix::Bt709,
-            VideoTransferFunction::Bt709,
-            VideoColorPrimaries::Bt709,
-        ),
-        capture::Matrix::Bt601 => gst_video::VideoColorimetry::new(
-            range,
-            VideoColorMatrix::Bt601,
-            VideoTransferFunction::Bt709,
-            VideoColorPrimaries::Smpte170m,
-        ),
-    }
 }
 
 /// Whether frames in `format` carry a color range: YUV formats do; RGB is always full.
@@ -485,6 +476,83 @@ fn audio_caps() -> gst::Caps {
         .build()
 }
 
+/// The input caps' frame size and rate, progressive (`d3d12h264enc` takes only caps that say so).
+fn sized<T>(caps: gst::caps::Builder<T>, plan: &Plan) -> gst::caps::Builder<T> {
+    caps.field("width", plan.width as i32)
+        .field("height", plan.height as i32)
+        .field("framerate", gst::Fraction::new(plan.fps.max(1) as i32, 1))
+        .field("interlace-mode", "progressive")
+}
+
+/// `videoconvert ! capsfilter` into the encoder's raw format in limited range.
+fn into_encoder_format(plan: &Plan) -> Result<[gst::Element; 2], RecordError> {
+    let convert = make("videoconvert")?;
+    let limited = gst::Caps::builder("video/x-raw")
+        .field("format", encoder_format(&plan.encoder))
+        .field(
+            "colorimetry",
+            capture::frame::colorimetry(plan.height, capture::Range::Limited).to_string(),
+        )
+        .build();
+    let filter = make("capsfilter")?;
+    filter.set_property("caps", &limited);
+    Ok([convert, filter])
+}
+
+/// A system-memory input: its `appsrc`, the balance mapping it to limited range (research R6) and
+/// the elements up to the encoder. A YUV input is declared limited: the balance makes it so.
+fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, gst::Element, Vec<gst::Element>), RecordError> {
+    let declared = if is_yuv(plan.input_format) {
+        capture::Range::Limited
+    } else {
+        plan.input_range
+    };
+    let caps = sized(
+        gst::Caps::builder("video/x-raw").field("format", plan.input_format.name()),
+        plan,
+    )
+    .field(
+        "colorimetry",
+        capture::frame::colorimetry(plan.height, declared).to_string(),
+    )
+    .build();
+    let balance = make("videobalance")?;
+    set_balance(&balance, plan.input_format, plan.input_range);
+    let [convert, filter] = into_encoder_format(plan)?;
+    Ok((source(&caps), balance.clone(), vec![balance, convert, filter]))
+}
+
+/// Whether `encoder` takes frames in D3D12 memory (probe P2: NVENC and `d3d12*` do, AMF not).
+fn takes_d3d12(encoder: &gst::Element) -> bool {
+    encoder.static_pad("sink").is_some_and(|pad| {
+        pad.pad_template_caps()
+            .iter_with_features()
+            .any(|(_, features)| features.contains("memory:D3D12Memory"))
+    })
+}
+
+/// A D3D12 input (research R7): NV12 in limited range, as a screen session gives; downloaded and
+/// converted only for an encoder that takes no D3D12 memory. Its `appsrc` and the elements up to
+/// the encoder (none when it takes the frames as they are).
+fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, Vec<gst::Element>), RecordError> {
+    let caps = sized(
+        gst::Caps::builder("video/x-raw")
+            .features(["memory:D3D12Memory"])
+            .field("format", "NV12"),
+        plan,
+    )
+    .field(
+        "colorimetry",
+        capture::frame::colorimetry(plan.height, capture::Range::Limited).to_string(),
+    )
+    .build();
+    if takes_d3d12(encoder) {
+        return Ok((source(&caps), Vec::new()));
+    }
+    let [convert, filter] = into_encoder_format(plan)?;
+    Ok((source(&caps), vec![make("d3d12download")?, convert, filter]))
+}
+
 fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
     let pipeline = gst::Pipeline::with_name("recording");
     let mux = make("mp4mux")?;
@@ -494,48 +562,27 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
     pipeline.add_many([&mux, &sink]).map_err(other)?;
     mux.link(&sink).map_err(other)?;
 
-    // Video, first in the file: map to limited range (research R6), convert, encode, parse. A YUV
-    // input is declared limited: the balance makes it so.
-    let declared = if is_yuv(plan.input_format) {
-        capture::Range::Limited
-    } else {
-        plan.input_range
-    };
-    let input_caps = gst::Caps::builder("video/x-raw")
-        .field("format", plan.input_format.name())
-        .field("width", plan.width as i32)
-        .field("height", plan.height as i32)
-        .field("framerate", gst::Fraction::new(plan.fps.max(1) as i32, 1))
-        .field("colorimetry", colorimetry(plan.height, declared).to_string())
-        .build();
-    let video_source = source(&input_caps);
-    let balance = make("videobalance")?;
-    set_balance(&balance, plan.input_format, plan.input_range);
-    let convert = make("videoconvert")?;
-    let limited = gst::Caps::builder("video/x-raw")
-        .field("format", encoder_format(&plan.encoder))
-        .field(
-            "colorimetry",
-            colorimetry(plan.height, capture::Range::Limited).to_string(),
-        )
-        .build();
-    let filter = make("capsfilter")?;
-    filter.set_property("caps", &limited);
+    // Video, first in the file.
     let encoder = gst::ElementFactory::make(plan.encoder.element)
         .build()
         .map_err(|_| RecordError::EncoderFailed)?;
     encoders::configure(&encoder, plan.bitrate_kbps, plan.fps);
     let parse = make(parser(plan.encoder.codec))?;
-    let chain = [
-        video_source.upcast_ref::<gst::Element>(),
-        &balance,
-        &convert,
-        &filter,
-        &encoder,
-        &parse,
-    ];
-    pipeline.add_many(chain).map_err(other)?;
-    gst::Element::link_many(chain).map_err(other)?;
+    let (video_source, balance, mut chain) = match plan.input_memory {
+        InputMemory::System => {
+            let (source, balance, chain) = system_input(plan)?;
+            (source, Some(balance), chain)
+        }
+        InputMemory::D3d12 => {
+            let (source, chain) = d3d12_input(plan, &encoder)?;
+            (source, None, chain)
+        }
+    };
+    chain.extend([encoder.clone(), parse.clone()]);
+    pipeline.add(&video_source).map_err(other)?;
+    pipeline.add_many(&chain).map_err(other)?;
+    video_source.link(&chain[0]).map_err(other)?;
+    gst::Element::link_many(&chain).map_err(other)?;
     let video_pad = mux
         .request_pad_simple("video_%u")
         .ok_or_else(|| RecordError::Other("mp4mux gave no video pad".into()))?;
@@ -875,16 +922,5 @@ mod tests {
         };
         assert_eq!(encoder_format(&encoder("openh264enc")), "I420");
         assert_eq!(encoder_format(&encoder("x264enc")), "NV12");
-    }
-
-    #[test]
-    fn the_file_is_limited_range() {
-        use gst_video::{VideoColorMatrix, VideoColorRange};
-        let hd = colorimetry(1080, capture::Range::Full);
-        assert_eq!(hd.range(), VideoColorRange::Range0_255);
-        assert_eq!(hd.matrix(), VideoColorMatrix::Bt709);
-        let sd = colorimetry(480, capture::Range::Limited);
-        assert_eq!(sd.range(), VideoColorRange::Range16_235);
-        assert_eq!(sd.matrix(), VideoColorMatrix::Bt601);
     }
 }

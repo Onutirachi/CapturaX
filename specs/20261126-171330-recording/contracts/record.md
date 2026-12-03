@@ -31,8 +31,12 @@ pub struct Track { pub title: String, pub volume: f32 }   // 0.0–1.0
 pub struct Plan {
     pub path: PathBuf,
     pub width: u32, pub height: u32, pub fps: u32,
-    /// The format the video input pushes (system memory; screens add D3D12 in T036).
+    /// The format the video input pushes (NV12 for D3D12).
     pub input_format: capture::PixelFormat,
+    /// `System` (a device's tap; mapped to limited range here) or `D3d12` (a screen session's
+    /// tap: NV12 in D3D12 memory, already sized and limited; downloaded and converted only for an
+    /// encoder whose sink takes no D3D12 memory: AMF and software, probe P2).
+    pub input_memory: InputMemory,
     pub input_range: capture::Range,
     pub encoder: Encoder, pub bitrate_kbps: u32,
     /// Index 0 is System when on; the mix ("Mix") is made by the pipeline, first in the file.
@@ -114,13 +118,18 @@ pub enum ScreenSource {
     /// Linux: `pipewiresrc` on the portal's fd and node (research R9).
     Portal { fd: RawFd, node: u32 },
 }
-pub enum ScreenEvent { Playing { width: u32, height: u32, fps: u32 }, Lost /* closed or left */, Error(String) }
+/// `Playing`: the source's own size and rate, once. `Lost`: a window closed (EOS, probe P3), or a
+/// screen that gave frames errored (its monitor left the topology). `Error`: anything else. One of
+/// `Lost`/`Error` at most; nothing after `close()`.
+pub enum ScreenEvent { Playing { width: u32, height: u32, fps: u32 }, Lost, Error(String) }
 
 /// A screen, window or portal capture, scaled with borders to `width × height` NV12 (research
-/// R7, R9). Taps as a `Session`.
+/// R7, R9): on Windows in D3D12 memory and limited range. Taps as a `Session` (the tap code is
+/// shared, `crates/capture/src/tap.rs`). `output_caps(width, height)` gives the Windows caps.
 pub struct ScreenSession { /* … */ }
 impl ScreenSession {
-    pub fn open(source: ScreenSource, width: u32, height: u32, fps: u32,
+    /// `session`: the number in the log and in T043's viewed frames.
+    pub fn open(source: ScreenSource, width: u32, height: u32, fps: u32, session: u64,
                 on_event: impl Fn(ScreenEvent) + Send + Sync + 'static) -> ScreenSession;
     pub fn tap(&self, depth: u32, on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static) -> Tap;
     /// Frames in system memory for View in preview (research R17).
