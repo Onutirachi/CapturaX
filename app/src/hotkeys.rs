@@ -10,15 +10,22 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 /// The screenshot action (FR-013).
 pub const SCREENSHOT: &str = "screenshot";
+/// The Record action (recording FR-035): opens the Record panel, or stops a recording.
+pub const RECORD: &str = "record";
 
 /// Every action with its default key, in the settings table's order: the first of two actions
-/// with the same key keeps it. Specs #9 and #10 add `record` and `live` here (FR-013).
-const ACTIONS: [(&str, &str); 1] = [(SCREENSHOT, settings::DEFAULT_SCREENSHOT_KEY)];
+/// with the same key keeps it (until recording T062 lets them share it). Spec #10 adds `live`
+/// here (FR-013).
+const ACTIONS: [(&str, &str); 2] = [
+    (SCREENSHOT, settings::DEFAULT_SCREENSHOT_KEY),
+    (RECORD, settings::DEFAULT_RECORD_KEY),
+];
 
 /// The action's key text in the settings (`""`: no key).
 fn setting<'a>(hotkeys: &'a settings::Hotkeys, action: &str) -> &'a str {
     match action {
         SCREENSHOT => &hotkeys.screenshot,
+        RECORD => &hotkeys.record,
         _ => "",
     }
 }
@@ -192,6 +199,7 @@ pub fn set_setting(hotkeys: &mut settings::Hotkeys, action: &str, key: Option<Ho
     let text = key.map(|key| key.to_string()).unwrap_or_default();
     match action {
         SCREENSHOT => hotkeys.screenshot = text,
+        RECORD => hotkeys.record = text,
         _ => log::warn!("hotkeys: no setting for action {action}"),
     }
 }
@@ -552,9 +560,19 @@ mod tests {
     use winit::keyboard::{Key as WinitKey, SmolStr};
 
     fn keys(screenshot: &str) -> settings::Hotkeys {
+        both(screenshot, settings::DEFAULT_RECORD_KEY)
+    }
+
+    fn both(screenshot: &str, record: &str) -> settings::Hotkeys {
         settings::Hotkeys {
             screenshot: screenshot.into(),
+            record: record.into(),
         }
+    }
+
+    /// The bindings with Record on its default key.
+    fn with_record(screenshot: Option<Hotkey>) -> Vec<(&'static str, Option<Hotkey>)> {
+        vec![(SCREENSHOT, screenshot), (RECORD, key("Ctrl+Shift+F10"))]
     }
 
     fn key(text: &str) -> Option<Hotkey> {
@@ -563,21 +581,43 @@ mod tests {
 
     #[test]
     fn a_valid_key_is_kept() {
-        assert_eq!(read(&keys("Ctrl+Shift+S")), vec![(SCREENSHOT, key("Ctrl+Shift+S"))]);
-        assert_eq!(read(&keys("F9")), vec![(SCREENSHOT, key("F9"))]);
+        assert_eq!(read(&keys("Ctrl+Shift+S")), with_record(key("Ctrl+Shift+S")));
+        assert_eq!(read(&keys("F9")), with_record(key("F9")));
+        assert_eq!(
+            read(&both("F9", "Alt+R")),
+            vec![(SCREENSHOT, key("F9")), (RECORD, key("Alt+R"))]
+        );
     }
 
     #[test]
     fn an_empty_key_is_no_key() {
-        assert_eq!(read(&keys("")), vec![(SCREENSHOT, None)]);
-        assert_eq!(read(&keys("  ")), vec![(SCREENSHOT, None)]);
+        assert_eq!(read(&keys("")), with_record(None));
+        assert_eq!(read(&keys("  ")), with_record(None));
+        assert_eq!(
+            read(&both("Ctrl+F8", "")),
+            vec![(SCREENSHOT, key("Ctrl+F8")), (RECORD, None)]
+        );
     }
 
     #[test]
     fn an_invalid_or_refused_key_takes_the_default() {
         for text in ["Ctrl+", "Hyper+F8", "Banana", "Shift+A", "A", "Delete"] {
-            assert_eq!(read(&keys(text)), vec![(SCREENSHOT, key("Ctrl+Shift+F8"))], "{text}");
+            assert_eq!(read(&keys(text)), with_record(key("Ctrl+Shift+F8")), "{text}");
+            assert_eq!(
+                read(&both("", text)),
+                vec![(SCREENSHOT, None), (RECORD, key("Ctrl+Shift+F10"))],
+                "{text}"
+            );
         }
+    }
+
+    #[test]
+    fn record_loses_a_key_the_screenshot_has() {
+        // Until T062 two actions cannot share a key: the screenshot, first in the table, keeps it.
+        assert_eq!(
+            read(&both("Ctrl+Shift+F10", "Ctrl+Shift+F10")),
+            vec![(SCREENSHOT, key("Ctrl+Shift+F10")), (RECORD, None)]
+        );
     }
 
     #[test]
@@ -703,6 +743,7 @@ mod tests {
             Err(Refusal::Taken("record"))
         );
         assert_eq!(default_key("unknown"), None);
+        assert_eq!(default_key(RECORD), key("Ctrl+Shift+F10"));
     }
 
     #[test]
@@ -712,7 +753,11 @@ mod tests {
         assert_eq!(hotkeys.screenshot, "Shift+Super+S");
         set_setting(&mut hotkeys, SCREENSHOT, None);
         assert_eq!(hotkeys.screenshot, "");
-        assert_eq!(read(&hotkeys), vec![(SCREENSHOT, None)]);
+        assert_eq!(read(&hotkeys), with_record(None));
+        set_setting(&mut hotkeys, RECORD, key("alt+r"));
+        assert_eq!(hotkeys.record, "Alt+R");
+        set_setting(&mut hotkeys, RECORD, None);
+        assert_eq!(hotkeys.record, "");
     }
 
     #[test]

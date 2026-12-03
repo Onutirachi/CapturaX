@@ -557,6 +557,9 @@ msgstr "Sem seletor de pastas neste ambiente"
 msgid "Record"
 msgstr "Gravar"
 
+msgid "Record ({})"
+msgstr "Gravar ({})"
+
 msgid "Source"
 msgstr "Fonte"
 

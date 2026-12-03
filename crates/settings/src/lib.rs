@@ -10,7 +10,7 @@ pub use file::LoadOutcome;
 pub use location::{FileTimes, Location, LocationKind};
 pub use model::{
     AUDIO_DEVICES_LIMIT, Arrangement, Audio, AudioDevice, AudioSource, AudioSourceKind, BOTTOM_RIGHT, Background,
-    BubbleKind, CORNER_KEYS, ColorRange, DEFAULT_EXCLUDE, DEFAULT_FOLDER, DEFAULT_RECORD_VOLUME,
+    BubbleKind, CORNER_KEYS, ColorRange, DEFAULT_EXCLUDE, DEFAULT_FOLDER, DEFAULT_RECORD_KEY, DEFAULT_RECORD_VOLUME,
     DEFAULT_SCREENSHOT_KEY, DEFAULT_VOLUME, DEVICES_LIMIT, DeviceChoices, FpsDisplay, General, Hotkeys, KnownApp,
     LanguageSetting, LatencyDisplay, MIN_HEIGHT, MIN_WIDTH, ModeDisplay, NotificationPosition, Overlay, Presentation,
     Preview, RECENT_LIMIT, RECORD_BITRATE_MBPS, RECORD_FPS, RECORD_HEIGHTS, RECORD_SOURCES_LIMIT, RecordCategory,

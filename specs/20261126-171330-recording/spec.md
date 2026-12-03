@@ -90,11 +90,11 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
 ### User Story 1 - Record the capture card (Priority: P1)
 
 A user playing on the console through the preview wants to record the session. They click the
-Record button on the right dock (or press Ctrl+Shift+F10), see the Record panel with the card
-already chosen and the card's audio in the list (added once with **+ Add**, then kept), and press
-**Start**. The panel closes by itself once recording begins, and they keep
-playing; the preview is exactly as fast as before. Later they press Ctrl+Shift+F10, the recording
-stops, and a notice offers to show the file in Videos/CapturaX.
+Record button on the right dock, see the Record panel with the card already chosen and the card's
+audio in the list (added once with **+ Add**, then kept), and press **Start**. The panel closes by
+itself once recording begins, and they keep playing; the preview is exactly as fast as before.
+Later they press Ctrl+Shift+F10, the recording stops, and a notice offers to show the file in
+Videos/CapturaX. Next time, with everything set up, Ctrl+Shift+F10 alone starts and stops it.
 
 **Why this priority**: recording the console is the main scenario's second step (product.md
 Vision), and every later story adds to this path.
@@ -262,8 +262,10 @@ them with a game focused.
 3. **Given** the tray menu, **When** the user picks **Record**, **Then** the main window shows with
    the Record panel open.
 4. **Given** Ctrl+Shift+F10 and the app not recording, **When** pressed with any app focused,
-   **Then** the main window shows with the Record panel open; while recording it stops the
-   recording.
+   **Then** a recording starts with the saved choices, the window left as it is (in the tray,
+   minimized or behind), with the start sound; pressed again it stops, with the stop sound. When
+   the start is refused or fails, the main window shows with the Record panel open and the
+   notice saying why.
 5. **Given** a key is set for **Recording screenshot**, **When** pressed while recording, **Then** a
    PNG of the recorded frame is saved and copied as the preview screenshot is (spec #5); while not
    recording it is refused with a notice.
@@ -316,7 +318,8 @@ them with a game focused.
 **Record panel (F25, F27)**
 
 - **FR-001**: The right dock's Record button (preview extras: preview, screenshot, record, stream)
-  MUST appear, with the record icon (a filled dot in the theme's text color), tooltip "Record". A
+  MUST appear, with the record icon (a filled dot in the theme's text color), tooltip "Record",
+  with the Record key in it when one is set ("Record (Ctrl+Shift+F10)", as the screenshot button). A
   click opens or closes the Record panel; while recording it shows the toggled state in red and its
   click still opens the panel.
 - **FR-002**: The Record panel MUST open over the video area like the settings panel (same size,
@@ -482,8 +485,18 @@ them with a game focused.
 **Hotkeys and status (F48, F50, F51)**
 
 - **FR-035**: The Hotkeys category MUST gain **Record** (default Ctrl+Shift+F10) and **Recording
-  screenshot** (no key by default). Record: when not recording, shows the main window (from the
-  tray or minimized) with the Record panel open; when recording, stops it.
+  screenshot** (no key by default). Record, when not recording, starts a recording as **Start**
+  does, with the saved choices (source, audio, quality, folder), leaving the window as it is
+  (maintainer, 2026-12-03); when the start is refused (folder, free space, no source, no encoder)
+  or fails before recording, it shows the main window (from the tray or minimized) with the Record
+  panel open and the notice saying why; on Linux with a screen source and no valid restore token
+  (the portal must ask), it shows the panel instead of starting. While starting it cancels; while
+  recording it stops; while finishing it does nothing. The tray's **Record** (FR-037) still only
+  opens the panel.
+- **FR-035a**: A recording MUST play a start sound when it begins (`Started`) and a stop sound when
+  it ends (leaving `Recording` for any reason), whatever started or stopped it, through spec #5's
+  sound player (the preview audio's output); the sounds are the maintainer's (maintainer,
+  2026-12-03). CapturaX is never in System (FR-019), so they are not recorded.
 - **FR-036**: The same key MUST be allowed on several hotkeys; pressing it does all of them. The
   recording screenshot saves a PNG of the next recorded frame at the recording's resolution, to
   the screenshots folder and the clipboard, with spec #5's notice, flash and sound; refused with a
@@ -567,7 +580,7 @@ Windows the same while recording a screen at 1440p or 1080p60.
   main window) is spec #14; until then Record always opens in the main window.
 - Recording is one at a time. The Stream panel (spec #10) adds a second output with its own source
   and audio; a device or screen used by both is captured once (F26).
-- No sound plays at start or stop of a recording; adding one later follows spec #5's capture sound.
+- A recording's start and stop sounds (FR-035a) play as spec #5's capture sound does.
 - Per-app capture on Windows can leave out only one app per capture stream; how System leaves out
   several apps (Discord, apps with their own source, CapturaX) is the plan's first research item.
 - Windows 11 is the Windows target, as in earlier specs; recording without the capture border relies

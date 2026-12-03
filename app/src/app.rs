@@ -1307,6 +1307,9 @@ impl App {
         self.ui
             .app
             .set_screenshot_key(shown(crate::hotkeys::SCREENSHOT, hotkeys.key(crate::hotkeys::SCREENSHOT)).into());
+        self.ui
+            .app
+            .set_record_key(shown(crate::hotkeys::RECORD, hotkeys.key(crate::hotkeys::RECORD)).into());
     }
 
     /// Saves `action`'s key in the settings file (FR-018).
@@ -1434,8 +1437,10 @@ impl App {
     /// Runs a hotkey's action.
     fn hotkey_action(&mut self, action: &str) {
         log::info!("hotkeys: {action} pressed");
-        if action == crate::hotkeys::SCREENSHOT {
-            self.request_screenshot();
+        match action {
+            crate::hotkeys::SCREENSHOT => self.request_screenshot(),
+            crate::hotkeys::RECORD => self.record_key_pressed(),
+            _ => {}
         }
     }
 
@@ -2555,6 +2560,7 @@ fn set_notification_position(ui: &Ui, position: settings::NotificationPosition) 
 fn hotkey_description(texts: &Texts<'_>, action: &str) -> String {
     match action {
         crate::hotkeys::SCREENSHOT => texts.get_hotkey_screenshot().into(),
+        crate::hotkeys::RECORD => texts.get_hotkey_record().into(),
         other => other.to_string(),
     }
 }

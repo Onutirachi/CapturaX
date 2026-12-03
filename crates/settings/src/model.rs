@@ -22,6 +22,8 @@ pub const DEFAULT_AMBIENT_INTENSITY: u8 = 100;
 pub const DEFAULT_FOLDER: &str = "default";
 /// The screenshot key when none is stored (screenshot FR-012).
 pub const DEFAULT_SCREENSHOT_KEY: &str = "Ctrl+Shift+F8";
+/// The Record key when none is stored (recording FR-035).
+pub const DEFAULT_RECORD_KEY: &str = "Ctrl+Shift+F10";
 /// Audio sources a recording keeps besides System (recording FR-017, contracts/settings-file.md
 /// rule 4).
 pub const RECORD_SOURCES_LIMIT: usize = 7;
@@ -73,12 +75,15 @@ impl Default for Screenshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hotkeys {
     pub screenshot: String,
+    /// Opens the Record panel, or stops a recording (recording FR-035).
+    pub record: String,
 }
 
 impl Default for Hotkeys {
     fn default() -> Self {
         Self {
             screenshot: DEFAULT_SCREENSHOT_KEY.into(),
+            record: DEFAULT_RECORD_KEY.into(),
         }
     }
 }
@@ -713,6 +718,9 @@ impl Settings {
                 screenshot: get(hotkeys, "screenshot")
                     .and_then(Value::as_str)
                     .map_or(defaults.hotkeys.screenshot, str::to_string),
+                record: get(hotkeys, "record")
+                    .and_then(Value::as_str)
+                    .map_or(defaults.hotkeys.record, str::to_string),
             },
             recording: read_recording(recording),
         }
@@ -854,6 +862,7 @@ impl Settings {
         screenshot.insert("folder".into(), Value::String(self.screenshot.folder.clone()));
         let hotkeys = category(table, "hotkeys");
         hotkeys.insert("screenshot".into(), Value::String(self.hotkeys.screenshot.clone()));
+        hotkeys.insert("record".into(), Value::String(self.hotkeys.record.clone()));
 
         let r = &self.recording;
         let recording = category(table, "recording");
@@ -2079,10 +2088,12 @@ later = true",
         let s = read("");
         assert_eq!(s.screenshot.folder, "default");
         assert_eq!(s.hotkeys.screenshot, "Ctrl+Shift+F8");
+        assert_eq!(s.hotkeys.record, "Ctrl+Shift+F10");
         let mut table = Table::new();
         s.write_into(&mut table);
         assert_eq!(table["screenshot"]["folder"].as_str(), Some("default"));
         assert_eq!(table["hotkeys"]["screenshot"].as_str(), Some("Ctrl+Shift+F8"));
+        assert_eq!(table["hotkeys"]["record"].as_str(), Some("Ctrl+Shift+F10"));
     }
 
     #[test]
@@ -2112,10 +2123,14 @@ later = true",
         assert_eq!(key("\"Ctrl+Nope\""), "Ctrl+Nope");
         // Not text: the default.
         assert_eq!(key("8"), "Ctrl+Shift+F8");
-        assert_eq!(
-            read("[hotkeys]\nrecord = \"Ctrl+F10\"").hotkeys.screenshot,
-            "Ctrl+Shift+F8"
-        );
+        // Each action reads its own key.
+        let both = read("[hotkeys]\nrecord = \"Ctrl+F10\"").hotkeys;
+        assert_eq!(both.screenshot, "Ctrl+Shift+F8");
+        assert_eq!(both.record, "Ctrl+F10");
+        let record = |value: &str| read(&format!("[hotkeys]\nrecord = {value}")).hotkeys.record;
+        assert_eq!(record("\"\""), "");
+        assert_eq!(record("\"Ctrl+Nope\""), "Ctrl+Nope");
+        assert_eq!(record("10"), "Ctrl+Shift+F10");
     }
 
     #[test]
@@ -2123,11 +2138,13 @@ later = true",
         let mut s = Settings::default();
         s.screenshot.folder = std::env::temp_dir().join("Games").display().to_string();
         s.hotkeys.screenshot = String::new();
-        let mut table = parse("[hotkeys]\nrecord = \"Ctrl+F10\"\n[screenshot]\nformat = \"png\"");
+        s.hotkeys.record = "Alt+F10".into();
+        let mut table = parse("[hotkeys]\nlive = \"Ctrl+F11\"\n[screenshot]\nformat = \"png\"");
         s.write_into(&mut table);
         let written: Table = toml::to_string(&table).unwrap().parse().unwrap();
-        assert_eq!(written["hotkeys"]["record"].as_str(), Some("Ctrl+F10"));
+        assert_eq!(written["hotkeys"]["live"].as_str(), Some("Ctrl+F11"));
         assert_eq!(written["hotkeys"]["screenshot"].as_str(), Some(""));
+        assert_eq!(written["hotkeys"]["record"].as_str(), Some("Alt+F10"));
         assert_eq!(written["screenshot"]["format"].as_str(), Some("png"));
         assert_eq!(Settings::read(&written, LANGUAGES), s);
     }

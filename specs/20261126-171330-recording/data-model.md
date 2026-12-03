@@ -93,14 +93,16 @@ Built from the settings and the chosen source at Start, then fixed for the recor
 
 State: `Idle`, `Starting { plan }`, `Recording { started, path, size, missing_since, missing_total }`,
 `Finishing { reason }` (it keeps the recording's path, size and missing time, and the stop time).
-`WriteFailed` is the pipeline's `Failed` with `DiskFull` or `NotWritable`. Events and effects:
+`WriteFailed` is the pipeline's `Failed` with `DiskFull` or `NotWritable`. The hotkey (FR-035)
+sends `Start { from: Hotkey }` when idle, else `Stop(Hotkey)`; the tray's Record sends `Stop(Tray)`.
+Every move from `Recording` to `Finishing` plays the stop sound (FR-035a). Events and effects:
 
 | Event | Idle | Starting | Recording | Finishing |
 |---|---|---|---|---|
-| `Start` (button) | Checks: folder creatable, ≥ 1 GB free, a source available, an encoder. Refused: notice, stays `Idle`. Else → `Starting`, commands `BuildPipeline`, `OpenSources` (the sources attach to the built recorder). | ignored | ignored | ignored |
-| `PipelineStarted` | — | → `Recording`; `ShowStatus`; dock, tray, taskbar, bubble on | — | — |
-| `PipelineFailed(e)` | — | → `Idle`; notice with the reason (encoder failed, …); encoder marked failed when it was the encoder | → `Finishing { Error }` | — |
-| `Stop` (button, hotkey, tray) | hotkey/tray: open the panel (FR-035) | cancel → `Idle` | → `Finishing { User }`; command `SendEos` | ignored |
+| `Start { from }` (button, hotkey) | Checks: folder creatable, ≥ 1 GB free, a source available, an encoder. Refused: notice, stays `Idle`, and from the hotkey `OpenPanel` (FR-035). Else → `Starting { from }`, commands `BuildPipeline`, `OpenSources` (the sources attach to the built recorder). | ignored | ignored | ignored |
+| `PipelineStarted` | — | → `Recording`; `ShowStatus`; dock, tray, taskbar, bubble on; start sound (FR-035a) | — | — |
+| `PipelineFailed(e)` | — | → `Idle`; notice with the reason (encoder failed, …); encoder marked failed when it was the encoder; from the hotkey `OpenPanel` | → `Finishing { Error }` | — |
+| `Stop` (button, hotkey, tray) | tray: open the panel (FR-037) | cancel → `Idle` | → `Finishing { User }`; command `SendEos` | ignored |
 | `WindowClosed` | — | → `Idle` | → `Finishing { WindowClosed }` | — |
 | `SharingStopped` (Linux) | — | → `Idle` | → `Finishing { SharingStopped }` | — |
 | `WriteFailed(DiskFull or NotWritable)` | — | → `Idle` | → `Finishing { DiskFull or NotWritable }` | — |

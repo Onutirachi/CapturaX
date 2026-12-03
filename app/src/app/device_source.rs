@@ -57,7 +57,7 @@ impl App {
         if settings.recording.source != settings::RecordSource::Device {
             return None;
         }
-        let previews = self.preview.device().or_else(|| self.preview.hidden_device());
+        let previews = self.preview.device().or_else(|| self.preview.resting_device());
         let device = if settings.recording.device.is_empty() {
             previews.cloned()?
         } else {
@@ -137,7 +137,7 @@ impl App {
 
     fn device_not_playing(&mut self) {
         self.release_device();
-        self.recording_event(Event::Start(Err(Refusal::NoSource)));
+        self.recording_event(Event::Start(Err(Refusal::NoSource), self.recordings.start_from));
     }
 
     /// Feeds the recorder just built: the device's tap into the video feeder, each input of the
@@ -195,7 +195,7 @@ impl App {
                 SessionEvent::Playing { .. } | SessionEvent::Range(_) => {
                     if self.sources.playing(device).is_some() {
                         held.waiting = None;
-                        self.start_recording();
+                        self.start_recording(self.recordings.start_from);
                     }
                 }
                 SessionEvent::Error(error) => {

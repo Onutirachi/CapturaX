@@ -164,6 +164,8 @@ export component AppWindow inherits Window {
     // none, set by Rust; a click asks for a screenshot.
     in property <string> screenshot-key;
     callback screenshot();
+    // The Record key as shown, empty when none, for the Record button's tooltip (recording FR-001).
+    in property <string> record-key;
 
     // An action of the state message, by id: `open-devices` and `open-privacy` are handled in
     // app/src/ui.rs, `try-again` calls `try-again()`.
@@ -534,7 +536,7 @@ export component AppWindow inherits Window {
                 record-button := IconButton {
                     size: chrome.dock-button;
                     icon: @image-url("assets/icons/record.svg");
-                    tooltip: @tr("Record");
+                    tooltip: root.record-key == "" ? @tr("Record") : @tr("Record ({})", root.record-key);
                     tooltip-side: Side.left;
                     active: root.record-open || Record.recording;
                     danger: Record.recording;

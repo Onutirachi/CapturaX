@@ -360,6 +360,13 @@ impl Preview {
         capture::device::find(&resume.device, &self.devices)
     }
 
+    /// While closed by a hide, the user's (preview extras FR-010a) or the window's to the tray,
+    /// the listed device showing would open: what a recording records then (recording FR-035).
+    pub fn resting_device(&self) -> Option<&Device> {
+        let resume = self.resume.as_ref().filter(|_| self.preview_hidden || self.hidden)?;
+        capture::device::find(&resume.device, &self.devices)
+    }
+
     /// The devices listed now.
     pub fn devices(&self) -> &[Device] {
         &self.devices
@@ -1992,6 +1999,20 @@ mod tests {
         assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
         assert!(opened(&p.handle(Event::Shown, &settings)).is_none());
         assert!(opened(&p.handle(added(card()), &settings)).is_some());
+    }
+
+    #[test]
+    fn the_device_showing_would_open_is_known_in_the_tray() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        playing_720(&mut p, &settings, vec![card()]);
+        assert!(p.resting_device().is_none(), "open: the preview's device is `device()`");
+        p.handle(Event::Hidden, &settings);
+        assert!(p.device().is_none());
+        assert!(p.hidden_device().is_none(), "the toolbar's choices are not the tray's");
+        assert_eq!(p.resting_device().map(|d| d.id.as_str()), Some("card"));
+        p.handle(Event::Shown, &settings);
+        assert!(p.resting_device().is_none());
     }
 
     #[test]
