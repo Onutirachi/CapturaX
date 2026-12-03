@@ -364,11 +364,10 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Maintainer's decision pending: fix the AAC priming (trim `avenc_aac`'s 1024 samples with the
-audio track's edit list, or shift the audio, so the scratch flash-and-beep test reads ≈ 0 ms) as
-a new task in Phase 3, with the scratch test turned into a regression test; and whether to fix
-the x264 empty edit (−33 ms on the picture) there too. Then re-run the 15 s CachyOS-HDMI check
-(expect ≈ +25 ms, the source's own). Then T033 on CachyOS over SSH, before the ezcap moves.
-Nothing in US2 onwards depends on T033.
+T032a (approved as a task by the maintainer, 2026-12-03; ask before writing its code): every
+track starts at the recording's zero, the AAC priming (+21.4 ms) and x264's empty edit (−33.3 ms
+on the picture) removed, with the flash-and-beep regression test; then the 15 s CachyOS-HDMI run
+again (expect ≈ +25 ms, the source's own). Then T033 on CachyOS over SSH, before the ezcap
+moves. Nothing in US2 onwards depends on T033.
 Maintainer's decision pending: repair a killed recording (copy it into a plain MP4) at the next
 start so it seeks in VLC and the Media Player app too (a spec change).
