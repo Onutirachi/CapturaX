@@ -4,11 +4,13 @@
 # ///
 """Makes the A/V sync test video (research R2, T045).
 
-1080p60 MP4 (H.264 + AAC, plays in the PS5 media gallery): black screen with a full-screen white
+1080p60 MP4 (H.264 + AAC): black screen with a full-screen white
 flash during the first 3 frames (50 ms) of every second, and a 1 kHz beep during the same 50 ms.
 
 Usage, from the repository root: uv run tools/latency/make_sync_video.py [--seconds 120] [--out clips/sync-test.mp4]
-Copy the file to a USB drive (exFAT or FAT32) and open it from the PS5 media gallery.
+Play it fullscreen on a PC whose HDMI output (picture and sound) goes into the card, for example
+`mpv --fs` on the CachyOS test PC. The PS5 cannot play it: its media gallery does not open it
+from USB and its browser has no sound.
 """
 
 import argparse
