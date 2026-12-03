@@ -22,6 +22,8 @@ pub use os::autostart;
 
 pub mod audio;
 
+pub mod capture;
+
 pub mod hotkeys;
 pub use hotkeys::{Binding, Hotkey, HotkeyEvent, Hotkeys, Key, Modifier, Modifiers};
 

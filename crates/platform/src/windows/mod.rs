@@ -21,6 +21,7 @@ use winit::window::{Window, WindowAttributes};
 
 pub mod audio;
 pub mod autostart;
+pub mod capture;
 mod dpi_rect;
 pub mod files;
 pub mod hotkeys;
