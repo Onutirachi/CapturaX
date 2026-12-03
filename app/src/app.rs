@@ -2747,15 +2747,34 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
                 NoticeAction::Show(path) => platform::show_file(&path),
-                NoticeAction::Settings => {
+                action @ (NoticeAction::Settings | NoticeAction::RecordingFolder) => {
                     if system {
                         self.show_window(event_loop);
                     }
-                    // The screenshots folder's row (FR-008); also when the panel is already open.
-                    self.ui.app.global::<Prefs>().set_settings_category(Category::Folders);
+                    // The screenshots' or the recordings' folder row, lit until the pointer passes
+                    // over it (FR-008, recording FR-035b); also when the panel is already open.
+                    let prefs = self.ui.app.global::<Prefs>();
+                    prefs.set_settings_category(Category::Folders);
+                    prefs.set_folder_flag(i32::from(action == NoticeAction::RecordingFolder));
                     self.ui.app.set_settings_open(true);
                     self.request_redraw();
                 }
+                NoticeAction::RecordSource => {
+                    if system {
+                        self.show_window(event_loop);
+                    }
+                    // The Record panel on its source category with the devices lit (recording
+                    // FR-035b), saved as a pick.
+                    let record = self.ui.app.global::<Record>();
+                    record.set_category(RecordCategory::Source);
+                    record.set_devices_flag(true);
+                    self.store
+                        .update(|s| s.recording.category = settings::RecordCategory::Source);
+                    self.ui.app.set_record_open(true);
+                    self.request_redraw();
+                }
+                // A new start as the hotkey's: the window left as it is (recording FR-035b).
+                NoticeAction::RetryRecording => self.start_recording(),
             },
             UserEvent::DismissNotice => {
                 self.notices.dismiss();

@@ -51,6 +51,9 @@ export global Prefs {
     // when the panel closes); Rust sets Folders before opening it from a notice's **Settings**
     // (screenshot FR-008).
     in-out property <Category> settings-category: Category.general;
+    // The folder row a notice's **Settings** lit (0 Screenshots, 1 Recordings, -1 none), until the
+    // pointer passes over it or the panel closes (recording FR-035b).
+    in-out property <int> folder-flag: -1;
     in-out property <bool> start-fullscreen;
     in-out property <bool> keep-in-tray;
     in-out property <bool> start-with-system;
@@ -515,9 +518,18 @@ component FolderRow inherits Row {
     in property <string> default-folder;
     in property <bool> is-default: true;
     in property <bool> picker-missing;
+    // Its number for `Prefs.folder-flag`.
+    in property <int> flag-index: -1;
     callback change();
     callback open();
     callback reset();
+
+    flagged: root.flag-index >= 0 && Prefs.folder-flag == root.flag-index;
+    changed hovered => {
+        if (self.hovered && self.flagged) {
+            Prefs.folder-flag = -1;
+        }
+    }
 
     // The token of the tooltip shown, 0 when none.
     property <int> tip;
@@ -806,6 +818,7 @@ export component SettingsPanel inherits PanelShell {
 
             if root.category == Category.folders: VerticalLayout {
                 FolderRow {
+                    flag-index: 0;
                     name: @tr("Screenshots");
                     folder: Prefs.screenshot-folder;
                     folder-path: Prefs.screenshot-folder-path;
@@ -819,6 +832,7 @@ export component SettingsPanel inherits PanelShell {
 
                 FolderRow {
                     last: true;
+                    flag-index: 1;
                     name: @tr("Recordings");
                     folder: Prefs.recording-folder;
                     folder-path: Prefs.recording-folder-path;

@@ -200,15 +200,6 @@ pub struct Saved {
     pub missing: Duration,
 }
 
-/// Who asked to start: a refused or failed start from the hotkey shows the window with the Record
-/// panel (FR-035).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum StartFrom {
-    #[default]
-    Button,
-    Hotkey,
-}
-
 /// Who asked to stop: the tray opens the panel when nothing records (FR-037).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(test), expect(dead_code, reason = "the tray (T064) stops"))]
@@ -225,8 +216,8 @@ pub enum StopFrom {
     expect(dead_code, reason = "the sources' events come with their kinds (T026, T040)")
 )]
 pub enum Event {
-    /// **Start** or the hotkey, with the result of [`plan`].
-    Start(Result<Plan, Refusal>, StartFrom),
+    /// **Start**, the hotkey or a notice's **Try again**, with the result of [`plan`].
+    Start(Result<Plan, Refusal>),
     /// The pipeline's `Started`.
     Started,
     /// The pipeline's `Failed`.
@@ -275,7 +266,7 @@ pub enum Command {
     Copy { path: PathBuf, saved: Saved },
     /// Show the "Recording saved" notice with **Show**.
     ShowSaved(Saved),
-    /// Show the main window with the Record panel open (FR-035, FR-037).
+    /// Show the main window with the Record panel open: the tray's Record when idle (FR-037).
     OpenPanel,
     /// Close the Record panel: the recording began (FR-003).
     ClosePanel,
@@ -314,7 +305,6 @@ pub enum State {
     /// The pipeline is being built; nothing written yet.
     Starting {
         plan: Plan,
-        from: StartFrom,
     },
     Recording(Run),
     /// The end of stream was sent; waiting for `Finished`. `stopped` freezes the elapsed time and
@@ -401,16 +391,11 @@ impl Recording {
             (state, Event::Copied(saved)) => (state, vec![C::ShowSaved(saved)]),
 
             // Start.
-            (State::Idle, Event::Start(Err(refusal), from)) => {
-                let mut commands = open_panel(from);
-                commands.push(C::Refuse(refusal));
-                (State::Idle, commands)
-            }
-            (State::Idle, Event::Start(Ok(plan), from)) => (
-                State::Starting {
-                    plan: plan.clone(),
-                    from,
-                },
+            // A start that does not record leaves the window and the panel as they are; the notice's
+            // button leads to the fix (FR-035b).
+            (State::Idle, Event::Start(Err(refusal))) => (State::Idle, vec![C::Refuse(refusal)]),
+            (State::Idle, Event::Start(Ok(plan))) => (
+                State::Starting { plan: plan.clone() },
                 vec![C::BuildPipeline(plan), C::OpenSources, C::ShowStatus],
             ),
             (State::Starting { plan, .. }, Event::Started) => (
@@ -423,9 +408,8 @@ impl Recording {
                 }),
                 vec![C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus],
             ),
-            (State::Starting { plan, from }, Event::Failed(error)) => {
+            (State::Starting { plan }, Event::Failed(error)) => {
                 let mut commands = vec![C::Discard { path: plan.path }];
-                commands.extend(open_panel(from));
                 if error == RecordError::EncoderFailed {
                     commands.push(C::EncoderFailed(plan.encoder.element));
                 }
@@ -532,15 +516,6 @@ fn name(state: &State) -> &'static str {
         State::Starting { .. } => "starting",
         State::Recording(_) => "recording",
         State::Finishing { .. } => "finishing",
-    }
-}
-
-/// A start from the hotkey that does not record shows the window with the Record panel, where
-/// the notice says why (FR-035).
-fn open_panel(from: StartFrom) -> Vec<Command> {
-    match from {
-        StartFrom::Hotkey => vec![Command::OpenPanel],
-        StartFrom::Button => Vec::new(),
     }
 }
 
@@ -915,7 +890,7 @@ mod tests {
     /// A machine recording since `at`.
     fn recording(at: Instant) -> Recording {
         let mut machine = Recording::new();
-        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at);
+        machine.handle(Event::Start(Ok(a_plan())), at);
         machine.handle(Event::Started, at);
         assert!(matches!(machine.state(), State::Recording(_)));
         machine
@@ -937,7 +912,7 @@ mod tests {
     #[test]
     fn start_refused_stays_idle() {
         let mut machine = Recording::new();
-        let commands = machine.handle(Event::Start(Err(Refusal::NoEncoder), StartFrom::Button), Instant::now());
+        let commands = machine.handle(Event::Start(Err(Refusal::NoEncoder)), Instant::now());
         assert!(matches!(commands.as_slice(), [Command::Refuse(Refusal::NoEncoder)]));
         assert!(matches!(machine.state(), State::Idle));
     }
@@ -946,18 +921,14 @@ mod tests {
     fn start_builds_and_started_records() {
         let at = Instant::now();
         let mut machine = Recording::new();
-        let commands = machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at);
+        let commands = machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(kinds(&commands), ["build", "open", "status"]);
         assert!(matches!(&commands[0], Command::BuildPipeline(plan) if plan.path.ends_with(NAME)));
         assert!(matches!(machine.state(), State::Starting { .. }));
         assert!(!machine.is_recording());
         assert_eq!(machine.status(at), None);
         // A second Start is ignored.
-        assert!(
-            machine
-                .handle(Event::Start(Ok(a_plan()), StartFrom::Button), at)
-                .is_empty()
-        );
+        assert!(machine.handle(Event::Start(Ok(a_plan())), at).is_empty());
 
         assert_eq!(
             kinds(&machine.handle(Event::Started, at + secs(1))),
@@ -971,18 +942,14 @@ mod tests {
                 size: 0
             })
         );
-        assert!(
-            machine
-                .handle(Event::Start(Ok(a_plan()), StartFrom::Button), at)
-                .is_empty()
-        );
+        assert!(machine.handle(Event::Start(Ok(a_plan())), at).is_empty());
     }
 
     #[test]
     fn a_start_that_fails_goes_back_idle() {
         let at = Instant::now();
         let mut machine = Recording::new();
-        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at);
+        machine.handle(Event::Start(Ok(a_plan())), at);
         let commands = machine.handle(Event::Failed(RecordError::EncoderFailed), at);
         assert_eq!(
             kinds(&commands),
@@ -994,7 +961,7 @@ mod tests {
         assert!(matches!(machine.state(), State::Idle));
 
         // Another error does not mark the encoder.
-        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at);
+        machine.handle(Event::Start(Ok(a_plan())), at);
         let commands = machine.handle(Event::Failed(RecordError::NotWritable), at);
         assert_eq!(kinds(&commands), ["discard", "start-failed", "status"]);
     }
@@ -1008,7 +975,7 @@ mod tests {
             Event::SharingStopped,
         ] {
             let mut machine = Recording::new();
-            machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), Instant::now());
+            machine.handle(Event::Start(Ok(a_plan())), Instant::now());
             assert_eq!(kinds(&machine.handle(event, Instant::now())), ["discard", "status"]);
             assert!(matches!(machine.state(), State::Idle));
         }
@@ -1025,10 +992,10 @@ mod tests {
     }
 
     #[test]
-    fn a_start_from_the_hotkey_records_without_the_panel() {
+    fn a_start_from_the_hotkey_records_and_stops() {
         let at = Instant::now();
         let mut machine = Recording::new();
-        let commands = machine.handle(Event::Start(Ok(a_plan()), StartFrom::Hotkey), at);
+        let commands = machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(kinds(&commands), ["build", "open", "status"]);
         assert_eq!(
             kinds(&machine.handle(Event::Started, at)),
@@ -1041,19 +1008,25 @@ mod tests {
     }
 
     #[test]
-    fn a_start_from_the_hotkey_that_does_not_record_opens_the_panel() {
+    fn a_start_that_does_not_record_never_opens_the_panel() {
         let at = Instant::now();
         let mut machine = Recording::new();
-        let commands = machine.handle(Event::Start(Err(Refusal::NoSource), StartFrom::Hotkey), at);
-        assert_eq!(kinds(&commands), ["panel", "refuse"]);
-        assert!(matches!(machine.state(), State::Idle));
+        for refusal in [
+            Refusal::FolderNotCreatable(folder_path()),
+            Refusal::LowSpace(folder_path()),
+            Refusal::NoSource,
+            Refusal::NoEncoder,
+        ] {
+            assert_eq!(kinds(&machine.handle(Event::Start(Err(refusal)), at)), ["refuse"]);
+            assert!(matches!(machine.state(), State::Idle));
+        }
 
-        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Hotkey), at);
+        machine.handle(Event::Start(Ok(a_plan())), at);
         let commands = machine.handle(Event::Failed(RecordError::NotWritable), at);
-        assert_eq!(kinds(&commands), ["discard", "panel", "start-failed", "status"]);
+        assert_eq!(kinds(&commands), ["discard", "start-failed", "status"]);
 
-        // Cancelled by the hotkey while starting: nothing to explain, no panel.
-        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Hotkey), at);
+        // Cancelled by the hotkey while starting: nothing to explain.
+        machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(
             kinds(&machine.handle(Event::Stop(StopFrom::Hotkey), at)),
             ["discard", "status"]
@@ -1142,11 +1115,11 @@ mod tests {
         };
         let mut machine = Recording::new();
         // A refused, failed or cancelled start: no sound.
-        let commands = machine.handle(Event::Start(Err(Refusal::NoSource), StartFrom::Hotkey), at);
+        let commands = machine.handle(Event::Start(Err(Refusal::NoSource)), at);
         assert!(sounds(&commands).is_empty());
-        assert!(sounds(&machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at)).is_empty());
+        assert!(sounds(&machine.handle(Event::Start(Ok(a_plan())), at)).is_empty());
         assert!(sounds(&machine.handle(Event::Failed(RecordError::NotWritable), at)).is_empty());
-        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at);
+        machine.handle(Event::Start(Ok(a_plan())), at);
         assert!(sounds(&machine.handle(Event::Stop(StopFrom::Hotkey), at)).is_empty());
 
         // Stopped: the stop sound once, none while finishing.
@@ -1204,7 +1177,7 @@ mod tests {
         let at = Instant::now();
         let mut machine = Recording::new();
         assert!(machine.handle(Event::Tick, at).is_empty());
-        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at);
+        machine.handle(Event::Start(Ok(a_plan())), at);
         assert!(machine.handle(Event::Tick, at).is_empty());
         machine.handle(Event::Started, at);
         assert_eq!(kinds(&machine.handle(Event::Tick, at)), ["status"]);
@@ -1232,7 +1205,7 @@ mod tests {
         let at = Instant::now();
         let mut machine = Recording::new();
         assert_eq!(kinds(&machine.handle(Event::Quit, at)), ["quit"]);
-        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at);
+        machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(kinds(&machine.handle(Event::Quit, at)), ["discard", "status", "quit"]);
         assert!(matches!(machine.state(), State::Idle));
     }

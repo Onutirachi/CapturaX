@@ -5,7 +5,7 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031 and T031a
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031, T031a and T031b
 are done and checked by hand on Windows; T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
@@ -15,7 +15,40 @@ refuses the reset until it sees nothing would be lost), then
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
-## Done in the last session (2026-12-03, T031a)
+## Done in the last session (2026-12-03, T031b)
+
+- Decision (maintainer, 2026-12-03), written into spec.md (new **FR-035b**, FR-035, US5 #4,
+  edge cases), data-model.md, quickstart check 2 and the new task **T031b**: a refused or failed
+  Start, from **Start** or the hotkey, never opens the Record panel and leaves the window as it is;
+  its notice has a button to where it is fixed: **Settings** (folder, free space, not writable,
+  disk full) opens Settings on Folders, **Choose source** (no source) the Record panel on Source,
+  **Try again** (encoder failed) starts again; none for no encoder and other errors. The notice
+  goes where every event notice goes (focus: the balloon; else a system notification with the same
+  text and button), kept as it was (maintainer). The target lights with the hover tint, no accent
+  bar, 450 ms after the panel shows with a 400 ms fade, until the pointer passes over it or the
+  panel closes (mockup option D without the bar,
+  https://claude.ai/artifact/4BuWhSzZsstVRqXxG3uni7); the screenshot's **Settings** lights the
+  Screenshots row the same way.
+- T031b: app/src/recording.rs: `StartFrom` and `open_panel` removed (where a start came from no
+  longer changes anything); `OpenPanel` stays for the tray's Stop when idle; tested
+  (`a_start_that_does_not_record_never_opens_the_panel`). app/src/notices.rs:
+  `NoticeAction::RecordingFolder` (`settings:recording`), `RecordSource` (`record:source`),
+  `RetryRecording` (`record:retry`) and each refusal's or failure's action, tested.
+  app/src/app.rs runs them (`Prefs.folder-flag` 0/1, `Record.devices-flag`, the source category
+  saved). panel-rows.slint `Row.flagged` (a second gradient, lit by a 450 ms `Timer`);
+  `FolderRow.flag-index`; `DeviceRow` clears the flag on hover; main.slint clears both when the
+  panels close. Text "Choose source" (pt-BR "Escolher fonte"); **Try again** reuses "Tentar
+  novamente".
+- Checked by hand on Windows (maintainer, 2026-12-03): the folder refusal from **Start**, the
+  hotkey focused and from the tray (system notification, its button brings the window on
+  Folders); no source (`recording.device = "usb:missing"`) with **Choose source**; the screenshot
+  folder (`Z:\Shots`) with **Settings**; the lights and their delay; no sound for a refused start.
+  **Try again** is covered by the tests only (an encoder failure cannot be forced).
+- Found: `feeder::tests::the_feeder_pushes_and_repeats_into_an_appsrc` (crates/record) failed
+  once with the whole workspace's tests running and passed 5 of 5 alone: it sleeps 100 ms and
+  wants 5 repeats, too tight under load. Not fixed.
+
+## Done before that (2026-12-03, T031a)
 
 - T031a: the start and stop sounds. The maintainer's `record-on.wav` and `record-off.wav`
   (44.1 kHz stereo, ≈ 1.9 s and 1.75 s) are in app/sounds/. crates/audio `Sound::RecordStart`,

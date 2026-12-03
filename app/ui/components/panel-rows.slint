@@ -13,15 +13,38 @@ export global Rows {
 }
 
 // A setting row: no outline, a hairline under it (none under the category's last row), the soft
-// accent gradient while the pointer is over it.
+// accent gradient while the pointer is over it, and while `flagged`: a notice's button led here
+// and this is what failed (recording FR-035b). The flag's light fades in a moment after it is set,
+// so a panel that opens with it shows first and then the row lights.
 export component Row inherits Rectangle {
     in property <bool> hovered;
+    in property <bool> flagged;
     in property <bool> last;
+
+    // The flag's light is on: set 450 ms after `flagged`, cleared with it.
+    property <bool> lit;
+    changed flagged => {
+        if (!self.flagged) {
+            self.lit = false;
+        }
+    }
+
+    Timer {
+        interval: 450ms;
+        running: root.flagged && !root.lit;
+        triggered => { root.lit = true; }
+    }
 
     Rectangle {
         background: @linear-gradient(90deg, Theme.c.accent-soft 0%, Theme.c.accent-soft.transparentize(1) 75%);
         opacity: root.hovered ? 1 : 0;
         animate opacity { duration: Theme.quick; }
+    }
+
+    Rectangle {
+        background: @linear-gradient(90deg, Theme.c.accent-soft 0%, Theme.c.accent-soft.transparentize(1) 75%);
+        opacity: root.lit && !root.hovered ? 1 : 0;
+        animate opacity { duration: 400ms; easing: ease-out; }
     }
 
     if !root.last: Rectangle {

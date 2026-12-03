@@ -617,6 +617,9 @@ msgstr "Não foi possível criar a pasta {}"
 msgid "No source to record"
 msgstr "Nenhuma fonte para gravar"
 
+msgid "Choose source"
+msgstr "Escolher fonte"
+
 msgid "No encoder"
 msgstr "Nenhum codificador"
 

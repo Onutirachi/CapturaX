@@ -191,8 +191,22 @@ impl EventNotice {
             Self::Device { device, open, .. } => open.then(|| NoticeAction::Open(device.clone())),
             Self::Saved(path) | Self::SavedNotCopied(path) => Some(NoticeAction::Show(path.clone())),
             Self::CopiedNotSaved(_) => Some(NoticeAction::Settings),
-            Self::Failed(_) | Self::RecordingRefused(_) | Self::RecordingNotStarted(_) => None,
+            Self::Failed(_) => None,
             Self::RecordingSaved(saved) => Some(NoticeAction::Show(saved.path.clone())),
+            // Where a start that did not record is fixed (FR-035b).
+            Self::RecordingRefused(refusal) => {
+                use crate::recording::Refusal as R;
+                match refusal {
+                    R::FolderNotCreatable(_) | R::LowSpace(_) => Some(NoticeAction::RecordingFolder),
+                    R::NoSource => Some(NoticeAction::RecordSource),
+                    R::NoEncoder => None,
+                }
+            }
+            Self::RecordingNotStarted(error) => match error {
+                RecordError::DiskFull | RecordError::NotWritable => Some(NoticeAction::RecordingFolder),
+                RecordError::EncoderFailed => Some(NoticeAction::RetryRecording),
+                RecordError::Other(_) => None,
+            },
         }
     }
 }
@@ -265,10 +279,19 @@ pub enum NoticeAction {
     Show(PathBuf),
     /// **Settings**, on the screenshots folder (screenshot FR-008).
     Settings,
+    /// **Settings**, on the recordings folder (recording FR-035b).
+    RecordingFolder,
+    /// **Choose source**: the Record panel on its source category (recording FR-035b).
+    RecordSource,
+    /// **Try again**: a new start with the saved choices (recording FR-035b).
+    RetryRecording,
 }
 
 const SHOW_TAG: &str = "show:";
 const SETTINGS_TAG: &str = "settings:screenshot";
+const RECORDING_FOLDER_TAG: &str = "settings:recording";
+const RECORD_SOURCE_TAG: &str = "record:source";
+const RETRY_RECORDING_TAG: &str = "record:retry";
 
 impl NoticeAction {
     pub fn tag(&self) -> String {
@@ -276,13 +299,22 @@ impl NoticeAction {
             Self::Open(device) => device.clone(),
             Self::Show(path) => format!("{SHOW_TAG}{}", path.to_string_lossy()),
             Self::Settings => SETTINGS_TAG.to_owned(),
+            Self::RecordingFolder => RECORDING_FOLDER_TAG.to_owned(),
+            Self::RecordSource => RECORD_SOURCE_TAG.to_owned(),
+            Self::RetryRecording => RETRY_RECORDING_TAG.to_owned(),
         }
     }
 
-    /// The action a tag names; a tag of neither screenshot form is a device id.
+    /// The action a tag names; a tag of none of the other forms is a device id.
     pub fn from_tag(tag: &str) -> Self {
         if tag == SETTINGS_TAG {
             Self::Settings
+        } else if tag == RECORDING_FOLDER_TAG {
+            Self::RecordingFolder
+        } else if tag == RECORD_SOURCE_TAG {
+            Self::RecordSource
+        } else if tag == RETRY_RECORDING_TAG {
+            Self::RetryRecording
         } else if let Some(path) = tag.strip_prefix(SHOW_TAG) {
             Self::Show(PathBuf::from(path))
         } else {
@@ -295,7 +327,9 @@ impl NoticeAction {
         match self {
             Self::Open(_) => texts.get_notice_open(),
             Self::Show(_) => texts.get_notice_show(),
-            Self::Settings => texts.get_notice_settings(),
+            Self::Settings | Self::RecordingFolder => texts.get_notice_settings(),
+            Self::RecordSource => texts.get_notice_choose_source(),
+            Self::RetryRecording => texts.get_try_again(),
         }
     }
 }
@@ -354,12 +388,34 @@ mod tests {
         );
         assert_eq!(saved(None, 3).kind(), "recording-ended");
         assert_eq!(saved(None, 3).action(), show);
-        let refused = EventNotice::RecordingRefused(crate::recording::Refusal::NoEncoder);
-        assert_eq!(refused.kind(), "recording-failed");
-        assert_eq!(refused.action(), None);
-        let failed = EventNotice::RecordingNotStarted(RecordError::EncoderFailed);
-        assert_eq!(failed.kind(), "recording-failed");
-        assert_eq!(failed.action(), None);
+        // A start that did not record: the button leads to the fix (FR-035b).
+        use crate::recording::Refusal;
+        let folder = || PathBuf::from("Z:/Rec");
+        let refusals = [
+            (
+                Refusal::FolderNotCreatable(folder()),
+                Some(NoticeAction::RecordingFolder),
+            ),
+            (Refusal::LowSpace(folder()), Some(NoticeAction::RecordingFolder)),
+            (Refusal::NoSource, Some(NoticeAction::RecordSource)),
+            (Refusal::NoEncoder, None),
+        ];
+        for (refusal, action) in refusals {
+            let refused = EventNotice::RecordingRefused(refusal.clone());
+            assert_eq!(refused.kind(), "recording-failed");
+            assert_eq!(refused.action(), action, "{refusal:?}");
+        }
+        let failures = [
+            (RecordError::DiskFull, Some(NoticeAction::RecordingFolder)),
+            (RecordError::NotWritable, Some(NoticeAction::RecordingFolder)),
+            (RecordError::EncoderFailed, Some(NoticeAction::RetryRecording)),
+            (RecordError::Other("eos".into()), None),
+        ];
+        for (error, action) in failures {
+            let failed = EventNotice::RecordingNotStarted(error.clone());
+            assert_eq!(failed.kind(), "recording-failed");
+            assert_eq!(failed.action(), action, "{error:?}");
+        }
         // The reason changes the text only.
         use Reason::*;
         for reason in [FolderNotFound, NoPermission, DiskFull, WriteError, ImageError] {
@@ -383,6 +439,9 @@ mod tests {
                 "/home/me/Pictures/CapturaX/CapturaX 2026-11-22 10-00-00.png",
             )),
             NoticeAction::Settings,
+            NoticeAction::RecordingFolder,
+            NoticeAction::RecordSource,
+            NoticeAction::RetryRecording,
         ];
         for action in actions {
             assert_eq!(NoticeAction::from_tag(&action.tag()), action);

@@ -41,6 +41,9 @@ export global Record {
     // The Devices tab's rows; empty shows "No devices" (FR-007). A click on a row reports its
     // index; Rust saves the choice and sets the rows again.
     in-out property <[RecordDevice]> devices;
+    // The list a notice's **Choose source** lit, until the pointer passes over it or the panel
+    // closes (FR-035b).
+    in-out property <bool> devices-flag;
     callback device-picked(int);
     // The Audio category (FR-016–FR-018, FR-022), set by Rust from the settings: System's switch,
     // volume and excluded apps' names ("Discord", empty for none); the added sources; the inputs
@@ -135,6 +138,12 @@ component DeviceRow inherits Row {
 
     height: max(Rows.height, texts.preferred-height + 2 * Theme.gap-m);
     hovered: self.enabled && area.has-hover;
+    flagged: Record.devices-flag;
+    changed hovered => {
+        if (self.hovered) {
+            Record.devices-flag = false;
+        }
+    }
     opacity: self.enabled ? 1 : 0.5;
     accessible-role: AccessibleRole.list-item;
     accessible-label: root.device.item.text;

@@ -95,13 +95,21 @@ State: `Idle`, `Starting { plan }`, `Recording { started, path, size, missing_si
 `Finishing { reason }` (it keeps the recording's path, size and missing time, and the stop time).
 `WriteFailed` is the pipeline's `Failed` with `DiskFull` or `NotWritable`. The hotkey (FR-035)
 sends `Start { from: Hotkey }` when idle, else `Stop(Hotkey)`; the tray's Record sends `Stop(Tray)`.
-Every move from `Recording` to `Finishing` plays the stop sound (FR-035a). Events and effects:
+Every move from `Recording` to `Finishing` plays the stop sound (FR-035a). Where a Start came
+from (`from`) no longer changes what a refusal or a failure does: neither opens the Record panel,
+the notice's button leads to the fix (FR-035b): `NoticeAction::RecordingFolder` (**Settings**,
+the settings panel on **Folders**), `NoticeAction::RecordSource` (**Choose source**, the Record
+panel on its source category), `NoticeAction::RetryRecording` (**Try again**, `Start { from:
+Hotkey }`), each with its own system notification tag beside the screenshot's
+`settings:screenshot`. The first two light their target until the pointer passes over it or the
+panel closes: a flagged folder row (`Prefs.folder-flag`: none, screenshots, recordings) and a
+flagged devices list (`Record.devices-flag`), both UI state only. Events and effects:
 
 | Event | Idle | Starting | Recording | Finishing |
 |---|---|---|---|---|
-| `Start { from }` (button, hotkey) | Checks: folder creatable, ≥ 1 GB free, a source available, an encoder. Refused: notice, stays `Idle`, and from the hotkey `OpenPanel` (FR-035). Else → `Starting { from }`, commands `BuildPipeline`, `OpenSources` (the sources attach to the built recorder). | ignored | ignored | ignored |
+| `Start { from }` (button, hotkey) | Checks: folder creatable, ≥ 1 GB free, a source available, an encoder. Refused: notice with its button (FR-035b), stays `Idle`. Else → `Starting { from }`, commands `BuildPipeline`, `OpenSources` (the sources attach to the built recorder). | ignored | ignored | ignored |
 | `PipelineStarted` | — | → `Recording`; `ShowStatus`; dock, tray, taskbar, bubble on; start sound (FR-035a) | — | — |
-| `PipelineFailed(e)` | — | → `Idle`; notice with the reason (encoder failed, …); encoder marked failed when it was the encoder; from the hotkey `OpenPanel` | → `Finishing { Error }` | — |
+| `PipelineFailed(e)` | — | → `Idle`; notice with the reason (encoder failed, …); encoder marked failed when it was the encoder; its button (FR-035b) | → `Finishing { Error }` | — |
 | `Stop` (button, hotkey, tray) | tray: open the panel (FR-037) | cancel → `Idle` | → `Finishing { User }`; command `SendEos` | ignored |
 | `WindowClosed` | — | → `Idle` | → `Finishing { WindowClosed }` | — |
 | `SharingStopped` (Linux) | — | → `Idle` | → `Finishing { SharingStopped }` | — |

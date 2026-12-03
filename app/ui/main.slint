@@ -264,6 +264,7 @@ export component AppWindow inherits Window {
             Prefs.hotkey-cancel();
             // It opens on General next time (Rust picks Folders for a notice's Settings).
             Prefs.settings-category = Category.general;
+            Prefs.folder-flag = -1;
         }
         if (!self.settings-open && !root.record-open && Input.keyboard) {
             root.reveal-chrome();
@@ -280,6 +281,9 @@ export component AppWindow inherits Window {
             volume-button.close();
             ambient-button.close();
             root.settings-open = false;
+        }
+        if (!self.record-open) {
+            Record.devices-flag = false;
         }
         if (!self.record-open && !root.settings-open && Input.keyboard) {
             root.reveal-chrome();

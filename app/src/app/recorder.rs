@@ -78,8 +78,6 @@ pub struct Recordings {
     pub quit: bool,
     /// Set by `Command::OpenPanel`: the main loop shows the window when it next waits.
     pub show_window: bool,
-    /// Who asked for the start under way, kept while it waits for the device (FR-035).
-    pub start_from: recording::StartFrom,
 }
 
 impl App {
@@ -103,7 +101,7 @@ impl App {
 
     pub(super) fn record_ui(&mut self, ui: RecordUi) {
         match ui {
-            RecordUi::Start => self.start_recording(recording::StartFrom::Button),
+            RecordUi::Start => self.start_recording(),
             RecordUi::Stop => self.recording_event(Event::Stop(recording::StopFrom::Button)),
             RecordUi::Device(index) => self.pick_record_device(index),
         }
@@ -116,19 +114,19 @@ impl App {
             log::info!("recording: start cancelled while the device opens");
             self.release_device();
         } else if self.recordings.machine.is_idle() {
-            self.start_recording(recording::StartFrom::Hotkey);
+            self.start_recording();
         } else {
             self.recording_event(Event::Stop(recording::StopFrom::Hotkey));
         }
     }
 
-    /// **Start** or the hotkey: the checks and the plan from what is measured now (data-model.md
-    /// "Recording"). A source that is opening comes back here once it plays.
-    pub(super) fn start_recording(&mut self, from: recording::StartFrom) {
+    /// **Start**, the hotkey or a notice's **Try again** (FR-035b): the checks and the plan from
+    /// what is measured now (data-model.md "Recording"). A source that is opening comes back here
+    /// once it plays.
+    pub(super) fn start_recording(&mut self) {
         if !self.recordings.machine.is_idle() || self.device_waiting() {
             return;
         }
-        self.recordings.start_from = from;
         let source = match self.recording_source() {
             Prepared::Ready(video) => Some(video),
             Prepared::Waiting => return,
@@ -165,7 +163,7 @@ impl App {
         if let Err(refusal) = &plan {
             log::info!("recording: start refused: {refusal:?}");
         }
-        self.recording_event(Event::Start(plan, from));
+        self.recording_event(Event::Start(plan));
     }
 
     /// The source-attach hook's video: the chosen source's size, rate, format and range, held
@@ -287,8 +285,7 @@ impl App {
             Command::Copy { path, saved } => self.copy(&path, saved),
             Command::ShowSaved(saved) => self.event_notice(EventNotice::RecordingSaved(saved)),
             Command::OpenPanel => {
-                // A start from the hotkey that does not record (T031), the tray's Record (T064): the
-                // window with the panel.
+                // The tray's Record when idle (T064): the window with the panel.
                 self.ui.app.set_record_open(true);
                 self.recordings.show_window = true;
             }

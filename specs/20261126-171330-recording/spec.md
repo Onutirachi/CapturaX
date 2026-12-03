@@ -264,8 +264,8 @@ them with a game focused.
 4. **Given** Ctrl+Shift+F10 and the app not recording, **When** pressed with any app focused,
    **Then** a recording starts with the saved choices, the window left as it is (in the tray,
    minimized or behind), with the start sound; pressed again it stops, with the stop sound. When
-   the start is refused or fails, the main window shows with the Record panel open and the
-   notice saying why.
+   the start is refused or fails, the window is still left as it is: a notice says why, with a
+   button to where it is fixed (FR-035b).
 5. **Given** a key is set for **Recording screenshot**, **When** pressed while recording, **Then** a
    PNG of the recorded frame is saved and copied as the preview screenshot is (spec #5); while not
    recording it is refused with a notice.
@@ -281,9 +281,9 @@ them with a game focused.
   frame and continues by itself when the source comes back (FR-013a).
 - The disk fills up or the folder becomes unwritable: the recording stops, the file is kept valid
   up to that point, and a notice says why. Below 1 GB free at **Start**, Start is refused with a
-  notice.
+  notice and its **Settings** button (FR-035b).
 - The recordings folder does not exist: it is created; if that fails, Start is refused with a
-  notice naming the folder.
+  notice naming the folder and its **Settings** button (FR-035b).
 - The app is quit (tray **Quit**, or a system shutdown) while recording: the file is finished
   first; on a shutdown the crash safety of F22 covers what is left.
 - The window is closed to the tray while recording: recording continues.
@@ -296,7 +296,7 @@ them with a game focused.
 - Two sources the same device in recording and live (spec #10): captured once (F26); spec #10
   covers it.
 - No hardware encoder (or the chosen one fails to start): H.264 in software, and the Codec list
-  shows only H.264; a failure at Start shows a notice and nothing records.
+  shows only H.264; a failure at Start shows a notice with **Try again** and nothing records.
 - The recorded screen holds the CapturaX window: the recording shows it, as any screen recording.
 - An HDR screen: recorded in SDR with normal-looking colors.
 - A protected window (DRM video): whatever the system gives, usually black.
@@ -488,11 +488,31 @@ them with a game focused.
   screenshot** (no key by default). Record, when not recording, starts a recording as **Start**
   does, with the saved choices (source, audio, quality, folder), leaving the window as it is
   (maintainer, 2026-12-03); when the start is refused (folder, free space, no source, no encoder)
-  or fails before recording, it shows the main window (from the tray or minimized) with the Record
-  panel open and the notice saying why; on Linux with a screen source and no valid restore token
+  or fails before recording, the window is still left as it is and the notice says why (FR-035b);
+  on Linux with a screen source and no valid restore token
   (the portal must ask), it shows the panel instead of starting. While starting it cancels; while
   recording it stops; while finishing it does nothing. The tray's **Record** (FR-037) still only
   opens the panel.
+- **FR-035b**: A refused or failed Start, from **Start** or from the hotkey, MUST show its notice
+  with a button to where the user fixes it, and MUST NOT open the Record panel by itself
+  (maintainer, 2026-12-03):
+
+  | Why | Button | What it does |
+  |---|---|---|
+  | The folder cannot be created; less than 1 GB free; the file cannot be written or the disk is full at the start | **Settings** | Shows the main window with the settings panel on **Folders** (the **Recordings** row) |
+  | No source to record | **Choose source** | Shows the main window with the Record panel on its source category |
+  | The encoder failed to start | **Try again** | Starts again as the hotkey does, with the saved choices; the failed encoder is already left out for the run (research R4), so the next one in the table is used |
+  | No encoder; another error | none | — |
+
+  The notice goes where every event notice goes (spec #3, FR-032): the app's balloon while the
+  window has focus, else a system notification with the same text and button, whose button also
+  brings the window back. Where the button leads, what failed is lit: **Settings** lights the
+  **Recordings** row, **Choose source** the whole **Devices** list (no row is at fault: the chosen
+  device is gone). The light is the rows' hover tint, without the accent bar; it fades in just after the panel
+  shows (450 ms, then 400 ms), and it stays until
+  the pointer passes over the row (over the list for the devices) or the panel closes (maintainer,
+  2026-12-03, from the mockup's option D). The screenshot notice's **Settings** (spec #5 FR-008)
+  lights the **Screenshots** row the same way.
 - **FR-035a**: A recording MUST play a start sound when it begins (`Started`) and a stop sound when
   it ends (leaving `Recording` for any reason), whatever started or stopped it, through spec #5's
   sound player (the preview audio's output); the sounds are the maintainer's (maintainer,
