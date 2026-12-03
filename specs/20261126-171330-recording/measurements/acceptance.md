@@ -51,3 +51,25 @@ seek: pass.
 The 60-minute recording finished at the hotkey at once, the copy took 7.0 s for 5.8 GB, then
 "Recording saved"; no part file left. The 1-minute file after the fix: copied in 113 ms, plays
 and seeks in the four players.
+
+### Checks 1 and 2, FR-013a with the C920 (second session)
+
+The maintainer switched the toolbar to the C920 (1920x1080 NV12, 24 fps as it delivers) and went
+through checks 1 and 2: the panel on Source → Devices with the C920 checked and tagged
+**Preview**, the card's input still in the Audio list; **Start**: the start sound, the panel
+closed by itself, the footer's dot, time and size, the dock red, the REC bubble switching
+between its displays, Mode and Color range locked "In use by the recording"; the hotkey stopped
+it with the stop sound, "Recording saved" and **Show** opening the folder on the file. All as
+expected (maintainer).
+
+FR-013a: the C920 unplugged mid-recording (18:19:25.8 UTC, `missing: Gone`) and plugged back
+(18:19:45.2, `back`, the session reopened in 440 ms). The file: 64.8 s, 1541 frames decoded to
+the end with no error, the last frame held while the camera was gone; the saved notice counted
+19.4 s missing. Pass.
+
+### Recording bubble: REC only (added)
+
+Decision (maintainer, 2026-12-03): a fourth display, **REC only** (pt-BR "Só REC",
+`overlay.recording = "rec"`), the tag alone. Checked by hand: the bubble shrinks to the tag, back
+to time and size at its width, kept across a restart, pt-BR.
+

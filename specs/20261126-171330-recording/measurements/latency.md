@@ -23,6 +23,40 @@ glass to glass with a recording, recording a 1440p screen (US2).
 Result: +0.1 ms at the median (budget 0.5), +0.2 ms at the p95 (budget 1), no replaced frames.
 Pass (windowed).
 
+The windowed run was on the AOC 27G2G4 (centre). The fullscreen run and glass to glass below were
+on the Samsung (143.98 Hz), the passthrough on the AOC, as in spec #3's runs; each comparison is
+within one monitor.
+
+### SC-001 fullscreen and glass to glass (same day, second session)
+
+Release build at f3dfab3 (before the REC-only display), `capturax --stats`, the preview
+fullscreen (F11) on the Samsung, GTA V on the PS5. 10 minutes without recording
+(17:50:48–18:00:46 UTC), then the hotkey and the first 10 minutes of the recording
+(18:00:51–18:10:46); same recording settings as above.
+
+| Run | Lines | `ready_ms` median | per-second max, p95 | max | `repl` | `pres` min | `lat_ms` median |
+|---|---|---|---|---|---|---|---|
+| no recording | 597 | 0.70 | 1.30 | 1.7 | 0 | 60 | 2.0 |
+| recording | 595 | 0.80 | 1.40 | 2.3 | 0 | 60 | 2.3 |
+
+Result: +0.1 ms at the median, +0.1 ms at the p95, no replaced frames. Pass (fullscreen).
+`[record]` over the 10 minutes: `tapdrop=0`, `queue=0`, 14 repeated frames; ratio 1.000009 at
+the start, 1.000023 after 10 min.
+
+Glass to glass (spec #3's method): the PS5 browser showing `tools/latency/flash.html` served from
+the PC, the passthrough (AOC) and the preview (Samsung, fullscreen) filmed together 25 s at
+240 fps (Galaxy S23 FE); first while the recording above still ran (14 min 25 s in all), then
+after it was stopped. `analyze.py video --fps 240`, regions given with `--regions` (read off a
+frame); samples in `video-samples.csv`.
+
+| Clip | Samples | Median | p95 |
+|---|---|---|---|
+| `t033-w-g2g-rec.mp4` (recording) | 24 (1 excluded: the camera skipped frames) | 29.6 ms | 32.3 ms |
+| `t033-w-g2g-norec.mp4` (no recording) | 26 | 29.0 ms | 32.1 ms |
+
++0.6 ms at the median, +0.2 ms at the p95: within the clips' noise (spec #3 measured 28.9–29.0 ms
+with the same setup). Pass.
+
 ### SC-002: frames in the file
 
 The recording ran 60 min 33 s (12:45:04–13:45:38); after 12:55 the maintainer was free to move

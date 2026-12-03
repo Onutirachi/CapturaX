@@ -7,7 +7,7 @@
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
 Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031, T031a, T031b
 and T032 are done and checked by hand on Windows; T033 (manual) is in progress on Windows
-(see below); T022–T025 on
+(see below; only the PC's-HDMI part and the CachyOS run are left); T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -16,7 +16,33 @@ refuses the reset until it sees nothing would be lost), then
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
-## Done in the last session (2026-12-03, T033 part 1, Windows)
+## Done in the last session (2026-12-03, T033 part 2, Windows)
+
+Results in [measurements/latency.md](measurements/latency.md) and
+[measurements/acceptance.md](measurements/acceptance.md).
+
+- SC-001 fullscreen (Samsung, F11, GTA V, 10 min without and 10 min with a recording): +0.1 ms
+  median, +0.1 ms p95, `repl=0`. Pass. The windowed run was on the AOC; each comparison is within
+  one monitor (the maintainer records with the CX on the Samsung, the passthrough on the AOC).
+- Glass to glass, the PS5 browser's `flash.html`, 240 fps: 29.6 ms median / 32.3 p95 recording,
+  29.0 / 32.1 not recording. Pass. Clips `clips/t033-w-g2g-{rec,norec}.mp4`; regions passed with
+  `--regions` from a frame read by the agent (no marking window needed).
+- Quickstart checks 1 and 2 with the C920, and FR-013a: the C920 unplugged 19.4 s mid-recording,
+  the file whole (last frame held), the notice counting the time. Pass.
+- Decision (maintainer, 2026-12-03): the recording bubble gains **REC only** (`overlay.recording
+  = "rec"`, pt-BR "Só REC"), the tag alone; the time is still sent (the bubble shows while its
+  text is not empty, and it is the accessible label), the Slint text hidden for display 3. Folded
+  into T030's commit and the bubble's docs commit (spec FR-034, data-model, contract). Checked by
+  hand (maintainer).
+- The maintainer asked: the recording follows the preview's device while the choice is the
+  preview's (`device = ""`); another device picked stays fixed. As specified.
+- The release build cannot be launched by the agent in auto mode now (the classifier refused
+  `capturax.exe` after a rebuild); the maintainer opened it. A `--stats` run started earlier in
+  the session was allowed.
+- Scratch scripts are kept in `target/t033/` (ignored): hotkey.ps1, loopstats.py, syncoffset.py,
+  menusync.py, mp4frames.py, stsd.py, and the run's log `run-block1.log`.
+
+## Done before that (2026-12-03, T033 part 1, Windows)
 
 Results in [measurements/latency.md](measurements/latency.md) and
 [measurements/acceptance.md](measurements/acceptance.md).
@@ -313,10 +339,11 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-T033 on Windows, what is left: SC-001 fullscreen (F11) without and with a recording; glass to
-glass once with a recording (maintainer films at 240 fps); the PC's HDMI into the card for
-SC-003's absolute offset (62-min sync video played on the PC) and check 4 (full-range levels),
-one cable swap; FR-013a with the C920 (the ezcap is PCIe and never loses its signal); one pass of
-quickstart checks 1 and 2. Then the same on CachyOS over SSH, before the ezcap moves.
+T033 on Windows, what is left (one cable swap, when the maintainer will not use the PS5 for an
+hour): the PC's HDMI into the card; check 4 (a full-range test image, black and white levels
+compared in the preview and the file) and SC-003's absolute offset (`clips/sync-test-62min.mp4`
+played fullscreen on that output, recorded 60 min, `target/t033/syncoffset.py` at the start and
+the end). Then the same T033 on CachyOS over SSH, before the ezcap moves. Nothing in US2 onwards
+depends on T033: it may wait while the next phase starts.
 Maintainer's decision pending: repair a killed recording (copy it into a plain MP4) at the next
 start so it seeks in VLC and the Media Player app too (a spec change).
