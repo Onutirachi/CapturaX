@@ -10,8 +10,8 @@ and T032 are done and checked by hand on Windows; T032a is done (tests and a rea
 Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the CachyOS run is
 left); T022–T025 on
 CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows; they build
-and pass on CachyOS since T037); T037 is done and checked on CachyOS. The CachyOS clone is at
-`0e70422` with T037's diff applied uncommitted (`/tmp/t037.patch`); to clean it, fetch a new
+and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS. The CachyOS
+clone is at `83f51fb` with T038's diff applied uncommitted (`/tmp/t038.patch`); to clean it, fetch a new
 bundle, show with `git diff FETCH_HEAD --stat` that its changes are in the new head (the
 auto-mode classifier refuses the reset until it sees nothing would be lost), then
 `git checkout -- . && git clean -fdq crates && git reset --hard FETCH_HEAD`. CI runs only
@@ -23,7 +23,36 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-03, T037)
+## Done in the last session (2026-12-03, T038)
+
+- T038: crates/capture/src/screen.rs `ScreenSource::Portal { fd: i32, node }` (in every build:
+  `crates/capture` has no platform conditions, constitution IV; the boundary test caught a first
+  `cfg(target_os)`; contracts/record.md updated from `RawFd`): `pipewiresrc fd path
+  always-copy=true provide-clock=false ! capsfilter pixel-aspect-ratio=1/1 ! videoconvert !
+  videoscale add-borders=true ! NV12 limited` in system memory, no rate forced. `Playing`'s rate
+  from `framerate`, else `max-framerate` (pure `source_fps`, tested). An error after frames is
+  `Lost` for the portal as for a screen. A size change restarts the source element
+  (`restart_source`, see below). Elsewhere `Error("the GStreamer element pipewiresrc is
+  missing")`, tested.
+- Found on CachyOS and handled (research R9 "The screen session"): `pipewiresrc` settled on a
+  1:2147483647 pixel aspect, so windows were stretched without bars (pinned to 1:1); after a
+  window resize `pipewiresrc` (PipeWire 1.6.10) dequeues frames seconds late (also in plain
+  `gst-launch`, with any app; no property helps), so the source restarts on a new size (12–16 ms,
+  2 frames repeated for two resizes).
+- Tests: the screen tests run for both memories (system memory everywhere, D3D12 on Windows; the
+  size change checks one restart in system memory, none in D3D12). fmt, clippy and the
+  workspace's tests green on Windows (759, 6 ignored) and CachyOS (753, 6 ignored).
+- Run on CachyOS over SSH with `crates/record/examples/screen_record.rs … portal [<token>]` (new
+  mode; the example now builds on both systems): the screen by T037's token
+  `nG5L4M_av4pUZqt0LwhQZA` (still valid, comes back unchanged) with NVENC and x264, 60 fps, no
+  repeat, first frame ≈ 45 ms after open, limited range, cursor; `vkcube`/mpv windows by the
+  picker ("allow next time" unchecked, so no new KDE permission) with bars, resized twice, closed
+  (`Closed`). Scratch in `~/capx/t038/` there (runs, frames, files).
+- For T040: keep the `Cast` (its fd) open for the whole session (each restart duplicates it
+  again); open the session at the plan's size (a window's size comes only in `Playing`: the plan
+  needs it before Start, T039/T042's card can take it from the stream).
+
+## Done before that (2026-12-03, T037)
 
 - T037: crates/platform/src/screencast.rs (`ScreenCast`, `Cast`, `CastKind`, `CastEvent` as
   contracts/platform.md; pure, tested: `selection` (types masked by what the portal offers,
@@ -512,8 +541,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
    T068. Glass to glass on Linux only if the maintainer wants it.
 
-Next: T038 (portal screen session; CachyOS over SSH, the example's `--token` restores the saved
-screen without the picker), then T039. Nothing in US2 onwards depends on T033.
+Next: T039 (plan rules for screens and windows, pure; Windows), then T040. Nothing in US2
+onwards depends on T033.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
 come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
