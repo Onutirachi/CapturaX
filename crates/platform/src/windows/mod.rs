@@ -32,6 +32,7 @@ mod registry;
 pub mod snap;
 pub use snap::{arranged_rect, set_outer_rect};
 pub mod theme;
+pub mod thumbnails;
 pub mod tray;
 
 pub fn qpc() -> i64 {

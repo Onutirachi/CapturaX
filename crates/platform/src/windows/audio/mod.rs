@@ -17,10 +17,10 @@ pub use stream::Session;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
 /// The multithreaded COM apartment for the life of the thread.
-struct Com(bool);
+pub(crate) struct Com(bool);
 
 impl Com {
-    fn init() -> Self {
+    pub(crate) fn init() -> Self {
         // SAFETY: once, at the start of the thread that owns the guard.
         Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
     }

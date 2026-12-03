@@ -82,6 +82,117 @@ pub fn window_state(handle: u64) -> Option<WindowState> {
     os::capture::window_state(handle)
 }
 
+/// A screen or window whose preview image the Screens and Windows tabs show (Windows, research
+/// R21).
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Thumbnail {
+    /// A screen by its device path ([`Screen::path`]).
+    Screen(String),
+    /// A window by its handle ([`Window::handle`]).
+    Window(u64),
+}
+
+/// Preview images of screens and windows taken on worker threads (Windows, research R21): one
+/// Windows Graphics Capture frame per item about every 2 s, at most 4 at a time, without the
+/// capture border or the cursor, scaled to at most 320 px wide. Linux has none: its portal card
+/// shows the stream's first frame.
+#[cfg(windows)]
+pub struct Thumbnails(os::thumbnails::Thumbnails);
+
+#[cfg(windows)]
+impl Thumbnails {
+    /// Starts the worker, idle until [`Thumbnails::set`] gives it items. `on_image` is called on a
+    /// worker thread for each image taken; an item that gives no frame (a minimized window, a
+    /// screen that left) is skipped until its next turn.
+    pub fn start(on_image: impl Fn(Thumbnail, Rgba) + Send + Sync + 'static) -> Thumbnails {
+        Thumbnails(os::thumbnails::Thumbnails::start(on_image))
+    }
+
+    /// The items to refresh about every 2 s; new ones are taken at once. An empty list stops
+    /// capturing (FR-009).
+    pub fn set(&self, items: Vec<Thumbnail>) {
+        self.0.set(items);
+    }
+}
+
+/// How often each item's preview image is taken again (FR-009).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const THUMBNAIL_PERIOD: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The widest a preview image is, pixels.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const THUMBNAIL_WIDTH: u32 = 320;
+
+/// The items whose turn has come at `now` (never tried, or tried `period` ago or more), in the
+/// list's order, and how long until the next of the others is due (None when every item is
+/// due). `last` holds when each item was last tried.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn due_items<T: Clone + Eq + std::hash::Hash>(
+    items: &[T],
+    last: &std::collections::HashMap<T, std::time::Instant>,
+    now: std::time::Instant,
+    period: std::time::Duration,
+) -> (Vec<T>, Option<std::time::Duration>) {
+    let mut due = Vec::new();
+    let mut wait: Option<std::time::Duration> = None;
+    for item in items {
+        match last.get(item).map(|at| (*at + period).saturating_duration_since(now)) {
+            Some(left) if !left.is_zero() => wait = Some(wait.map_or(left, |wait| wait.min(left))),
+            _ => due.push(item.clone()),
+        }
+    }
+    (due, wait)
+}
+
+/// A preview image's size for a source of `width × height`: at most [`THUMBNAIL_WIDTH`] wide
+/// (never wider than the source), the height keeping the aspect, at least 1 × 1.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn thumbnail_size(width: u32, height: u32) -> (u32, u32) {
+    let out_width = width.clamp(1, THUMBNAIL_WIDTH);
+    let source_width = u64::from(width.max(1));
+    let out_height = (u64::from(height) * u64::from(out_width) + source_width / 2) / source_width;
+    (out_width, u32::try_from(out_height).unwrap_or(u32::MAX).max(1))
+}
+
+/// Shrinks a B, G, R, A image (rows `pitch` bytes apart) to [`thumbnail_size`] by averaging the
+/// source pixels each output pixel covers; the result is opaque RGBA (the capture's alpha is not
+/// meaningful).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn shrink_bgra(bgra: &[u8], width: u32, height: u32, pitch: usize) -> Rgba {
+    let (out_width, out_height) = thumbnail_size(width, height);
+    let (width, height) = (width.max(1) as usize, height.max(1) as usize);
+    let (ow, oh) = (out_width as usize, out_height as usize);
+    let span = |index: usize, out: usize, total: usize| {
+        let start = index * total / out;
+        (start, ((index + 1) * total / out).max(start + 1).min(total))
+    };
+    let mut pixels = Vec::with_capacity(ow * oh * 4);
+    for oy in 0..oh {
+        let (y0, y1) = span(oy, oh, height);
+        for ox in 0..ow {
+            let (x0, x1) = span(ox, ow, width);
+            let mut sum = [0u32; 3];
+            for y in y0..y1 {
+                let row = &bgra[y * pitch + x0 * 4..y * pitch + x1 * 4];
+                for pixel in row.as_chunks::<4>().0 {
+                    for (total, value) in sum.iter_mut().zip(pixel) {
+                        *total += u32::from(*value);
+                    }
+                }
+            }
+            let count = ((y1 - y0) * (x1 - x0)) as u32;
+            let average = |c: usize| ((sum[c] + count / 2) / count) as u8;
+            pixels.extend_from_slice(&[average(2), average(1), average(0), 255]);
+        }
+    }
+    Rgba {
+        width: out_width,
+        height: out_height,
+        pixels,
+    }
+}
+
 /// What the window list reads of a top-level window before keeping it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -259,5 +370,74 @@ mod tests {
             unblend(&black, &white),
             vec![255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 128]
         );
+    }
+
+    #[test]
+    fn new_and_stale_items_are_due_and_the_rest_wait_for_the_soonest() {
+        use std::collections::HashMap;
+        use std::time::{Duration, Instant};
+        let now = Instant::now() + Duration::from_secs(10);
+        let period = Duration::from_secs(2);
+        let last = HashMap::from([
+            ("stale", now - Duration::from_secs(3)),
+            ("exact", now - period),
+            ("fresh", now - Duration::from_millis(500)),
+            ("fresher", now - Duration::from_millis(100)),
+        ]);
+        let items = ["fresher", "new", "stale", "fresh", "exact"];
+        let (due, wait) = due_items(&items, &last, now, period);
+        assert_eq!(due, vec!["new", "stale", "exact"]);
+        assert_eq!(wait, Some(Duration::from_millis(1500)));
+        assert_eq!(due_items(&["new"], &last, now, period), (vec!["new"], None));
+        assert_eq!(due_items::<&str>(&[], &last, now, period), (vec![], None));
+    }
+
+    #[test]
+    fn preview_images_are_at_most_320_wide_keeping_the_aspect() {
+        assert_eq!(thumbnail_size(1920, 1080), (320, 180));
+        assert_eq!(thumbnail_size(2560, 1080), (320, 135));
+        assert_eq!(thumbnail_size(1080, 1920), (320, 569));
+        assert_eq!(thumbnail_size(200, 100), (200, 100));
+        assert_eq!(thumbnail_size(3000, 1), (320, 1));
+        assert_eq!(thumbnail_size(0, 0), (1, 1));
+    }
+
+    #[test]
+    fn a_small_image_keeps_its_size_and_turns_into_opaque_rgba() {
+        // 4 × 1 B, G, R, A in a 20-byte row (4 padding bytes).
+        let mut bgra = vec![0u8; 20];
+        for (i, pixel) in [[10, 20, 30, 0], [40, 50, 60, 0], [1, 2, 3, 9], [4, 5, 6, 9]]
+            .iter()
+            .enumerate()
+        {
+            bgra[i * 4..i * 4 + 4].copy_from_slice(pixel);
+        }
+        let image = shrink_bgra(&bgra, 4, 1, 20);
+        assert_eq!((image.width, image.height), (4, 1));
+        assert_eq!(
+            image.pixels,
+            vec![30, 20, 10, 255, 60, 50, 40, 255, 3, 2, 1, 255, 6, 5, 4, 255]
+        );
+    }
+
+    #[test]
+    fn shrinking_averages_the_pixels_each_output_pixel_covers() {
+        // 640 × 2 shrinks to 320 × 1: each output pixel is a 2 × 2 block's mean.
+        let pitch = 640 * 4;
+        let mut bgra = vec![0u8; pitch * 2];
+        for y in 0..2 {
+            for x in 0..640 {
+                let value = match x {
+                    0..320 if (x + y) % 2 == 0 => 100,
+                    0..320 => 200,
+                    _ => 7,
+                };
+                bgra[y * pitch + x * 4..y * pitch + x * 4 + 4].copy_from_slice(&[value, value, 0, 0]);
+            }
+        }
+        let image = shrink_bgra(&bgra, 640, 2, pitch);
+        assert_eq!((image.width, image.height), (320, 1));
+        assert_eq!(&image.pixels[..4], &[0, 150, 150, 255]);
+        assert_eq!(&image.pixels[319 * 4..], &[0, 7, 7, 255]);
     }
 }
