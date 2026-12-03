@@ -1,12 +1,12 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-02 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-03 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
 
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030 is done and checked by hand on
-Windows; T022–T025 on
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030 and T031
+are done and checked by hand on Windows; T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -15,7 +15,38 @@ refuses the reset until it sees nothing would be lost), then
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
-## Done in the last session
+## Done in the last session (2026-12-03)
+
+- T031: the Record hotkey. crates/settings `hotkeys.record` (`DEFAULT_RECORD_KEY`
+  `Ctrl+Shift+F10`), tested. app/src/hotkeys.rs `RECORD` second in `ACTIONS` (the "Taken" rule
+  until T062: a key the screenshot has leaves Record without one), tested; the Hotkeys category
+  shows the **Record** row by itself (pt-BR "Gravar"). The dock's Record tooltip names the key
+  ("Record ({})", `record-key` in main.slint).
+- Decision (maintainer, 2026-12-03), written into spec.md (US1, US5 #4, FR-001, FR-035, new
+  FR-035a, assumptions), data-model.md, quickstart check 2 and tasks T031, new **T031a**: the
+  hotkey **starts** a recording with the saved choices when idle, the window left as it is
+  (tray, minimized, behind); a refused or failed start from the hotkey shows the window with the
+  Record panel and the notice; while starting it cancels, while recording it stops. The tray's
+  Record still only opens the panel. recording.rs `StartFrom` (`Event::Start(plan, from)`,
+  `Starting { plan, from }`, `open_panel`), tested; recorder.rs `record_key_pressed` (a start
+  waiting for its device is cancelled by releasing it) and `Recordings::start_from`, kept across
+  the device wait (device_source.rs).
+- Found and fixed: from the tray every hotkey start was refused "No source to record": the tray
+  closes the preview's device and `record_device` only knew the user's hide. New
+  `Preview::resting_device()` (the device showing would open, the user's hide or the tray's),
+  tested; `hidden_device()` stays the toolbar's.
+- Checked by hand on Windows (maintainer, 2026-12-03): the row, the tooltip, start and stop from
+  minimized and from the tray (the device opened for the recording, 0.44 s), quitting while
+  recording finishes the file, a refused start (`recording.folder = 'Z:\Rec'`) from the tray,
+  minimized and shown opens the window with the panel and the notice (a Windows notification when
+  the window had no focus). Cancelling by a double press cannot be tried with the device
+  playing: the start takes ≈ 50 ms, the second press stops a 0.1 s file (as specified).
+- Noted: from the tray a refused start first opens the device and waits for it (≈ 0.4 s), as the
+  folder and space checks come after the source; harmless.
+- The maintainer's `record-on.wav` and `record-off.wav` are at the repository root, untracked on
+  purpose: T031a moves them into app/sounds/.
+
+## Done before that (2026-12-02, T030)
 
 - T030: the recording bubble. crates/settings: `BubbleKind::Recording` (`recording`, fifth in
   `ALL`), the default arrangement pins it (last at the bottom right), and a file without it in
@@ -189,5 +220,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T031 (Record hotkey), T032 (`[record]` stats line), then
-the maintainer's T033.
+Phase 3 (US1): T031a (start and stop sounds, the WAVs at the root), T032 (`[record]` stats
+line), then the maintainer's T033.
