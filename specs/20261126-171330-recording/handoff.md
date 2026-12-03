@@ -395,11 +395,24 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-T033 on CachyOS over SSH (the workspace's tests there too, T032a's included). The maintainer
-moves the ezcap's USB to the CachyOS PC; its only video output (HDMI) already goes into the
-card, so the PC records its own screen: SC-003 with `mpv` of the sync video, SC-002, SC-001's
-stats, kills, players, levels, the C920 unbound by software, the panel and hotkey by ydotool.
-Glass to glass on Linux (PS5 and the phone) only if the maintainer wants it. Nothing in US2 onwards depends on T033.
+**Order (maintainer, 2026-12-03): move the ezcap as few times as possible.** The ezcap is an
+internal **PCI Express** card (the OS shows it as USB, on the card's own controller): moving it
+means opening both cases. So the card stays in the Windows PC until every task's Windows part
+is done, then goes to the CachyOS PC once for every Linux check that needs it.
+
+1. On Windows, with the ezcap here: US2 (T034-T041, T043, T044), US3 (T046, T048, T049,
+   T051-T055), US4 (T057-T060, T061's Windows half: SC-005 needs the PS5 through the ezcap),
+   US5 (T062-T065, T066's Windows half), T067, T068's Windows half. Do every Windows check that
+   needs the ezcap before the move.
+2. The Linux code that needs no ezcap is built and tested over SSH along the way (T037, T038,
+   T042, T047, T050; T045 and T056's checks without the card).
+3. Last, the ezcap moves to the CachyOS PC once (its HDMI output already goes into the card, so
+   it records its own screen): T033's Linux half (SC-003 with `mpv` of the sync video, SC-002,
+   SC-001's stats, kills, players, levels, the C920 unbound by software, the panel and hotkey by
+   ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
+   T068. Glass to glass on Linux only if the maintainer wants it.
+
+Next: T034 (listing screens and windows). Nothing in US2 onwards depends on T033.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
 come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
