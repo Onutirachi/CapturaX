@@ -1,0 +1,53 @@
+# Acceptance (quickstart manual checks; T033)
+
+## Windows (RTX 5070 Ti, Windows 11), 2026-12-03
+
+The ezcap at 1080p60 with the PS5, release build. The agent ran the app, the hotkey and the
+kills; the maintainer looked at the files in the players.
+
+### Found: thousands of sample descriptions in the plain MP4 (fixed)
+
+The GTA session's file (60 min, see latency.md) was refused by ffmpeg ("invalid STSD entries
+7215"); the maintainer saw it play in the Windows Media Player app, flash black on seeking in
+VLC and not play at all in Edge and Chrome. Every recording with motion since 2026-12-02 had
+about two identical `avc1` entries a second. Cause: `qtdemux` guesses each fragment's frame rate
+from its frames' durations; the card's 59.94 fps with jittered times makes it switch between
+`0/1` and `60000/1001`, and `mp4mux` writes a sample description for each caps change. The tests
+pushed exact times at 60 fps, so it never showed. Fix: the copy gives every video caps event
+`framerate=0/1` (`one_frame_rate` in crates/record/src/pipeline.rs), with the test
+`a_jittered_59_94_capture_copies_with_one_sample_description` (16 descriptions without the fix,
+1 with it). A minute recorded after the fix has one description and plays and seeks in VLC, the
+Media Player app, Edge and Chrome (maintainer).
+
+Noted, not fixed: with jittered times the copy has one frame less than the recording (599 of
+600 in the test); the real 16 s file kept all 960.
+
+### Check 3: 10 kills (SC-004)
+
+The app started with `--stats`, the Record hotkey 7 s later, `Stop-Process -Force` 15–52 s
+after it. Elapsed is from the recording's start in the log to the kill.
+
+| # | Elapsed | File | Lost | Frames (ffmpeg decoded) |
+|---|---|---|---|---|
+| 1 | 17.04 s | 16.02 s | 1.02 s | 960 |
+| 2 | 23.03 s | 22.01 s | 1.02 s | 1319 |
+| 3 | 31.02 s | 30.05 s | 0.98 s | 1800 |
+| 4 | 41.03 s | 40.04 s | 0.99 s | 2400 |
+| 5 | 19.03 s | 18.02 s | 1.02 s | 1080 |
+| 6 | 52.03 s | 51.07 s | 0.96 s | 3060 |
+| 7 | 27.03 s | 26.04 s | 0.98 s | 1560 |
+| 8 | 36.03 s | 35.05 s | 0.97 s | 2100 |
+| 9 | 15.02 s | 14.01 s | 1.01 s | 840 |
+| 10 | 45.03 s | 44.05 s | 0.98 s | 2640 |
+
+Every file decodes to its last frame with no error; at most 1.02 s is lost (one fragment), 10 of
+10 within 2 s. Files 6 and 10 play to the end in VLC, the Media Player app, Edge and Chrome
+(maintainer); seeking works in Edge and Chrome but not in VLC nor the Media Player app (a killed
+file is fragmented and has no index). SC-004 asks a killed file to play, and only a stopped one to
+seek: pass.
+
+### Stop (SC-004, second half)
+
+The 60-minute recording finished at the hotkey at once, the copy took 7.0 s for 5.8 GB, then
+"Recording saved"; no part file left. The 1-minute file after the fix: copied in 113 ms, plays
+and seeks in the four players.

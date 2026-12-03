@@ -6,7 +6,8 @@
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
 Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031, T031a, T031b
-and T032 are done and checked by hand on Windows; T022–T025 on
+and T032 are done and checked by hand on Windows; T033 (manual) is in progress on Windows
+(see below); T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -15,7 +16,35 @@ refuses the reset until it sees nothing would be lost), then
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
-## Done in the last session (2026-12-03, T032)
+## Done in the last session (2026-12-03, T033 part 1, Windows)
+
+Results in [measurements/latency.md](measurements/latency.md) and
+[measurements/acceptance.md](measurements/acceptance.md).
+
+- SC-001 windowed (maximized, GTA V, 10 min without and 10 min with a recording): +0.1 ms
+  median, +0.2 ms p95, `repl=0`. Pass.
+- SC-002: 60 min 33 s of the ezcap, 99.94 % of the frames (the PS5 sends 59.94 fps), `tapdrop=0`,
+  77 repeats. Pass.
+- SC-004: 10 of 10 kills lose ≤ 1.02 s and decode to the end; two play to the end in VLC, the
+  Media Player app, Edge and Chrome; they seek only in the browsers (fragmented, no index; SC-004
+  asks seeking of stopped files only). Stop: the 60-min file copied in 7.0 s.
+- Found and fixed (folded into `feat: add the recording pipeline…` and `test: record test
+  sources…`): the plain MP4 had a sample description per `qtdemux` frame rate switch (7215 in an
+  hour), refused by ffmpeg, Edge and Chrome, black flashes on seeking in VLC. The copy now sets
+  `framerate=0/1` on the video caps (`one_frame_rate`); test
+  `a_jittered_59_94_capture_copies_with_one_sample_description`. Checked by the maintainer in the
+  four players. Every recording made before the fix (GTA's included) still has the defect.
+- SC-003 inconclusive: the PS5 cannot play the flash-and-beep video (no USB in its media gallery,
+  no sound in its browser; tools/latency/make_sync_video.py's docstring says otherwise and is
+  wrong). PS5 menu clicks: +91 ms at the start, +113 ms at the end (+22 ms); needs the PC's HDMI
+  into the card with the sync video (`clips/sync-test-62min.mp4` is made, 62 min).
+- Scratch scripts used (not in the repository; session scratchpad, may be gone): a hotkey
+  presser (`keybd_event` Ctrl+Shift+F10), an MP4 sample counter (stsd/trun), the menu-click and
+  flash-beep offset analysers (ffmpeg from `imageio-ffmpeg` via `uv`), a 10-kill script.
+- The release log rotates at 1 MiB (`capturax.log.1`); a long `--stats` run needs both files.
+- The release `capturax.toml` now has the card's input as a recording source.
+
+## Done before that (2026-12-03, T032)
 
 - T032: the `[record]` line with `--stats`. app/src/stats.rs (pure, tested): `RecordPlan`
   (from the plan at `BuildPipeline`), `RecordSample`, `RecordClock` (every 5 s from the first
@@ -284,5 +313,10 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): the maintainer's T033 (Windows with the ezcap and the PS5; then CachyOS over
-SSH by the agent).
+T033 on Windows, what is left: SC-001 fullscreen (F11) without and with a recording; glass to
+glass once with a recording (maintainer films at 240 fps); the PC's HDMI into the card for
+SC-003's absolute offset (62-min sync video played on the PC) and check 4 (full-range levels),
+one cable swap; FR-013a with the C920 (the ezcap is PCIe and never loses its signal); one pass of
+quickstart checks 1 and 2. Then the same on CachyOS over SSH, before the ezcap moves.
+Maintainer's decision pending: repair a killed recording (copy it into a plain MP4) at the next
+start so it seeks in VLC and the Media Player app too (a spec change).
