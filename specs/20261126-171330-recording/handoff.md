@@ -9,7 +9,7 @@ Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Wi
 and T032 are done and checked by hand on Windows; T032a is done (tests and a real run on
 Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the CachyOS run is
 left); T022–T025 on
-CachyOS too (T026 not run there yet). US2: T034 and T035 are done (Windows; the Linux build not
+CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows; the Linux build not
 checked yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -23,7 +23,41 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-03, T035)
+## Done in the last session (2026-12-03, T036)
+
+- T036: crates/capture/src/screen.rs `ScreenSession` (`d3d12screencapturesrc` WGC, no border,
+  cursor, `tonemap=reinhard`, `monitor-handle` or `window-handle` with `client`/`default`, then
+  `d3d12convert add-borders=true` into `output_caps`: NV12, D3D12 memory, fixed size, square
+  pixels, limited range). Events: `Playing` once (the source's size and rate), `Lost` (EOS, or an
+  error of a screen that gave frames), `Error`; none after `close()`. `open` takes a `session`
+  number (contract updated). The tap code moved from session.rs to the new tap.rs (`Taps`), shared
+  by both sessions, unchanged. `colorimetry()` moved from record to `capture::frame`.
+  crates/record: `Plan.input_memory` (`System`, `D3d12`); D3D12 goes straight into an encoder
+  whose sink template has `memory:D3D12Memory` (NVENC, `d3d12h264enc`), else through
+  `d3d12download ! videoconvert ! caps`; no balance for D3D12 (`set_input_range` does nothing);
+  input caps say `interlace-mode=progressive` (`d3d12h264enc` refused them without). The app's
+  `SourceVideo.memory` is `System` until T040.
+- Tests: screen.rs (a test source uploaded to D3D12: bars and 16/235 levels, a size change keeps
+  the size with new bars, EOS → `Lost`, nothing after close; they pass without D3D12 elements);
+  crates/record/tests/pipeline.rs D3D12 frames from another pipeline through x264 (download), and
+  ignored NVENC and `d3d12h264enc` (direct): all pass here. fmt, clippy, the workspace's tests
+  (751, 6 ignored) green on Windows; Linux build not run (run it with T037).
+- Run on Windows (maintainer allowed): `crates/record/examples/screen_record.rs` (new; screen by
+  model or window by title or `hwnd:<n>`, timing histograms), driven by `target/t036/drive*.ps1`.
+  27G2G4 at 144 Hz with NVENC and x264, Character Map client area (minimized, restored, closed →
+  `Lost` and the recording stopped), Character Map with its title bar, CS2's window 1080p:
+  files and frames right (`target/t036/frames/`), cursor shown, no border, no title bar in
+  client mode. Findings in research R7 (Pacing, Static windows): without 1 ms timers a 144 Hz
+  screen comes in pairs (the example now holds `platform::precise_timers()`, as the app does;
+  then 1288 pushed, 3 repeated, 4 dropped); a static window gives frames only when it repaints
+  (first frame 3.9 s, once 16 s).
+- Not done by hand: a window resized while recording (the test window was not found twice;
+  covered by the size-change test) and a screen leaving (T044's checks).
+- For T040: open the screen session and wait for its first frame (with a short limit: a static
+  window may give none for seconds) **before** `Recorder::start`, else the file starts with
+  seconds of nothing (the example's files start ≈ 2 s before their first frame).
+
+## Done before that (2026-12-03, T035)
 
 - T035: crates/platform/src/capture.rs `Thumbnail`, `Thumbnails::start/set` (Windows only, as
   the task says; Linux has no type) and pure, tested `due_items` (new items at once, the rest
@@ -451,8 +485,7 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
    T068. Glass to glass on Linux only if the maintainer wants it.
 
-Next: T036 (the Windows screen session); T037 (portal) is the Linux one to build over SSH
-along the way. Nothing in US2 onwards depends on T033.
+Next: T037 (portal, Linux over SSH; also build T034–T036's code there), then T038, T039. Nothing in US2 onwards depends on T033.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
 come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
