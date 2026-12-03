@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use audio::sound::Sound;
 use record::encoders::{Codec, Encoder};
 use record::name::{LocalTime, file_name};
 use record::pipeline::{Plan, RecordError, Track};
@@ -278,6 +279,9 @@ pub enum Command {
     OpenPanel,
     /// Close the Record panel: the recording began (FR-003).
     ClosePanel,
+    /// Play the start sound (`Started`) or the stop sound (leaving `Recording` for any reason)
+    /// on the sound player (FR-035a).
+    PlaySound(Sound),
     /// Quit the app.
     Quit,
 }
@@ -417,7 +421,7 @@ impl Recording {
                     missing_since: None,
                     missing_total: Duration::ZERO,
                 }),
-                vec![C::ClosePanel, C::ShowStatus],
+                vec![C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus],
             ),
             (State::Starting { plan, from }, Event::Failed(error)) => {
                 let mut commands = vec![C::Discard { path: plan.path }];
@@ -468,9 +472,9 @@ impl Recording {
             // The end: `Finished`, or a failure (no `Finished` follows it).
             (State::Recording(run), Event::Failed(error)) => {
                 let reason = Reason::of(&error);
-                done(&run, reason, now, self.quit_by.is_some())
+                stopped(done(&run, reason, now, self.quit_by.is_some()))
             }
-            (State::Recording(run), Event::Finished) => done(&run, Reason::Error, now, self.quit_by.is_some()),
+            (State::Recording(run), Event::Finished) => stopped(done(&run, Reason::Error, now, self.quit_by.is_some())),
             (State::Finishing { run, reason, stopped }, Event::Finished) => {
                 done(&run, reason, stopped, self.quit_by.is_some())
             }
@@ -542,14 +546,20 @@ fn open_panel(from: StartFrom) -> Vec<Command> {
 
 /// Sends the end of stream: the file is finished and `Finished` follows.
 fn finish(run: Run, reason: Reason, now: Instant) -> (State, Vec<Command>) {
-    (
+    stopped((
         State::Finishing {
             run,
             reason,
             stopped: now,
         },
         vec![Command::SendEos, Command::ShowStatus],
-    )
+    ))
+}
+
+/// A move out of `Recording`: the stop sound first (FR-035a).
+fn stopped((state, mut commands): (State, Vec<Command>)) -> (State, Vec<Command>) {
+    commands.insert(0, Command::PlaySound(Sound::RecordStop));
+    (state, commands)
 }
 
 /// The file is finished (or the pipeline failed and keeps what was written): back to idle, the
@@ -894,6 +904,9 @@ mod tests {
                 Command::ShowSaved(_) => "saved",
                 Command::OpenPanel => "panel",
                 Command::ClosePanel => "close-panel",
+                Command::PlaySound(Sound::RecordStart) => "sound-start",
+                Command::PlaySound(Sound::RecordStop) => "sound-stop",
+                Command::PlaySound(Sound::Screenshot) => "sound-screenshot",
                 Command::Quit => "quit",
             })
             .collect()
@@ -948,7 +961,7 @@ mod tests {
 
         assert_eq!(
             kinds(&machine.handle(Event::Started, at + secs(1))),
-            ["close-panel", "status"]
+            ["sound-start", "close-panel", "status"]
         );
         assert!(machine.is_recording());
         assert_eq!(
@@ -1017,10 +1030,13 @@ mod tests {
         let mut machine = Recording::new();
         let commands = machine.handle(Event::Start(Ok(a_plan()), StartFrom::Hotkey), at);
         assert_eq!(kinds(&commands), ["build", "open", "status"]);
-        assert_eq!(kinds(&machine.handle(Event::Started, at)), ["close-panel", "status"]);
+        assert_eq!(
+            kinds(&machine.handle(Event::Started, at)),
+            ["sound-start", "close-panel", "status"]
+        );
         assert_eq!(
             kinds(&machine.handle(Event::Stop(StopFrom::Hotkey), at)),
-            ["eos", "status"]
+            ["sound-stop", "eos", "status"]
         );
     }
 
@@ -1050,7 +1066,7 @@ mod tests {
         let mut machine = recording(at);
         machine.handle(Event::Size(812_000_000), at + secs(5));
         let commands = machine.handle(Event::Stop(StopFrom::Button), at + secs(10));
-        assert_eq!(kinds(&commands), ["eos", "status"]);
+        assert_eq!(kinds(&commands), ["sound-stop", "eos", "status"]);
         assert!(matches!(
             machine.state(),
             State::Finishing {
@@ -1091,7 +1107,7 @@ mod tests {
         ] {
             let at = Instant::now();
             let mut machine = recording(at);
-            assert_eq!(kinds(&machine.handle(event, at)), ["eos", "status"]);
+            assert_eq!(kinds(&machine.handle(event, at)), ["sound-stop", "eos", "status"]);
             let saved = copied(&machine.handle(Event::Finished, at));
             assert_eq!(saved.reason, Some(reason));
         }
@@ -1109,10 +1125,46 @@ mod tests {
             let mut machine = recording(at);
             let commands = machine.handle(Event::Failed(error), at);
             // No end of stream and no `Finished`: the file keeps what was written.
-            assert_eq!(kinds(&commands), ["release", "status", "copy"]);
+            assert_eq!(kinds(&commands), ["sound-stop", "release", "status", "copy"]);
             assert_eq!(copied(&commands).reason, Some(reason));
             assert!(matches!(machine.state(), State::Idle));
         }
+    }
+
+    #[test]
+    fn the_sounds_play_only_entering_and_leaving_recording() {
+        let at = Instant::now();
+        let sounds = |commands: &[Command]| {
+            kinds(commands)
+                .into_iter()
+                .filter(|kind| kind.starts_with("sound"))
+                .collect::<Vec<_>>()
+        };
+        let mut machine = Recording::new();
+        // A refused, failed or cancelled start: no sound.
+        let commands = machine.handle(Event::Start(Err(Refusal::NoSource), StartFrom::Hotkey), at);
+        assert!(sounds(&commands).is_empty());
+        assert!(sounds(&machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at)).is_empty());
+        assert!(sounds(&machine.handle(Event::Failed(RecordError::NotWritable), at)).is_empty());
+        machine.handle(Event::Start(Ok(a_plan()), StartFrom::Button), at);
+        assert!(sounds(&machine.handle(Event::Stop(StopFrom::Hotkey), at)).is_empty());
+
+        // Stopped: the stop sound once, none while finishing.
+        let mut machine = recording(at);
+        assert_eq!(
+            sounds(&machine.handle(Event::Stop(StopFrom::Button), at)),
+            ["sound-stop"]
+        );
+        assert!(sounds(&machine.handle(Event::Stop(StopFrom::Hotkey), at)).is_empty());
+        assert!(sounds(&machine.handle(Event::Quit, at)).is_empty());
+        assert!(sounds(&machine.handle(Event::Finished, at)).is_empty());
+
+        // A `Finished` while recording (the pipeline ended by itself) also stops.
+        let mut machine = recording(at);
+        assert_eq!(sounds(&machine.handle(Event::Finished, at)), ["sound-stop"]);
+        let mut machine = recording(at);
+        machine.handle(Event::Stop(StopFrom::Button), at);
+        assert!(sounds(&machine.handle(Event::Failed(RecordError::DiskFull), at)).is_empty());
     }
 
     #[test]
@@ -1189,7 +1241,7 @@ mod tests {
     fn quit_while_recording_waits_for_the_file() {
         let at = Instant::now();
         let mut machine = recording(at);
-        assert_eq!(kinds(&machine.handle(Event::Quit, at)), ["eos", "status"]);
+        assert_eq!(kinds(&machine.handle(Event::Quit, at)), ["sound-stop", "eos", "status"]);
         assert!(matches!(
             machine.state(),
             State::Finishing {

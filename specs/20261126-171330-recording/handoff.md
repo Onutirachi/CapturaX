@@ -5,7 +5,7 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030 and T031
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031 and T031a
 are done and checked by hand on Windows; T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
@@ -15,7 +15,23 @@ refuses the reset until it sees nothing would be lost), then
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
-## Done in the last session (2026-12-03)
+## Done in the last session (2026-12-03, T031a)
+
+- T031a: the start and stop sounds. The maintainer's `record-on.wav` and `record-off.wav`
+  (44.1 kHz stereo, ≈ 1.9 s and 1.75 s) are in app/sounds/. crates/audio `Sound::RecordStart`,
+  `RecordStop` and `Voice::plays` (a voice knows its prepared samples), tested.
+  app/src/sounds.rs holds every sound (`FILES`, `Loaded`); the play the router holds remembers
+  its sound (`pending`), a voice of another sound is replaced (a sound still playing is cut, never
+  layered); the idle close counts from the longest sound; a test reads every embedded file.
+  app/src/recording.rs `Command::PlaySound(Sound)`: `Started` plays the start sound, every move
+  out of `Recording` the stop sound (stop, window closed, sharing stopped, quit, and a failure or
+  `Finished` straight from `Recording`, as FR-035a says "for any reason"); none for a refused,
+  failed or cancelled start nor while finishing; tested. recorder.rs plays it.
+- Checked by hand on Windows (maintainer, 2026-12-03): start and stop from the hotkey with the
+  window shown and from the tray (the player's own output session opened in 11 ms and closed by
+  itself), a screenshot while recording; no warning in the log.
+
+## Done before that (2026-12-03, T031)
 
 - T031: the Record hotkey. crates/settings `hotkeys.record` (`DEFAULT_RECORD_KEY`
   `Ctrl+Shift+F10`), tested. app/src/hotkeys.rs `RECORD` second in `ACTIONS` (the "Taken" rule
@@ -43,8 +59,6 @@ upstream; the maintainer decides whether to ignore it in `deny.toml`).
   playing: the start takes ≈ 50 ms, the second press stops a 0.1 s file (as specified).
 - Noted: from the tray a refused start first opens the device and waits for it (≈ 0.4 s), as the
   folder and space checks come after the source; harmless.
-- The maintainer's `record-on.wav` and `record-off.wav` are at the repository root, untracked on
-  purpose: T031a moves them into app/sounds/.
 
 ## Done before that (2026-12-02, T030)
 
@@ -220,5 +234,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T031a (start and stop sounds, the WAVs at the root), T032 (`[record]` stats
+Phase 3 (US1): T032 (`[record]` stats
 line), then the maintainer's T033.

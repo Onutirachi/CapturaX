@@ -23,6 +23,16 @@ use crate::sound::{Closed, Closing, ClosingKind, Feed};
 /// The capture sound, made by the maintainer (screenshot tasks T040); later sounds come from the
 /// same instrument and pattern.
 const SCREENSHOT_WAV: &[u8] = include_bytes!("../sounds/screenshot.wav");
+/// A recording's start and stop sounds, made by the maintainer (recording FR-035a).
+const RECORD_START_WAV: &[u8] = include_bytes!("../sounds/record-on.wav");
+const RECORD_STOP_WAV: &[u8] = include_bytes!("../sounds/record-off.wav");
+
+/// Every sound with its embedded file.
+const FILES: [(Effect, &[u8]); 3] = [
+    (Effect::Screenshot, SCREENSHOT_WAV),
+    (Effect::RecordStart, RECORD_START_WAV),
+    (Effect::RecordStop, RECORD_STOP_WAV),
+];
 
 /// The longest a play waits for an output that is opening (FR-010).
 pub const OPEN_WAIT: Duration = Duration::from_millis(300);
@@ -82,7 +92,7 @@ pub struct Router {
     pending: Option<Pending>,
     /// Output-only session numbers handed out so far.
     sessions: u64,
-    /// The sound's length, for the close after it ends.
+    /// The longest sound's length, for the close after it ends.
     length: Duration,
 }
 
@@ -242,34 +252,53 @@ struct OwnSession {
     opened: Option<resample::Format>,
 }
 
-/// The sound player: the router, the sound, and the output-only session.
+/// A sound the player has: its file's samples, and those converted to the last output format it
+/// played on.
+struct Loaded {
+    effect: Effect,
+    decoded: Decoded,
+    prepared: Option<Prepared>,
+}
+
+/// The sound player: the router, the sounds, and the output-only session.
 pub struct Sounds {
     router: Router,
-    /// None when the embedded file does not read (logged at start): no sound plays.
-    screenshot: Option<Decoded>,
-    /// The sound converted to the last output format it played on.
-    prepared: Option<Prepared>,
+    /// The sounds whose embedded file reads (one that does not is logged at start and never
+    /// plays).
+    loaded: Vec<Loaded>,
+    /// The sound of the play the router holds; a new play replaces it, as in the router.
+    pending: Option<Effect>,
     own: Option<OwnSession>,
     proxy: EventLoopProxy<UserEvent>,
 }
 
+/// A decoded sound's length.
+fn length(decoded: &Decoded) -> Duration {
+    let frames = decoded.samples.len() / usize::from(decoded.format.channels);
+    Duration::from_secs_f64(frames as f64 / f64::from(decoded.format.rate))
+}
+
 impl Sounds {
     pub fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
-        let screenshot = match sound::decode(SCREENSHOT_WAV) {
-            Ok(decoded) => Some(decoded),
-            Err(err) => {
-                log::error!("screenshot sound unreadable: {err}");
-                None
-            }
-        };
-        let length = screenshot.as_ref().map_or(Duration::ZERO, |decoded| {
-            let frames = decoded.samples.len() / usize::from(decoded.format.channels);
-            Duration::from_secs_f64(frames as f64 / f64::from(decoded.format.rate))
-        });
+        let loaded: Vec<Loaded> = FILES
+            .iter()
+            .filter_map(|&(effect, bytes)| match sound::decode(bytes) {
+                Ok(decoded) => Some(Loaded {
+                    effect,
+                    decoded,
+                    prepared: None,
+                }),
+                Err(err) => {
+                    log::error!("{effect:?} sound unreadable: {err}");
+                    None
+                }
+            })
+            .collect();
+        let longest = loaded.iter().map(|l| length(&l.decoded)).max().unwrap_or_default();
         Self {
-            router: Router::new(length),
-            screenshot,
-            prepared: None,
+            router: Router::new(longest),
+            loaded,
+            pending: None,
             own: None,
             proxy,
         }
@@ -278,10 +307,10 @@ impl Sounds {
     /// Plays `effect` on `output` (as the preview audio resolves it). Returns the sessions it
     /// asked to close.
     pub fn play(&mut self, effect: Effect, output: Option<String>, preview: PreviewFeed<'_>) -> Vec<Closing> {
-        match effect {
-            Effect::Screenshot if self.screenshot.is_none() => return Vec::new(),
-            Effect::Screenshot => {}
+        if !self.loaded.iter().any(|l| l.effect == effect) {
+            return Vec::new();
         }
+        self.pending = Some(effect);
         let actions = self.router.play(output, Instant::now());
         self.run(actions, preview)
     }
@@ -332,6 +361,7 @@ impl Sounds {
 
     /// The quit: the output-only session closes.
     pub fn quit(&mut self) -> Vec<Closing> {
+        self.pending = None;
         let actions = self.router.quit();
         self.run(actions, None)
     }
@@ -362,7 +392,10 @@ impl Sounds {
                         });
                     }
                 }
-                Action::Dropped => log::warn!("sound: no output opened within {OPEN_WAIT:?}; dropped"),
+                Action::Dropped => {
+                    self.pending = None;
+                    log::warn!("sound: no output opened within {OPEN_WAIT:?}; dropped");
+                }
             }
         }
         closing
@@ -396,25 +429,29 @@ impl Sounds {
         });
     }
 
-    /// Plays the sound on `feed`, prepared for the format its output runs in (the last `fill`'s,
-    /// else `opened`); a voice of another format is replaced.
+    /// Plays the waiting sound on `feed`, prepared for the format its output runs in (the last
+    /// `fill`'s, else `opened`); a voice of another sound or format is replaced (a sound still
+    /// playing is cut).
     fn play_on(&mut self, feed: &Feed, opened: Option<resample::Format>) {
-        let Some(decoded) = &self.screenshot else { return };
+        let Some(effect) = self.pending.take() else { return };
+        let Some(loaded) = self.loaded.iter_mut().find(|l| l.effect == effect) else {
+            return;
+        };
         let Some(format) = feed.output_format().or(opened) else {
             log::warn!("sound: the output's format is unknown; dropped");
             return;
         };
-        let voice = match feed.voice() {
-            Some(voice) if voice.format() == format => voice,
+        let prepared = match &loaded.prepared {
+            Some(prepared) if prepared.format == format => prepared.clone(),
             _ => {
-                let prepared = match &self.prepared {
-                    Some(prepared) if prepared.format == format => prepared.clone(),
-                    _ => {
-                        let prepared = sound::prepare(decoded, format);
-                        self.prepared = Some(prepared.clone());
-                        prepared
-                    }
-                };
+                let prepared = sound::prepare(&loaded.decoded, format);
+                loaded.prepared = Some(prepared.clone());
+                prepared
+            }
+        };
+        let voice = match feed.voice() {
+            Some(voice) if voice.plays(&prepared) => voice,
+            _ => {
                 let voice = Arc::new(Voice::new(prepared));
                 feed.set_voice(Arc::clone(&voice));
                 voice
@@ -569,8 +606,10 @@ mod tests {
     }
 
     #[test]
-    fn the_embedded_sound_reads() {
-        let decoded = sound::decode(SCREENSHOT_WAV).unwrap();
-        assert!(!decoded.samples.is_empty());
+    fn the_embedded_sounds_read() {
+        for (effect, bytes) in FILES {
+            let decoded = sound::decode(bytes).unwrap_or_else(|err| panic!("{effect:?}: {err}"));
+            assert!(!decoded.samples.is_empty(), "{effect:?}");
+        }
     }
 }

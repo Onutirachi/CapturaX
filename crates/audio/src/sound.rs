@@ -16,6 +16,10 @@ pub const GAIN: f32 = 0.5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sound {
     Screenshot,
+    /// A recording began (recording spec FR-035a).
+    RecordStart,
+    /// A recording ended, for any reason (recording spec FR-035a).
+    RecordStop,
 }
 
 /// A WAV file's samples as `f32` interleaved in its own format.
@@ -218,6 +222,11 @@ impl Voice {
     /// The output format the voice was prepared for.
     pub fn format(&self) -> Format {
         self.sound.format
+    }
+
+    /// Whether the voice plays `sound` (the same prepared samples).
+    pub fn plays(&self, sound: &Prepared) -> bool {
+        Arc::ptr_eq(&self.sound.samples, &sound.samples)
     }
 
     /// Plays the sound from its start at the next `mix`.
@@ -460,5 +469,18 @@ mod tests {
         let mut out = [0.0; 2];
         voice.mix(&mut out, STEREO_48K);
         assert_eq!(out, [0.0; 2]);
+    }
+
+    #[test]
+    fn a_voice_knows_its_sound() {
+        let decoded = Decoded {
+            format: MONO_48K,
+            samples: vec![1.0],
+        };
+        let one = prepare(&decoded, MONO_48K);
+        let voice = Voice::new(one.clone());
+        assert!(voice.plays(&one));
+        // The same samples prepared again are another sound.
+        assert!(!voice.plays(&prepare(&decoded, MONO_48K)));
     }
 }
