@@ -67,6 +67,25 @@ FR-013a: the C920 unplugged mid-recording (18:19:25.8 UTC, `missing: Gone`) and 
 the end with no error, the last frame held while the camera was gone; the saved notice counted
 19.4 s missing. Pass.
 
+### Check 4: levels (SC-009), the CachyOS PC's HDMI
+
+A full-range image (`target/t033/levels.py make`: gray patches 0, 2, 4, 8, 12, 16, 20, 32 … 235,
+240, 245, 250, 253, 255 and colour bars) fullscreen in `mpv` on the CachyOS PC (RGB full) into
+the ezcap; Color range Auto. A screenshot of the preview (Ctrl+Shift+F8) and a 12 s recording;
+each patch's mean measured in both (the file decoded to full-range RGB by ffmpeg).
+
+| Drawn | Preview | File |
+|---|---|---|
+| 0 | 0, 0, 0 | 0, 0, 0 |
+| 4 | 2, 4, 4 | 1, 3, 3 |
+| 16 | 14, 17, 15 | 14, 16, 15 |
+| 235 | 233, 236, 234 | 233, 235, 232 |
+| 255 | 253, 255, 255 | 253, 255, 255 |
+| red 255,0,0 | 254, 0, 0 | 253, 0, 0 |
+
+Every near-black and near-white step stays distinct in both, black at 0, white at 255; the file is
+within 3 levels of the preview (4:2:0 H.264). Pass.
+
 ### Recording bubble: REC only (added)
 
 Decision (maintainer, 2026-12-03): a fourth display, **REC only** (pt-BR "Só REC",

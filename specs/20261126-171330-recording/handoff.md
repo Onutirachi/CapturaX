@@ -6,8 +6,9 @@
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
 Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031, T031a, T031b
-and T032 are done and checked by hand on Windows; T033 (manual) is in progress on Windows
-(see below; only the PC's-HDMI part and the CachyOS run are left); T022–T025 on
+and T032 are done and checked by hand on Windows; T033 (manual) is measured on Windows (see
+below: SC-003 fails at the start by the AAC priming, a fix awaits the maintainer; the CachyOS
+run is left); T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -16,7 +17,31 @@ refuses the reset until it sees nothing would be lost), then
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
-## Done in the last session (2026-12-03, T033 part 2, Windows)
+## Done in the last session (2026-12-03, T033 part 3, Windows, the CachyOS PC's HDMI)
+
+Results in [measurements/latency.md](measurements/latency.md) (SC-003) and
+[measurements/acceptance.md](measurements/acceptance.md) (check 4).
+
+- Setup: the CachyOS PC's HDMI (RTX 3050, 1080p60, RGB full) into the ezcap, the ezcap still in
+  the Windows PC. The agent ran everything: `mpv --fs` over SSH (files in `~/capx/t033/`, sound
+  `--audio-device=pipewire/alsa_output.pci-0000_01_00.1.hdmi-stereo`), CapturaX restarted with
+  `--stats` (allowed this time), the hotkeys by `target/t033/hotkey.ps1` (run it with
+  `powershell -ExecutionPolicy Bypass -File`).
+- Check 4 (SC-009): `target/t033/levels.py` image; preview screenshot and file match within 3
+  levels, black 0, white 255, every near-black and near-white step distinct. Pass.
+- SC-003, 60 min 10 s: **drift −0.4 ms** (the follower works), but a **fixed +46 ms** (sound
+  late). Of it, **+21.4 ms is ours**: `avenc_aac`'s 1024 priming samples are played, the audio
+  edit list starting at `media_time = 0` (scratch test `target/t033/scratch-flash-beep.patch`,
+  flash and beep with identical times through `Recorder` + copy, `nvh264enc`: +21.4 ms;
+  `SCRATCH_DIR`, `SCRATCH_NAME`, `SCRATCH_ENCODER` env vars). The rest (≈ +25 ms) is the
+  source's own: ffmpeg DirectShow on the same chain gives +31.6 ms.
+- Also found: with `x264enc` (software, SC-010) the same test gives −12.0 ms: the video's edit
+  list gets an empty 33.3 ms edit (B-frames' composition offset), so the picture is late too.
+- `tools/latency/make_sync_video.py`'s docstring corrected (the PS5 cannot play the video).
+- Scratch kept in `target/t033/`: levels.py, firstpts.py (first pts and elst/ctts/stts), the
+  patch, sync60.txt, dshow-ref.mkv, pipe-sync*.mp4.
+
+## Done before that (2026-12-03, T033 part 2, Windows)
 
 Results in [measurements/latency.md](measurements/latency.md) and
 [measurements/acceptance.md](measurements/acceptance.md).
@@ -339,11 +364,11 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-T033 on Windows, what is left (one cable swap, when the maintainer will not use the PS5 for an
-hour): the PC's HDMI into the card; check 4 (a full-range test image, black and white levels
-compared in the preview and the file) and SC-003's absolute offset (`clips/sync-test-62min.mp4`
-played fullscreen on that output, recorded 60 min, `target/t033/syncoffset.py` at the start and
-the end). Then the same T033 on CachyOS over SSH, before the ezcap moves. Nothing in US2 onwards
-depends on T033: it may wait while the next phase starts.
+Maintainer's decision pending: fix the AAC priming (trim `avenc_aac`'s 1024 samples with the
+audio track's edit list, or shift the audio, so the scratch flash-and-beep test reads ≈ 0 ms) as
+a new task in Phase 3, with the scratch test turned into a regression test; and whether to fix
+the x264 empty edit (−33 ms on the picture) there too. Then re-run the 15 s CachyOS-HDMI check
+(expect ≈ +25 ms, the source's own). Then T033 on CachyOS over SSH, before the ezcap moves.
+Nothing in US2 onwards depends on T033.
 Maintainer's decision pending: repair a killed recording (copy it into a plain MP4) at the next
 start so it seeks in VLC and the Media Player app too (a spec change).

@@ -81,5 +81,43 @@ file, as ffmpeg refused the MP4 then, see acceptance.md).
 
 The fixed ~90 ms is likely the PS5's own (the menu's animation starts before its click); the
 change, **+22 ms in 60 min**, is just over the ±20 ms budget if it is real drift (the card's
-audio ran 23 ppm fast, `audio=…:1.000023`). Inconclusive: to be measured with the PC's HDMI
-into the card playing tools/latency's sync video (an absolute offset at the start and the end).
+audio ran 23 ppm fast, `audio=…:1.000023`). Inconclusive: measured again below with a PC's HDMI into the card.
+
+### SC-003: A/V sync with the sync video (CachyOS PC's HDMI into the card)
+
+2026-12-03, release build at 0fa63b5, `capturax --stats`. Source: the CachyOS test PC (RTX 3050,
+KDE Plasma Wayland, 1920x1080@60, RGB full) playing `clips/sync-test-62min.mp4` fullscreen in
+`mpv`, its sound on the NVIDIA HDMI output, into the ezcap's input; the agent ran both ends (SSH
+and the Record hotkey). Recording: the ezcap, `nvh264enc` 12 000 kbps, one audio source (the
+card's input). Offset = beep onset − flash onset on the file's timeline (positive: sound late),
+`target/t033/syncoffset.py` (scratch; 0.0 ms on the source file itself, so the method adds
+nothing). 60 min 10 s (15:59:32–16:59:44 local), 3613 flashes and beeps paired.
+
+| Minute | Pairs | Offset median | min–max |
+|---|---|---|---|
+| 0 | 60 | +46.3 ms | 30.3–47.0 (the first pairs, while the follower settles) |
+| 1 | 60 | +46.6 ms | 43.2–47.1 |
+| 58 | 60 | +45.8 ms | 43.9–46.4 |
+| 59 | 60 | +45.9 ms | 43.5–46.5 |
+
+**Drift: −0.4 ms in 60 min** with the card's audio 23 ppm fast (`audio=…:1.000023`): the rate
+follower holds the track on the video's clock. The PS5 run's +22 ms was the menu's own spread.
+`[record]` over the run: `tapdrop=0`, `queue` ≤ 2, 111 repeated frames; 216 563 frames in the
+file (59.95 fps).
+
+The **fixed +46 ms** splits in two:
+
+- **+21.4 ms is ours: AAC priming.** A scratch test (`target/t033/scratch-flash-beep.patch`)
+  pushed a flash and a beep with identical times through `Recorder` with `nvh264enc` and copied
+  the file: +21.4 ms, i.e. `avenc_aac`'s 1024 priming samples, played because the audio track's
+  edit list starts at `media_time = 0`. This is the ≈ 21 ms T025 noted. With `x264enc` the same
+  test gives −12.0 ms: the video's edit list adds an empty 33.3 ms (B-frames' composition
+  offset) on top. **Fail until fixed**: the start must be within ±20 ms.
+- **≈ +25 ms comes from the source.** The same chain captured outside CapturaX by ffmpeg
+  (DirectShow, `ezcap Live GAMER ULTRA` + `HDMI (ezcap Live GAMER ULTRA)`, PCM audio, 20 s) gives
+  +31.6 ms: mpv, the HDMI output and the card already deliver the sound late, and CapturaX's
+  capture times add nothing beyond the priming (46.0 − 21.4 = 24.6 ms ≤ DirectShow's 31.6 ms).
+
+So after the priming fix the file should hold the source's own offset (≈ +25 ms here), constant
+for an hour. SC-003's ±20 ms at the start cannot be shown with this source: no reference here
+plays sound and picture in step.
