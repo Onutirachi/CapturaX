@@ -9,8 +9,8 @@ Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Wi
 and T032 are done and checked by hand on Windows; T032a is done (tests and a real run on
 Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the CachyOS run is
 left); T022–T025 on
-CachyOS too (T026 not run there yet). US2: T034 is done (Windows; the Linux build not checked
-yet). The CachyOS clone is at `0f47c13` with T025's diff applied
+CachyOS too (T026 not run there yet). US2: T034 and T035 are done (Windows; the Linux build not
+checked yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
 refuses the reset until it sees nothing would be lost), then
@@ -23,7 +23,28 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-03, T034)
+## Done in the last session (2026-12-03, T035)
+
+- T035: crates/platform/src/capture.rs `Thumbnail`, `Thumbnails::start/set` (Windows only, as
+  the task says; Linux has no type) and pure, tested `due_items` (new items at once, the rest
+  every 2 s), `thumbnail_size` (at most 320 wide, aspect kept), `shrink_bgra` (box average to
+  opaque RGBA). crates/platform/src/windows/thumbnails.rs: a scheduler thread and 4 capture
+  threads, each with its own D3D11 device (created on its first job); one WGC frame per item
+  (free-threaded one-buffer pool, `FrameArrived`, no border, no cursor, 500 ms timeout), copied
+  to a staging texture and shrunk on the CPU. A screen is found by its path in `screens()` each
+  round; minimized and closed windows are skipped before capturing (they give no frame and held
+  a thread for the whole timeout). An empty list stops capturing; drop stops the scheduler
+  (threads not joined). The audio module's `Com` guard is now `pub(crate)` and reused.
+- Run on Windows (the maintainer allowed it): `cargo run --release -p capturax-platform
+  --example thumbnails -- target/t035` (new example; 5 s of every screen and window, then an
+  empty list). 10 of 19 items gave images (the 9 others minimized), first images at 216–270 ms
+  (SC-008 < 1 s; before the minimized skip two screens came after 1 s), then every 2 s, nothing
+  after the empty list. CS2 (DirectX) and covered windows show right, no cursor or border. A
+  window's image is the whole window (title bar included). PNGs in `target/t035/` (ignored).
+- fmt, clippy and the workspace's tests (746) green on Windows; Linux build not run (nothing
+  of T035 compiles there, but run it with T037).
+
+## Done before that (2026-12-03, T034)
 
 - T034: crates/platform/src/capture.rs (`Screen`, `Window`, `Rgba`, `WindowState`, `screens()`,
   `windows()`, `window_state()`; pure and tested: `is_listed` (the window filter over
@@ -430,8 +451,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
    T068. Glass to glass on Linux only if the maintainer wants it.
 
-Next: T035 (thumbnails, Windows) or T036 (the Windows screen session); T037 (portal) is the
-Linux one to build over SSH along the way. Nothing in US2 onwards depends on T033.
+Next: T036 (the Windows screen session); T037 (portal) is the Linux one to build over SSH
+along the way. Nothing in US2 onwards depends on T033.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
 come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
