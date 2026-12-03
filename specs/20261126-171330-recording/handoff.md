@@ -9,7 +9,8 @@ Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Wi
 and T032 are done and checked by hand on Windows; T032a is done (tests and a real run on
 Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the CachyOS run is
 left); T022–T025 on
-CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
+CachyOS too (T026 not run there yet). US2: T034 is done (Windows; the Linux build not checked
+yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
 refuses the reset until it sees nothing would be lost), then
@@ -22,7 +23,24 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-03, T032a)
+## Done in the last session (2026-12-03, T034)
+
+- T034: crates/platform/src/capture.rs (`Screen`, `Window`, `Rgba`, `WindowState`, `screens()`,
+  `windows()`, `window_state()`; pure and tested: `is_listed` (the window filter over
+  `WindowTraits`), `app_key` (R13), `refresh_hz`, `unblend`), Windows in
+  crates/platform/src/windows/capture.rs, Linux empty lists in crates/platform/src/linux/capture.rs.
+  Icons are drawn with `DrawIconEx` over black and over white and unblended to straight RGBA
+  (every icon kind, alpha kept). A window's size is its client area; a minimized one's the restored
+  whole window (`rcNormalPosition`). Not wired into the app (T040, T041).
+- Run on Windows: `cargo run -p capturax-platform --example capture_list -- icons.png` (a new
+  example; prints both lists and saves an icon sheet). The 5 monitors with model, desktop
+  position, 1080p, 144/60 Hz, `HMONITOR`; 14 windows (no Program Manager, no hidden or tool
+  windows), minimized ones flagged, every icon right with its transparency; screens in 0.6 ms,
+  windows in 12 ms. Store apps keep their executable's key (`whatsapp.root`).
+- fmt, clippy and the workspace's tests green on Windows; the Linux build (the stub and the
+  `dead_code` allowances) not run on CachyOS yet: do it with the next Linux task (T037).
+
+## Done before that (2026-12-03, T032a)
 
 - The cause, from `mp4mux`'s log: `avenc_aac` stamps its priming packet (1024 samples) with the
   first input's time; x264's `veryfast` preset turns on 3 B-frames (the property's default 0
@@ -412,7 +430,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
    T068. Glass to glass on Linux only if the maintainer wants it.
 
-Next: T034 (listing screens and windows). Nothing in US2 onwards depends on T033.
+Next: T035 (thumbnails, Windows) or T036 (the Windows screen session); T037 (portal) is the
+Linux one to build over SSH along the way. Nothing in US2 onwards depends on T033.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
 come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
