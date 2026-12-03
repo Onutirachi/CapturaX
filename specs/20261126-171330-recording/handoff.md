@@ -13,9 +13,14 @@ CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T02
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
 refuses the reset until it sees nothing would be lost), then
-`git checkout -- . && git clean -fdq app/src && git reset --hard FETCH_HEAD`. `cargo deny`
-still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
-upstream; the maintainer decides whether to ignore it in `deny.toml`).
+`git checkout -- . && git clean -fdq app/src && git reset --hard FETCH_HEAD`. CI runs only
+`cargo deny check licenses bans` (green). The full `cargo deny check` fails on advisories, all
+in dependencies of Slint, tray-icon or zbus: RUSTSEC-2026-0543 (`chrono`) is ignored in
+`deny.toml` (maintainer, 2026-12-03); the others wait for the maintainer: `url` 2.5.8
+(vulnerability, fixed in 2.5.9, through the Slint compiler and `webbrowser`, `Url::origin()` not
+called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser`,
+`zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
+Slint's accessibility still pulls zbus 5).
 
 ## Done in the last session (2026-12-03, T032a)
 
@@ -168,7 +173,8 @@ Results in [measurements/latency.md](measurements/latency.md) and
   **Try again** is covered by the tests only (an encoder failure cannot be forced).
 - Found: `feeder::tests::the_feeder_pushes_and_repeats_into_an_appsrc` (crates/record) failed
   once with the whole workspace's tests running and passed 5 of 5 alone: it sleeps 100 ms and
-  wants 5 repeats, too tight under load. Not fixed.
+  wants 5 repeats, too tight under load. Fixed on 2026-12-03 (waits for the repeats, 5 s at
+  most).
 
 ## Done before that (2026-12-03, T031a)
 
@@ -389,8 +395,12 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Commit T032a after the maintainer validates it (one `fix:` commit for the code and test, the
-docs with it or in a `docs:` commit). Then T033 on CachyOS over SSH, before the ezcap moves
-(the workspace's tests there too, T032a's included). Nothing in US2 onwards depends on T033.
-Maintainer's decision pending: repair a killed recording (copy it into a plain MP4) at the next
-start so it seeks in VLC and the Media Player app too (a spec change).
+T033 on CachyOS over SSH (the workspace's tests there too, T032a's included). The maintainer
+moves the ezcap's USB to the CachyOS PC; its only video output (HDMI) already goes into the
+card, so the PC records its own screen: SC-003 with `mpv` of the sync video, SC-002, SC-001's
+stats, kills, players, levels, the C920 unbound by software, the panel and hotkey by ydotool.
+Glass to glass on Linux (PS5 and the phone) only if the maintainer wants it. Nothing in US2 onwards depends on T033.
+Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
+(the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
+come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
+judged on what CapturaX adds (the flash-and-beep test), not on the source's own offset.
