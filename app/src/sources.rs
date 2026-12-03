@@ -216,7 +216,6 @@ impl<B: Backend> Hub<B> {
         true
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the [record] stats line (T032)"))]
     /// The buffers the consumer's tap dropped, across reopens.
     pub fn tap_dropped(&self, device: &str, consumer: Consumer) -> u64 {
         self.open

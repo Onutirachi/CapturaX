@@ -16,6 +16,7 @@ use super::device_source::{HeldDevice, Prepared};
 use super::{App, UserEvent};
 use crate::notices::EventNotice;
 use crate::recording::{self, Command, Event, Saved, StartFacts};
+use crate::stats::{RecordClock, RecordPlan, RecordSample};
 use crate::ui::Record;
 
 /// The Record panel's footer buttons (FR-003) and its choices.
@@ -60,6 +61,8 @@ impl Encoders {
 pub struct Running {
     serial: u64,
     pub recorder: Recorder,
+    /// With `--stats`: the `[record]` line's plan, and its clock once the recording runs.
+    stats: Option<(RecordPlan, Option<RecordClock>)>,
 }
 
 /// The recordings' state in the app.
@@ -173,6 +176,46 @@ impl App {
         self.prepare_device()
     }
 
+    /// The `[record]` line's `src` (contracts/stats.md): `device` until T040 adds screens and
+    /// windows.
+    fn recording_kind(&self) -> &'static str {
+        "device"
+    }
+
+    /// The source-attach hook's `[record]` numbers: the tap's drops and each source's follower
+    /// ratio, in track order.
+    fn recording_sample(&self, sources: usize) -> (u64, Vec<Option<f64>>) {
+        self.device_record_sample(sources)
+    }
+
+    /// With `--stats`, the `[record]` line every 5 s while recording or finishing (contracts/
+    /// stats.md); when the next one is due.
+    pub(super) fn print_record_stats(&mut self, now: Instant) -> Option<Instant> {
+        let status = self.recordings.machine.status(now);
+        let (plan, clock) = self.recordings.running.as_mut()?.stats.as_mut()?;
+        let Some(status) = status else {
+            *clock = None;
+            return None;
+        };
+        let clock = clock.get_or_insert_with(|| RecordClock::new(now));
+        if !clock.due(now) {
+            return Some(clock.next());
+        }
+        let sources = plan.tracks.len();
+        let (tapdrop, ratios) = self.recording_sample(sources);
+        let running = self.recordings.running.as_mut()?;
+        let sample = RecordSample {
+            elapsed: status.elapsed,
+            recorder: running.recorder.stats(),
+            tapdrop,
+            ratios,
+        };
+        let (plan, clock) = running.stats.as_mut()?;
+        let clock = clock.as_mut()?;
+        crate::render::print_stats(&clock.line(now, plan, &sample));
+        Some(clock.next())
+    }
+
     /// The source-attach hook: the chosen sources feed the recorder just built (`OpenSources`).
     /// Filled by each source kind (T026, T040), and the audio sources by T025 and T052.
     fn attach_sources(&mut self) {
@@ -243,10 +286,20 @@ impl App {
                 self.recordings.serial += 1;
                 let serial = self.recordings.serial;
                 let proxy = self.proxy.clone();
+                let stats = self
+                    .options
+                    .stats
+                    .then(|| (RecordPlan::new(self.recording_kind(), &plan), None));
                 match Recorder::start(plan, move |event| {
                     let _ = proxy.send_event(UserEvent::Recorder { serial, event });
                 }) {
-                    Ok(recorder) => self.recordings.running = Some(Running { serial, recorder }),
+                    Ok(recorder) => {
+                        self.recordings.running = Some(Running {
+                            serial,
+                            recorder,
+                            stats,
+                        });
+                    }
                     Err(e) => {
                         log::warn!("recording: not started: {e}");
                         return Some(Event::Failed(e));

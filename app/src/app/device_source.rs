@@ -31,8 +31,8 @@ pub struct HeldDevice {
     pub id: String,
     /// Start waits for the session to play until then.
     waiting: Option<Instant>,
-    /// The recording taps of the Audio list's inputs.
-    inputs: Vec<TapId>,
+    /// The recording taps of the Audio list's inputs, with their source number in the plan.
+    inputs: Vec<(usize, TapId)>,
     /// The session reported an error while recording; its next first frame is the source back.
     missing: bool,
 }
@@ -161,9 +161,26 @@ impl App {
                 continue;
             };
             if let Some(tap) = sound.record_input(&source.id, input, recorder.zero()) {
-                held.inputs.push(tap);
+                held.inputs.push((index, tap));
             }
         }
+    }
+
+    /// The `[record]` line's tap drops of the held device and each of the plan's `sources`
+    /// follower ratio, in track order (None for a source with no tap).
+    pub(super) fn device_record_sample(&self, sources: usize) -> (u64, Vec<Option<f64>>) {
+        let mut ratios = vec![None; sources];
+        let Some(held) = &self.recordings.device else {
+            return (0, ratios);
+        };
+        if let Some(sound) = &self.sound {
+            for &(index, tap) in &held.inputs {
+                if let Some(ratio) = ratios.get_mut(index) {
+                    *ratio = sound.tap_ratio(tap);
+                }
+            }
+        }
+        (self.sources.tap_dropped(&held.id, Consumer::Recording), ratios)
     }
 
     /// Drops the taps and releases the device: before the end of stream (the taps push nothing
@@ -173,7 +190,7 @@ impl App {
             return;
         };
         if let Some(sound) = &mut self.sound {
-            for tap in held.inputs {
+            for (_, tap) in held.inputs {
                 sound.drop_record_input(tap);
             }
         }

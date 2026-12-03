@@ -218,7 +218,6 @@ impl RecordTap {
     }
 
     /// The follower's read rate over the input's nominal one.
-    #[expect(dead_code, reason = "the [record] stats line prints it (T032)")]
     pub fn ratio(&self) -> f64 {
         f64::from_bits(self.ratio.load(Ordering::Relaxed))
     }

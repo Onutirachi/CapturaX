@@ -783,6 +783,11 @@ impl Sound {
         self.inputs.next_wake()
     }
 
+    /// A recording tap's follower ratio (the `[record]` line, recording contracts/stats.md).
+    pub fn tap_ratio(&self, tap: TapId) -> Option<f64> {
+        self.taps.get(&tap).map(RecordTap::ratio)
+    }
+
     /// Removes a tap from every stream.
     fn detach(&self, tap: TapId) {
         if let Some(open) = &self.open {

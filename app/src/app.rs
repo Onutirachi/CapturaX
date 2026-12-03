@@ -3206,6 +3206,10 @@ impl ApplicationHandler<UserEvent> for App {
                 wake = Some(wake.map_or(at, |w| w.min(at)));
             }
         }
+        // The `[record]` line (recording T032).
+        if let Some(at) = self.print_record_stats(now) {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
         if std::mem::take(&mut self.recordings.quit) {
             event_loop.exit();
             return;

@@ -5,8 +5,8 @@
 ## State
 
 Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031, T031a and T031b
-are done and checked by hand on Windows; T022–T025 on
+Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031, T031a, T031b
+and T032 are done and checked by hand on Windows; T022–T025 on
 CachyOS too (T026 not run there yet). The CachyOS clone is at `0f47c13` with T025's diff applied
 uncommitted (`/tmp/t025.patch`); to clean it, fetch a new bundle, show with
 `git diff FETCH_HEAD --stat` that its changes are in the new head (the auto-mode classifier
@@ -15,7 +15,24 @@ refuses the reset until it sees nothing would be lost), then
 still fails on RUSTSEC-2026-0543 (`chrono` unmaintained, through `i-slint-core`, no fix
 upstream; the maintainer decides whether to ignore it in `deny.toml`).
 
-## Done in the last session (2026-12-03, T031b)
+## Done in the last session (2026-12-03, T032)
+
+- T032: the `[record]` line with `--stats`. app/src/stats.rs (pure, tested): `RecordPlan`
+  (from the plan at `BuildPipeline`), `RecordSample`, `RecordClock` (every 5 s from the first
+  wake after `Started`, a late wake keeps the period; `pushed` counts repeats too, `repeated`,
+  `tapdrop` are the period's). recorder.rs `print_record_stats` (from `about_to_wait`), the hooks
+  `recording_kind` (`device` until T040) and `recording_sample`; device_source.rs keeps each input
+  tap with its plan index (`device_record_sample`); `Sound::tap_ratio`. contracts/stats.md
+  updated: titles in quotes (`audio=mix,"HDMI (ezcap Live GAMER ULTRA)":1.000010`), `-` for a
+  source without a tap, `audio=-` without tracks, size in MB of 10^6 bytes.
+- Run on Windows by the agent (ezcap, 13 s from the hotkey): two lines, `pushed=303` then `300`,
+  `repeated=0 tapdrop=0 queue=0`, ratio 1.000010/1.000017. `size=0MB` was right: a still
+  picture, the file 420 KB.
+- Found: gst-discoverer reads that file as H.264 **Constrained Baseline Profile** (nvh264enc):
+  the encoder's profile is not set; likely part of the poor quality the maintainer saw. Look at it
+  in T059 (Quality) or before.
+
+## Done before that (2026-12-03, T031b)
 
 - Decision (maintainer, 2026-12-03), written into spec.md (new **FR-035b**, FR-035, US5 #4,
   edge cases), data-model.md, quickstart check 2 and the new task **T031b**: a refused or failed
@@ -267,5 +284,5 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-Phase 3 (US1): T032 (`[record]` stats
-line), then the maintainer's T033.
+Phase 3 (US1): the maintainer's T033 (Windows with the ezcap and the PS5; then CachyOS over
+SSH by the agent).
