@@ -370,7 +370,12 @@ mod tests {
         let feeder = Feeder::new(source, 100, start);
         // Captured 30 ms after zero: it fills the three slots before its own.
         feeder.push(gst::Buffer::with_size(4).unwrap(), start + Duration::from_millis(30));
-        std::thread::sleep(Duration::from_millis(100));
+        // Wait for the repeats rather than a fixed time: under the whole workspace's tests the
+        // feeder's thread can go 100 ms without the CPU.
+        let waited = Instant::now();
+        while feeder.counts().repeated < 8 && waited.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let counts = feeder.counts();
         drop(feeder);
         let mut pts = Vec::new();
@@ -379,7 +384,7 @@ mod tests {
         }
         pipeline.set_state(gst::State::Null).unwrap();
         assert_eq!(counts.pushed, 1);
-        assert!(counts.repeated >= 5, "{counts:?}");
+        assert!(counts.repeated >= 8, "{counts:?}");
         assert_eq!(pts.len() as u64, 1 + counts.repeated);
         let pts: Vec<u64> = pts.into_iter().map(Option::unwrap).collect();
         assert_eq!(pts[0], 0);
