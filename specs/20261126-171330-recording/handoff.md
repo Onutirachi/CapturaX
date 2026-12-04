@@ -13,8 +13,9 @@ CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows
 and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS; T039 is done
 (pure; built and tested on CachyOS with T040); T040 is done, green on both systems, run on
 CachyOS (the portal); T041 is done and checked by hand on Windows (with a fix folded into T040's
-commit: a window minimized at Start). T042 is done (see below): green on both
-systems, its GUI run on CachyOS deferred to the final Linux block. The CachyOS clone is at T041's docs commit **with T042's
+commit: a window minimized at Start). T042 is done: green on both
+systems, its GUI run on CachyOS deferred to the final Linux block. T043 is done and checked by
+hand on Windows (see below); not yet built on CachyOS. The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -27,7 +28,41 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T042; its Linux GUI run deferred)
+## Done (2026-12-04, T043, and the record button popover in the spec)
+
+- Spec change before T043 (maintainer, commit `0a91fb5`): the dock's Record button gets a hover
+  popover with the footer's buttons (FR-001a), and the footer and the popover use 44 px icon
+  buttons (`player_play`, `eye` / `eye_off`, `player_stop`; FR-003). That is the new **T043a**;
+  T043's footer still has the text buttons. Mockup:
+  https://claude.ai/artifact/SYUhrk6M26sXEBXhtp7NtM. The fade between a panel's content and its
+  footer went to the roadmap's UI review (#17).
+- Built: `Taps::add_through` (elements between a tap's queue and its appsink) and
+  `ScreenSession::view(on_frame)` (crates/capture/src/screen.rs): a depth-1 tap through
+  `d3d12download` on Windows, frames copied into pooled NV12 `capture::Frame`s, limited range,
+  with the session's number. The hub's `set_viewed(device, on)` (app/src/sources.rs): a viewed
+  session presents without the preview, also after a reopen. The new app/src/app/view.rs:
+  `toggle_view`, `end_view`, `view_changed`, `Viewed` / `Shows`; the video thread takes the viewed
+  session (`Inbox::set_session`), the preview's feed kept in `App::preview_feed`
+  (`set_preview_feed`, used by the preview's open and close and the test video) and given back at
+  the end. The view ends by **Back to preview**, at the recording's end (`show_recording`) and
+  when the source is released. A minimized window shows "Window minimized" and a missing device
+  or screen the disconnected title, both with "Recording continues" and no action
+  (`ui::viewed_message`, state ids `window-minimized`, `viewed-disconnected`); a screen's reopen
+  and a device's back give the new session. The toolbar shows the viewed name and mode
+  (`viewed-source`, `viewed-mode`) with Device, Mode and Color range disabled (Audio stays: the
+  sound is the preview's); the bubbles show the viewed source. The button hides when the held
+  device is the one the toolbar shows (`Preview::shown_device`, now public, so also while the
+  preview's device is disconnected). pt-BR: "Back to preview", "Window minimized".
+- Tests: the view's frames in both memories beside the recording's tap, the hub's viewed mark,
+  `Viewed`'s feed and mode; fmt, clippy, the workspace's tests green on Windows.
+- Checked by hand on Windows (maintainer, 2026-12-04, log in `target/release/capturax.log`): a
+  screen viewed and back twice; a window viewed, minimized and restored, Stop while viewing
+  returned to the preview; the C920 recorded, unplugged and plugged again while viewed (session 5
+  shown again); the ezcap recorded with the C920 in the preview, viewed and back. That run showed
+  the button while the preview's own device (the C920) was disconnected; fixed with
+  `shown_device` after the run.
+
+## Done before that (2026-12-04, T042; its Linux GUI run deferred)
 
 - Decided by the maintainer (spec Clarifications 2026-12-04, FR-010, research R9): with a saved
   token, the first time the tab shows in a run the app restores the source by it to show the
@@ -690,7 +725,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: T043. Nothing in US2 onwards
+Next: T043a (the popover and the icon footer), then T044. Build T043 on CachyOS with the
+next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
