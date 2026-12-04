@@ -4,7 +4,8 @@
 // time (main.slint). The dot icon and "Record" top its column, then Source, Audio and Quality; it
 // opens on the last category used (`recording.category`). The categories' contents come with the
 // stories; the footer holds Start, or while recording the time, the size, View in preview and
-// Stop. Opening it opens no device or capture (FR-002). Its state lives in the global `Record`,
+// Stop, as 44 px icon buttons (`RecordButtons`, shared with the Record button's popover in
+// record-button.slint). Opening it opens no device or capture (FR-002). Its state lives in the global `Record`,
 // set by Rust.
 import { Theme } from "../theme.slint";
 import { Texts } from "../texts.slint";
@@ -148,6 +149,58 @@ export global Record {
     callback start();
     callback stop();
     callback view();
+}
+
+// The recording's buttons (FR-003, FR-001a), in the panel's footer and in the Record button's
+// popover: **Start** (`player_play` on the accent) when idle, grayed while starting with the
+// tooltip "Starting…"; while recording **View in preview** (`eye`) or **Back to preview**
+// (`eye_off`, toggled with the soft accent) when the source is not the preview's device, then
+// **Stop** (`player_stop` on red). Start and Stop name the Record key in their tooltips when one
+// is set. Each name is the button's tooltip and accessible label.
+export component RecordButtons inherits HorizontalLayout {
+    // The Record key as shown, empty when none.
+    in property <string> record-key;
+    // False keeps the buttons out of the focus order (the popover takes no focus).
+    in property <bool> focusable: true;
+    // The untoggled chip's color: the top surface in the footer, the raised one in the popover
+    // (whose surface is the top one).
+    in property <brush> chip: Theme.c.top;
+
+    spacing: 6px;
+    alignment: end;
+
+    if Record.recording && Record.can-view: IconButton {
+        icon: Record.viewing ? @image-url("../assets/icons/eye_off.svg") : @image-url("../assets/icons/eye.svg");
+        tooltip: Record.viewing ? @tr("Back to preview") : @tr("View in preview");
+        active: Record.viewing;
+        filled: true;
+        fill: root.chip;
+        focusable: root.focusable;
+        clicked => { Record.view(); }
+    }
+
+    if Record.recording: IconButton {
+        icon: @image-url("../assets/icons/player_stop.svg");
+        tooltip: root.record-key == "" ? @tr("Stop") : @tr("Stop ({})", root.record-key);
+        active: true;
+        danger: true;
+        filled: true;
+        focusable: root.focusable;
+        clicked => { Record.stop(); }
+    }
+
+    if !Record.recording: IconButton {
+        icon: @image-url("../assets/icons/player_play.svg");
+        tooltip: Record.starting ? @tr("Starting…")
+            : root.record-key == "" ? @tr("Start") : @tr("Start ({})", root.record-key);
+        active: !Record.starting;
+        primary: true;
+        filled: true;
+        fill: root.chip;
+        enabled: !Record.starting;
+        focusable: root.focusable;
+        clicked => { Record.start(); }
+    }
 }
 
 // The lock beside a select or segmented control while recording (FR-004), with the tooltip
@@ -1005,8 +1058,10 @@ component AddRow inherits Rectangle {
 }
 
 export component RecordPanel inherits PanelShell {
-    // The footer under the content: padding 10 px above and 18 px below a 36 px button.
-    property <length> footer-height: 64px;
+    // The Record key as shown, empty when none: the footer's tooltips name it.
+    in property <string> record-key;
+    // The footer under the content: padding 10 px above and 18 px below a 44 px button.
+    property <length> footer-height: 72px;
     // The space between the close control and the footer, where each category's content goes.
     property <length> area-height: root.height - root.content-y - root.footer-height;
 
@@ -1296,7 +1351,7 @@ export component RecordPanel inherits PanelShell {
     }
 
     // The footer (FR-003): Start at the right when idle; while recording a blinking red dot, the
-    // time and the size at the left, View in preview and Stop at the right.
+    // time and the size at the left, View in preview and Stop at the right (`RecordButtons`).
     HorizontalLayout {
         x: 0;
         y: root.height - root.footer-height;
@@ -1343,22 +1398,8 @@ export component RecordPanel inherits PanelShell {
             }
         }
 
-        if Record.recording && Record.can-view: ActionButton {
-            label: Record.viewing ? @tr("Back to preview") : @tr("View in preview");
-            clicked => { Record.view(); }
-        }
-
-        if Record.recording: ActionButton {
-            label: @tr("Stop");
-            danger: true;
-            clicked => { Record.stop(); }
-        }
-
-        if !Record.recording: ActionButton {
-            label: Record.starting ? @tr("Starting…") : @tr("Start");
-            primary: true;
-            enabled: !Record.starting;
-            clicked => { Record.start(); }
+        RecordButtons {
+            record-key: root.record-key;
         }
     }
 }

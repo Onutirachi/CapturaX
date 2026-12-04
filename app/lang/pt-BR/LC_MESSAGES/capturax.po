@@ -617,11 +617,17 @@ msgstr "Qualidade"
 msgid "Start"
 msgstr "Iniciar"
 
+msgid "Start ({})"
+msgstr "Iniciar ({})"
+
 msgid "Starting…"
 msgstr "Iniciando…"
 
 msgid "Stop"
 msgstr "Parar"
+
+msgid "Stop ({})"
+msgstr "Parar ({})"
 
 msgid "View in preview"
 msgstr "Ver no preview"

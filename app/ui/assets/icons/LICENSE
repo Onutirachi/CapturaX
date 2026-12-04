@@ -3,7 +3,8 @@ the corner_*.svg files, drawn for CapturaX (the notification position, device pr
 volume_1.svg is Tabler's volume-2 without its wave (Tabler has no low volume icon), and
 volume_off.svg is Tabler's volume-3 (preview audio FR-011). pin_filled.svg is Tabler's pin in the
 filled style (preview extras FR-014). record.svg is a filled dot drawn for CapturaX (recording
-FR-001).
+FR-001). player_play.svg and player_stop.svg are Tabler's player-play and player-stop in the
+filled style (recording FR-003).
 
 MIT License
 

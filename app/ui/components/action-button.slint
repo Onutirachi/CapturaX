@@ -1,6 +1,5 @@
 // A text button (the state message's actions, the notice balloon's Open): the primary one fills
-// with the accent, the danger one with red (the Record panel's Stop), the secondary one is an
-// opaque top surface. Enter or Space activates it
+// with the accent, the secondary one is an opaque top surface. Enter or Space activates it
 // (FR-020).
 import { Theme } from "../theme.slint";
 import { FocusRing } from "focus-ring.slint";
@@ -8,7 +7,6 @@ import { FocusRing } from "focus-ring.slint";
 export component ActionButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary;
-    in property <bool> danger;
     // The space on each side of the label.
     in property <length> pad: Theme.gap-l;
     // False keeps it out of the focus order (behind the settings panel).
@@ -25,7 +23,6 @@ export component ActionButton inherits Rectangle {
     border-radius: Theme.radius-s;
     background: !root.enabled ? Theme.c.top
         : root.primary ? (area.has-hover ? Theme.c.accent-hover : Theme.c.accent)
-        : root.danger ? Theme.c.bad
         : Theme.c.top;
     animate background { duration: Theme.quick; }
 
@@ -36,7 +33,7 @@ export component ActionButton inherits Rectangle {
 
     forward-focus: focus;
 
-    // Hover and press tint over the secondary and danger fills (the primary one lightens instead).
+    // Hover and press tint over the secondary fill (the primary one lightens instead).
     Rectangle {
         border-radius: root.border-radius;
         background: root.primary || !root.enabled ? transparent
@@ -49,7 +46,7 @@ export component ActionButton inherits Rectangle {
     text := Text {
         text: root.label;
         color: !root.enabled ? Theme.c.text-faint
-            : root.primary ? Theme.c.accent-ink : root.danger ? Theme.c.bad-ink : Theme.c.text;
+            : root.primary ? Theme.c.accent-ink : Theme.c.text;
         font-size: Theme.text-m;
         font-weight: 600;
         horizontal-alignment: center;

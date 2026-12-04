@@ -19,6 +19,7 @@ import { SettingsPanel, Prefs, Category, AudioEndpointRow, HotkeyRowData } from 
 import { PanelLayer } from "components/panel-shell.slint";
 import { RecordPanel, Record, RecordCategory, RecordDevice, RecordAudioSource, RecordCard, RecordCast } from "components/record-panel.slint";
 import { Toolbar } from "components/toolbar.slint";
+import { RecordButton } from "components/record-button.slint";
 import { ProgressRing } from "components/progress-ring.slint";
 import { InfoBubbles, BubbleControls, BubbleControlsLayer } from "components/info-bubbles.slint";
 
@@ -319,6 +320,7 @@ export component AppWindow inherits Window {
     out property <int> pointer-cursor: info.cursor;
     property <bool> engaged: top-zone.has-hover || toolbar-area.has-hover || left-area.has-hover
         || right-area.has-hover || Menus.open || info.engaged || volume-button.open || ambient-button.open
+        || record-button.open
         || ((fullscreen-button.has-focus || ambient-button.has-focus || volume-button.has-focus || settings-button.has-focus
             || preview-button.has-focus || screenshot-button.has-focus || record-button.has-focus || toolbar.has-focus)
             && Input.keyboard);
@@ -546,15 +548,16 @@ export component AppWindow inherits Window {
                 }
 
                 // Toggled while the panel is open, red while recording; a click opens or closes
-                // the panel, also while recording (recording FR-001).
-                record-button := IconButton {
+                // the panel, also while recording; resting on it opens the popover with the
+                // recording's buttons (recording FR-001, FR-001a).
+                record-button := RecordButton {
                     size: chrome.dock-button;
-                    icon: @image-url("assets/icons/record.svg");
-                    tooltip: root.record-key == "" ? @tr("Record") : @tr("Record ({})", root.record-key);
-                    tooltip-side: Side.left;
-                    active: root.record-open || Record.recording;
-                    danger: Record.recording;
+                    record-key: root.record-key;
+                    panel-open: root.record-open;
                     focusable: !root.panel-open;
+                    active: root.chrome-shown && !root.panel-open;
+                    window-width: root.width;
+                    window-height: root.height;
                     clicked => { root.record-open = !root.record-open; }
                 }
             }
@@ -670,6 +673,7 @@ export component AppWindow inherits Window {
 
         RecordPanel {
             compact: root.compact;
+            record-key: root.record-key;
             close => { root.record-open = false; }
         }
     }

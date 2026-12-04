@@ -26,8 +26,12 @@ export component IconButton inherits Rectangle {
     in property <bool> focusable: true;
     // Where the tooltip prefers to open: towards the inside of the window.
     in property <Side> tooltip-side: Side.top;
-    // On the opaque top surface with the text buttons' corners, beside them in a settings row.
+    // On an opaque chip with the text buttons' corners: beside them in a settings row, or the
+    // Record panel's footer and the Record button's popover (recording FR-003).
     in property <bool> filled;
+    // The chip's color when `filled` and not toggled: the top surface, or the raised one on a
+    // surface that is already the top one (the Record button's popover).
+    in property <brush> fill: Theme.c.top;
     out property <bool> hovered: area.has-hover;
     out property <bool> has-focus: focus.has-focus;
     in property <bool> takes-wheel;
@@ -57,7 +61,7 @@ export component IconButton inherits Rectangle {
     background: root.active && root.primary ? (area.has-hover ? Theme.c.accent-hover : Theme.c.accent)
         : root.active && root.danger ? Theme.c.bad
         : root.active ? Theme.c.raised
-        : root.filled ? Theme.c.top
+        : root.filled ? root.fill
         : transparent;
     animate background { duration: Theme.quick; }
     opacity: root.enabled ? 1 : 0.35;
