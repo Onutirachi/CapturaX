@@ -3,9 +3,15 @@
 //! into a pooled buffer and sends it through a bounded channel ([`Taps::push`]); the tap's own
 //! thread runs the rate follower (research R2) and pushes 48 kHz stereo into the recording, as one
 //! track continuous from the recording's zero ([`Track`]).
+//!
+//! A tap on a parts source (System or an app, research R10) runs one lane per part, each with
+//! its own follower and track: the parts' packets are not aligned with each other. A part's track
+//! starts at its first sample; a removed part's packets still queued are pushed before its input
+//! is released (`remove_part`).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -63,9 +69,14 @@ pub struct Track<P: FnMut(&[f32], u64)> {
 
 impl<P: FnMut(&[f32], u64)> Track<P> {
     pub fn new(push: P) -> Self {
+        Self::starting(0, push)
+    }
+
+    /// A track whose first frame is `frame` (a part joining a running recording).
+    pub fn starting(frame: u64, push: P) -> Self {
         Self {
             push,
-            end: 0,
+            end: frame,
             silence: Vec::new(),
         }
     }
@@ -109,6 +120,8 @@ impl<P: FnMut(&[f32], u64)> Track<P> {
 
 /// One packet from an audio thread.
 struct Packet {
+    /// The part it belongs to; 0 for a single stream.
+    part: u64,
     samples: Vec<f32>,
     format: resample::Format,
     captured: Instant,
@@ -121,15 +134,24 @@ pub struct TapSender {
     packets: SyncSender<Packet>,
     pool: Arc<Mutex<Receiver<Vec<f32>>>>,
     dropped: Arc<AtomicU64>,
+    /// The parts that ended, to the tap's thread.
+    removed: Sender<u64>,
 }
 
 impl TapSender {
+    /// A single stream's packet.
     fn push(&self, samples: &[f32], format: Format, captured: Instant) {
+        self.push_part(0, samples, format, captured);
+    }
+
+    /// Part `part`'s packet (a parts source).
+    pub fn push_part(&self, part: u64, samples: &[f32], format: Format, captured: Instant) {
         let spare = self.pool.try_lock().ok().and_then(|pool| pool.try_recv().ok());
         let mut buffer = spare.unwrap_or_default();
         buffer.clear();
         buffer.extend_from_slice(samples);
         let packet = Packet {
+            part,
             samples: buffer,
             format: resample::Format {
                 rate: format.rate,
@@ -140,6 +162,50 @@ impl TapSender {
         if let Err(TrySendError::Full(_)) = self.packets.try_send(packet) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// Part `part` ended: called after its last packet (from the same thread), so the packets
+    /// still queued are pushed before it leaves.
+    pub fn part_removed(&self, part: u64) {
+        let _ = self.removed.send(part);
+    }
+}
+
+/// A track's push: interleaved stereo frames and the first one's time since zero, ns.
+pub type Push = Box<dyn FnMut(&[f32], u64) + Send>;
+
+/// Where a tap's thread pushes.
+pub trait Out: Send + 'static {
+    /// The push of part `part`'s track (0 for a single stream), when its first samples come.
+    fn lane(&mut self, part: u64) -> Push;
+    /// Part `part` ended.
+    fn remove(&mut self, part: u64);
+}
+
+/// A single stream into a recording's input.
+struct Single(record::pipeline::AudioInput);
+
+impl Out for Single {
+    fn lane(&mut self, _part: u64) -> Push {
+        let input = self.0.clone();
+        Box::new(move |samples, pts| input.push(samples, pts))
+    }
+
+    fn remove(&mut self, _part: u64) {}
+}
+
+/// A parts source's input: each part joins its mix.
+struct Parts(record::pipeline::AudioInput);
+
+impl Out for Parts {
+    fn lane(&mut self, part: u64) -> Push {
+        self.0.add_part(part);
+        let input = self.0.clone();
+        Box::new(move |samples, pts| input.push_part(part, samples, pts))
+    }
+
+    fn remove(&mut self, part: u64) {
+        self.0.remove_part(part);
     }
 }
 
@@ -185,11 +251,18 @@ impl RecordTap {
     /// Starts a tap pushing into `track` (the recording's input for its source), whose times
     /// count from `zero` ([`record::pipeline::Recorder::zero`]).
     pub fn start(input: record::pipeline::AudioInput, zero: Instant, name: &str) -> std::io::Result<Self> {
-        Self::start_with(zero, name, move |samples, pts| input.push(samples, pts))
+        Self::start_with(zero, name, false, Single(input))
     }
 
-    fn start_with(zero: Instant, name: &str, push: impl FnMut(&[f32], u64) + Send + 'static) -> std::io::Result<Self> {
+    /// A tap on a parts source (`Track::parts`): its packets come by part
+    /// ([`TapSender::push_part`]), each part joining the input's mix at its first samples.
+    pub fn start_parts(input: record::pipeline::AudioInput, zero: Instant, name: &str) -> std::io::Result<Self> {
+        Self::start_with(zero, name, true, Parts(input))
+    }
+
+    fn start_with(zero: Instant, name: &str, parts: bool, out: impl Out) -> std::io::Result<Self> {
         let (packets, received) = sync_channel::<Packet>(PACKETS);
+        let (removed, removals) = channel::<u64>();
         let (give_back, pool) = sync_channel::<Vec<f32>>(PACKETS);
         for _ in 0..PACKETS {
             let _ = give_back.try_send(Vec::with_capacity(BUFFER_SAMPLES));
@@ -199,13 +272,24 @@ impl RecordTap {
         let thread = std::thread::Builder::new().name(format!("record-tap {name}")).spawn({
             let stop = Arc::clone(&stop);
             let ratio = Arc::clone(&ratio);
-            move || run(&received, &give_back, &stop, &ratio, zero, push)
+            move || {
+                Lanes {
+                    out,
+                    parts,
+                    zero,
+                    lanes: HashMap::new(),
+                    removed: HashSet::new(),
+                    out_buffer: Vec::new(),
+                }
+                .run(&received, &removals, &give_back, &stop, &ratio);
+            }
         })?;
         Ok(Self {
             sender: TapSender {
                 packets,
                 pool: Arc::new(Mutex::new(pool)),
                 dropped: Arc::new(AtomicU64::new(0)),
+                removed,
             },
             stop,
             ratio,
@@ -234,42 +318,104 @@ impl Drop for RecordTap {
     }
 }
 
-/// The tap's thread.
-fn run(
-    received: &Receiver<Packet>,
-    give_back: &SyncSender<Vec<f32>>,
-    stop: &AtomicBool,
-    ratio: &AtomicU64,
+/// One part's follower and track (the single stream's: part 0).
+struct Lane {
+    follower: Option<Follower>,
+    /// Made at the lane's first output: a part's track starts there.
+    track: Option<Track<Push>>,
+}
+
+/// The tap's thread: its lanes and where they push.
+struct Lanes<O: Out> {
+    out: O,
+    parts: bool,
     zero: Instant,
-    push: impl FnMut(&[f32], u64),
-) {
-    let origin = zero.checked_sub(BEFORE_ZERO).unwrap_or(zero);
-    let offset = zero.duration_since(origin).as_nanos() as i128;
-    let mut track = Track::new(push);
-    let mut follower: Option<Follower> = None;
-    let mut out = Vec::new();
-    while !stop.load(Ordering::Relaxed) {
-        match received.recv_timeout(POLL) {
-            Ok(packet) => {
-                if follower.as_ref().is_none_or(|f| f.input() != packet.format) {
-                    follower = Some(Follower::new(packet.format));
-                }
-                let follower = follower.as_mut().expect("made above");
-                let captured = packet.captured.saturating_duration_since(origin).as_nanos();
-                out.clear();
-                if let Some(pts) = follower.push(&packet.samples, u64::try_from(captured).unwrap_or(u64::MAX), &mut out)
-                {
-                    track.samples(i128::from(pts) - offset, &out);
-                }
-                ratio.store(follower.ratio().to_bits(), Ordering::Relaxed);
-                let _ = give_back.try_send(packet.samples);
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+    lanes: HashMap<u64, Lane>,
+    /// Parts removed: their late packets are dropped (ids are never reused).
+    removed: HashSet<u64>,
+    out_buffer: Vec<f32>,
+}
+
+impl<O: Out> Lanes<O> {
+    fn run(
+        &mut self,
+        received: &Receiver<Packet>,
+        removals: &Receiver<u64>,
+        give_back: &SyncSender<Vec<f32>>,
+        stop: &AtomicBool,
+        ratio: &AtomicU64,
+    ) {
+        if !self.parts {
+            // The single stream's track runs from the recording's zero.
+            let push = self.out.lane(0);
+            self.lanes.insert(
+                0,
+                Lane {
+                    follower: None,
+                    track: Some(Track::new(push)),
+                },
+            );
         }
-        if let Some(behind) = zero.elapsed().checked_sub(SILENCE_LAG) {
-            let frame = frame_at(behind.as_nanos() as i128);
-            track.fill(u64::try_from(frame).unwrap_or(0));
+        while !stop.load(Ordering::Relaxed) {
+            match received.recv_timeout(POLL) {
+                Ok(packet) => self.packet(packet, give_back, ratio),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            while let Ok(part) = removals.try_recv() {
+                // Its last packets were sent before the removal: push them first.
+                while let Ok(packet) = received.try_recv() {
+                    self.packet(packet, give_back, ratio);
+                }
+                self.remove(part);
+            }
+            if let Some(behind) = self.zero.elapsed().checked_sub(SILENCE_LAG) {
+                let frame = u64::try_from(frame_at(behind.as_nanos() as i128)).unwrap_or(0);
+                for track in self.lanes.values_mut().filter_map(|lane| lane.track.as_mut()) {
+                    track.fill(frame);
+                }
+            }
+        }
+    }
+
+    /// A packet into its part's lane, made at its first.
+    fn packet(&mut self, packet: Packet, give_back: &SyncSender<Vec<f32>>, ratio: &AtomicU64) {
+        let part = if self.parts { packet.part } else { 0 };
+        if !self.removed.contains(&part) {
+            let origin = self.zero.checked_sub(BEFORE_ZERO).unwrap_or(self.zero);
+            let offset = self.zero.duration_since(origin).as_nanos() as i128;
+            let lane = self.lanes.entry(part).or_insert(Lane {
+                follower: None,
+                track: None,
+            });
+            if lane.follower.as_ref().is_none_or(|f| f.input() != packet.format) {
+                lane.follower = Some(Follower::new(packet.format));
+            }
+            let follower = lane.follower.as_mut().expect("made above");
+            let captured = packet.captured.saturating_duration_since(origin).as_nanos();
+            self.out_buffer.clear();
+            if let Some(pts) = follower.push(
+                &packet.samples,
+                u64::try_from(captured).unwrap_or(u64::MAX),
+                &mut self.out_buffer,
+            ) {
+                let ns = i128::from(pts) - offset;
+                let out = &mut self.out;
+                let track = lane
+                    .track
+                    .get_or_insert_with(|| Track::starting(u64::try_from(frame_at(ns)).unwrap_or(0), out.lane(part)));
+                track.samples(ns, &self.out_buffer);
+            }
+            ratio.store(follower.ratio().to_bits(), Ordering::Relaxed);
+        }
+        let _ = give_back.try_send(packet.samples);
+    }
+
+    /// Part `part` ended: its input leaves the mix if it had joined.
+    fn remove(&mut self, part: u64) {
+        self.removed.insert(part);
+        if self.lanes.remove(&part).is_some_and(|lane| lane.track.is_some()) {
+            self.out.remove(part);
         }
     }
 }
@@ -342,14 +488,56 @@ mod tests {
         assert_eq!(lock(&pushes)[3..], [(12_000, 480, true), (12_480, 480, false)]);
     }
 
+    /// What a test's [`Out`] saw, in order.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Seen {
+        Add(u64),
+        Push {
+            part: u64,
+            ns: u64,
+            frames: usize,
+            loud: bool,
+        },
+        Remove(u64),
+    }
+
+    /// A test's [`Out`]: hands what it sees to a callback.
+    struct Recorded(Arc<dyn Fn(Seen) + Send + Sync>);
+
+    impl Out for Recorded {
+        fn lane(&mut self, part: u64) -> Push {
+            (self.0)(Seen::Add(part));
+            let seen = Arc::clone(&self.0);
+            Box::new(move |samples, ns| {
+                seen(Seen::Push {
+                    part,
+                    ns,
+                    frames: samples.len() / CHANNELS,
+                    loud: samples.iter().any(|s| *s != 0.0),
+                });
+            })
+        }
+
+        fn remove(&mut self, part: u64) {
+            (self.0)(Seen::Remove(part));
+        }
+    }
+
     #[test]
     fn a_tap_follows_its_packets_into_a_continuous_track() {
         let pushes = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&pushes);
         let zero = Instant::now();
-        let tap = RecordTap::start_with(zero, "test", move |samples: &[f32], ns: u64| {
-            lock(&seen).push((ns, samples.len() / CHANNELS));
-        })
+        let tap = RecordTap::start_with(
+            zero,
+            "test",
+            false,
+            Recorded(Arc::new(move |seen_now| {
+                if let Seen::Push { ns, frames, .. } = seen_now {
+                    lock(&seen).push((ns, frames));
+                }
+            })),
+        )
         .unwrap();
         let taps = Taps::default();
         taps.add(1, tap.sender());
@@ -373,6 +561,88 @@ mod tests {
             end += *frames as u64;
         }
         assert!(end >= 9000, "{end} frames");
+    }
+
+    /// Two parts: part 1 from 0 ms to 200 ms, part 2 from 100 ms on. Each joins at its first
+    /// samples with a track of its own, continuous from there; part 1's queued packets are pushed
+    /// before it leaves, and one sent after its removal is dropped.
+    #[test]
+    fn a_parts_tap_runs_a_lane_per_part() {
+        let log: Arc<Mutex<Vec<Seen>>> = Arc::default();
+        let seen = Arc::clone(&log);
+        let zero = Instant::now();
+        let tap = RecordTap::start_with(
+            zero,
+            "test",
+            true,
+            Recorded(Arc::new(move |event| lock(&seen).push(event))),
+        )
+        .unwrap();
+        let sender = tap.sender();
+        let format = Format {
+            rate: 48_000,
+            channels: 2,
+            sample: SampleFormat::F32,
+        };
+        let packet = [0.25; 960];
+        for n in 0..20u64 {
+            let at = zero + Duration::from_millis(10 * n);
+            sender.push_part(1, &packet, format, at);
+            if n >= 10 {
+                sender.push_part(2, &packet, format, at);
+            }
+        }
+        sender.part_removed(1);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !lock(&log).contains(&Seen::Remove(1)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // A packet after the removal is dropped.
+        sender.push_part(1, &packet, format, zero + Duration::from_millis(200));
+        // Silence fills part 2 from 200 ms behind real time (see SILENCE_LAG).
+        std::thread::sleep(Duration::from_millis(150));
+        drop(tap);
+        let log = lock(&log).clone();
+        let added: Vec<u64> = log
+            .iter()
+            .filter_map(|e| if let Seen::Add(part) = e { Some(*part) } else { None })
+            .collect();
+        assert_eq!(added, [1, 2], "{log:?}");
+        let removed = log.iter().position(|e| *e == Seen::Remove(1)).expect("part 1 removed");
+        for part in [1, 2] {
+            let pushes: Vec<(u64, usize, bool)> = log
+                .iter()
+                .filter_map(|e| match *e {
+                    Seen::Push {
+                        part: p,
+                        ns,
+                        frames,
+                        loud,
+                    } if p == part => Some((ns, frames, loud)),
+                    _ => None,
+                })
+                .collect();
+            let first = pushes[0].0;
+            let start = if part == 1 { 0 } else { 100_000_000 };
+            assert!(first.abs_diff(start) <= 1_000_000, "part {part} starts at {first} ns");
+            let mut end = u64::try_from(frame_at(i128::from(first))).unwrap();
+            for (ns, frames, _) in &pushes {
+                assert_eq!(*ns, time_of(end), "part {part} continuous: {pushes:?}");
+                end += *frames as u64;
+            }
+            let loud: usize = pushes.iter().filter(|p| p.2).map(|p| p.1).sum();
+            if part == 1 {
+                // 200 ms in, less the follower's interpolation frames; nothing after its removal.
+                assert!((9500..=9600).contains(&loud), "part 1: {loud} frames of sound");
+                let last = log
+                    .iter()
+                    .rposition(|e| matches!(e, Seen::Push { part: 1, .. }))
+                    .unwrap();
+                assert!(last < removed, "{log:?}");
+            } else {
+                assert!((4700..=4800).contains(&loud), "part 2: {loud} frames of sound");
+            }
+        }
     }
 
     /// The audio tracks of `path` (title, end in s, the decoded samples' RMS in each 10 ms).
@@ -498,8 +768,8 @@ mod tests {
             sources: vec![Source {
                 title: "Input".into(),
                 volume: 1.0,
+                parts: false,
             }],
-            system_parts: false,
         };
         let (sender, events) = std::sync::mpsc::channel();
         let sender = Mutex::new(sender);
@@ -587,6 +857,171 @@ mod tests {
             let silence = (90..110).find(|bin| rms[*bin] < 0.01).map(|bin| bin * 10);
             let sound = (190..210).find(|bin| rms[*bin] > 0.1).map(|bin| bin * 10);
             println!("{title:?}: ends {end:.3} s, silence from {silence:?} ms, sound again from {sound:?} ms");
+        }
+    }
+
+    /// A real app capture (Windows): `gst-launch-1.0`, started outside this process's tree, plays
+    /// a −80 dBFS tone (inaudible) from about 1 s to 3 s, then again from 3.5 s to 5 s as a new process: two parts join and leave an App
+    /// source's track, which stays continuous and silent outside them. Plays sound, so it is run
+    /// by hand: `cargo test -p capturax an_app_capture -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "plays an inaudible tone on the default output"]
+    fn an_app_capture_records_its_parts() {
+        use gst::prelude::*;
+        use platform::audio::{Capture, CaptureEvent, CaptureSamples, CaptureTarget};
+        use record::encoders::{Codec, Encoder, Vendor};
+        use record::pipeline::{Plan, RecordEvent, Recorder, Track as Source};
+
+        struct Feed(TapSender);
+        impl CaptureSamples for Feed {
+            fn on_samples(&self, part: u64, samples: &[f32], format: Format, captured: Instant) {
+                self.0.push_part(part, samples, format, captured);
+            }
+        }
+
+        const SECONDS: u64 = 6;
+        const PLAYS: [(u64, u64); 2] = [(1000, 3000), (3500, 5000)];
+        gst::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.mp4");
+        let plan = Plan {
+            path: path.clone(),
+            width: 320,
+            height: 180,
+            fps: 30,
+            input_format: capture::PixelFormat::Nv12,
+            input_memory: record::pipeline::InputMemory::System,
+            input_range: capture::Range::Limited,
+            encoder: Encoder {
+                codec: Codec::H264,
+                element: "x264enc",
+                vendor: Vendor::Software,
+            },
+            bitrate_kbps: 500,
+            sources: vec![Source {
+                title: "gst-launch-1.0".into(),
+                volume: 1.0,
+                parts: true,
+            }],
+        };
+        let (sender, events) = std::sync::mpsc::channel();
+        let sender = Mutex::new(sender);
+        let recorder = Recorder::start(plan, move |event| {
+            let _ = lock(&sender).send(event);
+        })
+        .unwrap();
+        let zero = recorder.zero();
+        let tap = RecordTap::start_parts(recorder.audio(0).unwrap(), zero, "test").unwrap();
+        let removed = tap.sender();
+        let seen: Arc<Mutex<Vec<(u64, CaptureEvent)>>> = Arc::default();
+        let log = Arc::clone(&seen);
+        let mut capture = Capture::open(
+            CaptureTarget::App("gst-launch-1.0".into()),
+            Arc::new(Feed(tap.sender())),
+            move |event| {
+                if let CaptureEvent::PartRemoved(part) = event {
+                    removed.part_removed(part);
+                }
+                lock(&log).push((zero.elapsed().as_millis() as u64, event));
+            },
+        );
+
+        let video = gst::parse::launch(
+            "videotestsrc ! video/x-raw,format=NV12,width=320,height=180,framerate=30/1 ! \
+             appsink name=out sync=false max-buffers=4",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let frames = video.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+        video.set_state(gst::State::Playing).unwrap();
+        let input = recorder.video();
+        // Started outside this process's tree (CapturaX's own tree is never captured), from a
+        // thread of its own: the start takes a while.
+        let tones = std::thread::spawn(move || {
+            for (from, to) in PLAYS {
+                if let Some(wait) = (zero + Duration::from_millis(from)).checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                let started = std::process::Command::new("powershell")
+                    .args([
+                        "-NoProfile",
+                        "-Command",
+                        "(Start-Process gst-launch-1.0.exe -WindowStyle Hidden -PassThru -ArgumentList \
+                         '-q audiotestsrc volume=0.0001 is-live=true ! wasapi2sink').Id",
+                    ])
+                    .output()
+                    .expect("powershell runs");
+                let pid = String::from_utf8_lossy(&started.stdout).trim().to_string();
+                if let Some(wait) = (zero + Duration::from_millis(to)).checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/PID", &pid])
+                    .output();
+            }
+        });
+        for frame in 0..SECONDS * 30 {
+            let at = zero + Duration::from_nanos(frame * 1_000_000_000 / 30);
+            if let Some(wait) = at.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            }
+            input.push(frames.pull_sample().unwrap().buffer_owned().unwrap(), at);
+        }
+        tones.join().unwrap();
+        capture.close();
+        std::thread::sleep(Duration::from_millis(100));
+        drop(tap);
+        std::thread::sleep(Duration::from_millis(50));
+        recorder.stop();
+        loop {
+            match events.recv_timeout(Duration::from_secs(10)).expect("Finished comes") {
+                RecordEvent::Finished => break,
+                RecordEvent::Failed(e) => panic!("recording failed: {e}"),
+                _ => {}
+            }
+        }
+        drop(recorder);
+        let _ = video.set_state(gst::State::Null);
+
+        let log = lock(&seen).clone();
+        println!("capture events (ms since zero): {log:?}");
+        let at = |added: bool| -> Vec<usize> {
+            log.iter()
+                .filter(|(_, e)| {
+                    if added {
+                        matches!(e, CaptureEvent::PartAdded(_))
+                    } else {
+                        matches!(e, CaptureEvent::PartRemoved(_))
+                    }
+                })
+                .map(|(ms, _)| *ms as usize / 10)
+                .collect()
+        };
+        let (added, removed) = (at(true), at(false));
+        assert_eq!((added.len(), removed.len()), (2, 2), "{log:?}");
+
+        let tracks = audio_tracks(&path);
+        assert_eq!(tracks.len(), 2, "the mix and the app");
+        for (title, end, rms) in &tracks {
+            assert!((end - SECONDS as f64).abs() <= 0.25, "{title:?} ends at {end:.3} s");
+            // A −80 dBFS sine has an RMS of 7e-5. Bins of 10 ms. Each part's sound comes about
+            // 100 ms after it joins and ends about 130 ms before it leaves (the process killed);
+            // those edges and the encoder's delay are left out.
+            let loud = |range: std::ops::Range<usize>| range.clone().all(|bin| rms[bin] > 3e-5);
+            let quiet = |range: std::ops::Range<usize>| range.clone().all(|bin| rms[bin] < 1e-5);
+            for part in 0..2 {
+                assert!(
+                    loud(added[part] + 25..removed[part] - 25),
+                    "{title:?} part {part}: {rms:?}"
+                );
+            }
+            assert!(
+                quiet(10..added[0] - 10) && quiet(removed[0] + 10..added[1] - 10) && quiet(removed[1] + 10..590),
+                "{title:?}: {rms:?}"
+            );
+            let first = rms.iter().position(|r| *r > 3e-5).map(|bin| bin * 10);
+            println!("{title:?}: ends {end:.3} s, first sound at {first:?} ms");
         }
     }
 }

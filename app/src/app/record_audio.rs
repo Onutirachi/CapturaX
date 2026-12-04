@@ -79,8 +79,7 @@ impl App {
         let idle = self.recordings.machine.is_idle();
         match ui {
             AudioUi::System(on) if idle => self.store.update(|s| s.recording.system = on),
-            // System has no track until T052: its volume is only saved.
-            AudioUi::SystemVolume(volume) => self.store.update(|s| s.recording.system_volume = volume.min(100)),
+            AudioUi::SystemVolume(volume) => self.set_system_volume(volume.min(100)),
             AudioUi::Volume(index, volume) => self.set_source_volume(index, volume.min(100)),
             AudioUi::Remove(index) if idle => self.store.update(|s| {
                 record_panel::remove_source(&mut s.recording, index);
@@ -102,6 +101,17 @@ impl App {
             AudioUi::System(_) | AudioUi::Remove(_) | AudioUi::Add(_) => {}
         }
         self.show_record_audio();
+    }
+
+    /// Saves System's volume and, while it is recorded, sends it to the recorder (FR-022).
+    fn set_system_volume(&mut self, volume: u8) {
+        self.store.update(|s| s.recording.system_volume = volume);
+        let Some(running) = &self.recordings.running else {
+            return;
+        };
+        if let Some(track) = crate::recording::system_index(&self.store.get().recording) {
+            running.recorder.set_volume(track, f32::from(volume) / 100.0);
+        }
     }
 
     /// Saves a source's volume and, while it is recorded, sends it to the recorder (FR-022).

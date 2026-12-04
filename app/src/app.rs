@@ -120,6 +120,11 @@ pub enum UserEvent {
         number: u64,
         event: platform::audio::CaptureEvent,
     },
+    /// An event of a recording's System or app capture, by its tap (recording research R10).
+    AppsCapture {
+        tap: u64,
+        event: platform::audio::CaptureEvent,
+    },
     /// The video thread's answer to screenshot `serial`, asked at `asked`: its frame, or none.
     Still {
         serial: u64,
@@ -3004,6 +3009,11 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::SoundSession(event) => {
                 if let Some(sound) = &mut self.sound {
                     sound.sound_session(event);
+                }
+            }
+            UserEvent::AppsCapture { tap, event } => {
+                if let Some(sound) = &mut self.sound {
+                    sound.apps_capture_event(tap, event);
                 }
             }
             UserEvent::Capture { number, event } => {

@@ -27,7 +27,13 @@ pub fn gb_per_hour(video_kbps: u32, audio_tracks: u32) -> f64;
 /// FR-028: "CapturaX 2026-12-01 15-33-08.mp4", " (2)" when taken.
 pub fn file_name(now: LocalTime, exists: impl Fn(&str) -> bool) -> String;
 
-pub struct Track { pub title: String, pub volume: f32 }   // 0.0–1.0
+pub struct Track {
+    pub title: String,
+    pub volume: f32,   // 0.0–1.0
+    /// Summed from parts (Windows System and apps, Linux apps; research R10, R11): the source's
+    /// own `audiomixer` with a live silence, so the track runs while no part plays.
+    pub parts: bool,
+}
 pub struct Plan {
     pub path: PathBuf,
     pub width: u32, pub height: u32, pub fps: u32,
@@ -41,9 +47,6 @@ pub struct Plan {
     pub encoder: Encoder, pub bitrate_kbps: u32,
     /// Index 0 is System when on; the mix ("Mix") is made by the pipeline, first in the file.
     pub sources: Vec<Track>,
-    /// The first source is System summed from parts (Windows, research R10): System's own
-    /// `audiomixer` with a live silence, so the track runs while no part plays.
-    pub system_parts: bool,
 }
 
 pub enum RecordEvent {
@@ -80,8 +83,9 @@ impl Recorder {
 }
 // Dropping a Recorder without `stop()` keeps every fragment written (F22).
 
-/// System's parts (`system_parts`; ignored on a single-stream input, whose `push` a parts input
-/// ignores in turn). A part is an `appsrc` into System's mixer, added and released while playing.
+/// A parts source's parts (`Track::parts`; ignored on a single-stream input, whose `push` a parts
+/// input ignores in turn). A part is an `appsrc` into the source's mixer, added and released while
+/// playing.
 impl AudioInput {
     pub fn add_part(&self, id: u64);                       // an id in use, or after stop(): ignored
     pub fn push_part(&self, id: u64, samples: &[f32], pts: u64);   // as push; unknown id ignored

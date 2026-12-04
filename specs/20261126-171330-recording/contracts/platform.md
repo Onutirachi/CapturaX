@@ -98,6 +98,8 @@ pub trait Samples: Send + Sync {
     fn fill(&self, out: &mut [f32], format: Format);
 }
 
+/// System comes in parts: Windows (one per app), not Linux (one stream from its sink).
+pub const SYSTEM_IN_PARTS: bool;
 pub enum CaptureTarget {
     /// An audio input endpoint, shared mode.
     Input(String),

@@ -23,7 +23,6 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(5);
 /// How long a start waits for its first frame out of the encoder before it fails (FR-028).
 pub const START_LIMIT: Duration = Duration::from_secs(5);
 /// The System track's title (FR-021).
-#[expect(dead_code, reason = "System records from T052")]
 pub const SYSTEM_TITLE: &str = "System";
 
 /// The folder for `[recording] folder` (data-model.md "Settings", research R16): the path, or the
@@ -118,8 +117,6 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
         encoder,
         bitrate_kbps,
         sources: tracks(settings),
-        // System joins the plan in T052.
-        system_parts: false,
     })
 }
 
@@ -263,33 +260,81 @@ pub fn window_fps(window: &platform::capture::Window, screens: &[platform::captu
         .map_or(0, |screen| screen.refresh_hz)
 }
 
-/// The sources recorded now, in track order (FR-021): the inputs of the list. System and the
-/// apps' sources join in T052, when their sound can be captured; until then a track nothing feeds
-/// is left out of the plan.
-pub fn recorded_sources(settings: &settings::Recording) -> impl Iterator<Item = &settings::AudioSource> {
+/// A source of the recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded<'a> {
+    /// Every app but the excluded ones and those with a source of their own (FR-019).
+    System,
+    /// An entry of the list: an input or an app.
+    Source(&'a settings::AudioSource),
+}
+
+impl Recorded<'_> {
+    /// Summed from parts in the recorder (`Track::parts`, research R10, R11): System on Windows
+    /// (one stream per app) and an app everywhere (one stream per process tree, or per node).
+    /// Linux System is one stream, from the app's own sink.
+    pub fn parts(self) -> bool {
+        match self {
+            Recorded::System => platform::audio::SYSTEM_IN_PARTS,
+            Recorded::Source(source) => source.kind == settings::AudioSourceKind::App,
+        }
+    }
+}
+
+/// The sources recorded, in track order (FR-021): System when on, then the list in order.
+pub fn recorded_sources(settings: &settings::Recording) -> impl Iterator<Item = Recorded<'_>> {
     settings
-        .sources
-        .iter()
-        .filter(|source| source.kind == settings::AudioSourceKind::Input)
+        .system
+        .then_some(Recorded::System)
+        .into_iter()
+        .chain(settings.sources.iter().map(Recorded::Source))
 }
 
 /// The tracks of [`recorded_sources`], each with its name as its title. The mix, first in the
 /// file, is made by the pipeline.
 pub fn tracks(settings: &settings::Recording) -> Vec<Track> {
     recorded_sources(settings)
-        .map(|source| Track {
-            title: source.name.clone(),
-            volume: f32::from(source.volume.min(100)) / 100.0,
+        .map(|recorded| {
+            let (title, volume) = match recorded {
+                Recorded::System => (SYSTEM_TITLE.to_string(), settings.system_volume),
+                Recorded::Source(source) => (source.name.clone(), source.volume),
+            };
+            Track {
+                title,
+                volume: f32::from(volume.min(100)) / 100.0,
+                parts: recorded.parts(),
+            }
         })
         .collect()
 }
 
 /// The plan's source number (`Recorder::set_volume`, `Recorder::audio`) of the list's source at
-/// `index`; none for a source that is not recorded (FR-022). The list is locked while recording,
-/// so the numbers hold from Start to the end.
+/// `index`; none past the list. The list and System's switch are locked while recording, so the
+/// numbers hold from Start to the end.
 pub fn recorded_index(settings: &settings::Recording, index: usize) -> Option<usize> {
-    let source = settings.sources.get(index)?;
-    recorded_sources(settings).position(|recorded| std::ptr::eq(recorded, source))
+    (index < settings.sources.len()).then(|| index + usize::from(settings.system))
+}
+
+/// System's source number; none when System is off.
+pub fn system_index(settings: &settings::Recording) -> Option<usize> {
+    settings.system.then_some(0)
+}
+
+/// The apps System leaves out (FR-019): the excluded keys, then the keys of the apps with a
+/// source of their own, each once.
+pub fn system_exclude(settings: &settings::Recording) -> Vec<String> {
+    let own = settings
+        .sources
+        .iter()
+        .filter(|source| source.kind == settings::AudioSourceKind::App)
+        .map(|source| &source.id);
+    let mut keys: Vec<String> = Vec::new();
+    for key in settings.exclude.iter().chain(own) {
+        if !keys.contains(key) {
+            keys.push(key.clone());
+        }
+    }
+    keys
 }
 
 /// What stopped a recording.
@@ -928,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tracks_are_the_inputs_in_order_until_system_and_apps_record() {
+    fn the_tracks_are_system_then_the_list_in_order() {
         let mut settings = settings::Recording {
             system_volume: 80,
             sources: vec![
@@ -941,27 +986,32 @@ mod tests {
         let titles = |settings: &settings::Recording| {
             tracks(settings)
                 .into_iter()
-                .map(|t| (t.title, t.volume))
+                .map(|t| (t.title, t.volume, t.parts))
                 .collect::<Vec<_>>()
         };
+        // System, on by default, is the first source (the second track, after the mix).
+        assert!(settings.system);
         assert_eq!(
             titles(&settings),
             [
-                ("HDMI (ezcap Live GAMER ULTRA)".to_string(), 1.0),
-                ("Microphone".to_string(), 0.0),
+                ("System".to_string(), 0.8, platform::audio::SYSTEM_IN_PARTS),
+                ("HDMI (ezcap Live GAMER ULTRA)".to_string(), 1.0, false),
+                ("Discord".to_string(), 0.5, true),
+                ("Microphone".to_string(), 0.0, false),
             ]
         );
-        // System, on by default, has no track until T052.
-        assert!(settings.system);
         settings.system = false;
-        assert_eq!(titles(&settings).len(), 2);
+        assert_eq!(titles(&settings)[0].0, "HDMI (ezcap Live GAMER ULTRA)");
+        assert_eq!(titles(&settings).len(), 3);
         settings.sources.clear();
         assert!(tracks(&settings).is_empty());
+        settings.system = true;
+        assert_eq!(titles(&settings).len(), 1);
     }
 
     #[test]
     fn a_list_index_maps_to_its_recorded_source() {
-        let settings = settings::Recording {
+        let mut settings = settings::Recording {
             sources: vec![
                 source(AudioSourceKind::Input, "HDMI (ezcap Live GAMER ULTRA)", 100),
                 source(AudioSourceKind::App, "Discord", 50),
@@ -969,8 +1019,30 @@ mod tests {
             ],
             ..Default::default()
         };
-        let mapped: Vec<Option<usize>> = (0..4).map(|i| recorded_index(&settings, i)).collect();
-        assert_eq!(mapped, [Some(0), None, Some(1), None]);
+        let mapped = |settings: &settings::Recording| (0..4).map(|i| recorded_index(settings, i)).collect::<Vec<_>>();
+        assert_eq!(mapped(&settings), [Some(1), Some(2), Some(3), None]);
+        assert_eq!(system_index(&settings), Some(0));
+        settings.system = false;
+        assert_eq!(mapped(&settings), [Some(0), Some(1), Some(2), None]);
+        assert_eq!(system_index(&settings), None);
+    }
+
+    #[test]
+    fn system_leaves_out_the_excluded_apps_and_those_with_a_source() {
+        let mut discord = source(AudioSourceKind::App, "Discord", 100);
+        discord.id = "discord".into();
+        let mut spotify = source(AudioSourceKind::App, "Spotify", 100);
+        spotify.id = "spotify".into();
+        let mut settings = settings::Recording {
+            exclude: vec!["discord".into(), "obs64".into()],
+            sources: vec![discord, source(AudioSourceKind::Input, "Microphone", 100), spotify],
+            ..Default::default()
+        };
+        assert_eq!(system_exclude(&settings), ["discord", "obs64", "spotify"]);
+        settings.exclude.clear();
+        assert_eq!(system_exclude(&settings), ["discord", "spotify"]);
+        settings.sources.clear();
+        assert!(system_exclude(&settings).is_empty());
     }
 
     #[test]

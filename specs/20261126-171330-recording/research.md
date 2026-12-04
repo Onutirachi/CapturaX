@@ -471,8 +471,11 @@ the excluded apps, the apps with a source of their own, and CapturaX (FR-019).
 - A new session during a recording adds a stream for its app within one audio period of the
   notification; a stream whose process exits ends by itself.
 - The streams are summed in the recording pipeline: each is an `appsrc` into a System
-  `audiomixer`, whose output is the System source (its own volume and tee, R3). Every process
-  loopback stream runs on the audio engine's clock, so they share one rate follower.
+  `audiomixer`, whose output is the System source (its own volume and tee, R3). The parts'
+  packets are not aligned with each other, so each part has its own rate follower; they run in
+  one tap thread per capture and converge to the same rate (every process loopback stream runs
+  on the audio engine's clock). An app with its own source is summed from parts the same way
+  (one per captured tree, and a new one when the app restarts).
 - An app with its own source (FR-018) is one include stream, never in System.
 - Linked to the spec's assumption: Windows can leave out only one process tree per stream (the
   exclude mode); include mode per app has no such limit.

@@ -10,9 +10,9 @@
 //!                                          ┘           mp4mux fragment-duration=1000 ! filesink
 //! ```
 //!
-//! System summed from parts (`Plan::system_parts`, research R10) has a mixer in place of its
-//! `appsrc`: `audiotestsrc wave=silence ! audiomixer`, with one `appsrc` per part linked in and
-//! released while recording.
+//! A source summed from parts (`Track::parts`: System or an app, research R10) has a mixer in
+//! place of its `appsrc`: `audiotestsrc wave=silence ! audiomixer`, with one `appsrc` per part
+//! linked in and released while recording.
 //!
 //! Every buffer's `pts` is its time since the recording's zero ([`Recorder::zero`]) on the
 //! monotonic clock, and the pipeline's base time is set to that zero on GStreamer's system clock
@@ -62,6 +62,9 @@ pub struct Track {
     pub title: String,
     /// 0.0–1.0.
     pub volume: f32,
+    /// Summed from parts (System or an app, research R10): the input takes
+    /// [`AudioInput::add_part`] and its kin, and the track runs silent while no part plays.
+    pub parts: bool,
 }
 
 /// Where the video input's frames are.
@@ -91,9 +94,6 @@ pub struct Plan {
     /// The sources in track order (System first when on); the mix is made by the pipeline and is
     /// first in the file. Empty: video only.
     pub sources: Vec<Track>,
-    /// The first source is System summed from parts (Windows, research R10): its input takes
-    /// [`AudioInput::add_part`] and its kin, and the track runs silent while no part plays.
-    pub system_parts: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,15 +174,15 @@ enum Feed {
 impl AudioInput {
     /// Interleaved 48 kHz stereo samples whose first frame is at `pts` ns since the recording's
     /// zero ([`Recorder::zero`]), as the follower stamps them (research R2). Ignored by an input
-    /// made of parts ([`Plan::system_parts`]): its samples come by part.
+    /// made of parts ([`Track::parts`]): its samples come by part.
     pub fn push(&self, samples: &[f32], pts: u64) {
         match &self.feed {
             Feed::Single(source) => push_samples(source, samples, pts),
-            Feed::Parts(_) => log::debug!("record: a push into System's parts without a part"),
+            Feed::Parts(_) => log::debug!("record: a push into a parts source without a part"),
         }
     }
 
-    /// A part joins System's mix (a process loopback stream, research R10) while recording; an
+    /// A part joins the source's mix (a process loopback stream, research R10) while recording; an
     /// id already in use, or one after `stop()`, is ignored. Only for an input made of parts.
     pub fn add_part(&self, id: u64) {
         if let Feed::Parts(parts) = &self.feed {
@@ -197,7 +197,7 @@ impl AudioInput {
         }
     }
 
-    /// Part `id` leaves System's mix: what it pushed is still mixed, then its input is released.
+    /// Part `id` leaves the source's mix: what it pushed is still mixed, then its input is released.
     pub fn remove_part(&self, id: u64) {
         if let Feed::Parts(parts) = &self.feed {
             parts.remove(id);
@@ -234,7 +234,7 @@ fn push_samples(source: &gst_app::AppSrc, samples: &[f32], pts: u64) {
     }
 }
 
-/// System summed from parts (research R10): one `appsrc` per part into System's own mixer, which
+/// A source summed from parts (research R10): one `appsrc` per part into its own mixer, which
 /// also mixes a live silence so the track runs on while no part plays.
 struct Parts {
     pipeline: gst::Pipeline,
@@ -265,10 +265,10 @@ impl Parts {
         }
         match self.link() {
             Ok(part) => {
-                log::info!("record: System part {id} added");
+                log::info!("record: parts: part {id} added");
                 state.live.insert(id, part);
             }
-            Err(e) => log::warn!("record: System part {id} not added: {e}"),
+            Err(e) => log::warn!("record: parts: part {id} not added: {e}"),
         }
     }
 
@@ -310,7 +310,7 @@ impl Parts {
     fn remove(&self, id: u64) {
         let mut state = self.state.lock().expect("the parts' lock");
         if let Some(part) = state.live.remove(&id) {
-            log::info!("record: System part {id} removed");
+            log::info!("record: parts: part {id} removed");
             let _ = part.source.end_of_stream();
             state.ending.push(part);
         }
@@ -827,9 +827,9 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
     // Each source: its volume, then its own track and its share of the mix.
     let mut audio = Vec::new();
     let mut volumes = Vec::new();
-    for (index, track) in plan.sources.iter().enumerate() {
-        let (input, feed) = if index == 0 && plan.system_parts {
-            let (output, parts) = system_mixer(&pipeline)?;
+    for track in &plan.sources {
+        let (input, feed) = if track.parts {
+            let (output, parts) = parts_mixer(&pipeline)?;
             (output, Feed::Parts(Arc::new(parts)))
         } else {
             let source = source(&audio_caps());
@@ -865,9 +865,9 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
     })
 }
 
-/// System's own mixer (research R10): a live silence, then the parts as they come. Returns its
-/// output (System's caps) and the parts.
-fn system_mixer(pipeline: &gst::Pipeline) -> Result<(gst::Element, Parts), RecordError> {
+/// A parts source's own mixer (research R10): a live silence, then the parts as they come. Returns its
+/// output (the source's caps) and the parts.
+fn parts_mixer(pipeline: &gst::Pipeline) -> Result<(gst::Element, Parts), RecordError> {
     let silence = make("audiotestsrc")?;
     silence.set_property_from_str("wave", "silence");
     silence.set_property("is-live", true);

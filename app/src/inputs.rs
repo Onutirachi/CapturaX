@@ -119,6 +119,13 @@ impl InputHub {
         (tap, self.settle(now))
     }
 
+    /// A tap number for a tap the hub does not route (System's and the apps', data-model.md
+    /// "Audio routing"), so every tap's number is unique.
+    pub fn reserve_tap(&mut self) -> TapId {
+        self.next_tap += 1;
+        self.next_tap
+    }
+
     /// The tap leaves; a capture stream no tap reads any more closes. Its route is not sent: the
     /// caller drops the tap.
     pub fn remove_tap(&mut self, tap: TapId, now: Instant) -> Vec<Command> {

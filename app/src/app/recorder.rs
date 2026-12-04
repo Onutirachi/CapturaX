@@ -9,8 +9,10 @@
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
+use platform::audio::CaptureTarget;
 use record::encoders::{self, Codec, Encoder, Vendor};
 use record::pipeline::{CopyHandle, RecordError, RecordEvent, Recorder};
+use settings::AudioSourceKind;
 use slint::Global;
 
 use super::device_source::{HeldDevice, Prepared};
@@ -18,7 +20,7 @@ use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
 use crate::inputs::TapId;
 use crate::notices::EventNotice;
-use crate::recording::{self, Command, Event, Saved, StartFacts, VideoChoice};
+use crate::recording::{self, Command, Event, Recorded, Saved, StartFacts, VideoChoice};
 use crate::stats::{RecordClock, RecordPlan, RecordSample};
 use crate::ui::Record;
 
@@ -278,8 +280,8 @@ impl App {
     }
 
     /// The source-attach hook: the chosen sources feed the recorder just built (`OpenSources`):
-    /// the video source, and each input of the plan's tracks into its audio input (T052 adds
-    /// System and the apps).
+    /// the video source, and each of the plan's audio sources into its input: an input through
+    /// the hub, System and the apps through captures of their own.
     fn attach_sources(&mut self) {
         self.attach_device();
         self.attach_screen();
@@ -291,11 +293,24 @@ impl App {
         let Some(sound) = &mut self.sound else {
             return;
         };
-        for (index, source) in recording::recorded_sources(&settings.recording).enumerate() {
+        for (index, recorded) in recording::recorded_sources(&settings.recording).enumerate() {
             let Some(input) = recorder.audio(index) else {
                 continue;
             };
-            if let Some(tap) = sound.record_input(&source.id, input, recorder.zero()) {
+            let zero = recorder.zero();
+            let tap = match recorded {
+                Recorded::System => {
+                    let exclude = recording::system_exclude(&settings.recording);
+                    sound.record_apps(CaptureTarget::System { exclude }, input, zero, recorded.parts())
+                }
+                Recorded::Source(source) => match source.kind {
+                    AudioSourceKind::Input => sound.record_input(&source.id, input, zero),
+                    AudioSourceKind::App => {
+                        sound.record_apps(CaptureTarget::App(source.id.clone()), input, zero, recorded.parts())
+                    }
+                },
+            };
+            if let Some(tap) = tap {
                 self.recordings.inputs.push((index, tap));
             }
         }

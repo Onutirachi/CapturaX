@@ -311,6 +311,10 @@ impl Drop for Session {
     }
 }
 
+/// Whether a [`CaptureTarget::System`] capture comes in parts: Windows one per app (research
+/// R10); Linux one stream from the app's own sink (R11). An app's capture always does.
+pub const SYSTEM_IN_PARTS: bool = cfg!(windows);
+
 /// What a capture records (recording contracts/platform.md "Audio capture").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureTarget {

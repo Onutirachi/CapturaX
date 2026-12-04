@@ -41,9 +41,9 @@ fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
             .map(|(title, volume)| Track {
                 title: title.to_string(),
                 volume: *volume,
+                parts: false,
             })
             .collect(),
-        system_parts: false,
     }
 }
 
@@ -546,7 +546,7 @@ fn tone(start_ns: u64) -> Vec<f32> {
 }
 
 #[test]
-fn system_parts_join_and_leave_while_recording() {
+fn parts_join_and_leave_while_recording() {
     // System summed from parts (task T051): part 1 sounds from 1 s to 3 s; part 2 is added as part 1
     // leaves (its input released at once if the mixer had drained it), sounds from 3.5 s to 5 s.
     const SECONDS: u64 = 6;
@@ -554,7 +554,7 @@ fn system_parts_join_and_leave_while_recording() {
     gst::init().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 360, 30, &[("System", 1.0)]);
-    plan.system_parts = true;
+    plan.sources[0].parts = true;
     let path = plan.path.clone();
     let video = Pulled::new("videotestsrc pattern=ball ! video/x-raw,format=NV12,width=640,height=360,framerate=30/1");
     let (sender, events) = mpsc::channel();

@@ -175,6 +175,15 @@ the track already has are cut, a gap is filled with silence, and when no samples
 a disconnected one, a handover) silence is pushed up to 200 ms behind real time, so the mux never
 waits for a track.
 
+System (when on) and each `App` source open a `Capture` of their own, not through the hub
+(`CaptureTarget::System { exclude }` with `recording.exclude` plus the `App` sources' keys, or
+`CaptureTarget::App(key)`), one tap thread each. A parts source (`Track::parts`) gives each part
+its own follower and track, the track starting at the part's first sample and filled with silence
+as above; `PartAdded` and `PartRemoved` reach the tap thread in order with the part's samples
+(the platform sends them from the part's own thread) and become `add_part`/`remove_part`. A
+capture that fails is not retried: its track stays silent. The track order is System, then the
+list's sources (inputs and apps) in order.
+
 ## Recording status (UI)
 
 | Place | Idle | Recording |
