@@ -618,9 +618,10 @@ them with a game focused.
 Latency budget (constitution I): recording must not slow the preview. **What**: the preview's frame
 ready → presented time and dropped frames (spec #3 FR-018) with a recording running against the
 same run without it, and the glass-to-glass delay of spec #3 SC-001 once with a recording running.
-**How**: 10 minutes of the ezcap with the PS5 at 1080p60, recording that device at 1080p60 H.264
-automatic bitrate with System and the card's audio, windowed and fullscreen, on both systems; and on
-Windows the same while recording a screen at 1440p or 1080p60.
+**How**: 5 minutes of each run, the ezcap with the PS5 at 1080p60, recording that device at 1080p60
+H.264 automatic bitrate with System and the card's audio, windowed and fullscreen, on both systems; and
+on Windows the same while recording a screen at 1440p or 1080p60. The runs are scripted by the agent
+and batched into as few sessions as possible, since they hold the PC (maintainer, 2026-12-04).
 
 - **SC-001**: With recording running, the preview's median frame ready → presented time grows by
   at most 0.5 ms and its p95 by at most 1 ms, no frame is dropped that is not dropped without
@@ -633,8 +634,8 @@ Windows the same while recording a screen at 1440p or 1080p60.
   kill in VLC, the system's own player and a browser; a stopped recording ends within 2 s, its
   plain MP4 is ready within 2 s plus the time to copy the file once, and it plays and seeks
   (sound kept) in VLC, the system's own player and a browser (H.264).
-- **SC-005**: With automatic bitrate, the size after 10 minutes of game footage is within ±15% of
-  the estimate.
+- **SC-005**: With automatic bitrate, the size after 10 minutes of game footage (a game, or a
+  gameplay video played on the PS5) is within ±15% of the estimate.
 - **SC-006**: In 10 tries each: an excluded app is in no track; an app with its own source is only
   in its track and the mix; a volume change is heard in the file within 200 ms; each track carries
   its source's name.

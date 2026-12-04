@@ -44,7 +44,7 @@ file with the software encoder and check tracks, titles, duration and the killed
 | 10 | Add Spotify as its own source; Choose apps | Spotify **Own track**, switch disabled; Spotify only in its track and the mix (SC-006) |
 | 11 | Move a volume while recording | Heard in the file within 200 ms; everything else locked (US3 #4) |
 | 12 | Quality: device not in preview, preview's device, a screen; Codec list; Bitrate 8 Mbps | Mode menu as the toolbar's; locks with "In use by the preview"; Resolution/FPS for screens; codecs tagged NVIDIA (HEVC, AV1 on Windows); estimate updates (US4) |
-| 13 | 10 min of game, automatic bitrate | Size within ±15% of the estimate (SC-005) |
+| 13 | 10 min of game (or a gameplay video on the PS5), automatic bitrate; the long block's recording | Size within ±15% of the estimate (SC-005) |
 | 14 | Force software (`CAPTURAX_ENCODER=software`), record 1080p30 | Works; Codec lists only H.264 Software (SC-010) |
 | 15 | Set Recording screenshot to Ctrl+Shift+F8 (shared); press while recording and while not | Two PNGs while recording, one when not (US5 #5, #6) |
 | 16 | Tray: Record, then Stop recording; window minimized and in the tray | Panel opens on the main window; badge while minimized (US5 #3, #4) |
@@ -53,7 +53,11 @@ file with the software encoder and check tracks, titles, duration and the killed
 
 ## Latency (SC-001) and sync (SC-003)
 
-Windows and CachyOS, ezcap at 1080p60, 10 min each, windowed and fullscreen:
+Windows and CachyOS, ezcap at 1080p60, 5 min each, windowed and fullscreen. The agent scripts the
+runs (hotkeys, F11, timers) and batches them into one **long block** per system, since they hold
+the PC (maintainer, 2026-12-04): 5 min windowed and 5 min fullscreen without recording, then one
+10-minute recording (5 min windowed, F11, 5 min fullscreen) that also gives SC-005's file; the PS5
+plays a gameplay video, so nobody needs to play:
 
 ```sh
 capturax --stats                     # baseline, no recording
