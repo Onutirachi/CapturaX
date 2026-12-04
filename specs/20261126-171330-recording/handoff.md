@@ -18,7 +18,8 @@ systems, its GUI run on CachyOS deferred to the final Linux block. T043 and T043
 checked by hand on Windows (see below); not yet built on CachyOS. T044 is done on Windows (with a
 fix folded into T040's commit: a missing screen's reopen retried). US3: T046 is done (Windows;
 not yet built on CachyOS); T048 is done (pure, green on Windows); T049 is done (Windows, real run; Linux stub not yet built on CachyOS). T051 is done (pure recorder
-work, green on Windows; not yet built on CachyOS). The CachyOS clone is at T041's docs commit **with T042's
+work, green on Windows; not yet built on CachyOS). T052 is done (Windows: tests and a real app
+capture into a file; not yet built on CachyOS, where System and apps stay silent until T050). The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -31,7 +32,37 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T051)
+## Done (2026-12-04, T052)
+
+- Spec first: the recorder's parts moved from `Plan.system_parts` to `Track.parts` (an app's
+  source comes in parts too on Windows: one per captured tree, a new one when it restarts); one
+  follower per part in one tap thread per capture (the parts' packets are not aligned), not one
+  shared follower; `platform::audio::SYSTEM_IN_PARTS` (Windows true; Linux System is one stream
+  from its sink). research R10, data-model "Audio routing", contracts record.md and platform.md,
+  tasks T052 updated.
+- app/src/recording.rs: `Recorded::{System, Source}`, `recorded_sources` (System when on, then
+  the whole list in order), `tracks` (System titled "System" at `system_volume`; `parts` from
+  `Recorded::parts`), `recorded_index` (index + 1 with System), `system_index`, `system_exclude`
+  (`exclude` then the App sources' keys, each once).
+- app/src/sound/tap.rs: `RecordTap::start_parts`; the thread runs lanes (`Lanes`, `Out`): a
+  follower and a `Track` per part, the track starting at the part's first sample
+  (`Track::starting`), filled with silence like a single tap; `TapSender::push_part` and
+  `part_removed` (the queued packets are pushed first, later ones dropped). app/src/sound.rs:
+  `record_apps(target, input, zero, parts)` opens a `Capture` of its own (not the hub's;
+  `InputHub::reserve_tap` numbers it); `PartRemoved` goes straight to the tap from the part's
+  thread; other events as `UserEvent::AppsCapture`; an error leaves the track silent; closes are
+  waited for only at quit. app/src/app/recorder.rs attaches System, inputs and apps in track
+  order; System's volume reaches the recorder while recording (record_audio.rs).
+- Tests: tracks and index mapping, exclusions, a two-part tap; ignored
+  `an_app_capture_records_its_parts` (Windows, real: `cargo test -p capturax an_app_capture --
+  --ignored --nocapture`, an inaudible −80 dBFS `gst-launch-1.0` tone started outside the test's
+  tree, since CapturaX's own tree is never captured). Run 2026-12-04: parts 1346–3218 ms and
+  3798–5200 ms, the track and the mix continuous to 6.12 s, sound inside the parts, silence
+  outside. fmt, clippy `-D warnings`, the workspace's tests green on Windows (814, 7 ignored).
+- Not done here: the panel's apps button, the Apps group of **+ Add** and Choose apps (T053,
+  T054); a check of the whole app recording System (T055).
+
+## Done before that (2026-12-04, T051)
 
 - Built in crates/record/src/pipeline.rs: `Plan.system_parts` (the first source is System summed
   from parts). System's input is then its own `audiomixer` (latency 200 ms, as the Mix) fed by a
@@ -873,8 +904,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: US3 on Windows (T052–T055; T053a after T053), then US4. Build T043, T043a,
-T044's fix, T046, T048, T049 and T051 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
+Next: US3 on Windows (T053–T055; T053a after T053), then US4. Build T043, T043a,
+T044's fix, T046, T048, T049, T051 and T052 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
