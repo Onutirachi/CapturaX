@@ -118,6 +118,8 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
         encoder,
         bitrate_kbps,
         sources: tracks(settings),
+        // System joins the plan in T052.
+        system_parts: false,
     })
 }
 

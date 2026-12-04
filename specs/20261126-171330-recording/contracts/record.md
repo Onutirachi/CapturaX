@@ -41,7 +41,9 @@ pub struct Plan {
     pub encoder: Encoder, pub bitrate_kbps: u32,
     /// Index 0 is System when on; the mix ("Mix") is made by the pipeline, first in the file.
     pub sources: Vec<Track>,
-    // T051 adds `system_parts: bool` (Windows System summed from parts, research R10).
+    /// The first source is System summed from parts (Windows, research R10): System's own
+    /// `audiomixer` with a live silence, so the track runs while no part plays.
+    pub system_parts: bool,
 }
 
 pub enum RecordEvent {
@@ -68,8 +70,7 @@ impl Recorder {
     pub fn video(&self) -> VideoInput;            // Clone + Send; push(buffer, captured)
     /// Audio in: 48 kHz stereo f32 with its pts in ns since `zero()` (the follower's output,
     /// research R2); none past the last source.
-    pub fn audio(&self, source: usize) -> Option<AudioInput>;   // Clone + Send; push(samples, pts);
-                                                                // T051: add_part(id) / remove_part(id)
+    pub fn audio(&self, source: usize) -> Option<AudioInput>;   // Clone + Send; push(samples, pts)
     pub fn set_volume(&self, source: usize, volume: f32);   // FR-022, from the next buffer
     /// The next frame before the encoder, downloaded (FR-036, research R18; T063).
     pub fn still(&self, on_still: impl FnOnce(capture::Still) + Send + 'static);
@@ -78,6 +79,15 @@ impl Recorder {
     pub fn stats(&self) -> RecordStats;           // contracts/stats.md
 }
 // Dropping a Recorder without `stop()` keeps every fragment written (F22).
+
+/// System's parts (`system_parts`; ignored on a single-stream input, whose `push` a parts input
+/// ignores in turn). A part is an `appsrc` into System's mixer, added and released while playing.
+impl AudioInput {
+    pub fn add_part(&self, id: u64);                       // an id in use, or after stop(): ignored
+    pub fn push_part(&self, id: u64, samples: &[f32], pts: u64);   // as push; unknown id ignored
+    /// What the part pushed is still mixed; its input is released once the mixer drained it.
+    pub fn remove_part(&self, id: u64);
+}
 
 /// FR-028, research R3: copies a stopped recording into a plain MP4 without re-encoding (track
 /// order and titles kept) through `part_path(path)` (`.<name>.part` in the same folder), then

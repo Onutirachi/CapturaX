@@ -43,6 +43,7 @@ fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
                 volume: *volume,
             })
             .collect(),
+        system_parts: false,
     }
 }
 
@@ -197,6 +198,8 @@ struct Read {
     /// Decoded audio's sum of squares and sample count.
     squares: f64,
     samples: u64,
+    /// The same per [`WINDOW_NS`] of the track's time.
+    windows: Vec<(f64, u64)>,
 }
 
 impl Read {
@@ -207,7 +210,17 @@ impl Read {
     fn seconds(&self) -> f64 {
         self.end as f64 / 1e9
     }
+
+    /// The loudness of window `index`.
+    fn window_rms(&self, index: usize) -> f64 {
+        self.windows
+            .get(index)
+            .map_or(0.0, |(squares, samples)| (squares / (*samples).max(1) as f64).sqrt())
+    }
 }
+
+/// The length of [`Read::windows`].
+const WINDOW_NS: u64 = 100 * MS;
 
 /// Every track of `path` in file order: its kind, title, end time, colorimetry and loudness.
 fn read_back(path: &Path) -> Vec<Read> {
@@ -271,10 +284,19 @@ fn read_back(path: &Path) -> Vec<Read> {
                             track.colorimetry = structure.get::<String>("colorimetry").ok();
                         } else {
                             let map = buffer.map_readable().unwrap();
-                            for b in map.as_slice().as_chunks::<4>().0 {
+                            let pts = buffer.pts().map_or(0, |pts| pts.nseconds());
+                            for (i, b) in map.as_slice().as_chunks::<4>().0.iter().enumerate() {
                                 let s = f64::from(f32::from_le_bytes(*b));
                                 track.squares += s * s;
                                 track.samples += 1;
+                                let frame = (i / AUDIO_CHANNELS as usize) as u64;
+                                let at = pts + frame * 1_000_000_000 / u64::from(AUDIO_RATE);
+                                let window = (at / WINDOW_NS) as usize;
+                                if track.windows.len() <= window {
+                                    track.windows.resize(window + 1, (0.0, 0));
+                                }
+                                track.windows[window].0 += s * s;
+                                track.windows[window].1 += 1;
                             }
                         }
                         Ok(gst::FlowSuccess::Ok)
@@ -508,6 +530,115 @@ fn a_muted_source_is_silent_and_leaves_the_mix() {
     let colorimetry: gst_video::VideoColorimetry = tracks[0].colorimetry.as_deref().unwrap().parse().unwrap();
     assert_eq!(colorimetry.matrix(), gst_video::VideoColorMatrix::Bt601);
     assert_eq!(colorimetry.range(), gst_video::VideoColorRange::Range16_235);
+}
+
+/// A 0.3 sine at 440 Hz in packets of [`PACKET_NS`] from `start`, stereo, with the phase of its
+/// time since the recording's zero.
+fn tone(start_ns: u64) -> Vec<f32> {
+    let frames = PACKET_NS * u64::from(AUDIO_RATE) / 1_000_000_000;
+    let first = start_ns * u64::from(AUDIO_RATE) / 1_000_000_000;
+    (first..first + frames)
+        .flat_map(|n| {
+            let s = 0.3 * (2.0 * std::f64::consts::PI * 440.0 * n as f64 / f64::from(AUDIO_RATE)).sin();
+            [s as f32; AUDIO_CHANNELS as usize]
+        })
+        .collect()
+}
+
+#[test]
+fn system_parts_join_and_leave_while_recording() {
+    // System summed from parts (task T051): part 1 sounds from 1 s to 3 s; part 2 is added as part 1
+    // leaves (its input released at once if the mixer had drained it), sounds from 3.5 s to 5 s.
+    const SECONDS: u64 = 6;
+    const LOUD: [(u64, u64); 2] = [(1000, 3000), (3500, 5000)];
+    gst::init().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 360, 30, &[("System", 1.0)]);
+    plan.system_parts = true;
+    let path = plan.path.clone();
+    let video = Pulled::new("videotestsrc pattern=ball ! video/x-raw,format=NV12,width=640,height=360,framerate=30/1");
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let (zero, input, system) = (recorder.zero(), recorder.video(), recorder.audio(0).unwrap());
+    // A plain push into parts is ignored.
+    system.push(&tone(0), 0);
+
+    let (frames, packets) = (SECONDS * 30, SECONDS * 1_000_000_000 / PACKET_NS);
+    let (mut frame, mut packet) = (0u64, 0u64);
+    while frame < frames || packet < packets {
+        let next_frame = (frame < frames).then_some(frame * 1_000_000_000 / 30);
+        let next_packet = (packet < packets).then_some(packet * PACKET_NS);
+        let next = next_frame.into_iter().chain(next_packet).min().unwrap();
+        let at = zero + Duration::from_nanos(next);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        if Some(next) == next_frame {
+            input.push(video.pull(), at);
+            frame += 1;
+            continue;
+        }
+        match next / MS {
+            1000 => system.add_part(1),
+            3000 => {
+                system.remove_part(1);
+                system.add_part(2);
+                system.add_part(2);
+            }
+            5000 => system.remove_part(2),
+            _ => {}
+        }
+        for (part, (start, end)) in (1u64..).zip(LOUD) {
+            if (start * MS..end * MS).contains(&next) {
+                system.push_part(part, &tone(next), next);
+            }
+        }
+        // Part 1 after it left: ignored.
+        if next / MS >= 3000 {
+            system.push_part(1, &tone(next), next);
+        }
+        packet += 1;
+    }
+    recorder.stop();
+    finished(&events, Duration::from_secs(2));
+    drop(recorder);
+
+    let tracks = read_back(&path);
+    let titles: Vec<_> = tracks.iter().map(|t| t.title.clone().unwrap_or_default()).collect();
+    assert_eq!(titles, ["", "Mix", "System"]);
+    assert_ends_near(&tracks, SECONDS as f64);
+    let expected = SECONDS * u64::from(AUDIO_RATE) * u64::from(AUDIO_CHANNELS);
+    for track in &tracks[1..] {
+        assert!(
+            track.samples as f64 >= expected as f64 * 0.99,
+            "{:?} has {} of {expected} samples: not continuous",
+            track.title,
+            track.samples
+        );
+        // Each window clear of a change by one window: loud inside a part's sound, silent elsewhere.
+        let window_ms = WINDOW_NS / MS;
+        let loudness: Vec<String> = (0..track.windows.len())
+            .map(|w| format!("{:.2}", track.window_rms(w)))
+            .collect();
+        println!("{:?}: {}", track.title, loudness.join(" "));
+        for window in 0..(SECONDS * 1000 / window_ms) {
+            let (from, to) = (window * window_ms, (window + 1) * window_ms);
+            let near = |at: u64| from < at + window_ms && at < to + window_ms;
+            if LOUD.iter().any(|&(start, end)| near(start) || near(end)) {
+                continue;
+            }
+            let rms = track.window_rms(window as usize);
+            if LOUD.iter().any(|&(start, end)| start <= from && to <= end) {
+                assert!(rms > 0.15, "{:?} at {from} ms: {rms:.3}, a part sounds", track.title);
+            } else {
+                assert!(rms < 0.01, "{:?} at {from} ms: {rms:.3}, no part sounds", track.title);
+            }
+        }
+    }
 }
 
 #[test]

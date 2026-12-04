@@ -499,6 +499,7 @@ mod tests {
                 title: "Input".into(),
                 volume: 1.0,
             }],
+            system_parts: false,
         };
         let (sender, events) = std::sync::mpsc::channel();
         let sender = Mutex::new(sender);

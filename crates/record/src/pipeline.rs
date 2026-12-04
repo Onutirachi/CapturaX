@@ -10,10 +10,15 @@
 //!                                          ┘           mp4mux fragment-duration=1000 ! filesink
 //! ```
 //!
+//! System summed from parts (`Plan::system_parts`, research R10) has a mixer in place of its
+//! `appsrc`: `audiotestsrc wave=silence ! audiomixer`, with one `appsrc` per part linked in and
+//! released while recording.
+//!
 //! Every buffer's `pts` is its time since the recording's zero ([`Recorder::zero`]) on the
 //! monotonic clock, and the pipeline's base time is set to that zero on GStreamer's system clock
 //! (monotonic), so its running time is the same clock (research R2).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +26,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use gst::prelude::*;
+use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
 use crate::encoders::{self, Codec, Encoder};
 use crate::feeder::{Counts, Feeder};
@@ -85,6 +91,9 @@ pub struct Plan {
     /// The sources in track order (System first when on); the mix is made by the pipeline and is
     /// first in the file. Empty: video only.
     pub sources: Vec<Track>,
+    /// The first source is System summed from parts (Windows, research R10): its input takes
+    /// [`AudioInput::add_part`] and its kin, and the track runs silent while no part plays.
+    pub system_parts: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,32 +159,192 @@ impl VideoInput {
     }
 }
 
-/// One source's audio input.
+/// One source's audio input: a single stream, or System summed from parts (research R10).
 #[derive(Clone)]
 pub struct AudioInput {
-    source: gst_app::AppSrc,
+    feed: Feed,
+}
+
+#[derive(Clone)]
+enum Feed {
+    Single(gst_app::AppSrc),
+    Parts(Arc<Parts>),
 }
 
 impl AudioInput {
     /// Interleaved 48 kHz stereo samples whose first frame is at `pts` ns since the recording's
-    /// zero ([`Recorder::zero`]), as the follower stamps them (research R2).
+    /// zero ([`Recorder::zero`]), as the follower stamps them (research R2). Ignored by an input
+    /// made of parts ([`Plan::system_parts`]): its samples come by part.
     pub fn push(&self, samples: &[f32], pts: u64) {
-        let frames = samples.len() as u64 / u64::from(AUDIO_CHANNELS);
-        if frames == 0 {
+        match &self.feed {
+            Feed::Single(source) => push_samples(source, samples, pts),
+            Feed::Parts(_) => log::debug!("record: a push into System's parts without a part"),
+        }
+    }
+
+    /// A part joins System's mix (a process loopback stream, research R10) while recording; an
+    /// id already in use, or one after `stop()`, is ignored. Only for an input made of parts.
+    pub fn add_part(&self, id: u64) {
+        if let Feed::Parts(parts) = &self.feed {
+            parts.add(id);
+        }
+    }
+
+    /// Part `id`'s samples, as [`push`](Self::push); ignored for a part not added or removed.
+    pub fn push_part(&self, id: u64, samples: &[f32], pts: u64) {
+        if let Feed::Parts(parts) = &self.feed {
+            parts.push(id, samples, pts);
+        }
+    }
+
+    /// Part `id` leaves System's mix: what it pushed is still mixed, then its input is released.
+    pub fn remove_part(&self, id: u64) {
+        if let Feed::Parts(parts) = &self.feed {
+            parts.remove(id);
+        }
+    }
+
+    /// The end of stream into the input (every part's and the silence's for parts).
+    fn end(&self) {
+        match &self.feed {
+            Feed::Single(source) => {
+                let _ = source.end_of_stream();
+            }
+            Feed::Parts(parts) => parts.end(),
+        }
+    }
+}
+
+fn push_samples(source: &gst_app::AppSrc, samples: &[f32], pts: u64) {
+    let frames = samples.len() as u64 / u64::from(AUDIO_CHANNELS);
+    if frames == 0 {
+        return;
+    }
+    let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut buffer = gst::Buffer::from_mut_slice(bytes);
+    {
+        let buffer = buffer.get_mut().expect("a new buffer is writable");
+        buffer.set_pts(gst::ClockTime::from_nseconds(pts));
+        buffer.set_duration(gst::ClockTime::from_nseconds(
+            frames * 1_000_000_000 / u64::from(AUDIO_RATE),
+        ));
+    }
+    if let Err(e) = source.push_buffer(buffer) {
+        log::debug!("record: audio push refused: {e:?}");
+    }
+}
+
+/// System summed from parts (research R10): one `appsrc` per part into System's own mixer, which
+/// also mixes a live silence so the track runs on while no part plays.
+struct Parts {
+    pipeline: gst::Pipeline,
+    mixer: gst::Element,
+    silence: gst::Element,
+    state: Mutex<PartsState>,
+}
+
+#[derive(Default)]
+struct PartsState {
+    live: HashMap<u64, Part>,
+    /// Parts sent their end of stream; released once the mixer took all they pushed.
+    ending: Vec<Part>,
+    stopped: bool,
+}
+
+struct Part {
+    source: gst_app::AppSrc,
+    pad: gst::Pad,
+}
+
+impl Parts {
+    fn add(&self, id: u64) {
+        let mut state = self.state.lock().expect("the parts' lock");
+        self.reap(&mut state);
+        if state.stopped || state.live.contains_key(&id) {
             return;
         }
-        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        let mut buffer = gst::Buffer::from_mut_slice(bytes);
-        {
-            let buffer = buffer.get_mut().expect("a new buffer is writable");
-            buffer.set_pts(gst::ClockTime::from_nseconds(pts));
-            buffer.set_duration(gst::ClockTime::from_nseconds(
-                frames * 1_000_000_000 / u64::from(AUDIO_RATE),
-            ));
+        match self.link() {
+            Ok(part) => {
+                log::info!("record: System part {id} added");
+                state.live.insert(id, part);
+            }
+            Err(e) => log::warn!("record: System part {id} not added: {e}"),
         }
-        if let Err(e) = self.source.push_buffer(buffer) {
-            log::debug!("record: audio push refused: {e:?}");
+    }
+
+    /// A new `appsrc` linked into the mixer and started.
+    fn link(&self) -> Result<Part, RecordError> {
+        let source = source(&audio_caps());
+        self.pipeline.add(&source).map_err(other)?;
+        let Some(pad) = self.mixer.request_pad_simple("sink_%u") else {
+            let _ = self.pipeline.remove(&source);
+            return Err(RecordError::Other("audiomixer gave no pad".into()));
+        };
+        let part = Part { source, pad };
+        let linked = part
+            .source
+            .static_pad("src")
+            .expect("appsrc has a src pad")
+            .link(&part.pad)
+            .map_err(other)
+            .and_then(|_| part.source.sync_state_with_parent().map_err(other));
+        match linked {
+            Ok(()) => Ok(part),
+            Err(e) => {
+                self.release(&part);
+                Err(e)
+            }
         }
+    }
+
+    fn push(&self, id: u64, samples: &[f32], pts: u64) {
+        let source = {
+            let state = self.state.lock().expect("the parts' lock");
+            state.live.get(&id).map(|part| part.source.clone())
+        };
+        if let Some(source) = source {
+            push_samples(&source, samples, pts);
+        }
+    }
+
+    fn remove(&self, id: u64) {
+        let mut state = self.state.lock().expect("the parts' lock");
+        if let Some(part) = state.live.remove(&id) {
+            log::info!("record: System part {id} removed");
+            let _ = part.source.end_of_stream();
+            state.ending.push(part);
+        }
+        self.reap(&mut state);
+    }
+
+    /// Releases the ending parts the mixer drained: an aggregator pad is EOS only once the end of
+    /// stream was taken after every buffer before it.
+    fn reap(&self, state: &mut PartsState) {
+        state.ending.retain(|part| {
+            let drained = part
+                .pad
+                .downcast_ref::<gst_audio::gst_base::AggregatorPad>()
+                .is_some_and(|pad| pad.is_eos());
+            if drained {
+                self.release(part);
+            }
+            !drained
+        });
+    }
+
+    fn release(&self, part: &Part) {
+        let _ = part.source.set_state(gst::State::Null);
+        self.mixer.release_request_pad(&part.pad);
+        let _ = self.pipeline.remove(&part.source);
+    }
+
+    fn end(&self) {
+        let mut state = self.state.lock().expect("the parts' lock");
+        state.stopped = true;
+        for part in state.live.values() {
+            let _ = part.source.end_of_stream();
+        }
+        self.silence.send_event(gst::event::Eos::new());
     }
 }
 
@@ -266,11 +435,7 @@ impl Recorder {
             video: VideoInput {
                 feeder: Arc::new(feeder),
             },
-            audio: built
-                .audio_sources
-                .into_iter()
-                .map(|source| AudioInput { source })
-                .collect(),
+            audio: built.audio,
             volumes: built.volumes,
             quit,
             bus: Some(watcher),
@@ -324,7 +489,7 @@ impl Recorder {
         self.video.feeder.halt();
         let _ = self.video_source.end_of_stream();
         for input in &self.audio {
-            let _ = input.source.end_of_stream();
+            input.end();
         }
     }
 
@@ -355,7 +520,7 @@ struct Built {
     encoder: gst::Element,
     video_source: gst_app::AppSrc,
     balance: Option<gst::Element>,
-    audio_sources: Vec<gst_app::AppSrc>,
+    audio: Vec<AudioInput>,
     volumes: Vec<gst::Element>,
 }
 
@@ -643,7 +808,7 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
             encoder,
             video_source,
             balance,
-            audio_sources: Vec::new(),
+            audio: Vec::new(),
             volumes: Vec::new(),
         });
     }
@@ -660,18 +825,25 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
     mix_convert.link(&mix_encoder).map_err(other)?;
 
     // Each source: its volume, then its own track and its share of the mix.
-    let mut audio_sources = Vec::new();
+    let mut audio = Vec::new();
     let mut volumes = Vec::new();
-    for track in &plan.sources {
-        let audio_source = source(&audio_caps());
+    for (index, track) in plan.sources.iter().enumerate() {
+        let (input, feed) = if index == 0 && plan.system_parts {
+            let (output, parts) = system_mixer(&pipeline)?;
+            (output, Feed::Parts(Arc::new(parts)))
+        } else {
+            let source = source(&audio_caps());
+            pipeline.add(&source).map_err(other)?;
+            (source.clone().upcast(), Feed::Single(source))
+        };
         let volume = make("volume")?;
         volume.set_property("volume", f64::from(track.volume.clamp(0.0, 1.0)));
         let tee = make("tee")?;
         let own_queue = make("queue")?;
         let convert = make("audioconvert")?;
         let mix_queue = make("queue")?;
-        let chain = [audio_source.upcast_ref::<gst::Element>(), &volume, &tee];
-        pipeline.add_many(chain).map_err(other)?;
+        let chain = [&input, &volume, &tee];
+        pipeline.add_many([&volume, &tee]).map_err(other)?;
         pipeline.add_many([&own_queue, &convert, &mix_queue]).map_err(other)?;
         gst::Element::link_many(chain).map_err(other)?;
         gst::Element::link_many([&tee, &own_queue, &convert]).map_err(other)?;
@@ -679,7 +851,7 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
         convert.link(&encoder).map_err(other)?;
         tee.link(&mix_queue).map_err(other)?;
         mix_queue.link(&mixer).map_err(other)?;
-        audio_sources.push(audio_source);
+        audio.push(AudioInput { feed });
         volumes.push(volume);
     }
 
@@ -688,9 +860,34 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
         encoder,
         video_source,
         balance,
-        audio_sources,
+        audio,
         volumes,
     })
+}
+
+/// System's own mixer (research R10): a live silence, then the parts as they come. Returns its
+/// output (System's caps) and the parts.
+fn system_mixer(pipeline: &gst::Pipeline) -> Result<(gst::Element, Parts), RecordError> {
+    let silence = make("audiotestsrc")?;
+    silence.set_property_from_str("wave", "silence");
+    silence.set_property("is-live", true);
+    silence.set_property("samplesperbuffer", (AUDIO_RATE / 100) as i32);
+    let silence_caps = make("capsfilter")?;
+    silence_caps.set_property("caps", audio_caps());
+    let mixer = make("audiomixer")?;
+    mixer.set_property("latency", MIX_LATENCY.as_nanos() as u64);
+    let output = make("capsfilter")?;
+    output.set_property("caps", audio_caps());
+    let chain = [&silence, &silence_caps, &mixer, &output];
+    pipeline.add_many(chain).map_err(other)?;
+    gst::Element::link_many(chain).map_err(other)?;
+    let parts = Parts {
+        pipeline: pipeline.clone(),
+        mixer,
+        silence,
+        state: Mutex::default(),
+    };
+    Ok((output, parts))
 }
 
 /// Whether `error` came from `element` or one of its children.

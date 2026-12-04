@@ -241,6 +241,7 @@ fn run() {
         },
         bitrate_kbps: capturax_record::bitrate::auto_bitrate_kbps(codec, height, fps),
         sources: Vec::new(),
+        system_parts: false,
     };
     let path = plan.path.clone();
     let record_events = Mutex::new(sender.clone());
