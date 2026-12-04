@@ -1,6 +1,6 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-03 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-04 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
 
 ## State
 
@@ -12,8 +12,8 @@ left); T022–T025 on
 CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows; they build
 and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS; T039 is done
 (pure; built and tested on CachyOS with T040); T040 is done, green on both systems, run on
-CachyOS (the portal). The CachyOS clone is at `ce1881a` with T040's diff applied uncommitted
-(`/tmp/t040.patch`); to clean it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
+CachyOS (the portal); T041 is done and checked by hand on Windows (with a fix folded into T040's
+commit: a window minimized at Start). The CachyOS clone is at T041's docs commit, clean; to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
 --hard FETCH_HEAD`. CI runs only
@@ -25,7 +25,47 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-03, T040)
+## Done in the last session (2026-12-04, T041)
+
+- T041: the Record panel's **Screens** and **Windows** tabs (Windows; `card-tabs` false on Linux).
+  app/src/record_panel.rs: `SourceTab`, `initial_tab`, `ScreenCard`/`screen_cards`,
+  `WindowCard`/`window_cards`, `keep_places` (cards keep their places as the lists refresh),
+  `by_place`, `thumbnail_items` (minimized windows left out), `shown_tab`, and the image helpers
+  `shrink_icon`, `image_radius`, `round_corners`; `device_rows` takes `window_picked`. The new
+  app/src/app/record_cards.rs: lists read on a "source-list" thread while their tab shows
+  (windows 2 s, screens 3 s), `Thumbnails` started lazily and given only the shown tab's items
+  (empty otherwise), picks refused unless idle (a screen saved as `source = "screen"`; a window in
+  `Recordings.window`, `source = "device"` saved), the **Title bar** switch
+  (`recording.title_bar`). `Thumbnail`/`Thumbnails` exist in every build (Linux: a no-op).
+- Asked by the maintainer at the check (spec, research R7 and contract updated): the size on its
+  own line, the tags under it (the line overflowed; to revisit in the UI review); window icons
+  taken from the executable at 64 px (`SHDefExtractIconW`, cached per path; not for
+  `ApplicationFrameHost`), shrunk by averaging to the exact pixels shown (18 and 40 px × scale):
+  32 px icons looked pixelated and blurred; preview images get round corners in their pixels
+  (Slint's software renderer does not clip images to a rounded box), the radius from the card's
+  image width (`Record.card-image-width`).
+- Bug found at the check (Start on a minimized Explorer window hung in "starting", panel locked):
+  the capture of a minimized window is its 146×28 caption and gives no frame, so the session was
+  reopened at 146×28 and the encoder never gave a first frame. Fixed in T040's commit: no resize
+  while the window is minimized, and with no frame at attach the recorder gets one black frame
+  (`Recorder::push_blank`, `videotestsrc` in the input's caps, uploaded for D3D12) that the
+  feeder repeats until the window is restored (FR-013, maintainer). In T041's commit, decided at
+  the check: a start with no first frame within 5 s fails (`START_LIMIT`, `Tick` in `Starting`,
+  "Recording not started", FR-028), and **Start** reads "Starting…", grayed and not clickable,
+  while the source opens or the first frame is awaited (FR-003; `ActionButton.enabled`).
+- Decided at the check, not built: a window's own sound (FR-018a, US3 #8, task **T053a** after
+  T053): choosing a window turns System off and makes the window's app the only source, unsaved;
+  another window resets it, a screen or device brings back the saved list.
+- Checked by hand on Windows (maintainer, release build): the 5 screens' cards and images, window
+  icons, a minimized window, cards keeping their places, picks moving the check, the panel
+  reopening on Screens; window recordings with and without the title bar; minimized windows
+  starting black and showing once restored; "Starting…". The log and the files matched.
+- Tests: fmt, clippy `-D warnings`, the workspace's tests green on Windows (787, 6 ignored).
+  CachyOS (the clone reset to the T041 docs commit, clean): fmt, clippy and tests green (781,
+  6 ignored).
+- Next: T042 (Linux **Screen or window** tab), then T043.
+
+## Done before that (2026-12-03, T040)
 
 - T040: the new app/src/app/screen_source.rs (`HeldScreen`), the source-attach hook for a
   screen, a window and the portal's cast. app/src/recording.rs `video_choice` (pure, tested): the
@@ -606,8 +646,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
    T068. Glass to glass on Linux only if the maintainer wants it.
 
-Next: T041 (Screens and Windows tabs; Windows), then T042 and T043. Nothing in US2
-onwards depends on T033.
+Next: T042 (Screen or window tab; Linux, over SSH), then T043. Nothing in US2 onwards
+depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
 come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
