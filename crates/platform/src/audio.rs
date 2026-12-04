@@ -12,7 +12,8 @@
 //!
 //! A [`Capture`] is the recording's own stream (recording research R12): an input alone, shared,
 //! on the session's machinery (Windows its `audio-in` thread, Linux an input stream outside the
-//! preview's group), handing its samples to [`CaptureSamples::on_samples`].
+//! preview's group), handing its samples to [`CaptureSamples::on_samples`]; or System or an app,
+//! on Windows one process-loopback stream per app (research R10).
 
 use std::fmt;
 use std::sync::Arc;
@@ -315,9 +316,10 @@ impl Drop for Session {
 pub enum CaptureTarget {
     /// An audio input endpoint by id, shared mode.
     Input(String),
-    /// Every app except these keys (and CapturaX). Not yet: [`AudioError::Unsupported`].
+    /// Every app except these keys (and CapturaX). Windows: one process-loopback stream per app,
+    /// each a part (research R10); Linux not yet: [`AudioError::Unsupported`].
     System { exclude: Vec<String> },
-    /// One app by key. Not yet: [`AudioError::Unsupported`].
+    /// One app by key: Windows one part per process tree of the app; Linux not yet.
     App(String),
 }
 
@@ -325,12 +327,14 @@ pub enum CaptureTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptureEvent {
     /// The stream opened; samples flow. `format` is what the device runs in; each
-    /// [`CaptureSamples::on_samples`] call carries the samples' own.
+    /// [`CaptureSamples::on_samples`] call carries the samples' own. System and App on Windows:
+    /// the capture is ready (what each part asks for), and parts follow as apps play.
     Opened {
         format: Format,
     },
     /// System and App on Windows: a stream for one process tree joined or left; `part` in
-    /// [`CaptureSamples::on_samples`] names it.
+    /// [`CaptureSamples::on_samples`] names it. Parts are never reused; none is removed by the
+    /// capture's close (`Closed` ends them all).
     PartAdded(u64),
     PartRemoved(u64),
     /// The stream could not open or stopped (the device left: [`AudioError::Gone`]). It is not
@@ -350,11 +354,20 @@ pub trait CaptureSamples: Send + Sync {
 
 /// A running capture; closes when dropped.
 pub struct Capture {
-    os: Option<os::audio::Session>,
+    inner: Inner,
     on_event: OnCaptureEvent,
-    /// The thread that reports an unsupported target's error; `Closed` waits for it.
-    refused: Option<std::thread::JoinHandle<()>>,
     closed: bool,
+}
+
+/// What runs a capture.
+enum Inner {
+    /// An input: an input-only session.
+    Input(os::audio::Session),
+    /// System or an app (Windows: process loopback, research R10).
+    Apps(os::audio::Loopback),
+    /// A target this system cannot capture: the thread that reports the error; `Closed` waits
+    /// for it.
+    Refused(Option<std::thread::JoinHandle<()>>),
 }
 
 impl Capture {
@@ -368,34 +381,30 @@ impl Capture {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let on_event: OnCaptureEvent = Arc::new(on_event);
         let forward = Arc::clone(&on_event);
-        match target {
-            CaptureTarget::Input(input) => {
-                let os = os::audio::Session::open_input(
-                    NEXT.fetch_add(1, Ordering::Relaxed),
-                    input,
-                    Arc::new(Feed(samples)),
-                    Arc::new(move |event| {
-                        if let Some(event) = capture_event(event) {
-                            forward(event);
-                        }
-                    }),
-                );
-                Self {
-                    os: Some(os),
-                    on_event,
-                    refused: None,
-                    closed: false,
+        let inner = match target {
+            CaptureTarget::Input(input) => Inner::Input(os::audio::Session::open_input(
+                NEXT.fetch_add(1, Ordering::Relaxed),
+                input,
+                Arc::new(Feed(samples)),
+                Arc::new(move |event| {
+                    if let Some(event) = capture_event(event) {
+                        forward(event);
+                    }
+                }),
+            )),
+            target @ (CaptureTarget::System { .. } | CaptureTarget::App(_)) => {
+                match os::audio::Loopback::open(target, samples, Arc::clone(&on_event)) {
+                    Ok(loopback) => Inner::Apps(loopback),
+                    Err(error) => Inner::Refused(Some(std::thread::spawn(move || {
+                        forward(CaptureEvent::Error(error));
+                    }))),
                 }
             }
-            CaptureTarget::System { .. } | CaptureTarget::App(_) => {
-                let refused = std::thread::spawn(move || forward(CaptureEvent::Error(AudioError::Unsupported)));
-                Self {
-                    os: None,
-                    on_event,
-                    refused: Some(refused),
-                    closed: false,
-                }
-            }
+        };
+        Self {
+            inner,
+            on_event,
+            closed: false,
         }
     }
 
@@ -404,10 +413,11 @@ impl Capture {
         if std::mem::replace(&mut self.closed, true) {
             return;
         }
-        match &mut self.os {
-            Some(os) => os.close(),
-            None => {
-                let (refused, on_event) = (self.refused.take(), Arc::clone(&self.on_event));
+        match &mut self.inner {
+            Inner::Input(session) => session.close(),
+            Inner::Apps(loopback) => loopback.close(),
+            Inner::Refused(refused) => {
+                let (refused, on_event) = (refused.take(), Arc::clone(&self.on_event));
                 std::thread::spawn(move || {
                     if let Some(refused) = refused {
                         let _ = refused.join();
@@ -555,6 +565,7 @@ mod tests {
         events
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn system_and_app_captures_are_not_supported_yet() {
         for target in [
@@ -565,6 +576,35 @@ mod tests {
                 events(target),
                 [CaptureEvent::Error(AudioError::Unsupported), CaptureEvent::Closed]
             );
+        }
+    }
+
+    /// Opens and closes at once: `Opened` first, `Closed` last, and the parts that joined meanwhile
+    /// (apps playing on the machine) each added before it is removed.
+    #[cfg(windows)]
+    #[test]
+    fn system_and_app_captures_open_and_close() {
+        for target in [
+            CaptureTarget::System { exclude: vec![] },
+            CaptureTarget::App("capturax.test.none".into()),
+        ] {
+            let events = events(target.clone());
+            assert!(
+                matches!(events[0], CaptureEvent::Opened { .. }),
+                "{target:?}: {events:?}"
+            );
+            assert_eq!(events.last(), Some(&CaptureEvent::Closed));
+            let mut added = std::collections::HashSet::new();
+            for event in &events[1..events.len() - 1] {
+                match event {
+                    CaptureEvent::PartAdded(part) => assert!(added.insert(*part), "{events:?}"),
+                    CaptureEvent::PartRemoved(part) => assert!(added.contains(part), "{events:?}"),
+                    other => panic!("{target:?}: {other:?} in {events:?}"),
+                }
+            }
+            if matches!(target, CaptureTarget::App(_)) {
+                assert_eq!(events.len(), 2, "{events:?}");
+            }
         }
     }
 

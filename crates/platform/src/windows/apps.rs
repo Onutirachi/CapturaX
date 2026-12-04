@@ -120,9 +120,10 @@ fn run(on_apps: &OnApps, stopped: &Receiver<()>) {
 /// The audio sessions of the active render endpoints, kept between ticks: a tick asks only each
 /// kept session's state; the sessions are listed again when an endpoint's manager notifies a new
 /// one (`OnSessionCreated`) or the endpoints change. Listing them is the costly part (about 7 ms
-/// for 16 endpoints), asking their states is not.
+/// for 16 endpoints), asking their states is not. Also the process loopback's (T049), which is
+/// woken by `on_created`.
 #[derive(Default)]
-struct Sessions {
+pub(crate) struct Sessions {
     /// The ids of the endpoints the managers belong to, in the system's order.
     endpoints: Vec<String>,
     managers: Vec<(IAudioSessionManager2, IAudioSessionNotification)>,
@@ -130,12 +131,24 @@ struct Sessions {
     controls: Vec<(IAudioSessionControl2, u32)>,
     /// Set by a notification (on a system thread) and at a new endpoint list.
     created: Arc<AtomicBool>,
+    /// Called by a notification after `created` is set; must not block.
+    on_created: Option<OnCreated>,
 }
 
+/// What a new-session notification calls besides marking the list.
+type OnCreated = Arc<dyn Fn() + Send + Sync>;
+
 impl Sessions {
+    /// Sessions whose new-session notifications also call `on_created` (from a system thread).
+    pub(crate) fn with_wake(on_created: impl Fn() + Send + Sync + 'static) -> Self {
+        let mut sessions = Self::default();
+        sessions.on_created = Some(Arc::new(on_created));
+        sessions
+    }
+
     /// Takes a manager for each active render endpoint when the list changed, and registers for
     /// its new sessions.
-    fn follow_endpoints(&mut self, enumerator: &IMMDeviceEnumerator) {
+    pub(crate) fn follow_endpoints(&mut self, enumerator: &IMMDeviceEnumerator) {
         // SAFETY: COM calls on the watcher's thread; every out value is owned.
         let devices: Vec<IMMDevice> = unsafe {
             let Ok(list) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
@@ -161,7 +174,11 @@ impl Sessions {
                     .Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)
                     .and_then(|manager| {
                         manager.GetSessionEnumerator()?;
-                        let notification: IAudioSessionNotification = Created(self.created.clone()).into();
+                        let notification: IAudioSessionNotification = Created {
+                            created: self.created.clone(),
+                            wake: self.on_created.clone(),
+                        }
+                        .into();
                         manager.RegisterSessionNotification(&notification)?;
                         Ok((manager, notification))
                     })
@@ -176,8 +193,8 @@ impl Sessions {
     }
 
     /// The sessions now, without the expired ones (they are dropped).
-    fn read(&mut self) -> Vec<Session> {
-        if self.created.swap(false, Ordering::Relaxed) {
+    pub(crate) fn read(&mut self) -> Vec<Session> {
+        if self.created.swap(false, Ordering::Acquire) {
             self.controls = self.list();
         }
         let mut sessions = Vec::new();
@@ -245,14 +262,20 @@ impl Drop for Sessions {
     }
 }
 
-/// A manager's new-session notification: it only marks the list to be read again (the callback
-/// runs on a system thread and must not block).
+/// A manager's new-session notification: it marks the list to be read again and wakes its owner
+/// when asked (the callback runs on a system thread and must not block).
 #[implement(IAudioSessionNotification)]
-struct Created(Arc<AtomicBool>);
+struct Created {
+    created: Arc<AtomicBool>,
+    wake: Option<OnCreated>,
+}
 
 impl IAudioSessionNotification_Impl for Created_Impl {
     fn OnSessionCreated(&self, _session: Ref<IAudioSessionControl>) -> windows::core::Result<()> {
-        self.0.store(true, Ordering::Relaxed);
+        self.created.store(true, Ordering::Release);
+        if let Some(wake) = &self.wake {
+            wake();
+        }
         Ok(())
     }
 }
@@ -318,6 +341,21 @@ impl ProcessTable {
     /// The app key of a process's executable (research R13).
     pub fn key(&self, pid: u32) -> Option<String> {
         self.processes.get(&pid).map(|(_, exe)| app_key(exe))
+    }
+
+    /// The parent, grandparent… up to the first that is unknown, 0, or already met (a reused id).
+    pub fn ancestors(&self, pid: u32) -> Vec<u32> {
+        let mut chain = Vec::new();
+        let mut seen = HashSet::from([pid]);
+        let mut current = pid;
+        while let Some(parent) = self.parent(current) {
+            if parent == 0 || !seen.insert(parent) || !self.processes.contains_key(&parent) {
+                break;
+            }
+            chain.push(parent);
+            current = parent;
+        }
+        chain
     }
 
     /// The process and all its descendants.
@@ -634,6 +672,18 @@ mod tests {
         let table = table();
         assert_eq!(table.tree(20), HashSet::from([20, 21, 22, 23]));
         assert_eq!(table.tree(30), HashSet::from([30]));
+    }
+
+    #[test]
+    fn ancestors_stop_at_the_unknown_zero_or_a_cycle() {
+        let table = table();
+        assert_eq!(table.ancestors(22), [21, 20, 10, 4]);
+        assert_eq!(table.ancestors(4), Vec::<u32>::new());
+        // A parent id not in the table (exited) ends the chain.
+        let orphan = ProcessTable::from_entries([(5, 9, "a.exe".to_owned())]);
+        assert_eq!(orphan.ancestors(5), Vec::<u32>::new());
+        let cycle = ProcessTable::from_entries([(1, 2, "a.exe".to_owned()), (2, 1, "a.exe".to_owned())]);
+        assert_eq!(cycle.ancestors(1), [2]);
     }
 
     #[test]

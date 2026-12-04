@@ -42,7 +42,7 @@ use crate::audio::{AudioError, Format, OnSessionEvent, Samples, SessionEvent, Se
 /// How long a side waits for its device before checking the stop flag and its requests.
 const WAIT_MS: u32 = 100;
 /// The WASAPI buffer of a shared side opened the normal way: 20 ms.
-const SHARED_BUFFER_HNS: i64 = 200_000;
+pub(super) const SHARED_BUFFER_HNS: i64 = 200_000;
 /// The rates exclusive mode tries after the other side's.
 const EXCLUSIVE_RATES: [u32; 3] = [48_000, 44_100, 96_000];
 /// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: no endpoint with that id.
@@ -284,7 +284,7 @@ fn error(side: Side, exclusive: bool, error: &windows::core::Error) -> AudioErro
 }
 
 /// The system's text of an error; WASAPI's own codes have none, so they are named.
-fn text(error: &windows::core::Error) -> String {
+pub(super) fn text(error: &windows::core::Error) -> String {
     let code = error.code();
     let names = [
         (AUDCLNT_E_DEVICE_INVALIDATED, "AUDCLNT_E_DEVICE_INVALIDATED"),
@@ -309,10 +309,10 @@ fn text(error: &windows::core::Error) -> String {
 }
 
 /// The thread's MMCSS registration, reverted when dropped.
-struct ProAudio(Option<HANDLE>);
+pub(super) struct ProAudio(Option<HANDLE>);
 
 impl ProAudio {
-    fn register() -> Self {
+    pub(super) fn register() -> Self {
         let mut task = 0u32;
         // SAFETY: a constant task name and a local index.
         match unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &raw mut task) } {
@@ -335,17 +335,17 @@ impl Drop for ProAudio {
 }
 
 /// The auto-reset event WASAPI signals when a period is ready.
-struct Event(HANDLE);
+pub(super) struct Event(pub(super) HANDLE);
 
 impl Event {
-    fn new() -> Result<Self, AudioError> {
+    pub(super) fn new() -> Result<Self, AudioError> {
         // SAFETY: an unnamed auto-reset event, closed on drop.
         unsafe { CreateEventW(None, false, false, None) }
             .map(Self)
             .map_err(|e| AudioError::Failed(e.to_string()))
     }
 
-    fn wait(&self) {
+    pub(super) fn wait(&self) {
         // SAFETY: the handle lives as long as self.
         let _ = unsafe { WaitForSingleObject(self.0, WAIT_MS) };
     }

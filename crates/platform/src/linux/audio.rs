@@ -54,6 +54,23 @@ pub fn video_link(video_id: &str) -> Option<String> {
     (!bus_path.is_empty()).then(|| usb_key(bus_path).to_owned())
 }
 
+/// System and app captures (recording research R11): not yet, T050.
+pub enum Loopback {}
+
+impl Loopback {
+    pub fn open(
+        _target: crate::audio::CaptureTarget,
+        _samples: Arc<dyn crate::audio::CaptureSamples>,
+        _on_event: Arc<dyn Fn(crate::audio::CaptureEvent) + Send + Sync>,
+    ) -> Result<Self, AudioError> {
+        Err(AudioError::Unsupported)
+    }
+
+    pub fn close(&self) {
+        match *self {}
+    }
+}
+
 /// A session on the `pipewire` thread: two streams there, known by a number of the thread's own.
 /// The app numbers its sessions per owner (the preview's audio, the app's sounds, the recording's
 /// inputs), each from 1, while the thread keeps every session in one list: with the caller's

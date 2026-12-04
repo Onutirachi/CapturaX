@@ -4,15 +4,19 @@
 //! - [`container`]: the container id that links a video device to its audio (pairing).
 //! - [`format`]: the system's wave formats in the platform's terms, and sample conversions.
 //! - [`stream`]: the session, one thread per side.
+//! - [`loopback`]: the recording's System and app captures, one process-loopback stream per app
+//!   (recording research R10).
 
 mod container;
 mod endpoints;
 mod format;
+mod loopback;
 mod stream;
 
 pub use container::video_link;
 pub use endpoints::Monitor;
 pub(crate) use endpoints::device_id;
+pub use loopback::Loopback;
 pub use stream::Session;
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
