@@ -16,7 +16,8 @@ CachyOS (the portal); T041 is done and checked by hand on Windows (with a fix fo
 commit: a window minimized at Start). T042 is done: green on both
 systems, its GUI run on CachyOS deferred to the final Linux block. T043 and T043a are done and
 checked by hand on Windows (see below); not yet built on CachyOS. T044 is done on Windows (with a
-fix folded into T040's commit: a missing screen's reopen retried). The CachyOS clone is at T041's docs commit **with T042's
+fix folded into T040's commit: a missing screen's reopen retried). US3: T046 is done (Windows;
+not yet built on CachyOS). The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -29,7 +30,37 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T044)
+## Done (2026-12-04, T046)
+
+- Built (commit `0478ea3`): crates/platform/src/apps.rs (`App`, `AppState`, `AppWatcher::start`,
+  `app_icon`), crates/platform/src/windows/apps.rs, and a Linux stub (crates/platform/src/linux/
+  apps.rs: one empty report; T047 fills it). Windows: the audio sessions of every active render
+  endpoint plus the processes of the listed windows (`capture::window_processes`, new), each
+  mapped to the top-most ancestor with the same executable (`app_root` over `ProcessTable`,
+  Toolhelp32), keyed by `app_key`; **Playing** when a session is active, **Open** otherwise;
+  CapturaX's own tree, the system sounds, multi-process sessions and `applicationframehost` left
+  out. Names from the executable's `FileDescription` ("Google Chrome"), else the key with a
+  capital; icons from T041's 64 px executable cache (now `pub(crate)`); `app_icon` of a Closed
+  app: a path seen this run, else `App Paths` (HKCU then HKLM, `registry::read_string_in`, new).
+- Changed from the task text (research R13 and T046 updated before the code): 64 px icons through
+  the window cards' cache instead of `SHGetFileInfoW` 32 px; sessions polled, not only notified:
+  the first version listed every session each 500 ms and cost about 16 ms CPU per second (16
+  endpoints with Voicemeeter: 7 ms per listing, plus a 13 ms Toolhelp snapshot every 2 s). Now
+  the sessions are listed again only on `OnSessionCreated` or a new endpoint list, a tick asks
+  only the kept sessions' `GetState`, and the process table is read when the processes in view
+  change: about 0.5 ms CPU per second (release, 30 s).
+- Tests: 6 new (the ancestor walk, cycles, merging and Playing winning, left-out processes, trees,
+  names); fmt, clippy `-D warnings`, the workspace's tests green on Windows (800, 6 ignored). Real
+  run with `cargo run -p capturax-platform --example apps [seconds]` (new): 16 apps with names and
+  icons; a silent `gst-launch-1.0 audiotestsrc volume=0 ! wasapi2sink` appeared Playing 0.6 s after
+  its start and left when killed.
+- Seen in that run, for T048/T054 to weigh: helpers with their own executable are their own apps
+  (`steamwebhelper`, `msedgewebview2`); packaged apps may have no icon and a raw name
+  (`whatsapp.root`, "WhatsApp.Root"); some descriptions are long ("VB-AUDIO Virtual Audio Device
+  Mixing Console Application"); an exe without a description or icon shows its key ("Capturax",
+  the release build running at the time, no icon).
+
+## Done before that (2026-12-04, T044)
 
 - Checks 5, 6, 6a and 7 on Windows, SC-001 while recording a 1080p60 screen and SC-002's 30 min
   of a screen: all pass, in measurements/acceptance.md and latency.md. HDR not checked (no HDR
@@ -769,8 +800,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: US3 on Windows (T046, T048, T049, T051–T055; T053a after T053), then US4. Build T043, T043a
-and T044's fix on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
+Next: US3 on Windows (T048, T049, T051–T055; T053a after T053), then US4. Build T043, T043a,
+T044's fix and T046 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
