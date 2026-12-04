@@ -137,3 +137,28 @@ From +46.3 ms to ≈ +21 ms: the priming is gone, and what is left is below ffmp
 identical times (`a_flash_and_a_beep_pushed_together_stay_together`) reads 0.0 ms picture and
 +0.04 ms sound with `x264enc` and `nvh264enc`, in the fragmented file and its plain copy (before:
 picture +33.3 ms with x264, sound +21.4 ms with both). **Pass** for what CapturaX adds.
+
+## Windows: recording a screen (T044), 2026-12-04
+
+Release build at 4604268, `capturax --stats`, the ezcap previewing the PS5 on the AOC (windowed,
+not touched), the Philips 221EL (1920x1080 at 60 Hz) playing a video fullscreen. The agent ran
+it alone: 5 min of preview (15:15:06–15:20:05 UTC), then the Record key and 30 min recording the
+Philips (`nvh264enc` 12 000 kbps, the card's input; System waits for T052). 5 min per run from
+here on (maintainer, 2026-12-04: the spec's method). No 1440p screen here: the 1080p60 one.
+
+### SC-001 while recording a screen
+
+| Run | Lines | `ready_ms` median | per-second max, p95 | max | `repl` | `pres` min | `lat_ms` median |
+|---|---|---|---|---|---|---|---|
+| no recording | 299 | 0.80 | 1.40 | 1.7 | 0 | 60 | 2.2 |
+| recording, first 5 min | 299 | 0.70 | 1.40 | 2.1 | 0 | 59 | 2.1 |
+| recording, 30 min | 1796 | 0.70 | 1.40 | 9.9 | 0 | 59 | 2.1 |
+
+No growth at the median nor the p95, no replaced frames. The 9.9 ms is one second (15:46:44) with
+UI work (`ui=4`). Pass.
+
+### SC-002: a 1080p60 screen for 30 minutes
+
+`[record]` over the run: 108 002 frames pushed, `repeated=0`, `tapdrop=0`, `queue=0`. The file
+(2.4 GB, copied in 2.9 s): 108 015 samples over 1800.25 s at 60 fps, decoded to the end with no
+error: **100 %**. Pass. (The DDC/CI standby at 15 min changed nothing: see acceptance.md.)

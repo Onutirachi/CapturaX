@@ -15,7 +15,8 @@ and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS; 
 CachyOS (the portal); T041 is done and checked by hand on Windows (with a fix folded into T040's
 commit: a window minimized at Start). T042 is done: green on both
 systems, its GUI run on CachyOS deferred to the final Linux block. T043 and T043a are done and
-checked by hand on Windows (see below); not yet built on CachyOS. The CachyOS clone is at T041's docs commit **with T042's
+checked by hand on Windows (see below); not yet built on CachyOS. T044 is done on Windows (with a
+fix folded into T040's commit: a missing screen's reopen retried). The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -28,7 +29,28 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T043a)
+## Done (2026-12-04, T044)
+
+- Checks 5, 6, 6a and 7 on Windows, SC-001 while recording a 1080p60 screen and SC-002's 30 min
+  of a screen: all pass, in measurements/acceptance.md and latency.md. HDR not checked (no HDR
+  screen). SC-007's ten tries waived by the maintainer (one full run plus T041's).
+- Bug found and fixed (folded into `6da53d9` "record screens, windows and portal casts",
+  validated by the maintainer): a screen switched back on is listed before it can be captured, the
+  reopen failed and was never retried (app/src/app/screen_source.rs `screen_gone`, the missing
+  monitor's arm: close the failed session, poll again in 1 s). Rechecked with the Samsung's
+  button: back 1.1 s after the first failure. fmt, clippy, tests green (794, 6 ignored).
+- Decisions (maintainer, 2026-12-04): long timed runs hold the PC, so they are short (SC-001 at
+  5 min per run), scripted by the agent and batched: spec SC-001's method, quickstart's **long
+  block**, T055 runs it (one 10-minute recording, the PS5 playing a gameplay video) and T061's
+  check 13 (SC-005) reuses its file. Split every manual task into a short attended part (what
+  needs the maintainer's hands or eyes) and an unattended scripted part. When a step needs the
+  maintainer at a given moment, cue it with beeps from the script (1 beep: do it; 2: undo it).
+- Tools in `target/t044/` (ignored): `ddc.ps1` (DDC/CI monitor power; Windows keeps a screen in
+  standby, so it does not make a screen leave), `run_d.ps1` (timed block with the Record key).
+  The Philips and the ARZOPA have no power button; the Samsung C24FG7x leaves Windows when
+  switched off.
+
+## Done before that (2026-12-04, T043a)
 
 - Built: the Tabler `player_play`, `player_stop` (filled style, as the mockup), `eye`, `eye_off`
   icons (LICENSE note updated). `RecordButtons` (record-panel.slint): the 44 px icon buttons
@@ -747,9 +769,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: T044 (maintainer, Windows: quickstart checks 5, 6, 6a, 7, SC-007, SC-008, SC-002's screen
-run, HDR by eye, SC-001 while recording a 1440p screen). Build T043 and T043a on CachyOS with the
-next bundle (no GUI there until the final block). Nothing in US2 onwards
+Next: US3 on Windows (T046, T048, T049, T051–T055; T053a after T053), then US4. Build T043, T043a
+and T044's fix on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that

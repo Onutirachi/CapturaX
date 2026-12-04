@@ -161,7 +161,7 @@ system's picker on Linux), borderless with the cursor, and **View in preview**.
   closes; the button's tooltip hidden while open; not while a panel is open, closed when one opens
   or the chrome hides; no keyboard focus), its start through the Record key's path (FR-035,
   FR-035b); preview file updated; texts in the pt-BR catalog
-- [ ] T044 [US2] (maintainer) Windows: quickstart checks 5, 6, 6a and 7 (SC-007 once, with T041's runs: the maintainer waived the ten tries on 2026-12-04; SC-008 with the 5 monitors and the windows open; SC-002's 30 min screen run with the monitor off and on, by the agent with DDC/CI), an HDR screen's colors by eye (no HDR screen here: not checked), and the latency run while recording a 1080p60 screen (SC-001, 5 min each, scripted); record in measurements/acceptance.md and measurements/latency.md
+- [x] T044 [US2] (maintainer) Windows: quickstart checks 5, 6, 6a and 7 (SC-007 once, with T041's runs: the maintainer waived the ten tries on 2026-12-04; SC-008 with the 5 monitors and the windows open; SC-002's 30 min screen run with the monitor off and on, by the agent with DDC/CI), an HDR screen's colors by eye (no HDR screen here: not checked), and the latency run while recording a 1080p60 screen (SC-001, 5 min each, scripted); record in measurements/acceptance.md and measurements/latency.md
 - [ ] T045 [US2] (maintainer) CachyOS: quickstart check 8; the agent runs the app over SSH and checks the files, the maintainer picks in the system's picker and stops the sharing from KDE's indicator; record in measurements/acceptance.md
 
 **Checkpoint**: screens and windows record on Windows, the portal on CachyOS, View in preview

@@ -92,3 +92,57 @@ Decision (maintainer, 2026-12-03): a fourth display, **REC only** (pt-BR "Só RE
 `overlay.recording = "rec"`), the tag alone. Checked by hand: the bubble shrinks to the tag, back
 to time and size at its width, kept across a restart, pt-BR.
 
+
+## Windows, screens and windows (T044), 2026-12-04
+
+Release build at 4604268 (then with the fix below), `capturax --stats`, the ezcap previewing on
+the AOC. The maintainer used the panel; the agent pressed the Record key, timed the runs and
+checked the files (ffmpeg decode, sample counts, frames extracted at the events in the log).
+
+### Check 5: the Screens and Windows tabs (SC-008)
+
+5 screens (C24FG7x, 27G2G4, Philips 221EL, S2-TEK TV, ARZOPA) and 14 to 20 windows. The lists
+are read in 0.3 ms (screens) and 12 ms (windows) (`capture_list` example); T035 measured the
+first images at 216–270 ms. The maintainer: cards and images at once, names by model, minimized
+windows with their icon. Pass.
+
+### Check 6: a window (SC-007)
+
+Chrome (1100x660 at 144 Hz, title bar on): covered, resized through six sizes (960x511 to
+maximized), minimized 4.3 s, restored, closed. The file has every frame (5054 in 35.1 s); the
+picture is whole under the other window (maintainer), each size fitted with bars and no
+distortion, the cursor drawn, no border; the minimized stretch holds the last frame, and
+**View in preview** said "Window minimized" (maintainer); the close ended the recording with
+"Window closed" 113 ms later (a system notification, the app not focused). The opening size
+(1098) was corrected to the window's real 1100 on the first `Playing`. Pass.
+
+Decision (maintainer, 2026-12-04): SC-007's ten tries each are waived; this run and T041's
+checks are the evidence.
+
+### Check 6a: Title bar
+
+Recorded off and on on a fullscreen Chrome window (no title bar to see either way); the switch
+was checked with a framed window in T041 and is saved (`recording.title_bar`). Many of the
+maintainer's apps draw their own title bar. Accepted by the maintainer.
+
+### Check 7: a screen that leaves and comes back (FR-013a)
+
+- The Philips by DDC/CI standby (VCP 0xD6 = 4 for 60 s): Windows keeps the screen, the capture
+  goes on, nothing missing. The Philips and the ARZOPA have no power button.
+- The Samsung C24FG7x (1920x1080 at 144 Hz) switched off at its button for 30 s, first run:
+  "missing" logged 25 s in, the last frame repeated; the screen listed again 31 s later and
+  the reopen **failed** ("Failed to prepare capture object": a monitor just switched on is listed
+  before it can be captured); the app never tried again, so the file held the last frame to the
+  end (66.9 s missing).
+- Fix (folded into the commit that records screens): a reopen that fails while the screen is
+  missing closes that session and tries again at the next poll (1 s). Second run: the first
+  reopen failed the same way, the next one 1.1 s later played, "back" logged; the file holds
+  the last frame 33 s and then shows the screen again (13 140 frames in 91.5 s); the saved
+  notice counted 35.8 s missing. Pass.
+- The held frame is black: Windows sends black frames for about 0.4 s before it removes the
+  screen (black from 24.89 s, "missing" at 25.27 s), so the last frame the source gave is black.
+  As the source gives it; not changed.
+
+### HDR
+
+No HDR screen here: not checked.
