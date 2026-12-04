@@ -17,7 +17,7 @@ commit: a window minimized at Start). T042 is done: green on both
 systems, its GUI run on CachyOS deferred to the final Linux block. T043 and T043a are done and
 checked by hand on Windows (see below); not yet built on CachyOS. T044 is done on Windows (with a
 fix folded into T040's commit: a missing screen's reopen retried). US3: T046 is done (Windows;
-not yet built on CachyOS); T048 is done (pure, green on Windows). The CachyOS clone is at T041's docs commit **with T042's
+not yet built on CachyOS); T048 is done (pure, green on Windows); T049 is done (Windows, real run; Linux stub not yet built on CachyOS). The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -30,7 +30,38 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T048)
+## Done (2026-12-04, T049)
+
+- Built: crates/platform/src/windows/audio/loopback.rs (`Loopback`): `Capture::open` with
+  `System { exclude }` or `App(key)` starts an `audio-apps` manager thread (the app watcher's
+  `Sessions`, now `pub(crate)` with `with_wake`: `OnSessionCreated` wakes it at once; endpoints every
+  2 s, session states every 500 ms, the process table when the sessions' processes change or a
+  stream ended) and one `audio-app` thread per process `plan` picks (MMCSS, include-tree process
+  loopback, 48 kHz stereo f32 asked with `AUTOCONVERTPCM`, falling back to plain float and i16;
+  QPC capture times). `Opened` first, then `PartAdded(n)` once a stream delivers and
+  `PartRemoved(n)` when its process exits (a `SYNCHRONIZE` handle checked each wake), its session
+  expires or it leaves the plan; part ids never reused; `close()` removes none, `Closed` after every
+  stream thread ended. A stream that fails is not retried while its process stays planned.
+- `plan` (pure, the old app's `plan_captures`): each session's process through the highest of its
+  same-executable ancestors whose tree holds nothing forbidden (CapturaX's tree; for System the
+  excluded keys), nested picks dropped. So an app that started CapturaX (VS Code's terminal) is
+  captured through its children only. `ProcessTable::ancestors` (new).
+- `Capture` holds `Inner` (`Input`, `Apps`, `Refused`); Linux `Loopback` is an empty enum that
+  refuses with `Unsupported` (T050). Contract updated (part order and close).
+- Tests: 5 for `plan`, `ancestors`, and a Windows open/close of System and App; fmt, clippy `-D
+  warnings`, the workspace's tests green on Windows (811, 6 ignored).
+- Real run (`cargo run --release -p capturax-platform --example loopback`, new; `target/t049/run.sh`,
+  a −80 dBFS `gst-launch-1.0` tone from 2 s, killed at 5 s; maintainer allowed): System opened 10
+  parts in 35 ms; the tone's part added ≈ 115–130 ms after the launch (gst's own start
+  included), its sound captured ≈ 95 ms after that, removed 115–140 ms after the kill; with
+  `--exclude gst-launch-1.0` no part for it; `app gst-launch-1.0` alone the same. `Closed` 2–13 ms
+  after close; capture times 3–12 ms old when delivered.
+- Seen: the maintainer's own CapturaX (preview of the ezcap) was the only app sounding; in the app
+  it is the own process, left out. Voicemeeter (`voicemeeter8x64`) has a Playing session but its
+  loopback is silent here: no doubled mix with this setup (a router app that renders through
+  WASAPI shared would double System; the user would exclude it).
+
+## Done before that (2026-12-04, T048)
 
 - Decision (maintainer, 2026-12-04): **no app is excluded by default**; the user switches apps
   off in Choose apps and the choice is remembered. Spec FR-016, FR-019, story 3, research R13,
@@ -820,8 +851,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: US3 on Windows (T049, T051–T055; T053a after T053), then US4. Build T043, T043a,
-T044's fix, T046 and T048 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
+Next: US3 on Windows (T051–T055; T053a after T053), then US4. Build T043, T043a,
+T044's fix, T046, T048 and T049 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
