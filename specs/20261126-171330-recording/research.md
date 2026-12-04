@@ -411,8 +411,10 @@ works in some players only.
   and `size`; a window `source_type` 2 and **no size**. A valid token skips the picker (`Started`
   in 12 ms) and comes back unchanged; a malformed one is refused by `SelectSources`
   (`InvalidArgument`), so the app asks again without it; a well-formed unknown one shows the
-  picker. Closing the shared window closes the session (`Closed`). Plasma 6.8 shows no sharing
-  indicator in the tray (only Do Not Disturb "while CapturaX is sharing the screen"). A static
+  picker. Closing the shared window closes the session (`Closed`). Plasma 6.8 shows a red
+  sharing dot in the tray while a stream runs (not while the session only exists, as in T037's
+  probe), with **Finalizar** (stop): it ended T040's recording with "Sharing stopped",
+  `pipewiresrc`'s "target not found" error coming just before the portal's `Closed`. A static
   screen sends frames only when it changes (60 frames of `pipewiresrc` from the fd took 13 s with
   the mouse moving): the recording's feeder repeats the last frame, as for Windows' static windows
   (R7). Cancelling the picker ends the session on the portal's side.

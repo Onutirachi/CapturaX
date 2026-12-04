@@ -11,11 +11,12 @@ Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the C
 left); T022–T025 on
 CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows; they build
 and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS; T039 is done
-(pure, Windows; not built on CachyOS yet: do it with T040). The CachyOS
-clone is at `83f51fb` with T038's diff applied uncommitted (`/tmp/t038.patch`); to clean it, fetch a new
-bundle, show with `git diff FETCH_HEAD --stat` that its changes are in the new head (the
-auto-mode classifier refuses the reset until it sees nothing would be lost), then
-`git checkout -- . && git clean -fdq crates && git reset --hard FETCH_HEAD`. CI runs only
+(pure; built and tested on CachyOS with T040); T040 is done, green on both systems, run on
+CachyOS (the portal). The CachyOS clone is at `ce1881a` with T040's diff applied uncommitted
+(`/tmp/t040.patch`); to clean it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
+that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
+nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
+--hard FETCH_HEAD`. CI runs only
 `cargo deny check licenses bans` (green). The full `cargo deny check` fails on advisories, all
 in dependencies of Slint, tray-icon or zbus: RUSTSEC-2026-0543 (`chrono`) is ignored in
 `deny.toml` (maintainer, 2026-12-03); the others wait for the maintainer: `url` 2.5.8
@@ -24,7 +25,56 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-03, T039)
+## Done in the last session (2026-12-03, T040)
+
+- T040: the new app/src/app/screen_source.rs (`HeldScreen`), the source-attach hook for a
+  screen, a window and the portal's cast. app/src/recording.rs `video_choice` (pure, tested): the
+  window picked in this run (`Recordings.window`, an `HWND`, set by T041, never saved) first, gone
+  → "No source to record"; else `source = "screen"`: on Linux with a portal the portal, on Windows
+  the screen whose path is `recording.screen`, not listed → the device (FR-014); else the device.
+  `window_fps`: a window records at the refresh of the screen holding it (new
+  `platform::capture::Window.screen`, `MonitorFromWindow` nearest; contract and data-model
+  updated). `Cast::raw_fd()` (every build, -1 on Windows: the app has no platform conditions).
+  `sources::Hub::next_number` is public: screen sessions and casts take numbers from it.
+- Start waits for the source (as for a device): the portal's answer (no limit: the picker may
+  show), `Playing` (5 s, else refused "No source to record"), then the first frame (1 s, then
+  starts without one: a static window). The session opens at the listed size; when `Playing`
+  reports another size (a window with its title bar, a portal window) it opens again once at that
+  size, so the plan has the source's own size. The tap (depth 2) exists from the open and pushes
+  into the recorder's video once attached. Precise timers held while a screen is held (R7).
+- While recording: a window polled every 250 ms (`window_state`; minimized is logged and kept
+  for T043, the feeder repeats; gone → `WindowClosed`), a session `Lost`/`Error` → window:
+  `WindowClosed`, portal: `SharingStopped`, screen: `SourceMissing`, the session closed, the
+  screen list read every 1 s and the screen opened again with its new `HMONITOR`, its first frame
+  → `SourceBack`. The portal's `Closed` → `SharingStopped`. Linux without a token: Start is
+  refused "No source to record" (its **Choose source** opens the panel; the picker and FR-035's
+  "shows the panel" are T042's). A cast token returned at `Started` is saved.
+- The Audio list's inputs moved from `HeldDevice` to `Recordings.inputs`: they record whatever the
+  video source. `[record]` `src` is `screen`, `window` or `portal`; `tapdrop` from either tap.
+- Tests: 7 new (`video_choice`, `window_fps`, `Handed`, `Target::same`); fmt, clippy `-D
+  warnings`, the workspace's tests green on Windows (774, 6 ignored) and CachyOS (768, 6 ignored).
+- Run on CachyOS (the agent, ydotool; `source = "screen"`, T037's token, settings restored after):
+  Start → token restored in 16 ms, `Playing` 34 ms, first frame 60 ms after Start; `[record]
+  src=portal 1920x1080@60 tapdrop=0` (repeats: a static screen sends frames only on change);
+  files at exactly 60 fps with the cursor. KDE's red sharing dot in the tray has **Finalizar**:
+  it ended the recording with "Sharing stopped" (pipewiresrc's "target not found" came first),
+  file finished and copied, notice "… · Compartilhamento encerrado" (research R9 said Plasma 6.8
+  had no indicator: it shows while a stream runs). A second Start with the same token, then
+  **Parar**: saved, no reason. Files and screenshots in `~/capx/t040/` there.
+- Found on CachyOS, not T040: the log says "hotkeys: record has no key": KDE's GlobalShortcuts
+  portal gave the Record shortcut (added after the screenshot's) no trigger. T031's Linux half:
+  look at it with the Linux run (the user may need to set it in System Settings → Shortcuts).
+- Run on Windows (maintainer allowed, their CapturaX closed): `recording.screen` set by hand to
+  the 27G2G4's path (a TOML literal string), the Record hotkey by `target/t033/hotkey.ps1`:
+  `Playing` 48 ms, first frame 218 ms after the press; `[record] src=screen 1920x1080@144
+  pushed=729/735 repeated=0 tapdrop=0` with the ezcap's input as a track (the inputs record with
+  a screen); stopped by the hotkey, saved and copied; the file 11.1 s, 1920×1080 at 144 fps, Mix
+  and the input's track (gst-discoverer). Settings restored; the file in `target/t040/`.
+- Not checked by hand yet: the screen leaving and coming back (T044), windows (no way to pick
+  one until T041; check with T041).
+- Next: T041 (Screens and Windows tabs, Windows), then T042 (Linux tab), T043.
+
+## Done before that (2026-12-03, T039)
 
 - T039: app/src/recording.rs `screen_video(width, height, fps, memory)` → `SourceVideo` (native
   size rounded down to even, at least 2; the refresh, `FALLBACK_FPS` 60 when the source gives 0;
@@ -38,8 +88,6 @@ Slint's accessibility still pulls zbus 5).
   ignored). `crates/record/tests/pipeline.rs thirty_seconds_of_1080p30_with_two_sources` failed
   once with the whole workspace in parallel (900 pushed expected) and passes alone: load, not
   T039; watch it.
-- Next: T040 (screen and window sources), then T041.
-
 ## Done before that (2026-12-03, T038)
 
 - T038: crates/capture/src/screen.rs `ScreenSource::Portal { fd: i32, node }` (in every build:
@@ -558,7 +606,7 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
    T068. Glass to glass on Linux only if the maintainer wants it.
 
-Next: T039 (plan rules for screens and windows, pure; Windows), then T040. Nothing in US2
+Next: T041 (Screens and Windows tabs; Windows), then T042 and T043. Nothing in US2
 onwards depends on T033.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
