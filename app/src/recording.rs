@@ -131,6 +131,95 @@ pub fn encoder(codec: RecordCodec, table: &[Encoder]) -> Option<Encoder> {
     entry(wanted).or_else(|| entry(Codec::H264))
 }
 
+/// The rate a screen or window records at when its source gives none (a portal window's stream
+/// may carry no rate until it plays).
+pub const FALLBACK_FPS: u32 = 60;
+
+/// A screen's or window's video as it records (data-model.md "Recording settings in effect"):
+/// its native size, rounded down to even, and its native refresh; read at Start and fixed for the
+/// recording (FR-004). The screen session hands over NV12 in limited range (research R7, R9).
+/// US4's resolution and FPS choices narrow it in T058.
+#[cfg_attr(not(test), expect(dead_code, reason = "the screen and window sources (T040) use it"))]
+pub fn screen_video(width: u32, height: u32, fps: u32, memory: InputMemory) -> SourceVideo {
+    let even = |size: u32| (size & !1).max(2);
+    SourceVideo {
+        width: even(width),
+        height: even(height),
+        fps: if fps == 0 { FALLBACK_FPS } else { fps },
+        format: capture::PixelFormat::Nv12,
+        range: capture::Range::Limited,
+        memory,
+    }
+}
+
+/// A screen's, window's or portal source's shown name (FR-008, data-model.md "Sources"); the
+/// texts other than a model or a title are translated where they show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the Screens, Windows and portal cards (T041, T042) show it")
+)]
+pub enum ShownName {
+    /// The monitor's model, a window's title or the portal's name, as given.
+    Given(String),
+    /// "Screen N": the N-th screen counting left to right, then top to bottom.
+    ScreenNumber(usize),
+    /// "Screen": a portal monitor without a name.
+    Screen,
+    /// "Window": a portal window without a name.
+    Window,
+}
+
+/// The shown names of `screens`, in the same order: each its model, or "Screen N" when its model
+/// is empty or another screen has the same (N by desktop position, left to right, then top to
+/// bottom, among all the screens).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the Screens tab (T041) and the recording's name (T040) use it")
+)]
+pub fn screen_names(screens: &[platform::capture::Screen]) -> Vec<ShownName> {
+    let mut by_place: Vec<usize> = (0..screens.len()).collect();
+    by_place.sort_by_key(|&index| (screens[index].left, screens[index].top));
+    let number = |index: usize| by_place.iter().position(|&placed| placed == index).unwrap_or(index) + 1;
+    screens
+        .iter()
+        .enumerate()
+        .map(|(index, screen)| {
+            let model = screen.model.trim();
+            let shared = screens
+                .iter()
+                .enumerate()
+                .any(|(other, them)| other != index && them.model.trim() == model);
+            if model.is_empty() || shared {
+                ShownName::ScreenNumber(number(index))
+            } else {
+                ShownName::Given(model.to_owned())
+            }
+        })
+        .collect()
+}
+
+/// A window's shown name: its title.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the Windows tab (T041) and the recording's name (T040) use it")
+)]
+pub fn window_name(window: &platform::capture::Window) -> ShownName {
+    ShownName::Given(window.title.clone())
+}
+
+/// A portal source's shown name (Linux): the name the portal gives, else "Screen" or "Window" by
+/// its kind.
+#[cfg_attr(not(test), expect(dead_code, reason = "the Screen or window card (T042) uses it"))]
+pub fn cast_name(kind: platform::screencast::CastKind, name: &str) -> ShownName {
+    use platform::screencast::CastKind;
+    match (name.trim(), kind) {
+        ("", CastKind::Monitor) => ShownName::Screen,
+        ("", CastKind::Window) => ShownName::Window,
+        (name, _) => ShownName::Given(name.to_owned()),
+    }
+}
+
 /// The sources recorded now, in track order (FR-021): the inputs of the list. System and the
 /// apps' sources join in T052, when their sound can be captured; until then a track nothing feeds
 /// is left out of the plan.
@@ -858,6 +947,113 @@ mod tests {
         let mut unknown = facts(&settings, &folder, &table);
         unknown.free = None;
         assert!(plan(&unknown, |_| false).is_ok());
+    }
+
+    // Screens and windows.
+
+    #[test]
+    fn a_screen_records_at_its_native_size_and_refresh() {
+        let video = screen_video(2560, 1440, 144, InputMemory::D3d12);
+        assert_eq!((video.width, video.height, video.fps), (2560, 1440, 144));
+        assert_eq!(video.format, capture::PixelFormat::Nv12);
+        assert_eq!(video.range, capture::Range::Limited);
+        assert_eq!(video.memory, InputMemory::D3d12);
+    }
+
+    #[test]
+    fn a_window_size_is_rounded_down_to_even() {
+        let video = screen_video(1001, 667, 60, InputMemory::System);
+        assert_eq!((video.width, video.height), (1000, 666));
+        let tiny = screen_video(1, 0, 60, InputMemory::System);
+        assert_eq!((tiny.width, tiny.height), (2, 2));
+    }
+
+    #[test]
+    fn a_source_without_a_rate_records_at_the_fallback() {
+        assert_eq!(screen_video(1920, 1080, 0, InputMemory::System).fps, FALLBACK_FPS);
+    }
+
+    #[test]
+    fn the_plan_takes_a_screens_video() {
+        let settings = settings::Recording::default();
+        let folder = folder_path();
+        let table = table();
+        let mut facts = facts(&settings, &folder, &table);
+        facts.source = Some(screen_video(3841, 2160, 120, InputMemory::D3d12));
+        let plan = plan(&facts, |_| false).unwrap();
+        assert_eq!((plan.width, plan.height, plan.fps), (3840, 2160, 120));
+        assert_eq!(plan.input_memory, InputMemory::D3d12);
+        assert_eq!(plan.input_range, capture::Range::Limited);
+    }
+
+    fn screen(model: &str, left: i32, top: i32) -> platform::capture::Screen {
+        platform::capture::Screen {
+            path: format!("{model} at {left},{top}"),
+            model: model.into(),
+            left,
+            top,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            handle: 0,
+        }
+    }
+
+    fn given(name: &str) -> ShownName {
+        ShownName::Given(name.into())
+    }
+
+    #[test]
+    fn screens_are_named_by_their_model() {
+        let names = screen_names(&[screen("27G2G4", 0, 0), screen("VG248", 1920, 0)]);
+        assert_eq!(names, [given("27G2G4"), given("VG248")]);
+    }
+
+    #[test]
+    fn a_shared_or_missing_model_is_named_by_place() {
+        // Listed out of place: N counts every screen left to right, then top to bottom.
+        let screens = [
+            screen("VG248", 1920, 0),
+            screen("", 3840, -1080),
+            screen("27G2G4", 0, 0),
+            screen("VG248", 3840, 0),
+            screen(" ", -1920, 200),
+        ];
+        assert_eq!(
+            screen_names(&screens),
+            [
+                ShownName::ScreenNumber(3),
+                ShownName::ScreenNumber(4),
+                given("27G2G4"),
+                ShownName::ScreenNumber(5),
+                ShownName::ScreenNumber(1),
+            ]
+        );
+        assert!(screen_names(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_window_is_named_by_its_title() {
+        let window = platform::capture::Window {
+            handle: 1,
+            process_id: 2,
+            app: "charmap".into(),
+            title: "Character Map".into(),
+            icon: None,
+            width: 400,
+            height: 300,
+            minimized: false,
+        };
+        assert_eq!(window_name(&window), given("Character Map"));
+    }
+
+    #[test]
+    fn a_portal_source_is_named_by_the_portal_else_by_its_kind() {
+        use platform::screencast::CastKind;
+        assert_eq!(cast_name(CastKind::Monitor, "DP-1"), given("DP-1"));
+        assert_eq!(cast_name(CastKind::Window, "mpv"), given("mpv"));
+        assert_eq!(cast_name(CastKind::Monitor, ""), ShownName::Screen);
+        assert_eq!(cast_name(CastKind::Window, " "), ShownName::Window);
     }
 
     // State machine.
