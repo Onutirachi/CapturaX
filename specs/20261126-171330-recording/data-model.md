@@ -180,7 +180,8 @@ waits for a track.
 | Place | Idle | Recording |
 |---|---|---|
 | Dock Record button | dot icon, off | dot icon, toggled red (FR-001) |
-| Panel footer | **Start** | red dot, `HH:MM:SS`, size (`812 MB`, `1.4 GB`), **View in preview** (not for the preview's device), **Stop** (FR-003) |
+| Record button popover | start (play icon; disabled while starting) | **View in preview** / **Back to preview** (eye, crossed eye; not for the preview's device), **Stop** (FR-001a) |
+| Panel footer | start (play icon) | red dot, `HH:MM:SS`, size (`812 MB`, `1.4 GB`), the popover's icon buttons (FR-003) |
 | Panel controls | enabled | locked except volumes (FR-004) |
 | Toolbar Mode, Color range | as today | locked, "In use by the recording", when the preview's device is recorded (FR-024) |
 | Recording bubble | hidden | orange **REC** tag + time, size or both, per `overlay.recording` (FR-034) |

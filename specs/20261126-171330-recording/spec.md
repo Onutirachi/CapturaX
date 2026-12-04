@@ -99,6 +99,12 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
   saved source by its permission (no picker where it is still valid) to show its card with its
   image; where the permission is no longer valid the system's picker shows, and cancelling it
   leaves the tab on **Choose**. The image is kept until the app closes (maintainer).
+- Q (2026-12-04, before T043): the panel closes when recording begins, so where are **View in
+  preview** and **Stop** reached? → A: Also from a popover beside the dock's Record button, opened
+  by resting the pointer on it as the volume and ambient light popovers, with the same buttons as
+  the panel's footer: start when idle, View in preview and Stop while recording. The footer and
+  the popover use icon buttons, not text: play to start, an eye to view (a crossed eye to go back)
+  and stop (maintainer; mockup https://claude.ai/artifact/SYUhrk6M26sXEBXhtp7NtM).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -344,15 +350,32 @@ them with a game focused.
   with the Record key in it when one is set ("Record (Ctrl+Shift+F10)", as the screenshot button). A
   click opens or closes the Record panel; while recording it shows the toggled state in red and its
   click still opens the panel.
+- **FR-001a**: Resting the pointer 300 ms on the Record button MUST open a popover beside it, to
+  its left, with the footer's buttons (FR-003) in the same states: start when idle (disabled while
+  starting), **View in preview** or **Back to preview** (hidden for the preview's device) and
+  **Stop** while recording. It stays while the pointer is on the button, the popover or the gap
+  between them, and closes 400 ms after it leaves them; a right press on the button opens it at
+  once; on touch, holding the button 500 ms opens it and a tap outside closes it. The button's
+  tooltip hides while it is open. It does not open while a panel is open, closes when one opens
+  or the chrome hides, and takes no keyboard focus (the keyboard has the panel and the Record
+  key). Its start acts as the Record key (FR-035, FR-035b): it starts with the saved choices, a
+  refused start shows its notice, and on Linux a screen source that needs the portal opens the
+  panel (maintainer, 2026-12-04).
 - **FR-002**: The Record panel MUST open over the video area like the settings panel (same size,
   surface, backdrop, column, close control, Esc and click-outside behavior, compact layout), with
   the dot icon and "Record" at the top of the column and three categories: **Source** (icon
   `video`), **Audio** (`volume`), **Quality** (`adjustments_horizontal`). It opens on the last
   category used. Opening it does not open any device or capture.
 - **FR-003**: The panel's footer MUST hold, at the right, **Start** (the primary button) when idle;
-  while the recording starts (its source opening, the first frame awaited) the button reads
-  **Starting…**, grayed and not clickable (maintainer, 2026-12-04); and while recording a red dot, the elapsed time (HH:MM:SS) and the file size on the left, **View
-  in preview** and **Stop** (red) on the right. The panel MUST close by itself when a recording
+  while the recording starts (its source opening, the first frame awaited) it is grayed and not
+  clickable, its tooltip **Starting…** (maintainer, 2026-12-04); and while recording a red dot,
+  the elapsed time (HH:MM:SS) and the file size on the left, **View in preview** and **Stop**
+  (red) on the right. The buttons are 44 px icon buttons with the name as tooltip (and accessible
+  label), the same as in the Record button's popover (FR-001a): **Start** the `player_play` icon
+  on the accent, **View in preview** an eye (`eye`), **Back to preview** a crossed eye
+  (`eye_off`) toggled with the soft orange fill, **Stop** `player_stop` on red; **Start** and
+  **Stop** name the Record key in their tooltips when one is set ("Start (Ctrl+Shift+F10)")
+  (maintainer, 2026-12-04). The panel MUST close by itself when a recording
   begins (the pipeline started); a refused or failed Start leaves it open with its notice
   (maintainer, 2026-12-02).
 - **FR-004**: While recording, every choice in the panel MUST be locked (a lock icon beside
@@ -413,7 +436,7 @@ them with a game focused.
 - **FR-014**: The source choice, per kind, MUST be remembered across restarts: the device by its
   identity, a screen by its monitor; a window is not remembered (a new choice each time), and the
   tab falls back to the device.
-- **FR-015**: **View in preview** MUST show the recording's source in the preview (the video area,
+- **FR-015**: **View in preview** (in the footer and the Record button's popover, FR-001a) MUST show the recording's source in the preview (the video area,
   with its bubbles and ambient light) until pressed again (**Back to preview**) or until recording
   stops; then the preview shows its own device again within its normal opening time. It is hidden
   when the recording's source is the preview's device. While viewing a minimized window the video

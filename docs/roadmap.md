@@ -315,6 +315,12 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   shows that it scrolls (a scroll bar or a fade at the cut edge while there is more) and scrolls
   smoothly with the wheel; today the Record panel's Audio list with many sources gives no sign
   that there is more below (maintainer, 2026-12-02).
+- Panels with a footer of controls (the Record panel's Start, View in preview and Stop, and any
+  later one): the content above the footer fades into the panel's surface toward the footer (a
+  gradient over the content's last stretch), separating the content from the controls without a
+  line; applied to every such panel at once, together with the scroll fade above. Seen in the
+  record button popover mockup (https://claude.ai/artifact/SYUhrk6M26sXEBXhtp7NtM; maintainer,
+  2026-12-04).
 - Long names (devices, inputs, windows, apps) stay on one line instead of wrapping: cut with an
   ellipsis and, on hover or keyboard focus, scrolled sideways to show the whole name (as a
   marquee), in rows, menus, selects and bubbles (maintainer, 2026-12-02).

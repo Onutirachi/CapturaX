@@ -150,6 +150,17 @@ system's picker on Linux), borderless with the cursor, and **View in preview**.
 - [x] T041 [US2] Screens and Windows tabs (FR-006, FR-008, FR-009, FR-011a; after T028, T034, T035): `record_panel.rs` card models (image, name, resolution, refresh rate and aspect tags for screens; app icon, title and size for windows, a minimized window's app icon in place of the image); in record-panel.slint the **Screens** and **Windows** tabs (Windows only) with the three-column card grid, the chosen card with the soft orange fill and an orange check badge, and the **Title bar** switch at the right of the tab row on the Windows tab (saved as `recording.title_bar`); lists refreshed while the tab shows (windows every 2 s, screens every 3 s) keeping the cards' places; `Thumbnails::set` with the shown tab's items and empty when the tab, category or panel is not shown; texts in the pt-BR catalog
 - [x] T042 [US2] Screen or window tab, Linux (FR-006, FR-010; after T028, T037, T040): in record-panel.slint the Linux tabs **Devices** and **Screen or window**; **Choose** opens the picker at once; after a choice a card with the stream's first frame, its name or kind and **Change**; cancelling keeps the previous source; the stream stays open while the panel shows the card and is reused by Start, closed when the panel closes and nothing records; the token saved to `recording.portal_token` at every `Started`; where `ScreenCast::available()` is false, "Screen capture is not available on this desktop" with the line "Record a device instead" and no button (FR-010); texts in the pt-BR catalog
 - [ ] T043 [US2] View in preview (FR-015, research R17; after T040): `ScreenSession::view(on_frame)` (a depth-1 tap downloaded and converted to NV12 `capture::Frame`s with the recording's session number) and the same for a recorded device that is not the preview's (through its session); app/src/app.rs feeds the preview's video thread from the viewed source while **View in preview** is on, the preview's own session untouched; the footer's button reads **View in preview** / **Back to preview**, hidden when the source is the preview's device; recording's end returns to the preview; a minimized viewed window shows the "Window minimized" state (app/ui/components/state-message.slint) and a missing device or screen its disconnected state (FR-013a); the toolbar names the viewed source with its selects disabled; texts in the pt-BR catalog
+- [ ] T043a [US2] Record button popover and icon footer (FR-001a, FR-003; after T043): the footer's
+  buttons become 44 px icon buttons with tooltips and accessible labels (`player_play` on the
+  accent, disabled while starting with the tooltip "Starting…"; `eye` / `eye_off` toggled for View
+  in preview / Back to preview; `player_stop` on red; the Record key in Start's and Stop's
+  tooltips), the Tabler `player_play`, `player_stop`, `eye`, `eye_off` SVGs added to
+  app/ui/assets/icons; one component for the button group shared by the footer and the popover;
+  in app/ui/main.slint the Record button's popover to its left (300 ms rest, kept over the button,
+  the gap and the popover, closed 400 ms after; right press; touch hold 500 ms, tap outside
+  closes; the button's tooltip hidden while open; not while a panel is open, closed when one opens
+  or the chrome hides; no keyboard focus), its start through the Record key's path (FR-035,
+  FR-035b); preview file updated; texts in the pt-BR catalog
 - [ ] T044 [US2] (maintainer) Windows: quickstart checks 5, 6, 6a and 7 (SC-007 ten times each, SC-008 with the 5 monitors and 20 windows, SC-002's 30 min screen run with the monitor off and on), an HDR screen's colors by eye, and the latency run while recording a 1440p screen (SC-001); record in measurements/acceptance.md and measurements/latency.md
 - [ ] T045 [US2] (maintainer) CachyOS: quickstart check 8; the agent runs the app over SSH and checks the files, the maintainer picks in the system's picker and stops the sharing from KDE's indicator; record in measurements/acceptance.md
 
@@ -240,7 +251,7 @@ recording screenshot.
 - **US2** (after Foundational; T036 and T043 reuse US1's tap T022, T041 extends US1's tab row
   T028): T034, T035, T037 in parallel; T036 after T004, T005, T022; T038 after T036, T037; T039
   after T017; T040 after T020, T034, T036, T038, T039; T041 after T028, T034, T035; T042 after
-  T028, T037, T040; T043 after T040; manual T044, T045 last.
+  T028, T037, T040; T043 after T040; T043a after T043; manual T044, T045 last.
 - **US3** (after Foundational; T052 and T053 extend US1's T025 and T029): T046, T047 in
   parallel; T048 after T009; T049 after T006, T046; T050 after T007, T047; T051 after T014; T052
   after T025, T049, T050, T051; T053 after T029, T048, T052; T053a after T041, T053; T054 after T048, T053; manual T055,
