@@ -442,6 +442,16 @@ works in some players only.
     (`Started` in 11 ms, first frame 44 ms after open, 60 fps with no repeat, Y 15–236 with
     NVENC and 16–235 with x264, cursor embedded), a window by the picker (bars right).
 
+- **The Screen or window tab (T042)**: Choose and Change open a portal session without a token
+  (the picker); `Started` saves the token and makes the choice the source. The tab keeps that
+  portal session (its stream) while it shows; the card's image is the first frame of a short
+  screen session on it, scaled with borders into the image box's own pixels (220 logical px wide,
+  16:9, at the window's scale) and closed after that frame (no sharing indicator meanwhile). Start
+  takes the tab's portal session (no second session, no picker); a recording that ends with the
+  session alive hands it back while the tab shows. The tab closing closes it (and an open picker).
+  A saved token is restored once per run when the tab first shows (Clarifications 2026-12-04).
+  Start on Linux with the portal's source and no token shows the panel on the tab (FR-035).
+
 **Rationale**: the spec chose the picker on every Linux (Clarifications). The portal gives
 cursor and persistence, and works for every Wayland compositor.
 

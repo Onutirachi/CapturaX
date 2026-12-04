@@ -94,6 +94,11 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
   restored size with black frames until the window is restored, then goes on normally. And any
   start that gives no first frame within 5 s fails with the "Recording not started" notice
   instead of hanging (maintainer).
+- Q (2026-12-04, T042): on Linux, after a restart with a saved screen sharing permission, what
+  does **Screen or window** show? → A: The first time the tab shows in a run, the app restores the
+  saved source by its permission (no picker where it is still valid) to show its card with its
+  image; where the permission is no longer valid the system's picker shows, and cancelling it
+  leaves the tab on **Choose**. The image is kept until the app closes (maintainer).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -380,7 +385,9 @@ them with a game focused.
 - **FR-010**: **Screen or window** (Linux) MUST show **Choose**, which opens the system's screen
   sharing picker; after a choice it shows a card with its image, its name or kind and **Change**.
   The app keeps the permission the picker can grant, so the same source is not asked for again at
-  every recording where the system allows it. Where the system has no screen sharing picker (KDE
+  every recording where the system allows it; with a saved permission the tab restores that source
+  for its card the first time it shows in a run (Clarifications, 2026-12-04). A click on the card
+  makes it the source again after a device was chosen. Where the system has no screen sharing picker (KDE
   on X11), the tab MUST show "Screen capture is not available on this desktop" with the line
   "Record a device instead" as its next action, and no button (constitution II and IV degraded
   behavior; maintainer, 2026-12-01).

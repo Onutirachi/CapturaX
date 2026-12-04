@@ -13,7 +13,9 @@ CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows
 and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS; T039 is done
 (pure; built and tested on CachyOS with T040); T040 is done, green on both systems, run on
 CachyOS (the portal); T041 is done and checked by hand on Windows (with a fix folded into T040's
-commit: a window minimized at Start). The CachyOS clone is at T041's docs commit, clean; to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
+commit: a window minimized at Start). T042 is done (see below): green on both
+systems, its GUI run on CachyOS deferred to the final Linux block. The CachyOS clone is at T041's docs commit **with T042's
+working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
 --hard FETCH_HEAD`. CI runs only
@@ -25,7 +27,46 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-04, T041)
+## Done (2026-12-04, T042; its Linux GUI run deferred)
+
+- Decided by the maintainer (spec Clarifications 2026-12-04, FR-010, research R9): with a saved
+  token, the first time the tab shows in a run the app restores the source by it to show the
+  card (a stale token shows the picker; cancel leaves the tab on **Choose**); the image is kept
+  for the run.
+- Built: the new app/src/app/record_portal.rs (`Portal`, `OpenCast`, `CastUi`): **Choose** /
+  **Change** open the picker (`ScreenCast::start(None)`), `Started` saves the token and makes it
+  the source; the card's image from a short `ScreenSession` on the cast at the box's pixels
+  (`record_panel::cast_image_size`, 220 px × scale), closed after its first frame
+  (`capture::screen::still_of`, new, tested; `UserEvent::CastImage`); the tab keeps the portal
+  session while it shows, closes it (and an open picker) when it stops showing; a click on the
+  card makes it the source again; the portal's `Closed` drops the card. Start takes the tab's
+  session (`take_panel_cast`, screen_source.rs `stream_from`); a recording that ends hands it back
+  while the tab shows (`HeldScreen::close` returns it unless the portal closed it,
+  `give_back_cast`). Start with the portal source and no token shows the panel on the tab
+  (`show_cast_tab`, FR-035) instead of refusing. Events are routed by serial/number
+  (`panel_cast`, `cast_shot`). record-panel.slint: `RecordCast`, `CastCard`, `cast-tab`,
+  `cast-available`, `casting`, `cast-choose`, `cast-picked`, `Cards.cast-image`, the tab's three
+  states (Choose with the line "The system shows the screens and windows.", the card with
+  **Change**, the unavailable state) and `wanted-tab` (Rust can set the tab after a click replaced
+  the binding). pt-BR texts added; "Change" reuses the existing "Alterar" (no context in the
+  catalog; the mockup said "Trocar").
+- Tests: 3 new (`still_of`, `initial_cast_tab`, `cast_image_size`); fmt, clippy `-D warnings`,
+  the workspace's tests green on Windows (790, 6 ignored) and CachyOS (784, 6 ignored).
+- **The run on CachyOS is deferred to the end** (maintainer, 2026-12-04): the CachyOS PC has no
+  display connected (its HDMI goes into the ezcap, which stays in the Windows PC; every DRM
+  output `disconnected`, KWin "no outputs"), so the picker and the panel cannot be run now. Every
+  Linux GUI check joins the final Linux block ("Next step" item 3); a fix it finds is folded into
+  T042's commit if the branch is still unmerged. The release build there is T042's; its settings
+  were backed up to `~/capx/capturax.toml.bak-t042` (no `[recording]` section: device source, no
+  token).
+- The deferred run (ydotool, `~/capx/t042/`): the tab on Choose;
+  Choose → picker → a screen → card with image, chosen; Start/Stop (Start takes the tab's
+  session: no second `portal session` in the log, the card stays); Change → cancel keeps the
+  card; Change → a window → card "Window" with its size; a device then a click on the card; close
+  the window shared (card back to Choose); restart → the tab restores by token; the Record
+  hotkey with no token shows the tab; KDE's indicator stop.
+
+## Done before that (2026-12-04, T041)
 
 - T041: the Record panel's **Screens** and **Windows** tabs (Windows; `card-tabs` false on Linux).
   app/src/record_panel.rs: `SourceTab`, `initial_tab`, `ScreenCard`/`screen_cards`,
@@ -643,10 +684,13 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
 3. Last, the ezcap moves to the CachyOS PC once (its HDMI output already goes into the card, so
    it records its own screen): T033's Linux half (SC-003 with `mpv` of the sync video, SC-002,
    SC-001's stats, kills, players, levels, the C920 unbound by software, the panel and hotkey by
-   ydotool, the workspace's tests), T056's full SC-001 run, the Linux halves of T061, T066 and
-   T068. Glass to glass on Linux only if the maintainer wants it.
+   ydotool, the workspace's tests), T042's GUI run (its list in T042's section), T045, T056's full SC-001
+   run, the Linux halves of T061, T066 and T068. Glass to glass on Linux only if the maintainer
+   wants it. **Every Linux GUI check waits for this block** (maintainer, 2026-12-04): the
+   CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
+   tests run over SSH along the way.
 
-Next: T042 (Screen or window tab; Linux, over SSH), then T043. Nothing in US2 onwards
+Next: T043. Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that

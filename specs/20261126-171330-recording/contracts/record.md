@@ -140,6 +140,10 @@ impl ScreenSession {
     pub fn view(&self, on_frame: impl Fn(Frame) + Send + Sync + 'static) -> Tap;
     pub fn close(&self);
 }
+
+/// A tapped buffer of a portal session opened at `width × height` (system memory, NV12, limited)
+/// as a still image: the Linux card's image (T042). None when it cannot be mapped as such.
+pub fn still_of(buffer: &gst::Buffer, width: u32, height: u32) -> Option<Still>;
 ```
 
 ## `crates/audio` additions
