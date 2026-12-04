@@ -581,6 +581,33 @@ msgstr "{} Hz"
 msgid "Title bar"
 msgstr "Barra de título"
 
+msgid "Screen or window"
+msgstr "Tela ou janela"
+
+msgid "The system shows the screens and windows."
+msgstr "O sistema mostra as telas e janelas."
+
+msgid "Choose"
+msgstr "Escolher"
+
+msgid "Screen"
+msgstr "Tela"
+
+msgid "Window"
+msgstr "Janela"
+
+msgid "{} · Chosen in the system picker"
+msgstr "{} · Escolhida no seletor do sistema"
+
+msgid "Chosen in the system picker"
+msgstr "Escolhida no seletor do sistema"
+
+msgid "Screen capture is not available on this desktop"
+msgstr "A captura de tela não está disponível neste ambiente"
+
+msgid "Record a device instead"
+msgstr "Grave um dispositivo"
+
 msgid "No windows"
 msgstr "Nenhuma janela"
 

@@ -116,6 +116,27 @@ pub fn initial_tab(settings: &Settings, screens: &[Screen]) -> SourceTab {
     }
 }
 
+/// The Linux **Screen or window** tab's index in the tab row (FR-006).
+pub const CAST_TAB: i32 = 1;
+
+/// Linux: the panel opens on **Screen or window** when the saved source is the portal's and the
+/// desktop has a picker, else on Devices (FR-014).
+pub fn initial_cast_tab(settings: &Settings, available: bool) -> i32 {
+    if available && settings.recording.source == RecordSource::Screen {
+        CAST_TAB
+    } else {
+        SourceTab::Devices.index()
+    }
+}
+
+/// The size of the session that takes the Linux card's image: the image box `box_width` logical
+/// pixels wide at `scale`, 16:9, both even (the scaled NV12 needs even sizes), at least 2 × 2.
+pub fn cast_image_size(box_width: f32, scale: f32) -> (u32, u32) {
+    let even = |value: f32| ((value / 2.0).round() as u32 * 2).max(2);
+    let width = even(box_width * scale);
+    (width, even(width as f32 * 9.0 / 16.0))
+}
+
 /// A card of the **Screens** tab (FR-008): its shown name, its size and refresh rate (the aspect
 /// tag comes from the size), and whether it is the chosen screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -586,6 +607,24 @@ mod tests {
             assert_eq!(SourceTab::at(tab.index()), tab);
         }
         assert_eq!(SourceTab::at(7), SourceTab::Devices);
+    }
+
+    #[test]
+    fn linux_opens_on_screen_or_window_for_a_saved_portal_source() {
+        let mut settings = Settings::default();
+        assert_eq!(initial_cast_tab(&settings, true), 0);
+        settings.recording.source = RecordSource::Screen;
+        assert_eq!(initial_cast_tab(&settings, true), CAST_TAB);
+        // No picker on this desktop: the device.
+        assert_eq!(initial_cast_tab(&settings, false), 0);
+    }
+
+    #[test]
+    fn the_card_image_is_taken_at_the_box_pixels() {
+        assert_eq!(cast_image_size(220.0, 1.0), (220, 124));
+        assert_eq!(cast_image_size(220.0, 1.25), (276, 156));
+        assert_eq!(cast_image_size(220.0, 2.0), (440, 248));
+        assert_eq!(cast_image_size(0.0, 1.0), (2, 2));
     }
 
     #[test]

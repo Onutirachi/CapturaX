@@ -73,7 +73,10 @@ pub struct Cards {
 impl App {
     pub(super) fn record_cards_event(&mut self, event: CardsEvent) {
         match event {
-            CardsEvent::Ui(CardsUi::ViewChanged) => self.cards_view_changed(),
+            CardsEvent::Ui(CardsUi::ViewChanged) => {
+                self.cards_view_changed();
+                self.cast_view_changed();
+            }
             CardsEvent::Ui(CardsUi::Screen(index)) => self.pick_record_screen(index),
             CardsEvent::Ui(CardsUi::Window(index)) => self.pick_record_window(index),
             CardsEvent::Ui(CardsUi::TitleBar(on)) => {
@@ -259,7 +262,8 @@ impl App {
         crate::ui::sync_rows(&record.get_screens(), model, |m| record.set_screens(m));
         let model: Vec<RecordCard> = windows.iter().map(|card| self.window_card(card)).collect();
         crate::ui::sync_rows(&record.get_windows(), model, |m| record.set_windows(m));
-        self.request_redraw();
+        // Linux's card: chosen or not follows the same choices.
+        self.show_cast_card();
     }
 
     fn screen_card(&self, card: &ScreenCard) -> RecordCard {
@@ -383,7 +387,7 @@ fn shown_name(name: &ShownName) -> (slint::SharedString, i32) {
     match name {
         ShownName::Given(text) => (text.as_str().into(), 0),
         ShownName::ScreenNumber(n) => (Default::default(), i32::try_from(*n).unwrap_or(i32::MAX)),
-        // The portal's names show on Linux's card (T042), never here.
+        // The portal's names show on Linux's card (app/src/app/record_portal.rs), never here.
         ShownName::Screen | ShownName::Window => (Default::default(), 0),
     }
 }
@@ -393,7 +397,7 @@ fn size(width: u32, height: u32) -> slint::SharedString {
     format!("{width} × {height}").into()
 }
 
-fn image(rgba: &Rgba) -> slint::Image {
+pub(super) fn image(rgba: &Rgba) -> slint::Image {
     slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
         &rgba.pixels,
         rgba.width,

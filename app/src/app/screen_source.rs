@@ -29,6 +29,7 @@ use record::pipeline::{InputMemory, VideoInput};
 use winit::event_loop::EventLoopProxy;
 
 use super::device_source::{Prepared, TAP_DEPTH};
+use super::record_portal::OpenCast;
 use super::{App, UserEvent};
 use crate::recording::{self, Event, Refusal, VideoChoice};
 
@@ -53,7 +54,7 @@ impl<T> Clone for Handed<T> {
 }
 
 impl<T> Handed<T> {
-    fn new(value: T) -> Self {
+    pub fn new(value: T) -> Self {
         Handed(Arc::new(Mutex::new(Some(value))))
     }
 
@@ -148,6 +149,8 @@ pub struct HeldScreen {
     cast: Option<ScreenCast>,
     /// The portal session's number: events of an older one are left out.
     cast_serial: u64,
+    /// The portal closed the session (its `Closed`): nothing to hand back to the panel.
+    cast_ended: bool,
     /// Precise timers while a screen records (research R7, Pacing).
     _timers: platform::TimerGuard,
 }
@@ -172,6 +175,7 @@ impl HeldScreen {
             stream: None,
             cast: None,
             cast_serial: 0,
+            cast_ended: false,
             _timers: platform::precise_timers(),
         }
     }
@@ -226,15 +230,43 @@ impl HeldScreen {
         self.open = Some(Open { tap, session, framed });
     }
 
-    fn close(mut self) {
+    /// Reads the portal's stream `cast`: the size it gives (a window's comes from its stream:
+    /// `Playing` resizes once), and the session opened on it.
+    fn stream_from(&mut self, cast: Cast, number: u64, proxy: &EventLoopProxy<UserEvent>) {
+        if cast.width > 0 && cast.height > 0 {
+            let video = recording::screen_video(cast.width, cast.height, self.fps, self.memory);
+            (self.width, self.height) = (video.width, video.height);
+        }
+        if cast.kind == CastKind::Window {
+            self.resized = false;
+        }
+        self.stream = Some(cast);
+        self.open(number, proxy);
+        self.stage = Stage::Opening(Instant::now() + OPEN_WAIT);
+    }
+
+    /// Closes the session; a portal session still alive is returned (the panel may keep it),
+    /// else closed after the stream's descriptor.
+    fn close(mut self) -> Option<OpenCast> {
         *self.sink.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if let Some(open) = self.open.take() {
             open.close();
         }
-        // The stream's descriptor after the session that reads it, then the portal session.
-        drop(self.stream.take());
-        if let Some(mut cast) = self.cast.take() {
-            cast.close();
+        let (stream, cast) = (self.stream.take(), self.cast.take());
+        match (stream, cast) {
+            (Some(stream), Some(cast)) if !self.cast_ended => Some(OpenCast {
+                serial: self.cast_serial,
+                cast,
+                stream,
+            }),
+            (stream, cast) => {
+                // The stream's descriptor after the session that reads it, then the portal session.
+                drop(stream);
+                if let Some(mut cast) = cast {
+                    cast.close();
+                }
+                None
+            }
         }
     }
 }
@@ -283,11 +315,21 @@ impl App {
             held.fps
         );
         if held.target == Target::Portal {
+            // The Screen or window tab's stream, when it shows the card: no second session.
+            if let Some(open) = self.take_panel_cast() {
+                let OpenCast { serial, cast, stream } = open;
+                held.cast_serial = serial;
+                held.cast = Some(cast);
+                held.stream_from(stream, self.sources.next_number(), &self.proxy);
+                self.recordings.screen = Some(held);
+                return Prepared::Waiting;
+            }
             let token = settings.recording.portal_token.clone();
             if token.is_empty() {
-                // The picker is the Screen or window tab's (T042); Start does not open it.
-                log::info!("recording: no portal token; nothing to restore");
-                return Prepared::None;
+                // The picker is the tab's: the panel shows it instead of starting (FR-035).
+                log::info!("recording: no portal token; showing the Screen or window tab");
+                self.show_cast_tab();
+                return Prepared::Waiting;
             }
             held.cast_serial = self.sources.next_number();
             let (serial, proxy) = (held.cast_serial, self.proxy.clone());
@@ -355,7 +397,9 @@ impl App {
             return;
         };
         log::info!("recording: {:?} released", held.target);
-        held.close();
+        if let Some(open) = held.close() {
+            self.give_back_cast(open);
+        }
     }
 
     /// Start cannot have its source: refused with "No source to record".
@@ -528,24 +572,17 @@ impl App {
                 if let Some(token) = token {
                     self.store.update(|s| s.recording.portal_token = token);
                 }
-                if cast.width > 0 && cast.height > 0 {
-                    let video = recording::screen_video(cast.width, cast.height, held.fps, held.memory);
-                    (held.width, held.height) = (video.width, video.height);
-                }
-                if cast.kind == CastKind::Window {
-                    // A window's size comes from its stream; let `Playing` resize once.
-                    held.resized = false;
-                }
-                held.stream = Some(cast);
                 let number = self.sources.next_number();
-                held.open(number, &self.proxy);
-                held.stage = Stage::Opening(Instant::now() + OPEN_WAIT);
+                held.stream_from(cast, number, &self.proxy);
             }
             CastEvent::Cancelled => {
                 log::info!("recording: the portal's picker was closed; not recording");
                 self.release_screen();
             }
-            CastEvent::Closed => self.screen_gone(),
+            CastEvent::Closed => {
+                held.cast_ended = true;
+                self.screen_gone();
+            }
             CastEvent::Unavailable => {
                 log::warn!("recording: no screen sharing portal");
                 self.screen_not_ready();

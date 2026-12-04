@@ -40,10 +40,12 @@ use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 mod device_source;
 mod record_audio;
 mod record_cards;
+mod record_portal;
 mod recorder;
 mod screen_source;
 use record_audio::AudioUi;
 use record_cards::CardsUi;
+use record_portal::CastUi;
 use recorder::RecordUi;
 
 /// Exit code when no renderer could start (contracts/cli.md).
@@ -150,6 +152,13 @@ pub enum UserEvent {
     RecordAudio(AudioUi),
     /// The Record panel's Screens and Windows tabs (recording FR-008, FR-009).
     RecordCards(record_cards::CardsEvent),
+    /// The Record panel's Linux Screen or window tab (recording FR-010).
+    RecordCast(CastUi),
+    /// The first frame of the Screen or window card's image session with this number (T042).
+    CastImage {
+        number: u64,
+        still: Option<capture::Still>,
+    },
     /// The encoders the probe validated (recording research R4).
     Encoders(Vec<record::encoders::Encoder>),
     /// An event of the recording's screen session with this number (recording T040).
@@ -161,7 +170,8 @@ pub enum UserEvent {
     ScreenFrame {
         number: u64,
     },
-    /// An event of the recording's portal session with this number (Linux, recording T040).
+    /// An event of a portal session with this number: the recording's (Linux, recording T040) or
+    /// the Screen or window tab's (T042).
     Cast {
         serial: u64,
         event: screen_source::Handed<platform::screencast::CastEvent>,
@@ -492,6 +502,8 @@ pub struct App {
     recordings: recorder::Recordings,
     /// The Record panel's Screens and Windows tabs (recording T041).
     cards: record_cards::Cards,
+    /// The Record panel's Screen or window tab (recording T042, Linux).
+    portal: record_portal::Portal,
     proxy: EventLoopProxy<UserEvent>,
     pub exit_code: i32,
 }
@@ -713,6 +725,7 @@ impl App {
             ambient_wheel: crate::audio::Wheel::default(),
             recordings: Default::default(),
             cards: Default::default(),
+            portal: Default::default(),
             proxy: sender,
             exit_code: 0,
         }
@@ -2519,6 +2532,7 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
         on(UserEvent::Setting(SettingChange::RecordCategory(category)));
     });
     record_cards::init(&record, &store.get());
+    record_portal::init(&record, &store.get());
     let on = send.clone();
     record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
     let on = send.clone();
@@ -2567,7 +2581,11 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
             on(cards(CardsUi::Window(index)));
         }
     });
-    record.on_title_bar_toggled(move |on_| send(cards(CardsUi::TitleBar(on_))));
+    let on = send.clone();
+    record.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(on_))));
+    let on = send.clone();
+    record.on_cast_choose(move || on(UserEvent::RecordCast(CastUi::Choose)));
+    record.on_cast_picked(move || send(UserEvent::RecordCast(CastUi::Picked)));
 }
 
 /// The notification position's cell in the settings panel's grid (FR-032): top left, top right,
@@ -2907,13 +2925,25 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
             UserEvent::RecordCards(event) => self.record_cards_event(event),
+            UserEvent::RecordCast(ui) => self.cast_ui(ui),
+            UserEvent::CastImage { number, still } => self.cast_image(number, still),
             UserEvent::Encoders(validated) => self.encoders_ready(validated),
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
-            UserEvent::Screen { number, event } => self.screen_event(number, event),
+            UserEvent::Screen { number, event } => {
+                if self.cast_shot(number) {
+                    self.cast_shot_event(event);
+                } else {
+                    self.screen_event(number, event);
+                }
+            }
             UserEvent::ScreenFrame { number } => self.screen_frame(number),
             UserEvent::Cast { serial, event } => {
                 if let Some(event) = event.take() {
-                    self.cast_event(serial, event);
+                    if self.panel_cast(serial) {
+                        self.panel_cast_event(serial, event);
+                    } else {
+                        self.cast_event(serial, event);
+                    }
                 }
             }
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
@@ -3313,6 +3343,7 @@ impl ApplicationHandler<UserEvent> for App {
         // ends with the process (`main` exits with `std::process::exit`).
         self.close_session();
         self.drop_recordings();
+        self.drop_panel_cast();
         self.sources.close_all();
         if let Some(sound) = &mut self.sound {
             sound.quit();

@@ -156,10 +156,6 @@ pub fn screen_video(width: u32, height: u32, fps: u32, memory: InputMemory) -> S
 /// A screen's, window's or portal source's shown name (FR-008, data-model.md "Sources"); the
 /// texts other than a model or a title are translated where they show.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the Screens, Windows and portal cards (T041, T042) show it")
-)]
 pub enum ShownName {
     /// The monitor's model, a window's title or the portal's name, as given.
     Given(String),
@@ -203,7 +199,6 @@ pub fn window_name(window: &platform::capture::Window) -> ShownName {
 
 /// A portal source's shown name (Linux): the name the portal gives, else "Screen" or "Window" by
 /// its kind.
-#[cfg_attr(not(test), expect(dead_code, reason = "the Screen or window card (T042) uses it"))]
 pub fn cast_name(kind: platform::screencast::CastKind, name: &str) -> ShownName {
     use platform::screencast::CastKind;
     match (name.trim(), kind) {

@@ -56,15 +56,41 @@ export struct RecordCard {
     chosen: bool,
 }
 
+// The Linux **Screen or window** tab's card (FR-010), set by Rust (app/src/app/record_portal.rs):
+// `shown` once a source was chosen in the system's picker or restored by its token; the first
+// frame of its stream (empty until it comes, its corners already round), the portal's name (empty:
+// "Screen" or "Window" by `window`), its size ("1920 × 1080", empty until known) and `chosen` when
+// it is the recording's source.
+export struct RecordCast {
+    shown: bool,
+    image: image,
+    name: string,
+    window: bool,
+    size: string,
+    chosen: bool,
+}
+
 export global Record {
     // The Devices tab's rows; empty shows "No devices" (FR-007). A click on a row reports its
     // index; Rust saves the choice and sets the rows again.
     in-out property <[RecordDevice]> devices;
-    // The Source category's tab (FR-006): 0 Devices, 1 Screens, 2 Windows. Set by Rust at start
-    // (FR-014) and kept while the panel closes and opens; each change is reported.
+    // The Source category's tab (FR-006): 0 Devices, 1 Screens, 2 Windows (Windows); 0 Devices,
+    // 1 Screen or window (Linux). Set by Rust at start (FR-014) and kept while the panel closes and
+    // opens; each change is reported.
     in-out property <int> source-tab;
     // The Screens and Windows tabs exist (Windows; set by Rust).
     in-out property <bool> card-tabs;
+    // The Screen or window tab exists (Linux; set by Rust); `cast-available` when the desktop has
+    // a screen sharing picker, else the tab says screen capture is not available (FR-010).
+    in-out property <bool> cast-tab;
+    in-out property <bool> cast-available;
+    in-out property <RecordCast> cast;
+    // The picker shows, or the saved source is being restored: Choose and Change wait.
+    in-out property <bool> casting;
+    // **Choose** or **Change**: Rust opens the system's picker.
+    callback cast-choose();
+    // A click on the card: Rust makes it the recording's source again.
+    callback cast-picked();
     // The Screens and Windows tabs' cards (FR-008), in the places they keep (FR-009). A click on a
     // card reports its index; Rust saves the choice and sets the cards again.
     in-out property <[RecordCard]> screens;
@@ -289,6 +315,8 @@ global Cards {
     out property <length> inset: 6px;
     // The name line, the size line and the tags line under the image.
     out property <length> line: 20px;
+    // The Linux card's image box width (app/src/app/record_portal.rs `CAST_IMAGE` matches it).
+    out property <length> cast-image: 220px;
 
     // A card's height at `width`: the image box, 6 px, the three lines 4 px apart.
     public pure function height(width: length) -> length {
@@ -471,6 +499,123 @@ component CardGrid inherits Flickable {
         card: card;
         enabled: root.enabled;
         picked => { root.picked(index); }
+    }
+}
+
+// The Linux Screen or window tab's card (FR-010; the mockup page's "Linux pick"): the stream's first
+// frame in a 220 px 16:9 box, at its right the name or kind and under it the size and "Chosen in
+// the system picker". The chosen card has the soft orange fill and the orange check badge; a click
+// or Enter/Space makes it the source again; disabled (dimmed, no pick) while recording (FR-004).
+component CastCard inherits Rectangle {
+    in property <RecordCast> cast;
+    in property <bool> enabled: true;
+    callback picked();
+
+    property <string> name: root.cast.name != "" ? root.cast.name
+        : root.cast.window ? @tr("Window") : @tr("Screen");
+    property <string> detail: root.cast.size != ""
+        ? @tr("{} · Chosen in the system picker", root.cast.size)
+        : @tr("Chosen in the system picker");
+
+    // As wide as its content, but never wider than the tab: a long name or a translated detail
+    // elides instead of pushing the card out of the panel.
+    preferred-width: layout.preferred-width;
+    max-width: layout.preferred-width;
+    min-width: layout.min-width;
+    height: layout.preferred-height;
+    border-radius: 12px;
+    background: root.cast.chosen ? Theme.c.accent-soft
+        : root.enabled && area.has-hover ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
+    opacity: root.enabled ? 1 : 0.6;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.name;
+    accessible-description: root.detail;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.cast.chosen;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.picked(); } }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+
+    layout := HorizontalLayout {
+        padding: Cards.inset;
+        padding-right: 18px;
+        spacing: 16px;
+
+        Rectangle {
+            width: Cards.cast-image;
+            height: self.width * 9 / 16;
+            border-radius: 8px;
+            clip: true;
+            background: #111216;
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.cast.image;
+                image-fit: contain;
+                accessible-role: none;
+            }
+
+            if root.cast.chosen: Rectangle {
+                x: parent.width - 6px - self.width;
+                y: 6px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.c.accent;
+
+                Image {
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("../assets/icons/check.svg");
+                    colorize: Theme.c.accent-ink;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.name;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.detail;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+            }
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: 12px;
     }
 }
 
@@ -887,9 +1032,17 @@ export component RecordPanel inherits PanelShell {
         index == 0 ? RecordCategory.source : index == 1 ? RecordCategory.audio : RecordCategory.quality
     }
 
-    // The Source category's tab (FR-006): 0 Devices, 1 Screens, 2 Windows (Record.source-tab).
-    // Screen or window on Linux comes with T042.
+    // The Source category's tab (FR-006): 0 Devices, 1 Screens, 2 Windows on Windows; 0 Devices,
+    // 1 Screen or window on Linux (Record.source-tab).
     property <int> source-tab: Record.source-tab;
+    // Rust sets the tab too (the Record hotkey shows Screen or window on Linux, FR-035), also
+    // after a click on the tab row replaced the binding above.
+    property <int> wanted-tab: Record.source-tab;
+    changed wanted-tab => {
+        if (self.source-tab != self.wanted-tab) {
+            self.source-tab = self.wanted-tab;
+        }
+    }
     changed source-tab => {
         if (Record.source-tab != self.source-tab) {
             Record.source-tab = self.source-tab;
@@ -911,14 +1064,15 @@ export component RecordPanel inherits PanelShell {
             y: 0;
             width: parent.width;
             label: @tr("Source");
-            tabs: Record.card-tabs ? [@tr("Devices"), @tr("Screens"), @tr("Windows")] : [@tr("Devices")];
+            tabs: Record.card-tabs ? [@tr("Devices"), @tr("Screens"), @tr("Windows")]
+                : Record.cast-tab ? [@tr("Devices"), @tr("Screen or window")] : [@tr("Devices")];
             focusable: Record.category == RecordCategory.source;
             current <=> root.source-tab;
         }
 
         // The Windows tab's **Title bar** switch, at the right of the tab row (FR-011a); locked
         // while recording (FR-004).
-        if root.source-tab == 2: HorizontalLayout {
+        if Record.card-tabs && root.source-tab == 2: HorizontalLayout {
             x: parent.width - self.width - Rows.pad;
             y: 0;
             width: self.preferred-width;
@@ -947,7 +1101,7 @@ export component RecordPanel inherits PanelShell {
         }
 
         // The screens and windows as cards (FR-008).
-        if root.source-tab == 1: CardGrid {
+        if Record.card-tabs && root.source-tab == 1: CardGrid {
             x: 0;
             y: source-tabs.height;
             width: parent.width;
@@ -957,7 +1111,7 @@ export component RecordPanel inherits PanelShell {
             picked(index) => { Record.screen-picked(index); }
         }
 
-        if root.source-tab == 2 && Record.windows.length > 0: CardGrid {
+        if Record.card-tabs && root.source-tab == 2 && Record.windows.length > 0: CardGrid {
             x: 0;
             y: source-tabs.height;
             width: parent.width;
@@ -967,7 +1121,7 @@ export component RecordPanel inherits PanelShell {
             picked(index) => { Record.window-picked(index); }
         }
 
-        if root.source-tab == 2 && Record.windows.length == 0: Text {
+        if Record.card-tabs && root.source-tab == 2 && Record.windows.length == 0: Text {
             x: 0;
             y: source-tabs.height;
             width: parent.width;
@@ -977,6 +1131,79 @@ export component RecordPanel inherits PanelShell {
             font-size: Theme.text-m;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+
+        // Linux: Choose opens the system's picker; after a choice the card and Change (FR-010).
+        if Record.cast-tab && root.source-tab == 1 && Record.cast-available: VerticalLayout {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            alignment: start;
+            padding-left: Rows.pad - Cards.inset;
+            padding-right: Rows.pad - Cards.inset;
+            padding-top: 20px - Cards.inset;
+            spacing: 14px;
+
+            if !Record.cast.shown: HorizontalLayout {
+                padding-left: Cards.inset;
+
+                Text {
+                    text: @tr("The system shows the screens and windows.");
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                }
+            }
+
+            if Record.cast.shown: HorizontalLayout {
+                alignment: start;
+
+                CastCard {
+                    cast: Record.cast;
+                    enabled: root.choices-enabled;
+                    picked => { Record.cast-picked(); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                padding-left: Cards.inset;
+
+                ActionButton {
+                    label: Record.cast.shown ? @tr("Change") : @tr("Choose");
+                    primary: !Record.cast.shown;
+                    enabled: root.choices-enabled && !Record.casting;
+                    clicked => { Record.cast-choose(); }
+                }
+            }
+        }
+
+        // Where the desktop has no screen sharing picker (KDE on X11, FR-010).
+        if Record.cast-tab && root.source-tab == 1 && !Record.cast-available: VerticalLayout {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            alignment: center;
+            padding: Theme.gap-m;
+            spacing: 4px;
+
+            Text {
+                text: @tr("Screen capture is not available on this desktop");
+                color: Theme.c.text;
+                font-size: Rows.text;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: @tr("Record a device instead");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
         }
 
         // The devices (FR-007), never an empty list: "No devices" with the preview's texts.

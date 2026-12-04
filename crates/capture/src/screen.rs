@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gst::prelude::*;
+use gst_video::VideoFrameExt;
 
 use crate::frame::{self, Range};
 use crate::tap::{Tap, Taps};
@@ -347,6 +348,44 @@ fn capture(source: ScreenSource) -> Result<gst::Element, String> {
 /// the conversion adds bars rather than stretching), limited range (research R6).
 pub fn output_caps(width: u32, height: u32) -> gst::Caps {
     scaled_caps(Memory::D3d12, width, height)
+}
+
+/// A tapped buffer of a session opened at `width × height` as a still image (recording T042: the
+/// Linux card's image, the first frame of the portal's stream): NV12 in limited range, its matrix
+/// by its height, as [`scaled_caps`] gives it. System memory only (the portal's); None for a
+/// buffer that cannot be mapped as such a frame.
+pub fn still_of(buffer: &gst::Buffer, width: u32, height: u32) -> Option<crate::Still> {
+    let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Nv12, width, height)
+        .build()
+        .ok()?;
+    let video = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer.as_ref(), &info).ok()?;
+    let format = frame::PixelFormat::Nv12;
+    let mut planes = Vec::with_capacity(2);
+    for (index, (row, rows)) in format.plane_sizes(width, height).into_iter().enumerate() {
+        let src = video.plane_data(index as u32).ok()?;
+        let stride = usize::try_from(video.plane_stride()[index]).ok()?;
+        let mut bytes = Vec::with_capacity(row * rows);
+        for y in 0..rows {
+            bytes.extend_from_slice(src.get(y * stride..y * stride + row)?);
+        }
+        planes.push(frame::Plane {
+            bytes: bytes.into(),
+            stride: row,
+        });
+    }
+    let now = Instant::now();
+    let frame = frame::Frame::new(
+        width,
+        height,
+        format,
+        planes,
+        frame::matrix_for(None, height),
+        Range::Limited,
+        now,
+        now,
+        0,
+    );
+    Some(crate::still(&frame))
 }
 
 /// The scaled frames' caps in `memory`.
@@ -679,6 +718,34 @@ mod tests {
             }
             session.close();
         }
+    }
+
+    #[test]
+    fn a_system_memory_buffer_turns_into_a_still_with_its_bars() {
+        gst::init().unwrap();
+        let (on_event, events) = events();
+        // 4:3 white into 16:9 at the card's size: bars of 60 pixels on each side.
+        let session = ScreenSession::open_test(Memory::System, (640, 480), "white", None, (480, 270, 30), on_event);
+        let (sender, buffers) = mpsc::sync_channel(1);
+        let _tap = session.tap(1, move |buffer, _| {
+            let _ = sender.try_send(buffer);
+        });
+        assert!(matches!(
+            events.recv_timeout(WAIT).unwrap(),
+            ScreenEvent::Playing { .. }
+        ));
+        let still = still_of(&buffers.recv_timeout(WAIT).unwrap(), 480, 270).unwrap();
+        assert_eq!((still.width, still.height, still.rgb.len()), (480, 270, 480 * 270 * 3));
+        let pixel = |x: usize| &still.rgb[(135 * 480 + x) * 3..(135 * 480 + x) * 3 + 3];
+        for x in [0, 30, 450, 479] {
+            assert!(pixel(x).iter().all(|&c| c <= 2), "bar at {x}: {:?}", pixel(x));
+        }
+        for x in [70, 240, 410] {
+            assert!(pixel(x).iter().all(|&c| c >= 253), "picture at {x}: {:?}", pixel(x));
+        }
+        // Too small a frame for the buffer's size is refused, not read past its end.
+        assert!(still_of(&gst::Buffer::with_size(16).unwrap(), 480, 270).is_none());
+        session.close();
     }
 
     #[test]
