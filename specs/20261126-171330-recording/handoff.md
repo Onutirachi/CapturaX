@@ -14,8 +14,8 @@ and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS; 
 (pure; built and tested on CachyOS with T040); T040 is done, green on both systems, run on
 CachyOS (the portal); T041 is done and checked by hand on Windows (with a fix folded into T040's
 commit: a window minimized at Start). T042 is done: green on both
-systems, its GUI run on CachyOS deferred to the final Linux block. T043 is done and checked by
-hand on Windows (see below); not yet built on CachyOS. The CachyOS clone is at T041's docs commit **with T042's
+systems, its GUI run on CachyOS deferred to the final Linux block. T043 and T043a are done and
+checked by hand on Windows (see below); not yet built on CachyOS. The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -28,7 +28,29 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T043, and the record button popover in the spec)
+## Done (2026-12-04, T043a)
+
+- Built: the Tabler `player_play`, `player_stop` (filled style, as the mockup), `eye`, `eye_off`
+  icons (LICENSE note updated). `RecordButtons` (record-panel.slint): the 44 px icon buttons
+  shared by the footer and the popover (Start on the accent, grayed with "Starting…" while
+  starting; View/Back with `eye`/`eye_off`, toggled soft accent; Stop on red; Start and Stop name
+  the Record key, "Start ({})", "Stop ({})", pt-BR added). The footer is 72 px high (was 64).
+  The new app/ui/components/record-button.slint (`RecordButton`): the dock's button with its
+  popover to the left, the volume popover's pattern (slider-button.slint): 300 ms rest, 400 ms
+  close, gap kept, right press, touch hold 500 ms pinned with a tap outside closing, button
+  tooltip hidden while open, `active` = chrome shown and no panel open, no focus; `open` keeps
+  the chrome engaged. Its Start is `Record.start()`, which runs `start_recording` as the Record
+  key does (no Rust change). `IconButton.fill` (the `filled` chip's color: raised in the popover).
+  `ActionButton.danger` removed (the footer's Stop was its only user). Preview file updated
+  (RecordButton, Starting and Viewing switches).
+- Tests: fmt, clippy `-D warnings`, the workspace's tests green on Windows (794, 6 ignored);
+  states rendered with `slint-viewer --screenshot` (`target/t043a/`; surfaces do not draw there).
+- Checked by hand on Windows (maintainer, 2026-12-04): hover, sweep, gap, right press, start from
+  the popover, Starting, view and back, only Stop for the preview's device, the panel closing
+  the popover, the footer's buttons and Tab, the chrome kept over the popover. Touch not checked
+  (no touch screen): code only.
+
+## Done before that (2026-12-04, T043, and the record button popover in the spec)
 
 - Spec change before T043 (maintainer, commit `0a91fb5`): the dock's Record button gets a hover
   popover with the footer's buttons (FR-001a), and the footer and the popover use 44 px icon
@@ -725,7 +747,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: T043a (the popover and the icon footer), then T044. Build T043 on CachyOS with the
+Next: T044 (maintainer, Windows: quickstart checks 5, 6, 6a, 7, SC-007, SC-008, SC-002's screen
+run, HDR by eye, SC-001 while recording a 1440p screen). Build T043 and T043a on CachyOS with the
 next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
