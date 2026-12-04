@@ -374,8 +374,9 @@ impl Preview {
 
     /// The device the toolbar shows: the open one, else the device an error or disconnected state
     /// names (it keeps its place in the Device select, T045), else while hidden the one showing
-    /// would open (preview extras FR-010a).
-    fn shown_device(&self) -> Option<&str> {
+    /// would open (preview extras FR-010a). It is the preview's device for **View in preview**
+    /// (recording FR-015).
+    pub fn shown_device(&self) -> Option<&str> {
         self.open
             .as_ref()
             .map(|o| o.device.as_str())

@@ -143,6 +143,8 @@ export global Record {
     // The footer's View in preview shows (FR-015): while recording a source that is not the
     // preview's device (screens and windows come with US2).
     in-out property <bool> can-view;
+    // View in preview shows the source: the button reads **Back to preview** (FR-015).
+    in-out property <bool> viewing;
     callback start();
     callback stop();
     callback view();
@@ -1342,7 +1344,7 @@ export component RecordPanel inherits PanelShell {
         }
 
         if Record.recording && Record.can-view: ActionButton {
-            label: @tr("View in preview");
+            label: Record.viewing ? @tr("Back to preview") : @tr("View in preview");
             clicked => { Record.view(); }
         }
 

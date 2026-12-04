@@ -17,6 +17,7 @@ use capture::{Device, Mode, RangeChoice, SessionEvent};
 use record::pipeline::InputMemory;
 
 use super::App;
+use super::view::{Shows, Viewed};
 use crate::recording::{Event, Refusal, SourceVideo};
 use crate::sources::{Consumer, OnBuffer};
 
@@ -157,6 +158,10 @@ impl App {
     /// Drops the tap and releases the device: before the end of stream (the tap pushes nothing
     /// after it), and when a start does not record.
     pub(super) fn release_device(&mut self) {
+        if self.recordings.device.is_none() {
+            return;
+        }
+        self.end_view();
         let Some(held) = self.recordings.device.take() else {
             return;
         };
@@ -202,14 +207,40 @@ impl App {
                 log::warn!("recording: {device} missing: {error:?}");
                 held.missing = true;
                 self.recording_event(Event::SourceMissing);
+                self.view_changed();
             }
             SessionEvent::FirstFrame if held.missing => {
                 log::info!("recording: {device} back");
                 held.missing = false;
                 self.recording_event(Event::SourceBack);
+                self.view_changed();
             }
             _ => {}
         }
+    }
+
+    /// The held device, when it is not the preview's (the one the toolbar shows, also while it is
+    /// disconnected or failed): **View in preview** can show it (FR-015).
+    pub(super) fn device_viewable(&self) -> Option<&str> {
+        let held = self.recordings.device.as_ref()?;
+        (self.preview.shown_device() != Some(held.id.as_str())).then_some(held.id.as_str())
+    }
+
+    /// What **View in preview** shows of the held device (FR-015): its session's frames, or its
+    /// disconnected state while missing (FR-013a).
+    pub(super) fn device_viewed(&self) -> Option<Viewed> {
+        let held = self.recordings.device.as_ref()?;
+        let number = self.sources.number(&held.id)?;
+        let mode = self.sources.playing(&held.id).map(|(mode, _, _)| mode.clone());
+        let (width, height, fps) = mode.map_or((0, 0, 0), |m| (m.width, m.height, m.fps_f64().round() as u32));
+        Some(Viewed {
+            number,
+            width,
+            height,
+            fps,
+            name: self.preview.name(&held.id),
+            shows: if held.missing { Shows::Missing } else { Shows::Video },
+        })
     }
 
     /// The video area's line under "Preview hidden" while the recording holds a device (spec #6

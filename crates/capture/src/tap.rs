@@ -73,8 +73,21 @@ impl Taps {
         closed: bool,
         on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static,
     ) -> Tap {
+        self.add_through(depth, &[], closed, on_buffer)
+    }
+
+    /// [`Taps::add`] with elements between the queue and the appsink, by factory name (the view's
+    /// `d3d12download`, recording research R17): `queue ! <through…> ! appsink`.
+    pub(crate) fn add_through(
+        self: &Arc<Self>,
+        depth: u32,
+        through: &'static [&'static str],
+        closed: bool,
+        on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static,
+    ) -> Tap {
         let branch = Arc::new(Branch {
             depth: depth.max(1),
+            through,
             on_buffer: Box::new(on_buffer),
             removed: AtomicBool::new(false),
             dropped: Arc::new(AtomicU64::new(0)),
@@ -89,7 +102,16 @@ impl Taps {
             }
             branches.push(Arc::clone(&branch));
         }
-        log::info!("session {}: tap added (depth {})", self.session, branch.depth);
+        log::info!(
+            "session {}: tap added (depth {}{})",
+            self.session,
+            branch.depth,
+            if through.is_empty() {
+                String::new()
+            } else {
+                format!(", through {}", through.join(" ! "))
+            }
+        );
         Tap {
             branch,
             taps: Arc::downgrade(self),
@@ -135,6 +157,8 @@ impl Drop for Tap {
 /// What a tap shares with its branch's streaming thread.
 struct Branch {
     depth: u32,
+    /// Elements between the queue and the appsink.
+    through: &'static [&'static str],
     on_buffer: Box<BufferSink>,
     /// Set by dropping the tap: no callback after it.
     removed: AtomicBool,
@@ -147,6 +171,8 @@ struct Attached {
     pipeline: gst::Pipeline,
     tee_pad: gst::Pad,
     queue: gst::Element,
+    /// The `through` elements.
+    middle: Vec<gst::Element>,
     sink: gst::Element,
     session: u64,
 }
@@ -215,13 +241,24 @@ impl Branch {
                 .build(),
         );
         let sink: gst::Element = sink.upcast();
+        let middle = self
+            .through
+            .iter()
+            .map(|name| {
+                gst::ElementFactory::make(name)
+                    .build()
+                    .map_err(|_| format!("the GStreamer element {name} is missing"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let chain: Vec<&gst::Element> = std::iter::once(&queue).chain(&middle).chain([&sink]).collect();
         pipeline
-            .add_many([&queue, &sink])
-            .and_then(|()| queue.link(&sink))
+            .add_many(chain.iter().copied())
+            .and_then(|()| gst::Element::link_many(chain.iter().copied()))
             .map_err(|e| format!("pipeline: {e}"))?;
         let added = (|| {
-            sink.sync_state_with_parent().map_err(|e| e.to_string())?;
-            queue.sync_state_with_parent().map_err(|e| e.to_string())?;
+            for element in chain.iter().rev() {
+                element.sync_state_with_parent().map_err(|e| e.to_string())?;
+            }
             let tee_pad = tee.request_pad_simple("src_%u").ok_or("the tee gave no pad")?;
             // The tap takes any caps: linking it must not renegotiate the source.
             tee_pad.add_probe(gst::PadProbeType::EVENT_UPSTREAM, |_, info| match &info.data {
@@ -244,14 +281,16 @@ impl Branch {
                     pipeline: pipeline.clone(),
                     tee_pad,
                     queue,
+                    middle,
                     sink,
                     session,
                 })
             }
             Err(text) => {
-                let _ = sink.set_state(gst::State::Null);
-                let _ = queue.set_state(gst::State::Null);
-                let _ = pipeline.remove_many([&queue, &sink]);
+                for element in &chain {
+                    let _ = element.set_state(gst::State::Null);
+                }
+                let _ = pipeline.remove_many(chain.iter().copied());
                 Err(text)
             }
         }
@@ -280,9 +319,14 @@ impl Attached {
         if idle.recv_timeout(IDLE_WITHIN).is_err() {
             log::warn!("session {}: the tap's pad never went idle", self.session);
         }
-        let _ = self.sink.set_state(gst::State::Null);
-        let _ = self.queue.set_state(gst::State::Null);
-        let _ = self.pipeline.remove_many([&self.queue, &self.sink]);
+        let chain: Vec<&gst::Element> = std::iter::once(&self.queue)
+            .chain(&self.middle)
+            .chain([&self.sink])
+            .collect();
+        for element in chain.iter().rev() {
+            let _ = element.set_state(gst::State::Null);
+        }
+        let _ = self.pipeline.remove_many(chain.iter().copied());
         log::info!("session {}: tap removed", self.session);
     }
 }

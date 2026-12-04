@@ -177,6 +177,14 @@ export global Texts {
     out property <string> try-again: @tr("Try again");
     // Under "Preview hidden" while the recording holds a device (recording, spec #6 FR-008).
     out property <string> recording-continues: @tr("Recording continues");
+    // View in preview (recording FR-015): a recorded window minimized, and the names of screens
+    // and portal sources without their own ("Screen 2", "Screen", "Window").
+    out property <string> window-minimized: @tr("Window minimized");
+    public pure function screen-number(n: int) -> string {
+        @tr("Screen {}", n)
+    }
+    out property <string> screen: @tr("Screen");
+    out property <string> window: @tr("Window");
     out property <string> open-privacy: @tr("Open privacy settings");
     // System message `renderer-unavailable` (FR-036): no renderer could start; the app exits.
     out property <string> renderer-unavailable: @tr("CapturaX cannot start because no graphics renderer works on this computer. Update the graphics driver and try again.");

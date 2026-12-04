@@ -119,6 +119,9 @@ impl Source {
 struct Shared {
     session: u64,
     taps: Arc<Taps>,
+    /// Where the frames are, and the scaled size (the view's frames, research R17).
+    memory: Memory,
+    output: Mutex<(u32, u32)>,
     closed: AtomicBool,
     /// `Lost` or `Error` was sent: nothing more.
     ended: AtomicBool,
@@ -180,6 +183,8 @@ impl ScreenSession {
             shared: Arc::new(Shared {
                 session,
                 taps: Taps::new(session),
+                memory,
+                output: Mutex::new((0, 0)),
                 closed: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
                 playing: AtomicBool::new(false),
@@ -195,6 +200,7 @@ impl ScreenSession {
     }
 
     fn start(&self, source: Source, width: u32, height: u32, fps: u32) {
+        *self.shared.output.lock().unwrap_or_else(|e| e.into_inner()) = (width, height);
         let shared = Arc::clone(&self.shared);
         let spawned = std::thread::Builder::new()
             .name(format!("screen-{}-open", shared.session))
@@ -238,6 +244,32 @@ impl ScreenSession {
         self.shared
             .taps
             .add(depth, self.shared.closed.load(Ordering::SeqCst), on_buffer)
+    }
+
+    /// Frames for **View in preview** (recording FR-015, research R17): a depth-1 tap whose
+    /// buffers, downloaded to system memory on Windows (`d3d12download`), are copied into NV12
+    /// [`Frame`](crate::Frame)s in limited range carrying the session number, on the tap's own
+    /// thread, so a slow view loses its own frames and never slows the recording's tap. Removed
+    /// by dropping the [`Tap`].
+    pub fn view(&self, on_frame: impl Fn(frame::Frame) + Send + Sync + 'static) -> Tap {
+        const DOWNLOAD: &[&str] = &["d3d12download"];
+        let through: &'static [&'static str] = match self.shared.memory {
+            Memory::D3d12 => DOWNLOAD,
+            Memory::System => &[],
+        };
+        let (width, height) = *self.shared.output.lock().unwrap_or_else(|e| e.into_inner());
+        let session = self.shared.session;
+        let pool = frame::PlanePool::new();
+        self.shared.taps.add_through(
+            1,
+            through,
+            self.shared.closed.load(Ordering::SeqCst),
+            move |buffer, captured| {
+                if let Some(frame) = viewed_frame(&buffer, width, height, &pool, captured, session) {
+                    on_frame(frame);
+                }
+            },
+        )
     }
 
     /// The session number.
@@ -386,6 +418,44 @@ pub fn still_of(buffer: &gst::Buffer, width: u32, height: u32) -> Option<crate::
         0,
     );
     Some(crate::still(&frame))
+}
+
+/// A viewed buffer (system memory, NV12 `width × height` in limited range) copied into a pooled
+/// frame, rows packed; None for one that cannot be mapped as such.
+fn viewed_frame(
+    buffer: &gst::Buffer,
+    width: u32,
+    height: u32,
+    pool: &frame::PlanePool,
+    captured: Instant,
+    session: u64,
+) -> Option<frame::Frame> {
+    let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Nv12, width, height)
+        .build()
+        .ok()?;
+    let video = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer.as_ref(), &info).ok()?;
+    let format = frame::PixelFormat::Nv12;
+    let mut planes = Vec::with_capacity(2);
+    for (index, (row, rows)) in format.plane_sizes(width, height).into_iter().enumerate() {
+        let src = video.plane_data(index as u32).ok()?;
+        let stride = usize::try_from(video.plane_stride()[index]).ok()?;
+        let mut bytes = pool.take(row * rows);
+        for (y, dst) in bytes.as_mut_slice().chunks_exact_mut(row).enumerate() {
+            dst.copy_from_slice(src.get(y * stride..y * stride + row)?);
+        }
+        planes.push(frame::Plane { bytes, stride: row });
+    }
+    Some(frame::Frame::new(
+        width,
+        height,
+        format,
+        planes,
+        frame::matrix_for(None, height),
+        Range::Limited,
+        captured,
+        Instant::now(),
+        session,
+    ))
 }
 
 /// The scaled frames' caps in `memory`.
@@ -716,6 +786,63 @@ mod tests {
             for x in [170, 640, 1110] {
                 assert!((234..=236).contains(&row[x]), "{memory:?}: picture at {x}: {}", row[x]);
             }
+            session.close();
+        }
+    }
+
+    #[test]
+    fn the_view_gives_nv12_frames_in_system_memory_beside_the_recording_tap() {
+        for memory in memories() {
+            let (on_event, events) = events();
+            // 4:3 white into 16:9: bars of 160 pixels on each side.
+            let session = ScreenSession::open_test(memory, (640, 480), "white", None, (1280, 720, 30), on_event);
+            let (sender, buffers) = mpsc::sync_channel(4);
+            let _tap = session.tap(2, move |buffer, _| {
+                let _ = sender.try_send(buffer);
+            });
+            assert!(matches!(
+                events.recv_timeout(WAIT).unwrap(),
+                ScreenEvent::Playing { .. }
+            ));
+            buffers.recv_timeout(WAIT).unwrap();
+            // Added while it plays, as View in preview is.
+            let (sender, frames) = mpsc::sync_channel(1);
+            let view = session.view(move |frame| {
+                let _ = sender.try_send(frame);
+            });
+            let frame = frames.recv_timeout(WAIT).unwrap();
+            assert_eq!(
+                (
+                    frame.width,
+                    frame.height,
+                    frame.format,
+                    frame.range,
+                    frame.matrix,
+                    frame.session
+                ),
+                (
+                    1280,
+                    720,
+                    frame::PixelFormat::Nv12,
+                    Range::Limited,
+                    frame::Matrix::Bt709,
+                    0
+                ),
+                "{memory:?}"
+            );
+            let luma = &frame.planes()[0];
+            assert_eq!(luma.stride, 1280, "{memory:?}");
+            let row = &luma.bytes.as_slice()[360 * 1280..361 * 1280];
+            for x in [0, 80, 1200, 1279] {
+                assert!((15..=17).contains(&row[x]), "{memory:?}: bar at {x}: {}", row[x]);
+            }
+            for x in [170, 640, 1110] {
+                assert!((234..=236).contains(&row[x]), "{memory:?}: picture at {x}: {}", row[x]);
+            }
+            // Removing the view leaves the recording's tap flowing.
+            drop(view);
+            while buffers.try_recv().is_ok() {}
+            buffers.recv_timeout(WAIT).unwrap();
             session.close();
         }
     }

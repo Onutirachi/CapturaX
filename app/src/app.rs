@@ -43,10 +43,12 @@ mod record_cards;
 mod record_portal;
 mod recorder;
 mod screen_source;
+mod view;
 use record_audio::AudioUi;
 use record_cards::CardsUi;
 use record_portal::CastUi;
 use recorder::RecordUi;
+pub use view::Shows;
 
 /// Exit code when no renderer could start (contracts/cli.md).
 pub const EXIT_NO_RENDERER: i32 = 2;
@@ -435,6 +437,9 @@ pub struct App {
     sources: crate::sources::Hub<crate::sources::Sessions>,
     /// The preview's device in the hub, its session number and when it was asked for (SC-004).
     previewed: Option<Previewed>,
+    /// The session the preview's video comes from, given to the video thread unless **View in
+    /// preview** shows the recording's source (recording FR-015).
+    preview_feed: Option<crate::render::Feed>,
     /// The open device, for the `[source]` line of `--stats` (contracts/stats.md).
     source: Option<crate::stats::Source>,
     /// The video thread's summary of the last second, for the bubbles.
@@ -697,6 +702,7 @@ impl App {
             audio_access_at: Instant::now(),
             sources,
             previewed: None,
+            preview_feed: None,
             source: None,
             second: crate::stats::Summary::EMPTY,
             scene: None,
@@ -887,6 +893,8 @@ impl App {
             .set_device_missing(self.preview.missing_name().unwrap_or_default().into());
         self.show_locks();
         self.show_record_devices();
+        // View in preview hides for the preview's device (recording FR-015).
+        self.show_view();
         if self.menus.as_ref() == Some(&menus) {
             return;
         }
@@ -1172,7 +1180,7 @@ impl App {
                 let same = self.source.as_ref().is_some_and(|source| source.id == device.id);
                 self.close_video(!same);
                 let acquired = self.sources.acquire(&device, &mode, range, Consumer::Preview);
-                self.inbox.set_session(Some(crate::render::Feed {
+                self.set_preview_feed(Some(crate::render::Feed {
                     session: acquired.number(),
                     fps: mode.fps_f64(),
                     gpu_performance: true,
@@ -1602,9 +1610,18 @@ impl App {
         };
         let (id, title, detail) =
             crate::ui::state_message(&state, &name, platform::IS_WINDOWS, &Texts::get(&self.ui.app));
+        // View in preview: the recording's source and its states (recording FR-015).
+        let (id, title, detail) = match self.viewed() {
+            Some(viewed) => crate::ui::viewed_message(viewed.shows, &viewed.name, &Texts::get(&self.ui.app)),
+            None => (id, title, detail),
+        };
         // Before the monitor's first list the video area waits as when opening (no message),
         // unless the user hid the preview: that state shows at once (preview extras FR-011).
-        let id = if !self.preview.listed() && self.monitor_devices.is_some() && !self.preview.preview_hidden() {
+        let id = if !self.recordings.viewing
+            && !self.preview.listed()
+            && self.monitor_devices.is_some()
+            && !self.preview.preview_hidden()
+        {
             "opening"
         } else {
             id
@@ -1637,11 +1654,24 @@ impl App {
         let texts = Texts::get(app);
         // After the video's fade-in, and with the first second's frame rate and latency, so the
         // four bubbles slide in together (preview extras FR-017).
-        let playing = self.preview.state() == PreviewState::Playing && self.info_at.is_none();
+        // View in preview: the recording's source (recording FR-015).
+        let viewed = self.viewed();
+        let shown = match &viewed {
+            Some(viewed) => viewed
+                .mode()
+                .filter(|_| viewed.shows == view::Shows::Video)
+                .map(|mode| (viewed.name.clone(), mode)),
+            None => self
+                .source
+                .as_ref()
+                .filter(|_| self.preview.state() == PreviewState::Playing)
+                .map(|s| (s.device.clone(), s.mode.clone())),
+        };
+        let playing = shown.is_some() && self.info_at.is_none();
         self.info_ready |= playing && self.second.latency_ms.is_some();
-        let source = self.source.as_ref().filter(|_| playing && self.info_ready);
-        let (name, size, tag, tag_kind, aspect) = source.map_or_else(Default::default, |s| {
-            let tags = s.mode.tags();
+        let source = shown.as_ref().filter(|_| playing && self.info_ready);
+        let (name, size, tag, tag_kind, aspect) = source.map_or_else(Default::default, |(device, mode)| {
+            let tags = mode.tags();
             let (tag, kind) = match tags.name {
                 Some(name) => (
                     name.into(),
@@ -1650,24 +1680,24 @@ impl App {
                 None => (texts.get_custom_resolution(), "custom".into()),
             };
             let aspect = tags.aspect.to_string().into();
-            (s.device.as_str().into(), s.mode.size_text().into(), tag, kind, aspect)
+            (device.as_str().into(), mode.size_text().into(), tag, kind, aspect)
         });
         let (fps, latency, parts) = match (source, self.second.latency_ms) {
-            (Some(s), Some(measured)) => {
+            (Some((_, mode)), Some(measured)) => {
                 let overlay = self.store.get().overlay;
                 // The estimate (data-model.md "Latency estimate"): no platform call reports
                 // variable refresh in this spec, so `vrr` is false; the calibration absorbs it.
                 let platform = latency::Platform::current();
                 let estimated = latency::estimate(
                     platform,
-                    Duration::from_secs_f64(1.0 / s.mode.fps_f64()),
+                    Duration::from_secs_f64(1.0 / mode.fps_f64()),
                     self.monitor_refresh.unwrap_or(Duration::from_secs_f64(1.0 / 60.0)),
                     false,
                     platform.calibration(),
                 );
                 let measured = Duration::from_secs_f64(measured / 1e3);
                 (
-                    latency::fps_text(overlay.fps, self.second.presented, s.mode.fps),
+                    latency::fps_text(overlay.fps, self.second.presented, mode.fps),
                     latency::latency_text(overlay.latency, measured, estimated),
                     Some(latency::LatencyParts::new(measured, estimated)),
                 )
@@ -1699,12 +1729,13 @@ impl App {
     /// Closes the video session; `audio`: its sound closes with it (not when the same device
     /// opens again at once, where the next open hands the sound on).
     fn close_video(&mut self, audio: bool) {
-        self.inbox.set_session(None);
-        self.inbox.clear_video();
+        self.set_preview_feed(None);
+        // While viewing the recording's source, its frames stay (recording FR-015).
+        if !self.recordings.viewing {
+            self.inbox.clear_video();
+            self.new_source_info();
+        }
         self.source = None;
-        // The next device's bubbles wait for its own first second.
-        self.second = crate::stats::Summary::EMPTY;
-        self.info_ready = false;
         if let Some(previewed) = self.previewed.take() {
             // The session closes unless the recording keeps it (recording research R1).
             self.sources.release(&previewed.device, Consumer::Preview);
@@ -1713,6 +1744,12 @@ impl App {
                 sound.video_closed(previewed.session, &self.store.get());
             }
         }
+    }
+
+    /// The next source's bubbles wait for its own first second (preview extras FR-017).
+    fn new_source_info(&mut self) {
+        self.second = crate::stats::Summary::EMPTY;
+        self.info_ready = false;
     }
 
     /// The preview joined a session that was already open (kept by the recording): it gets the
@@ -2543,6 +2580,8 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     let on = send.clone();
     record.on_stop(move || on(UserEvent::RecordUi(RecordUi::Stop)));
+    let on = send.clone();
+    record.on_view(move || on(UserEvent::RecordUi(RecordUi::View)));
     let volume = |value: i32| u8::try_from(value.clamp(0, 100)).unwrap_or(100);
     let on = send.clone();
     record.on_system_toggled(move |on_| on(UserEvent::RecordAudio(AudioUi::System(on_))));
@@ -2720,7 +2759,7 @@ impl ApplicationHandler<UserEvent> for App {
             // Through the capture crate in NV12, like a device (contracts/cli.md); no device is
             // opened.
             // The GPU request only for comparison runs (contracts/platform.md).
-            self.inbox.set_session(Some(crate::render::Feed {
+            self.set_preview_feed(Some(crate::render::Feed {
                 session: 0,
                 fps: f64::from(size.fps),
                 gpu_performance: self.options.stats,

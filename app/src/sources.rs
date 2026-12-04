@@ -80,6 +80,15 @@ struct Entry<B: Backend> {
     /// The session reported an error: it is opened again when the device is listed again.
     lost: bool,
     seen: Seen,
+    /// **View in preview** shows it (recording FR-015): it presents without the preview.
+    viewed: bool,
+}
+
+impl<B: Backend> Entry<B> {
+    /// The session hands frames over: the preview holds it or it is viewed.
+    fn presenting(&self) -> bool {
+        self.viewed || self.consumers.contains(&Consumer::Preview)
+    }
 }
 
 pub struct Hub<B: Backend> {
@@ -119,9 +128,11 @@ impl<B: Backend> Hub<B> {
                     entry.range
                 );
             }
+            let before = entry.presenting();
             let added = entry.consumers.insert(consumer);
             if added
-                && consumer == Consumer::Preview
+                && !before
+                && entry.presenting()
                 && let Some(session) = &entry.session
             {
                 self.backend.set_presenting(session, true);
@@ -148,6 +159,7 @@ impl<B: Backend> Hub<B> {
                 taps: Vec::new(),
                 lost: false,
                 seen: Seen::default(),
+                viewed: false,
             },
         );
         Acquired::Opened { number }
@@ -168,6 +180,7 @@ impl<B: Backend> Hub<B> {
             return;
         }
         if consumer == Consumer::Preview
+            && !entry.presenting()
             && let Some(session) = &entry.session
         {
             self.backend.set_presenting(session, false);
@@ -226,6 +239,26 @@ impl<B: Backend> Hub<B> {
             .map_or(0, |t| {
                 t.before + t.tap.as_ref().map_or(0, |tap| self.backend.dropped(tap))
             })
+    }
+
+    /// Whether **View in preview** shows the device's session (recording FR-015): viewed, it
+    /// hands frames over without the preview, also after a reopen; the mark goes with the
+    /// session.
+    pub fn set_viewed(&mut self, device: &str, viewed: bool) {
+        let Some(entry) = self.open.get_mut(device) else {
+            return;
+        };
+        if entry.viewed == viewed {
+            return;
+        }
+        let before = entry.presenting();
+        entry.viewed = viewed;
+        if entry.presenting() != before
+            && let Some(session) = &entry.session
+        {
+            self.backend.set_presenting(session, !before);
+        }
+        log::info!("sources: session {} of {device} viewed {viewed}", entry.number);
     }
 
     /// Changes the color range of the device's session (FR-010), kept for a reopen.
@@ -287,7 +320,7 @@ impl<B: Backend> Hub<B> {
             self.backend.close(session);
         }
         let session = self.backend.open(device, &entry.mode, entry.range, number);
-        if !entry.consumers.contains(&Consumer::Preview) {
+        if !entry.presenting() {
             self.backend.set_presenting(&session, false);
         }
         for t in &mut entry.taps {
@@ -514,6 +547,30 @@ mod tests {
         );
         hub.release("card", Recording);
         assert_eq!(take(&log), [Call::Close(1)]);
+    }
+
+    #[test]
+    fn a_viewed_recording_session_presents_until_the_view_ends() {
+        let (mut hub, log) = hub();
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        take(&log);
+        hub.set_viewed("card", true);
+        assert_eq!(take(&log), [Call::Presenting(1, true)]);
+        hub.set_viewed("card", true);
+        assert!(take(&log).is_empty());
+        // Reopened when the device comes back: still viewed, so it presents.
+        hub.event(1, &SessionEvent::Error(capture::DeviceError::Gone));
+        assert_eq!(hub.added(&card()), Some(2));
+        assert!(!take(&log).contains(&Call::Presenting(2, false)));
+        // The preview joining and leaving leaves it presenting while viewed.
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        hub.release("card", Preview);
+        assert!(take(&log).is_empty());
+        hub.set_viewed("card", false);
+        assert_eq!(take(&log), [Call::Presenting(2, false)]);
+        // An unknown device is left alone.
+        hub.set_viewed("other", true);
+        assert!(take(&log).is_empty());
     }
 
     #[test]

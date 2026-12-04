@@ -86,6 +86,10 @@ export component AppWindow inherits Window {
     in property <bool> modes-reachable;
     // The toolbar's device is recorded: Mode and Color range are locked (recording FR-024).
     in property <bool> choices-locked;
+    // View in preview shows the recording's source (recording FR-015): its name and mode in the
+    // toolbar, whose selects are disabled; empty otherwise.
+    in property <string> viewed-source;
+    in property <string> viewed-mode;
     in property <[MenuItem]> devices;
     in property <string> device-missing;
     in-out property <int> device: -1;
@@ -186,7 +190,8 @@ export component AppWindow inherits Window {
         border-radius: root.video-radius;
         // Icons and actions per state (data-model.md "Preview state", research R13).
         icon: root.no-source || root.preview-off || root.preview-state == "no-devices" ? @image-url("assets/icons/device_tv_off.svg")
-            : root.preview-state == "disconnected" ? @image-url("assets/icons/plug_connected_x.svg")
+            : root.preview-state == "disconnected" || root.preview-state == "viewed-disconnected" ? @image-url("assets/icons/plug_connected_x.svg")
+            : root.preview-state == "window-minimized" ? @image-url("assets/icons/minimize.svg")
             : root.preview-state == "blocked" ? @image-url("assets/icons/lock.svg")
             : root.preview-state == "in-use" ? @image-url("assets/icons/player_pause.svg")
             : root.preview-state == "no-signal" ? @image-url("assets/icons/antenna_bars_off.svg")
@@ -196,7 +201,8 @@ export component AppWindow inherits Window {
         // No device open, or the open one disconnected: the action opens the toolbar's device
         // menu (US2 scenario 5); the error states try the device again, Blocked on Windows first
         // offers the privacy settings. Hidden has none: the dock button shows it again (FR-008).
-        primary: root.preview-off ? { id: "", label: "" }
+        // View in preview's states (recording FR-015) have none: the recording continues.
+        primary: root.preview-off || root.preview-state == "viewed-disconnected" || root.preview-state == "window-minimized" ? { id: "", label: "" }
             : root.preview-state == "no-source" || root.preview-state == "no-devices" || root.preview-state == "disconnected"
             ? { id: "open-devices", label: @tr("Choose device") }
             : root.preview-state == "blocked" && root.privacy-settings
@@ -396,6 +402,8 @@ export component AppWindow inherits Window {
                 device-open: root.device-open;
                 modes-reachable: root.modes-reachable;
                 locked: root.choices-locked;
+                viewed: root.viewed-source;
+                viewed-mode: root.viewed-mode;
                 devices: root.devices;
                 device-missing: root.device-missing;
                 device <=> root.device;

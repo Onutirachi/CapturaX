@@ -27,6 +27,8 @@ use crate::ui::Record;
 pub enum RecordUi {
     Start,
     Stop,
+    /// **View in preview** / **Back to preview** (FR-015).
+    View,
     /// A row of the Devices tab, by its index in the rows last shown (FR-007).
     Device(usize),
 }
@@ -87,6 +89,8 @@ pub struct Recordings {
     /// The copies into plain MP4s under way (FR-028), by number: dropped at quit, which cancels
     /// them and keeps the recorded files.
     copies: Vec<(u64, CopyHandle)>,
+    /// **View in preview** shows the recording's source (FR-015, app/src/app/view.rs).
+    pub viewing: bool,
     /// Set by `Command::Quit`: the main loop exits when it next waits.
     pub quit: bool,
     /// Set by `Command::OpenPanel`: the main loop shows the window when it next waits.
@@ -116,6 +120,7 @@ impl App {
         match ui {
             RecordUi::Start => self.start_recording(),
             RecordUi::Stop => self.recording_event(Event::Stop(recording::StopFrom::Button)),
+            RecordUi::View => self.toggle_view(),
             RecordUi::Device(index) => self.pick_record_device(index),
         }
     }
@@ -479,6 +484,11 @@ impl App {
             .unwrap_or_default();
         self.ui.app.set_info_recording(bubble.into());
         if changed {
+            // The recording's end returns to the preview (FR-015).
+            if !recording {
+                self.end_view();
+            }
+            self.show_view();
             // "Recording continues" under a hidden preview.
             self.show_preview_state();
             // The recorded device's check.

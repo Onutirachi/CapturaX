@@ -30,8 +30,9 @@ use winit::event_loop::EventLoopProxy;
 
 use super::device_source::{Prepared, TAP_DEPTH};
 use super::record_portal::OpenCast;
+use super::view::{Shows, ViewSink, Viewed};
 use super::{App, UserEvent};
-use crate::recording::{self, Event, Refusal, VideoChoice};
+use crate::recording::{self, Event, Refusal, ShownName, VideoChoice};
 
 /// How long Start waits for the session to play.
 const OPEN_WAIT: Duration = Duration::from_secs(5);
@@ -107,9 +108,11 @@ enum Stage {
     Ready,
 }
 
-/// The open session and its tap.
+/// The open session and its taps.
 struct Open {
     tap: Tap,
+    /// **View in preview**'s tap while it shows the source (FR-015, research R17).
+    view: Option<Tap>,
     session: ScreenSession,
     /// The tap saw a frame.
     framed: Arc<AtomicBool>,
@@ -117,6 +120,7 @@ struct Open {
 
 impl Open {
     fn close(self) {
+        drop(self.view);
         drop(self.tap);
         self.session.close();
     }
@@ -125,6 +129,11 @@ impl Open {
 /// The screen, window or portal cast the recording holds.
 pub struct HeldScreen {
     target: Target,
+    /// Its shown name, for **View in preview**'s toolbar and states (FR-015).
+    name: ShownName,
+    /// Where **View in preview** sends its frames while on: every session opened meanwhile gets
+    /// the view's tap.
+    view: Option<ViewSink>,
     stage: Stage,
     /// The session's output size and rate: the plan's.
     width: u32,
@@ -156,10 +165,12 @@ pub struct HeldScreen {
 }
 
 impl HeldScreen {
-    fn new(target: Target, (width, height, fps): (u32, u32, u32), memory: InputMemory) -> HeldScreen {
+    fn new(target: Target, name: ShownName, (width, height, fps): (u32, u32, u32), memory: InputMemory) -> HeldScreen {
         let video = recording::screen_video(width, height, fps, memory);
         HeldScreen {
             target,
+            name,
+            view: None,
             stage: Stage::Casting,
             width: video.width,
             height: video.height,
@@ -227,12 +238,30 @@ impl HeldScreen {
                 }
             })
         };
-        self.open = Some(Open { tap, session, framed });
+        let view = self.view.clone().map(|sink| session.view(move |frame| sink(frame)));
+        self.open = Some(Open {
+            tap,
+            view,
+            session,
+            framed,
+        });
+    }
+
+    /// Starts or stops **View in preview**'s tap on the open session and the ones opened later.
+    fn set_view(&mut self, sink: Option<ViewSink>) {
+        self.view = sink;
+        if let Some(open) = &mut self.open {
+            open.view = self
+                .view
+                .clone()
+                .map(|sink| open.session.view(move |frame| sink(frame)));
+        }
     }
 
     /// Reads the portal's stream `cast`: the size it gives (a window's comes from its stream:
     /// `Playing` resizes once), and the session opened on it.
     fn stream_from(&mut self, cast: Cast, number: u64, proxy: &EventLoopProxy<UserEvent>) {
+        self.name = recording::cast_name(cast.kind, &cast.name);
         if cast.width > 0 && cast.height > 0 {
             let video = recording::screen_video(cast.width, cast.height, self.fps, self.memory);
             (self.width, self.height) = (video.width, video.height);
@@ -277,13 +306,18 @@ impl App {
     /// `Waiting` until then. `screens` is the list just read.
     pub(super) fn prepare_screen(&mut self, choice: VideoChoice, screens: &[platform::capture::Screen]) -> Prepared {
         let settings = self.store.get();
-        let (target, size, memory) = match &choice {
+        let (target, name, size, memory) = match &choice {
             VideoChoice::Device => return Prepared::None,
             VideoChoice::Screen(screen) => (
                 Target::Monitor {
                     path: screen.path.clone(),
                     handle: screen.handle,
                 },
+                screens
+                    .iter()
+                    .position(|s| s.path == screen.path)
+                    .and_then(|index| recording::screen_names(screens).into_iter().nth(index))
+                    .unwrap_or(ShownName::Screen),
                 (screen.width, screen.height, screen.refresh_hz),
                 InputMemory::D3d12,
             ),
@@ -292,10 +326,16 @@ impl App {
                     handle: window.handle,
                     title_bar: settings.recording.title_bar,
                 },
+                recording::window_name(window),
                 (window.width, window.height, recording::window_fps(window, screens)),
                 InputMemory::D3d12,
             ),
-            VideoChoice::Portal => (Target::Portal, (PORTAL_SIZE.0, PORTAL_SIZE.1, 0), InputMemory::System),
+            VideoChoice::Portal => (
+                Target::Portal,
+                ShownName::Screen,
+                (PORTAL_SIZE.0, PORTAL_SIZE.1, 0),
+                InputMemory::System,
+            ),
         };
         if let Some(held) = &self.recordings.screen {
             if held.target.same(&target) {
@@ -306,7 +346,7 @@ impl App {
             }
             self.release_screen();
         }
-        let mut held = HeldScreen::new(target, size, memory);
+        let mut held = HeldScreen::new(target, name, size, memory);
         log::info!(
             "recording: opening {:?} at {}x{}@{}",
             held.target,
@@ -393,6 +433,10 @@ impl App {
     /// Closes the session and the cast: before the end of stream (the tap pushes nothing after
     /// it), and when a start does not record.
     pub(super) fn release_screen(&mut self) {
+        if self.recordings.screen.is_none() {
+            return;
+        }
+        self.end_view();
         let Some(held) = self.recordings.screen.take() else {
             return;
         };
@@ -440,6 +484,7 @@ impl App {
                 }
                 held.poll_at = Instant::now() + SCREEN_POLL;
                 self.recording_event(Event::SourceMissing);
+                self.view_changed();
             }
             Target::Monitor { .. } => {
                 // The reopen of a screen listed again failed (a monitor just switched on is
@@ -528,6 +573,7 @@ impl App {
                 if self.recordings.machine.is_recording() {
                     self.recording_event(Event::SourceBack);
                 }
+                self.view_changed();
             }
             _ => {}
         }
@@ -628,6 +674,7 @@ impl App {
                                 if minimized { "minimized" } else { "restored" }
                             );
                             held.minimized = minimized;
+                            self.view_changed();
                         }
                     }
                 }
@@ -642,10 +689,40 @@ impl App {
                     };
                     let number = self.sources.next_number();
                     held.open(number, &self.proxy);
+                    self.view_changed();
                 }
             }
             _ => held.poll_at = now + SCREEN_POLL,
         }
+    }
+
+    /// Starts or stops **View in preview** on the held screen, window or cast.
+    pub(super) fn view_screen(&mut self, sink: Option<ViewSink>) {
+        if let Some(held) = &mut self.recordings.screen {
+            held.set_view(sink);
+        }
+    }
+
+    /// What **View in preview** shows of the held screen, window or cast (FR-015): its session's
+    /// frames, or its minimized or missing state (FR-013, FR-013a), and its shown name.
+    pub(super) fn screen_viewed(&self) -> Option<(Viewed, ShownName)> {
+        let held = self.recordings.screen.as_ref()?;
+        let shows = if held.missing || held.open.is_none() {
+            Shows::Missing
+        } else if held.minimized {
+            Shows::Minimized
+        } else {
+            Shows::Video
+        };
+        let viewed = Viewed {
+            number: held.number,
+            width: held.width,
+            height: held.height,
+            fps: held.fps,
+            name: String::new(),
+            shows,
+        };
+        Some((viewed, held.name.clone()))
     }
 
     /// When [`Self::tick_screen`] has something to do.

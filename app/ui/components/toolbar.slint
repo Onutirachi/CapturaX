@@ -22,6 +22,11 @@ export component Toolbar inherits Raised {
     // The device is recorded: Mode and Color range are locked, with the tooltip "In use by the
     // recording" (recording FR-024).
     in property <bool> locked;
+    // View in preview (recording FR-015): the viewed source's name and mode shown in Device and
+    // Mode, the selects disabled; empty otherwise.
+    in property <string> viewed;
+    in property <string> viewed-mode;
+    property <bool> viewing: root.viewed != "";
     // The device and mode menus (app/src/ui.rs builds them from app/src/preview.rs) and the row
     // each marks, -1 for none; a pick reports its row.
     in property <[MenuItem]> devices;
@@ -88,8 +93,9 @@ export component Toolbar inherits Raised {
             icon-only: !root.full;
             focusable: root.focusable;
             items: root.devices;
-            shown: root.device-missing;
-            shown-muted: true;
+            enabled: !root.viewing;
+            shown: root.viewing ? root.viewed : root.device-missing;
+            shown-muted: !root.viewing;
             current <=> root.device;
             selected(index) => { root.device-picked(index); }
         }
@@ -100,10 +106,11 @@ export component Toolbar inherits Raised {
             label: @tr("Mode");
             icon: @image-url("../assets/icons/aspect_ratio.svg");
             icon-only: !root.full;
-            enabled: root.modes-reachable;
+            enabled: root.modes-reachable && !root.viewing;
             locked-tip: root.locked ? @tr("In use by the recording") : "";
             focusable: root.focusable;
             items: root.modes;
+            shown: root.viewed-mode;
             current <=> root.mode;
             selected(index) => { root.mode-picked(index); }
         }
@@ -114,7 +121,7 @@ export component Toolbar inherits Raised {
             label: @tr("Color range");
             icon: @image-url("../assets/icons/color_filter.svg");
             icon-only: !root.full;
-            enabled: root.device-open;
+            enabled: root.device-open && !root.viewing;
             locked-tip: root.locked ? @tr("In use by the recording") : "";
             focusable: root.focusable;
             items: [{ text: @tr("Auto") }, { text: @tr("Full") }, { text: @tr("Limited") }];

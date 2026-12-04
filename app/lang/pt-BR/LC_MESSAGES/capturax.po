@@ -626,6 +626,12 @@ msgstr "Parar"
 msgid "View in preview"
 msgstr "Ver no preview"
 
+msgid "Back to preview"
+msgstr "Voltar ao preview"
+
+msgid "Window minimized"
+msgstr "Janela minimizada"
+
 msgid "Locked while recording"
 msgstr "Travado durante a gravação"
 
