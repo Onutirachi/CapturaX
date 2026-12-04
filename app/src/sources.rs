@@ -98,7 +98,9 @@ impl<B: Backend> Hub<B> {
         }
     }
 
-    fn next_number(&mut self) -> u64 {
+    /// A new session number, also for sessions outside the hub (the recording's screen
+    /// sessions, T040), so no two sessions share one.
+    pub fn next_number(&mut self) -> u64 {
         self.numbers += 1;
         self.numbers
     }

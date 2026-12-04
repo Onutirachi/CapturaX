@@ -286,6 +286,19 @@ impl Recorder {
         self.video.clone()
     }
 
+    /// Pushes one black frame in the video input's caps as the recording's first, for a source
+    /// that gives none at Start (a window minimized then, FR-013); the feeder repeats it until
+    /// frames come.
+    pub fn push_blank(&self) -> Result<(), RecordError> {
+        let caps = self
+            .video_source
+            .caps()
+            .ok_or_else(|| RecordError::Other("the video input has no caps".into()))?;
+        let buffer = blank_frame(&caps)?;
+        self.video.push(buffer, Instant::now());
+        Ok(())
+    }
+
     /// Source `source`'s input (the plan's order); none past the last source.
     pub fn audio(&self, source: usize) -> Option<AudioInput> {
         self.audio.get(source).cloned()
@@ -477,6 +490,37 @@ fn audio_caps() -> gst::Caps {
 }
 
 /// The input caps' frame size and rate, progressive (`d3d12h264enc` takes only caps that say so).
+/// One black frame in `caps` (system or D3D12 memory), from `videotestsrc`, uploaded for D3D12.
+fn blank_frame(caps: &gst::Caps) -> Result<gst::Buffer, RecordError> {
+    let d3d12 = caps
+        .features(0)
+        .is_some_and(|features| features.contains("memory:D3D12Memory"));
+    let mut raw = caps.clone();
+    raw.make_mut().set_features(0, None);
+    let pipeline = gst::Pipeline::with_name("blank-frame");
+    let test = make("videotestsrc")?;
+    test.set_property_from_str("pattern", "black");
+    test.set_property("num-buffers", 1i32);
+    let filter = make("capsfilter")?;
+    filter.set_property("caps", &raw);
+    let sink = gst_app::AppSink::builder().caps(caps).sync(false).build();
+    let mut chain = vec![test, filter];
+    if d3d12 {
+        chain.push(make("d3d12upload")?);
+    }
+    chain.push(sink.clone().upcast());
+    pipeline.add_many(&chain).map_err(other)?;
+    gst::Element::link_many(&chain).map_err(other)?;
+    let sample = pipeline
+        .set_state(gst::State::Playing)
+        .ok()
+        .and_then(|_| sink.try_pull_sample(gst::ClockTime::from_seconds(2)));
+    let _ = pipeline.set_state(gst::State::Null);
+    sample
+        .and_then(|sample| sample.buffer_owned())
+        .ok_or_else(|| RecordError::Other("no black frame".into()))
+}
+
 fn sized<T>(caps: gst::caps::Builder<T>, plan: &Plan) -> gst::caps::Builder<T> {
     caps.field("width", plan.width as i32)
         .field("height", plan.height as i32)
@@ -922,5 +966,48 @@ mod tests {
         };
         assert_eq!(encoder_format(&encoder("openh264enc")), "I420");
         assert_eq!(encoder_format(&encoder("x264enc")), "NV12");
+    }
+
+    fn caps(format: &str, features: Option<&str>) -> gst::Caps {
+        let builder = gst::Caps::builder("video/x-raw")
+            .field("format", format)
+            .field("width", 64i32)
+            .field("height", 36i32)
+            .field("framerate", gst::Fraction::new(60, 1));
+        match features {
+            Some(features) => builder.features([features]).build(),
+            None => builder.build(),
+        }
+    }
+
+    #[test]
+    fn a_blank_frame_is_black_in_the_input_format() {
+        gst::init().unwrap();
+        let buffer = blank_frame(&caps("NV12", None)).unwrap();
+        let map = buffer.map_readable().unwrap();
+        // Limited-range black: Y 16, then U and V 128.
+        let luma = 64 * 36;
+        assert!(map[..luma].iter().all(|&y| y == 16), "luma {:?}", &map[..4]);
+        assert!(map[luma..luma + 64 * 18].iter().all(|&c| c == 128));
+        let buffer = blank_frame(&caps("BGRx", None)).unwrap();
+        let map = buffer.map_readable().unwrap();
+        assert!(map.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    }
+
+    #[test]
+    fn a_blank_frame_comes_in_d3d12_memory_where_d3d12_exists() {
+        gst::init().unwrap();
+        if gst::ElementFactory::find("d3d12upload").is_none() {
+            return;
+        }
+        let wanted = caps("NV12", Some("memory:D3D12Memory"));
+        let buffer = blank_frame(&wanted).unwrap();
+        assert_eq!(buffer.n_memory(), 1);
+        assert!(
+            buffer
+                .peek_memory(0)
+                .allocator()
+                .is_some_and(|a| a.name().to_lowercase().contains("d3d12"))
+        );
     }
 }

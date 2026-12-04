@@ -40,6 +40,7 @@ use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 mod device_source;
 mod record_audio;
 mod recorder;
+mod screen_source;
 use record_audio::AudioUi;
 use recorder::RecordUi;
 
@@ -147,6 +148,20 @@ pub enum UserEvent {
     RecordAudio(AudioUi),
     /// The encoders the probe validated (recording research R4).
     Encoders(Vec<record::encoders::Encoder>),
+    /// An event of the recording's screen session with this number (recording T040).
+    Screen {
+        number: u64,
+        event: capture::ScreenEvent,
+    },
+    /// The first frame of the recording's screen session with this number.
+    ScreenFrame {
+        number: u64,
+    },
+    /// An event of the recording's portal session with this number (Linux, recording T040).
+    Cast {
+        serial: u64,
+        event: screen_source::Handed<platform::screencast::CastEvent>,
+    },
     /// An event of the recorder with this number.
     Recorder {
         serial: u64,
@@ -2865,6 +2880,13 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
             UserEvent::Encoders(validated) => self.encoders_ready(validated),
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
+            UserEvent::Screen { number, event } => self.screen_event(number, event),
+            UserEvent::ScreenFrame { number } => self.screen_frame(number),
+            UserEvent::Cast { serial, event } => {
+                if let Some(event) = event.take() {
+                    self.cast_event(serial, event);
+                }
+            }
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::SystemTheme(theme) => self.system_theme_changed(theme.map(SystemTheme::from)),
             UserEvent::Monitor(event) => {
@@ -3196,6 +3218,11 @@ impl ApplicationHandler<UserEvent> for App {
         // Start waiting for the recorded device to play gives up at its limit (recording T026).
         self.tick_device(now);
         if let Some(at) = self.device_wait_until() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // The same for a screen, window or cast, and the recorded window's check (T040).
+        self.tick_screen(now);
+        if let Some(at) = self.screen_wake() {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         // A quit waiting for the recording's file gives up at its limit (recording T020).

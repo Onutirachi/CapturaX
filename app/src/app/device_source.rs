@@ -1,8 +1,8 @@
 //! The device source (recording T026): the source-attach hook for a capture device. The device is
 //! held in the source hub as `Consumer::Recording` from Start until the recording stops, so the
 //! preview may hide, switch device or join it meanwhile (data-model.md "Source hub"). A tap of
-//! depth 2 feeds the recorder's video feeder with the capture times (research R1, R8), and each
-//! input of the Audio list is recorded through the input hub (T025).
+//! depth 2 feeds the recorder's video feeder with the capture times (research R1, R8). The Audio
+//! list's inputs are recorded whatever the video source (app/src/app/recorder.rs).
 //!
 //! Start needs the session's format and range in use: a device the hub has playing gives them at
 //! once; any other is opened for the recording and Start waits for its `Playing` and range, at
@@ -17,7 +17,6 @@ use capture::{Device, Mode, RangeChoice, SessionEvent};
 use record::pipeline::InputMemory;
 
 use super::App;
-use crate::inputs::TapId;
 use crate::recording::{Event, Refusal, SourceVideo};
 use crate::sources::{Consumer, OnBuffer};
 
@@ -25,23 +24,21 @@ use crate::sources::{Consumer, OnBuffer};
 const START_WAIT: Duration = Duration::from_secs(5);
 /// The recording tap's queue: a frame waiting while the next comes; older ones are dropped
 /// (research R1).
-const TAP_DEPTH: u32 = 2;
+pub(super) const TAP_DEPTH: u32 = 2;
 
 /// The device the recording holds in the source hub.
 pub struct HeldDevice {
     pub id: String,
     /// Start waits for the session to play until then.
     waiting: Option<Instant>,
-    /// The recording taps of the Audio list's inputs, with their source number in the plan.
-    inputs: Vec<(usize, TapId)>,
     /// The session reported an error while recording; its next first frame is the source back.
     missing: bool,
 }
 
-/// What the device source has for Start.
+/// What the video source has for Start.
 pub(super) enum Prepared {
     Ready(SourceVideo),
-    /// The session opens: Start comes again when it plays.
+    /// The source opens: Start comes again when it plays.
     Waiting,
     /// Nothing to record.
     None,
@@ -52,12 +49,10 @@ impl App {
     /// it: the preview's device (`recording.device` empty) or the chosen one, when listed. The
     /// preview's device records in the preview's mode and range (FR-024): the open ones, or while
     /// it is closed the stored ones it would open in; another device in the preview's default
-    /// mode (spec #3 FR-008) until US4's T057.
+    /// mode (spec #3 FR-008) until US4's T057. The source kind is chosen before
+    /// (`recording::video_choice`).
     fn record_device(&self) -> Option<(Device, Mode, RangeChoice)> {
         let settings = self.store.get();
-        if settings.recording.source != settings::RecordSource::Device {
-            return None;
-        }
         let previews = self.preview.device().or_else(|| self.preview.resting_device());
         let device = if settings.recording.device.is_empty() {
             previews.cloned()?
@@ -95,7 +90,6 @@ impl App {
         let held = self.recordings.device.get_or_insert_with(|| HeldDevice {
             id: device.id.clone(),
             waiting: None,
-            inputs: Vec::new(),
             missing: false,
         });
         held.waiting = None;
@@ -142,60 +136,30 @@ impl App {
         self.recording_event(Event::Start(Err(Refusal::NoSource)));
     }
 
-    /// Feeds the recorder just built: the device's tap into the video feeder, each input of the
-    /// plan's tracks into its audio input.
+    /// Feeds the recorder just built: the device's tap into the video feeder.
     pub(super) fn attach_device(&mut self) {
-        let (Some(running), Some(held)) = (&self.recordings.running, &mut self.recordings.device) else {
+        let (Some(running), Some(held)) = (&self.recordings.running, &self.recordings.device) else {
             return;
         };
-        let recorder = &running.recorder;
-        let video = recorder.video();
+        let video = running.recorder.video();
         let on_buffer: OnBuffer = Arc::new(move |buffer, captured| video.push(buffer, captured));
         if !self.sources.tap(&held.id, Consumer::Recording, TAP_DEPTH, on_buffer) {
             log::warn!("recording: {} not held; no video", held.id);
         }
-        let settings = self.store.get();
-        let Some(sound) = &mut self.sound else {
-            return;
-        };
-        for (index, source) in crate::recording::recorded_sources(&settings.recording).enumerate() {
-            let Some(input) = recorder.audio(index) else {
-                continue;
-            };
-            if let Some(tap) = sound.record_input(&source.id, input, recorder.zero()) {
-                held.inputs.push((index, tap));
-            }
-        }
     }
 
-    /// The `[record]` line's tap drops of the held device and each of the plan's `sources`
-    /// follower ratio, in track order (None for a source with no tap).
-    pub(super) fn device_record_sample(&self, sources: usize) -> (u64, Vec<Option<f64>>) {
-        let mut ratios = vec![None; sources];
-        let Some(held) = &self.recordings.device else {
-            return (0, ratios);
-        };
-        if let Some(sound) = &self.sound {
-            for &(index, tap) in &held.inputs {
-                if let Some(ratio) = ratios.get_mut(index) {
-                    *ratio = sound.tap_ratio(tap);
-                }
-            }
-        }
-        (self.sources.tap_dropped(&held.id, Consumer::Recording), ratios)
+    /// The `[record]` line's tap drops of the held device.
+    pub(super) fn device_tap_dropped(&self) -> Option<u64> {
+        let held = self.recordings.device.as_ref()?;
+        Some(self.sources.tap_dropped(&held.id, Consumer::Recording))
     }
 
-    /// Drops the taps and releases the device: before the end of stream (the taps push nothing
+    /// Drops the tap and releases the device: before the end of stream (the tap pushes nothing
     /// after it), and when a start does not record.
     pub(super) fn release_device(&mut self) {
         let Some(held) = self.recordings.device.take() else {
             return;
         };
-        if let Some(sound) = &mut self.sound {
-            for (_, tap) in held.inputs {
-                sound.drop_record_input(tap);
-            }
-        }
         self.sources.release(&held.id, Consumer::Recording);
         log::info!("recording: {} released", held.id);
         self.preview.set_recorded(None);

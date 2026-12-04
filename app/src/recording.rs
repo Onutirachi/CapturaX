@@ -139,7 +139,6 @@ pub const FALLBACK_FPS: u32 = 60;
 /// its native size, rounded down to even, and its native refresh; read at Start and fixed for the
 /// recording (FR-004). The screen session hands over NV12 in limited range (research R7, R9).
 /// US4's resolution and FPS choices narrow it in T058.
-#[cfg_attr(not(test), expect(dead_code, reason = "the screen and window sources (T040) use it"))]
 pub fn screen_video(width: u32, height: u32, fps: u32, memory: InputMemory) -> SourceVideo {
     let even = |size: u32| (size & !1).max(2);
     SourceVideo {
@@ -173,10 +172,7 @@ pub enum ShownName {
 /// The shown names of `screens`, in the same order: each its model, or "Screen N" when its model
 /// is empty or another screen has the same (N by desktop position, left to right, then top to
 /// bottom, among all the screens).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the Screens tab (T041) and the recording's name (T040) use it")
-)]
+#[cfg_attr(not(test), expect(dead_code, reason = "the Screens tab (T041) uses it"))]
 pub fn screen_names(screens: &[platform::capture::Screen]) -> Vec<ShownName> {
     let mut by_place: Vec<usize> = (0..screens.len()).collect();
     by_place.sort_by_key(|&index| (screens[index].left, screens[index].top));
@@ -200,10 +196,7 @@ pub fn screen_names(screens: &[platform::capture::Screen]) -> Vec<ShownName> {
 }
 
 /// A window's shown name: its title.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the Windows tab (T041) and the recording's name (T040) use it")
-)]
+#[cfg_attr(not(test), expect(dead_code, reason = "the Windows tab (T041) uses it"))]
 pub fn window_name(window: &platform::capture::Window) -> ShownName {
     ShownName::Given(window.title.clone())
 }
@@ -218,6 +211,59 @@ pub fn cast_name(kind: platform::screencast::CastKind, name: &str) -> ShownName 
         ("", CastKind::Window) => ShownName::Window,
         (name, _) => ShownName::Given(name.to_owned()),
     }
+}
+
+/// What the recording's video comes from at Start (FR-014, data-model.md "Recording settings").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoChoice {
+    /// The Devices tab's choice.
+    Device,
+    /// Windows: the saved screen, listed now (its current handle).
+    Screen(platform::capture::Screen),
+    /// Windows: the window picked in this run, still listed.
+    Window(platform::capture::Window),
+    /// Linux: the portal's source, restored by the saved token (or the card's stream, T042).
+    Portal,
+}
+
+/// The video source at Start: the window picked in this run (`window`, never saved), else the
+/// saved kind. A saved screen that is not listed falls back to the device (FR-014); on Linux
+/// (`portal`) a saved screen is the portal's source. None when the picked window is gone
+/// ("No source to record").
+pub fn video_choice(
+    settings: &settings::Recording,
+    screens: &[platform::capture::Screen],
+    window: Option<u64>,
+    windows: &[platform::capture::Window],
+    portal: bool,
+) -> Option<VideoChoice> {
+    if let Some(handle) = window {
+        return windows
+            .iter()
+            .find(|listed| listed.handle == handle)
+            .map(|listed| VideoChoice::Window(listed.clone()));
+    }
+    if settings.source != settings::RecordSource::Screen {
+        return Some(VideoChoice::Device);
+    }
+    if portal {
+        return Some(VideoChoice::Portal);
+    }
+    Some(
+        screens
+            .iter()
+            .find(|screen| screen.path == settings.screen)
+            .map_or(VideoChoice::Device, |screen| VideoChoice::Screen(screen.clone())),
+    )
+}
+
+/// A window's native rate: the refresh of the screen holding it (0 when that screen is not
+/// listed; [`screen_video`] then uses [`FALLBACK_FPS`]).
+pub fn window_fps(window: &platform::capture::Window, screens: &[platform::capture::Screen]) -> u32 {
+    screens
+        .iter()
+        .find(|screen| screen.handle == window.screen)
+        .map_or(0, |screen| screen.refresh_hz)
 }
 
 /// The sources recorded now, in track order (FR-021): the inputs of the list. System and the
@@ -303,10 +349,6 @@ pub enum StopFrom {
 
 /// What goes into [`Recording::handle`].
 #[derive(Debug, Clone)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the sources' events come with their kinds (T026, T040)")
-)]
 pub enum Event {
     /// **Start**, the hotkey or a notice's **Try again**, with the result of [`plan`].
     Start(Result<Plan, Refusal>),
@@ -1043,8 +1085,98 @@ mod tests {
             width: 400,
             height: 300,
             minimized: false,
+            screen: 0,
         };
         assert_eq!(window_name(&window), given("Character Map"));
+    }
+
+    fn window(handle: u64, screen: u64) -> platform::capture::Window {
+        platform::capture::Window {
+            handle,
+            process_id: 2,
+            app: "charmap".into(),
+            title: "Character Map".into(),
+            icon: None,
+            width: 400,
+            height: 300,
+            minimized: false,
+            screen,
+        }
+    }
+
+    fn screen_choice(path: &str) -> settings::Recording {
+        settings::Recording {
+            source: settings::RecordSource::Screen,
+            screen: path.into(),
+            ..settings::Recording::default()
+        }
+    }
+
+    #[test]
+    fn the_saved_screen_records_when_listed() {
+        let screens = [screen("27G2G4", 0, 0), screen("VG248", 1920, 0)];
+        let settings = screen_choice("VG248 at 1920,0");
+        assert_eq!(
+            video_choice(&settings, &screens, None, &[], false),
+            Some(VideoChoice::Screen(screens[1].clone()))
+        );
+    }
+
+    #[test]
+    fn a_saved_screen_not_listed_falls_back_to_the_device() {
+        let screens = [screen("27G2G4", 0, 0)];
+        let settings = screen_choice("VG248 at 1920,0");
+        assert_eq!(
+            video_choice(&settings, &screens, None, &[], false),
+            Some(VideoChoice::Device)
+        );
+        // A device choice is the device's, whatever the saved screen.
+        let device = settings::Recording {
+            source: settings::RecordSource::Device,
+            ..screen_choice("27G2G4 at 0,0")
+        };
+        assert_eq!(
+            video_choice(&device, &screens, None, &[], false),
+            Some(VideoChoice::Device)
+        );
+    }
+
+    #[test]
+    fn on_linux_a_saved_screen_is_the_portal_source() {
+        let settings = screen_choice("");
+        assert_eq!(video_choice(&settings, &[], None, &[], true), Some(VideoChoice::Portal));
+        // Without a portal (FR-010), Devices still records.
+        assert_eq!(
+            video_choice(&settings, &[], None, &[], false),
+            Some(VideoChoice::Device)
+        );
+    }
+
+    #[test]
+    fn the_picked_window_comes_first_and_none_when_it_is_gone() {
+        let windows = [window(7, 0), window(9, 0)];
+        let settings = screen_choice("27G2G4 at 0,0");
+        let screens = [screen("27G2G4", 0, 0)];
+        assert_eq!(
+            video_choice(&settings, &screens, Some(9), &windows, false),
+            Some(VideoChoice::Window(windows[1].clone()))
+        );
+        assert_eq!(video_choice(&settings, &screens, Some(8), &windows, false), None);
+    }
+
+    #[test]
+    fn a_window_records_at_its_screens_refresh() {
+        let mut fast = screen("27G2G4", 0, 0);
+        (fast.handle, fast.refresh_hz) = (11, 144);
+        let mut slow = screen("VG248", 1920, 0);
+        slow.handle = 12;
+        let screens = [fast, slow];
+        assert_eq!(window_fps(&window(1, 11), &screens), 144);
+        assert_eq!(window_fps(&window(1, 12), &screens), 60);
+        // On no listed screen: the fallback rate.
+        let unknown = window_fps(&window(1, 13), &screens);
+        assert_eq!(unknown, 0);
+        assert_eq!(screen_video(400, 300, unknown, InputMemory::D3d12).fps, FALLBACK_FPS);
     }
 
     #[test]

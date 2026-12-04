@@ -52,7 +52,7 @@ FR-017). The track order is the list order (FR-021).
 |---|---|---|
 | Device | the existing `capture::Device` | device monitor (spec #3) |
 | Screen (Windows) | `path` (monitor device path, identity), `model` (may be empty), `left`, `top` (desktop position, for N), `width`, `height`, `refresh_hz`, `handle` (current `HMONITOR`, as u64) | `platform::capture::screens()` |
-| Window (Windows) | `handle` (HWND as u64), `process_id`, `app` (key), `title`, `icon` (RGBA 32 × 32), `width`, `height`, `minimized` | `platform::capture::windows()` |
+| Window (Windows) | `handle` (HWND as u64), `process_id`, `app` (key), `title`, `icon` (RGBA 32 × 32), `width`, `height`, `minimized`, `screen` (the `HMONITOR` holding most of it: its refresh is the window's native rate) | `platform::capture::windows()` |
 | Portal (Linux) | `fd`, `node`, `kind` (monitor or window), `name` (what the portal returns, may be empty), `width`, `height` | `platform::screencast` |
 
 Shown name: a screen its model, or "Screen N" when its model is empty or shared (N by desktop

@@ -13,7 +13,7 @@ pub struct Screen { pub path: String, pub model: String, pub left: i32, pub top:
                     pub handle: u64 /* HMONITOR */ }
 pub struct Window { pub handle: u64 /* HWND */, pub process_id: u32, pub app: String,
                     pub title: String, pub icon: Option<Rgba>, pub width: u32, pub height: u32,
-                    pub minimized: bool }
+                    pub minimized: bool, pub screen: u64 /* HMONITOR holding most of it */ }
 pub struct Rgba { pub width: u32, pub height: u32, pub pixels: Vec<u8> }
 
 /// Windows only; Linux returns empty lists (the portal is used instead).
@@ -38,6 +38,11 @@ impl Thumbnails {
 pub enum CastKind { Monitor, Window }
 pub struct Cast { pub fd: OwnedFd /* Linux only */, pub node: u32, pub kind: CastKind,
                   pub name: String, pub width: u32, pub height: u32 }
+impl Cast {
+    /// The remote's raw descriptor for capture::ScreenSource::Portal, in every build (-1 where
+    /// there is no portal): the app has no platform conditions.
+    pub fn raw_fd(&self) -> i32;
+}
 pub enum CastEvent {
     /// The picker was answered (or skipped with a valid token); `token` replaces the saved one.
     Started { cast: Cast, token: Option<String> },

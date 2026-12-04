@@ -36,6 +36,17 @@ pub struct Cast {
     pub height: u32,
 }
 
+impl Cast {
+    /// The PipeWire remote's raw descriptor, for `capture::ScreenSource::Portal` (the cast keeps
+    /// it open); -1 where there is no portal.
+    pub fn raw_fd(&self) -> i32 {
+        #[cfg(target_os = "linux")]
+        return std::os::fd::AsRawFd::as_raw_fd(&self.fd);
+        #[cfg(windows)]
+        -1
+    }
+}
+
 #[derive(Debug)]
 pub enum CastEvent {
     /// The picker was answered (or skipped with a valid token); `token` replaces the saved one.

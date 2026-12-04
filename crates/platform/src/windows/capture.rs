@@ -21,7 +21,8 @@ use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
-    EnumDisplayMonitors, GdiFlush, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW, SelectObject,
+    EnumDisplayMonitors, GdiFlush, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
+    MonitorFromWindow, SelectObject,
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows_sys::Win32::System::Threading::{
@@ -254,6 +255,8 @@ fn read_window(hwnd: HWND) -> Window {
     // SAFETY: any handle is accepted.
     let minimized = unsafe { IsIconic(hwnd) } != 0;
     let (width, height) = window_size(hwnd, minimized);
+    // SAFETY: any handle is accepted; with NEAREST a monitor always comes back.
+    let screen = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) } as usize as u64;
     Window {
         handle: hwnd as usize as u64,
         process_id,
@@ -263,6 +266,7 @@ fn read_window(hwnd: HWND) -> Window {
         width,
         height,
         minimized,
+        screen,
     }
 }
 

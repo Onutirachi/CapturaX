@@ -42,6 +42,9 @@ pub struct Window {
     pub width: u32,
     pub height: u32,
     pub minimized: bool,
+    /// The `HMONITOR` of the screen holding most of the window (the nearest one when it is off
+    /// every screen): its refresh is the window's native rate (recording FR-023).
+    pub screen: u64,
 }
 
 /// An image, rows from the top, 4 bytes per pixel in R, G, B, A order, straight (not

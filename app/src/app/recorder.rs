@@ -2,8 +2,9 @@
 //! recording's state machine (app/src/recording.rs) and its commands run here: the `Recorder`
 //! built from the plan, the footer's status, the copy into a plain MP4, the notices and the quit
 //! that waits for the file. The sources attach through [`App::attach_sources`] and
-//! [`App::recording_source`], which each story's source kind fills (devices T026 in
-//! app/src/app/device_source.rs, screens and windows T040).
+//! [`App::recording_source`]: the video from a device (T026, app/src/app/device_source.rs) or a
+//! screen, window or portal cast (T040, app/src/app/screen_source.rs), and the Audio list's inputs
+//! (T025) whatever the video.
 
 use std::path::Path;
 use std::time::{Instant, SystemTime};
@@ -13,9 +14,11 @@ use record::pipeline::{CopyHandle, RecordError, RecordEvent, Recorder};
 use slint::Global;
 
 use super::device_source::{HeldDevice, Prepared};
+use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
+use crate::inputs::TapId;
 use crate::notices::EventNotice;
-use crate::recording::{self, Command, Event, Saved, StartFacts};
+use crate::recording::{self, Command, Event, Saved, StartFacts, VideoChoice};
 use crate::stats::{RecordClock, RecordPlan, RecordSample};
 use crate::ui::Record;
 
@@ -73,6 +76,14 @@ pub struct Recordings {
     pub running: Option<Running>,
     /// The device held for the recording, from Start (or its wait) to the end of stream.
     pub device: Option<HeldDevice>,
+    /// The screen, window or portal cast held for the recording, from Start (or its wait) to the
+    /// end of stream.
+    pub screen: Option<HeldScreen>,
+    /// The window picked on the Windows tab in this run (its `HWND`); never saved (FR-014). Set
+    /// by T041.
+    pub window: Option<u64>,
+    /// The recording taps of the Audio list's inputs, with their source number in the plan.
+    inputs: Vec<(usize, TapId)>,
     serial: u64,
     /// The copies into plain MP4s under way (FR-028), by number: dropped at quit, which cancels
     /// them and keeps the recorded files.
@@ -113,9 +124,9 @@ impl App {
     /// The Record hotkey (FR-035): starts when nothing records, else stops (or cancels a start,
     /// also one waiting for its device).
     pub(super) fn record_key_pressed(&mut self) {
-        if self.device_waiting() {
-            log::info!("recording: start cancelled while the device opens");
-            self.release_device();
+        if self.source_waiting() {
+            log::info!("recording: start cancelled while the source opens");
+            self.release_sources();
         } else if self.recordings.machine.is_idle() {
             self.start_recording();
         } else {
@@ -127,7 +138,7 @@ impl App {
     /// what is measured now (data-model.md "Recording"). A source that is opening comes back here
     /// once it plays.
     pub(super) fn start_recording(&mut self) {
-        if !self.recordings.machine.is_idle() || self.device_waiting() {
+        if !self.recordings.machine.is_idle() || self.source_waiting() {
             return;
         }
         let source = match self.recording_source() {
@@ -170,22 +181,57 @@ impl App {
     }
 
     /// The source-attach hook's video: the chosen source's size, rate, format and range, held
-    /// for the recording; `Waiting` while it opens. Filled by each source kind (T026 devices,
-    /// T040 screens and windows).
+    /// for the recording (another kind held before is released); `Waiting` while it opens.
     fn recording_source(&mut self) -> Prepared {
-        self.prepare_device()
+        let settings = self.store.get();
+        let portal = settings.recording.source == settings::RecordSource::Screen
+            && platform::screencast::ScreenCast::available();
+        let screens = platform::capture::screens();
+        let windows = match self.recordings.window {
+            Some(_) => platform::capture::windows(),
+            None => Vec::new(),
+        };
+        let choice = recording::video_choice(&settings.recording, &screens, self.recordings.window, &windows, portal);
+        match choice {
+            None => {
+                log::info!("recording: the chosen window is gone");
+                self.release_sources();
+                Prepared::None
+            }
+            Some(VideoChoice::Device) => {
+                self.release_screen();
+                self.prepare_device()
+            }
+            Some(choice) => {
+                self.release_device();
+                self.prepare_screen(choice, &screens)
+            }
+        }
     }
 
-    /// The `[record]` line's `src` (contracts/stats.md): `device` until T040 adds screens and
-    /// windows.
+    /// Whether Start waits for its video source to open.
+    pub(super) fn source_waiting(&self) -> bool {
+        self.device_waiting() || self.screen_waiting()
+    }
+
+    /// The `[record]` line's `src` (contracts/stats.md).
     fn recording_kind(&self) -> &'static str {
-        "device"
+        self.screen_kind().unwrap_or("device")
     }
 
-    /// The source-attach hook's `[record]` numbers: the tap's drops and each source's follower
-    /// ratio, in track order.
+    /// The source-attach hook's `[record]` numbers: the video tap's drops and each source's
+    /// follower ratio, in track order (None for a source with no tap).
     fn recording_sample(&self, sources: usize) -> (u64, Vec<Option<f64>>) {
-        self.device_record_sample(sources)
+        let mut ratios = vec![None; sources];
+        if let Some(sound) = &self.sound {
+            for &(index, tap) in &self.recordings.inputs {
+                if let Some(ratio) = ratios.get_mut(index) {
+                    *ratio = sound.tap_ratio(tap);
+                }
+            }
+        }
+        let dropped = self.device_tap_dropped().or_else(|| self.screen_tap_dropped());
+        (dropped.unwrap_or(0), ratios)
     }
 
     /// With `--stats`, the `[record]` line every 5 s while recording or finishing (contracts/
@@ -216,16 +262,41 @@ impl App {
         Some(clock.next())
     }
 
-    /// The source-attach hook: the chosen sources feed the recorder just built (`OpenSources`).
-    /// Filled by each source kind (T026, T040), and the audio sources by T025 and T052.
+    /// The source-attach hook: the chosen sources feed the recorder just built (`OpenSources`):
+    /// the video source, and each input of the plan's tracks into its audio input (T052 adds
+    /// System and the apps).
     fn attach_sources(&mut self) {
         self.attach_device();
+        self.attach_screen();
+        let Some(running) = &self.recordings.running else {
+            return;
+        };
+        let recorder = &running.recorder;
+        let settings = self.store.get();
+        let Some(sound) = &mut self.sound else {
+            return;
+        };
+        for (index, source) in recording::recorded_sources(&settings.recording).enumerate() {
+            let Some(input) = recorder.audio(index) else {
+                continue;
+            };
+            if let Some(tap) = sound.record_input(&source.id, input, recorder.zero()) {
+                self.recordings.inputs.push((index, tap));
+            }
+        }
     }
 
     /// Releases what [`Self::recording_source`] and [`Self::attach_sources`] hold: before the end
     /// of stream, and when a start does not record.
-    fn release_sources(&mut self) {
+    pub(super) fn release_sources(&mut self) {
+        let inputs = std::mem::take(&mut self.recordings.inputs);
+        if let Some(sound) = &mut self.sound {
+            for (_, tap) in inputs {
+                sound.drop_record_input(tap);
+            }
+        }
         self.release_device();
+        self.release_screen();
     }
 
     /// The recorder's event `event` of recorder `serial`.
