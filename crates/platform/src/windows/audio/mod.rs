@@ -12,6 +12,7 @@ mod stream;
 
 pub use container::video_link;
 pub use endpoints::Monitor;
+pub(crate) use endpoints::device_id;
 pub use stream::Session;
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};

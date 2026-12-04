@@ -94,6 +94,22 @@ pub fn windows() -> Vec<Window> {
         .collect()
 }
 
+/// The process of every window [`windows`] lists, without reading the windows: the apps open
+/// (recording research R13).
+pub(crate) fn window_processes() -> Vec<u32> {
+    let mut handles: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only pushes into the vector behind `lparam`, which outlives the call.
+    unsafe { EnumWindows(Some(collect_window), &mut handles as *mut Vec<HWND> as LPARAM) };
+    // SAFETY: no preconditions.
+    let own_process = unsafe { GetCurrentProcessId() };
+    handles
+        .into_iter()
+        .map(traits)
+        .filter(|traits| is_listed(traits, own_process))
+        .map(|traits| traits.process_id)
+        .collect()
+}
+
 pub fn window_state(handle: u64) -> Option<WindowState> {
     let hwnd = handle as usize as HWND;
     // SAFETY: both calls accept any value and answer false for a handle that is not a window.
@@ -313,7 +329,7 @@ fn window_size(hwnd: HWND, minimized: bool) -> (u32, u32) {
 }
 
 /// The executable's full path; None when the process cannot be opened (a protected one).
-fn executable(process_id: u32) -> Option<String> {
+pub(crate) fn executable(process_id: u32) -> Option<String> {
     // SAFETY: a failed open returns null, checked below.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
     if process.is_null() {
@@ -370,8 +386,9 @@ fn window_icon(hwnd: HWND, executable: Option<&str>) -> Option<Rgba> {
 }
 
 /// The executable's first icon at [`ICON_SIZE`] (`SHDefExtractIconW` picks the closest image in
-/// its resources), cached per path: the window list is read every 2 s.
-fn executable_icon(path: &str) -> Option<Rgba> {
+/// its resources), cached per path: the window list is read every 2 s, and the apps' icons are
+/// the same (recording research R13).
+pub(crate) fn executable_icon(path: &str) -> Option<Rgba> {
     static CACHE: Mutex<Option<HashMap<String, Option<Rgba>>>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let cache = cache.get_or_insert_with(HashMap::new);

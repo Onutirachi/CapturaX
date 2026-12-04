@@ -562,8 +562,12 @@ constitution.
 **Decision**: a **known app** is keyed by its executable name, lowercase, without `.exe`
 (`discord`, `spotify`, `chrome`; on Linux `application.process.binary`). Seen apps are saved in
 `[recording] apps` with their display name (FR-020 "Closed", remembered). **Open** on Windows
-also covers apps with a visible window and no audio session (from the R7 window list). Icons:
-Windows from the executable (`SHGetFileInfoW`, 32 px RGBA, cached per path); Linux the
+also covers apps with a visible window and no audio session (from the R7 window list). Names:
+Windows the executable's description (its version resource's `FileDescription`, "Google
+Chrome"), else the key with a capital. Icons:
+Windows from the executable at 64 px, the window cards' icons (R7, `SHDefExtractIconW`, cached per
+path: 32 px icons looked pixelated at T041's check); a Closed app's from a path seen in this run,
+else the system's `App Paths` entry; Linux the
 `application.icon-name` looked up in the icon theme by the platform (`freedesktop` icon theme
 spec, the paths in `XDG_DATA_DIRS`, PNG and SVG through `resvg`, already a build dependency,
 here at run time only in `crates/platform`), else a generic app icon. The default exclusion is

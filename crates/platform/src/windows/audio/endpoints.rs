@@ -199,7 +199,7 @@ fn endpoint(device: &IMMDevice) -> Option<Endpoint> {
     })
 }
 
-fn device_id(device: &IMMDevice) -> Option<String> {
+pub(crate) fn device_id(device: &IMMDevice) -> Option<String> {
     // SAFETY: GetId returns a CoTaskMemAlloc'ed string, freed here after copying it.
     unsafe {
         let id = device.GetId().ok()?;

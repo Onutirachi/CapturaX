@@ -20,6 +20,7 @@ use linux as os;
 
 pub use os::autostart;
 
+pub mod apps;
 pub mod audio;
 
 pub mod capture;

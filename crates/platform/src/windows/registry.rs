@@ -1,11 +1,12 @@
 //! Values of the current user's registry (`HKEY_CURRENT_USER`): the autostart entry and the
-//! notification app id.
+//! notification app id; and reads of the machine's (`HKEY_LOCAL_MACHINE`): the apps' paths.
 
 use std::io;
 
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_ROUTINE_FLAGS, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, REG_ROUTINE_FLAGS, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+    RegSetKeyValueW,
 };
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -22,12 +23,17 @@ fn check(code: WIN32_ERROR) -> io::Result<()> {
 
 /// Reads a value of the user's `key`; None when the key or value is missing or unreadable.
 pub fn read(key: &str, value: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
+    read_in(HKEY_CURRENT_USER, key, value, kind)
+}
+
+/// Reads a value of `key` under a root key (`HKEY_CURRENT_USER`, `HKEY_LOCAL_MACHINE`).
+fn read_in(root: HKEY, key: &str, value: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
     let (key, value) = (wide(key), wide(value));
     let mut len = 0u32;
     // SAFETY: NUL-terminated strings that outlive the call; a null buffer asks for the size.
     let code = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             key.as_ptr(),
             value.as_ptr(),
             kind,
@@ -43,7 +49,7 @@ pub fn read(key: &str, value: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> 
     // SAFETY: `data` has the `len` bytes the call reports writing at most.
     let code = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             key.as_ptr(),
             value.as_ptr(),
             kind,
@@ -61,7 +67,12 @@ pub fn read(key: &str, value: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> 
 
 /// Reads a string value; None when it is missing or not a string.
 pub fn read_string(key: &str, value: &str) -> Option<String> {
-    let data = read(key, value, RRF_RT_REG_SZ)?;
+    read_string_in(HKEY_CURRENT_USER, key, value)
+}
+
+/// Reads a string value under a root key; an expandable string comes expanded.
+pub fn read_string_in(root: HKEY, key: &str, value: &str) -> Option<String> {
+    let data = read_in(root, key, value, RRF_RT_REG_SZ)?;
     let units: Vec<u16> = data
         .as_chunks::<2>()
         .0

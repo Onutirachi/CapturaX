@@ -19,6 +19,7 @@ use winit::platform::windows::{MonitorHandleExtWindows, WindowAttributesExtWindo
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowAttributes};
 
+pub mod apps;
 pub mod audio;
 pub mod autostart;
 pub mod capture;
