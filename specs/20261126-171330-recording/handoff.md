@@ -10,7 +10,8 @@ and T032 are done and checked by hand on Windows; T032a is done (tests and a rea
 Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the CachyOS run is
 left); T022–T025 on
 CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows; they build
-and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS. The CachyOS
+and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS; T039 is done
+(pure, Windows; not built on CachyOS yet: do it with T040). The CachyOS
 clone is at `83f51fb` with T038's diff applied uncommitted (`/tmp/t038.patch`); to clean it, fetch a new
 bundle, show with `git diff FETCH_HEAD --stat` that its changes are in the new head (the
 auto-mode classifier refuses the reset until it sees nothing would be lost), then
@@ -23,7 +24,23 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done in the last session (2026-12-03, T038)
+## Done in the last session (2026-12-03, T039)
+
+- T039: app/src/recording.rs `screen_video(width, height, fps, memory)` → `SourceVideo` (native
+  size rounded down to even, at least 2; the refresh, `FALLBACK_FPS` 60 when the source gives 0;
+  NV12, limited range: what the screen session hands over). `ShownName` (`Given`,
+  `ScreenNumber(n)`, `Screen`, `Window`): the UI translates "Screen {}", "Screen", "Window" in
+  Slint (T041, T042 add them to the catalog). `screen_names(&[Screen])` (model, or "Screen N" when
+  empty or shared; N among all screens sorted by `(left, top)`, i.e. left to right, then top to
+  bottom), `window_name` (title), `cast_name(kind, name)` (takes the kind and name, not a `Cast`,
+  whose `fd` exists only on Linux). Not wired (T040, T041, T042: `expect(dead_code)`).
+- Tests: 8 new; fmt, clippy `-D warnings`, the workspace's tests green on Windows (767, 6
+  ignored). `crates/record/tests/pipeline.rs thirty_seconds_of_1080p30_with_two_sources` failed
+  once with the whole workspace in parallel (900 pushed expected) and passes alone: load, not
+  T039; watch it.
+- Next: T040 (screen and window sources), then T041.
+
+## Done before that (2026-12-03, T038)
 
 - T038: crates/capture/src/screen.rs `ScreenSource::Portal { fd: i32, node }` (in every build:
   `crates/capture` has no platform conditions, constitution IV; the boundary test caught a first
