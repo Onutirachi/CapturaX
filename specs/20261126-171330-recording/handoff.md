@@ -17,7 +17,7 @@ commit: a window minimized at Start). T042 is done: green on both
 systems, its GUI run on CachyOS deferred to the final Linux block. T043 and T043a are done and
 checked by hand on Windows (see below); not yet built on CachyOS. T044 is done on Windows (with a
 fix folded into T040's commit: a missing screen's reopen retried). US3: T046 is done (Windows;
-not yet built on CachyOS). The CachyOS clone is at T041's docs commit **with T042's
+not yet built on CachyOS); T048 is done (pure, green on Windows). The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -30,7 +30,27 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T046)
+## Done (2026-12-04, T048)
+
+- Decision (maintainer, 2026-12-04): **no app is excluded by default**; the user switches apps
+  off in Choose apps and the choice is remembered. Spec FR-016, FR-019, story 3, research R13,
+  data-model, contracts/settings-file.md rule 5, quickstart check 9, T048, T053 and product.md
+  F16 updated before the code. crates/settings `DEFAULT_EXCLUDE` removed: a missing `exclude` is
+  empty. (It came up because R13's Linux extras, `vesktop` and Discord's Flatpak, would have
+  needed a `cfg` in crates/settings, which `platform_boundary` forbids.) The System line has no
+  text while System is on and nothing is excluded (FR-016; T053 shows it). A settings file
+  written before keeps its `exclude = ["discord"]`.
+- Built in app/src/record_panel.rs: `KnownState` (Playing, Open, Closed), `KnownApp`,
+  `remember_playing` (apps playing now saved in `recording.apps`, a changed name updated, true
+  when the settings must be saved; for T053's watcher hookup) and `known_apps` (running apps,
+  then as Closed the saved apps, the App sources and the excluded keys that are not running,
+  named by the saved or source name else the key with a capital; ordered state, name ignoring
+  case, key; a Closed app's icon from a closure the caller passes, `platform::apps::app_icon`
+  with a cache). Unwired: `expect(dead_code)` until T053/T054.
+- Tests: 5 new, 2 changed for the empty default; fmt, clippy `-D warnings`, the workspace's tests
+  green on Windows (805, 6 ignored).
+
+## Done before that (2026-12-04, T046)
 
 - Built (commit `0478ea3`): crates/platform/src/apps.rs (`App`, `AppState`, `AppWatcher::start`,
   `app_icon`), crates/platform/src/windows/apps.rs, and a Linux stub (crates/platform/src/linux/
@@ -800,8 +820,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: US3 on Windows (T048, T049, T051–T055; T053a after T053), then US4. Build T043, T043a,
-T044's fix and T046 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
+Next: US3 on Windows (T049, T051–T055; T053a after T053), then US4. Build T043, T043a,
+T044's fix, T046 and T048 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
