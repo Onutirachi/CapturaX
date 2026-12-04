@@ -19,7 +19,7 @@ codec = "h264"                     # h264 | hevc | av1
 bitrate = "auto"                   # auto | a number of Mbps, 1–150
 system = true
 system_volume = 100
-exclude = ["discord"]              # app keys left out of System
+exclude = ["discord"]              # app keys left out of System; none by default
 
 [[recording.sources]]
 kind = "input"                     # input | app
@@ -56,7 +56,7 @@ Rules:
 4. `sources`: entries with an unknown `kind` or an empty `id` are dropped (logged); duplicates
    (same kind and id) keep the first; more than 7 keep the first 7.
 5. `exclude` and `apps`: keys are lowercased; empty keys and duplicates dropped. A missing
-   `exclude` is `["discord"]`; an empty list is kept (the user switched Discord on).
+   `exclude` is empty: no app is left out by default (FR-019).
 6. `screen` and `portal_token` are kept as text, never checked at read.
 7. Hotkeys: the screenshot spec's rules, except rule 3: two actions may now share a key (FR-036,
    data-model.md "Hotkey binding").

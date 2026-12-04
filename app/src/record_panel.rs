@@ -2,6 +2,7 @@
 //! and the settings, without Slint; app.rs turns them into the panel's models.
 
 use capture::Device;
+use platform::apps::{App, AppState};
 use platform::capture::{Rgba, Screen, Thumbnail, Window};
 use settings::{AudioSource, AudioSourceKind, RECORD_SOURCES_LIMIT, RecordSource, Recording, Settings};
 
@@ -380,23 +381,26 @@ pub fn audio_rows(inputs: &[InputChoice], settings: &Settings) -> AudioRows {
     }
 }
 
-/// The excluded apps' names: a known app's name, else its key with a capital first letter.
+/// The excluded apps' names: a known app's name, else [`key_name`].
 fn excluded_names(r: &Recording) -> String {
     r.exclude
         .iter()
         .map(|key| {
-            r.apps.iter().find(|app| &app.key == key).map_or_else(
-                || {
-                    let mut chars = key.chars();
-                    chars
-                        .next()
-                        .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
-                },
-                |app| app.name.clone(),
-            )
+            r.apps
+                .iter()
+                .find(|app| &app.key == key)
+                .map_or_else(|| key_name(key), |app| app.name.clone())
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The name of an app known by key only: the key with a capital first letter.
+fn key_name(key: &str) -> String {
+    let mut chars = key.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
 fn listed(r: &Recording, kind: AudioSourceKind, id: &str) -> bool {
@@ -425,6 +429,101 @@ pub fn remove_source(r: &mut Recording, index: usize) -> bool {
     }
     r.sources.remove(index);
     true
+}
+
+/// Where a known app is (data-model.md "Known app"); the order of the Choose apps list (FR-020).
+#[cfg_attr(not(test), expect(dead_code, reason = "the Choose apps list (T054)"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KnownState {
+    Playing,
+    Open,
+    /// Not running: seen playing before, excluded, or with its own source.
+    Closed,
+}
+
+/// An app of the Choose apps list (data-model.md "Known app", FR-020).
+#[cfg_attr(not(test), expect(dead_code, reason = "the Choose apps list (T054)"))]
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnownApp {
+    /// The executable name, lowercase, without `.exe` (research R13).
+    pub key: String,
+    pub name: String,
+    pub icon: Option<Rgba>,
+    pub state: KnownState,
+    /// An `App` entry of `recording.sources` has the key: its switch is off and disabled.
+    pub own_track: bool,
+}
+
+/// Saves the apps playing now in `recording.apps` (FR-020 "Closed", remembered): a new key is
+/// added, a known one's changed name updated. True when the settings changed (to be saved).
+#[cfg_attr(not(test), expect(dead_code, reason = "the app watcher in the panel (T053)"))]
+pub fn remember_playing(r: &mut Recording, running: &[App]) -> bool {
+    let mut changed = false;
+    for app in running.iter().filter(|app| app.state == AppState::Playing) {
+        match r.apps.iter_mut().find(|saved| saved.key == app.key) {
+            Some(saved) if saved.name != app.name => {
+                saved.name.clone_from(&app.name);
+                changed = true;
+            }
+            Some(_) => {}
+            None => {
+                r.apps.push(settings::KnownApp {
+                    key: app.key.clone(),
+                    name: app.name.clone(),
+                });
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// The Choose apps list (FR-020): the running apps with the watcher's state, then as **Closed**
+/// the saved apps, the excluded keys and the apps with their own source that are not running;
+/// ordered Playing, Open, Closed, then by name. A Closed app's icon comes from `closed_icon`
+/// (the platform's lookup by key, which the caller caches).
+#[cfg_attr(not(test), expect(dead_code, reason = "the Choose apps list (T054)"))]
+pub fn known_apps(running: &[App], r: &Recording, mut closed_icon: impl FnMut(&str) -> Option<Rgba>) -> Vec<KnownApp> {
+    let own_track = |key: &str| listed(r, AudioSourceKind::App, key);
+    let mut list: Vec<KnownApp> = Vec::new();
+    for app in running {
+        if list.iter().any(|known| known.key == app.key) {
+            continue;
+        }
+        list.push(KnownApp {
+            key: app.key.clone(),
+            name: app.name.clone(),
+            icon: app.icon.clone(),
+            state: match app.state {
+                AppState::Playing => KnownState::Playing,
+                AppState::Open => KnownState::Open,
+            },
+            own_track: own_track(&app.key),
+        });
+    }
+    let saved = r.apps.iter().map(|app| (app.key.as_str(), Some(app.name.as_str())));
+    let excluded = r.exclude.iter().map(|key| (key.as_str(), None));
+    let sources = r
+        .sources
+        .iter()
+        .filter(|s| s.kind == AudioSourceKind::App)
+        .map(|s| (s.id.as_str(), Some(s.name.as_str())));
+    for (key, name) in saved.chain(sources).chain(excluded) {
+        if key.is_empty() || list.iter().any(|known| known.key == key) {
+            continue;
+        }
+        list.push(KnownApp {
+            key: key.to_string(),
+            name: name
+                .filter(|name| !name.is_empty())
+                .map_or_else(|| key_name(key), str::to_string),
+            icon: closed_icon(key),
+            state: KnownState::Closed,
+            own_track: own_track(key),
+        });
+    }
+    list.sort_by_cached_key(|app| (app.state, app.name.to_lowercase(), app.key.clone()));
+    list
 }
 
 #[cfg(test)]
@@ -724,7 +823,8 @@ mod tests {
         let rows = audio_rows(&inputs(), &Settings::default());
         assert!(rows.system);
         assert_eq!(rows.system_volume, 100);
-        assert_eq!(rows.excluded, "Discord");
+        // No app is left out by default (FR-019).
+        assert_eq!(rows.excluded, "");
         assert!(rows.sources.is_empty());
         assert_eq!(rows.inputs, inputs());
         assert!(!rows.full);
@@ -865,5 +965,145 @@ mod tests {
         let mut plain = filled(4, 4, [1, 2, 3, 255]);
         round_corners(&mut plain, 0.0);
         assert_eq!(plain, filled(4, 4, [1, 2, 3, 255]));
+    }
+
+    fn running(key: &str, name: &str, state: AppState) -> App {
+        App {
+            key: key.into(),
+            name: name.into(),
+            icon: Some(filled(1, 1, [1, 2, 3, 255])),
+            state,
+        }
+    }
+
+    fn saved(key: &str, name: &str) -> settings::KnownApp {
+        settings::KnownApp {
+            key: key.into(),
+            name: name.into(),
+        }
+    }
+
+    fn app_source(key: &str, name: &str) -> AudioSource {
+        AudioSource {
+            kind: AudioSourceKind::App,
+            id: key.into(),
+            name: name.into(),
+            volume: 100,
+        }
+    }
+
+    /// Each app as (key, name, state, own track, has an icon).
+    fn shown(list: &[KnownApp]) -> Vec<(&str, &str, KnownState, bool, bool)> {
+        list.iter()
+            .map(|a| (a.key.as_str(), a.name.as_str(), a.state, a.own_track, a.icon.is_some()))
+            .collect()
+    }
+
+    #[test]
+    fn apps_seen_playing_are_saved_and_renamed() {
+        let mut r = Recording::default();
+        let now = [
+            running("chrome", "Google Chrome", AppState::Playing),
+            running("notepad", "Notepad", AppState::Open),
+        ];
+        assert!(remember_playing(&mut r, &now));
+        // Only the playing one is remembered.
+        assert_eq!(r.apps, [saved("chrome", "Google Chrome")]);
+        // Nothing new: nothing to save.
+        assert!(!remember_playing(&mut r, &now));
+        // A new name for a known key is kept; a new one is added after.
+        let later = [
+            running("chrome", "Chrome", AppState::Playing),
+            running("spotify", "Spotify", AppState::Playing),
+        ];
+        assert!(remember_playing(&mut r, &later));
+        assert_eq!(r.apps, [saved("chrome", "Chrome"), saved("spotify", "Spotify")]);
+        // An app that stops playing stays saved.
+        assert!(!remember_playing(&mut r, &[]));
+        assert_eq!(r.apps.len(), 2);
+    }
+
+    #[test]
+    fn known_apps_merge_running_saved_excluded_and_own_tracks() {
+        let r = Recording {
+            exclude: vec!["discord".into(), "obs64".into()],
+            apps: vec![
+                saved("spotify", "Spotify"),
+                saved("chrome", "Old Chrome"),
+                saved("obs64", "OBS Studio"),
+            ],
+            sources: vec![
+                app_source("vlc", "VLC media player"),
+                app_source("chrome", "Google Chrome"),
+            ],
+            ..Recording::default()
+        };
+        let now = [
+            running("notepad", "Notepad", AppState::Open),
+            running("chrome", "Google Chrome", AppState::Playing),
+            running("brave", "Brave", AppState::Open),
+        ];
+        let mut asked = Vec::new();
+        let list = known_apps(&now, &r, |key| {
+            asked.push(key.to_string());
+            (key == "spotify").then(|| filled(1, 1, [0, 0, 0, 255]))
+        });
+        assert_eq!(
+            shown(&list),
+            [
+                ("chrome", "Google Chrome", KnownState::Playing, true, true),
+                ("brave", "Brave", KnownState::Open, false, true),
+                ("notepad", "Notepad", KnownState::Open, false, true),
+                // Closed, by name: the excluded key never seen, the saved ones, the source's.
+                ("discord", "Discord", KnownState::Closed, false, false),
+                ("obs64", "OBS Studio", KnownState::Closed, false, false),
+                ("spotify", "Spotify", KnownState::Closed, false, true),
+                ("vlc", "VLC media player", KnownState::Closed, true, false),
+            ]
+        );
+        // Only the Closed apps' icons are looked up, once each.
+        asked.sort();
+        assert_eq!(asked, ["discord", "obs64", "spotify", "vlc"]);
+    }
+
+    #[test]
+    fn known_apps_order_ignores_case_and_keys_appear_once() {
+        let r = Recording {
+            exclude: vec!["discord".into()],
+            apps: vec![saved("discord", "Discord"), saved("", "Nothing")],
+            ..Recording::default()
+        };
+        let now = [
+            running("zoom", "zoom", AppState::Playing),
+            running("audacity", "Audacity", AppState::Playing),
+            running("audacity", "Audacity again", AppState::Open),
+            running("discord", "Discord", AppState::Open),
+        ];
+        let list = known_apps(&now, &r, |_| None);
+        assert_eq!(
+            shown(&list),
+            [
+                ("audacity", "Audacity", KnownState::Playing, false, true),
+                ("zoom", "zoom", KnownState::Playing, false, true),
+                ("discord", "Discord", KnownState::Open, false, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn closed_names_without_a_saved_name() {
+        let r = Recording {
+            exclude: vec!["mpv".into()],
+            sources: vec![app_source("foo", "")],
+            ..Recording::default()
+        };
+        let names: Vec<String> = known_apps(&[], &r, |_| None).into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["Foo", "Mpv"]);
+    }
+
+    #[test]
+    fn nothing_is_known_by_default() {
+        assert!(known_apps(&[], &Recording::default(), |_| None).is_empty());
+        assert_eq!(audio_rows(&[], &Settings::default()).excluded, "");
     }
 }

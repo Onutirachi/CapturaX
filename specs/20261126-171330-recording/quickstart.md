@@ -40,7 +40,7 @@ file with the software encoder and check tracks, titles, duration and the killed
 | 7 | Record a 1080p screen at 60 FPS playing a 60 fps video for 30 min; turn the monitor off and on mid-way | ≥ 99.5% frames; last frame held while off, resumes; notice "Source missing for …" (SC-002, FR-013a) |
 | 6a | Windows tab: record a window with **Title bar** off, then on; restart | Off: content only; on: title bar and frame recorded; the switch is remembered (US2 #9) |
 | 8 | CachyOS: Screen or window → Choose; record; record again; stop sharing from KDE's indicator | Picker the first time, not the second; ending with "Sharing stopped" (US2 #8) |
-| 9 | Spotify playing, Discord in a call, microphone added; record; open in an editor | Track 1 mix, 2 System (Spotify, no Discord), 3 card, 4 microphone, each named; Windows system sounds absent (research R10) (US3, SC-006) |
+| 9 | Spotify playing, Discord in a call and switched off in Choose apps, microphone added; record; open in an editor | Track 1 mix, 2 System (Spotify, no Discord), 3 card, 4 microphone, each named; Windows system sounds absent (research R10) (US3, SC-006) |
 | 10 | Add Spotify as its own source; Choose apps | Spotify **Own track**, switch disabled; Spotify only in its track and the mix (SC-006) |
 | 11 | Move a volume while recording | Heard in the file within 200 ms; everything else locked (US3 #4) |
 | 12 | Quality: device not in preview, preview's device, a screen; Codec list; Bitrate 8 Mbps | Mode menu as the toolbar's; locks with "In use by the preview"; Resolution/FPS for screens; codecs tagged NVIDIA (HEVC, AV1 on Windows); estimate updates (US4) |

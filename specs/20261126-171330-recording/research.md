@@ -570,8 +570,11 @@ path: 32 px icons looked pixelated at T041's check); a Closed app's from a path 
 else the system's `App Paths` entry; Linux the
 `application.icon-name` looked up in the icon theme by the platform (`freedesktop` icon theme
 spec, the paths in `XDG_DATA_DIRS`, PNG and SVG through `resvg`, already a build dependency,
-here at run time only in `crates/platform`), else a generic app icon. The default exclusion is
-the key `discord` (FR-019; Linux also `vesktop`, `com.discordapp.discord` for the Flatpak).
+here at run time only in `crates/platform`), else a generic app icon. No app is excluded by
+default (maintainer, 2026-12-04: the user chooses and the choice is remembered; a default list
+would also differ per system, Vesktop and Discord's Flatpak on Linux). A key that is excluded or
+has its own source but was never seen running is listed **Closed** with its key with a capital
+as its name.
 
 **Alternatives**: process ids (change at every run); full paths (differ per install).
 

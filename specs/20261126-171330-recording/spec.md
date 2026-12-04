@@ -195,8 +195,9 @@ record a whole screen; check the files and **View in preview**.
 ### User Story 3 - Record the computer's sound per app (Priority: P2)
 
 A user records a game and wants the game's sound and their microphone, but not Discord. The
-**Audio** category lists **System** (on, "Except Discord") and the card's audio, which they added
-before; they add their microphone with **+ Add**. In the file, track 1 has everything mixed, track 2 the system sound,
+**Audio** category lists **System** (on) and the card's audio, which they added
+before; they switch Discord off in **Choose apps** (remembered from then on) and add their
+microphone with **+ Add**. In the file, track 1 has everything mixed, track 2 the system sound,
 track 3 the card and track 4 the microphone, each named.
 
 **Why this priority**: sound makes a recording usable, but a device with the card's audio added as
@@ -208,14 +209,14 @@ recording; open the file in an editor and check each track.
 **Acceptance Scenarios**:
 
 1. **Given** the Audio category, **When** it opens, **Then** **System** is the first row, with its
-   switch, the apps icon button, its volume in % and the line "Except Discord"; it has no remove
-   button.
+   switch, the apps icon button, its volume in % and, once an app is switched off, the line
+   "Except Discord"; it has no remove button.
 2. **Given** the list, **When** the user presses **+ Add**, **Then** a menu lists the audio inputs
    and the apps; the chosen one joins the list above **+ Add**, with its volume and a remove
    button. An app added this way leaves System.
 3. **Given** the user presses the apps icon, **When** **Choose apps** opens, **Then** it lists the
-   apps with a tag **Playing**, **Open** or **Closed** on the right and a switch; Discord is off by
-   default; an app with its own source shows **Own track** and a disabled switch; a field accepts an
+   apps with a tag **Playing**, **Open** or **Closed** on the right and a switch; every app is on
+   until the user switches it off (no app is left out by default); an app with its own source shows **Own track** and a disabled switch; a field accepts an
    executable name.
 4. **Given** recording runs, **When** the user moves a volume, **Then** the change is heard in the
    file within 200 ms; everything else in the panel is locked.
@@ -446,7 +447,8 @@ them with a game focused.
 **Audio (F15–F17)**
 
 - **FR-016**: **Audio** MUST list, under the column heads **Source** and **Volume**: **System**
-  first (not removable), its line "Except <apps>" or "Off", the apps icon button (tooltip "Choose
+  first (not removable), its line "Except <apps>" or "Off" (none while it is on and no app is
+  switched off), the apps icon button (tooltip "Choose
   apps"), its volume slider with the value in %, and its switch; then each added source (its name,
   its kind "Input" or "App" under it, an app with its icon), its volume with % and a
   remove button; then **+ Add**, always under the last source.
@@ -465,7 +467,8 @@ them with a game focused.
   choosing a device or a screen, or restarting the app (a window is never saved, FR-014), brings
   back the saved list as it was before the first window (maintainer, 2026-12-03).
 - **FR-019**: **System** MUST capture the sound of every app except the excluded ones, the apps
-  that have a source of their own, and CapturaX itself. Default exclusion: Discord. Each output has
+  that have a source of their own, and CapturaX itself. No app is excluded by default: the user
+  switches apps off in **Choose apps** and the choice is remembered (maintainer, 2026-12-04). Each output has
   its own exclusions (spec #10 adds the live's).
 - **FR-020**: **Choose apps** MUST open over the panel: a heading "Apps in system audio" with the
   line "Apps switched off stay out of the recording", then one list of apps, each with its icon,

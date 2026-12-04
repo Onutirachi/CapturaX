@@ -29,8 +29,6 @@ pub const DEFAULT_RECORD_KEY: &str = "Ctrl+Shift+F10";
 pub const RECORD_SOURCES_LIMIT: usize = 7;
 /// A recording source's volume when none is stored or it is not a number (recording rule 3).
 pub const DEFAULT_RECORD_VOLUME: u8 = 100;
-/// The apps left out of System when `exclude` is missing (recording FR-019, rule 5).
-pub const DEFAULT_EXCLUDE: &[&str] = &["discord"];
 /// The heights the recording's Resolution offers besides native (recording FR-023).
 pub const RECORD_HEIGHTS: [u32; 3] = [1440, 1080, 720];
 /// The frame rates the recording's FPS offers besides native (recording FR-023).
@@ -115,7 +113,7 @@ pub struct Recording {
     pub system: bool,
     /// 0–100 (FR-022).
     pub system_volume: u8,
-    /// App keys left out of System, lowercase (FR-019).
+    /// App keys left out of System, lowercase; none by default (FR-019).
     pub exclude: Vec<String>,
     /// The audio sources besides System, in track order, at most [`RECORD_SOURCES_LIMIT`]
     /// (FR-016–FR-018, FR-021).
@@ -140,7 +138,7 @@ impl Default for Recording {
             bitrate: None,
             system: true,
             system_volume: DEFAULT_RECORD_VOLUME,
-            exclude: DEFAULT_EXCLUDE.iter().map(|key| (*key).to_string()).collect(),
+            exclude: Vec::new(),
             sources: Vec::new(),
             apps: Vec::new(),
         }
@@ -2165,8 +2163,7 @@ later = true",
         assert_eq!((r.resolution, r.fps, r.bitrate), (None, None, None));
         assert!(r.system && !r.title_bar);
         assert_eq!(r.system_volume, 100);
-        assert_eq!(r.exclude, ["discord"]);
-        assert!(r.sources.is_empty() && r.apps.is_empty());
+        assert!(r.exclude.is_empty() && r.sources.is_empty() && r.apps.is_empty());
         assert_eq!(recording(""), Recording::default());
         assert_eq!(read("recording = 3").recording, Recording::default());
         let mut table = Table::new();
@@ -2376,10 +2373,10 @@ later = true",
                 },
             ]
         );
-        // Missing: Discord; an empty list is kept; not a list: the default.
-        assert_eq!(recording("system = true").exclude, ["discord"]);
+        // Missing, empty or not a list: none.
+        assert!(recording("system = true").exclude.is_empty());
         assert!(recording("exclude = []").exclude.is_empty());
-        assert_eq!(recording("exclude = \"discord\"").exclude, ["discord"]);
+        assert!(recording("exclude = \"discord\"").exclude.is_empty());
     }
 
     #[test]

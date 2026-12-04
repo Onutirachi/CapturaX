@@ -20,7 +20,7 @@ New table `[recording]` (the Recordings folder included), and additions to `[dev
 | `recording.bitrate` | `auto` or Mbps (1–150) | `auto` | FR-026 |
 | `recording.system` | bool | true | FR-016 |
 | `recording.system_volume` | u8, 0–100 | 100 | FR-022 |
-| `recording.exclude` | list of app keys | `["discord"]` | FR-019 |
+| `recording.exclude` | list of app keys | `[]` | FR-019 |
 | `recording.sources` | list of `AudioSource` | `[]` (only the user adds sources; none follows the video source) | FR-016–FR-018 |
 | `recording.apps` | list of `KnownApp` (key, name) | `[]` | FR-020 |
 | `devices."<id>".record_mode` | mode text, as `mode` | `""` (the preview's default mode) | FR-024 |
