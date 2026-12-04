@@ -85,9 +85,7 @@ pub fn window_state(handle: u64) -> Option<WindowState> {
     os::capture::window_state(handle)
 }
 
-/// A screen or window whose preview image the Screens and Windows tabs show (Windows, research
-/// R21).
-#[cfg(windows)]
+/// A screen or window whose preview image the Screens and Windows tabs show (research R21).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Thumbnail {
     /// A screen by its device path ([`Screen::path`]).
@@ -98,12 +96,11 @@ pub enum Thumbnail {
 
 /// Preview images of screens and windows taken on worker threads (Windows, research R21): one
 /// Windows Graphics Capture frame per item about every 2 s, at most 4 at a time, without the
-/// capture border or the cursor, scaled to at most 320 px wide. Linux has none: its portal card
-/// shows the stream's first frame.
-#[cfg(windows)]
+/// capture border or the cursor, scaled to at most 320 px wide. On Linux it exists so the app needs
+/// no platform condition, and never gives an image: the portal card shows the stream's first
+/// frame.
 pub struct Thumbnails(os::thumbnails::Thumbnails);
 
-#[cfg(windows)]
 impl Thumbnails {
     /// Starts the worker, idle until [`Thumbnails::set`] gives it items. `on_image` is called on a
     /// worker thread for each image taken; an item that gives no frame (a minimized window, a

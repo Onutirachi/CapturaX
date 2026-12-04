@@ -14,6 +14,7 @@ pub use activation::activate;
 pub mod audio;
 pub mod autostart;
 pub mod capture;
+pub use capture::thumbnails;
 mod desktop_entry;
 pub mod files;
 pub mod hotkeys;

@@ -307,8 +307,10 @@ shows the same levels as the preview everywhere (SC-009).
     from the resolution (the device menu's tag rule).
   - Windows: `EnumWindows`, kept when visible, titled, not cloaked (`DWMWA_CLOAKED`), not
     `WS_EX_TOOLWINDOW`, without an owner or with `WS_EX_APPWINDOW`, and not CapturaX's process.
-    Icon: `WM_GETICON`, else the class icon, else the executable's (`SHGetFileInfoW`), drawn to
-    32 × 32 RGBA. Minimized: `IsIconic`. The list is read every 2 s while the tab shows, every 3 s
+    Icon: the executable's (`SHDefExtractIconW` at 64 px, cached per path; not for
+    `ApplicationFrameHost`, whose icon is not the UWP app's), else `WM_GETICON`, else the class
+    icon, drawn to 64 × 64 RGBA; the app shrinks it by averaging to the exact pixels it shows at
+    (a 32 px icon looked pixelated at 18 px and blurred at 40 px, maintainer, 2026-12-03). Minimized: `IsIconic`. The list is read every 2 s while the tab shows, every 3 s
     for screens (FR-009).
 - **Capture** (`crates/capture/src/screen.rs`): `d3d12screencapturesrc capture-api=wgc
   show-border=false show-cursor=true`, with `monitor-handle` (the screen's current `HMONITOR`)

@@ -39,9 +39,11 @@ use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 
 mod device_source;
 mod record_audio;
+mod record_cards;
 mod recorder;
 mod screen_source;
 use record_audio::AudioUi;
+use record_cards::CardsUi;
 use recorder::RecordUi;
 
 /// Exit code when no renderer could start (contracts/cli.md).
@@ -146,6 +148,8 @@ pub enum UserEvent {
     RecordUi(RecordUi),
     /// The Record panel's Audio category (recording FR-016).
     RecordAudio(AudioUi),
+    /// The Record panel's Screens and Windows tabs (recording FR-008, FR-009).
+    RecordCards(record_cards::CardsEvent),
     /// The encoders the probe validated (recording research R4).
     Encoders(Vec<record::encoders::Encoder>),
     /// An event of the recording's screen session with this number (recording T040).
@@ -486,6 +490,8 @@ pub struct App {
     ambient_wheel: crate::audio::Wheel,
     /// The recording, its recorder, encoders and copies (recording T020).
     recordings: recorder::Recordings,
+    /// The Record panel's Screens and Windows tabs (recording T041).
+    cards: record_cards::Cards,
     proxy: EventLoopProxy<UserEvent>,
     pub exit_code: i32,
 }
@@ -706,6 +712,7 @@ impl App {
             volume_wheel: crate::audio::Wheel::default(),
             ambient_wheel: crate::audio::Wheel::default(),
             recordings: Default::default(),
+            cards: Default::default(),
             proxy: sender,
             exit_code: 0,
         }
@@ -920,6 +927,7 @@ impl App {
             self.preview.devices(),
             self.previews_device(),
             recorded,
+            self.recordings.window.is_some(),
             &self.store.get(),
         );
         if self.record_devices.as_ref() == Some(&rows) {
@@ -956,11 +964,13 @@ impl App {
             return;
         };
         let device = crate::record_panel::device_choice(&id, self.previews_device());
+        self.recordings.window = None;
         self.store.update(|s| {
             s.recording.source = settings::RecordSource::Device;
             s.recording.device = device;
         });
         self.show_record_devices();
+        self.show_record_cards();
     }
 
     /// Shows the color range of the toolbar's device.
@@ -2508,6 +2518,7 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
         };
         on(UserEvent::Setting(SettingChange::RecordCategory(category)));
     });
+    record_cards::init(&record, &store.get());
     let on = send.clone();
     record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
     let on = send.clone();
@@ -2535,11 +2546,28 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
             on(UserEvent::RecordAudio(AudioUi::Remove(index)));
         }
     });
+    let on = send.clone();
     record.on_input_added(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            send(UserEvent::RecordAudio(AudioUi::Add(index)));
+            on(UserEvent::RecordAudio(AudioUi::Add(index)));
         }
     });
+    let cards = |ui: CardsUi| UserEvent::RecordCards(record_cards::CardsEvent::Ui(ui));
+    let on = send.clone();
+    record.on_view_changed(move || on(cards(CardsUi::ViewChanged)));
+    let on = send.clone();
+    record.on_screen_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(cards(CardsUi::Screen(index)));
+        }
+    });
+    let on = send.clone();
+    record.on_window_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(cards(CardsUi::Window(index)));
+        }
+    });
+    record.on_title_bar_toggled(move |on_| send(cards(CardsUi::TitleBar(on_))));
 }
 
 /// The notification position's cell in the settings panel's grid (FR-032): top left, top right,
@@ -2878,6 +2906,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Tray(TrayEvent::Quit) => self.quit(),
             UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
+            UserEvent::RecordCards(event) => self.record_cards_event(event),
             UserEvent::Encoders(validated) => self.encoders_ready(validated),
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
             UserEvent::Screen { number, event } => self.screen_event(number, event),
@@ -3224,6 +3253,21 @@ impl ApplicationHandler<UserEvent> for App {
         self.tick_screen(now);
         if let Some(at) = self.screen_wake() {
             wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // The Record panel's shown card tab reads its list again (T041).
+        self.tick_cards(now);
+        if let Some(at) = self.cards_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // Start's "Starting…" (FR-003).
+        self.show_record_starting();
+        // A start with no first frame fails at its limit (FR-028).
+        if let Some(at) = self.recordings.machine.start_by() {
+            if now >= at {
+                self.recording_event(crate::recording::Event::Tick);
+            } else {
+                wake = Some(wake.map_or(at, |w| w.min(at)));
+            }
         }
         // A quit waiting for the recording's file gives up at its limit (recording T020).
         if let Some(at) = self.recordings.machine.quit_by() {

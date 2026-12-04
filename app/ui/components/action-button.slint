@@ -13,6 +13,8 @@ export component ActionButton inherits Rectangle {
     in property <length> pad: Theme.gap-l;
     // False keeps it out of the focus order (behind the settings panel).
     in property <bool> focusable: true;
+    // False grays it (the secondary fill, faint text) and ignores clicks and keys.
+    in property <bool> enabled: true;
     out property <bool> has-focus: focus.has-focus;
     callback clicked();
 
@@ -21,13 +23,15 @@ export component ActionButton inherits Rectangle {
     horizontal-stretch: 0;
     preferred-width: text.preferred-width + 2 * root.pad;
     border-radius: Theme.radius-s;
-    background: root.primary ? (area.has-hover ? Theme.c.accent-hover : Theme.c.accent)
+    background: !root.enabled ? Theme.c.top
+        : root.primary ? (area.has-hover ? Theme.c.accent-hover : Theme.c.accent)
         : root.danger ? Theme.c.bad
         : Theme.c.top;
     animate background { duration: Theme.quick; }
 
     accessible-role: button;
     accessible-label: root.label;
+    accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
 
     forward-focus: focus;
@@ -35,7 +39,7 @@ export component ActionButton inherits Rectangle {
     // Hover and press tint over the secondary and danger fills (the primary one lightens instead).
     Rectangle {
         border-radius: root.border-radius;
-        background: root.primary ? transparent
+        background: root.primary || !root.enabled ? transparent
             : area.pressed ? Theme.c.press
             : area.has-hover ? Theme.c.hover
             : transparent;
@@ -44,7 +48,8 @@ export component ActionButton inherits Rectangle {
 
     text := Text {
         text: root.label;
-        color: root.primary ? Theme.c.accent-ink : root.danger ? Theme.c.bad-ink : Theme.c.text;
+        color: !root.enabled ? Theme.c.text-faint
+            : root.primary ? Theme.c.accent-ink : root.danger ? Theme.c.bad-ink : Theme.c.text;
         font-size: Theme.text-m;
         font-weight: 600;
         horizontal-alignment: center;
@@ -52,11 +57,12 @@ export component ActionButton inherits Rectangle {
     }
 
     area := TouchArea {
+        enabled: root.enabled;
         clicked => { root.clicked(); }
     }
 
     focus := FocusScope {
-        enabled: root.focusable;
+        enabled: root.focusable && root.enabled;
         // A click does not take the focus: the ring stays with the keyboard.
         focus-on-click: false;
         key-pressed(event) => {

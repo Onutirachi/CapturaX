@@ -79,8 +79,7 @@ pub struct Recordings {
     /// The screen, window or portal cast held for the recording, from Start (or its wait) to the
     /// end of stream.
     pub screen: Option<HeldScreen>,
-    /// The window picked on the Windows tab in this run (its `HWND`); never saved (FR-014). Set
-    /// by T041.
+    /// The window picked on the Windows tab in this run (its `HWND`); never saved (FR-014).
     pub window: Option<u64>,
     /// The recording taps of the Audio list's inputs, with their source number in the plan.
     inputs: Vec<(usize, TapId)>,
@@ -212,6 +211,17 @@ impl App {
     /// Whether Start waits for its video source to open.
     pub(super) fn source_waiting(&self) -> bool {
         self.device_waiting() || self.screen_waiting()
+    }
+
+    /// **Start** reads "Starting…" while a start is under way: the source opening, or the
+    /// pipeline waiting for its first frame (FR-003). Checked on every loop turn.
+    pub(super) fn show_record_starting(&self) {
+        let starting = self.source_waiting() || self.recordings.machine.is_starting();
+        let record = Record::get(&self.ui.app);
+        if record.get_starting() != starting {
+            record.set_starting(starting);
+            self.request_redraw();
+        }
     }
 
     /// The `[record]` line's `src` (contracts/stats.md).

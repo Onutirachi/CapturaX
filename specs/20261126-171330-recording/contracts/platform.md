@@ -15,6 +15,7 @@ pub struct Window { pub handle: u64 /* HWND */, pub process_id: u32, pub app: St
                     pub title: String, pub icon: Option<Rgba>, pub width: u32, pub height: u32,
                     pub minimized: bool, pub screen: u64 /* HMONITOR holding most of it */ }
 pub struct Rgba { pub width: u32, pub height: u32, pub pixels: Vec<u8> }
+/// A window's icon is 64 × 64: the executable's, else the window's (research R7).
 
 /// Windows only; Linux returns empty lists (the portal is used instead).
 pub fn screens() -> Vec<Screen>;
@@ -23,6 +24,7 @@ pub fn windows() -> Vec<Window>;
 /// recorded).
 pub fn window_state(handle: u64) -> Option<WindowState /* Normal | Minimized */>;
 
+/// In every build (the app has no platform conditions); on Linux `on_image` is never called.
 pub enum Thumbnail { Screen(String /* path */), Window(u64) }
 pub struct Thumbnails { /* worker thread, at most 4 captures at a time */ }
 impl Thumbnails {

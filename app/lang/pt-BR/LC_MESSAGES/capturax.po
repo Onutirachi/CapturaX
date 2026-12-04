@@ -566,11 +566,32 @@ msgstr "Fonte"
 msgid "Devices"
 msgstr "Dispositivos"
 
+msgid "Screens"
+msgstr "Telas"
+
+msgid "Windows"
+msgstr "Janelas"
+
+msgid "Screen {}"
+msgstr "Tela {}"
+
+msgid "{} Hz"
+msgstr "{} Hz"
+
+msgid "Title bar"
+msgstr "Barra de título"
+
+msgid "No windows"
+msgstr "Nenhuma janela"
+
 msgid "Quality"
 msgstr "Qualidade"
 
 msgid "Start"
 msgstr "Iniciar"
+
+msgid "Starting…"
+msgstr "Iniciando…"
 
 msgid "Stop"
 msgstr "Parar"

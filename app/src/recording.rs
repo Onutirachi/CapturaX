@@ -20,6 +20,8 @@ use settings::{RecordCodec, RecordingDisplay};
 pub const MIN_FREE: u64 = 1_000_000_000;
 /// How long a quit waits for the file to be finished (data-model.md "Recording", `Quit`).
 pub const QUIT_LIMIT: Duration = Duration::from_secs(5);
+/// How long a start waits for its first frame out of the encoder before it fails (FR-028).
+pub const START_LIMIT: Duration = Duration::from_secs(5);
 /// The System track's title (FR-021).
 #[expect(dead_code, reason = "System records from T052")]
 pub const SYSTEM_TITLE: &str = "System";
@@ -172,7 +174,6 @@ pub enum ShownName {
 /// The shown names of `screens`, in the same order: each its model, or "Screen N" when its model
 /// is empty or another screen has the same (N by desktop position, left to right, then top to
 /// bottom, among all the screens).
-#[cfg_attr(not(test), expect(dead_code, reason = "the Screens tab (T041) uses it"))]
 pub fn screen_names(screens: &[platform::capture::Screen]) -> Vec<ShownName> {
     let mut by_place: Vec<usize> = (0..screens.len()).collect();
     by_place.sort_by_key(|&index| (screens[index].left, screens[index].top));
@@ -196,7 +197,6 @@ pub fn screen_names(screens: &[platform::capture::Screen]) -> Vec<ShownName> {
 }
 
 /// A window's shown name: its title.
-#[cfg_attr(not(test), expect(dead_code, reason = "the Windows tab (T041) uses it"))]
 pub fn window_name(window: &platform::capture::Window) -> ShownName {
     ShownName::Given(window.title.clone())
 }
@@ -436,9 +436,10 @@ impl Run {
 #[derive(Debug, Clone)]
 pub enum State {
     Idle,
-    /// The pipeline is being built; nothing written yet.
+    /// The pipeline is being built; nothing written yet. Fails at `since` + [`START_LIMIT`].
     Starting {
         plan: Plan,
+        since: Instant,
     },
     Recording(Run),
     /// The end of stream was sent; waiting for `Finished`. `stopped` freezes the elapsed time and
@@ -486,6 +487,11 @@ impl Recording {
     }
 
     /// Nothing records or starts: Start can be pressed.
+    /// The pipeline is built and waits for its first frame.
+    pub fn is_starting(&self) -> bool {
+        matches!(self.state, State::Starting { .. })
+    }
+
     pub fn is_idle(&self) -> bool {
         matches!(self.state, State::Idle)
     }
@@ -514,6 +520,14 @@ impl Recording {
         self.quit_by
     }
 
+    /// When a start still waiting for its first frame fails (checked on `Tick`).
+    pub fn start_by(&self) -> Option<Instant> {
+        match &self.state {
+            State::Starting { since, .. } => Some(*since + START_LIMIT),
+            _ => None,
+        }
+    }
+
     pub fn handle(&mut self, event: Event, now: Instant) -> Vec<Command> {
         use Command as C;
         if matches!(event, Event::Quit) {
@@ -529,7 +543,10 @@ impl Recording {
             // button leads to the fix (FR-035b).
             (State::Idle, Event::Start(Err(refusal))) => (State::Idle, vec![C::Refuse(refusal)]),
             (State::Idle, Event::Start(Ok(plan))) => (
-                State::Starting { plan: plan.clone() },
+                State::Starting {
+                    plan: plan.clone(),
+                    since: now,
+                },
                 vec![C::BuildPipeline(plan), C::OpenSources, C::ShowStatus],
             ),
             (State::Starting { plan, .. }, Event::Started) => (
@@ -542,13 +559,22 @@ impl Recording {
                 }),
                 vec![C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus],
             ),
-            (State::Starting { plan }, Event::Failed(error)) => {
+            (State::Starting { plan, .. }, Event::Failed(error)) => {
                 let mut commands = vec![C::Discard { path: plan.path }];
                 if error == RecordError::EncoderFailed {
                     commands.push(C::EncoderFailed(plan.encoder.element));
                 }
                 commands.extend([C::StartFailed(error), C::ShowStatus]);
                 (State::Idle, commands)
+            }
+            // No first frame within the limit: the start fails instead of hanging (FR-028).
+            (State::Starting { plan, since }, Event::Tick) if now >= since + START_LIMIT => {
+                log::warn!("recording: no frame within {START_LIMIT:?}; not started");
+                let error = RecordError::Other(format!("no frame within {} s", START_LIMIT.as_secs()));
+                (
+                    State::Idle,
+                    vec![C::Discard { path: plan.path }, C::StartFailed(error), C::ShowStatus],
+                )
             }
             (State::Starting { plan, .. }, Event::Stop(_) | Event::WindowClosed | Event::SharingStopped) => {
                 (State::Idle, vec![C::Discard { path: plan.path }, C::ShowStatus])
@@ -1296,6 +1322,26 @@ mod tests {
         machine.handle(Event::Start(Ok(a_plan())), at);
         let commands = machine.handle(Event::Failed(RecordError::NotWritable), at);
         assert_eq!(kinds(&commands), ["discard", "start-failed", "status"]);
+    }
+
+    #[test]
+    fn a_start_without_a_frame_fails_at_its_limit() {
+        let at = Instant::now();
+        let mut machine = Recording::new();
+        machine.handle(Event::Start(Ok(a_plan())), at);
+        assert_eq!(machine.start_by(), Some(at + START_LIMIT));
+        assert!(machine.handle(Event::Tick, at + secs(4)).is_empty());
+        assert!(matches!(machine.state(), State::Starting { .. }));
+        let commands = machine.handle(Event::Tick, at + START_LIMIT);
+        assert_eq!(kinds(&commands), ["discard", "start-failed", "status"]);
+        assert!(matches!(&commands[0], Command::Discard { path } if path.ends_with(NAME)));
+        assert!(matches!(machine.state(), State::Idle));
+        assert_eq!(machine.start_by(), None);
+
+        // A frame in time: recording, no limit any more.
+        machine.handle(Event::Start(Ok(a_plan())), at);
+        machine.handle(Event::Started, at + secs(1));
+        assert_eq!(machine.start_by(), None);
     }
 
     #[test]

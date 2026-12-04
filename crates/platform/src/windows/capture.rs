@@ -3,12 +3,14 @@
 //! Screens come from `QueryDisplayConfig`: each active path's monitor model and device path, the
 //! source mode's desktop position and size, the target's refresh rate; the source's GDI name
 //! (`\\.\DISPLAYn`) finds its current `HMONITOR`. Windows come from `EnumWindows` through
-//! [`is_listed`]; their icons are drawn twice, over black and over white, and unblended into
-//! straight RGBA.
+//! [`is_listed`]; their icons (the executable's, cached per path, else the window's) are drawn at
+//! 64 × 64 twice, over black and over white, and unblended into straight RGBA.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
+use std::sync::Mutex;
 
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
@@ -24,11 +26,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GdiFlush, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
     MonitorFromWindow, SelectObject,
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows_sys::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
+use windows_sys::Win32::UI::Shell::SHDefExtractIconW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DI_NORMAL, DestroyIcon, DrawIconEx, EnumWindows, GCLP_HICON, GCLP_HICONSM, GW_OWNER, GWL_EXSTYLE, GetClassLongPtrW,
     GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowTextLengthW, GetWindowTextW,
@@ -38,8 +39,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::capture::{Rgba, Screen, Window, WindowState, WindowTraits, app_key, is_listed, refresh_hz, unblend};
 
-/// The icons' size, pixels.
-const ICON_SIZE: u32 = 32;
+/// The icons' size, pixels: large enough for the app to shrink them sharply to any size it shows.
+const ICON_SIZE: u32 = 64;
 
 /// How long a window may take to answer `WM_GETICON`, ms; a hung window is skipped at once.
 const ICON_TIMEOUT_MS: u32 = 100;
@@ -329,8 +330,20 @@ fn executable(process_id: u32) -> Option<String> {
     (read != 0).then(|| String::from_utf16_lossy(&path[..length as usize]))
 }
 
-/// The window's icon (`WM_GETICON`, the class icon), else its executable's.
+/// The executable's icon, else the window's (`WM_GETICON`, the class icon). The executable's
+/// comes first: drawn from its own resources at [`ICON_SIZE`], where a window's icon is often a
+/// 32 px one. UWP apps' windows belong to `ApplicationFrameHost`, whose icon is not the app's: the
+/// window's is used for them.
 fn window_icon(hwnd: HWND, executable: Option<&str>) -> Option<Rgba> {
+    let own = executable.filter(|path| {
+        !path
+            .rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|file| file.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+    });
+    if let Some(image) = own.and_then(executable_icon) {
+        return Some(image);
+    }
     // The window's and the class's icons belong to the window's process: drawn, never destroyed.
     let asked = [ICON_BIG, ICON_SMALL2, ICON_SMALL]
         .into_iter()
@@ -353,39 +366,36 @@ fn window_icon(hwnd: HWND, executable: Option<&str>) -> Option<Rgba> {
         // SAFETY: any handle is accepted; zero when the class has no icon.
         .chain([GCLP_HICON, GCLP_HICONSM].map(|index| unsafe { GetClassLongPtrW(hwnd, index) }))
         .find(|&icon| icon != 0);
-    if let Some(icon) = asked
-        && let Some(image) = draw_icon(icon as HICON)
-    {
-        return Some(image);
-    }
-    executable.and_then(executable_icon)
+    asked.and_then(|icon| draw_icon(icon as HICON))
 }
 
-/// The executable's own large icon (`SHGetFileInfoW`).
+/// The executable's first icon at [`ICON_SIZE`] (`SHDefExtractIconW` picks the closest image in
+/// its resources), cached per path: the window list is read every 2 s.
 fn executable_icon(path: &str) -> Option<Rgba> {
-    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
-    // SAFETY: zeroed is a valid SHFILEINFOW.
-    let mut info: SHFILEINFOW = unsafe { std::mem::zeroed() };
-    // SAFETY: the path is NUL-terminated and the out structure's size is passed.
-    let found = unsafe {
-        SHGetFileInfoW(
-            wide.as_ptr(),
-            FILE_FLAGS_AND_ATTRIBUTES::default(),
-            &mut info,
-            size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON,
-        )
-    };
-    if found == 0 || info.hIcon.is_null() {
-        return None;
+    static CACHE: Mutex<Option<HashMap<String, Option<Rgba>>>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = cache.get_or_insert_with(HashMap::new);
+    if let Some(image) = cache.get(path) {
+        return image.clone();
     }
-    let image = draw_icon(info.hIcon);
-    // SAFETY: the shell's icon is this process's to destroy, once.
-    unsafe { DestroyIcon(info.hIcon) };
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let mut icon: HICON = null_mut();
+    // SAFETY: the path is NUL-terminated; only the large icon is asked for (the small out pointer
+    // may be null), at ICON_SIZE in the low word.
+    let found = unsafe { SHDefExtractIconW(wide.as_ptr(), 0, 0, &mut icon, null_mut(), ICON_SIZE) };
+    let image = if found == 0 && !icon.is_null() {
+        let image = draw_icon(icon);
+        // SAFETY: the extracted icon is this process's to destroy, once.
+        unsafe { DestroyIcon(icon) };
+        image
+    } else {
+        None
+    };
+    cache.insert(path.to_owned(), image.clone());
     image
 }
 
-/// Draws an icon at 32 × 32 over black and over white and unblends the two.
+/// Draws an icon at [`ICON_SIZE`] over black and over white and unblends the two.
 fn draw_icon(icon: HICON) -> Option<Rgba> {
     let black = draw_over(icon, 0x00)?;
     let white = draw_over(icon, 0xFF)?;

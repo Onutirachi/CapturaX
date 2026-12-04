@@ -84,6 +84,16 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
   plainly fragmented MP4 (it plays after a kill in VLC, the Windows player and a browser); at
   Stop it is copied, without re-encoding, into a plain MP4 that replaces it (seeking works
   everywhere), and "Recording saved" shows when the copy is done (maintainer).
+- Q (2026-12-03, after T041's check): a window's sound? → A: Whoever records one window wants
+  that window's sound: choosing a window turns System off and replaces the added sources with the
+  window's app (an App source). The user may add more sources while the window stays chosen, but
+  that list is not saved: choosing another window resets it to that window's app again, and
+  choosing a screen or a device brings back the list as it was before the window (maintainer).
+- Q (2026-12-03, after T041's check: Start on a minimized Explorer window hung in "starting" with
+  the panel locked): a window minimized at **Start**? → A: The recording starts at the window's
+  restored size with black frames until the window is restored, then goes on normally. And any
+  start that gives no first frame within 5 s fails with the "Recording not started" notice
+  instead of hanging (maintainer).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -202,9 +212,14 @@ recording; open the file in an editor and check each track.
    track 2 System (when on), and the others follow the list, each named after its source; a player
    plays track 1.
 6. **Given** an excluded app plays sound, **When** recording runs, **Then** its sound is in no track.
-7. **Given** sources in the Audio list, **When** the user chooses another source (a device, a
-   screen or a window) or restarts the app, **Then** the list is unchanged: audio sources are not
-   tied to the video source, and none is added by itself.
+7. **Given** sources in the Audio list, **When** the user chooses another source (a device or a
+   screen) or restarts the app, **Then** the list is unchanged: audio sources are not tied to the
+   video source, and none is added by itself.
+8. **Given** System on and an input in the list, **When** the user chooses a window (Windows),
+   **Then** System is off and the list holds only the window's app; the user may add an input to
+   it; **When** the user then chooses another window, **Then** the list holds only that window's
+   app; **When** the user chooses a screen or a device, or restarts the app, **Then** System is on
+   again with the input, as before the first window.
 
 ---
 
@@ -287,6 +302,8 @@ them with a game focused.
 - The app is quit (tray **Quit**, or a system shutdown) while recording: the file is finished
   first; on a shutdown the crash safety of F22 covers what is left.
 - The window is closed to the tray while recording: recording continues.
+- The chosen window is minimized at **Start**: the recording starts at its restored size, black
+  until it is restored (FR-013); a start that gives no frame within 5 s fails (FR-028).
 - The preview is hidden while recording its device: the device stays open for the recording and the
   "Preview hidden" state adds "Recording continues" (spec #6 FR-008).
 - The preview switches to another device while recording the first: the recorded device stays open
@@ -327,8 +344,9 @@ them with a game focused.
   the dot icon and "Record" at the top of the column and three categories: **Source** (icon
   `video`), **Audio** (`volume`), **Quality** (`adjustments_horizontal`). It opens on the last
   category used. Opening it does not open any device or capture.
-- **FR-003**: The panel's footer MUST hold, at the right, **Start** (the primary button) when idle,
-  and while recording a red dot, the elapsed time (HH:MM:SS) and the file size on the left, **View
+- **FR-003**: The panel's footer MUST hold, at the right, **Start** (the primary button) when idle;
+  while the recording starts (its source opening, the first frame awaited) the button reads
+  **Starting…**, grayed and not clickable (maintainer, 2026-12-04); and while recording a red dot, the elapsed time (HH:MM:SS) and the file size on the left, **View
   in preview** and **Stop** (red) on the right. The panel MUST close by itself when a recording
   begins (the pipeline started); a refused or failed Start leaves it open with its notice
   (maintainer, 2026-12-02).
@@ -353,8 +371,8 @@ them with a game focused.
   bottom, by their place on the desktop), and under it the resolution, the
   refresh rate tag and the aspect tag. **Windows** MUST show the windows a user sees in the
   taskbar (titled, visible, not CapturaX's, not tool windows) the same way, with the app icon
-  before the title and the size under it; a minimized one shows its app icon in place of the image.
-  The chosen card has the soft orange fill and an orange check badge.
+  before the title and the size under it; a minimized one shows its app icon in place of the image;
+  with no window, "No windows". The chosen card has the soft orange fill and an orange check badge.
 - **FR-009**: The preview images MUST be still images taken while the panel shows that tab,
   refreshed about every 2 s, arriving within about 1 s; the lists update while open (windows within
   about 2 s, screens within about 3 s), cards keeping their places. Nothing is captured while the
@@ -375,8 +393,10 @@ them with a game focused.
 - **FR-012**: The file's video size is fixed when recording starts. A source whose size changes
   while recording (a resized window, a screen's resolution change) MUST be fitted inside it,
   keeping its aspect, with black bars.
-- **FR-013**: A minimized recorded window MUST keep its last frame in the file until restored. A
-  closed recorded window MUST end the recording; the saved notice says "Window closed".
+- **FR-013**: A minimized recorded window MUST keep its last frame in the file until restored; one
+  minimized at **Start** records at its restored size, black until it is restored (maintainer,
+  2026-12-03). A closed recorded window MUST end the recording; the saved notice says "Window
+  closed".
 - **FR-013a**: A recorded device that disconnects, or a recorded screen that disappears, MUST NOT
   end the recording: the file keeps the last frame (its audio sources keep recording) and the
   source's frames resume by themselves when it comes back, as the preview reconnects a device
@@ -404,10 +424,16 @@ them with a game focused.
   computer not in the list, by name, with no automatic entry) and an **Apps** group (apps playing now or open, then ones seen before).
   At most 8 sources counting System; at 8, **+ Add** is disabled with the tooltip "Up to 8 sources";
   with nothing to add it is disabled with the tooltip "No inputs".
-- **FR-018**: The Audio list MUST NOT follow the video source: choosing a source adds nothing by
-  itself (a device's paired audio included; the user adds the card's audio as an input), and the
-  sources the user added stay when the source changes and across restarts (maintainer,
-  2026-12-02).
+- **FR-018**: The Audio list MUST NOT follow the video source: choosing a device or a screen adds
+  nothing by itself (a device's paired audio included; the user adds the card's audio as an
+  input), and the sources the user added stay when the source changes and across restarts
+  (maintainer, 2026-12-02). A window is the exception (FR-018a).
+- **FR-018a**: Choosing a window (Windows) MUST turn System off and make the window's app the only
+  added source (an App source, by the window's app key), whether or not it plays sound now. The
+  list stays editable (sources added, removed, System switched on), but nothing of it is saved
+  while a window is chosen: choosing another window starts again from that window's app alone, and
+  choosing a device or a screen, or restarting the app (a window is never saved, FR-014), brings
+  back the saved list as it was before the first window (maintainer, 2026-12-03).
 - **FR-019**: **System** MUST capture the sound of every app except the excluded ones, the apps
   that have a source of their own, and CapturaX itself. Default exclusion: Discord. Each output has
   its own exclusions (spec #10 adds the live's).
@@ -461,6 +487,8 @@ them with a game focused.
   renamed), and the "Recording saved" notice shows when that is done; a new recording may start
   meanwhile. When the copy cannot be made (less free space than the file's size, an error) or the
   app quits during it, the recorded file stays as it is (it plays) and the notice still shows.
+  A start whose first frame does not come out of the encoder within 5 s MUST fail: nothing is
+  kept, the panel unlocks and the "Recording not started" notice shows (maintainer, 2026-12-03).
 - **FR-029**: The file MUST stay playable up to about the last second after a crash or power loss
   (F22), and play in the common players (track 1).
 - **FR-030**: Audio and video MUST stay on one clock (constitution III): no drift over a long

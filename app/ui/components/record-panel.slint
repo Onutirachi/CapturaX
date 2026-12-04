@@ -37,10 +37,49 @@ export struct RecordDevice {
     preview: bool,
 }
 
+// A card of the Screens or Windows tab (FR-008), set by Rust (app/src/record_panel.rs): its
+// preview image (empty until the first one comes, its corners already round), the app icon of a
+// window before its title (`icon`) and in place of the image while `minimized` (`large-icon`), each
+// shrunk by Rust to the exact pixels they show at, its name (a model or a title; with `number` above
+// 0 "Screen N" instead), its size ("1920 × 1080"), a screen's refresh rate ("144") and aspect
+// ("16:9"), and `chosen` for the chosen source.
+export struct RecordCard {
+    image: image,
+    icon: image,
+    large-icon: image,
+    name: string,
+    number: int,
+    size: string,
+    rate: string,
+    aspect: string,
+    minimized: bool,
+    chosen: bool,
+}
+
 export global Record {
     // The Devices tab's rows; empty shows "No devices" (FR-007). A click on a row reports its
     // index; Rust saves the choice and sets the rows again.
     in-out property <[RecordDevice]> devices;
+    // The Source category's tab (FR-006): 0 Devices, 1 Screens, 2 Windows. Set by Rust at start
+    // (FR-014) and kept while the panel closes and opens; each change is reported.
+    in-out property <int> source-tab;
+    // The Screens and Windows tabs exist (Windows; set by Rust).
+    in-out property <bool> card-tabs;
+    // The Screens and Windows tabs' cards (FR-008), in the places they keep (FR-009). A click on a
+    // card reports its index; Rust saves the choice and sets the cards again.
+    in-out property <[RecordCard]> screens;
+    in-out property <[RecordCard]> windows;
+    callback screen-picked(int);
+    callback window-picked(int);
+    // The cards' image box width, set by the grid: Rust rounds the preview images' corners to it
+    // (the software renderer does not clip an image to a rounded box).
+    in-out property <length> card-image-width;
+    // The Windows tab's **Title bar** switch (FR-011a), set by Rust from `recording.title_bar`.
+    in-out property <bool> title-bar;
+    callback title-bar-toggled(bool);
+    // What the panel shows changed (it opened or closed, another category or tab): Rust starts or
+    // stops the cards' lists and preview images (FR-009).
+    callback view-changed();
     // The list a notice's **Choose source** lit, until the pointer passes over it or the panel
     // closes (FR-035b).
     in-out property <bool> devices-flag;
@@ -68,6 +107,9 @@ export global Record {
     // A recording runs: the footer shows its state and every choice in the panel locks but the
     // volumes (FR-003, FR-004). Set by Rust from the recorder (in-out only for the preview file).
     in-out property <bool> recording;
+    // A start is under way (the source opening, the first frame awaited): **Start** reads
+    // "Starting…", grayed and not clickable (FR-003). Set by Rust.
+    in-out property <bool> starting;
     // The footer while recording, set by Rust each second: the elapsed time (`HH:MM:SS`) and the
     // file size (`812 MB`, `1.4 GB`).
     in-out property <string> elapsed: "00:00:00";
@@ -235,6 +277,200 @@ component DeviceRow inherits Row {
         focused: focus.has-focus;
         radius: Theme.radius-s;
         offset: -Theme.focus-ring;
+    }
+}
+
+// The measures of the Screens and Windows grids (the mockup page): three columns, the cards'
+// padding and gaps, the image box (16:9; an image of another aspect is fitted inside it).
+global Cards {
+    out property <length> pad-x: 18px;
+    out property <length> pad-top: 12px;
+    out property <length> gap: 8px;
+    out property <length> inset: 6px;
+    // The name line, the size line and the tags line under the image.
+    out property <length> line: 20px;
+
+    // A card's height at `width`: the image box, 6 px, the three lines 4 px apart.
+    public pure function height(width: length) -> length {
+        2 * self.inset + (width - 2 * self.inset) * 9 / 16 + 6px + 3 * self.line + 2 * 4px
+    }
+}
+
+// A card of the Screens or Windows tab (FR-008): the preview image (a minimized window's app
+// icon in its place), the name (a window's app icon before it), under it the size, and under that
+// a screen's refresh rate and aspect tags; the chosen card has the soft orange fill and an orange check
+// badge. A click or Enter/Space picks it; disabled (dimmed, no pick) while recording (FR-004).
+component SourceCard inherits Rectangle {
+    in property <RecordCard> card;
+    in property <bool> enabled: true;
+    callback picked();
+
+    property <string> name: root.card.number > 0 ? @tr("Screen {}", root.card.number) : root.card.name;
+    property <length> image-height: (root.width - 2 * Cards.inset) * 9 / 16;
+    property <bool> has-icon: root.card.icon.width > 0;
+
+    height: Cards.height(root.width);
+    border-radius: 12px;
+    background: root.card.chosen ? Theme.c.accent-soft
+        : root.enabled && area.has-hover ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
+    opacity: root.enabled ? 1 : 0.6;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.name;
+    accessible-description: root.card.size;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.card.chosen;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.picked(); } }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+
+    // The image box: dark until the first image, the image fitted inside in its own aspect.
+    Rectangle {
+        x: Cards.inset;
+        y: Cards.inset;
+        width: root.width - 2 * Cards.inset;
+        height: root.image-height;
+        border-radius: 8px;
+        clip: true;
+        background: root.card.minimized ? Theme.c.top : #111216;
+
+        if !root.card.minimized: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.card.image;
+            image-fit: contain;
+            accessible-role: none;
+        }
+
+        if root.card.minimized && root.has-icon: Image {
+            width: 40px;
+            height: 40px;
+            source: root.card.large-icon;
+            accessible-role: none;
+        }
+    }
+
+    if root.card.chosen: Rectangle {
+        x: root.width - Cards.inset - 6px - self.width;
+        y: Cards.inset + 6px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: Theme.c.accent;
+
+        Image {
+            width: 14px;
+            height: 14px;
+            source: @image-url("../assets/icons/check.svg");
+            colorize: Theme.c.accent-ink;
+            accessible-role: none;
+        }
+    }
+
+    texts := VerticalLayout {
+        x: Cards.inset + 2px;
+        y: Cards.inset + root.image-height + 6px;
+        width: root.width - 2 * Cards.inset - 4px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            height: Cards.line;
+            spacing: 6px;
+
+            if root.has-icon: VerticalLayout {
+                alignment: center;
+
+                Image {
+                    width: 18px;
+                    height: 18px;
+                    source: root.card.icon;
+                    accessible-role: none;
+                }
+            }
+
+            Text {
+                text: root.name;
+                color: Theme.c.text;
+                font-size: Theme.text-m;
+                font-weight: 500;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            height: Cards.line;
+            text: root.card.size;
+            color: Theme.c.text-muted;
+            font-size: Theme.text-s;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            height: Cards.line;
+            alignment: start;
+            spacing: 6px;
+
+            if root.card.rate != "": VerticalLayout {
+                alignment: center;
+                Tag { value: @tr("{} Hz", root.card.rate); kind: "rate"; }
+            }
+
+            if root.card.aspect != "": VerticalLayout {
+                alignment: center;
+                Tag { value: root.card.aspect; kind: "aspect"; }
+            }
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: 12px;
+    }
+}
+
+// The Screens or Windows tab's cards in three columns (FR-008), scrolling when taller than the
+// area. A click on a card reports its index.
+component CardGrid inherits Flickable {
+    in property <[RecordCard]> cards;
+    in property <bool> enabled: true;
+    callback picked(int);
+
+    property <length> card-width: (root.width - 2 * Cards.pad-x - 2 * Cards.gap) / 3;
+    property <length> card-height: Cards.height(root.card-width);
+    property <int> rows: floor((root.cards.length + 2) / 3);
+
+    content-height: max(root.height, Cards.pad-top + root.rows * (root.card-height + Cards.gap) + 16px);
+
+    init => { Record.card-image-width = root.card-width - 2 * Cards.inset; }
+    changed card-width => { Record.card-image-width = root.card-width - 2 * Cards.inset; }
+
+    for card[index] in root.cards: SourceCard {
+        x: Cards.pad-x + mod(index, 3) * (root.card-width + Cards.gap);
+        y: Cards.pad-top + floor(index / 3) * (root.card-height + Cards.gap);
+        width: root.card-width;
+        card: card;
+        enabled: root.enabled;
+        picked => { root.picked(index); }
     }
 }
 
@@ -643,6 +879,7 @@ export component RecordPanel inherits PanelShell {
         if (root.category-at(index) != Record.category) {
             Record.category = root.category-at(index);
             Record.category-changed(Record.category);
+            Record.view-changed();
         }
     }
 
@@ -650,9 +887,16 @@ export component RecordPanel inherits PanelShell {
         index == 0 ? RecordCategory.source : index == 1 ? RecordCategory.audio : RecordCategory.quality
     }
 
-    // The Source category's tab (FR-006): 0 Devices; Screens and Windows (or Screen or window on
-    // Linux) come with US2.
-    property <int> source-tab;
+    // The Source category's tab (FR-006): 0 Devices, 1 Screens, 2 Windows (Record.source-tab).
+    // Screen or window on Linux comes with T042.
+    property <int> source-tab: Record.source-tab;
+    changed source-tab => {
+        if (Record.source-tab != self.source-tab) {
+            Record.source-tab = self.source-tab;
+            Record.view-changed();
+        }
+    }
+    property <bool> choices-enabled: !Record.recording && Record.category == RecordCategory.source;
 
     // Each category's content area (US1 to US4 fill them).
     source-area := Rectangle {
@@ -667,9 +911,72 @@ export component RecordPanel inherits PanelShell {
             y: 0;
             width: parent.width;
             label: @tr("Source");
-            tabs: [@tr("Devices")];
+            tabs: Record.card-tabs ? [@tr("Devices"), @tr("Screens"), @tr("Windows")] : [@tr("Devices")];
             focusable: Record.category == RecordCategory.source;
             current <=> root.source-tab;
+        }
+
+        // The Windows tab's **Title bar** switch, at the right of the tab row (FR-011a); locked
+        // while recording (FR-004).
+        if root.source-tab == 2: HorizontalLayout {
+            x: parent.width - self.width - Rows.pad;
+            y: 0;
+            width: self.preferred-width;
+            height: source-tabs.height;
+            spacing: 10px;
+
+            Text {
+                text: @tr("Title bar");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Toggle {
+                    checked: Record.title-bar;
+                    enabled: root.choices-enabled;
+                    held: true;
+                    label: @tr("Title bar");
+                    toggled(on) => { Record.title-bar-toggled(on); }
+                }
+            }
+        }
+
+        // The screens and windows as cards (FR-008).
+        if root.source-tab == 1: CardGrid {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            cards: Record.screens;
+            enabled: root.choices-enabled;
+            picked(index) => { Record.screen-picked(index); }
+        }
+
+        if root.source-tab == 2 && Record.windows.length > 0: CardGrid {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            cards: Record.windows;
+            enabled: root.choices-enabled;
+            picked(index) => { Record.window-picked(index); }
+        }
+
+        if root.source-tab == 2 && Record.windows.length == 0: Text {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            text: @tr("No windows");
+            color: Theme.c.text-muted;
+            font-size: Theme.text-m;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
 
         // The devices (FR-007), never an empty list: "No devices" with the preview's texts.
@@ -686,7 +993,7 @@ export component RecordPanel inherits PanelShell {
 
                 for device[index] in Record.devices: DeviceRow {
                     device: device;
-                    enabled: !Record.recording && Record.category == RecordCategory.source;
+                    enabled: root.choices-enabled;
                     last: index == Record.devices.length - 1;
                     picked => { Record.device-picked(index); }
                 }
@@ -819,8 +1126,9 @@ export component RecordPanel inherits PanelShell {
         }
 
         if !Record.recording: ActionButton {
-            label: @tr("Start");
+            label: Record.starting ? @tr("Starting…") : @tr("Start");
             primary: true;
+            enabled: !Record.starting;
             clicked => { Record.start(); }
         }
     }
