@@ -17,7 +17,8 @@ commit: a window minimized at Start). T042 is done: green on both
 systems, its GUI run on CachyOS deferred to the final Linux block. T043 and T043a are done and
 checked by hand on Windows (see below); not yet built on CachyOS. T044 is done on Windows (with a
 fix folded into T040's commit: a missing screen's reopen retried). US3: T046 is done (Windows;
-not yet built on CachyOS); T048 is done (pure, green on Windows); T049 is done (Windows, real run; Linux stub not yet built on CachyOS). The CachyOS clone is at T041's docs commit **with T042's
+not yet built on CachyOS); T048 is done (pure, green on Windows); T049 is done (Windows, real run; Linux stub not yet built on CachyOS). T051 is done (pure recorder
+work, green on Windows; not yet built on CachyOS). The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -30,7 +31,28 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T049)
+## Done (2026-12-04, T051)
+
+- Built in crates/record/src/pipeline.rs: `Plan.system_parts` (the first source is System summed
+  from parts). System's input is then its own `audiomixer` (latency 200 ms, as the Mix) fed by a
+  live `audiotestsrc wave=silence` (10 ms buffers), so the track runs with no part; its output
+  goes into System's `volume ! tee` as before. `AudioInput::add_part(id)` links a new `appsrc` into
+  a requested mixer pad and syncs its state; `push_part(id, samples, pts)` (new, added to the
+  contract: the platform's `on_samples` names the part) pushes as `push`; `remove_part(id)` sends
+  the part's EOS and keeps it until its mixer pad `is_eos()` (the aggregator takes the EOS only
+  after every buffer before it), then sets it to Null, releases the pad and removes it; drained
+  parts are reaped on each later add or remove (the last ones go with the pipeline). `push` on a
+  parts input and the part calls on a single input are ignored; an id in use or a call after
+  `stop()` is ignored; `stop()` ends every live part and the silence. The app's plan sets
+  `system_parts: false` until T052.
+- Test `system_parts_join_and_leave_while_recording` (6 s, 360p30): part 1 sounds 1–3 s, removed
+  and part 2 added at 3 s (its reap tried while part 1 still drains), part 2 sounds 3.5–5 s. Mix
+  and System are continuous (all samples, end at 6 s); per 100 ms window loud (0.21) inside a
+  part, silent elsewhere, the edges sharp; part 1's last window (2.9 s) kept. A temporary print
+  showed part 1's pad released at the next call. fmt, clippy `-D warnings`, the workspace's tests
+  green on Windows (812, 6 ignored).
+
+## Done before that (2026-12-04, T049)
 
 - Built: crates/platform/src/windows/audio/loopback.rs (`Loopback`): `Capture::open` with
   `System { exclude }` or `App(key)` starts an `audio-apps` manager thread (the app watcher's
@@ -851,8 +873,8 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: US3 on Windows (T051–T055; T053a after T053), then US4. Build T043, T043a,
-T044's fix, T046, T048 and T049 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
+Next: US3 on Windows (T052–T055; T053a after T053), then US4. Build T043, T043a,
+T044's fix, T046, T048, T049 and T051 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
