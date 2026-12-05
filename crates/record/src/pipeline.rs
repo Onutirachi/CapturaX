@@ -355,6 +355,8 @@ pub struct Recorder {
     path: PathBuf,
     video_source: gst_app::AppSrc,
     video: VideoInput,
+    /// The video encoder: [`Recorder::still`] takes the frame going into it.
+    encoder: gst::Element,
     /// Maps a full-range input to limited range (research R6); none for a D3D12 input, already
     /// limited.
     balance: Option<gst::Element>,
@@ -430,6 +432,7 @@ impl Recorder {
             zero,
             path: plan.path,
             video_source: built.video_source,
+            encoder: built.encoder,
             balance: built.balance,
             input_format: plan.input_format,
             video: VideoInput {
@@ -462,6 +465,48 @@ impl Recorder {
         let buffer = blank_frame(&caps)?;
         self.video.push(buffer, Instant::now());
         Ok(())
+    }
+
+    /// The next frame going into the encoder, at the recording's size and after its range mapping,
+    /// as sRGB (FR-036, research R18): a one-shot probe on the encoder's input hands the buffer to
+    /// a short conversion on its own thread (`d3d12download` for D3D12 memory, then `videoconvert`).
+    /// `on_still` gets None when no frame comes within [`STILL_WAIT`] (the recording ended) or the
+    /// frame cannot be converted. The feeder repeats frames, so one comes at the recording's rate.
+    pub fn still(&self, on_still: impl FnOnce(Option<capture::Still>) + Send + 'static) {
+        type OnStill = Box<dyn FnOnce(Option<capture::Still>) + Send>;
+        let slot: Arc<Mutex<Option<OnStill>>> = Arc::new(Mutex::new(Some(Box::new(on_still))));
+        let take = |slot: &Mutex<Option<OnStill>>| slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let Some(pad) = self.encoder.static_pad("sink") else {
+            if let Some(on_still) = take(&slot) {
+                on_still(None);
+            }
+            return;
+        };
+        let probed = Arc::clone(&slot);
+        pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+            if let (Some(on_still), Some(buffer)) = (take(&probed), info.buffer().cloned()) {
+                let caps = pad.current_caps();
+                let spawned = std::thread::Builder::new().name("record-still".into()).spawn(move || {
+                    on_still(caps.and_then(|caps| convert_still(&buffer, &caps)));
+                });
+                if let Err(e) = spawned {
+                    log::warn!("record: no thread for the still: {e}");
+                }
+            }
+            gst::PadProbeReturn::Remove
+        });
+        let waited = std::thread::Builder::new()
+            .name("record-still-wait".into())
+            .spawn(move || {
+                std::thread::sleep(STILL_WAIT);
+                if let Some(on_still) = take(&slot) {
+                    log::info!("record: no frame for the still within {STILL_WAIT:?}");
+                    on_still(None);
+                }
+            });
+        if let Err(e) = waited {
+            log::warn!("record: no thread to wait for the still: {e}");
+        }
     }
 
     /// Source `source`'s input (the plan's order); none past the last source.
@@ -652,6 +697,55 @@ fn audio_caps() -> gst::Caps {
         .field("channels", AUDIO_CHANNELS as i32)
         .field("layout", "interleaved")
         .build()
+}
+
+/// How long [`Recorder::still`] waits for a frame.
+pub const STILL_WAIT: Duration = Duration::from_secs(1);
+
+/// A frame of `caps` (system or D3D12 memory, any raw format the encoder takes) as an sRGB still,
+/// converted by `videoconvert` with the caps' colorimetry; None when the conversion gives nothing
+/// within 2 s.
+fn convert_still(buffer: &gst::Buffer, caps: &gst::Caps) -> Option<capture::Still> {
+    use gst_video::prelude::*;
+    let d3d12 = caps
+        .features(0)
+        .is_some_and(|features| features.contains("memory:D3D12Memory"));
+    let pipeline = gst::Pipeline::with_name("recording-still");
+    let source = gst_app::AppSrc::builder().caps(caps).format(gst::Format::Time).build();
+    let rgb = gst::Caps::builder("video/x-raw").field("format", "RGB").build();
+    let sink = gst_app::AppSink::builder().caps(&rgb).sync(false).build();
+    let mut chain: Vec<gst::Element> = vec![source.clone().upcast()];
+    if d3d12 {
+        chain.push(make("d3d12download").ok()?);
+    }
+    chain.push(make("videoconvert").ok()?);
+    chain.push(sink.clone().upcast());
+    pipeline.add_many(&chain).ok()?;
+    gst::Element::link_many(&chain).ok()?;
+    let mut buffer = buffer.copy();
+    {
+        let buffer = buffer.make_mut();
+        buffer.set_pts(gst::ClockTime::ZERO);
+        buffer.set_dts(gst::ClockTime::NONE);
+    }
+    let sample = pipeline.set_state(gst::State::Playing).ok().and_then(|_| {
+        source.push_buffer(buffer).ok()?;
+        let _ = source.end_of_stream();
+        sink.try_pull_sample(gst::ClockTime::from_seconds(2))
+    });
+    let _ = pipeline.set_state(gst::State::Null);
+    let sample = sample?;
+    let info = gst_video::VideoInfo::from_caps(sample.caps()?).ok()?;
+    let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(sample.buffer()?, &info).ok()?;
+    let (width, height) = (info.width(), info.height());
+    let row = width as usize * 3;
+    let stride = usize::try_from(frame.plane_stride()[0]).ok()?;
+    let data = frame.plane_data(0).ok()?;
+    let mut rgb = Vec::with_capacity(row * height as usize);
+    for y in 0..height as usize {
+        rgb.extend_from_slice(data.get(y * stride..y * stride + row)?);
+    }
+    Some(capture::Still { width, height, rgb })
 }
 
 /// The input caps' frame size and rate, progressive (`d3d12h264enc` takes only caps that say so).

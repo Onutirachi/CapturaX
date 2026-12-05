@@ -1048,3 +1048,97 @@ fn a_flash_and_a_beep_pushed_together_stay_together_with_nvenc() {
         vendor: Vendor::Nvidia,
     });
 }
+
+/// Starts a recording of `plan`, pushes `frame()` for 10 frames, asks a still, pushes 10 more and
+/// returns the still; then a still asked after the end gives none.
+fn still_of(plan: Plan, frame: &dyn Fn() -> gst::Buffer) -> Option<capture::Still> {
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let fps = plan.fps;
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let input = recorder.video();
+    let (still_sender, still) = mpsc::channel();
+    for n in 0..20u64 {
+        if n == 10 {
+            let still_sender = still_sender.clone();
+            recorder.still(move |still| {
+                let _ = still_sender.send(still);
+            });
+        }
+        let at = recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / u64::from(fps));
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        input.push(frame(), at);
+    }
+    let got = still.recv_timeout(Duration::from_secs(5)).expect("an answer");
+    recorder.stop();
+    finished(&events, Duration::from_secs(10));
+    // Nothing goes into the encoder any more: none, after the wait.
+    let (late_sender, late) = mpsc::channel();
+    recorder.still(move |still| {
+        let _ = late_sender.send(still);
+    });
+    let late = late
+        .recv_timeout(Duration::from_secs(5))
+        .expect("an answer after the wait");
+    assert!(late.is_none(), "a still after the end");
+    got
+}
+
+/// The RGB pixel at `(x, y)`.
+fn pixel(still: &capture::Still, x: u32, y: u32) -> [u8; 3] {
+    let at = (y as usize * still.width as usize + x as usize) * 3;
+    [still.rgb[at], still.rgb[at + 1], still.rgb[at + 2]]
+}
+
+fn near(got: [u8; 3], want: u8) -> bool {
+    got.iter().all(|c| c.abs_diff(want) <= 4)
+}
+
+#[test]
+fn a_still_is_the_frame_going_into_the_encoder_in_srgb() {
+    // FR-036, research R18: a full-range card's black and white, at the recording's size.
+    gst::init().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 360, 30, &[]);
+    plan.input_range = capture::Range::Full;
+    let (width, height) = (plan.width as usize, plan.height as usize);
+    let mut frame = vec![0u8; width * height * 3 / 2];
+    frame[width * height / 2..width * height].fill(255);
+    frame[width * height..].fill(128);
+    let still = still_of(plan, &|| gst::Buffer::from_slice(frame.clone())).expect("a still");
+    assert_eq!((still.width, still.height), (640, 360));
+    assert_eq!(still.rgb.len(), 640 * 360 * 3);
+    assert!(near(pixel(&still, 10, 10), 0), "{:?}", pixel(&still, 10, 10));
+    assert!(near(pixel(&still, 10, 350), 255), "{:?}", pixel(&still, 10, 350));
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
+    gst::init().unwrap();
+    if gst::ElementFactory::find("nvh264enc").is_none() || gst::ElementFactory::find("d3d12upload").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 720, 30, &[]);
+    plan.input_memory = InputMemory::D3d12;
+    plan.input_range = capture::Range::Limited;
+    plan.encoder = Encoder {
+        codec: Codec::H264,
+        element: "nvh264enc",
+        vendor: Vendor::Nvidia,
+    };
+    let frames = Pulled::new(&format!(
+        "videotestsrc pattern=white ! video/x-raw,format=BGRA,width=1280,height=720,framerate=30/1 ! \
+         d3d12upload ! d3d12convert ! {}",
+        capture::screen::output_caps(1280, 720)
+    ));
+    let still = still_of(plan, &|| frames.pull()).expect("a still");
+    assert_eq!((still.width, still.height), (1280, 720));
+    assert!(near(pixel(&still, 640, 360), 255), "{:?}", pixel(&still, 640, 360));
+}

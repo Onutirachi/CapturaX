@@ -133,6 +133,13 @@ pub enum UserEvent {
         asked: Instant,
         frame: Option<Arc<crate::render::Frame>>,
     },
+    /// The recorder's frame for recording screenshot `serial`, none when it gave none (recording
+    /// FR-036).
+    RecordingStill {
+        serial: u64,
+        asked: Instant,
+        still: Option<capture::Still>,
+    },
     /// The screenshot worker is done with screenshot `serial` (screenshot FR-008).
     Written {
         serial: u64,
@@ -1489,6 +1496,7 @@ impl App {
         log::info!("hotkeys: {action} pressed");
         match action {
             crate::hotkeys::SCREENSHOT => self.request_screenshot(),
+            crate::hotkeys::RECORDING_SCREENSHOT => self.request_recording_screenshot(),
             crate::hotkeys::RECORD => self.record_key_pressed(),
             _ => {}
         }
@@ -1524,6 +1532,42 @@ impl App {
         }
     }
 
+    /// The recording screenshot (recording FR-036, research R18): the recording's next frame at
+    /// its own size, saved as a screenshot is (PNG, clipboard, notice, flash, sound); "Not
+    /// recording" when nothing records.
+    fn request_recording_screenshot(&mut self) {
+        let recorder = match &self.recordings.running {
+            Some(running) if self.recordings.machine.is_recording() => &running.recorder,
+            _ => {
+                log::info!("screenshot: not recording");
+                self.event_notice(crate::notices::EventNotice::NotRecording);
+                return;
+            }
+        };
+        match self.screenshots.request(true) {
+            Err(refused) => log::info!("screenshot: recording's not taken ({refused:?})"),
+            Ok(crate::screenshot::Command::Take(serial)) => {
+                let asked = Instant::now();
+                let proxy = self.proxy.clone();
+                recorder.still(move |still| {
+                    let _ = proxy.send_event(UserEvent::RecordingStill { serial, asked, still });
+                });
+            }
+            Ok(command) => log::warn!("screenshot: unexpected {command:?}"),
+        }
+    }
+
+    /// The recorder answered recording screenshot `serial`.
+    fn recording_still(&mut self, serial: u64, asked: Instant, still: Option<capture::Still>) {
+        let Some(still) = still else {
+            log::info!("screenshot {serial}: no recording frame");
+            self.screenshots.not_taken(serial);
+            return;
+        };
+        self.inbox.flash();
+        self.shot_taken(serial, asked, crate::screenshot::Image::Still(still));
+    }
+
     /// The video thread answered screenshot `serial`.
     fn still(&mut self, serial: u64, asked: Instant, frame: Option<Arc<crate::render::Frame>>) {
         let Some(frame) = frame else {
@@ -1531,6 +1575,12 @@ impl App {
             self.screenshots.not_taken(serial);
             return;
         };
+        self.shot_taken(serial, asked, crate::screenshot::Image::Frame(frame));
+    }
+
+    /// Screenshot `serial`'s image came: the sound now, then the worker writes and copies it.
+    fn shot_taken(&mut self, serial: u64, asked: Instant, image: crate::screenshot::Image) {
+        let mut image = Some(image);
         // Until the answer reached the event loop; the worker logs it with the rest.
         let taken = asked.elapsed();
         // The folder and the file name's time are the ones at the frame's arrival.
@@ -1545,9 +1595,12 @@ impl App {
                     }
                 }
                 crate::screenshot::Command::Write(serial) => {
+                    let Some(frame) = image.take() else {
+                        continue;
+                    };
                     let job = crate::screenshot::Job {
                         serial,
-                        frame: frame.clone(),
+                        frame,
                         taken,
                         folder: folder.clone(),
                         time,
@@ -3128,6 +3181,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.reset_menus();
             }
             UserEvent::Still { serial, asked, frame } => self.still(serial, asked, frame),
+            UserEvent::RecordingStill { serial, asked, still } => self.recording_still(serial, asked, still),
             UserEvent::Written { serial, written } => {
                 let notice = self.screenshots.written(serial, written);
                 self.event_notice(notice);

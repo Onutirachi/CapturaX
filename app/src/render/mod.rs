@@ -245,6 +245,17 @@ impl Inbox {
         self.wake.notify_one();
     }
 
+    /// From the main thread: a recording screenshot was taken (recording FR-036): the flash runs
+    /// as for a screenshot, when the window is on screen.
+    pub fn flash(&self) {
+        let mut state = self.lock();
+        if state.on_screen() {
+            state.flash_at = Some(Instant::now());
+            drop(state);
+            self.wake.notify_one();
+        }
+    }
+
     /// From the main thread: screenshot `serial` wants the next frame presented, or the next one
     /// that arrives while the window is not on screen (research R1). `reply` gets it, or `None`
     /// when no frame comes within [`STILL_LIMIT`] or the source closes first. One frame answers one

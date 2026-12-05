@@ -128,6 +128,8 @@ pub enum EventNotice {
     RecordingRefused(crate::recording::Refusal),
     /// The recording's pipeline did not start (FR-025 edge case).
     RecordingNotStarted(record::pipeline::RecordError),
+    /// The recording screenshot's key while nothing records (FR-036).
+    NotRecording,
 }
 
 /// Why a screenshot was not saved or not taken, in a few words (data-model.md "Outcome").
@@ -157,6 +159,7 @@ impl EventNotice {
             Self::RecordingSaved(saved) if saved.reason.is_none() && saved.missing.is_zero() => "recording-saved",
             Self::RecordingSaved(_) => "recording-ended",
             Self::RecordingRefused(_) | Self::RecordingNotStarted(_) => "recording-failed",
+            Self::NotRecording => "failed",
         }
     }
 
@@ -182,6 +185,7 @@ impl EventNotice {
                 RecordError::EncoderFailed => texts.get_recording_encoder_failed(),
                 other => texts.invoke_recording_not_started(error_text(texts, other)),
             },
+            Self::NotRecording => texts.get_notice_not_recording(),
         }
     }
 
@@ -207,6 +211,7 @@ impl EventNotice {
                 RecordError::EncoderFailed => Some(NoticeAction::RetryRecording),
                 RecordError::Other(_) => None,
             },
+            Self::NotRecording => None,
         }
     }
 }

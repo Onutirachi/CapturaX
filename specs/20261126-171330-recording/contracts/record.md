@@ -75,8 +75,9 @@ impl Recorder {
     /// research R2); none past the last source.
     pub fn audio(&self, source: usize) -> Option<AudioInput>;   // Clone + Send; push(samples, pts)
     pub fn set_volume(&self, source: usize, volume: f32);   // FR-022, from the next buffer
-    /// The next frame before the encoder, downloaded (FR-036, research R18; T063).
-    pub fn still(&self, on_still: impl FnOnce(capture::Still) + Send + 'static);
+    /// The next frame going into the encoder, downloaded and converted to sRGB (FR-036, research
+    /// R18; T063); None when no frame comes within 1 s (the recording ended).
+    pub fn still(&self, on_still: impl FnOnce(Option<capture::Still>) + Send + 'static);
     /// Halts the feeder and sends EOS into every `appsrc`; `Finished` follows (FR-028: within 2 s).
     pub fn stop(&self);
     pub fn stats(&self) -> RecordStats;           // contracts/stats.md

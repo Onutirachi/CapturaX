@@ -62,6 +62,8 @@ export global Texts {
     // Screenshot notices (screenshot FR-008), in the same balloon and system notifications, with
     // **Show** on a saved file and **Settings** when the folder failed.
     out property <string> notice-screenshot-saved: @tr("Screenshot saved");
+    // The recording screenshot's key while nothing records (recording FR-036).
+    out property <string> notice-not-recording: @tr("Not recording");
     out property <string> notice-screenshot-saved-not-copied: @tr("Screenshot saved, not copied");
     public pure function notice-screenshot-copied-not-saved(reason: string) -> string {
         @tr("Couldn't save the screenshot: {}. Copied to the clipboard", reason)

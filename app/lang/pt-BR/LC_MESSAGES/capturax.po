@@ -814,3 +814,6 @@ msgstr "Em uso no preview"
 
 msgid "Recording screenshot"
 msgstr "Captura da gravação"
+
+msgid "Not recording"
+msgstr "Não está gravando"
