@@ -2,7 +2,7 @@
 // layout, over a video stand-in, with the dock's Record button (its popover opens to its left)
 // and the lock mark beside them. The buttons switch the recording on and off, the start under way,
 // show View in preview and its toggle, empty the device list (the grips drag, but the rows go back:
-// Rust moves them), show the Add sheets and switch the
+// Rust moves them), show the Add sheets and Choose apps and switch the
 // theme. Sample texts are plain strings: previews are left out of the translation check.
 import { Theme } from "../theme.slint";
 import { RecordPanel, Record, RecordDevice, RecordAudioSource, RecordCard, LockMark, RecordCategory, RecordSheet } from "../components/record-panel.slint";
@@ -85,10 +85,11 @@ export component RecordPanelPreview inherits Window {
             { name: "Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)", input: true },
         ];
         Record.app-rows = [
-            { name: "Google Chrome", letter: "G", state: "playing" },
+            { name: "Google Chrome", letter: "G", state: "playing", in-system: true },
             { name: "Spotify", icon: @image-url("../assets/icons/apps.svg"), state: "playing", added: true },
-            { name: "foobar2000", letter: "F", state: "open" },
-            { name: "OBS Studio", letter: "O", state: "closed" },
+            { name: "Discord", letter: "D", state: "open" },
+            { name: "foobar2000", letter: "F", state: "open", in-system: true },
+            { name: "OBS Studio", letter: "O", state: "closed", in-system: true },
         ];
         Record.category = RecordCategory.audio;
     }
@@ -193,10 +194,12 @@ export component RecordPanelPreview inherits Window {
             }
         }
         Switch {
-            label: Record.sheet == RecordSheet.none ? "Add device" : Record.sheet == RecordSheet.devices ? "Add app" : "No sheet";
+            label: Record.sheet == RecordSheet.none ? "Add device" : Record.sheet == RecordSheet.devices ? "Add app"
+                : Record.sheet == RecordSheet.apps ? "Choose apps" : "No sheet";
             clicked => {
                 Record.sheet = Record.sheet == RecordSheet.none ? RecordSheet.devices
-                    : Record.sheet == RecordSheet.devices ? RecordSheet.apps : RecordSheet.none;
+                    : Record.sheet == RecordSheet.devices ? RecordSheet.apps
+                    : Record.sheet == RecordSheet.apps ? RecordSheet.choose : RecordSheet.none;
             }
         }
         Switch {

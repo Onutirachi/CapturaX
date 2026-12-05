@@ -345,7 +345,7 @@ pub struct AudioRows {
     /// The **Add device** sheet: every input of the computer in the system's order, those in the
     /// list marked (FR-017); nothing is added by itself (FR-018).
     pub inputs: Vec<InputRow>,
-    /// The **Add app** sheet: the known apps as Choose apps lists them (FR-017, FR-020).
+    /// The **Add app** sheet and Choose apps: the known apps (FR-017, FR-020).
     pub apps: Vec<AppRow>,
     /// 8 sources counting System: both buttons are disabled ("Up to 8 sources").
     pub full: bool,
@@ -359,13 +359,17 @@ pub struct InputRow {
     pub listed: bool,
 }
 
-/// An app of the **Add app** sheet (its icon found by key).
+/// An app of the **Add app** sheet and of Choose apps (its icon found by key).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppRow {
     pub app: AppChoice,
     pub state: KnownState,
-    /// In the list already: its check shows, a click takes it out.
+    /// In the list already: its check shows in Add app, a click takes it out; Choose apps tags it
+    /// **Own track** with its switch off and disabled.
     pub own_track: bool,
+    /// Choose apps' switch (FR-020): on when System records it (neither excluded nor with its own
+    /// track).
+    pub in_system: bool,
 }
 
 /// An app to add (FR-017), by its key (research R13).
@@ -440,6 +444,7 @@ pub fn audio_rows(inputs: &[InputChoice], known: &[KnownApp], settings: &Setting
                 },
                 state: app.state,
                 own_track: app.own_track,
+                in_system: !app.own_track && !r.exclude.contains(&app.key),
             })
             .collect(),
         full: r.sources.len() >= RECORD_SOURCES_LIMIT,
@@ -539,6 +544,43 @@ pub fn remove_source(r: &mut Recording, index: usize) -> bool {
     }
     r.sources.remove(index);
     true
+}
+
+/// Choose apps' switch (FR-020): on takes the app's key out of `recording.exclude`, off puts it
+/// in. Refused for an app with its own track (its switch is disabled). True when it changed.
+pub fn set_in_system(r: &mut Recording, key: &str, on: bool) -> bool {
+    if key.is_empty() || listed(r, AudioSourceKind::App, key) {
+        return false;
+    }
+    let excluded = r.exclude.iter().any(|k| k == key);
+    match (on, excluded) {
+        (true, true) => r.exclude.retain(|k| k != key),
+        (false, false) => r.exclude.push(key.to_string()),
+        _ => return false,
+    }
+    true
+}
+
+/// An app typed or picked in Choose apps (FR-020): it joins the list switched off (its key in
+/// `recording.exclude`), its name saved with the known apps when they do not have it. True when
+/// the settings changed.
+pub fn exclude_app(r: &mut Recording, app: &AppChoice) -> bool {
+    if app.key.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    if !r.apps.iter().any(|known| known.key == app.key) {
+        r.apps.push(settings::KnownApp {
+            key: app.key.clone(),
+            name: app.name.clone(),
+        });
+        changed = true;
+    }
+    if !listed(r, AudioSourceKind::App, &app.key) && !r.exclude.contains(&app.key) {
+        r.exclude.push(app.key.clone());
+        changed = true;
+    }
+    changed
 }
 
 /// Moves the source at `from` to `to` in the list, and so its track (FR-016: dragged by its grip,
@@ -1093,6 +1135,84 @@ mod tests {
         settings.recording.sources[0].volume = 40;
         assert!(move_source(&mut settings.recording, 0, 1));
         assert_eq!(settings.recording.sources[1].volume, 40);
+    }
+
+    /// Choose apps' rows as (key, own track, switch on).
+    fn switches(rows: &AudioRows) -> Vec<(&str, bool, bool)> {
+        rows.apps
+            .iter()
+            .map(|a| (a.app.key.as_str(), a.own_track, a.in_system))
+            .collect()
+    }
+
+    #[test]
+    fn choose_apps_switches_follow_the_exclusions_and_own_tracks() {
+        let mut settings = Settings::default();
+        settings.recording.exclude = vec!["discord".into()];
+        settings.recording.sources = vec![app_source("spotify", "Spotify")];
+        let now = [
+            running("chrome", "Google Chrome", AppState::Playing),
+            running("discord", "Discord", AppState::Open),
+        ];
+        let rows = |settings: &Settings| {
+            let known = known_apps(&now, &settings.recording, |_| None);
+            audio_rows(&[], &known, settings)
+        };
+        assert_eq!(
+            switches(&rows(&settings)),
+            [
+                ("chrome", false, true),
+                ("discord", false, false),
+                ("spotify", true, false)
+            ]
+        );
+        // Off, then on again; twice the same does nothing.
+        assert!(set_in_system(&mut settings.recording, "chrome", false));
+        assert!(!set_in_system(&mut settings.recording, "chrome", false));
+        assert_eq!(settings.recording.exclude, ["discord", "chrome"]);
+        assert!(set_in_system(&mut settings.recording, "discord", true));
+        assert!(!set_in_system(&mut settings.recording, "discord", true));
+        assert_eq!(settings.recording.exclude, ["chrome"]);
+        // An app with its own track keeps its switch off and disabled: refused.
+        assert!(!set_in_system(&mut settings.recording, "spotify", false));
+        assert!(!set_in_system(&mut settings.recording, "spotify", true));
+        assert_eq!(settings.recording.exclude, ["chrome"]);
+        assert_eq!(
+            switches(&rows(&settings)),
+            [
+                ("chrome", false, false),
+                ("discord", false, true),
+                ("spotify", true, false)
+            ]
+        );
+        assert_eq!(rows(&settings).excluded, "Chrome");
+    }
+
+    #[test]
+    fn a_typed_app_joins_choose_apps_switched_off() {
+        let mut settings = Settings::default();
+        let app = AppChoice {
+            key: "game".into(),
+            name: "Some Game".into(),
+        };
+        assert!(exclude_app(&mut settings.recording, &app));
+        // Twice: nothing more.
+        assert!(!exclude_app(&mut settings.recording, &app));
+        assert_eq!(settings.recording.exclude, ["game"]);
+        let known = known_apps(&[], &settings.recording, |_| None);
+        let rows = audio_rows(&[], &known, &settings);
+        assert_eq!(switches(&rows), [("game", false, false)]);
+        assert_eq!(rows.apps[0].app.name, "Some Game");
+        assert_eq!(rows.apps[0].state, KnownState::Closed);
+        assert_eq!(rows.excluded, "Some Game");
+        // An empty key is refused.
+        assert!(!exclude_app(
+            &mut settings.recording,
+            &AppChoice {
+                key: String::new(),
+                name: String::new()
+            }
+        ));
     }
 
     fn filled(width: u32, height: u32, pixel: [u8; 4]) -> Rgba {

@@ -2640,6 +2640,14 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     record.on_app_typed(move |text| on(UserEvent::RecordAudio(AudioUi::TypedApp(text.into()))));
     let on = send.clone();
     record.on_app_browse(move || on(UserEvent::RecordAudio(AudioUi::Browse)));
+    let on = send.clone();
+    record.on_app_switched(move |index, on_| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::InSystem(index, on_)));
+        }
+    });
+    let on = send.clone();
+    record.on_app_excluded(move |text| on(UserEvent::RecordAudio(AudioUi::ExcludedApp(text.into()))));
     let cards = |ui: CardsUi| UserEvent::RecordCards(record_cards::CardsEvent::Ui(ui));
     let on = send.clone();
     record.on_view_changed(move || on(cards(CardsUi::ViewChanged)));

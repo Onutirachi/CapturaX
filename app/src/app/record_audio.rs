@@ -1,6 +1,6 @@
-//! The Record panel's Audio category (recording T029, T053, T053b, FR-016–FR-018, FR-021,
-//! FR-022): System's switch and volume, the sources the user added with their tracks, volumes and
-//! remove buttons, their order, and the **Add device** and **Add app** sheets. Every change is
+//! The Record panel's Audio category (recording T029, T053, T053b, T054, FR-016–FR-022): System's
+//! switch and volume, the sources the user added with their tracks, volumes and remove buttons,
+//! their order, and the **Add device**, **Add app** and **Choose apps** sheets. Every change is
 //! saved; while recording only the volumes change, and a recorded source's volume reaches the file
 //! at once (`Recorder::set_volume`). The rows come from app/src/record_panel.rs.
 //!
@@ -38,7 +38,11 @@ pub enum AudioUi {
     AddApp(usize),
     /// Add app's field: an executable name or path.
     TypedApp(String),
-    /// Add app's Browse…: the dialog opens.
+    /// Choose apps' switch on a row of the apps (FR-020): on = in System.
+    InSystem(usize, bool),
+    /// Choose apps' field: the app joins switched off.
+    ExcludedApp(String),
+    /// Browse… in Add app or Choose apps: the dialog opens.
     Browse,
     /// The dialog's answer: the executable picked, None when cancelled.
     Picked(Option<PathBuf>),
@@ -245,6 +249,7 @@ impl App {
                     }
                     .into(),
                     added: r.own_track,
+                    in_system: r.in_system,
                 })
                 .collect(),
             |m| record.set_app_rows(m),
@@ -296,12 +301,31 @@ impl App {
                     self.add_app(&app);
                 }
             }
+            AudioUi::InSystem(index, on) if idle => {
+                let Some(row) = self.record_audio.as_ref().and_then(|rows| rows.apps.get(index)) else {
+                    return;
+                };
+                let key = row.app.key.clone();
+                self.edit_audio(|r| {
+                    record_panel::set_in_system(r, &key, on);
+                });
+            }
+            AudioUi::ExcludedApp(text) if idle => {
+                if let Some(app) = typed_app(&text) {
+                    self.exclude_app(&app);
+                }
+            }
             AudioUi::Browse if idle => self.browse_app(),
             AudioUi::Picked(picked) => {
                 self.record_apps.browsing = false;
                 let app = picked.and_then(|path| typed_app(&path.to_string_lossy()));
                 if let Some(app) = app.filter(|_| idle) {
-                    self.add_app(&app);
+                    // The sheet that opened the dialog: Choose apps excludes, Add app adds.
+                    if Record::get(&self.ui.app).get_sheet() == RecordSheet::Choose {
+                        self.exclude_app(&app);
+                    } else {
+                        self.add_app(&app);
+                    }
                 }
             }
             // Locked while recording (FR-004).
@@ -311,6 +335,8 @@ impl App {
             | AudioUi::AddInput(_)
             | AudioUi::AddApp(_)
             | AudioUi::TypedApp(_)
+            | AudioUi::InSystem(..)
+            | AudioUi::ExcludedApp(_)
             | AudioUi::Browse => {}
         }
         self.show_record_audio();
@@ -319,6 +345,12 @@ impl App {
     fn add_app(&mut self, app: &AppChoice) {
         self.edit_audio(|r| {
             record_panel::add_app(r, app);
+        });
+    }
+
+    fn exclude_app(&mut self, app: &AppChoice) {
+        self.edit_audio(|r| {
+            record_panel::exclude_app(r, app);
         });
     }
 

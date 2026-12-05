@@ -764,6 +764,15 @@ msgstr "Todas as fontes juntas"
 msgid "Move {}"
 msgstr "Mover {}"
 
+msgid "Apps in system audio"
+msgstr "Apps no áudio do sistema"
+
+msgid "Apps switched off stay out of the recording"
+msgstr "Os desligados ficam fora da gravação"
+
+msgid "Own track"
+msgstr "Faixa própria"
+
 msgid "Up to 8 sources"
 msgstr "Até 8 fontes"
 

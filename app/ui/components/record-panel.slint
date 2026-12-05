@@ -23,8 +23,8 @@ import { Slider } from "slider-button.slint";
 
 export enum RecordCategory { source, audio, quality }
 
-// The sheet over the Audio category (FR-017, FR-020): none, Add device or Add app.
-export enum RecordSheet { none, devices, apps }
+// The sheet over the Audio category (FR-017, FR-020): none, Add device, Add app or Choose apps.
+export enum RecordSheet { none, devices, apps, choose }
 
 // A source of the Audio list (FR-016), set by Rust (app/src/record_panel.rs): its name, its kind
 // (an app, else an input), an app's icon, or the letter of its tile when it has none, its
@@ -153,7 +153,9 @@ export global Record {
     callback app-typed(string);
     callback app-browse();
     // System's apps button: Choose apps opens over the panel (FR-020).
-    callback choose-apps();
+    // Choose apps' switch on a row of `app-rows` (FR-020), and its field's app (joins switched off).
+    callback app-switched(int, bool);
+    callback app-excluded(string);
     // The category shown, the last one used: set by Rust at start from `recording.category` and
     // changed here, each change reported to Rust, which saves it.
     in-out property <RecordCategory> category: RecordCategory.source;
@@ -913,7 +915,7 @@ component SystemRow inherits Row {
                 filled: true;
                 icon: @image-url("../assets/icons/apps.svg");
                 tooltip: @tr("Choose apps");
-                clicked => { Record.choose-apps(); }
+                clicked => { Record.sheet = RecordSheet.choose; }
             }
         }
 
@@ -1776,14 +1778,17 @@ export component RecordPanel inherits PanelShell {
         height: root.height;
         top: root.content-y;
         footer-height: root.footer-height;
-        heading: Record.sheet == RecordSheet.devices ? @tr("Add device") : @tr("Add app");
+        heading: Record.sheet == RecordSheet.devices ? @tr("Add device")
+            : Record.sheet == RecordSheet.choose ? @tr("Apps in system audio") : @tr("Add app");
         line: Record.sheet == RecordSheet.devices ? @tr("The computer's audio inputs. Each records on its own track.")
+            : Record.sheet == RecordSheet.choose ? @tr("Apps switched off stay out of the recording")
             : @tr("The app's sound records on its own track and leaves System.");
         rows: Record.sheet == RecordSheet.devices ? Record.input-rows : Record.app-rows;
         corner: root.radius;
         full: Record.sources-full;
         enabled: !Record.recording;
-        field: Record.sheet == RecordSheet.apps;
+        field: Record.sheet != RecordSheet.devices;
+        switches: Record.sheet == RecordSheet.choose;
         init => { self.focus(); }
         picked(index) => {
             if (Record.sheet == RecordSheet.devices) {
@@ -1792,7 +1797,14 @@ export component RecordPanel inherits PanelShell {
                 Record.app-added(index);
             }
         }
-        typed(text) => { Record.app-typed(text); }
+        switched(index, on) => { Record.app-switched(index, on); }
+        typed(text) => {
+            if (Record.sheet == RecordSheet.choose) {
+                Record.app-excluded(text);
+            } else {
+                Record.app-typed(text);
+            }
+        }
         browse => { Record.app-browse(); }
         done => { Record.sheet = RecordSheet.none; }
     }

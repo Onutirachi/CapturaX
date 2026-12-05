@@ -1,12 +1,13 @@
 // The sheets over the Record panel's Audio category (recording FR-016, FR-017, FR-020; the mockup
 // page "CapturaX Adicionar Fontes"): one frame (heading, line, list, footer with Done) for **Add
-// device**, **Add app** and Choose apps (T054), their rows, and a source's icon: an app's image,
-// else a tile with its name's first letter, or the microphone for an input.
+// device**, **Add app** and **Choose apps**, their rows, and a source's icon: an app's image, else
+// a tile with its name's first letter, or the microphone for an input.
 import { Theme } from "../theme.slint";
 import { Rows, Row } from "panel-rows.slint";
 import { Tag } from "tag.slint";
 import { FocusRing } from "focus-ring.slint";
 import { ActionButton } from "action-button.slint";
+import { Toggle } from "toggle.slint";
 
 // An app without an icon of its own (FR-016): a gray tile (the tags' neutral) with its name's
 // first letter.
@@ -61,7 +62,8 @@ export component SourceIcon inherits Rectangle {
 }
 
 // A row of a sheet, set by Rust (app/src/app/record_audio.rs): its name and icon; an app's state
-// (`playing`, `open`, `closed`, empty for an input); `added` when it is in the list already.
+// (`playing`, `open`, `closed`, empty for an input); `added` when it is in the list already (in
+// Choose apps: the app has its own track); `in-system`, Choose apps' switch.
 export struct AudioSheetRow {
     name: string,
     input: bool,
@@ -69,6 +71,21 @@ export struct AudioSheetRow {
     letter: string,
     state: string,
     added: bool,
+    in-system: bool,
+}
+
+// An app's state tag (FR-017, FR-020).
+component StateTag inherits VerticalLayout {
+    in property <string> state;
+
+    alignment: center;
+
+    Tag {
+        // "Open" is also a verb elsewhere: the app states have their own context.
+        value: root.state == "playing" ? @tr("app state" => "Playing")
+            : root.state == "open" ? @tr("app state" => "Open") : @tr("app state" => "Closed");
+        kind: root.state == "playing" ? "accent" : root.state == "open" ? "rate" : "faint";
+    }
 }
 
 // A row of the Add sheets: a click (or Enter, Space) adds it, or takes it out when it is in the
@@ -136,14 +153,8 @@ component SheetItem inherits Row {
             spacing: 6px;
             alignment: end;
 
-            if root.item.state != "": VerticalLayout {
-                alignment: center;
-                Tag {
-                    // "Open" is also a verb elsewhere: the app states have their own context.
-                    value: root.item.state == "playing" ? @tr("app state" => "Playing")
-                        : root.item.state == "open" ? @tr("app state" => "Open") : @tr("app state" => "Closed");
-                    kind: root.item.state == "playing" ? "accent" : root.item.state == "open" ? "rate" : "faint";
-                }
+            if root.item.state != "": StateTag {
+                state: root.item.state;
             }
         }
 
@@ -165,6 +176,75 @@ component SheetItem inherits Row {
         focused: focus.has-focus;
         radius: Theme.radius-s;
         offset: -Theme.focus-ring;
+    }
+}
+
+// A row of Choose apps (FR-020): the app's icon and name, its tags (**Own track** when it has a
+// source of its own, then its state) and its switch (on: in System); an app with its own track has
+// its switch off and disabled. Locked while recording (FR-004).
+component SwitchItem inherits Row {
+    in property <AudioSheetRow> item;
+    in property <bool> enabled;
+    callback switched(bool);
+
+    height: Rows.height;
+    hovered: area.has-hover;
+    forward-focus: toggle;
+
+    area := TouchArea {}
+
+    HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            SourceIcon {
+                input: false;
+                icon: root.item.icon;
+                letter: root.item.letter;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.name;
+            color: Theme.c.text;
+            font-size: Rows.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+
+            if root.item.added: VerticalLayout {
+                alignment: center;
+                Tag {
+                    value: @tr("Own track");
+                    kind: "custom";
+                }
+            }
+
+            if root.item.state != "": StateTag {
+                state: root.item.state;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            toggle := Toggle {
+                held: true;
+                checked: root.item.in-system && !root.item.added;
+                enabled: root.enabled && !root.item.added;
+                label: root.item.name;
+                toggled(on) => { root.switched(on); }
+            }
+        }
     }
 }
 
@@ -224,10 +304,13 @@ export component AudioSheet inherits Rectangle {
     // False while recording (FR-004): nothing is added.
     in property <bool> enabled: true;
     in property <bool> field;
+    // Choose apps: the rows have switches instead of checks (`switched`), and nothing is full.
+    in property <bool> switches;
     // The space above the heading (under the panel's close control) and the footer's height.
     in property <length> top: 52px;
     in property <length> footer-height: 72px;
     callback picked(int);
+    callback switched(int, bool);
     callback typed(string);
     callback browse();
     callback done();
@@ -273,19 +356,26 @@ export component AudioSheet inherits Rectangle {
                     wrap: word-wrap;
                 }
 
-                if root.full: Text {
+                if root.full && !root.switches: Text {
                     text: @tr("Up to 8 sources counting System.");
                     color: Theme.c.text-muted;
                     font-size: Theme.text-m;
                 }
             }
 
-            for row[index] in root.rows: SheetItem {
+            for row[index] in root.switches ? [] : root.rows: SheetItem {
                 item: row;
                 enabled: root.enabled;
                 full: root.full;
                 last: index == root.rows.length - 1;
                 picked => { root.picked(index); }
+            }
+
+            for row[index] in root.switches ? root.rows : []: SwitchItem {
+                item: row;
+                enabled: root.enabled;
+                last: index == root.rows.length - 1;
+                switched(on) => { root.switched(index, on); }
             }
         }
     }
@@ -301,7 +391,7 @@ export component AudioSheet inherits Rectangle {
 
         if root.field: ExecutableField {
             horizontal-stretch: 1;
-            enabled: root.enabled && !root.full;
+            enabled: root.enabled && (root.switches || !root.full);
             text <=> root.entry;
             accepted => {
                 if (root.entry != "") {
@@ -313,13 +403,13 @@ export component AudioSheet inherits Rectangle {
 
         if root.field: ActionButton {
             label: @tr("Browse…");
-            enabled: root.enabled && !root.full;
+            enabled: root.enabled && (root.switches || !root.full);
             clicked => { root.browse(); }
         }
 
         if root.field: ActionButton {
             label: @tr("Add");
-            enabled: root.enabled && !root.full && root.entry != "";
+            enabled: root.enabled && (root.switches || !root.full) && root.entry != "";
             clicked => {
                 root.typed(root.entry);
                 root.entry = "";
