@@ -153,6 +153,12 @@ pub fn set_taskbar_recording(window: &Window, recording: bool, description: &str
 ```rust
 pub fn videos_folder() -> Option<PathBuf>;              // FOLDERID_Videos / XDG_VIDEOS_DIR
 pub fn free_space(folder: &Path) -> Option<u64>;        // bytes available to the user
+// An executable for Add app and Choose apps (FR-017, FR-020): Windows `IFileOpenDialog` filtered
+// on `.exe`, Linux the portal's file chooser (any file); `done` gets None when cancelled. As
+// `pick_folder`: false when the dialog could not open.
+pub fn pick_executable(owner: &Window, done: impl FnOnce(Option<PathBuf>) + Send + 'static) -> bool;
+// The name shown for an executable picked by path: Windows its `FileDescription`, else None.
+pub fn executable_name(path: &Path) -> Option<String>;
 ```
 
 `files::show_in_folder` (spec #5) is reused for **Show** (FR-032).

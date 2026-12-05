@@ -57,10 +57,12 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
 - Q (2026-12-01): Show which GPU encodes (NVENC and the like)? → A: One item per format with a tag
   naming the encoder the app picked (NVIDIA, AMD, Intel, Software); no choice of GPU.
 - Q: Audio tracks? → A: Track 1 the mix, track 2 System, then one track per source in list order;
-  no track numbers and no checkboxes on screen.
+  no checkboxes on screen. Track numbers shown after all, in a **Track** column with a fixed
+  **Mix** row (maintainer, 2026-12-04, FR-016).
 - Q: Audio list? → A: **System** first, not removable, with a switch, its volume and an icon button
-  (the old app's apps icon) for **Choose apps**; then the added sources; **+ Add** always under the
-  last one. Each volume shows its %.
+  (the old app's apps icon) for **Choose apps**; then the added sources; **+ Add device** and
+  **+ Add app** side by side always under the last one (maintainer, 2026-12-04, replacing one
+  **+ Add** menu). Each volume shows its %.
 - Q: Choose apps? → A: One list, each app tagged **Playing**, **Open** or **Closed** on the right;
   an app with its own source also tagged **Own track**, its switch disabled.
 - Q: Screenshots while recording? → A: Three screenshot keys: preview (Ctrl+Shift+F8, as today),
@@ -112,7 +114,7 @@ Decisions taken with the maintainer before the spec, from five drawings and the 
 
 A user playing on the console through the preview wants to record the session. They click the
 Record button on the right dock, see the Record panel with the card already chosen and the card's
-audio in the list (added once with **+ Add**, then kept), and press **Start**. The panel closes by
+audio in the list (added once with **Add device**, then kept), and press **Start**. The panel closes by
 itself once recording begins, and they keep playing; the preview is exactly as fast as before.
 Later they press Ctrl+Shift+F10, the recording stops, and a notice offers to show the file in
 Videos/CapturaX. Next time, with everything set up, Ctrl+Shift+F10 alone starts and stops it.
@@ -197,7 +199,7 @@ record a whole screen; check the files and **View in preview**.
 A user records a game and wants the game's sound and their microphone, but not Discord. The
 **Audio** category lists **System** (on) and the card's audio, which they added
 before; they switch Discord off in **Choose apps** (remembered from then on) and add their
-microphone with **+ Add**. In the file, track 1 has everything mixed, track 2 the system sound,
+microphone with **Add device**. In the file, track 1 has everything mixed, track 2 the system sound,
 track 3 the card and track 4 the microphone, each named.
 
 **Why this priority**: sound makes a recording usable, but a device with the card's audio added as
@@ -211,13 +213,14 @@ recording; open the file in an editor and check each track.
 1. **Given** the Audio category, **When** it opens, **Then** **System** is the first row, with its
    switch, the apps icon button, its volume in % and, once an app is switched off, the line
    "Except Discord"; it has no remove button.
-2. **Given** the list, **When** the user presses **+ Add**, **Then** a menu lists the audio inputs
-   and the apps; the chosen one joins the list above **+ Add**, with its volume and a remove
-   button. An app added this way leaves System.
+2. **Given** the list, **When** the user presses **Add device** or **Add app**, **Then** a sheet
+   over the panel lists the audio inputs or the apps; each one clicked joins the list above the
+   buttons, with its volume and a remove button, and the sheet stays open until **Done**. An app
+   added this way leaves System. An app not listed is added by its executable name or path.
 3. **Given** the user presses the apps icon, **When** **Choose apps** opens, **Then** it lists the
    apps with a tag **Playing**, **Open** or **Closed** on the right and a switch; every app is on
    until the user switches it off (no app is left out by default); an app with its own source shows **Own track** and a disabled switch; a field accepts an
-   executable name.
+   executable name or path, and **Browse…** picks the executable in a system dialog.
 4. **Given** recording runs, **When** the user moves a volume, **Then** the change is heard in the
    file within 200 ms; everything else in the panel is locked.
 5. **Given** a finished file, **When** it is opened in a video editor, **Then** track 1 is the mix,
@@ -334,9 +337,11 @@ them with a game focused.
 - An app with its own source is not running: its track is silent.
 - The Linux system picker is cancelled: nothing changes. The system ends the sharing while
   recording (its indicator's stop): the recording ends, as for a closed window.
-- 8 sources reached: **+ Add** is disabled with the tooltip "Up to 8 sources".
-- Nothing to add (every input is in the list, or there is none): **+ Add** is disabled with the
-  tooltip "No inputs" (maintainer, 2026-12-02; US3 adds the apps to what it offers).
+- 8 sources reached: **Add device** and **Add app** are disabled with the tooltip "Up to 8
+  sources".
+- The computer has no audio input: **Add device** is disabled with the tooltip "No inputs"
+  (maintainer, 2026-12-02). Every input already in the list: the sheet shows them all, each
+  tagged **In the list** (maintainer, 2026-12-04).
 - The window is 640 × 360: the panel uses the compact layout of the settings panel (icons only in
   the column) and stays usable.
 
@@ -447,15 +452,36 @@ them with a game focused.
 **Audio (F15–F17)**
 
 - **FR-016**: **Audio** MUST list, under the column heads **Source** and **Volume**: **System**
-  first (not removable), its line "Except <apps>" or "Off" (none while it is on and no app is
+  first (not removable), its icon, its line "Except <apps>" or "Off" (none while it is on and no app is
   switched off), the apps icon button (tooltip "Choose
-  apps"), its volume slider with the value in %, and its switch; then each added source (its name,
-  its kind "Input" or "App" under it, an app with its icon), its volume with % and a
-  remove button; then **+ Add**, always under the last source.
-- **FR-017**: **+ Add** MUST open a menu with an **Inputs** group (every audio input of the
-  computer not in the list, by name, with no automatic entry) and an **Apps** group (apps playing now or open, then ones seen before).
-  At most 8 sources counting System; at 8, **+ Add** is disabled with the tooltip "Up to 8 sources";
-  with nothing to add it is disabled with the tooltip "No inputs".
+  apps"), its volume slider with the value in %, and its switch; then each added source (its icon,
+  its name, its kind "Input" or "App" under it), its volume with % and a remove button; then
+  **+ Add device** and **+ Add app** side by side, always under the last source. Icons: System the
+  Tabler `squares` icon; an input the microphone icon (no tile); an app its executable's icon, or
+  when it has none a gray tile with its name's first letter (maintainer, 2026-12-04).
+  A **Track** column at the left gives each row its track in the file (FR-021): first a fixed
+  **Mix** row (track 1, the Tabler `stack-2` icon, the line "All sources together", no volume and
+  no switch), then System (2, or "–" while off: it is no track), then the sources in list order.
+  Each added source has a grip at its left: dragged (the app's grab hand, preview extras FR-015)
+  it moves the source in the list and so its track; Alt+Up and Alt+Down move the focused one;
+  Mix and System stay first; locked while recording (FR-004) (maintainer, 2026-12-04, mockup
+  "CapturaX Adicionar Fontes").
+- **FR-017**: **Add device** and **Add app** MUST each open a sheet over the panel, laid out as
+  **Choose apps** (FR-020), with **Done** to close it (maintainer, 2026-12-04, mockup "CapturaX
+  Adicionar Fontes"). **Add device**: the heading "Add device", the line "The computer's audio
+  inputs. Each records on its own track.", then every audio input of the computer by name with
+  its icon; one in the list shows a check, and clicking it again takes it out of the list
+  (maintainer, 2026-12-04); nothing is added by itself. **Add app**: the heading "Add app", the line "The app's sound records on its
+  own track and leaves System.", then the apps as in **Choose apps** (playing, open, then closed
+  ones seen playing before, each with its icon and its tag **Playing**, **Open** or **Closed**);
+  one in the list shows a check and a second click takes it out (no **Own track** tag here: it is
+  Choose apps' tag); a field takes an
+  executable name or path ("Executable or path, e.g. game.exe") with **Browse…** (a system dialog
+  picking an executable) and **Add**. A click adds the row's source at the end of the list at
+  100 % and the sheet stays open. The sheet keeps the panel's round corners. At most 8 sources counting System; at 8 both buttons are
+  disabled with the tooltip "Up to 8 sources" (an open sheet shows "Up to 8 sources counting
+  System." and adds nothing); **Add device** is disabled with the tooltip "No inputs" when the
+  computer has none. Both are locked while recording (FR-004).
 - **FR-018**: The Audio list MUST NOT follow the video source: choosing a device or a screen adds
   nothing by itself (a device's paired audio included; the user adds the card's audio as an
   input), and the sources the user added stay when the source changes and across restarts
@@ -475,11 +501,13 @@ them with a game focused.
   its name, on the right its tags (**Own track** when it has a source of its own; **Playing**,
   **Open** or **Closed**) and a switch (on: in System); an app with its own source has its switch
   off and disabled. Order: playing, open, closed. **Closed** apps are the ones seen playing before,
-  remembered across restarts. A field takes an executable name to add an app by hand. **Done**
+  remembered across restarts. A field takes an executable name or path to add an app by hand, with
+  **Browse…** to pick the executable in a system dialog; the app joins the list switched off. **Done**
   closes it.
 - **FR-021**: The file MUST have one audio track per source: track 1 the mix of all sources at
   their volumes, track 2 System when on, then the others in the list's order; each track named
-  after its source ("Mix", "System", the input's or app's name). No track numbers on screen.
+  after its source ("Mix", "System", the input's or app's name). The Audio list shows each
+  track's number (FR-016).
 - **FR-022**: Volumes MUST go from 0 to 100 % (default 100 %; System 100 %) and apply to the file
   within 200 ms, also while recording. A source's track and its share of the mix both follow its
   volume.

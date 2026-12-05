@@ -1,28 +1,163 @@
-//! The Record panel's Audio category (recording T029, FR-016–FR-018, FR-022): System's switch and
-//! volume, the sources the user added with their volumes and remove buttons, and **+ Add** with
-//! the inputs not in the list. Every change is saved; while recording only the volumes change,
-//! and a recorded source's volume reaches the file at once (`Recorder::set_volume`). The rows come
-//! from app/src/record_panel.rs.
+//! The Record panel's Audio category (recording T029, T053, FR-016–FR-018, FR-022): System's
+//! switch and volume, the sources the user added with their volumes and remove buttons, and the
+//! **Add device** and **Add app** sheets. Every change is saved; while recording only the volumes
+//! change, and a recorded source's volume reaches the file at once (`Recorder::set_volume`). The
+//! rows come from app/src/record_panel.rs.
+//!
+//! The app watcher runs while the panel is open: it lists the apps for **Add app** and remembers
+//! the ones seen playing (FR-020's Closed apps).
 
-use slint::Global;
+use std::collections::HashMap;
+use std::path::PathBuf;
 
-use super::App;
-use crate::record_panel::{self, InputChoice};
-use crate::ui::{MenuItem, Record, RecordAudioSource};
+use platform::apps::{App as RunningApp, AppWatcher};
+use platform::capture::Rgba;
+use settings::AudioSourceKind;
+use slint::{ComponentHandle, Global};
+
+use super::{App, UserEvent};
+use crate::record_panel::{self, AppChoice, InputChoice, KnownApp, KnownState};
+use crate::ui::{AudioSheetRow, Record, RecordAudioSource, RecordSheet};
+
+/// An app's icon in its source row and in the sheets, in logical pixels (audio-sheets.slint
+/// `SourceIcon`, record-panel.slint `AudioRow.icon`).
+const ICON: f32 = 24.0;
 
 /// What the Audio category asks (indexes into the rows last shown).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum AudioUi {
     System(bool),
     SystemVolume(u8),
     Volume(usize, u8),
     Remove(usize),
-    /// An input of **+ Add**'s menu.
-    Add(usize),
+    /// A row of the Add device sheet: added, or taken out when in the list.
+    AddInput(usize),
+    /// A row of the Add app sheet, as `AddInput`.
+    AddApp(usize),
+    /// Add app's field: an executable name or path.
+    TypedApp(String),
+    /// Add app's Browse…: the dialog opens.
+    Browse,
+    /// The dialog's answer: the executable picked, None when cancelled.
+    Picked(Option<PathBuf>),
+}
+
+/// The apps for the Audio category: the watcher while the panel is open, what it last reported
+/// and the icons made from it.
+#[derive(Default)]
+pub(super) struct RecordApps {
+    watcher: Option<AppWatcher>,
+    running: Vec<RunningApp>,
+    /// A closed app's icon by key, looked up once per run (`platform::apps::app_icon`).
+    closed_icons: HashMap<String, Option<Rgba>>,
+    /// Each known app's icon: the pixels it was made from and its image.
+    icons: HashMap<String, (Rgba, slint::Image)>,
+    /// The window's scale factor the icons were made for.
+    scale: f32,
+    /// The executable dialog is open (one at a time).
+    browsing: bool,
 }
 
 impl App {
-    /// Shows the Audio category when it changed: an input came or left, a choice was saved.
+    /// The panel opened or closed: the app watcher runs while it is open; a closed panel drops
+    /// its sheet.
+    pub(super) fn apps_view_changed(&mut self) {
+        let open = self.ui.app.get_record_open();
+        let apps = &mut self.record_apps;
+        if open && apps.watcher.is_none() {
+            let proxy = self.proxy.clone();
+            apps.watcher = Some(AppWatcher::start(move |running| {
+                let _ = proxy.send_event(UserEvent::RecordApps(running));
+            }));
+        } else if !open && apps.watcher.is_some() {
+            apps.watcher = None;
+            apps.running.clear();
+            Record::get(&self.ui.app).set_sheet(RecordSheet::None);
+            self.show_record_audio();
+        }
+    }
+
+    /// Escape over an open sheet closes the sheet, not the panel. True when it did.
+    pub(super) fn close_record_sheet(&mut self) -> bool {
+        let record = Record::get(&self.ui.app);
+        if !self.ui.app.get_record_open() || record.get_sheet() == RecordSheet::None {
+            return false;
+        }
+        record.set_sheet(RecordSheet::None);
+        self.request_redraw();
+        true
+    }
+
+    /// The watcher's list: the apps playing are remembered (saved), the rows follow.
+    pub(super) fn record_apps(&mut self, running: Vec<RunningApp>) {
+        if self.record_apps.watcher.is_none() {
+            return;
+        }
+        // Saved only when it changed (`Store::update`).
+        self.store.update(|s| {
+            record_panel::remember_playing(&mut s.recording, &running);
+        });
+        self.record_apps.running = running;
+        self.show_record_audio();
+    }
+
+    /// The known apps (running, saved, excluded, with their own source), a closed one's icon
+    /// looked up once.
+    fn known_apps(&mut self, settings: &settings::Settings) -> Vec<KnownApp> {
+        let RecordApps {
+            running, closed_icons, ..
+        } = &mut self.record_apps;
+        record_panel::known_apps(running, &settings.recording, |key| {
+            closed_icons
+                .entry(key.to_string())
+                .or_insert_with(|| platform::apps::app_icon(key))
+                .clone()
+        })
+    }
+
+    /// Makes the icons of apps new or changed, drops those no longer known; true when any changed.
+    fn keep_app_icons(&mut self, known: &[KnownApp]) -> bool {
+        let scale = self.ui.app.window().scale_factor();
+        let RecordApps {
+            icons, scale: made_for, ..
+        } = &mut self.record_apps;
+        let mut changed = false;
+        if *made_for != scale {
+            changed = !icons.is_empty();
+            icons.clear();
+            *made_for = scale;
+        }
+        let before = icons.len();
+        icons.retain(|key, (rgba, _)| {
+            known
+                .iter()
+                .any(|app| &app.key == key && app.icon.as_ref() == Some(&*rgba))
+        });
+        changed |= icons.len() != before;
+        let pixels = (ICON * scale).round() as u32;
+        for app in known {
+            let Some(icon) = &app.icon else { continue };
+            if icons.contains_key(&app.key) {
+                continue;
+            }
+            let image = super::record_cards::image(&record_panel::shrink_icon(icon, pixels));
+            icons.insert(app.key.clone(), (icon.clone(), image));
+            changed = true;
+        }
+        changed
+    }
+
+    /// An app's image, none when it has no icon (its letter tile shows).
+    fn app_image(&self, key: &str) -> slint::Image {
+        self.record_apps
+            .icons
+            .get(key)
+            .map(|(_, image)| image.clone())
+            .unwrap_or_default()
+    }
+
+    /// Shows the Audio category when it changed: an input or an app came or left, a choice was
+    /// saved.
     pub(super) fn show_record_audio(&mut self) {
         let inputs: Vec<InputChoice> = self
             .sound
@@ -39,7 +174,12 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        let rows = record_panel::audio_rows(&inputs, &self.store.get());
+        let settings = self.store.get();
+        let known = self.known_apps(&settings);
+        if self.keep_app_icons(&known) {
+            self.record_audio = None;
+        }
+        let rows = record_panel::audio_rows(&inputs, &known, &settings);
         if self.record_audio.as_ref() == Some(&rows) {
             return;
         }
@@ -48,28 +188,61 @@ impl App {
         record.set_system_volume(i32::from(rows.system_volume));
         record.set_excluded(rows.excluded.as_str().into());
         record.set_sources_full(rows.full);
+        record.set_no_inputs(rows.inputs.is_empty());
         crate::ui::sync_rows(
             &record.get_audio_sources(),
             rows.sources
                 .iter()
-                .map(|s| RecordAudioSource {
-                    name: s.name.as_str().into(),
-                    app: s.kind == settings::AudioSourceKind::App,
-                    volume: i32::from(s.volume),
+                .map(|s| {
+                    let app = s.kind == settings::AudioSourceKind::App;
+                    RecordAudioSource {
+                        name: s.name.as_str().into(),
+                        app,
+                        icon: if app { self.app_image(&s.id) } else { Default::default() },
+                        // Shown when the app has no icon of its own.
+                        letter: if app {
+                            record_panel::initial(&s.name).into()
+                        } else {
+                            Default::default()
+                        },
+                        volume: i32::from(s.volume),
+                    }
                 })
                 .collect(),
             |m| record.set_audio_sources(m),
         );
         crate::ui::sync_rows(
-            &record.get_inputs(),
+            &record.get_input_rows(),
             rows.inputs
                 .iter()
-                .map(|i| MenuItem {
-                    text: i.name.as_str().into(),
+                .map(|r| AudioSheetRow {
+                    name: r.input.name.as_str().into(),
+                    input: true,
+                    added: r.listed,
                     ..Default::default()
                 })
                 .collect(),
-            |m| record.set_inputs(m),
+            |m| record.set_input_rows(m),
+        );
+        crate::ui::sync_rows(
+            &record.get_app_rows(),
+            rows.apps
+                .iter()
+                .map(|r| AudioSheetRow {
+                    name: r.app.name.as_str().into(),
+                    input: false,
+                    icon: self.app_image(&r.app.key),
+                    letter: record_panel::initial(&r.app.name).into(),
+                    state: match r.state {
+                        KnownState::Playing => "playing",
+                        KnownState::Open => "open",
+                        KnownState::Closed => "closed",
+                    }
+                    .into(),
+                    added: r.own_track,
+                })
+                .collect(),
+            |m| record.set_app_rows(m),
         );
         self.record_audio = Some(rows);
         self.request_redraw();
@@ -84,23 +257,74 @@ impl App {
             AudioUi::Remove(index) if idle => self.store.update(|s| {
                 record_panel::remove_source(&mut s.recording, index);
             }),
-            AudioUi::Add(index) if idle => {
-                let Some(input) = self
-                    .record_audio
-                    .as_ref()
-                    .and_then(|rows| rows.inputs.get(index))
-                    .cloned()
-                else {
+            AudioUi::AddInput(index) if idle => {
+                let Some(row) = self.record_audio.as_ref().and_then(|rows| rows.inputs.get(index)) else {
                     return;
                 };
+                let (input, listed) = (row.input.clone(), row.listed);
                 self.store.update(|s| {
-                    record_panel::add_input(&mut s.recording, &input);
+                    if listed {
+                        record_panel::remove_listed(&mut s.recording, AudioSourceKind::Input, &input.id);
+                    } else {
+                        record_panel::add_input(&mut s.recording, &input);
+                    }
                 });
             }
+            AudioUi::AddApp(index) if idle => {
+                let Some(row) = self.record_audio.as_ref().and_then(|rows| rows.apps.get(index)) else {
+                    return;
+                };
+                let (app, listed) = (row.app.clone(), row.own_track);
+                if listed {
+                    self.store.update(|s| {
+                        record_panel::remove_listed(&mut s.recording, AudioSourceKind::App, &app.key);
+                    });
+                } else {
+                    self.add_app(&app);
+                }
+            }
+            AudioUi::TypedApp(text) if idle => {
+                if let Some(app) = typed_app(&text) {
+                    self.add_app(&app);
+                }
+            }
+            AudioUi::Browse if idle => self.browse_app(),
+            AudioUi::Picked(picked) => {
+                self.record_apps.browsing = false;
+                let app = picked.and_then(|path| typed_app(&path.to_string_lossy()));
+                if let Some(app) = app.filter(|_| idle) {
+                    self.add_app(&app);
+                }
+            }
             // Locked while recording (FR-004).
-            AudioUi::System(_) | AudioUi::Remove(_) | AudioUi::Add(_) => {}
+            AudioUi::System(_)
+            | AudioUi::Remove(_)
+            | AudioUi::AddInput(_)
+            | AudioUi::AddApp(_)
+            | AudioUi::TypedApp(_)
+            | AudioUi::Browse => {}
         }
         self.show_record_audio();
+    }
+
+    fn add_app(&mut self, app: &AppChoice) {
+        self.store.update(|s| {
+            record_panel::add_app(&mut s.recording, app);
+        });
+    }
+
+    /// Opens the system's dialog for an executable (FR-017); one at a time.
+    fn browse_app(&mut self) {
+        if self.record_apps.browsing {
+            return;
+        }
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        self.record_apps.browsing = platform::pick_executable(&window, move |picked| {
+            let _ = proxy.send_event(UserEvent::RecordAudio(AudioUi::Picked(picked)));
+        });
     }
 
     /// Saves System's volume and, while it is recorded, sends it to the recorder (FR-022).
@@ -128,4 +352,17 @@ impl App {
             running.recorder.set_volume(track, f32::from(volume) / 100.0);
         }
     }
+}
+
+/// The app a typed or picked executable names: [`record_panel::typed_app`], named by the
+/// executable's description when the text is the path of a file that has one (Windows).
+fn typed_app(text: &str) -> Option<AppChoice> {
+    let mut app = record_panel::typed_app(text)?;
+    let path = std::path::Path::new(text.trim().trim_matches('"').trim());
+    if path.is_file()
+        && let Some(name) = platform::executable_name(path)
+    {
+        app.name = name;
+    }
+    Some(app)
 }

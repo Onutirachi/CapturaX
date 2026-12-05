@@ -13,7 +13,8 @@ import { Tooltips, Side } from "tooltip.slint";
 import { PanelShell } from "panel-shell.slint";
 import { ActionButton } from "action-button.slint";
 import { Rows, Row, Tabs } from "panel-rows.slint";
-import { MenuItem, Menus } from "menu.slint";
+import { MenuItem } from "menu.slint";
+import { AudioSheet, AudioSheetRow, SourceIcon } from "audio-sheets.slint";
 import { Tag } from "tag.slint";
 import { FocusRing } from "focus-ring.slint";
 import { Toggle } from "toggle.slint";
@@ -22,11 +23,17 @@ import { Slider } from "slider-button.slint";
 
 export enum RecordCategory { source, audio, quality }
 
+// The sheet over the Audio category (FR-017, FR-020): none, Add device or Add app.
+export enum RecordSheet { none, devices, apps }
+
 // A source of the Audio list (FR-016), set by Rust (app/src/record_panel.rs): its name, its kind
-// (an app, else an input) and its volume, 0–100.
+// (an app, else an input), an app's icon, or the letter of its tile when it has none, and its
+// volume, 0–100.
 export struct RecordAudioSource {
     name: string,
     app: bool,
+    icon: image,
+    letter: string,
     volume: int,
 }
 
@@ -112,21 +119,32 @@ export global Record {
     in-out property <bool> devices-flag;
     callback device-picked(int);
     // The Audio category (FR-016–FR-018, FR-022), set by Rust from the settings: System's switch,
-    // volume and excluded apps' names ("Discord", empty for none); the added sources; the inputs
-    // **+ Add** offers (every input not in the list); `sources-full` at 8 sources counting System.
-    // The controls only ask: Rust saves each change and sets these again.
+    // volume and excluded apps' names ("Discord", empty for none); the added sources; the rows of
+    // the **Add device** sheet (every input of the computer) and of the **Add app** sheet (the
+    // known apps; FR-017); `no-inputs` when the computer has none; `sources-full` at 8 sources
+    // counting System. The controls only ask: Rust saves each change and sets these again.
     in-out property <bool> system: true;
     in-out property <int> system-volume: 100;
     in-out property <string> excluded;
     in-out property <[RecordAudioSource]> audio-sources;
-    in-out property <[MenuItem]> inputs;
+    in-out property <[AudioSheetRow]> input-rows;
+    in-out property <[AudioSheetRow]> app-rows;
+    in-out property <bool> no-inputs;
     in-out property <bool> sources-full;
+    // The sheet shown over the Audio category; Rust closes it when the panel closes and on Escape.
+    in-out property <RecordSheet> sheet: RecordSheet.none;
     callback system-toggled(bool);
     callback system-volume-changed(int);
     callback source-volume-changed(int, int);
     callback source-removed(int);
-    // The input at this index of `inputs` was chosen in **+ Add**'s menu.
+    // A row of the Add device or Add app sheet was clicked: added, or removed when in the list.
     callback input-added(int);
+    callback app-added(int);
+    // Add app's field: an executable name or path; Browse… opens the system's file dialog.
+    callback app-typed(string);
+    callback app-browse();
+    // System's apps button: Choose apps opens over the panel (FR-020).
+    callback choose-apps();
     // The category shown, the last one used: set by Rust at start from `recording.category` and
     // changed here, each change reported to Rust, which saves it.
     in-out property <RecordCategory> category: RecordCategory.source;
@@ -681,6 +699,8 @@ global AudioRow {
     out property <length> percent: 40px;
     out property <length> slot: 44px;
     out property <length> gap: 12px;
+    // An app source's icon before its name.
+    out property <length> icon: 24px;
 }
 
 // The Audio list's column heads (FR-016): Source over the names, Volume over the sliders.
@@ -782,9 +802,9 @@ component VolumeControl inherits HorizontalLayout {
     }
 }
 
-// System, the Audio list's first row (FR-016): its name and the line "Except <apps>" or "Off",
-// its volume (disabled while off) and its switch (locked while recording). The apps button comes
-// with US3 (T053).
+// System, the Audio list's first row (FR-016): its icon, its name and the line "Except <apps>"
+// or "Off", the apps button (Choose apps), its volume (disabled while off) and its switch (locked
+// while recording).
 component SystemRow inherits Row {
     height: max(Rows.height, layout.preferred-height);
     hovered: area.has-hover;
@@ -797,6 +817,18 @@ component SystemRow inherits Row {
         padding-top: Theme.gap-m;
         padding-bottom: Theme.gap-m;
         spacing: AudioRow.gap;
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: AudioRow.icon;
+                height: AudioRow.icon;
+                source: @image-url("../assets/icons/squares.svg");
+                colorize: Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
 
         VerticalLayout {
             horizontal-stretch: 1;
@@ -814,6 +846,19 @@ component SystemRow inherits Row {
                 color: Theme.c.text-muted;
                 font-size: Theme.text-m;
                 overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                size: 36px;
+                icon-size: 18px;
+                filled: true;
+                icon: @image-url("../assets/icons/apps.svg");
+                tooltip: @tr("Choose apps");
+                clicked => { Record.choose-apps(); }
             }
         }
 
@@ -843,8 +888,8 @@ component SystemRow inherits Row {
     }
 }
 
-// An added source (FR-016): its name, its kind under it, its volume, its remove button (locked
-// while recording).
+// An added source (FR-016): its icon (an input the microphone, an app its own or its letter
+// tile), its name, its kind under it, its volume, its remove button (locked while recording).
 component SourceRow inherits Row {
     in property <RecordAudioSource> source;
     callback volume-changed(int);
@@ -861,6 +906,17 @@ component SourceRow inherits Row {
         padding-top: Theme.gap-m;
         padding-bottom: Theme.gap-m;
         spacing: AudioRow.gap;
+
+        VerticalLayout {
+            alignment: center;
+
+            SourceIcon {
+                size: AudioRow.icon;
+                input: !root.source.app;
+                icon: root.source.icon;
+                letter: root.source.letter;
+            }
+        }
 
         VerticalLayout {
             horizontal-stretch: 1;
@@ -909,46 +965,20 @@ component SourceRow inherits Row {
     }
 }
 
-// **+ Add**, always under the last source (FR-016, FR-017): opens a menu with the Inputs group
-// (every input not in the list). Disabled while recording (FR-004), and with a tooltip after
-// 500 ms of hover at 8 sources counting System ("Up to 8 sources") or with nothing to add ("No
-// inputs"). Enter or Space opens the menu.
-component AddRow inherits Rectangle {
-    property <bool> empty: Record.inputs.length == 0;
-    property <bool> enabled: !Record.recording && !Record.sources-full && !root.empty;
-    property <[MenuItem]> items: Menus.with-header(@tr("Inputs"), Record.inputs);
-    property <int> id;
-    init => { self.id = Menus.new-id(); }
-    property <bool> open: self.id != 0 && Menus.owner == self.id;
-    property <int> picks: Menus.picked-owner == self.id ? Menus.picks : 0;
-    changed picks => {
-        if (self.picks != 0) {
-            // The header is the menu's first row.
-            Record.input-added(Menus.picked-index - 1);
-        }
-    }
-    changed items => {
-        if (self.open) {
-            Menus.update(self.items, -1);
-        }
-    }
-    changed enabled => {
-        if (!self.enabled && self.open) {
-            Menus.close();
-        }
-    }
-    changed open => {
-        if (!self.open && !Menus.open) {
-            focus.focus();
-        }
-    }
+// **+ Add device** or **+ Add app** (FR-016, FR-017), side by side under the last source: opens
+// its sheet. Disabled while recording (FR-004), and with a tooltip after 500 ms of hover when
+// `tip-wanted` (8 sources counting System: "Up to 8 sources"; no input: "No inputs"). Enter or
+// Space opens the sheet.
+component AddButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled;
+    in property <bool> tip-wanted;
+    in property <string> tip-text;
+    callback clicked();
 
     // The token of the tooltip shown, 0 when none.
     property <int> tip;
     property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
-    property <string> tip-text: Record.sources-full ? @tr("Up to 8 sources") : @tr("No inputs");
-    // Why it is disabled, when not recording (the lock needs no tooltip here).
-    property <bool> tip-wanted: !Record.recording && (Record.sources-full || root.empty);
     changed tip-wanted => {
         if (!self.tip-wanted) {
             root.hide-tip();
@@ -961,8 +991,8 @@ component AddRow inherits Rectangle {
     }
 
     function show-tip() {
-        root.tip = Tooltips.show(root.tip-text, Side.top, label.absolute-position.x, label.absolute-position.y,
-            label.width, label.height);
+        root.tip = Tooltips.show(root.tip-text, Side.top, root.absolute-position.x, root.absolute-position.y,
+            root.width, root.height);
     }
 
     function hide-tip() {
@@ -970,32 +1000,29 @@ component AddRow inherits Rectangle {
         root.tip = 0;
     }
 
-    function open-menu() {
+    function activate() {
         if (root.enabled) {
-            Menus.show(root.id, root.items, -1, label.absolute-position.x, label.absolute-position.y, label.width,
-                label.height, 200px);
+            root.clicked();
         }
     }
 
-    height: 52px;
+    width: label.preferred-width;
+    height: 36px;
+    border-radius: Theme.radius-s;
+    background: root.enabled && area.has-hover ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
-    accessible-label: @tr("Add");
+    accessible-label: root.text;
     accessible-enabled: root.enabled;
-    accessible-action-default => { root.open-menu(); }
+    accessible-action-default => { root.activate(); }
     forward-focus: focus;
-
-    Rectangle {
-        background: @linear-gradient(90deg, Theme.c.accent-soft 0%, Theme.c.accent-soft.transparentize(1) 75%);
-        opacity: root.enabled && area.has-hover ? 1 : 0;
-        animate opacity { duration: Theme.quick; }
-    }
 
     focus := FocusScope {
         enabled: root.enabled;
         focus-on-click: false;
         key-pressed(event) => {
             if (event.text == " " || event.text == Key.Return) {
-                root.open-menu();
+                root.activate();
                 return accept;
             }
             reject
@@ -1004,7 +1031,7 @@ component AddRow inherits Rectangle {
 
     area := TouchArea {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { root.open-menu(); }
+        clicked => { root.activate(); }
         changed has-hover => {
             if (!self.has-hover) {
                 root.hide-tip();
@@ -1012,12 +1039,7 @@ component AddRow inherits Rectangle {
         }
     }
 
-    // As wide as its icon and text: the menu and the tooltip open at it, not over the row's middle.
     label := HorizontalLayout {
-        x: Rows.pad - 8px;
-        y: (parent.height - self.height) / 2;
-        width: self.preferred-width;
-        height: 36px;
         padding-left: 8px;
         padding-right: 12px;
         spacing: 10px;
@@ -1036,7 +1058,7 @@ component AddRow inherits Rectangle {
         }
 
         Text {
-            text: @tr("Add");
+            text: root.text;
             color: area.has-hover && root.enabled ? Theme.c.text : Theme.c.text-muted;
             font-size: Rows.text;
             font-weight: 500;
@@ -1054,6 +1076,38 @@ component AddRow inherits Rectangle {
         focused: focus.has-focus;
         radius: Theme.radius-s;
         offset: -Theme.focus-ring;
+    }
+}
+
+// The two Add buttons under the last source.
+component AddRow inherits HorizontalLayout {
+    height: 52px;
+    padding-left: Rows.pad - 8px;
+    spacing: 4px;
+    alignment: start;
+
+    VerticalLayout {
+        alignment: center;
+
+        AddButton {
+            text: @tr("Add device");
+            enabled: !Record.recording && !Record.sources-full && !Record.no-inputs;
+            tip-wanted: !Record.recording && (Record.sources-full || Record.no-inputs);
+            tip-text: Record.sources-full ? @tr("Up to 8 sources") : @tr("No inputs");
+            clicked => { Record.sheet = RecordSheet.devices; }
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        AddButton {
+            text: @tr("Add app");
+            enabled: !Record.recording && !Record.sources-full;
+            tip-wanted: !Record.recording && Record.sources-full;
+            tip-text: @tr("Up to 8 sources");
+            clicked => { Record.sheet = RecordSheet.apps; }
+        }
     }
 }
 
@@ -1080,6 +1134,7 @@ export component RecordPanel inherits PanelShell {
     category-chosen(index) => {
         if (root.category-at(index) != Record.category) {
             Record.category = root.category-at(index);
+            Record.sheet = RecordSheet.none;
             Record.category-changed(Record.category);
             Record.view-changed();
         }
@@ -1315,9 +1370,11 @@ export component RecordPanel inherits PanelShell {
         y: root.content-y;
         width: root.content-width;
         height: root.area-height;
-        visible: Record.category == RecordCategory.audio;
+        // Hidden under a sheet, so its controls leave the focus order.
+        visible: Record.category == RecordCategory.audio && Record.sheet == RecordSheet.none;
 
-        // System, the added sources, + Add (FR-016); the list scrolls when taller than the area.
+        // System, the added sources, the Add buttons (FR-016); the list scrolls when taller than
+        // the area.
         Flickable {
             width: parent.width;
             height: parent.height;
@@ -1352,7 +1409,9 @@ export component RecordPanel inherits PanelShell {
 
     // The footer (FR-003): Start at the right when idle; while recording a blinking red dot, the
     // time and the size at the left, View in preview and Stop at the right (`RecordButtons`).
+    // Under a sheet it hides, so its buttons leave the focus order.
     HorizontalLayout {
+        visible: Record.sheet == RecordSheet.none || Record.category != RecordCategory.audio;
         x: 0;
         y: root.height - root.footer-height;
         width: root.content-width;
@@ -1401,5 +1460,35 @@ export component RecordPanel inherits PanelShell {
         RecordButtons {
             record-key: root.record-key;
         }
+    }
+
+    // The Add sheets over the Audio category (FR-017), from the panel's top (its close control
+    // stays over them) to its bottom.
+    if Record.category == RecordCategory.audio && Record.sheet != RecordSheet.none: AudioSheet {
+        x: 0;
+        y: 0;
+        width: root.content-width;
+        height: root.height;
+        top: root.content-y;
+        footer-height: root.footer-height;
+        heading: Record.sheet == RecordSheet.devices ? @tr("Add device") : @tr("Add app");
+        line: Record.sheet == RecordSheet.devices ? @tr("The computer's audio inputs. Each records on its own track.")
+            : @tr("The app's sound records on its own track and leaves System.");
+        rows: Record.sheet == RecordSheet.devices ? Record.input-rows : Record.app-rows;
+        corner: root.radius;
+        full: Record.sources-full;
+        enabled: !Record.recording;
+        field: Record.sheet == RecordSheet.apps;
+        init => { self.focus(); }
+        picked(index) => {
+            if (Record.sheet == RecordSheet.devices) {
+                Record.input-added(index);
+            } else {
+                Record.app-added(index);
+            }
+        }
+        typed(text) => { Record.app-typed(text); }
+        browse => { Record.app-browse(); }
+        done => { Record.sheet = RecordSheet.none; }
     }
 }

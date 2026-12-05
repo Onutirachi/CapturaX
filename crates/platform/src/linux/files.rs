@@ -139,6 +139,16 @@ fn portal_present(connection: &Connection) -> bool {
 /// The portal's dialog, owned by the window on X11 (`x11:<id>`); on Wayland the window would need
 /// an exported handle (xdg-foreign), so the dialog comes without an owner there.
 pub fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
+    open_chooser(owner, Some(start), done)
+}
+
+/// As [`pick_folder`], for any file (an executable has no extension to filter on).
+pub fn pick_executable(owner: &Window, done: FolderPicked) -> bool {
+    open_chooser(owner, None, done)
+}
+
+/// The portal's chooser: a folder starting at `folder`, else a file.
+fn open_chooser(owner: &Window, folder: Option<&Path>, done: FolderPicked) -> bool {
     let connection = match connect() {
         Ok(connection) => connection,
         Err(err) => {
@@ -147,7 +157,7 @@ pub fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
         }
     };
     if !portal_present(&connection) {
-        log::info!("files: no desktop portal; no folder dialog");
+        log::info!("files: no desktop portal; no file dialog");
         return false;
     }
     let parent = match owner.window_handle().map(|handle| handle.as_raw()) {
@@ -155,12 +165,12 @@ pub fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
         Ok(RawWindowHandle::Xcb(handle)) => format!("x11:{:x}", handle.window),
         _ => String::new(),
     };
-    let start = start.to_path_buf();
-    crate::files::spawn("folder dialog", move || {
-        let picked = match choose_folder(&connection, &parent, &start) {
+    let folder = folder.map(Path::to_path_buf);
+    crate::files::spawn("file dialog", move || {
+        let picked = match choose(&connection, &parent, folder.as_deref()) {
             Ok(picked) => picked,
             Err(err) => {
-                log::warn!("files: folder dialog failed: {err}");
+                log::warn!("files: file dialog failed: {err}");
                 None
             }
         };
@@ -169,9 +179,9 @@ pub fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
     true
 }
 
-/// The folder chosen, None when cancelled. The dialog may stay open for long: the wait for its
-/// answer has no timeout (only the method calls have).
-fn choose_folder(connection: &Connection, parent: &str, start: &Path) -> zbus::Result<Option<PathBuf>> {
+/// The folder (starting at `folder`) or file chosen, None when cancelled. The dialog may stay open
+/// for long: the wait for its answer has no timeout (only the method calls have).
+fn choose(connection: &Connection, parent: &str, folder: Option<&Path>) -> zbus::Result<Option<PathBuf>> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let token = format!(
         "capturax_{}_{}",
@@ -188,14 +198,16 @@ fn choose_folder(connection: &Connection, parent: &str, start: &Path) -> zbus::R
     let request = request_proxy(connection, expected.clone())?;
     let mut responses = request.receive_signal("Response")?;
 
-    let mut folder = start.as_os_str().as_bytes().to_vec();
-    folder.push(0);
-    let options: HashMap<&str, Value<'_>> = HashMap::from([
+    let mut options: HashMap<&str, Value<'_>> = HashMap::from([
         ("handle_token", Value::from(token.as_str())),
-        ("directory", Value::from(true)),
         ("modal", Value::from(true)),
-        ("current_folder", Value::from(folder)),
     ]);
+    if let Some(folder) = folder {
+        let mut start = folder.as_os_str().as_bytes().to_vec();
+        start.push(0);
+        options.insert("directory", Value::from(true));
+        options.insert("current_folder", Value::from(start));
+    }
     let chooser = Proxy::new(
         connection,
         PORTAL,

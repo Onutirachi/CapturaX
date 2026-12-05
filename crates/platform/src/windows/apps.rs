@@ -510,6 +510,11 @@ pub(crate) fn display_name(key: &str) -> String {
     }
 }
 
+/// The `FileDescription` of an executable picked by path (`files::executable_name`).
+pub fn executable_name(path: &std::path::Path) -> Option<String> {
+    file_description(&path.to_string_lossy())
+}
+
 /// The executable's `FileDescription` ("Google Chrome"), in the first language its version
 /// resource lists, else in U.S. English; None when it has none or it is blank.
 fn file_description(path: &str) -> Option<String> {

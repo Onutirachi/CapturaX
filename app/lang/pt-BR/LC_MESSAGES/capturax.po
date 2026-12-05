@@ -707,6 +707,45 @@ msgstr "Exceto {}"
 msgid "App"
 msgstr "App"
 
+msgid "Choose apps"
+msgstr "Escolher apps"
+
+msgid "Add device"
+msgstr "Adicionar dispositivo"
+
+msgid "Add app"
+msgstr "Adicionar app"
+
+msgid "The computer's audio inputs. Each records on its own track."
+msgstr "As entradas de áudio do computador. Cada uma grava na sua faixa."
+
+msgid "The app's sound records on its own track and leaves System."
+msgstr "O som do app grava na sua faixa e sai do Sistema."
+
+msgctxt "app state"
+msgid "Playing"
+msgstr "Tocando"
+
+msgctxt "app state"
+msgid "Open"
+msgstr "Aberto"
+
+msgctxt "app state"
+msgid "Closed"
+msgstr "Fechado"
+
+msgid "Up to 8 sources counting System."
+msgstr "Até 8 fontes contando o Sistema."
+
+msgid "Executable or path, e.g. game.exe"
+msgstr "Executável ou caminho, ex.: game.exe"
+
+msgid "Browse…"
+msgstr "Procurar…"
+
+msgid "Done"
+msgstr "Concluir"
+
 msgid "Remove"
 msgstr "Remover"
 

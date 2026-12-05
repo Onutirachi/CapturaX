@@ -154,14 +154,17 @@ recording: feeder (R8: pts, repeat, drop) ─▶ appsrc ! [videoconvert→limite
   surface, compact layout, which may be factored into a shared `panel-shell` component first);
   Source (tabs, device rows, card grid with the Windows tab's **Title bar** switch at the right of
   the tab row, Linux Choose card and the unavailable state), Audio (rows,
-  System row, **+ Add** menu), Quality (setting rows reusing the toolbar's Mode select and menu,
+  System row, **Add device** and **Add app** buttons), Quality (setting rows reusing the toolbar's Mode select and menu,
   FR-023), footer.
-- `components/choose-apps.slint` (NEW): the dialog (FR-020).
+- `components/audio-sheets.slint` (NEW): the sheets over the panel, one frame and row look for
+  **Add device**, **Add app** (FR-017) and **Choose apps** (FR-020); the letter tile of an app
+  without an icon (FR-016).
 - `main.slint`: the dock's Record button, the recording bubble kind, toolbar locks.
 - `components/settings-panel.slint`: Folders → **Recordings**; Hotkeys → **Record**,
   **Recording screenshot**.
 - Icons (Tabler, MIT): `record` is a filled dot drawn as an SVG circle (the dock's), `apps`
-  (Choose apps), `plus`, `trash`, `check`; any already present are reused.
+  (Choose apps), `squares` (System's icon), `stack-2` (Mix), `grip-vertical` (a source's grip), `microphone` (an input's icon), `plus`, `trash`, `check`; any already present are
+  reused.
 - `app/lang/pt-BR/LC_MESSAGES/capturax.po`: every new text.
 
 ## Project Structure

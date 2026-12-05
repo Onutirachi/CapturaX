@@ -46,6 +46,19 @@ pub fn pick_folder(owner: &Window, start: &Path, done: impl FnOnce(Option<PathBu
     crate::os::files::pick_folder(owner, start, Box::new(done))
 }
 
+/// Opens the system's file dialog over `owner` to pick an executable (recording FR-017, FR-020):
+/// Windows `IFileOpenDialog` on `.exe` files, Linux the desktop portal's `FileChooser` (any file).
+/// Returns and answers as [`pick_folder`].
+pub fn pick_executable(owner: &Window, done: impl FnOnce(Option<PathBuf>) + Send + 'static) -> bool {
+    crate::os::files::pick_executable(owner, Box::new(done))
+}
+
+/// The name shown for an executable picked by path (recording FR-017): Windows its version
+/// resource's `FileDescription` ("Google Chrome"); None elsewhere or when it has none.
+pub fn executable_name(path: &Path) -> Option<String> {
+    crate::os::apps::executable_name(path)
+}
+
 /// Opens the file manager on the file's folder with the file selected where the platform allows
 /// it, else on the folder (FR-009). Returns at once: the work runs on a short-lived thread.
 pub fn show_file(file: &Path) {

@@ -157,6 +157,8 @@ pub enum UserEvent {
     RecordUi(RecordUi),
     /// The Record panel's Audio category (recording FR-016).
     RecordAudio(AudioUi),
+    /// The app watcher's list while the Record panel is open (recording FR-017, FR-020).
+    RecordApps(Vec<platform::apps::App>),
     /// The Record panel's Screens and Windows tabs (recording FR-008, FR-009).
     RecordCards(record_cards::CardsEvent),
     /// The Record panel's Linux Screen or window tab (recording FR-010).
@@ -404,6 +406,8 @@ pub struct App {
     record_devices: Option<Vec<crate::record_panel::DeviceRow>>,
     /// The Record panel's Audio category last shown, whose picks index it (recording FR-016).
     record_audio: Option<crate::record_panel::AudioRows>,
+    /// The apps the Audio category offers, while the Record panel is open (recording FR-017).
+    record_apps: record_audio::RecordApps,
     /// The device monitor, unless the test video plays or GStreamer cannot start.
     monitor_devices: Option<capture::Monitor>,
     /// Camera access when the monitor started or was last checked: a monitor started while
@@ -689,6 +693,7 @@ impl App {
             audio_menus: None,
             record_devices: None,
             record_audio: None,
+            record_apps: record_audio::RecordApps::default(),
             monitor_devices: None,
             monitor_access: capture::Access::Unknown,
             relisting: None,
@@ -2262,6 +2267,10 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => {
                 let open = self.ui.app.global::<Menus>().get_open();
+                // A sheet over the Record panel closes before the panel (recording FR-017).
+                if !open && self.close_record_sheet() {
+                    return true;
+                }
                 let panel = self.ui.app.get_settings_open() || self.ui.app.get_record_open();
                 match frame::escape(open, panel, w.fullscreen().is_some()) {
                     Escape::ToSlint | Escape::Nothing => false,
@@ -2607,9 +2616,19 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     let on = send.clone();
     record.on_input_added(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::RecordAudio(AudioUi::Add(index)));
+            on(UserEvent::RecordAudio(AudioUi::AddInput(index)));
         }
     });
+    let on = send.clone();
+    record.on_app_added(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::AddApp(index)));
+        }
+    });
+    let on = send.clone();
+    record.on_app_typed(move |text| on(UserEvent::RecordAudio(AudioUi::TypedApp(text.into()))));
+    let on = send.clone();
+    record.on_app_browse(move || on(UserEvent::RecordAudio(AudioUi::Browse)));
     let cards = |ui: CardsUi| UserEvent::RecordCards(record_cards::CardsEvent::Ui(ui));
     let on = send.clone();
     record.on_view_changed(move || on(cards(CardsUi::ViewChanged)));
@@ -2968,6 +2987,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Tray(TrayEvent::Quit) => self.quit(),
             UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
+            UserEvent::RecordApps(running) => self.record_apps(running),
             UserEvent::RecordCards(event) => self.record_cards_event(event),
             UserEvent::RecordCast(ui) => self.cast_ui(ui),
             UserEvent::CastImage { number, still } => self.cast_image(number, still),

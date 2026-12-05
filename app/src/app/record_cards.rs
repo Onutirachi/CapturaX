@@ -76,6 +76,7 @@ impl App {
             CardsEvent::Ui(CardsUi::ViewChanged) => {
                 self.cards_view_changed();
                 self.cast_view_changed();
+                self.apps_view_changed();
             }
             CardsEvent::Ui(CardsUi::Screen(index)) => self.pick_record_screen(index),
             CardsEvent::Ui(CardsUi::Window(index)) => self.pick_record_window(index),

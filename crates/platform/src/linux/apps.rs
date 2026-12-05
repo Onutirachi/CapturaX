@@ -16,3 +16,8 @@ impl Watcher {
 pub fn app_icon(_key: &str) -> Option<Rgba> {
     None
 }
+
+/// Linux executables carry no display name: the caller names the app by its key.
+pub fn executable_name(_path: &std::path::Path) -> Option<String> {
+    None
+}

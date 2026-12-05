@@ -42,7 +42,7 @@ row shows the mode the device will record in: the preview's device its stored mo
 another device its default mode until T057's `record_mode`.
 
 `AudioSource { kind: Input | App, id: String, name: String, volume: u8 }`: `id` is the input
-endpoint id for `Input`, the app key for `App`. Only **+ Add** adds one and only its remove button
+endpoint id for `Input`, the app key for `App`. Only **Add device** and **Add app** add one and only its remove button
 removes one; the video source never changes the list (FR-018). At most 7 entries (8 with System,
 FR-017). The track order is the list order (FR-021).
 

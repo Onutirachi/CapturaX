@@ -322,15 +322,15 @@ pub fn round_corners(image: &mut Rgba, radius: f32) {
     }
 }
 
-/// An audio input of the computer, as **+ Add** offers it.
+/// An audio input of the computer, as **Add device** lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputChoice {
     pub id: String,
     pub name: String,
 }
 
-/// The Audio category (FR-016, FR-017): System, the sources the user added and what **+ Add**
-/// offers.
+/// The Audio category (FR-016, FR-017): System, the sources the user added and what the **Add
+/// device** and **Add app** sheets list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioRows {
     /// System's switch and volume.
@@ -340,24 +340,54 @@ pub struct AudioRows {
     pub excluded: String,
     /// The added sources in list (track) order.
     pub sources: Vec<SourceRow>,
-    /// **+ Add**'s Inputs group: every input of the computer not in the list, in the system's
-    /// order (FR-017); nothing is added by itself (FR-018).
-    pub inputs: Vec<InputChoice>,
-    /// 8 sources counting System: **+ Add** is disabled ("Up to 8 sources").
+    /// The **Add device** sheet: every input of the computer in the system's order, those in the
+    /// list marked (FR-017); nothing is added by itself (FR-018).
+    pub inputs: Vec<InputRow>,
+    /// The **Add app** sheet: the known apps as Choose apps lists them (FR-017, FR-020).
+    pub apps: Vec<AppRow>,
+    /// 8 sources counting System: both buttons are disabled ("Up to 8 sources").
     pub full: bool,
 }
 
-/// An added source's row: its name, its kind under it, its volume.
+/// An input of the **Add device** sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputRow {
+    pub input: InputChoice,
+    /// In the list already: tagged **In the list**, not clickable.
+    pub listed: bool,
+}
+
+/// An app of the **Add app** sheet (its icon found by key).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppRow {
+    pub app: AppChoice,
+    pub state: KnownState,
+    /// In the list already: tagged **Own track**, not clickable.
+    pub own_track: bool,
+}
+
+/// An app to add (FR-017), by its key (research R13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppChoice {
+    pub key: String,
+    pub name: String,
+}
+
+/// An added source's row: its name, its kind under it (an app with its icon, found by `id`), its
+/// volume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRow {
+    /// The input's endpoint id or the app's key.
+    pub id: String,
     pub name: String,
     pub kind: AudioSourceKind,
     pub volume: u8,
 }
 
-/// The Audio category's rows from the settings and the inputs present now. A source shows the
-/// name it was added with, also while its input is absent.
-pub fn audio_rows(inputs: &[InputChoice], settings: &Settings) -> AudioRows {
+/// The Audio category's rows from the settings, the inputs present now and the known apps
+/// ([`known_apps`]). A source shows the name it was added with, also while its input is absent or
+/// its app closed.
+pub fn audio_rows(inputs: &[InputChoice], known: &[KnownApp], settings: &Settings) -> AudioRows {
     let r = &settings.recording;
     AudioRows {
         system: r.system,
@@ -367,6 +397,7 @@ pub fn audio_rows(inputs: &[InputChoice], settings: &Settings) -> AudioRows {
             .sources
             .iter()
             .map(|s| SourceRow {
+                id: s.id.clone(),
                 name: s.name.clone(),
                 kind: s.kind,
                 volume: s.volume.min(100),
@@ -374,11 +405,38 @@ pub fn audio_rows(inputs: &[InputChoice], settings: &Settings) -> AudioRows {
             .collect(),
         inputs: inputs
             .iter()
-            .filter(|input| !listed(r, AudioSourceKind::Input, &input.id))
-            .cloned()
+            .map(|input| InputRow {
+                input: input.clone(),
+                listed: listed(r, AudioSourceKind::Input, &input.id),
+            })
+            .collect(),
+        apps: known
+            .iter()
+            .map(|app| AppRow {
+                app: AppChoice {
+                    key: app.key.clone(),
+                    name: app.name.clone(),
+                },
+                state: app.state,
+                own_track: app.own_track,
+            })
             .collect(),
         full: r.sources.len() >= RECORD_SOURCES_LIMIT,
     }
+}
+
+/// The app an executable name or path typed (or picked) in **Add app** or Choose apps names
+/// (FR-017, FR-020): the file name, lowercase, without `.exe` as its key (research R13), named
+/// by the key with a capital; None when no name is left.
+pub fn typed_app(text: &str) -> Option<AppChoice> {
+    let text = text.trim().trim_matches('"').trim();
+    let file = text.rsplit(['/', '\\']).next().unwrap_or(text).trim();
+    let lower = file.to_lowercase();
+    let key = lower.strip_suffix(".exe").unwrap_or(&lower).trim();
+    (!key.is_empty()).then(|| AppChoice {
+        key: key.to_string(),
+        name: key_name(key),
+    })
 }
 
 /// The excluded apps' names: a known app's name, else [`key_name`].
@@ -393,6 +451,14 @@ fn excluded_names(r: &Recording) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The letter of an app's tile when it has no icon of its own (FR-016, FR-017): its name's first
+/// letter or digit, as a capital; empty when the name has none.
+pub fn initial(name: &str) -> String {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or_else(String::new, |c| c.to_uppercase().collect())
 }
 
 /// The name of an app known by key only: the key with a capital first letter.
@@ -422,6 +488,29 @@ pub fn add_input(r: &mut Recording, input: &InputChoice) -> bool {
     true
 }
 
+/// Adds an app at the end of the list at 100 %, which takes it out of System (FR-019); refused
+/// when it is listed already or the list is full (FR-017).
+pub fn add_app(r: &mut Recording, app: &AppChoice) -> bool {
+    if r.sources.len() >= RECORD_SOURCES_LIMIT || app.key.is_empty() || listed(r, AudioSourceKind::App, &app.key) {
+        return false;
+    }
+    r.sources.push(AudioSource {
+        kind: AudioSourceKind::App,
+        id: app.key.clone(),
+        name: app.name.clone(),
+        volume: settings::DEFAULT_RECORD_VOLUME,
+    });
+    true
+}
+
+/// Takes a source out of the list by kind and id (a second click in an Add sheet, FR-017); false
+/// when it is not listed.
+pub fn remove_listed(r: &mut Recording, kind: AudioSourceKind, id: &str) -> bool {
+    let before = r.sources.len();
+    r.sources.retain(|s| !(s.kind == kind && s.id == id));
+    r.sources.len() != before
+}
+
 /// Removes the source at `index`; false past the end.
 pub fn remove_source(r: &mut Recording, index: usize) -> bool {
     if index >= r.sources.len() {
@@ -432,7 +521,6 @@ pub fn remove_source(r: &mut Recording, index: usize) -> bool {
 }
 
 /// Where a known app is (data-model.md "Known app"); the order of the Choose apps list (FR-020).
-#[cfg_attr(not(test), expect(dead_code, reason = "the Choose apps list (T054)"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KnownState {
     Playing,
@@ -442,7 +530,6 @@ pub enum KnownState {
 }
 
 /// An app of the Choose apps list (data-model.md "Known app", FR-020).
-#[cfg_attr(not(test), expect(dead_code, reason = "the Choose apps list (T054)"))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnownApp {
     /// The executable name, lowercase, without `.exe` (research R13).
@@ -456,7 +543,6 @@ pub struct KnownApp {
 
 /// Saves the apps playing now in `recording.apps` (FR-020 "Closed", remembered): a new key is
 /// added, a known one's changed name updated. True when the settings changed (to be saved).
-#[cfg_attr(not(test), expect(dead_code, reason = "the app watcher in the panel (T053)"))]
 pub fn remember_playing(r: &mut Recording, running: &[App]) -> bool {
     let mut changed = false;
     for app in running.iter().filter(|app| app.state == AppState::Playing) {
@@ -482,7 +568,6 @@ pub fn remember_playing(r: &mut Recording, running: &[App]) -> bool {
 /// the saved apps, the excluded keys and the apps with their own source that are not running;
 /// ordered Playing, Open, Closed, then by name. A Closed app's icon comes from `closed_icon`
 /// (the platform's lookup by key, which the caller caches).
-#[cfg_attr(not(test), expect(dead_code, reason = "the Choose apps list (T054)"))]
 pub fn known_apps(running: &[App], r: &Recording, mut closed_icon: impl FnMut(&str) -> Option<Rgba>) -> Vec<KnownApp> {
     let own_track = |key: &str| listed(r, AudioSourceKind::App, key);
     let mut list: Vec<KnownApp> = Vec::new();
@@ -818,26 +903,32 @@ mod tests {
         ]
     }
 
+    /// The Add device sheet's rows as (id, in the list).
+    fn sheet(rows: &AudioRows) -> Vec<(&str, bool)> {
+        rows.inputs.iter().map(|r| (r.input.id.as_str(), r.listed)).collect()
+    }
+
     #[test]
     fn at_first_system_alone_and_every_input_offered() {
-        let rows = audio_rows(&inputs(), &Settings::default());
+        let rows = audio_rows(&inputs(), &[], &Settings::default());
         assert!(rows.system);
         assert_eq!(rows.system_volume, 100);
         // No app is left out by default (FR-019).
         assert_eq!(rows.excluded, "");
         assert!(rows.sources.is_empty());
-        assert_eq!(rows.inputs, inputs());
+        assert_eq!(sheet(&rows), [("mic", false), ("card", false), ("broadcast", false)]);
+        assert_eq!(rows.inputs[1].input, inputs()[1]);
         assert!(!rows.full);
     }
 
     #[test]
-    fn an_added_input_leaves_the_menu_and_joins_the_list() {
+    fn an_added_input_joins_the_list_and_is_marked_in_the_sheet() {
         let mut settings = Settings::default();
         assert!(add_input(&mut settings.recording, &inputs()[1]));
         // Twice: refused, the list unchanged.
         assert!(!add_input(&mut settings.recording, &inputs()[1]));
         assert!(add_input(&mut settings.recording, &inputs()[0]));
-        let rows = audio_rows(&inputs(), &settings);
+        let rows = audio_rows(&inputs(), &[], &settings);
         let names: Vec<&str> = rows.sources.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(
             names,
@@ -848,7 +939,7 @@ mod tests {
                 .iter()
                 .all(|s| s.kind == AudioSourceKind::Input && s.volume == 100)
         );
-        assert_eq!(rows.inputs, [inputs()[2].clone()]);
+        assert_eq!(sheet(&rows), [("mic", true), ("card", true), ("broadcast", false)]);
         let saved = &settings.recording.sources[0];
         assert_eq!((saved.id.as_str(), saved.volume), ("card", 100));
     }
@@ -857,25 +948,25 @@ mod tests {
     fn an_absent_input_keeps_its_row_and_name() {
         let mut settings = Settings::default();
         add_input(&mut settings.recording, &inputs()[1]);
-        // The card unplugged: its row stays, named as added; it is not offered.
-        let rows = audio_rows(&inputs()[..1], &settings);
+        // The card unplugged: its row stays, named as added; the sheet lists the inputs present.
+        let rows = audio_rows(&inputs()[..1], &[], &settings);
         assert_eq!(rows.sources[0].name, "HDMI (ezcap Live GAMER ULTRA)");
-        assert_eq!(rows.inputs, [inputs()[0].clone()]);
+        assert_eq!(sheet(&rows), [("mic", false)]);
     }
 
     #[test]
     fn eight_sources_counting_system_fill_the_list() {
         let mut settings = Settings::default();
         for n in 0..RECORD_SOURCES_LIMIT {
-            assert!(!audio_rows(&[], &settings).full);
+            assert!(!audio_rows(&[], &[], &settings).full);
             assert!(add_input(&mut settings.recording, &input(&format!("in{n}"), "In")));
         }
         assert_eq!(settings.recording.sources.len() + 1, 8);
-        assert!(audio_rows(&[], &settings).full);
+        assert!(audio_rows(&[], &[], &settings).full);
         assert!(!add_input(&mut settings.recording, &input("one-more", "In")));
         // A removal frees a place.
         assert!(remove_source(&mut settings.recording, 0));
-        assert!(!audio_rows(&[], &settings).full);
+        assert!(!audio_rows(&[], &[], &settings).full);
     }
 
     #[test]
@@ -888,8 +979,9 @@ mod tests {
         assert!(!remove_source(&mut settings.recording, 2));
         let ids: Vec<&str> = settings.recording.sources.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["mic", "broadcast"]);
-        // The removed input is offered again.
-        assert!(audio_rows(&inputs(), &settings).inputs.contains(&inputs()[1]));
+        // The removed input can be added again.
+        let rows = audio_rows(&inputs(), &[], &settings);
+        assert_eq!(sheet(&rows), [("mic", true), ("card", false), ("broadcast", true)]);
     }
 
     #[test]
@@ -902,12 +994,12 @@ mod tests {
             key: "obs64".into(),
             name: "OBS Studio".into(),
         }];
-        let rows = audio_rows(&[], &settings);
+        let rows = audio_rows(&[], &[], &settings);
         assert!(!rows.system);
         assert_eq!(rows.system_volume, 40);
         assert_eq!(rows.excluded, "Discord, OBS Studio");
         settings.recording.exclude.clear();
-        assert_eq!(audio_rows(&[], &settings).excluded, "");
+        assert_eq!(audio_rows(&[], &[], &settings).excluded, "");
     }
 
     fn filled(width: u32, height: u32, pixel: [u8; 4]) -> Rgba {
@@ -1104,6 +1196,134 @@ mod tests {
     #[test]
     fn nothing_is_known_by_default() {
         assert!(known_apps(&[], &Recording::default(), |_| None).is_empty());
-        assert_eq!(audio_rows(&[], &Settings::default()).excluded, "");
+        assert_eq!(audio_rows(&[], &[], &Settings::default()).excluded, "");
+    }
+
+    /// The Add app sheet's rows as (key, state, own track).
+    fn offered(rows: &AudioRows) -> Vec<(&str, KnownState, bool)> {
+        rows.apps
+            .iter()
+            .map(|a| (a.app.key.as_str(), a.state, a.own_track))
+            .collect()
+    }
+
+    #[test]
+    fn the_add_app_sheet_lists_the_known_apps() {
+        let mut settings = Settings::default();
+        settings.recording.apps = vec![saved("spotify", "Spotify"), saved("chrome", "Google Chrome")];
+        settings.recording.exclude = vec!["discord".into()];
+        let now = [
+            running("notepad", "Notepad", AppState::Open),
+            running("chrome", "Google Chrome", AppState::Playing),
+        ];
+        let known = known_apps(&now, &settings.recording, |_| None);
+        let rows = audio_rows(&[], &known, &settings);
+        // As Choose apps: Playing, Open, Closed, then by name.
+        assert_eq!(
+            offered(&rows),
+            [
+                ("chrome", KnownState::Playing, false),
+                ("notepad", KnownState::Open, false),
+                ("discord", KnownState::Closed, false),
+                ("spotify", KnownState::Closed, false),
+            ]
+        );
+        assert_eq!(rows.apps[0].app.name, "Google Chrome");
+    }
+
+    #[test]
+    fn an_added_app_joins_the_list_with_its_own_track() {
+        let mut settings = Settings::default();
+        let now = [
+            running("chrome", "Google Chrome", AppState::Playing),
+            running("spotify", "Spotify", AppState::Open),
+        ];
+        let known = known_apps(&now, &settings.recording, |_| None);
+        let rows = audio_rows(&[], &known, &settings);
+        assert!(add_app(&mut settings.recording, &rows.apps[1].app));
+        // Twice: refused.
+        assert!(!add_app(&mut settings.recording, &rows.apps[1].app));
+        assert_eq!(
+            settings.recording.sources,
+            [AudioSource {
+                kind: AudioSourceKind::App,
+                id: "spotify".into(),
+                name: "Spotify".into(),
+                volume: 100,
+            }]
+        );
+        let known = known_apps(&now, &settings.recording, |_| None);
+        let rows = audio_rows(&[], &known, &settings);
+        assert_eq!(
+            offered(&rows),
+            [
+                ("chrome", KnownState::Playing, false),
+                ("spotify", KnownState::Open, true),
+            ]
+        );
+        assert_eq!(
+            (rows.sources[0].id.as_str(), rows.sources[0].kind),
+            ("spotify", AudioSourceKind::App)
+        );
+        // An app with its own source is out of System (FR-019).
+        assert_eq!(crate::recording::system_exclude(&settings.recording), ["spotify"]);
+        // A full list refuses an app too; an empty key is never added.
+        assert!(!add_app(
+            &mut settings.recording,
+            &AppChoice {
+                key: String::new(),
+                name: "Nameless".into(),
+            }
+        ));
+        for n in 1..RECORD_SOURCES_LIMIT {
+            assert!(add_input(&mut settings.recording, &input(&format!("in{n}"), "In")));
+        }
+        assert!(!add_app(&mut settings.recording, &rows.apps[0].app));
+    }
+
+    #[test]
+    fn a_second_click_takes_a_source_out() {
+        let mut settings = Settings::default();
+        let r = &mut settings.recording;
+        add_input(r, &inputs()[0]);
+        add_app(
+            r,
+            &AppChoice {
+                key: "spotify".into(),
+                name: "Spotify".into(),
+            },
+        );
+        add_input(r, &inputs()[1]);
+        // The same id of another kind is not touched.
+        assert!(!remove_listed(r, AudioSourceKind::App, "mic"));
+        assert!(remove_listed(r, AudioSourceKind::App, "spotify"));
+        assert!(!remove_listed(r, AudioSourceKind::App, "spotify"));
+        let ids: Vec<&str> = r.sources.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["mic", "card"]);
+    }
+
+    #[test]
+    fn a_typed_app_is_keyed_by_its_file_name() {
+        let key = |text: &str| typed_app(text).map(|app| (app.key, app.name));
+        assert_eq!(key("game.exe"), Some(("game".into(), "Game".into())));
+        assert_eq!(key("  Game.EXE "), Some(("game".into(), "Game".into())));
+        assert_eq!(
+            key(r#""C:\Program Files\foobar2000\foobar2000.exe""#),
+            Some(("foobar2000".into(), "Foobar2000".into()))
+        );
+        assert_eq!(key("/usr/bin/mpv"), Some(("mpv".into(), "Mpv".into())));
+        assert_eq!(key("discord"), Some(("discord".into(), "Discord".into())));
+        assert_eq!(key(""), None);
+        assert_eq!(key(" .exe "), None);
+        assert_eq!(key(r"C:\Games\"), None);
+    }
+
+    #[test]
+    fn an_apps_tile_shows_its_first_letter() {
+        assert_eq!(initial("spotify"), "S");
+        assert_eq!(initial("  [Steam] Big Picture"), "S");
+        assert_eq!(initial("7-Zip"), "7");
+        assert_eq!(initial("ébano"), "É");
+        assert_eq!(initial("--"), "");
     }
 }
