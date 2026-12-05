@@ -336,7 +336,7 @@ impl App {
         let Some(path) = self.cards.screens.get(index).map(|s| s.path.clone()) else {
             return;
         };
-        self.recordings.window = None;
+        self.drop_record_window();
         self.store.update(|s| {
             s.recording.source = settings::RecordSource::Screen;
             s.recording.screen = path;
@@ -346,18 +346,26 @@ impl App {
     }
 
     /// A window picked: recorded until another choice or the app's end, never saved; the saved
-    /// choice becomes the device, so the next run starts on it (FR-014, data-model.md). Refused
-    /// while recording (FR-004).
+    /// choice becomes the device, so the next run starts on it (FR-014, data-model.md). The Audio
+    /// list becomes the window's app alone, unsaved; another window starts again from its own app
+    /// (FR-018a). Refused while recording (FR-004).
     fn pick_record_window(&mut self, index: usize) {
         if !self.recordings.machine.is_idle() {
             return;
         }
-        let Some(handle) = self.cards.windows.get(index).map(|w| w.handle) else {
+        let Some((handle, key)) = self.cards.windows.get(index).map(|w| (w.handle, w.app.clone())) else {
             return;
         };
+        let same = self.recordings.window == Some(handle);
         self.recordings.window = Some(handle);
         self.store
             .update(|s| s.recording.source = settings::RecordSource::Device);
+        if !same {
+            let name = self.running_app_name(&key);
+            self.recordings.window_audio =
+                record_panel::window_audio(&self.store.get().recording, &key, name.as_deref());
+            self.show_record_audio();
+        }
         self.show_record_cards();
         self.show_record_devices();
     }

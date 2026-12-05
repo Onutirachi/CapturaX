@@ -181,7 +181,7 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        let settings = self.store.get();
+        let settings = self.recording_settings();
         let known = self.known_apps(&settings);
         if self.keep_app_icons(&known) {
             self.record_audio = None;
@@ -354,9 +354,20 @@ impl App {
         });
     }
 
-    /// An Audio change, saved.
+    /// An Audio change: saved, or while a window is chosen made to its own list (FR-018a).
     fn edit_audio(&mut self, edit: impl FnOnce(&mut settings::Recording)) {
-        self.store.update(|s| edit(&mut s.recording));
+        let window = self.recordings.window_audio.as_mut();
+        self.store
+            .update(|s| record_panel::edit_audio(&mut s.recording, window, edit));
+    }
+
+    /// The name the app watcher gives a running app, none when it does not list it.
+    pub(super) fn running_app_name(&self, key: &str) -> Option<String> {
+        self.record_apps
+            .running
+            .iter()
+            .find(|app| app.key == key)
+            .map(|app| app.name.clone())
     }
 
     /// Opens the system's dialog for an executable (FR-017); one at a time.
@@ -379,7 +390,7 @@ impl App {
         let Some(running) = &self.recordings.running else {
             return;
         };
-        if let Some(track) = crate::recording::system_index(&self.store.get().recording) {
+        if let Some(track) = crate::recording::system_index(&self.recording_settings().recording) {
             running.recorder.set_volume(track, f32::from(volume) / 100.0);
         }
     }
@@ -394,7 +405,7 @@ impl App {
         let Some(running) = &self.recordings.running else {
             return;
         };
-        if let Some(track) = crate::recording::recorded_index(&self.store.get().recording, index) {
+        if let Some(track) = crate::recording::recorded_index(&self.recording_settings().recording, index) {
             running.recorder.set_volume(track, f32::from(volume) / 100.0);
         }
     }

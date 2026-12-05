@@ -34,6 +34,13 @@ A window choice is never saved (FR-014): with `source = "screen"` on Windows and
 screen matching `recording.screen`, and after a window choice, the tab and choice fall back to
 the device.
 
+While a window is chosen the Audio list is the window's own (FR-018a, `record_panel::WindowAudio`,
+held in `Recordings.window_audio`, never saved): `system`, `system_volume` and `sources` start as
+System off and the window's app alone at 100 % (none when its key is unknown: the saved list
+stays), every Audio change edits it, and the recorder's plan reads it
+(`record_panel::audio_in_effect`). Choose apps' `exclude` and the known `apps` are still saved.
+Another window starts again from its own app; a device, a screen or the portal's cast drops it.
+
 Picking a row of the **Devices** tab (FR-007) saves `source = "device"` and, for the preview's
 device, `device = ""` (the recording keeps following the preview's device), else the device's id.
 The check marks the recorded device while recording, else `recording.device` (the preview's

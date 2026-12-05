@@ -85,6 +85,8 @@ pub struct Recordings {
     pub screen: Option<HeldScreen>,
     /// The window picked on the Windows tab in this run (its `HWND`); never saved (FR-014).
     pub window: Option<u64>,
+    /// The Audio list while that window is chosen (FR-018a): its app alone at first; never saved.
+    pub window_audio: Option<crate::record_panel::WindowAudio>,
     /// The recording taps of the Audio list's inputs, with their source number in the plan.
     inputs: Vec<(usize, TapId)>,
     serial: u64,
@@ -100,6 +102,24 @@ pub struct Recordings {
 }
 
 impl App {
+    /// The settings with the Audio list in effect: while a window is chosen, its own list
+    /// (FR-018a).
+    pub(super) fn recording_settings(&self) -> settings::Settings {
+        let mut settings = self.store.get();
+        settings.recording =
+            crate::record_panel::audio_in_effect(&settings.recording, self.recordings.window_audio.as_ref());
+        settings
+    }
+
+    /// A screen, a device or the portal's cast chosen: the window picked before is dropped, and
+    /// the saved Audio list shows again (FR-018a).
+    pub(super) fn drop_record_window(&mut self) {
+        self.recordings.window = None;
+        if self.recordings.window_audio.take().is_some() {
+            self.show_record_audio();
+        }
+    }
+
     /// Validates the encoders once, with the presenting adapter's vendor (PCI id, 0 unknown).
     pub(super) fn probe_encoders(&mut self, vendor: u32) {
         let encoders = &mut self.recordings.encoders;
@@ -152,7 +172,7 @@ impl App {
             Prepared::Waiting => return,
             Prepared::None => None,
         };
-        let settings = self.store.get();
+        let settings = self.recording_settings();
         let folder = recording::folder(&settings.recording.folder);
         let folder_ready = match std::fs::create_dir_all(&folder) {
             Ok(()) => true,
@@ -289,7 +309,7 @@ impl App {
             return;
         };
         let recorder = &running.recorder;
-        let settings = self.store.get();
+        let settings = self.recording_settings();
         let Some(sound) = &mut self.sound else {
             return;
         };

@@ -111,7 +111,7 @@ impl App {
             }
             CastUi::Picked => {
                 if self.recordings.machine.is_idle() && self.portal.card.is_some() {
-                    self.recordings.window = None;
+                    self.drop_record_window();
                     self.store
                         .update(|s| s.recording.source = settings::RecordSource::Screen);
                     self.show_cast_card();
@@ -245,7 +245,7 @@ impl App {
                     }
                 });
                 if picker {
-                    self.recordings.window = None;
+                    self.drop_record_window();
                 }
                 self.portal.card = Some(Card {
                     kind: cast.kind,

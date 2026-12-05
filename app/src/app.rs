@@ -995,7 +995,7 @@ impl App {
             return;
         };
         let device = crate::record_panel::device_choice(&id, self.previews_device());
-        self.recordings.window = None;
+        self.drop_record_window();
         self.store.update(|s| {
             s.recording.source = settings::RecordSource::Device;
             s.recording.device = device;

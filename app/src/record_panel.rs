@@ -583,6 +583,74 @@ pub fn exclude_app(r: &mut Recording, app: &AppChoice) -> bool {
     changed
 }
 
+/// The Audio list while a window is chosen (FR-018a): System and the sources as the user edits
+/// them, never saved. The rest of the recording settings (Choose apps' exclusions, the known apps)
+/// stay the saved ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowAudio {
+    pub system: bool,
+    pub system_volume: u8,
+    pub sources: Vec<AudioSource>,
+}
+
+/// The list a window starts with (FR-018a): System off and the window's app as the only source at
+/// 100 % (named `name`, else as saved, else by its key), whether it plays now or not. None when
+/// the window's app is unknown (its key empty): the saved list stays.
+pub fn window_audio(saved: &Recording, app_key: &str, name: Option<&str>) -> Option<WindowAudio> {
+    if app_key.is_empty() {
+        return None;
+    }
+    let name = name
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            saved
+                .apps
+                .iter()
+                .find(|app| app.key == app_key)
+                .map(|app| app.name.clone())
+        })
+        .unwrap_or_else(|| key_name(app_key));
+    Some(WindowAudio {
+        system: false,
+        system_volume: saved.system_volume,
+        sources: vec![AudioSource {
+            kind: AudioSourceKind::App,
+            id: app_key.to_string(),
+            name,
+            volume: settings::DEFAULT_RECORD_VOLUME,
+        }],
+    })
+}
+
+/// The recording settings in effect: the saved ones, with a window's list in place of System and
+/// the sources while a window is chosen (FR-018a).
+pub fn audio_in_effect(saved: &Recording, window: Option<&WindowAudio>) -> Recording {
+    let mut r = saved.clone();
+    if let Some(window) = window {
+        r.system = window.system;
+        r.system_volume = window.system_volume;
+        r.sources.clone_from(&window.sources);
+    }
+    r
+}
+
+/// Applies an Audio change (`edit`) to the list in effect: the saved settings, or while a window is
+/// chosen its list (System and the sources; the exclusions and known apps still saved).
+pub fn edit_audio(saved: &mut Recording, window: Option<&mut WindowAudio>, edit: impl FnOnce(&mut Recording)) {
+    let Some(window) = window else {
+        edit(saved);
+        return;
+    };
+    let mut r = audio_in_effect(saved, Some(window));
+    edit(&mut r);
+    window.system = r.system;
+    window.system_volume = r.system_volume;
+    window.sources = r.sources;
+    saved.exclude = r.exclude;
+    saved.apps = r.apps;
+}
+
 /// Moves the source at `from` to `to` in the list, and so its track (FR-016: dragged by its grip,
 /// or Alt+Up/Alt+Down); the sources between shift by one. False when either is past the end or
 /// they are the same.
@@ -1135,6 +1203,77 @@ mod tests {
         settings.recording.sources[0].volume = 40;
         assert!(move_source(&mut settings.recording, 0, 1));
         assert_eq!(settings.recording.sources[1].volume, 40);
+    }
+
+    #[test]
+    fn a_window_starts_with_its_app_alone_and_saves_nothing() {
+        let mut saved = Recording::default();
+        add_input(&mut saved, &inputs()[1]);
+        saved.system_volume = 70;
+        saved.apps = vec![saved_app("chrome", "Google Chrome")];
+        let before = saved.clone();
+        // Named as running, else as saved, else by its key.
+        let mut window = window_audio(&saved, "chrome", Some("Chrome Beta")).unwrap();
+        assert_eq!(
+            window_audio(&saved, "chrome", None).unwrap().sources[0].name,
+            "Google Chrome"
+        );
+        assert_eq!(window_audio(&saved, "mpv", None).unwrap().sources[0].name, "Mpv");
+        assert!(window_audio(&saved, "", None).is_none());
+        let shown = audio_in_effect(&saved, Some(&window));
+        assert!(!shown.system);
+        assert_eq!(shown.system_volume, 70);
+        assert_eq!(
+            shown.sources,
+            [AudioSource {
+                kind: AudioSourceKind::App,
+                id: "chrome".into(),
+                name: "Chrome Beta".into(),
+                volume: 100,
+            }]
+        );
+        // Edits while the window is chosen change its list, never the saved one.
+        edit_audio(&mut saved, Some(&mut window), |r| r.system = true);
+        edit_audio(&mut saved, Some(&mut window), |r| {
+            add_input(r, &inputs()[0]);
+        });
+        edit_audio(&mut saved, Some(&mut window), |r| {
+            move_source(r, 1, 0);
+        });
+        assert!(window.system);
+        let ids: Vec<&str> = window.sources.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["mic", "chrome"]);
+        assert_eq!(saved, before);
+        // Choose apps' switches are still saved.
+        edit_audio(&mut saved, Some(&mut window), |r| {
+            set_in_system(r, "discord", false);
+        });
+        assert_eq!(saved.exclude, ["discord"]);
+        assert!(window.system);
+        // No window: the saved list again, edited in place.
+        assert_eq!(audio_in_effect(&saved, None).sources, before.sources);
+        edit_audio(&mut saved, None, |r| r.system = false);
+        assert!(!saved.system);
+    }
+
+    #[test]
+    fn another_window_starts_again_from_its_own_app() {
+        let saved = Recording::default();
+        let mut first = window_audio(&saved, "chrome", None).unwrap();
+        let mut scratch = saved.clone();
+        edit_audio(&mut scratch, Some(&mut first), |r| r.system = true);
+        // The next window's list comes from the saved settings, not from the first window's.
+        let second = window_audio(&saved, "spotify", Some("Spotify")).unwrap();
+        assert!(!second.system);
+        let ids: Vec<&str> = second.sources.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["spotify"]);
+    }
+
+    fn saved_app(key: &str, name: &str) -> settings::KnownApp {
+        settings::KnownApp {
+            key: key.into(),
+            name: name.into(),
+        }
     }
 
     /// Choose apps' rows as (key, own track, switch on).
