@@ -135,11 +135,14 @@ pub struct HeldScreen {
     /// the view's tap.
     view: Option<ViewSink>,
     stage: Stage,
-    /// The session's output size and rate: the plan's.
+    /// The source's own size and rate, rounded to even (`recording::screen_video`).
     width: u32,
     height: u32,
     fps: u32,
     memory: InputMemory,
+    /// The Resolution and FPS choices at Start (FR-023): the session's output and the plan are
+    /// the source's own narrowed by them (`recording::narrowed`).
+    choices: (Option<u32>, Option<u32>),
     /// The session already opened again at the size `Playing` gave.
     resized: bool,
     open: Option<Open>,
@@ -165,7 +168,13 @@ pub struct HeldScreen {
 }
 
 impl HeldScreen {
-    fn new(target: Target, name: ShownName, (width, height, fps): (u32, u32, u32), memory: InputMemory) -> HeldScreen {
+    fn new(
+        target: Target,
+        name: ShownName,
+        (width, height, fps): (u32, u32, u32),
+        memory: InputMemory,
+        choices: (Option<u32>, Option<u32>),
+    ) -> HeldScreen {
         let video = recording::screen_video(width, height, fps, memory);
         HeldScreen {
             target,
@@ -176,6 +185,7 @@ impl HeldScreen {
             height: video.height,
             fps: video.fps,
             memory,
+            choices,
             resized: false,
             open: None,
             number: 0,
@@ -191,8 +201,10 @@ impl HeldScreen {
         }
     }
 
+    /// What the session hands over and the plan records.
     fn video(&self) -> recording::SourceVideo {
-        recording::screen_video(self.width, self.height, self.fps, self.memory)
+        let own = recording::screen_video(self.width, self.height, self.fps, self.memory);
+        recording::narrowed(own, self.choices.0, self.choices.1)
     }
 
     fn source(&self) -> Option<ScreenSource> {
@@ -222,7 +234,8 @@ impl HeldScreen {
         };
         self.number = number;
         let events = proxy.clone();
-        let session = ScreenSession::open(source, self.width, self.height, self.fps, number, move |event| {
+        let out = self.video();
+        let session = ScreenSession::open(source, out.width, out.height, out.fps, number, move |event| {
             let _ = events.send_event(UserEvent::Screen { number, event });
         });
         let framed = Arc::new(AtomicBool::new(false));
@@ -346,13 +359,18 @@ impl App {
             }
             self.release_screen();
         }
-        let mut held = HeldScreen::new(target, name, size, memory);
+        let choices = (settings.recording.resolution, settings.recording.fps);
+        let mut held = HeldScreen::new(target, name, size, memory, choices);
+        let out = held.video();
         log::info!(
-            "recording: opening {:?} at {}x{}@{}",
+            "recording: opening {:?} ({}x{}@{}) at {}x{}@{}",
             held.target,
             held.width,
             held.height,
-            held.fps
+            held.fps,
+            out.width,
+            out.height,
+            out.fps
         );
         if held.target == Target::Portal {
             // The Screen or window tab's stream, when it shows the card: no second session.
@@ -585,12 +603,13 @@ impl App {
             return;
         };
         held.stage = Stage::Ready;
+        let out = held.video();
         log::info!(
             "recording: {:?} ready at {}x{}@{}",
             held.target,
-            held.width,
-            held.height,
-            held.fps
+            out.width,
+            out.height,
+            out.fps
         );
         self.start_recording();
     }
@@ -714,11 +733,12 @@ impl App {
         } else {
             Shows::Video
         };
+        let out = held.video();
         let viewed = Viewed {
             number: held.number,
-            width: held.width,
-            height: held.height,
-            fps: held.fps,
+            width: out.width,
+            height: out.height,
+            fps: out.fps,
             name: String::new(),
             shows,
         };

@@ -157,7 +157,7 @@ pub const FALLBACK_FPS: u32 = 60;
 /// A screen's or window's video as it records (data-model.md "Recording settings in effect"):
 /// its native size, rounded down to even, and its native refresh; read at Start and fixed for the
 /// recording (FR-004). The screen session hands over NV12 in limited range (research R7, R9).
-/// US4's resolution and FPS choices narrow it in T058.
+/// The Resolution and FPS choices narrow it ([`narrowed`]).
 pub fn screen_video(width: u32, height: u32, fps: u32, memory: InputMemory) -> SourceVideo {
     let even = |size: u32| (size & !1).max(2);
     SourceVideo {
@@ -167,6 +167,51 @@ pub fn screen_video(width: u32, height: u32, fps: u32, memory: InputMemory) -> S
         format: capture::PixelFormat::Nv12,
         range: capture::Range::Limited,
         memory,
+    }
+}
+
+/// The Resolution choices for a source `native` pixels tall (FR-023): native (`None`) first, then
+/// each of 1440, 1080 and 720 below it.
+#[cfg_attr(not(test), expect(dead_code, reason = "the Quality category shows them (T059)"))]
+pub fn resolution_choices(native: u32) -> Vec<Option<u32>> {
+    std::iter::once(None)
+        .chain(
+            settings::RECORD_HEIGHTS
+                .iter()
+                .filter(|&&h| h < native)
+                .map(|&h| Some(h)),
+        )
+        .collect()
+}
+
+/// The FPS choices for a source refreshing `native` times a second (FR-023): native (`None`)
+/// first, then each of 120, 60 and 30 below it.
+#[cfg_attr(not(test), expect(dead_code, reason = "the Quality category shows them (T059)"))]
+pub fn fps_choices(native: u32) -> Vec<Option<u32>> {
+    std::iter::once(None)
+        .chain(settings::RECORD_FPS.iter().filter(|&&f| f < native).map(|&f| Some(f)))
+        .collect()
+}
+
+/// A screen's or window's video narrowed by the Resolution and FPS choices (data-model.md
+/// "Recording settings in effect"): the chosen height when below the native one, the width keeping
+/// the source's aspect, both rounded to even; the chosen rate when below the native one. Never
+/// above native.
+pub fn narrowed(video: SourceVideo, resolution: Option<u32>, fps: Option<u32>) -> SourceVideo {
+    let even = |size: u32| (size & !1).max(2);
+    let (width, height) = match resolution {
+        Some(height) if height < video.height => {
+            let width =
+                (u64::from(video.width) * u64::from(height) + u64::from(video.height) / 2) / u64::from(video.height);
+            (even(u32::try_from(width).unwrap_or(u32::MAX)), even(height))
+        }
+        _ => (video.width, video.height),
+    };
+    SourceVideo {
+        width,
+        height,
+        fps: fps.filter(|&f| f > 0 && f < video.fps).unwrap_or(video.fps),
+        ..video
     }
 }
 
@@ -1223,6 +1268,52 @@ mod tests {
             screen: path.into(),
             ..settings::Recording::default()
         }
+    }
+
+    #[test]
+    fn resolution_and_fps_offer_native_then_the_lower_steps() {
+        assert_eq!(resolution_choices(2160), [None, Some(1440), Some(1080), Some(720)]);
+        assert_eq!(resolution_choices(1080), [None, Some(720)]);
+        assert_eq!(resolution_choices(1440), [None, Some(1080), Some(720)]);
+        assert_eq!(resolution_choices(600), [None]);
+        assert_eq!(fps_choices(144), [None, Some(120), Some(60), Some(30)]);
+        assert_eq!(fps_choices(60), [None, Some(30)]);
+        assert_eq!(fps_choices(30), [None]);
+    }
+
+    #[test]
+    fn a_screen_narrows_to_the_chosen_height_and_rate_never_above_native() {
+        let video = |w, h, fps| screen_video(w, h, fps, InputMemory::D3d12);
+        let size = |v: SourceVideo| (v.width, v.height, v.fps);
+        // Native: unchanged.
+        assert_eq!(size(narrowed(video(2560, 1440, 144), None, None)), (2560, 1440, 144));
+        // 1080p of a 1440p 144 Hz screen at 60 FPS: the aspect kept.
+        assert_eq!(
+            size(narrowed(video(2560, 1440, 144), Some(1080), Some(60))),
+            (1920, 1080, 60)
+        );
+        // An ultrawide 3440 × 1440 at 720p: 1720 × 720.
+        assert_eq!(
+            size(narrowed(video(3440, 1440, 100), Some(720), None)),
+            (1720, 720, 100)
+        );
+        // A window's odd aspect rounds the width to even.
+        assert_eq!(size(narrowed(video(1001, 1500, 60), Some(720), None)), (480, 720, 60));
+        // A choice at or above native changes nothing.
+        assert_eq!(
+            size(narrowed(video(1920, 1080, 60), Some(1440), Some(120))),
+            (1920, 1080, 60)
+        );
+        assert_eq!(
+            size(narrowed(video(1920, 1080, 60), Some(1080), Some(60))),
+            (1920, 1080, 60)
+        );
+        // The rest of the video stays.
+        let out = narrowed(video(2560, 1440, 144), Some(720), Some(30));
+        assert_eq!(
+            (out.format, out.range, out.memory),
+            (capture::PixelFormat::Nv12, capture::Range::Limited, InputMemory::D3d12)
+        );
     }
 
     #[test]
