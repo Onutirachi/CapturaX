@@ -817,3 +817,6 @@ msgstr "Captura da gravação"
 
 msgid "Not recording"
 msgstr "Não está gravando"
+
+msgid "Stop recording"
+msgstr "Parar gravação"

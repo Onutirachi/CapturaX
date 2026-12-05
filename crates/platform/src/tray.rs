@@ -1,5 +1,7 @@
-//! Tray icon and menu (FR-014a, research R11): the icon, a menu with Open and Quit, and a click
-//! that opens the window. Windows uses `tray-icon`, Linux `ksni` (StatusNotifierItem over D-Bus).
+//! Tray icon and menu (FR-014a, research R11): the icon, a menu with Open, Record (recording
+//! FR-037) and Quit, and a click that opens the window. While recording the icon has a red dot and
+//! Record reads Stop recording (FR-038, research R15). Windows uses `tray-icon`, Linux `ksni`
+//! (StatusNotifierItem over D-Bus).
 //!
 //! On Windows the tray must be created on the thread that runs the event loop (the main thread),
 //! after the loop exists; its events arrive there. On Linux `ksni` runs its own thread. Either way
@@ -16,6 +18,8 @@ pub enum TrayEvent {
     Open,
     /// The menu's Quit: run the quit sequence.
     Quit,
+    /// The menu's Record, or Stop recording while recording (recording FR-037).
+    Record,
 }
 
 /// The tray's texts, read from `Texts` in the current language.
@@ -25,6 +29,9 @@ pub struct Labels {
     pub title: String,
     pub open: String,
     pub quit: String,
+    /// The Record item while idle, and while recording (recording FR-037).
+    pub record: String,
+    pub stop_recording: String,
 }
 
 /// One size of the icon: straight (not premultiplied) RGBA, rows packed.
@@ -41,14 +48,15 @@ pub fn available() -> bool {
     os::available()
 }
 
-/// Shows the tray icon until the returned [`Tray`] drops. `icons` are the sizes the app has; each
-/// platform takes the ones it needs.
+/// Shows the tray icon until the returned [`Tray`] drops. `icons` are the sizes the app has, and
+/// `recording` the same with the recording dot; each platform takes the ones it needs.
 pub fn create(
     icons: &[IconImage<'_>],
+    recording: &[IconImage<'_>],
     labels: &Labels,
     on_event: impl Fn(TrayEvent) + Send + Sync + 'static,
 ) -> io::Result<Tray> {
-    os::Tray::create(icons, labels, Box::new(on_event)).map(Tray)
+    os::Tray::create(icons, recording, labels, Box::new(on_event)).map(Tray)
 }
 
 /// The tray icon; dropping it removes the icon (quit sequence).
@@ -58,6 +66,12 @@ impl Tray {
     /// Changes the texts, for a language change.
     pub fn set_labels(&self, labels: &Labels) {
         self.0.set_labels(labels);
+    }
+
+    /// Shows the recording state: the icon with the red dot and **Stop recording**, or the plain
+    /// icon and **Record** (recording FR-037, FR-038).
+    pub fn set_recording(&self, recording: bool) {
+        self.0.set_recording(recording);
     }
 }
 

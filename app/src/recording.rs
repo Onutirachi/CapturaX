@@ -443,7 +443,6 @@ pub struct Saved {
 
 /// Who asked to stop: the tray opens the panel when nothing records (FR-037).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the tray (T064) stops"))]
 pub enum StopFrom {
     Button,
     Hotkey,

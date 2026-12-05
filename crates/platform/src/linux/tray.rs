@@ -14,6 +14,9 @@ const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 struct Item {
     labels: Labels,
     pixmaps: Vec<ksni::Icon>,
+    /// The icon with the recording dot (recording FR-038).
+    recording_pixmaps: Vec<ksni::Icon>,
+    recording: bool,
     handler: Handler,
 }
 
@@ -32,7 +35,11 @@ impl ksni::Tray for Item {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        self.pixmaps.clone()
+        if self.recording {
+            self.recording_pixmaps.clone()
+        } else {
+            self.pixmaps.clone()
+        }
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -51,6 +58,16 @@ impl ksni::Tray for Item {
             StandardItem {
                 label: menu_text(&self.labels.open),
                 activate: Box::new(open),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: menu_text(if self.recording {
+                    &self.labels.stop_recording
+                } else {
+                    &self.labels.record
+                }),
+                activate: Box::new(|item: &mut Self| (item.handler)(TrayEvent::Record)),
                 ..Default::default()
             }
             .into(),
@@ -78,18 +95,27 @@ fn open(item: &mut Item) {
 pub struct Tray(Handle<Item>);
 
 impl Tray {
-    pub fn create(icons: &[IconImage<'_>], labels: &Labels, handler: Handler) -> io::Result<Self> {
-        let pixmaps = icons
-            .iter()
-            .map(|i| ksni::Icon {
-                width: i.size as i32,
-                height: i.size as i32,
-                data: argb(i.rgba),
-            })
-            .collect();
+    pub fn create(
+        icons: &[IconImage<'_>],
+        recording: &[IconImage<'_>],
+        labels: &Labels,
+        handler: Handler,
+    ) -> io::Result<Self> {
+        let pixmaps = |icons: &[IconImage<'_>]| {
+            icons
+                .iter()
+                .map(|i| ksni::Icon {
+                    width: i.size as i32,
+                    height: i.size as i32,
+                    data: argb(i.rgba),
+                })
+                .collect()
+        };
         let item = Item {
             labels: labels.clone(),
-            pixmaps,
+            pixmaps: pixmaps(icons),
+            recording_pixmaps: pixmaps(recording),
+            recording: false,
             handler,
         };
         item.spawn().map(Tray).map_err(|e| io::Error::other(e.to_string()))
@@ -98,6 +124,10 @@ impl Tray {
     pub fn set_labels(&self, labels: &Labels) {
         let labels = labels.clone();
         self.0.update(move |item| item.labels = labels);
+    }
+
+    pub fn set_recording(&self, recording: bool) {
+        self.0.update(move |item| item.recording = recording);
     }
 }
 

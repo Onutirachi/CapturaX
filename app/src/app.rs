@@ -775,8 +775,12 @@ impl App {
                 rgba: i.rgba,
             })
             .collect();
+        let recording: Vec<IconImage<'_>> = icon::recording_icons()
+            .iter()
+            .map(|(size, rgba)| IconImage { size: *size, rgba })
+            .collect();
         let proxy = self.proxy.clone();
-        match tray::create(&icons, &self.tray_labels(), move |event| {
+        match tray::create(&icons, &recording, &self.tray_labels(), move |event| {
             let _ = proxy.send_event(UserEvent::Tray(event));
         }) {
             Ok(tray) => self.tray = Some(tray),
@@ -1871,6 +1875,8 @@ impl App {
             title: texts.get_app_name().into(),
             open: texts.get_tray_open().into(),
             quit: texts.get_tray_quit().into(),
+            record: texts.get_tray_record().into(),
+            stop_recording: texts.get_tray_stop_recording().into(),
         }
     }
 
@@ -3051,6 +3057,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ShowWindow | UserEvent::Tray(TrayEvent::Open) => self.show_window(event_loop),
             // A recording is finished first (recording T020).
             UserEvent::Tray(TrayEvent::Quit) => self.quit(),
+            // Idle: the window with the Record panel; recording: stop (FR-037).
+            UserEvent::Tray(TrayEvent::Record) => {
+                self.recording_event(crate::recording::Event::Stop(crate::recording::StopFrom::Tray));
+            }
             UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
             UserEvent::RecordQuality(ui) => self.record_quality_ui(ui),
