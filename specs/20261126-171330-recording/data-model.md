@@ -46,7 +46,7 @@ device, `device = ""` (the recording keeps following the preview's device), else
 The check marks the recorded device while recording, else `recording.device` (the preview's
 device when empty); none when that device is not listed or another source kind is chosen. Each
 row shows the mode the device will record in: the preview's device its stored mode (FR-024),
-another device its default mode until T057's `record_mode`.
+another device its `record_mode` (empty: its default mode).
 
 `AudioSource { kind: Input | App, id: String, name: String, volume: u8 }`: `id` is the input
 endpoint id for `Input`, the app key for `App`. Only **Add device** and **Add app** add one and only its remove button

@@ -49,8 +49,8 @@ impl App {
     /// The device to record, with the mode and range it opens in when the hub has no session for
     /// it: the preview's device (`recording.device` empty) or the chosen one, when listed. The
     /// preview's device records in the preview's mode and range (FR-024): the open ones, or while
-    /// it is closed the stored ones it would open in; another device in the preview's default
-    /// mode (spec #3 FR-008) until US4's T057. The source kind is chosen before
+    /// it is closed the stored ones it would open in; another device in its `record_mode` and
+    /// `record_range` (`recording::device_open_choice`). The source kind is chosen before
     /// (`recording::video_choice`).
     fn record_device(&self) -> Option<(Device, Mode, RangeChoice)> {
         let settings = self.store.get();
@@ -67,10 +67,9 @@ impl App {
             return Some((device, source.mode.clone(), range));
         }
         let preview_s = previews.is_some_and(|p| p.id == device.id);
-        let stored = settings.device(&device.id).filter(|_| preview_s);
-        let mode = crate::preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?;
-        let range = stored.map_or(RangeChoice::Auto, |c| crate::preview::range_choice(c.color_range));
-        Some((device, mode, range))
+        let (stored, range) = crate::recording::device_open_choice(settings.device(&device.id), preview_s);
+        let mode = crate::preview::mode_to_open(&device, stored)?;
+        Some((device, mode, crate::preview::range_choice(range)))
     }
 
     /// The source-attach hook's video for Start: the device is held for the recording (a

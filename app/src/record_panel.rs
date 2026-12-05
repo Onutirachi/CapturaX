@@ -22,7 +22,7 @@ pub struct DeviceRow {
 
 /// The **Devices** tab's rows: every listed device with the mode it will record in. The preview's
 /// device records in the preview's mode (FR-024): its stored choice, as the preview opens it;
-/// another device in its default mode until US4's own record mode (T057). The chosen device is
+/// another device in its own record mode (`recording::device_open_choice`). The chosen device is
 /// the recorded one while recording, else `recording.device`, or the preview's device when that
 /// is empty; none while another source kind is chosen (a screen, or `window_picked` in this run)
 /// or the chosen device is not listed. An empty list is the panel's "No devices" state.
@@ -44,10 +44,7 @@ pub fn device_rows(
         .iter()
         .map(|device| {
             let previews = preview == Some(device.id.as_str());
-            let stored = settings
-                .device(&device.id)
-                .filter(|_| previews)
-                .map(|c| c.mode.as_str());
+            let (stored, _) = crate::recording::device_open_choice(settings.device(&device.id), previews);
             DeviceRow {
                 id: device.id.clone(),
                 item: preview::device_item(device, stored, chosen == Some(device.id.as_str())),
@@ -804,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_previews_device_follows_its_stored_mode() {
+    fn the_previews_device_follows_its_stored_mode_another_its_record_mode() {
         let (cam, card) = (c920(), ezcap());
         let mut settings = Settings::default();
         settings.touch_device(&card.id, &card.base_name).mode = "1280x720@60".into();
@@ -818,6 +815,10 @@ mod tests {
         let shown = rows(&device_rows(&list, Some(&cam.id), None, false, &settings));
         assert_eq!(shown[0].1, "auto-max-fps · 1920 × 1080 30 FPS");
         assert_eq!(shown[1].1, "1920 × 1080 60 FPS");
+        // A device not in the preview shows its own record mode (FR-024).
+        settings.touch_device(&card.id, &card.base_name).record_mode = "1280x720@60".into();
+        let shown = rows(&device_rows(&list, Some(&cam.id), None, false, &settings));
+        assert_eq!(shown[1].1, "1280 × 720 60 FPS");
     }
 
     #[test]

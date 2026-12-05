@@ -132,6 +132,24 @@ pub fn encoder(codec: RecordCodec, table: &[Encoder]) -> Option<Encoder> {
     entry(wanted).or_else(|| entry(Codec::H264))
 }
 
+/// The mode text and color range a device opens in for the recording when no session of it plays
+/// (FR-024): the preview's device the preview's stored mode and range (what showing it would
+/// open); another device its `record_mode` and `record_range`, an empty `record_mode` being the
+/// preview's default mode (spec #3 FR-008). `None` as the mode text opens the default mode.
+pub fn device_open_choice(
+    stored: Option<&settings::DeviceChoices>,
+    previews: bool,
+) -> (Option<&str>, settings::ColorRange) {
+    match stored {
+        None => (None, settings::ColorRange::Auto),
+        Some(choices) if previews => (Some(choices.mode.as_str()), choices.color_range),
+        Some(choices) => (
+            Some(choices.record_mode.as_str()).filter(|mode| !mode.is_empty()),
+            choices.record_range,
+        ),
+    }
+}
+
 /// The rate a screen or window records at when its source gives none (a portal window's stream
 /// may carry no rate until it plays).
 pub const FALLBACK_FPS: u32 = 60;
@@ -1205,6 +1223,36 @@ mod tests {
             screen: path.into(),
             ..settings::Recording::default()
         }
+    }
+
+    #[test]
+    fn a_device_opens_for_the_recording_in_its_record_choices() {
+        use settings::{ColorRange, DeviceChoices};
+        let choices = DeviceChoices {
+            mode: "auto-max-fps".into(),
+            color_range: ColorRange::Full,
+            record_mode: "1280x720@60".into(),
+            record_range: ColorRange::Limited,
+            ..DeviceChoices::default()
+        };
+        // The preview's device: what showing it would open.
+        assert_eq!(
+            device_open_choice(Some(&choices), true),
+            (Some("auto-max-fps"), ColorRange::Full)
+        );
+        // Another device: its recording choices.
+        assert_eq!(
+            device_open_choice(Some(&choices), false),
+            (Some("1280x720@60"), ColorRange::Limited)
+        );
+        // No recording mode chosen: the preview's default mode, not the preview's choice.
+        let unset = DeviceChoices {
+            record_mode: String::new(),
+            ..choices
+        };
+        assert_eq!(device_open_choice(Some(&unset), false), (None, ColorRange::Limited));
+        assert_eq!(device_open_choice(None, false), (None, ColorRange::Auto));
+        assert_eq!(device_open_choice(None, true), (None, ColorRange::Auto));
     }
 
     #[test]
