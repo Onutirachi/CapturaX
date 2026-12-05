@@ -146,3 +146,73 @@ maintainer's apps draw their own title bar. Accepted by the maintainer.
 ### HDR
 
 No HDR screen here: not checked.
+
+## Windows, per-app sound (T055), 2026-12-05
+
+Release build at 50f8abe plus one scratch log line (`[t055] volume source v at_ms` in
+`Recorder::set_volume`, patch kept in `target/t055/`, not committed), with its own settings
+file. Run by the agent alone (maintainer away, authorized): the Record key, the media
+Play/Pause key and the mouse sent by scripts, the panel read from screenshots. The ezcap's
+source was the CachyOS PC's HDMI playing 25 min of the GTA V footage recorded in T033 (mpv,
+sound on its HDMI output). Microphone: the C920's (room noise). Tracks and titles read with
+`gst-discoverer-1.0`, levels per track with ffmpeg (`target/t055/tracks.py`: RMS, peak, and how
+far a 7.3 kHz tone stands above its neighbours). Discord was open but silent (no call): the
+excluded app was a 7.3 kHz tone instead.
+
+### Check 9: tracks and an excluded app (SC-006, ten tries)
+
+Settings: System on with `discord` and `powershell` switched off, then the card's input and
+the C920's microphone. A PowerShell process played the tone (−17 dBFS once recorded; check
+11 recorded it at 186 dB over its neighbours). Each of the 10 recordings ran 20 s: Spotify
+playing, paused at 8 s by the media key, two Windows system sounds (`MessageBeep`) at 11 s and
+13 s, stopped at 20 s.
+
+- Every file: 4 tracks titled `Mix`, `System`, `HDMI (ezcap Live GAMER ULTRA)`,
+  `Microfone (HD Pro Webcam C920)`, in that order.
+- System: Spotify at −22 dBFS (1–7 s); **digital silence** (−140 dB) from 9 s to 19 s in all 10:
+  no tone, no system sounds. The tone is in no track (at most 10 dB over its neighbours, the
+  music's own spectrum; recorded it stands at 186 dB). Card −26 to −63 dB (the game's sound),
+  microphone −26 dB (room noise) throughout. Pass.
+- First attempt, discarded: the tone played by `gst-launch-1.0 audiotestsrc ! wasapi2sink`
+  was in no track **even when not excluded** (see the open question below), so it proved
+  nothing; the run was repeated with the PowerShell player.
+
+### Check 10: an app with its own source (SC-006, ten tries)
+
+Spotify added as a source (track 5, "Spotify"); **Choose apps** showed Spotify with **Own
+track** and **Playing**, its switch off and disabled (screenshot `target/t055/choose.png`). Each
+of the 10 recordings ran 12 s with Spotify playing and a system sound at 6 s: track 5 Spotify at
+−20 dBFS (−31 dB in the first, a quiet passage), Mix −19 dBFS, **System digital silence** in all
+10. Pass.
+
+### Check 11: a volume moved while recording (SC-006, ten tries)
+
+Tone (PowerShell, not excluded) in System; recording started by the key, the panel opened from
+the dock during it: Mode and Color range locked, System's switch, the grips, the remove and Add
+buttons grayed; the volumes free. System's slider dragged 10 times (100 % ↔ 29 %, 100 ms
+each, 2.6 s apart; 110 volume calls logged). `target/t055/vol.py` finds when the logged gain
+crosses the midpoint and when the tone's 2 ms envelope in the file crosses it: the file
+follows at **−35 to −7 ms** (median −23 ms; negative: samples captured just before the call
+still waiting for the volume element), and settles at 0.29 and 1.00 as set. Pass (within
+200 ms).
+
+### The maintainer's look (2026-12-05)
+
+The maintainer listened to every track of the files: the C920's microphone, the game's sound and
+Spotify's music each where they belong. Accepted, and the CachyOS footage counts as game footage
+for SC-005 (maintainer).
+
+### Open question: a `wasapi2sink` app is not captured
+
+`gst-launch-1.0 … ! wasapi2sink` (GStreamer 1.28, the default output) was listed **Playing**,
+joined System as a part (`audio app 60172: part 8`), and the default output's loopback had its
+tone, yet its process-loopback stream gave silence. A PowerShell `SoundPlayer` with the same
+tone was captured. Not looked into: which audio client mode `wasapi2sink` uses (low-latency
+`IAudioClient3`?), and whether games using it would be missed.
+
+### The long block's recording (for T061's check 13)
+
+`CapturaX 2026-12-05 01-40-53.mp4`: 10 min 0.4 s of GTA V footage (the T033 recording replayed
+by the CachyOS PC through the ezcap, not the PS5), automatic bitrate 12 000 kbps, tracks Mix,
+System, card: **973 307 748 bytes** (12.97 Mbit/s overall). SC-005 compares it with the
+estimate once Quality (T059, T060) shows one; the footage counts (maintainer). Latency results in latency.md.

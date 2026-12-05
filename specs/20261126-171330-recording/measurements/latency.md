@@ -162,3 +162,27 @@ UI work (`ui=4`). Pass.
 `[record]` over the run: 108 002 frames pushed, `repeated=0`, `tapdrop=0`, `queue=0`. The file
 (2.4 GB, copied in 2.9 s): 108 015 samples over 1800.25 s at 60 fps, decoded to the end with no
 error: **100 %**. Pass. (The DDC/CI standby at 15 min changed nothing: see acceptance.md.)
+
+## Windows, the long block (T055), 2026-12-05
+
+Release build at 50f8abe, `capturax --stats`, run by the agent alone (`target/t055/run_long.ps1`:
+timers, the Record key and F11 sent to the window; F11 checked afterwards with screenshots).
+The ezcap at 1920x1080@60 from the CachyOS PC's HDMI, which played 25 min of the GTA V
+footage recorded in T033 (mpv fullscreen, its sound on HDMI) in place of the PS5. The preview
+maximized on the main screen (1920x1080), then fullscreen. Recording: the ezcap, H.264
+`nvh264enc`, automatic bitrate (12 000 kbps), System (Spotify playing, Discord off) and the card's
+input. `target/t033/loopstats.py` over each 5-minute stretch (UTC):
+
+| Run | Stretch | Lines | `ready_ms` median | per-second max, p95 | max | `repl` | `pres` min | `lat_ms` median |
+|---|---|---|---|---|---|---|---|---|
+| windowed, no recording | 04:30:50–04:35:47 | 296 | 0.60 | 1.20 | 1.7 | 0 | 60 | 1.9 |
+| fullscreen, no recording | 04:35:50–04:40:47 | 296 | 0.60 | 1.30 | 2.8 | 0 | 60 | 1.9 |
+| windowed, recording | 04:40:56–04:45:53 | 297 | 0.70 | 1.40 | 1.8 | 0 | 60 | 1.9 |
+| fullscreen, recording | 04:45:56–04:50:53 | 296 | 0.70 | 1.40 | 1.7 | 0 | 60 | 2.1 |
+
+Result: +0.1 ms at the median in both (budget 0.5), +0.2 ms (windowed) and +0.1 ms
+(fullscreen) at the p95 (budget 1), no replaced frames. **SC-001 passes on Windows** with System
+and the card's audio recorded. `[record]` over the 10 minutes: `tapdrop=0`, `queue=0`, 149
+repeated frames (0.41 %; the PS5 gave 14 in T033: this source is mpv showing 59.94 fps footage
+on a 120 Hz desktop). The file: 36 012 video samples in 600.4 s (99.97 % of 60 fps), 973 MB.
+Glass to glass with a recording was measured in T033 (pass); not repeated.

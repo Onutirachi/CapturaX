@@ -1,6 +1,6 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-04 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-05 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
 
 ## State
 
@@ -21,7 +21,8 @@ not yet built on CachyOS); T048 is done (pure, green on Windows); T049 is done (
 work, green on Windows; not yet built on CachyOS). T052 is done (Windows: tests and a real app
 capture into a file; not yet built on CachyOS, where System and apps stay silent until T050).
 T053 is done and checked by hand on Windows (not yet built on CachyOS; its Linux file chooser for
-an executable is untested). T053b, T054 and T053a are done and checked by hand on Windows (not yet built on CachyOS).
+an executable is untested). T053b, T054 and T053a are done and checked by hand on Windows (not yet built on CachyOS). T055 is done
+(run by the agent alone, accepted by the maintainer).
 The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
@@ -34,6 +35,28 @@ in dependencies of Slint, tray-icon or zbus: RUSTSEC-2026-0543 (`chrono`) is ign
 called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser`,
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
+
+## Done (2026-12-05, T055 run by the agent)
+
+- Run alone by the agent with the maintainer's leave (away): the ezcap fed by the **CachyOS PC's
+  HDMI** (mpv playing `~/capx/gta25.mkv`, 25 min of T033's GTA V recording, sound on its HDMI
+  output), the Windows UI driven by scripts (Record key, media Play/Pause, mouse, screenshots).
+  Tools and files in `target/t055/` (ignored): `run_sc6.ps1`, `run_long.ps1`, `tracks.py`
+  (titles, levels, a 7.3 kHz tone's prominence per track), `vol.py`, `click.ps1`, `shot.ps1`,
+  `volume-log.patch` (a scratch `[t055]` log line in `Recorder::set_volume`, built into
+  `target/t055/capturax.exe` only, never committed), the test settings per check
+  (`capturax.toml.c9`, `.c10`, `.c11`).
+- Checks 9, 10, 11 pass (ten tries each), SC-001's long block passes (+0.1 ms median, ≤ +0.2 ms
+  p95, no replaced frames, `tapdrop=0`); details in measurements/acceptance.md and latency.md.
+  The long block's file for T061's check 13: `CapturaX 2026-12-05 01-40-53.mp4`, 973 307 748
+  bytes (GTA footage through the card, not the PS5; accepted for SC-005).
+- Discord was open but in no call (silent); the excluded app was a tone played by PowerShell.
+- **Open question (new)**: an app playing through GStreamer's `wasapi2sink` is listed Playing
+  and joins System, but its process-loopback stream is silent (a PowerShell `SoundPlayer` is
+  captured). Not looked into; see acceptance.md "Open question".
+- The maintainer listened to every track (microphone, game, Spotify: all right) and accepted
+  T055; the CachyOS footage counts for SC-005. The Spotify was paused at the end; mpv on CachyOS stopped
+  (the file stays for T056).
 
 ## Done (2026-12-05, T053b, T054, T053a)
 
@@ -970,31 +993,55 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-**Order (maintainer, 2026-12-03): move the ezcap as few times as possible.** The ezcap is an
-internal **PCI Express** card (the OS shows it as USB, on the card's own controller): moving it
-means opening both cases. So the card stays in the Windows PC until every task's Windows part
-is done, then goes to the CachyOS PC once for every Linux check that needs it.
+### The batch (maintainer, 2026-12-05): every task that does not need the maintainer, in one go
 
-1. On Windows, with the ezcap here: US2 (T034-T041, T043, T044), US3 (T046, T048, T049,
-   T051-T055), US4 (T057-T060, T061's Windows half: SC-005 needs the PS5 through the ezcap),
-   US5 (T062-T065, T066's Windows half), T067, T068's Windows half. Do every Windows check that
-   needs the ezcap before the move.
-2. The Linux code that needs no ezcap is built and tested over SSH along the way (T037, T038,
-   T042, T047, T050; T045 and T056's checks without the card).
-3. Last, the ezcap moves to the CachyOS PC once (its HDMI output already goes into the card, so
-   it records its own screen): T033's Linux half (SC-003 with `mpv` of the sync video, SC-002,
-   SC-001's stats, kills, players, levels, the C920 unbound by software, the panel and hotkey by
-   ydotool, the workspace's tests), T042's GUI run (its list in T042's section), T045, T056's full SC-001
-   run, the Linux halves of T061, T066 and T068. Glass to glass on Linux only if the maintainer
-   wants it. **Every Linux GUI check waits for this block** (maintainer, 2026-12-04): the
-   CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
-   tests run over SSH along the way.
+The maintainer's weekly limit is short: the next conversation does **all** the code left, without
+stopping for checks, then gives the maintainer **one** step-by-step test list at the end, with as
+much automated as possible. Read this section, then tasks.md for each task's full text.
 
-Next: the maintainer checks T053b, T054 and T053a by hand (list above), the three commits, then
-T055 (quickstart checks 9–11 attended, then the scripted long block); then US4. T047 and T050
-(Linux app watcher and PipeWire capture) are still open: US3's Linux half, built over SSH. Build T043, T043a,
-T044's fix, T046, T048, T049, T051, T052 and T053 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
-depends on T033. T053a (a window's own sound) waits for US3's T053.
+**Commits (maintainer, 2026-12-05)**: one commit per task, local only (never push), made after
+`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and the workspace's
+tests pass on Windows (and on CachyOS for Linux code). Whatever the final validation finds is
+folded into that task's commit (fixup/amend), never a new "fix" commit. Update the spec first if
+a decision changes. Tasks.md boxes ticked in each task's commit.
+
+**Order** (dependencies in tasks.md; the shared files make them sequential):
+
+1. **US4**: T057 (device mode for recording), T058 (screen resolution and FPS), T059 (Quality
+   category: Source, Mode/Color range or Resolution/FPS, Codec with encoder tags, Bitrate with
+   the estimate), T060 (encoder failure). Use the preview file and renders (`target/t0xx/`) to
+   check the UI by eye; write the estimate formula's test against T055's long-block file
+   (973 307 748 bytes in 600.4 s at automatic bitrate: SC-005's ±15 %).
+2. **US5**: T062 (shared keys), T063 (recording screenshot), T064 (tray, both systems), T065
+   (taskbar badge; Linux part as tasks.md says).
+3. **US3 Linux**: T047 (app watcher), T050 (PipeWire System and app capture), built and tested over
+   SSH on CachyOS (research R11, probe P5 in measurements/probes.md). Then build the whole
+   branch on CachyOS (it is at T041 plus T042's diff: see "State" for the bundle update) and run
+   the workspace's tests there; T043–T053a were never built there.
+4. **T067** docs (README, AGENTS.md "Status", docs/product.md).
+5. **Automate the checks** that need no hands, run them, and record the results: on Windows,
+   scripts in `target/t0xx/` as in T055 (`target/t055/`: Record key, media keys, mouse via
+   `click.ps1`, screenshots via `shot.ps1`, `tracks.py`, `vol.py`); the agent may open, close
+   and drive the Windows app for these (maintainer, 2026-12-05). Candidates: check 12 (Quality
+   menus, by screenshots), 13 (SC-005 from the long-block file, no new run), 14
+   (`CAPTURAX_ENCODER=software` 1080p30), 15 (shared Ctrl+Shift+F8: count the PNGs), 16 (tray
+   item via its menu if scriptable), 17 (disk full: a small VHD made with `diskpart`, needs admin:
+   ask, else leave to the maintainer), 18 (640 × 360, themes, languages: screenshots). On
+   CachyOS everything goes over SSH (ydotool, spectacle): T056's checks 9–11 **without the
+   card's track** (apps and the C920 microphone), T045 (the portal; KDE's picker by ydotool).
+   The CachyOS screen is visible on Windows through the ezcap's preview (its HDMI goes into
+   the card), and its sound comes in on the card's input.
+6. **End**: write `measurements/test-plan.md`, the maintainer's one list: for each remaining
+   manual check, the exact steps, what to look at, and what the agent already measured. Then
+   update this handoff and stop.
+
+**Still needs the maintainer** (goes in the list, not done in the batch): the final look at the
+UI (T059's Quality, T064's tray, T065's badge), T061/T066/T068's Windows parts that need eyes,
+and the **Linux block** after the ezcap moves to the CachyOS PC (opening both cases): T033's Linux
+half, T042's GUI run, T056's SC-001 with the card, T061/T066/T068's Linux halves. T069 last.
+
+**Open question to keep**: a `wasapi2sink` app is captured silent (acceptance.md, T055).
+
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
 come from outside the app (the source, the card, the player) are **not** compensated: SC-003 is
