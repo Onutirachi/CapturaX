@@ -20,6 +20,8 @@ import { FocusRing } from "focus-ring.slint";
 import { Toggle } from "toggle.slint";
 import { IconButton } from "icon-button.slint";
 import { Slider } from "slider-button.slint";
+import { Select } from "select.slint";
+import { Segmented } from "segmented.slint";
 
 export enum RecordCategory { source, audio, quality }
 
@@ -77,6 +79,28 @@ export struct RecordCast {
     window: bool,
     size: string,
     chosen: bool,
+}
+
+// The Quality category (FR-023–FR-026), set by Rust (app/src/app/record_quality.rs). The source:
+// its name (`source-name`, or with `source-number` above 0 "Screen N"; `source-kind` 1 "Screen",
+// 2 "Window" when it has no name; -1 no source) and the **Preview** tag. A device (`device`) has
+// the toolbar's mode menu (`modes`) and its color range, both locked while the preview uses it
+// (`preview-lock`); a screen or window Resolution and FPS (items built by Rust, native first).
+// Codec: one item per format with its encoder's tag. Bitrate: the value in Mbit/s as the field
+// shows it, and the estimate in GB per hour ("5.6"). The chosen items are `Record.quality-*`.
+export struct RecordQuality {
+    source-name: string,
+    source-number: int,
+    source-kind: int,
+    preview: bool,
+    device: bool,
+    modes: [MenuItem],
+    preview-lock: bool,
+    resolutions: [MenuItem],
+    rates: [MenuItem],
+    codecs: [MenuItem],
+    mbps: string,
+    estimate: string,
 }
 
 export global Record {
@@ -178,6 +202,24 @@ export global Record {
     callback start();
     callback stop();
     callback view();
+    // The Quality category (FR-023–FR-026): its rows, the chosen items (the mode menu's row, the
+    // color range 0 Auto, 1 Full, 2 Limited, Resolution's, FPS's and Codec's rows) and Bitrate's
+    // **Automatic** switch; each choice is reported by its index in the items.
+    in-out property <RecordQuality> quality;
+    in-out property <int> quality-mode;
+    in-out property <int> quality-range;
+    in-out property <int> quality-resolution;
+    in-out property <int> quality-fps;
+    in-out property <int> quality-codec;
+    in-out property <bool> quality-auto: true;
+    callback quality-mode-picked(int);
+    callback quality-range-picked(int);
+    callback quality-resolution-picked(int);
+    callback quality-fps-picked(int);
+    callback quality-codec-picked(int);
+    callback quality-auto-toggled(bool);
+    // The Mbps field's text, on Enter or when it loses the focus.
+    callback quality-mbps-typed(string);
 }
 
 // The recording's buttons (FR-003, FR-001a), in the panel's footer and in the Record button's
@@ -233,12 +275,13 @@ export component RecordButtons inherits HorizontalLayout {
 }
 
 // The lock beside a select or segmented control while recording (FR-004), with the tooltip
-// "Locked while recording" after 500 ms of hover.
+// "Locked while recording" after 500 ms of hover; or with another reason ("In use by the preview",
+// FR-024).
 export component LockMark inherits Rectangle {
+    in property <string> text: @tr("Locked while recording");
     // The token of the tooltip shown, 0 when none.
     property <int> tip;
     property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
-    property <string> text: @tr("Locked while recording");
 
     width: 24px;
     height: 24px;
@@ -1415,6 +1458,142 @@ component AddRow inherits HorizontalLayout {
     }
 }
 
+// A Quality row (FR-023): its name, a muted line under it when given, and its controls on the
+// right (the children), the soft accent gradient while the pointer is over it.
+component QualityRow inherits Row {
+    in property <string> text;
+    in property <string> line;
+
+    height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
+    hovered: area.has-hover;
+
+    area := TouchArea {
+        HorizontalLayout {
+            padding-left: Rows.pad;
+            padding-right: Rows.pad;
+            spacing: Theme.gap-m;
+
+            labels := VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: root.text;
+                    color: Theme.c.text;
+                    font-size: Rows.text;
+                    wrap: word-wrap;
+                }
+
+                if root.line != "": Text {
+                    text: root.line;
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    wrap: word-wrap;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                horizontal-stretch: 0;
+
+                @children
+            }
+        }
+    }
+}
+
+// Quality's Source row: the source's name with the **Preview** tag on the preview's device.
+component QualitySourceRow inherits Row {
+    property <RecordQuality> q: Record.quality;
+    property <string> name: self.q.source-kind < 0 ? @tr("No source to record")
+        : self.q.source-number > 0 ? @tr("Screen {}", self.q.source-number)
+        : self.q.source-name != "" ? self.q.source-name
+        : self.q.source-kind == 2 ? @tr("Window")
+        : @tr("Screen");
+
+    height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
+
+    labels := VerticalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        alignment: center;
+        spacing: 4px;
+
+        Text {
+            text: @tr("Source");
+            color: Theme.c.text;
+            font-size: Rows.text;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.gap-s;
+
+            Text {
+                text: root.name;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            if root.q.preview: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Tag { value: @tr("Preview"); kind: "rate"; }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+// The Bitrate's Mbps field (FR-026): the value right-aligned; Enter or leaving it reports the text
+// (Rust keeps it within 1-150 and shows it back). Disabled while Automatic is on or recording.
+component MbpsField inherits Rectangle {
+    in property <string> value;
+    in property <bool> enabled: true;
+    callback accepted(string);
+
+    width: 64px;
+    height: 40px;
+    border-radius: 12px;
+    background: Theme.c.top;
+    opacity: root.enabled ? 1 : 0.55;
+    forward-focus: input;
+
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.value;
+        enabled: root.enabled;
+        color: Theme.c.text;
+        font-size: Theme.text-m;
+        font-weight: 500;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: InputType.decimal;
+        accessible-label: @tr("Bitrate in Mbps");
+        accepted => { root.accepted(self.text); }
+        changed has-focus => {
+            if (!self.has-focus && self.text != root.value) {
+                root.accepted(self.text);
+            }
+        }
+    }
+
+    // A new value from Rust replaces what was typed.
+    changed value => { input.text = root.value; }
+
+    FocusRing {
+        focused: input.has-focus;
+        radius: 12px;
+    }
+}
+
 export component RecordPanel inherits PanelShell {
     // The Record key as shown, empty when none: the footer's tooltips name it.
     in property <string> record-key;
@@ -1712,6 +1891,155 @@ export component RecordPanel inherits PanelShell {
         width: root.content-width;
         height: root.area-height;
         visible: Record.category == RecordCategory.quality;
+
+        property <RecordQuality> q: Record.quality;
+        // Every choice locks while recording (FR-004); a device's Mode and Color range also while
+        // the preview uses it (FR-024).
+        property <string> recording-tip: Record.recording ? @tr("Locked while recording") : "";
+        property <string> device-tip: Record.recording ? @tr("Locked while recording")
+            : self.q.preview-lock ? @tr("In use by the preview") : "";
+        property <length> select-width: min(200px, self.width / 2);
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, quality-list.preferred-height);
+
+            quality-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                QualitySourceRow {}
+
+                if quality-area.q.device: QualityRow {
+                    text: @tr("Mode");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: min(300px, quality-area.width / 2);
+                            label: @tr("Mode");
+                            items: quality-area.q.modes;
+                            current <=> Record.quality-mode;
+                            locked-tip: quality-area.device-tip;
+                            selected(index) => { Record.quality-mode-picked(index); }
+                        }
+                    }
+                }
+
+                if quality-area.q.device: QualityRow {
+                    text: @tr("Color range");
+
+                    if quality-area.device-tip != "": VerticalLayout {
+                        alignment: center;
+                        LockMark { text: quality-area.device-tip; }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Segmented {
+                            label: @tr("Color range");
+                            options: [@tr("Auto"), @tr("Full"), @tr("Limited")];
+                            current <=> Record.quality-range;
+                            enabled: quality-area.device-tip == "";
+                            selected(index) => { Record.quality-range-picked(index); }
+                        }
+                    }
+                }
+
+                if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
+                    text: @tr("Resolution");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: quality-area.select-width;
+                            label: @tr("Resolution");
+                            items: quality-area.q.resolutions;
+                            current <=> Record.quality-resolution;
+                            locked-tip: quality-area.recording-tip;
+                            selected(index) => { Record.quality-resolution-picked(index); }
+                        }
+                    }
+                }
+
+                if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
+                    text: @tr("FPS");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: quality-area.select-width;
+                            label: @tr("FPS");
+                            items: quality-area.q.rates;
+                            current <=> Record.quality-fps;
+                            locked-tip: quality-area.recording-tip;
+                            selected(index) => { Record.quality-fps-picked(index); }
+                        }
+                    }
+                }
+
+                QualityRow {
+                    text: @tr("Codec");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: quality-area.select-width;
+                            label: @tr("Codec");
+                            items: quality-area.q.codecs;
+                            current <=> Record.quality-codec;
+                            locked-tip: quality-area.recording-tip;
+                            selected(index) => { Record.quality-codec-picked(index); }
+                        }
+                    }
+                }
+
+                QualityRow {
+                    text: @tr("Bitrate");
+                    line: @tr("≈ {} GB per hour", quality-area.q.estimate);
+                    last: true;
+
+                    if Record.recording: VerticalLayout {
+                        alignment: center;
+                        LockMark {}
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        MbpsField {
+                            value: quality-area.q.mbps;
+                            enabled: !Record.quality-auto && !Record.recording;
+                            accepted(text) => { Record.quality-mbps-typed(text); }
+                        }
+                    }
+
+                    Text {
+                        text: @tr("Mbps");
+                        color: Theme.c.text-muted;
+                        font-size: Theme.text-m;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: @tr("Automatic");
+                        color: Theme.c.text-muted;
+                        font-size: Theme.text-m;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Toggle {
+                            label: @tr("Automatic");
+                            checked <=> Record.quality-auto;
+                            enabled: !Record.recording;
+                            toggled(on) => { Record.quality-auto-toggled(on); }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // The footer (FR-003): Start at the right when idle; while recording a blinking red dot, the

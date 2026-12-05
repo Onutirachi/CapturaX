@@ -172,7 +172,6 @@ pub fn screen_video(width: u32, height: u32, fps: u32, memory: InputMemory) -> S
 
 /// The Resolution choices for a source `native` pixels tall (FR-023): native (`None`) first, then
 /// each of 1440, 1080 and 720 below it.
-#[cfg_attr(not(test), expect(dead_code, reason = "the Quality category shows them (T059)"))]
 pub fn resolution_choices(native: u32) -> Vec<Option<u32>> {
     std::iter::once(None)
         .chain(
@@ -186,7 +185,6 @@ pub fn resolution_choices(native: u32) -> Vec<Option<u32>> {
 
 /// The FPS choices for a source refreshing `native` times a second (FR-023): native (`None`)
 /// first, then each of 120, 60 and 30 below it.
-#[cfg_attr(not(test), expect(dead_code, reason = "the Quality category shows them (T059)"))]
 pub fn fps_choices(native: u32) -> Vec<Option<u32>> {
     std::iter::once(None)
         .chain(settings::RECORD_FPS.iter().filter(|&&f| f < native).map(|&f| Some(f)))

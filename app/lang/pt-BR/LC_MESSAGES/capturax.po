@@ -781,3 +781,36 @@ msgstr "Nenhuma entrada"
 
 msgid "Add"
 msgstr "Adicionar"
+
+msgid "Native ({}p)"
+msgstr "Nativa ({}p)"
+
+msgid "Native ({})"
+msgstr "Nativo ({})"
+
+msgid "Native"
+msgstr "Nativo"
+
+msgid "Software"
+msgstr "Software"
+
+msgid "Bitrate in Mbps"
+msgstr "Bitrate em Mbps"
+
+msgid "FPS"
+msgstr "FPS"
+
+msgid "Codec"
+msgstr "Codec"
+
+msgid "Bitrate"
+msgstr "Bitrate"
+
+msgid "≈ {} GB per hour"
+msgstr "≈ {} GB por hora"
+
+msgid "Mbps"
+msgstr "Mbps"
+
+msgid "In use by the preview"
+msgstr "Em uso no preview"

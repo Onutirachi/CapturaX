@@ -752,6 +752,147 @@ pub fn known_apps(running: &[App], r: &Recording, mut closed_icon: impl FnMut(&s
     list
 }
 
+/// What the Quality category's first rows show for the chosen video source (FR-023).
+#[derive(Debug, Clone, PartialEq)]
+pub enum QualitySource {
+    /// A device: its name, the **Preview** tag, its mode menu as the toolbar's (the choice it
+    /// records in marked) and its color range choice. The preview's device shows the preview's
+    /// choices, locked (FR-024).
+    Device {
+        id: String,
+        name: String,
+        preview: bool,
+        modes: Vec<Item>,
+        range: capture::RangeChoice,
+    },
+    /// A screen, a window or the portal's source: its shown name and native height and rate (0
+    /// when not known yet: a portal source before it plays).
+    Screen { name: ShownName, height: u32, fps: u32 },
+    /// Nothing to record (the chosen device or window is gone).
+    None,
+}
+
+/// The Quality category (FR-023–FR-026), built from the source, the settings and the encoder
+/// table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QualityRows {
+    pub source: QualitySource,
+    /// Resolution's items (native first) and the chosen one, for a screen source.
+    pub resolutions: Vec<Option<u32>>,
+    pub resolution: usize,
+    /// FPS's items (native first) and the chosen one, for a screen source.
+    pub rates: Vec<Option<u32>>,
+    pub rate: usize,
+    /// Codec's items, one per format the table holds (FR-025), and the chosen one.
+    pub codecs: Vec<record::encoders::Encoder>,
+    pub codec: usize,
+    /// Bitrate's **Automatic** switch and the value in effect, in kbit/s (the automatic one while
+    /// on).
+    pub auto: bool,
+    pub kbps: u32,
+    /// "≈ X GB per hour" for the video and the audio tracks (FR-026).
+    pub gb_per_hour: f64,
+}
+
+/// A device's Quality source and the mode it records in: the preview's device the preview's
+/// choices, another its record choices (FR-024, `recording::device_open_choice`).
+pub fn device_quality(device: &Device, previews: bool, settings: &Settings) -> (QualitySource, Option<capture::Mode>) {
+    let (stored, range) = recording::device_open_choice(settings.device(&device.id), previews);
+    let choice = preview::mode_choice(device, stored);
+    let mode = capture::mode::resolve(&choice, &device.modes, device.signal);
+    let source = QualitySource::Device {
+        id: device.id.clone(),
+        name: device.name.clone(),
+        preview: previews,
+        modes: preview::mode_items(device, &choice),
+        range: preview::range_choice(range),
+    };
+    (source, mode)
+}
+
+/// The audio tracks a recording with `settings` has: the Mix and each source, none without a
+/// source (FR-021).
+pub fn audio_track_count(settings: &Recording) -> u32 {
+    let sources = u32::try_from(recording::tracks(settings).len()).unwrap_or(u32::MAX);
+    if sources == 0 { 0 } else { sources + 1 }
+}
+
+/// The Quality rows for `source`, whose recorded video is `height` pixels tall at `fps` (the
+/// device's mode; a screen's native size narrowed by the choices), with the encoder `table`.
+pub fn quality_rows(
+    source: QualitySource,
+    settings: &Recording,
+    (height, fps): (u32, u32),
+    table: &[record::encoders::Encoder],
+) -> QualityRows {
+    let (resolutions, rates) = match &source {
+        QualitySource::Screen { height, fps, .. } => (
+            native_choices(
+                recording::resolution_choices(*height),
+                *height,
+                &settings::RECORD_HEIGHTS,
+            ),
+            native_choices(recording::fps_choices(*fps), *fps, &settings::RECORD_FPS),
+        ),
+        _ => (vec![None], vec![None]),
+    };
+    let position =
+        |list: &[Option<u32>], chosen: Option<u32>| list.iter().position(|item| *item == chosen).unwrap_or(0);
+    let codecs = table.to_vec();
+    let encoder = recording::encoder(settings.codec, table);
+    let codec = encoder.and_then(|e| codecs.iter().position(|c| *c == e)).unwrap_or(0);
+    let auto_kbps = encoder.map_or(0, |e| record::bitrate::auto_bitrate_kbps(e.codec, height, fps));
+    let kbps = settings.bitrate.map_or(auto_kbps, |mbps| mbps * 1000);
+    QualityRows {
+        resolution: position(&resolutions, settings.resolution),
+        rate: position(&rates, settings.fps),
+        resolutions,
+        rates,
+        source,
+        codecs,
+        codec,
+        auto: settings.bitrate.is_none(),
+        kbps,
+        gb_per_hour: record::bitrate::gb_per_hour(kbps, audio_track_count(settings)),
+    }
+}
+
+/// The choices below a native value; every step when the native value is not known (0).
+fn native_choices(choices: Vec<Option<u32>>, native: u32, steps: &[u32]) -> Vec<Option<u32>> {
+    if native == 0 {
+        std::iter::once(None).chain(steps.iter().map(|&s| Some(s))).collect()
+    } else {
+        choices
+    }
+}
+
+/// The manual bitrate typed in the field, in Mbit/s: a whole number kept within 1–150 (FR-026);
+/// none when it is not a number.
+pub fn typed_mbps(text: &str) -> Option<u32> {
+    let value: f64 = text.trim().replace(',', ".").parse().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let range = settings::RECORD_BITRATE_MBPS;
+    Some((value.round().max(0.0) as u32).clamp(*range.start(), *range.end()))
+}
+
+/// The manual bitrate **Automatic** switched off starts from: the automatic value, whole, within
+/// 1–150.
+pub fn manual_from_auto(kbps: u32) -> u32 {
+    let range = settings::RECORD_BITRATE_MBPS;
+    ((kbps + 500) / 1000).clamp(*range.start(), *range.end())
+}
+
+/// A bitrate in Mbit/s as the field shows it: "12", "8.5".
+pub fn mbps_text(kbps: u32) -> String {
+    if kbps.is_multiple_of(1000) {
+        (kbps / 1000).to_string()
+    } else {
+        format!("{:.1}", f64::from(kbps) / 1000.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -860,6 +1001,168 @@ mod tests {
         ));
         assert_eq!((shown[0].2, shown[1].2), (false, true));
         assert_eq!((shown[0].3, shown[1].3), (true, false));
+    }
+
+    fn nvidia_table() -> Vec<record::encoders::Encoder> {
+        use record::encoders::{Codec, Encoder, Vendor};
+        vec![
+            Encoder {
+                codec: Codec::H264,
+                element: "nvh264enc",
+                vendor: Vendor::Nvidia,
+            },
+            Encoder {
+                codec: Codec::Hevc,
+                element: "nvh265enc",
+                vendor: Vendor::Nvidia,
+            },
+        ]
+    }
+
+    fn input_source(name: &str) -> AudioSource {
+        AudioSource {
+            kind: AudioSourceKind::Input,
+            id: name.into(),
+            name: name.into(),
+            volume: 100,
+        }
+    }
+
+    #[test]
+    fn quality_shows_the_previews_device_locked_and_another_with_its_record_choices() {
+        let (cam, card) = (c920(), ezcap());
+        let mut settings = Settings::default();
+        settings.touch_device(&card.id, &card.base_name).mode = "1280x720@60".into();
+        {
+            let cam_choices = settings.touch_device(&cam.id, &cam.base_name);
+            cam_choices.mode = "auto-max-fps".into();
+            cam_choices.record_mode = "1920x1080@30".into();
+            cam_choices.record_range = settings::ColorRange::Limited;
+        }
+        // The preview's device: the preview's mode and range.
+        let (source, mode) = device_quality(&card, true, &settings);
+        let QualitySource::Device {
+            preview, modes, range, ..
+        } = &source
+        else {
+            panic!("a device: {source:?}");
+        };
+        assert!(*preview);
+        assert_eq!(*range, capture::RangeChoice::Auto);
+        let current = modes.iter().find(|i| i.current).expect("a current mode");
+        assert_eq!(current.text, preview::Label::Plain("1280 × 720".into()));
+        assert_eq!(mode.map(|m| (m.width, m.height)), Some((1280, 720)));
+        // Another device: its record mode and range, not the preview's choice.
+        let (source, mode) = device_quality(&cam, false, &settings);
+        let QualitySource::Device { preview, range, id, .. } = &source else {
+            panic!("a device: {source:?}");
+        };
+        assert!(!*preview);
+        assert_eq!(id, &cam.id);
+        assert_eq!(*range, capture::RangeChoice::Limited);
+        assert_eq!(mode.map(|m| (m.width, m.height)), Some((1920, 1080)));
+    }
+
+    #[test]
+    fn quality_rows_offer_the_steps_below_native_and_follow_the_choices() {
+        let mut r = Recording {
+            resolution: Some(1080),
+            fps: Some(60),
+            ..Recording::default()
+        };
+        let screen = QualitySource::Screen {
+            name: ShownName::Given("27G2G4".into()),
+            height: 1440,
+            fps: 144,
+        };
+        let rows = quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table());
+        assert_eq!(rows.resolutions, [None, Some(1080), Some(720)]);
+        assert_eq!(rows.resolution, 1);
+        assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
+        assert_eq!(rows.rate, 2);
+        // H.264 by default, the table's entry; automatic: 12 Mbit/s for 1080p60, with the Mix and
+        // System.
+        assert_eq!((rows.codec, rows.auto, rows.kbps), (0, true, 12_000));
+        assert_eq!(rows.gb_per_hour, 5.5);
+        // HEVC: 8.5 Mbit/s.
+        r.codec = settings::RecordCodec::Hevc;
+        let rows = quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table());
+        assert_eq!((rows.codec, rows.kbps), (1, 8_500));
+        // AV1 is not in the table: H.264 shows (recording::encoder).
+        r.codec = settings::RecordCodec::Av1;
+        assert_eq!(quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table()).codec, 0);
+        // A manual bitrate and the story's tracks (Mix, System, the card): 8 Mbit/s → 3.8 GB.
+        r.bitrate = Some(8);
+        r.sources = vec![input_source("HDMI")];
+        let rows = quality_rows(screen, &r, (1080, 60), &nvidia_table());
+        assert_eq!((rows.auto, rows.kbps, rows.gb_per_hour), (false, 8_000, 3.8));
+        // A source of unknown size offers every step.
+        let portal = QualitySource::Screen {
+            name: ShownName::Screen,
+            height: 0,
+            fps: 0,
+        };
+        let rows = quality_rows(portal, &Recording::default(), (1080, 60), &nvidia_table());
+        assert_eq!(rows.resolutions, [None, Some(1440), Some(1080), Some(720)]);
+        assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
+        // A device has neither.
+        let rows = quality_rows(QualitySource::None, &Recording::default(), (1080, 60), &[]);
+        assert_eq!((rows.resolutions.len(), rows.rates.len(), rows.codecs.len()), (1, 1, 0));
+    }
+
+    #[test]
+    fn the_estimate_matches_the_long_blocks_recording() {
+        // SC-005: T055's long block, 1080p60 H.264 automatic, tracks Mix, System and the card:
+        // 973 307 748 bytes in 600.4 s. The estimate must be within ±15 %.
+        let r = Recording {
+            sources: vec![input_source("HDMI (ezcap Live GAMER ULTRA)")],
+            ..Recording::default()
+        };
+        assert_eq!(audio_track_count(&r), 3);
+        let rows = quality_rows(QualitySource::None, &r, (1080, 60), &nvidia_table());
+        let estimated = rows.gb_per_hour * 1e9 * 600.4 / 3600.0;
+        let actual = 973_307_748.0;
+        let off = (actual - estimated) / estimated;
+        assert!(
+            off.abs() <= 0.15,
+            "estimate {estimated:.0} bytes, file {actual}, off {:+.1} %",
+            off * 100.0
+        );
+    }
+
+    #[test]
+    fn the_track_count_is_the_mix_and_each_source() {
+        assert_eq!(audio_track_count(&Recording::default()), 2);
+        let silent = Recording {
+            system: false,
+            ..Recording::default()
+        };
+        assert_eq!(audio_track_count(&silent), 0);
+        let one = Recording {
+            system: false,
+            sources: vec![input_source("Mic")],
+            ..Recording::default()
+        };
+        assert_eq!(audio_track_count(&one), 2);
+    }
+
+    #[test]
+    fn the_typed_bitrate_is_a_whole_number_within_its_range() {
+        assert_eq!(typed_mbps("8"), Some(8));
+        assert_eq!(typed_mbps(" 12 "), Some(12));
+        assert_eq!(typed_mbps("8,6"), Some(9));
+        assert_eq!(typed_mbps("8.4"), Some(8));
+        assert_eq!(typed_mbps("0"), Some(1));
+        assert_eq!(typed_mbps("-5"), Some(1));
+        assert_eq!(typed_mbps("400"), Some(150));
+        assert_eq!(typed_mbps(""), None);
+        assert_eq!(typed_mbps("fast"), None);
+        assert_eq!(typed_mbps("inf"), None);
+        assert_eq!(manual_from_auto(12_000), 12);
+        assert_eq!(manual_from_auto(8_500), 9);
+        assert_eq!(manual_from_auto(200_000), 150);
+        assert_eq!(mbps_text(12_000), "12");
+        assert_eq!(mbps_text(8_500), "8.5");
     }
 
     #[test]

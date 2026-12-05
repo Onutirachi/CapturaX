@@ -41,12 +41,14 @@ mod device_source;
 mod record_audio;
 mod record_cards;
 mod record_portal;
+mod record_quality;
 mod recorder;
 mod screen_source;
 mod view;
 use record_audio::AudioUi;
 use record_cards::CardsUi;
 use record_portal::CastUi;
+use record_quality::QualityUi;
 use recorder::RecordUi;
 pub use view::Shows;
 
@@ -157,6 +159,8 @@ pub enum UserEvent {
     RecordUi(RecordUi),
     /// The Record panel's Audio category (recording FR-016).
     RecordAudio(AudioUi),
+    /// A choice in the Record panel's Quality category (T059).
+    RecordQuality(QualityUi),
     /// The app watcher's list while the Record panel is open (recording FR-017, FR-020).
     RecordApps(Vec<platform::apps::App>),
     /// The Record panel's Screens and Windows tabs (recording FR-008, FR-009).
@@ -406,6 +410,8 @@ pub struct App {
     record_devices: Option<Vec<crate::record_panel::DeviceRow>>,
     /// The Record panel's Audio category last shown, whose picks index it (recording FR-016).
     record_audio: Option<crate::record_panel::AudioRows>,
+    /// The Quality rows last shown, while the category shows.
+    record_quality: Option<crate::record_panel::QualityRows>,
     /// The apps the Audio category offers, while the Record panel is open (recording FR-017).
     record_apps: record_audio::RecordApps,
     /// The device monitor, unless the test video plays or GStreamer cannot start.
@@ -693,6 +699,7 @@ impl App {
             audio_menus: None,
             record_devices: None,
             record_audio: None,
+            record_quality: None,
             record_apps: record_audio::RecordApps::default(),
             monitor_devices: None,
             monitor_access: capture::Access::Unknown,
@@ -961,6 +968,7 @@ impl App {
             self.recordings.window.is_some(),
             &self.store.get(),
         );
+        self.show_record_quality();
         if self.record_devices.as_ref() == Some(&rows) {
             return;
         }
@@ -1025,6 +1033,7 @@ impl App {
         self.audio_menus = None;
         self.record_devices = None;
         self.record_audio = None;
+        self.record_quality = None;
         self.show_menus();
     }
 
@@ -2584,6 +2593,7 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     record_cards::init(&record, &store.get());
     record_portal::init(&record, &store.get());
+    record_quality::init(&record, &send);
     let on = send.clone();
     record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
     let on = send.clone();
@@ -2987,6 +2997,7 @@ impl ApplicationHandler<UserEvent> for App {
                 SettingChange::Volume { level, muted } => self.set_volume(level, muted),
                 SettingChange::RecordCategory(category) => {
                     self.store.update(|s| s.recording.category = category);
+                    self.show_record_quality();
                 }
                 SettingChange::KeepInTray(on) => {
                     self.store.update(|s| s.general.keep_in_tray = on);
@@ -3006,6 +3017,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Tray(TrayEvent::Quit) => self.quit(),
             UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
+            UserEvent::RecordQuality(ui) => self.record_quality_ui(ui),
             UserEvent::RecordApps(running) => self.record_apps(running),
             UserEvent::RecordCards(event) => self.record_cards_event(event),
             UserEvent::RecordCast(ui) => self.cast_ui(ui),

@@ -144,6 +144,17 @@ export global Texts {
         @tr("{} FPS", fps)
     }
     out property <string> custom-resolution: @tr("Custom");
+    // The Record panel's Quality (recording FR-023, FR-025): Resolution's and FPS's native item
+    // with the source's value ("Native (1080p)", "Native (144)"), or alone while it is not known,
+    // and the tag of the software encoder.
+    public pure function native-height(height: string) -> string {
+        @tr("Native ({}p)", height)
+    }
+    public pure function native-fps(fps: string) -> string {
+        @tr("Native ({})", fps)
+    }
+    out property <string> native: @tr("Native");
+    out property <string> encoder-software: @tr("Software");
     // The Audio menu (preview audio FR-008, FR-009, FR-022): its group headers, the Auto row with
     // the paired input's name, No audio, and the System default row with the default output's
     // name (without a name when the system has no output).

@@ -324,7 +324,8 @@ export component Select inherits Rectangle {
                     Tag { value: root.rate; kind: "rate"; }
                 }
 
-                if root.titled && root.tag != "": VerticalLayout {
+                // The plain look shows the name tag too (the Record panel's Codec, recording FR-025).
+                if root.tag != "": VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     Tag { value: root.tag; kind: root.tag-kind; }

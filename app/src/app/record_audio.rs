@@ -68,6 +68,7 @@ impl App {
     /// The panel opened or closed: the app watcher runs while it is open; a closed panel drops
     /// its sheet.
     pub(super) fn apps_view_changed(&mut self) {
+        self.show_record_quality();
         let open = self.ui.app.get_record_open();
         let apps = &mut self.record_apps;
         if open && apps.watcher.is_none() {
@@ -187,6 +188,8 @@ impl App {
             self.record_audio = None;
         }
         let rows = record_panel::audio_rows(&inputs, &known, &settings);
+        // Quality's estimate counts the audio tracks.
+        self.show_record_quality();
         if self.record_audio.as_ref() == Some(&rows) {
             return;
         }

@@ -416,6 +416,16 @@ impl App {
         self.request_redraw();
     }
 
+    /// The portal source the tab's card shows: its shown name and its own size (0 × 0 when not
+    /// known), for the Quality category (FR-023).
+    pub(super) fn portal_source(&self) -> Option<(crate::recording::ShownName, (u32, u32))> {
+        let card = self.portal.card.as_ref()?;
+        Some((
+            crate::recording::cast_name(card.kind, &card.name),
+            card.size.unwrap_or((0, 0)),
+        ))
+    }
+
     /// The card from the kept state and the settings.
     pub(super) fn show_cast_card(&mut self) {
         let settings = self.store.get();

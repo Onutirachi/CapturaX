@@ -136,6 +136,7 @@ impl App {
 
     pub(super) fn encoders_ready(&mut self, validated: Vec<Encoder>) {
         self.recordings.encoders.validated = Some(Some(validated));
+        self.show_record_quality();
     }
 
     pub(super) fn record_ui(&mut self, ui: RecordUi) {
