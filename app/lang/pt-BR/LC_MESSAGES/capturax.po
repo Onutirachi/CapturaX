@@ -820,3 +820,7 @@ msgstr "Não está gravando"
 
 msgid "Stop recording"
 msgstr "Parar gravação"
+
+msgctxt "taskbar"
+msgid "Recording"
+msgstr "Gravando"

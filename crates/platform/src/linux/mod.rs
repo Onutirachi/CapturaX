@@ -27,6 +27,7 @@ mod portal;
 pub mod privacy;
 pub mod screencast;
 pub mod snap;
+pub mod taskbar;
 pub mod theme;
 pub mod tray;
 

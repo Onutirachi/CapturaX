@@ -535,6 +535,10 @@ impl App {
             if let Some(tray) = &self.tray {
                 tray.set_recording(recording);
             }
+            if let Some(window) = &self.window {
+                let description = crate::ui::Texts::get(&self.ui.app).get_taskbar_recording();
+                platform::taskbar::set_taskbar_recording(window, recording, &description);
+            }
         }
         self.request_redraw();
     }
