@@ -752,6 +752,18 @@ msgstr "Remover"
 msgid "Remove {}"
 msgstr "Remover {}"
 
+msgid "Track"
+msgstr "Faixa"
+
+msgid "Mix"
+msgstr "Mix"
+
+msgid "All sources together"
+msgstr "Todas as fontes juntas"
+
+msgid "Move {}"
+msgstr "Mover {}"
+
 msgid "Up to 8 sources"
 msgstr "Até 8 fontes"
 

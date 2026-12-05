@@ -1,7 +1,8 @@
 // The Record panel for `slint-viewer` (not built into the app), at its full size and in the compact
 // layout, over a video stand-in, with the dock's Record button (its popover opens to its left)
 // and the lock mark beside them. The buttons switch the recording on and off, the start under way,
-// show View in preview and its toggle, empty the device list, show the Add sheets and switch the
+// show View in preview and its toggle, empty the device list (the grips drag, but the rows go back:
+// Rust moves them), show the Add sheets and switch the
 // theme. Sample texts are plain strings: previews are left out of the translation check.
 import { Theme } from "../theme.slint";
 import { RecordPanel, Record, RecordDevice, RecordAudioSource, RecordCard, LockMark, RecordCategory, RecordSheet } from "../components/record-panel.slint";
@@ -53,10 +54,10 @@ export component RecordPanelPreview inherits Window {
         },
     ];
     property <[RecordAudioSource]> audio-sample: [
-        { name: "HDMI (ezcap Live GAMER ULTRA)", volume: 100 },
-        { name: "Microphone (Realtek USB Audio)", volume: 80 },
-        { name: "Spotify", app: true, icon: @image-url("../assets/icons/apps.svg"), volume: 60 },
-        { name: "foobar2000", app: true, letter: "F", volume: 90 },
+        { name: "HDMI (ezcap Live GAMER ULTRA)", volume: 100, track: 3 },
+        { name: "Microphone (2- Logitech G533 Gaming Headset with a long name)", volume: 80, track: 4 },
+        { name: "Spotify", app: true, icon: @image-url("../assets/icons/apps.svg"), volume: 60, track: 5 },
+        { name: "foobar2000", app: true, letter: "F", volume: 90, track: 6 },
     ];
     // The Screens and Windows tabs' cards, without preview images (the app takes them).
     property <[RecordCard]> screen-sample: [
@@ -186,7 +187,10 @@ export component RecordPanelPreview inherits Window {
         }
         Switch {
             label: Record.system ? "System off" : "System on";
-            clicked => { Record.system = !Record.system; }
+            clicked => {
+                Record.system = !Record.system;
+                Record.system-track = Record.system ? 2 : 0;
+            }
         }
         Switch {
             label: Record.sheet == RecordSheet.none ? "Add device" : Record.sheet == RecordSheet.devices ? "Add app" : "No sheet";

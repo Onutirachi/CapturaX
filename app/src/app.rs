@@ -2614,6 +2614,17 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
         }
     });
     let on = send.clone();
+    let weak = ui.app.as_weak();
+    record.on_source_moved(move |from, to| {
+        let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
+            return;
+        };
+        if let Some(app) = weak.upgrade() {
+            record_audio::move_shown_source(&app.global::<Record>(), from, to);
+        }
+        on(UserEvent::RecordAudio(AudioUi::Move(from, to)));
+    });
+    let on = send.clone();
     record.on_input_added(move |index| {
         if let Ok(index) = usize::try_from(index) {
             on(UserEvent::RecordAudio(AudioUi::AddInput(index)));

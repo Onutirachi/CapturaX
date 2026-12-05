@@ -338,6 +338,8 @@ pub struct AudioRows {
     pub system_volume: u8,
     /// The apps left out of System, by name, joined ("Discord"); empty when none.
     pub excluded: String,
+    /// System's track in the file (FR-016, FR-021): 2, none while off ("–"). The Mix is 1.
+    pub system_track: Option<u32>,
     /// The added sources in list (track) order.
     pub sources: Vec<SourceRow>,
     /// The **Add device** sheet: every input of the computer in the system's order, those in the
@@ -353,7 +355,7 @@ pub struct AudioRows {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputRow {
     pub input: InputChoice,
-    /// In the list already: tagged **In the list**, not clickable.
+    /// In the list already: its check shows, a click takes it out.
     pub listed: bool,
 }
 
@@ -362,7 +364,7 @@ pub struct InputRow {
 pub struct AppRow {
     pub app: AppChoice,
     pub state: KnownState,
-    /// In the list already: tagged **Own track**, not clickable.
+    /// In the list already: its check shows, a click takes it out.
     pub own_track: bool,
 }
 
@@ -382,6 +384,22 @@ pub struct SourceRow {
     pub name: String,
     pub kind: AudioSourceKind,
     pub volume: u8,
+    /// Its track in the file ([`source_track`]).
+    pub track: u32,
+}
+
+/// The Mix's track in the file (FR-021): always the first.
+pub const MIX_TRACK: u32 = 1;
+
+/// System's track in the file (FR-016, FR-021): 2 while on, none while off.
+pub fn system_track(r: &Recording) -> Option<u32> {
+    r.system.then_some(MIX_TRACK + 1)
+}
+
+/// The track in the file of the source at `index` of the list (FR-016, FR-021): after the Mix
+/// and System (when on), in list order.
+pub fn source_track(r: &Recording, index: usize) -> u32 {
+    MIX_TRACK + u32::from(r.system) + 1 + u32::try_from(index).unwrap_or(u32::MAX - 3)
 }
 
 /// The Audio category's rows from the settings, the inputs present now and the known apps
@@ -393,14 +411,17 @@ pub fn audio_rows(inputs: &[InputChoice], known: &[KnownApp], settings: &Setting
         system: r.system,
         system_volume: r.system_volume.min(100),
         excluded: excluded_names(r),
+        system_track: system_track(r),
         sources: r
             .sources
             .iter()
-            .map(|s| SourceRow {
+            .enumerate()
+            .map(|(index, s)| SourceRow {
                 id: s.id.clone(),
                 name: s.name.clone(),
                 kind: s.kind,
                 volume: s.volume.min(100),
+                track: source_track(r, index),
             })
             .collect(),
         inputs: inputs
@@ -517,6 +538,19 @@ pub fn remove_source(r: &mut Recording, index: usize) -> bool {
         return false;
     }
     r.sources.remove(index);
+    true
+}
+
+/// Moves the source at `from` to `to` in the list, and so its track (FR-016: dragged by its grip,
+/// or Alt+Up/Alt+Down); the sources between shift by one. False when either is past the end or
+/// they are the same.
+pub fn move_source(r: &mut Recording, from: usize, to: usize) -> bool {
+    let len = r.sources.len();
+    if from >= len || to >= len || from == to {
+        return false;
+    }
+    let source = r.sources.remove(from);
+    r.sources.insert(to, source);
     true
 }
 
@@ -1000,6 +1034,65 @@ mod tests {
         assert_eq!(rows.excluded, "Discord, OBS Studio");
         settings.recording.exclude.clear();
         assert_eq!(audio_rows(&[], &[], &settings).excluded, "");
+    }
+
+    #[test]
+    fn tracks_follow_the_mix_system_and_the_list() {
+        let mut settings = Settings::default();
+        for choice in &inputs() {
+            add_input(&mut settings.recording, choice);
+        }
+        let tracks = |settings: &Settings| {
+            let rows = audio_rows(&[], &[], settings);
+            (
+                rows.system_track,
+                rows.sources.iter().map(|s| s.track).collect::<Vec<_>>(),
+            )
+        };
+        // Mix 1, System 2, the sources after.
+        assert_eq!(tracks(&settings), (Some(2), vec![3, 4, 5]));
+        // System off is no track: the sources move up one.
+        settings.recording.system = false;
+        assert_eq!(tracks(&settings), (None, vec![2, 3, 4]));
+        // The same numbers the recorder gives its tracks (the Mix first).
+        for index in 0..3 {
+            let recorded = crate::recording::recorded_index(&settings.recording, index).unwrap();
+            assert_eq!(
+                source_track(&settings.recording, index),
+                u32::try_from(recorded).unwrap() + 2
+            );
+        }
+        settings.recording.system = true;
+        let system = crate::recording::system_index(&settings.recording).unwrap();
+        assert_eq!(
+            system_track(&settings.recording),
+            Some(u32::try_from(system).unwrap() + 2)
+        );
+    }
+
+    #[test]
+    fn moving_a_source_shifts_the_ones_between() {
+        let mut settings = Settings::default();
+        for choice in &inputs() {
+            add_input(&mut settings.recording, choice);
+        }
+        let ids =
+            |settings: &Settings| -> Vec<String> { settings.recording.sources.iter().map(|s| s.id.clone()).collect() };
+        // Down: the first to the last, the others move up.
+        assert!(move_source(&mut settings.recording, 0, 2));
+        assert_eq!(ids(&settings), ["card", "broadcast", "mic"]);
+        // Up by one (Alt+Up).
+        assert!(move_source(&mut settings.recording, 2, 1));
+        assert_eq!(ids(&settings), ["card", "mic", "broadcast"]);
+        // Nothing to do: the same place, or past the end.
+        assert!(!move_source(&mut settings.recording, 1, 1));
+        assert!(!move_source(&mut settings.recording, 3, 0));
+        assert!(!move_source(&mut settings.recording, 0, 3));
+        assert_eq!(ids(&settings), ["card", "mic", "broadcast"]);
+        // The volume goes with its source.
+        settings.recording.sources[0].volume = 40;
+        assert!(move_source(&mut settings.recording, 0, 1));
+        assert_eq!(settings.recording.sources[1].volume, 40);
     }
 
     fn filled(width: u32, height: u32, pixel: [u8; 4]) -> Rgba {

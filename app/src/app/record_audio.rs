@@ -1,8 +1,8 @@
-//! The Record panel's Audio category (recording T029, T053, FR-016–FR-018, FR-022): System's
-//! switch and volume, the sources the user added with their volumes and remove buttons, and the
-//! **Add device** and **Add app** sheets. Every change is saved; while recording only the volumes
-//! change, and a recorded source's volume reaches the file at once (`Recorder::set_volume`). The
-//! rows come from app/src/record_panel.rs.
+//! The Record panel's Audio category (recording T029, T053, T053b, FR-016–FR-018, FR-021,
+//! FR-022): System's switch and volume, the sources the user added with their tracks, volumes and
+//! remove buttons, their order, and the **Add device** and **Add app** sheets. Every change is
+//! saved; while recording only the volumes change, and a recorded source's volume reaches the file
+//! at once (`Recorder::set_volume`). The rows come from app/src/record_panel.rs.
 //!
 //! The app watcher runs while the panel is open: it lists the apps for **Add app** and remembers
 //! the ones seen playing (FR-020's Closed apps).
@@ -30,6 +30,8 @@ pub enum AudioUi {
     SystemVolume(u8),
     Volume(usize, u8),
     Remove(usize),
+    /// A source dragged by its grip, or moved with Alt+Up/Alt+Down: from, to.
+    Move(usize, usize),
     /// A row of the Add device sheet: added, or taken out when in the list.
     AddInput(usize),
     /// A row of the Add app sheet, as `AddInput`.
@@ -73,6 +75,7 @@ impl App {
             apps.watcher = None;
             apps.running.clear();
             Record::get(&self.ui.app).set_sheet(RecordSheet::None);
+            Record::get(&self.ui.app).set_grip_cursor(0);
             self.show_record_audio();
         }
     }
@@ -186,6 +189,7 @@ impl App {
         let record = Record::get(&self.ui.app);
         record.set_system(rows.system);
         record.set_system_volume(i32::from(rows.system_volume));
+        record.set_system_track(rows.system_track.map_or(0, |track| i32::try_from(track).unwrap_or(0)));
         record.set_excluded(rows.excluded.as_str().into());
         record.set_sources_full(rows.full);
         record.set_no_inputs(rows.inputs.is_empty());
@@ -206,6 +210,7 @@ impl App {
                             Default::default()
                         },
                         volume: i32::from(s.volume),
+                        track: i32::try_from(s.track).unwrap_or(0),
                     }
                 })
                 .collect(),
@@ -251,22 +256,25 @@ impl App {
     pub(super) fn record_audio_ui(&mut self, ui: AudioUi) {
         let idle = self.recordings.machine.is_idle();
         match ui {
-            AudioUi::System(on) if idle => self.store.update(|s| s.recording.system = on),
+            AudioUi::System(on) if idle => self.edit_audio(|r| r.system = on),
             AudioUi::SystemVolume(volume) => self.set_system_volume(volume.min(100)),
             AudioUi::Volume(index, volume) => self.set_source_volume(index, volume.min(100)),
-            AudioUi::Remove(index) if idle => self.store.update(|s| {
-                record_panel::remove_source(&mut s.recording, index);
+            AudioUi::Remove(index) if idle => self.edit_audio(|r| {
+                record_panel::remove_source(r, index);
+            }),
+            AudioUi::Move(from, to) if idle => self.edit_audio(|r| {
+                record_panel::move_source(r, from, to);
             }),
             AudioUi::AddInput(index) if idle => {
                 let Some(row) = self.record_audio.as_ref().and_then(|rows| rows.inputs.get(index)) else {
                     return;
                 };
                 let (input, listed) = (row.input.clone(), row.listed);
-                self.store.update(|s| {
+                self.edit_audio(|r| {
                     if listed {
-                        record_panel::remove_listed(&mut s.recording, AudioSourceKind::Input, &input.id);
+                        record_panel::remove_listed(r, AudioSourceKind::Input, &input.id);
                     } else {
-                        record_panel::add_input(&mut s.recording, &input);
+                        record_panel::add_input(r, &input);
                     }
                 });
             }
@@ -276,8 +284,8 @@ impl App {
                 };
                 let (app, listed) = (row.app.clone(), row.own_track);
                 if listed {
-                    self.store.update(|s| {
-                        record_panel::remove_listed(&mut s.recording, AudioSourceKind::App, &app.key);
+                    self.edit_audio(|r| {
+                        record_panel::remove_listed(r, AudioSourceKind::App, &app.key);
                     });
                 } else {
                     self.add_app(&app);
@@ -299,6 +307,7 @@ impl App {
             // Locked while recording (FR-004).
             AudioUi::System(_)
             | AudioUi::Remove(_)
+            | AudioUi::Move(..)
             | AudioUi::AddInput(_)
             | AudioUi::AddApp(_)
             | AudioUi::TypedApp(_)
@@ -308,9 +317,14 @@ impl App {
     }
 
     fn add_app(&mut self, app: &AppChoice) {
-        self.store.update(|s| {
-            record_panel::add_app(&mut s.recording, app);
+        self.edit_audio(|r| {
+            record_panel::add_app(r, app);
         });
+    }
+
+    /// An Audio change, saved.
+    fn edit_audio(&mut self, edit: impl FnOnce(&mut settings::Recording)) {
+        self.store.update(|s| edit(&mut s.recording));
     }
 
     /// Opens the system's dialog for an executable (FR-017); one at a time.
@@ -329,7 +343,7 @@ impl App {
 
     /// Saves System's volume and, while it is recorded, sends it to the recorder (FR-022).
     fn set_system_volume(&mut self, volume: u8) {
-        self.store.update(|s| s.recording.system_volume = volume);
+        self.edit_audio(|r| r.system_volume = volume);
         let Some(running) = &self.recordings.running else {
             return;
         };
@@ -340,8 +354,8 @@ impl App {
 
     /// Saves a source's volume and, while it is recorded, sends it to the recorder (FR-022).
     fn set_source_volume(&mut self, index: usize, volume: u8) {
-        self.store.update(|s| {
-            if let Some(source) = s.recording.sources.get_mut(index) {
+        self.edit_audio(|r| {
+            if let Some(source) = r.sources.get_mut(index) {
                 source.volume = volume;
             }
         });
@@ -351,6 +365,27 @@ impl App {
         if let Some(track) = crate::recording::recorded_index(&self.store.get().recording, index) {
             running.recorder.set_volume(track, f32::from(volume) / 100.0);
         }
+    }
+}
+
+/// Moves a row of the shown source list at once, before the move is saved, so the dropped row
+/// stays where it was dropped (the UI's drag state ends in the same call). The track numbers stay
+/// with the places.
+pub(super) fn move_shown_source(record: &Record<'_>, from: usize, to: usize) {
+    use slint::Model;
+    let model = record.get_audio_sources();
+    let Some(rows) = model.as_any().downcast_ref::<slint::VecModel<RecordAudioSource>>() else {
+        return;
+    };
+    let mut list: Vec<RecordAudioSource> = rows.iter().collect();
+    if from >= list.len() || to >= list.len() || from == to {
+        return;
+    }
+    let tracks: Vec<i32> = list.iter().map(|row| row.track).collect();
+    let row = list.remove(from);
+    list.insert(to, row);
+    for (index, (row, track)) in list.into_iter().zip(tracks).enumerate() {
+        rows.set_row_data(index, RecordAudioSource { track, ..row });
     }
 }
 

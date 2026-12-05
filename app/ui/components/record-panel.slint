@@ -27,14 +27,15 @@ export enum RecordCategory { source, audio, quality }
 export enum RecordSheet { none, devices, apps }
 
 // A source of the Audio list (FR-016), set by Rust (app/src/record_panel.rs): its name, its kind
-// (an app, else an input), an app's icon, or the letter of its tile when it has none, and its
-// volume, 0–100.
+// (an app, else an input), an app's icon, or the letter of its tile when it has none, its
+// volume, 0–100, and its track in the file (FR-021).
 export struct RecordAudioSource {
     name: string,
     app: bool,
     icon: image,
     letter: string,
     volume: int,
+    track: int,
 }
 
 // One row of the Devices tab (FR-007), set by Rust (app/src/record_panel.rs): the device menu's
@@ -125,6 +126,8 @@ export global Record {
     // counting System. The controls only ask: Rust saves each change and sets these again.
     in-out property <bool> system: true;
     in-out property <int> system-volume: 100;
+    // System's track in the file (FR-016): 2, or 0 while off (shown "–").
+    in-out property <int> system-track: 2;
     in-out property <string> excluded;
     in-out property <[RecordAudioSource]> audio-sources;
     in-out property <[AudioSheetRow]> input-rows;
@@ -137,6 +140,12 @@ export global Record {
     callback system-volume-changed(int);
     callback source-volume-changed(int, int);
     callback source-removed(int);
+    // A source dragged by its grip or moved with Alt+Up/Alt+Down (FR-016): from, to. Rust moves
+    // the shown rows in the same call, then saves.
+    callback source-moved(int, int);
+    // The pointer's shape asked by a grip (main.slint `pointer-cursor`): 0 none, 1 the grab hand
+    // over a grip, 2 the closed hand while dragging.
+    in-out property <int> grip-cursor;
     // A row of the Add device or Add app sheet was clicked: added, or removed when in the list.
     callback input-added(int);
     callback app-added(int);
@@ -696,20 +705,59 @@ component CastCard inherits Rectangle {
 // for the switch or the remove button, the gaps between them.
 global AudioRow {
     out property <length> slider: 110px;
+    // In a narrow panel (the compact layout) the sliders shrink, so the switch and the remove
+    // buttons fit.
+    out property <length> narrow-slider: 64px;
+    out property <length> narrow-below: 500px;
     out property <length> percent: 40px;
     out property <length> slot: 44px;
     out property <length> gap: 12px;
     // An app source's icon before its name.
     out property <length> icon: 24px;
+    // The Track column (FR-016): the grip, then the track's number.
+    out property <length> grip: 20px;
+    out property <length> track: 34px;
+    out property <length> lead-gap: 6px;
+    // A source row's height: the same for every row, so a dragged row's place is its index.
+    out property <length> source-height: 62px;
+}
+
+// The Track column's cell (FR-016): a grip's room (the grip itself in the source rows), then the
+// track's number, "–" for none (0), or the column's head (`head`).
+component TrackCell inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> head;
+    property <string> dash: "–";
+
+    spacing: AudioRow.lead-gap;
+
+    @children
+
+    Text {
+        width: AudioRow.track;
+        text: root.head != "" ? root.head : root.number > 0 ? root.number : root.dash;
+        color: Theme.c.text-faint;
+        font-size: root.head != "" ? Theme.text-s : 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
 }
 
 // The Audio list's column heads (FR-016): Source over the names, Volume over the sliders.
 component AudioHeads inherits HorizontalLayout {
+    in property <length> slider: AudioRow.slider;
     padding-left: Rows.pad;
     padding-right: Rows.pad;
     padding-top: Theme.gap-m;
     padding-bottom: 4px;
     spacing: AudioRow.gap;
+
+    TrackCell {
+        head: @tr("Track");
+        Rectangle { width: AudioRow.grip; }
+    }
 
     Text {
         text: @tr("Source");
@@ -720,7 +768,7 @@ component AudioHeads inherits HorizontalLayout {
     }
 
     Text {
-        width: AudioRow.slider + AudioRow.percent + AudioRow.gap;
+        width: root.slider + AudioRow.percent + AudioRow.gap;
         text: @tr("Volume");
         color: Theme.c.text-faint;
         font-size: Theme.text-s;
@@ -734,6 +782,7 @@ component AudioHeads inherits HorizontalLayout {
 // and Up raise it, Home and End go to 0 and 100 (FR-022). `moved` only asks: the owner sets
 // `value`. Stays enabled while recording (FR-004).
 component VolumeControl inherits HorizontalLayout {
+    in property <length> slider: AudioRow.slider;
     in property <int> value;
     in property <bool> enabled: true;
     // Its source, for screen readers.
@@ -748,7 +797,7 @@ component VolumeControl inherits HorizontalLayout {
     }
 
     Rectangle {
-        width: AudioRow.slider;
+        width: root.slider;
 
         Slider {
             width: parent.width;
@@ -806,6 +855,7 @@ component VolumeControl inherits HorizontalLayout {
 // or "Off", the apps button (Choose apps), its volume (disabled while off) and its switch (locked
 // while recording).
 component SystemRow inherits Row {
+    in property <length> slider: AudioRow.slider;
     height: max(Rows.height, layout.preferred-height);
     hovered: area.has-hover;
 
@@ -817,6 +867,11 @@ component SystemRow inherits Row {
         padding-top: Theme.gap-m;
         padding-bottom: Theme.gap-m;
         spacing: AudioRow.gap;
+
+        TrackCell {
+            number: Record.system-track;
+            Rectangle { width: AudioRow.grip; }
+        }
 
         VerticalLayout {
             alignment: center;
@@ -863,6 +918,7 @@ component SystemRow inherits Row {
         }
 
         VolumeControl {
+            slider: root.slider;
             value: Record.system-volume;
             enabled: Record.system;
             name: @tr("System");
@@ -888,17 +944,10 @@ component SystemRow inherits Row {
     }
 }
 
-// An added source (FR-016): its icon (an input the microphone, an app its own or its letter
-// tile), its name, its kind under it, its volume, its remove button (locked while recording).
-component SourceRow inherits Row {
-    in property <RecordAudioSource> source;
-    callback volume-changed(int);
-    callback removed();
-
+// The Mix, the Audio list's fixed first row (FR-016, FR-021): track 1, all the sources together;
+// no volume, no switch.
+component MixRow inherits Row {
     height: max(Rows.height, layout.preferred-height);
-    hovered: area.has-hover;
-
-    area := TouchArea {}
 
     layout := HorizontalLayout {
         padding-left: Rows.pad;
@@ -906,6 +955,191 @@ component SourceRow inherits Row {
         padding-top: Theme.gap-m;
         padding-bottom: Theme.gap-m;
         spacing: AudioRow.gap;
+
+        TrackCell {
+            number: 1;
+            Rectangle { width: AudioRow.grip; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: AudioRow.icon;
+                height: AudioRow.icon;
+                source: @image-url("../assets/icons/stack_2.svg");
+                colorize: Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: @tr("Mix");
+                color: Theme.c.text;
+                font-size: Rows.text;
+            }
+
+            Text {
+                text: @tr("All sources together");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The grip at a source's left (FR-016): pressed and moved 4 px, it drags its row (`dragged` with
+// the pointer's offset from the press point in the grip, which moves with the row; `dropped` at
+// the release); Alt+Up and Alt+Down move the
+// source by one (`step`). Locked while recording (FR-004). Over it the pointer is the app's grab
+// hand, the closed hand while pressed (`Record.grip-cursor`).
+component Grip inherits Rectangle {
+    in property <bool> enabled;
+    in property <string> name;
+    out property <bool> dragging;
+    callback dragged(length);
+    callback dropped();
+    callback step(int);
+
+    // Moving 4 px from the press starts the drag.
+    property <length> threshold: 4px;
+    property <int> shape: !root.enabled ? 0 : area.pressed || root.dragging ? 2 : area.has-hover ? 1 : 0;
+    // The shape asked last, so a grip that stops asking clears only its own.
+    property <int> asked;
+    changed shape => {
+        if (self.shape != 0) {
+            Record.grip-cursor = self.shape;
+        } else if (Record.grip-cursor == self.asked) {
+            Record.grip-cursor = 0;
+        }
+        self.asked = self.shape;
+    }
+
+    function drop() {
+        if (root.dragging) {
+            root.dragging = false;
+            root.dropped();
+        }
+    }
+
+    width: AudioRow.grip;
+    height: 32px;
+    border-radius: 6px;
+    background: root.enabled && (area.has-hover || root.dragging) ? Theme.c.hover : transparent;
+    accessible-role: button;
+    accessible-label: @tr("Move {}", root.name);
+    accessible-enabled: root.enabled;
+    forward-focus: focus;
+
+    Image {
+        width: 18px;
+        height: 18px;
+        source: @image-url("../assets/icons/grip_vertical.svg");
+        colorize: root.enabled && (area.has-hover || root.dragging || focus.has-focus) ? Theme.c.text : Theme.c.text-faint;
+        opacity: root.enabled ? 1 : 0.45;
+        accessible-role: none;
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        moved => {
+            if (!root.dragging && self.pressed && abs(self.mouse-y - self.pressed-y) >= root.threshold) {
+                root.dragging = true;
+            }
+            if (root.dragging) {
+                root.dragged(self.mouse-y - self.pressed-y);
+            }
+        }
+        // The release, or a cancel, ends the drag at once.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel
+                    || (event.button == PointerEventButton.left && event.kind == PointerEventKind.up)) {
+                root.drop();
+            }
+        }
+        changed pressed => {
+            if (!self.pressed) {
+                root.drop();
+            }
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.modifiers.alt && event.text == Key.UpArrow) {
+                root.step(-1);
+                return accept;
+            }
+            if (event.modifiers.alt && event.text == Key.DownArrow) {
+                root.step(1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: 6px;
+    }
+}
+
+// An added source (FR-016): its grip and track, its icon (an input the microphone, an app its own
+// or its letter tile), its name, its kind under it, its volume, its remove button (locked while
+// recording). `lifted` while dragged: it shows over the others, on the top fill.
+component SourceRow inherits Row {
+    in property <RecordAudioSource> source;
+    in property <length> slider: AudioRow.slider;
+    in property <bool> lifted;
+    // Set to move the keyboard focus to the grip (after an Alt+arrow move).
+    in property <bool> grip-focus;
+    callback volume-changed(int);
+    callback removed();
+    callback dragged(length);
+    callback dropped();
+    callback step(int);
+
+    changed grip-focus => {
+        if (self.grip-focus) {
+            grip.focus();
+        }
+    }
+
+    height: AudioRow.source-height;
+    hovered: area.has-hover && !root.lifted;
+    background: root.lifted ? Theme.c.top : transparent;
+    border-radius: root.lifted ? Theme.radius-s : 0;
+
+    area := TouchArea {}
+
+    HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        spacing: AudioRow.gap;
+
+        TrackCell {
+            number: root.source.track;
+
+            VerticalLayout {
+                alignment: center;
+
+                grip := Grip {
+                    enabled: !Record.recording;
+                    name: root.source.name;
+                    dragged(dy) => { root.dragged(dy); }
+                    dropped => { root.dropped(); }
+                    step(by) => { root.step(by); }
+                }
+            }
+        }
 
         VerticalLayout {
             alignment: center;
@@ -927,7 +1161,7 @@ component SourceRow inherits Row {
                 text: root.source.name;
                 color: Theme.c.text;
                 font-size: Rows.text;
-                wrap: word-wrap;
+                overflow: elide;
             }
 
             Text {
@@ -938,6 +1172,7 @@ component SourceRow inherits Row {
         }
 
         VolumeControl {
+            slider: root.slider;
             value: root.source.volume;
             name: root.source.name;
             moved(value) => { root.volume-changed(value); }
@@ -960,6 +1195,73 @@ component SourceRow inherits Row {
                     enabled: !Record.recording;
                     clicked => { root.removed(); }
                 }
+            }
+        }
+    }
+}
+
+// The added sources (FR-016), each at its index's place; a dragged one follows the pointer and the
+// ones it passes make room (sliding); the drop moves the source (`Record.source-moved`, which moves
+// the shown rows in the same call, so nothing jumps back).
+component SourceList inherits Rectangle {
+    in property <length> slider: AudioRow.slider;
+    property <length> step: AudioRow.source-height;
+    property <int> count: Record.audio-sources.length;
+    // The drag: the row taken (-1 none), where it would land, its offset from its place.
+    property <int> from: -1;
+    property <int> to: -1;
+    property <length> offset;
+    // True from a drop or a key move to the next drag: places change at once (the rows' data moved).
+    property <bool> instant: true;
+    // The row whose grip takes the focus after an Alt+arrow move.
+    property <int> focus-row: -1;
+
+    height: root.count * root.step;
+
+    for source[index] in Record.audio-sources: SourceRow {
+        property <length> shift: index == root.from ? root.offset
+            : root.from >= 0 && index > root.from && index <= root.to ? -root.step
+            : root.from >= 0 && index < root.from && index >= root.to ? root.step : 0;
+        animate shift { duration: root.instant || index == root.from ? 0ms : 140ms; easing: ease-out; }
+
+        x: 0;
+        y: index * root.step + self.shift;
+        z: index == root.from ? 1 : 0;
+        width: root.width;
+        slider: root.slider;
+        source: source;
+        lifted: index == root.from;
+        // A lifted row leaves its hairline behind (none while it moves).
+        last: index == root.from || (index == root.count - 1 && root.from < 0);
+        grip-focus: index == root.focus-row;
+        volume-changed(value) => { Record.source-volume-changed(index, value); }
+        removed => { Record.source-removed(index); }
+        dragged(dy) => {
+            if (root.from != index) {
+                root.instant = false;
+                root.from = index;
+                root.offset = 0;
+            }
+            // The grip moves with its row: the pointer's distance from the press is the row's
+            // offset plus the pointer's offset from the press point in the grip.
+            root.offset = clamp(root.offset + dy, -index * root.step, (root.count - 1 - index) * root.step);
+            root.to = clamp(index + round(root.offset / root.step), 0, root.count - 1);
+        }
+        dropped => {
+            root.instant = true;
+            if (root.from >= 0 && root.to != root.from) {
+                Record.source-moved(root.from, root.to);
+            }
+            root.from = -1;
+            root.to = -1;
+            root.offset = 0;
+        }
+        step(by) => {
+            root.focus-row = -1;
+            if (index + by >= 0 && index + by < root.count) {
+                root.instant = true;
+                Record.source-moved(index, index + by);
+                root.focus-row = index + by;
             }
         }
     }
@@ -1373,26 +1675,29 @@ export component RecordPanel inherits PanelShell {
         // Hidden under a sheet, so its controls leave the focus order.
         visible: Record.category == RecordCategory.audio && Record.sheet == RecordSheet.none;
 
+        property <length> slider: self.width < AudioRow.narrow-below ? AudioRow.narrow-slider : AudioRow.slider;
+
         // System, the added sources, the Add buttons (FR-016); the list scrolls when taller than
         // the area.
         Flickable {
             width: parent.width;
             height: parent.height;
             content-height: max(self.height, audio-list.preferred-height);
+            // A mouse drag moves a source by its grip, never the list (the wheel and touch still
+            // scroll it): the Flickable would hold the press 100 ms and take vertical moves.
+            mouse-drag-pan-enabled: false;
 
             audio-list := VerticalLayout {
                 alignment: start;
                 padding-bottom: 16px;
 
-                AudioHeads {}
+                AudioHeads { slider: audio-area.slider; }
 
-                SystemRow {}
+                MixRow {}
 
-                for source[index] in Record.audio-sources: SourceRow {
-                    source: source;
-                    volume-changed(value) => { Record.source-volume-changed(index, value); }
-                    removed => { Record.source-removed(index); }
-                }
+                SystemRow { slider: audio-area.slider; }
+
+                SourceList { slider: audio-area.slider; }
 
                 AddRow {}
             }
