@@ -21,7 +21,8 @@ not yet built on CachyOS); T048 is done (pure, green on Windows); T049 is done (
 work, green on Windows; not yet built on CachyOS). T052 is done (Windows: tests and a real app
 capture into a file; not yet built on CachyOS, where System and apps stay silent until T050).
 T053 is done and checked by hand on Windows (not yet built on CachyOS; its Linux file chooser for
-an executable is untested). The CachyOS clone is at T041's docs commit **with T042's
+an executable is untested). T053b, T054 and T053a are done and checked by hand on Windows (not yet built on CachyOS).
+The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -34,7 +35,52 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T053, and the Audio list redesigned)
+## Done (2026-12-05, T053b, T054, T053a)
+
+- T053b (FR-016, FR-021): app/src/record_panel.rs `MIX_TRACK`, `system_track`, `source_track`
+  (the recorder's numbers + 2, tested against `recorded_index`), `SourceRow.track`,
+  `AudioRows.system_track`, `move_source`. record-panel.slint: the **Track** column (`TrackCell`,
+  head "Track", "–" for System off), the fixed **Mix** row (`stack_2.svg`, "All sources
+  together"), `Grip` (`grip_vertical.svg`): pressed and moved 4 px it drags, the row follows the
+  pointer on the top fill and the others slide 140 ms to make room (`SourceList`: rows at
+  `index × 62 px`, so source rows now have one height and their names elide instead of wrapping);
+  Alt+Up/Alt+Down move the focused grip's source and the focus follows; locked while recording.
+  The drop calls `Record.source-moved`, whose Rust handler moves the shown rows in the same call
+  (`record_audio::move_shown_source`, tracks kept with the places) before the saved move
+  (`AudioUi::Move`), so nothing jumps back. The grab hands: `Record.grip-cursor` joins main.slint's
+  `pointer-cursor` (`max` with the bubbles'), reset when the panel closes. In a panel under 500 px
+  (compact) the sliders are 64 px so the switch and remove buttons fit (they were cut off with the
+  new column).
+- T054 (FR-020): `RecordSheet.choose`, opened by System's apps button; audio-sheets.slint
+  `SwitchItem` (tags **Own track** then the state, the switch; own track: off and disabled),
+  `StateTag`, `AudioSheet.switches` (no full line; the field always enabled); the field and
+  **Browse…** exclude instead of adding (`Record.app-excluded`; Browse's answer goes by the open
+  sheet). Rust: `AppRow.in_system`, `set_in_system`, `exclude_app` (the key in `exclude`, the name
+  saved with the known apps), `AudioUi::InSystem`, `ExcludedApp`.
+- T053a (FR-018a): `record_panel::WindowAudio`, `window_audio` (System off, the window's app alone
+  at 100 %, named as running, else saved, else by key; none for an unknown key),
+  `audio_in_effect`, `edit_audio` (System and sources to the window's list; `exclude` and `apps`
+  still saved). `Recordings.window_audio`; `App::recording_settings()` (the plan, the attach hook,
+  the volume track numbers and the Audio rows read it), `drop_record_window()` (a device, a screen
+  or the portal's cast; replaces the four `window = None`); `pick_record_window` makes the list,
+  the same window again keeps it. data-model.md updated.
+- pt-BR: Track "Faixa", Mix, "Todas as fontes juntas", "Mover {}", "Apps no áudio do sistema",
+  "Os desligados ficam fora da gravação", "Faixa própria". Preview file: tracks, a long name, the
+  Choose apps sheet in the cycle. Renders in `target/t053b/` (audio.png, choose.png).
+- Tests: 6 new (tracks, move, switches, typed exclusion, window list and its edits, another
+  window); fmt, clippy `-D warnings`, the workspace's tests green on Windows (825, 7 ignored).
+- Found at the check (maintainer, 2026-12-05), fixed in T053b: with the list long enough to
+  scroll, a grip's drag often became a scroll, and a grip sometimes stayed lit after the release.
+  Slint's Flickable holds a press 100 ms (`FORWARD_DELAY`) and takes a vertical move in the first
+  500 ms; switching its `interactive` during the press made it worse. The Audio list's Flickable
+  now has `mouse-drag-pan-enabled: false` (the wheel and touch still scroll; a mouse drag no
+  longer scrolls this list, other panels unchanged); the lifted row hides its hairline.
+- Checked by hand on Windows (maintainer, 2026-12-05, release build): the drag with a scrolling
+  list, the lifted row, Choose apps' switches, a window's own list (its app alone, edits not
+  saved, another window from its app, a screen or device brings back the saved list).
+  Not done: auto-scroll while dragging at the list's edge (offered; Alt+arrows or the wheel).
+
+## Done before that (2026-12-04, T053, and the Audio list redesigned)
 
 - Spec first (maintainer, 2026-12-04, mockup page "CapturaX Adicionar Fontes",
   https://claude.ai/artifact/ACy3m8cGXYUEmFZgoc4t5u): **+ Add**'s menu replaced by **+ Add
@@ -944,8 +990,9 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: US3 on Windows: T053b (Track column, Mix row, reorder; the mockup page above), T054
-(Choose apps, in audio-sheets.slint's frame), T053a, then T055; then US4. Build T043, T043a,
+Next: the maintainer checks T053b, T054 and T053a by hand (list above), the three commits, then
+T055 (quickstart checks 9–11 attended, then the scripted long block); then US4. T047 and T050
+(Linux app watcher and PipeWire capture) are still open: US3's Linux half, built over SSH. Build T043, T043a,
 T044's fix, T046, T048, T049, T051, T052 and T053 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
