@@ -19,7 +19,9 @@ checked by hand on Windows (see below); not yet built on CachyOS. T044 is done o
 fix folded into T040's commit: a missing screen's reopen retried). US3: T046 is done (Windows;
 not yet built on CachyOS); T048 is done (pure, green on Windows); T049 is done (Windows, real run; Linux stub not yet built on CachyOS). T051 is done (pure recorder
 work, green on Windows; not yet built on CachyOS). T052 is done (Windows: tests and a real app
-capture into a file; not yet built on CachyOS, where System and apps stay silent until T050). The CachyOS clone is at T041's docs commit **with T042's
+capture into a file; not yet built on CachyOS, where System and apps stay silent until T050).
+T053 is done and checked by hand on Windows (not yet built on CachyOS; its Linux file chooser for
+an executable is untested). The CachyOS clone is at T041's docs commit **with T042's
 working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
 that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
 nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
@@ -32,7 +34,45 @@ called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser
 `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
 Slint's accessibility still pulls zbus 5).
 
-## Done (2026-12-04, T052)
+## Done (2026-12-04, T053, and the Audio list redesigned)
+
+- Spec first (maintainer, 2026-12-04, mockup page "CapturaX Adicionar Fontes",
+  https://claude.ai/artifact/ACy3m8cGXYUEmFZgoc4t5u): **+ Add**'s menu replaced by **+ Add
+  device** and **+ Add app**, each opening a sheet over the panel (FR-017 rewritten: a click adds,
+  a second click on a checked row takes the source out, no "In the list"/"Own track" tags there,
+  the sheet stays open until **Done**, Escape closes the sheet only); the Add app sheet lists the
+  known apps as Choose apps does (Playing, Open, Closed, tags in the `app state` context), with a
+  field for an executable name or path, **Browse…** and **Add**; icons (FR-016): System
+  `squares.svg`, inputs `microphone.svg` (no tile), apps their icon or a gray letter tile; FR-020's
+  field takes a path too and a typed app joins Choose apps switched off; contracts/platform.md
+  `pick_executable`, `executable_name`; T053, T054 rewritten, **T053b** new (Track column, fixed
+  Mix row, drag to reorder with the app's grab hand, Alt+Up/Down), replacing decision D2 (no track
+  numbers on screen).
+- app/src/record_panel.rs: `AudioRows.inputs` (`InputRow`: every input, `listed`), `.apps`
+  (`AppRow`: the known apps, `own_track`), `typed_app`, `add_app`, `remove_listed`, `initial` (the
+  tile's letter); the watcher helpers lost their `dead_code` expects. Tests for each.
+- app/src/app/record_audio.rs: the app watcher runs while the Record panel is open (its list
+  remembers apps seen playing; a Closed app's icon looked up once per run); icons at 24 px; the
+  sheets' rows; add or remove on a row click; typed and browsed apps (a path's `FileDescription`
+  as the name). app.rs: `UserEvent::RecordApps`, the callbacks, Escape closes a sheet first.
+- UI: app/ui/components/audio-sheets.slint (NEW: `AudioSheet`, its rows, `SourceIcon`,
+  `LetterTile`, the executable field; T054 reuses the frame); record-panel.slint: System's icon
+  and apps button (Choose apps does nothing until T054), the source rows' icons, `AddButton` ×2,
+  `RecordSheet`, the sheet drawn over the footer with the panel's right corners; tag.slint `faint`
+  kind (Closed).
+- crates/platform: `files::pick_executable` (Windows `IFileOpenDialog` on `*.exe`; Linux the
+  portal's chooser, any file, `choose_folder` generalized), `files::executable_name`.
+- app/tests/i18n.rs now reads `@tr("context" => "text")` and `msgctxt` (keyed context EOT text):
+  "Open" was already the verb "Abrir"; the app states use the `app state` context (build.rs
+  comment updated). pt-BR: the new texts; "In the list", "Own track" and "Apps" not kept ("Own
+  track" comes back with T054).
+- Tests: fmt, clippy `-D warnings`, the workspace's tests green on Windows (819, 7 ignored).
+  Previews rendered with `slint-viewer --screenshot` (`target/t053/`). Checked by hand on Windows
+  (maintainer, 2026-12-04): icons, both sheets, add and remove by click, the tags in pt-BR
+  ("Aberto"), a typed `notepad`, **Browse…** with a picked .exe, the 8-source limit, round
+  corners, Escape.
+
+## Done before that (2026-12-04, T052)
 
 - Spec first: the recorder's parts moved from `Plan.system_parts` to `Track.parts` (an app's
   source comes in parts too on Windows: one per captured tree, a new one when it restarts); one
@@ -904,8 +944,9 @@ is done, then goes to the CachyOS PC once for every Linux check that needs it.
    CachyOS PC has no display while its HDMI is in the ezcap; Linux code is still built and its
    tests run over SSH along the way.
 
-Next: US3 on Windows (T053–T055; T053a after T053), then US4. Build T043, T043a,
-T044's fix, T046, T048, T049, T051 and T052 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
+Next: US3 on Windows: T053b (Track column, Mix row, reorder; the mockup page above), T054
+(Choose apps, in audio-sheets.slint's frame), T053a, then T055; then US4. Build T043, T043a,
+T044's fix, T046, T048, T049, T051, T052 and T053 on CachyOS with the next bundle (no GUI there until the final block). Nothing in US2 onwards
 depends on T033. T053a (a window's own sound) waits for US3's T053.
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that
