@@ -68,12 +68,14 @@ impl Default for Screenshot {
 }
 
 /// The `[hotkeys]` table (screenshot contracts/settings-file.md): each action's key as text, read
-/// by the app (`Hotkey::parse`), which also checks that it is valid and allowed and that no two
-/// actions share a key (rules 2 and 3). `""` is no key.
+/// by the app (`Hotkey::parse`), which also checks that it is valid and allowed (rule 2). Two
+/// actions may share a key (recording contracts/settings-file.md rule 7, FR-036). `""` is no key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hotkeys {
     pub screenshot: String,
-    /// Opens the Record panel, or stops a recording (recording FR-035).
+    /// Takes a screenshot of the recording (recording FR-036); no key by default.
+    pub recording_screenshot: String,
+    /// Starts or stops a recording (recording FR-035).
     pub record: String,
 }
 
@@ -81,6 +83,7 @@ impl Default for Hotkeys {
     fn default() -> Self {
         Self {
             screenshot: DEFAULT_SCREENSHOT_KEY.into(),
+            recording_screenshot: String::new(),
             record: DEFAULT_RECORD_KEY.into(),
         }
     }
@@ -716,6 +719,9 @@ impl Settings {
                 screenshot: get(hotkeys, "screenshot")
                     .and_then(Value::as_str)
                     .map_or(defaults.hotkeys.screenshot, str::to_string),
+                recording_screenshot: get(hotkeys, "recording_screenshot")
+                    .and_then(Value::as_str)
+                    .map_or(defaults.hotkeys.recording_screenshot, str::to_string),
                 record: get(hotkeys, "record")
                     .and_then(Value::as_str)
                     .map_or(defaults.hotkeys.record, str::to_string),
@@ -860,6 +866,10 @@ impl Settings {
         screenshot.insert("folder".into(), Value::String(self.screenshot.folder.clone()));
         let hotkeys = category(table, "hotkeys");
         hotkeys.insert("screenshot".into(), Value::String(self.hotkeys.screenshot.clone()));
+        hotkeys.insert(
+            "recording_screenshot".into(),
+            Value::String(self.hotkeys.recording_screenshot.clone()),
+        );
         hotkeys.insert("record".into(), Value::String(self.hotkeys.record.clone()));
 
         let r = &self.recording;
@@ -2087,6 +2097,7 @@ later = true",
         assert_eq!(s.screenshot.folder, "default");
         assert_eq!(s.hotkeys.screenshot, "Ctrl+Shift+F8");
         assert_eq!(s.hotkeys.record, "Ctrl+Shift+F10");
+        assert_eq!(s.hotkeys.recording_screenshot, "");
         let mut table = Table::new();
         s.write_into(&mut table);
         assert_eq!(table["screenshot"]["folder"].as_str(), Some("default"));
@@ -2129,6 +2140,15 @@ later = true",
         assert_eq!(record("\"\""), "");
         assert_eq!(record("\"Ctrl+Nope\""), "Ctrl+Nope");
         assert_eq!(record("10"), "Ctrl+Shift+F10");
+        // Two actions may share a key (rule 7): both are kept.
+        let shared = read(
+            "[hotkeys]
+screenshot = \"Ctrl+Shift+F8\"
+recording_screenshot = \"Ctrl+Shift+F8\"",
+        )
+        .hotkeys;
+        assert_eq!(shared.screenshot, "Ctrl+Shift+F8");
+        assert_eq!(shared.recording_screenshot, "Ctrl+Shift+F8");
     }
 
     #[test]
@@ -2137,12 +2157,14 @@ later = true",
         s.screenshot.folder = std::env::temp_dir().join("Games").display().to_string();
         s.hotkeys.screenshot = String::new();
         s.hotkeys.record = "Alt+F10".into();
+        s.hotkeys.recording_screenshot = "Alt+F10".into();
         let mut table = parse("[hotkeys]\nlive = \"Ctrl+F11\"\n[screenshot]\nformat = \"png\"");
         s.write_into(&mut table);
         let written: Table = toml::to_string(&table).unwrap().parse().unwrap();
         assert_eq!(written["hotkeys"]["live"].as_str(), Some("Ctrl+F11"));
         assert_eq!(written["hotkeys"]["screenshot"].as_str(), Some(""));
         assert_eq!(written["hotkeys"]["record"].as_str(), Some("Alt+F10"));
+        assert_eq!(written["hotkeys"]["recording_screenshot"].as_str(), Some("Alt+F10"));
         assert_eq!(written["screenshot"]["format"].as_str(), Some("png"));
         assert_eq!(Settings::read(&written, LANGUAGES), s);
     }

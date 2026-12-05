@@ -439,9 +439,6 @@ pub struct App {
     screenshot_worker: Option<crate::screenshot::Worker>,
     /// The hotkeys, started once the window exists (screenshot T018).
     hotkeys: Option<crate::hotkeys::AppHotkeys>,
-    /// A Reset refused because another action has the default: shown on that row until the next
-    /// change in the Hotkeys category.
-    hotkey_refusal: Option<(&'static str, crate::hotkeys::Refusal)>,
     /// The folder dialog is open: another **Change** is ignored until its answer.
     picking_folder: bool,
     /// The next 3 s re-read while the preview waits for a device.
@@ -712,7 +709,6 @@ impl App {
             screenshot_at,
             screenshot_worker: None,
             hotkeys: None,
-            hotkey_refusal: None,
             picking_folder: false,
             tick_wall: None,
             relist_at: Instant::now(),
@@ -1346,10 +1342,7 @@ impl App {
                 let default = crate::hotkeys::default_key(action);
                 let refusal = match recording {
                     Some((recorded, refusal)) if recorded == action => refusal,
-                    _ => self
-                        .hotkey_refusal
-                        .filter(|(refused, _)| *refused == action)
-                        .map(|(_, refusal)| refusal),
+                    _ => None,
                 };
                 HotkeyRowData {
                     action: action.into(),
@@ -1388,7 +1381,6 @@ impl App {
         let Some(hotkeys) = &mut self.hotkeys else {
             return;
         };
-        self.hotkey_refusal = None;
         match ui {
             HotkeyUi::Record(_) if hotkeys.by_desktop() => {
                 let opened = hotkeys.configure();
@@ -1409,17 +1401,10 @@ impl App {
                 hotkeys.clear(&action);
                 self.save_hotkey(&action, None);
             }
-            HotkeyUi::Reset(action) => match hotkeys.reset(&action) {
-                Ok(key) => self.save_hotkey(&action, key),
-                Err(refusal) => {
-                    log::info!("hotkeys: {action} reset refused ({refusal:?})");
-                    self.hotkey_refusal = hotkeys
-                        .bindings()
-                        .iter()
-                        .find(|(name, _)| *name == action)
-                        .map(|(name, _)| (*name, refusal));
-                }
-            },
+            HotkeyUi::Reset(action) => {
+                let key = hotkeys.reset(&action);
+                self.save_hotkey(&action, key);
+            }
         }
         self.show_hotkeys();
         self.request_redraw();
@@ -2713,6 +2698,7 @@ fn set_notification_position(ui: &Ui, position: settings::NotificationPosition) 
 fn hotkey_description(texts: &Texts<'_>, action: &str) -> String {
     match action {
         crate::hotkeys::SCREENSHOT => texts.get_hotkey_screenshot().into(),
+        crate::hotkeys::RECORDING_SCREENSHOT => texts.get_hotkey_recording_screenshot().into(),
         crate::hotkeys::RECORD => texts.get_hotkey_record().into(),
         other => other.to_string(),
     }
@@ -2747,9 +2733,6 @@ fn refusal_text(texts: &Texts<'_>, refusal: crate::hotkeys::Refusal) -> String {
     match refusal {
         crate::hotkeys::Refusal::NotAllowed => texts
             .invoke_hotkey_not_allowed(if platform::IS_WINDOWS { "Win" } else { "Super" }.into())
-            .into(),
-        crate::hotkeys::Refusal::Taken(action) => texts
-            .invoke_hotkey_taken(hotkey_description(texts, action).into())
             .into(),
     }
 }
@@ -3086,7 +3069,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Hotkey(event) => {
                 let pressed = matches!(event, platform::HotkeyEvent::Pressed(_));
-                if let Some(action) = self.hotkeys.as_mut().and_then(|h| h.event(event)) {
+                let actions = self.hotkeys.as_mut().map(|h| h.event(event)).unwrap_or_default();
+                for action in actions {
                     self.hotkey_action(action);
                 }
                 // `WindowOnly` changes the category's line; `Bound` the desktop's keys.
@@ -3253,9 +3237,12 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // Only where global keys do not work (research R8); the key does not reach Slint.
             WindowEvent::KeyboardInput { ref event, .. }
-                if let Some(action) = self.hotkeys.as_ref().and_then(|h| h.window_key(event)) =>
+                if self.hotkeys.as_ref().is_some_and(|h| !h.window_key(event).is_empty()) =>
             {
-                self.hotkey_action(action);
+                let actions = self.hotkeys.as_ref().map(|h| h.window_key(event)).unwrap_or_default();
+                for action in actions {
+                    self.hotkey_action(action);
+                }
             }
             WindowEvent::ModifiersChanged(ref modifiers) => {
                 if let Some(hotkeys) = &mut self.hotkeys {

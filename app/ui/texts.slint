@@ -104,14 +104,12 @@ export global Texts {
     }
     // The hotkey actions' names (screenshot FR-013), also given to the desktop's shortcut list.
     out property <string> hotkey-screenshot: @tr("Screenshot");
+    out property <string> hotkey-recording-screenshot: @tr("Recording screenshot");
     out property <string> hotkey-record: @tr("Record");
     // Why the Hotkeys category refused a key (FR-016): the rules, with the platform's name of the
-    // Super key (Win, Super), and the action that already has it.
+    // Super key (Win, Super). Another action's key is allowed: they share it (recording FR-036).
     public pure function hotkey-not-allowed(super-key: string) -> string {
         @tr("Use F1–F24, or a key with Ctrl, Alt or {}", super-key)
-    }
-    public pure function hotkey-taken(action: string) -> string {
-        @tr("Already used by {}", action)
     }
     // The names of the keys that are not a letter, a digit or F1–F24, as hotkeys show them.
     out property <string> key-space: @tr("Space");

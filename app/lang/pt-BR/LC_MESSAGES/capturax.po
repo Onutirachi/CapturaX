@@ -497,9 +497,6 @@ msgstr "Altere nas configurações do sistema"
 msgid "Use F1–F24, or a key with Ctrl, Alt or {}"
 msgstr "Use F1–F24 ou uma tecla com Ctrl, Alt ou {}"
 
-msgid "Already used by {}"
-msgstr "Já usada por {}"
-
 msgid "Space"
 msgstr "Espaço"
 
@@ -814,3 +811,6 @@ msgstr "Mbps"
 
 msgid "In use by the preview"
 msgstr "Em uso no preview"
+
+msgid "Recording screenshot"
+msgstr "Captura da gravação"

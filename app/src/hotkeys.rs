@@ -10,14 +10,17 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 /// The screenshot action (FR-013).
 pub const SCREENSHOT: &str = "screenshot";
-/// The Record action (recording FR-035): opens the Record panel, or stops a recording.
+/// The recording screenshot action (recording FR-036): the recording's next frame as a PNG.
+pub const RECORDING_SCREENSHOT: &str = "recording_screenshot";
+/// The Record action (recording FR-035): starts or stops a recording.
 pub const RECORD: &str = "record";
 
-/// Every action with its default key, in the settings table's order: the first of two actions
-/// with the same key keeps it (until recording T062 lets them share it). Spec #10 adds `live`
-/// here (FR-013).
-const ACTIONS: [(&str, &str); 2] = [
+/// Every action with its default key (`""`: none), in the settings table's order, which is also
+/// the order a shared key runs them in (recording FR-036, data-model.md "Hotkey binding"). Spec
+/// #10 adds `live` here (FR-013).
+const ACTIONS: [(&str, &str); 3] = [
     (SCREENSHOT, settings::DEFAULT_SCREENSHOT_KEY),
+    (RECORDING_SCREENSHOT, ""),
     (RECORD, settings::DEFAULT_RECORD_KEY),
 ];
 
@@ -25,14 +28,15 @@ const ACTIONS: [(&str, &str); 2] = [
 fn setting<'a>(hotkeys: &'a settings::Hotkeys, action: &str) -> &'a str {
     match action {
         SCREENSHOT => &hotkeys.screenshot,
+        RECORDING_SCREENSHOT => &hotkeys.recording_screenshot,
         RECORD => &hotkeys.record,
         _ => "",
     }
 }
 
-/// Each action's key from the settings (contracts/settings-file.md rules 2 and 3): `""` is no key;
-/// an invalid or not allowed text takes the default; a key an earlier action already has reads as
-/// no key. Both are logged.
+/// Each action's key from the settings (contracts/settings-file.md rule 2): `""` is no key; an
+/// invalid or not allowed text takes the default (logged). Two actions may share a key (recording
+/// rule 7).
 pub fn read(hotkeys: &settings::Hotkeys) -> Vec<(&'static str, Option<Hotkey>)> {
     resolve(
         ACTIONS
@@ -55,13 +59,6 @@ fn resolve<'a>(
             log::warn!("hotkeys: {action} key \"{text}\" is not valid, using {default}");
             Hotkey::parse(default)
         };
-        let key = key.filter(|key| match bindings.iter().find(|(_, other)| *other == Some(*key)) {
-            Some((other, _)) => {
-                log::warn!("hotkeys: {key} is already {other}'s key, {action} has none");
-                false
-            }
-            None => true,
-        });
         bindings.push((action, key));
     }
     bindings
@@ -199,6 +196,7 @@ pub fn set_setting(hotkeys: &mut settings::Hotkeys, action: &str, key: Option<Ho
     let text = key.map(|key| key.to_string()).unwrap_or_default();
     match action {
         SCREENSHOT => hotkeys.screenshot = text,
+        RECORDING_SCREENSHOT => hotkeys.recording_screenshot = text,
         RECORD => hotkeys.record = text,
         _ => log::warn!("hotkeys: no setting for action {action}"),
     }
@@ -242,13 +240,12 @@ fn press_of(modifiers: ModifiersState, key: &winit::keyboard::Key, physical: Phy
     }
 }
 
-/// Why a key cannot be the action's (FR-016).
+/// Why a key cannot be the action's (FR-016). Another action's key is allowed: a shared key runs
+/// both (recording FR-036).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     /// Not a key the rules allow (a letter without Ctrl, Alt or Super, a key outside the list…).
     NotAllowed,
-    /// Another action has it.
-    Taken(&'static str),
 }
 
 /// What a press did to the recording.
@@ -262,18 +259,47 @@ pub enum Recorded {
     Cancelled,
 }
 
-/// Whether `key` can be `action`'s among `bindings` (FR-016).
-fn check(bindings: &[(&'static str, Option<Hotkey>)], action: &str, key: Hotkey) -> Result<(), Refusal> {
-    if !key.allowed() {
-        return Err(Refusal::NotAllowed);
+/// Whether `key` can be an action's (FR-016): the rules only, another action may have it.
+fn check(key: Hotkey) -> Result<(), Refusal> {
+    if key.allowed() {
+        Ok(())
+    } else {
+        Err(Refusal::NotAllowed)
     }
-    match bindings
+}
+
+/// What the platform registers (recording research R14): each distinct key once, on the first
+/// action that has it in the table's order, the others sharing it with none. Where the desktop
+/// owns the keys (`by_desktop`) every action goes as it is: the desktop decides.
+fn registered(bindings: &[(&'static str, Option<Hotkey>)], by_desktop: bool) -> Vec<(&'static str, Option<Hotkey>)> {
+    bindings
         .iter()
-        .find(|(other, bound)| *other != action && *bound == Some(key))
-    {
-        Some((other, _)) => Err(Refusal::Taken(other)),
-        None => Ok(()),
+        .enumerate()
+        .map(|(index, &(action, key))| {
+            let shared = !by_desktop
+                && bindings[..index]
+                    .iter()
+                    .any(|(_, earlier)| key.is_some() && *earlier == key);
+            (action, if shared { None } else { key })
+        })
+        .collect()
+}
+
+/// The actions a press of `action`'s registered key runs (FR-036): every action with that key, in
+/// the table's order; `action` alone where the desktop owns the keys (it reports each action's
+/// press itself) or when it has no key.
+fn actions_on(bindings: &[(&'static str, Option<Hotkey>)], action: &str, by_desktop: bool) -> Vec<&'static str> {
+    let Some(&(name, key)) = bindings.iter().find(|(name, _)| *name == action) else {
+        return Vec::new();
+    };
+    if by_desktop || key.is_none() {
+        return vec![name];
     }
+    bindings
+        .iter()
+        .filter(|(_, other)| *other == key)
+        .map(|(name, _)| *name)
+        .collect()
 }
 
 /// Gives `action` its new key in `bindings`.
@@ -306,12 +332,12 @@ impl Recorder {
     }
 
     /// A press while recording; None when not recording.
-    fn press(&mut self, bindings: &[(&'static str, Option<Hotkey>)], press: Press) -> Option<Recorded> {
+    fn press(&mut self, press: Press) -> Option<Recorded> {
         let (action, _) = self.recording?;
         let outcome = match press {
             Press::Escape => Recorded::Cancelled,
             Press::Other => Recorded::Refused(Refusal::NotAllowed),
-            Press::Key(key) => match check(bindings, action, key) {
+            Press::Key(key) => match check(key) {
                 Ok(()) => Recorded::Accepted { action, key },
                 Err(refusal) => Recorded::Refused(refusal),
             },
@@ -368,13 +394,13 @@ impl AppHotkeys {
         self.send();
     }
 
-    /// Gives the platform the bindings with the descriptions last registered.
+    /// Gives the platform the bindings with the descriptions last registered, each shared key once
+    /// ([`registered`]).
     fn send(&self) {
-        let bindings = self
-            .bindings
-            .iter()
+        let bindings = registered(&self.bindings, self.by_desktop())
+            .into_iter()
             .zip(&self.descriptions)
-            .map(|((action, key), description)| (action.to_string(), *key, description.clone()))
+            .map(|((action, key), description)| (action.to_string(), key, description.clone()))
             .collect();
         self.hotkeys.set(bindings);
     }
@@ -412,7 +438,7 @@ impl AppHotkeys {
     /// registered at once (FR-018); the caller saves it with [`set_setting`].
     pub fn record(&mut self, event: &KeyEvent) -> Option<Recorded> {
         self.recorder.recording()?;
-        let outcome = self.recorder.press(&self.bindings, press(self.modifiers, event)?)?;
+        let outcome = self.recorder.press(press(self.modifiers, event)?)?;
         match outcome {
             Recorded::Accepted { action, key } => {
                 log::info!("hotkeys: {action} key set to {key}");
@@ -439,29 +465,25 @@ impl AppHotkeys {
         }
     }
 
-    /// Puts back `action`'s default key; refused when another action has it. The caller saves the
-    /// key returned.
-    pub fn reset(&mut self, action: &str) -> Result<Option<Hotkey>, Refusal> {
+    /// Puts back `action`'s default key (also one another action has: they share it). The caller
+    /// saves the key returned.
+    pub fn reset(&mut self, action: &str) -> Option<Hotkey> {
         self.cancel_recording();
-        let Some(action) = self.action(action) else {
-            return Ok(None);
-        };
+        let action = self.action(action)?;
         let key = default_key(action);
-        if let Some(key) = key {
-            check(&self.bindings, action, key)?;
-        }
         log::info!("hotkeys: {action} key reset");
         assign(&mut self.bindings, action, key);
         self.send();
-        Ok(key)
+        key
     }
 
-    /// A platform event; returns the action to run for a press.
-    pub fn event(&mut self, event: HotkeyEvent) -> Option<&'static str> {
+    /// A platform event; returns the actions to run for a press: every action on the pressed key,
+    /// in the table's order (FR-036).
+    pub fn event(&mut self, event: HotkeyEvent) -> Vec<&'static str> {
         match event {
             HotkeyEvent::Pressed(action) => {
-                let found = self.action(&action);
-                if found.is_none() {
+                let found = actions_on(&self.bindings, &action, self.by_desktop());
+                if found.is_empty() {
                     log::warn!("hotkeys: press of unknown action {action}");
                 }
                 found
@@ -475,12 +497,12 @@ impl AppHotkeys {
                     self.reported.retain(|(name, _)| *name != action);
                     self.reported.push((action, shown));
                 }
-                None
+                Vec::new()
             }
             HotkeyEvent::WindowOnly => {
                 log::info!("hotkeys: no global keys here, they work only while the window has the focus");
                 self.window_only = true;
-                None
+                Vec::new()
             }
         }
     }
@@ -490,22 +512,26 @@ impl AppHotkeys {
         self.modifiers = modifiers;
     }
 
-    /// A key event of the focused window: the action whose key it is, only where global keys do
-    /// not work (elsewhere the system already reports the press; matching it too would run the
-    /// action twice). Once per press: repeats and releases are ignored (FR-014).
-    pub fn window_key(&self, event: &KeyEvent) -> Option<&'static str> {
+    /// A key event of the focused window: the actions whose key it is, in the table's order, only
+    /// where global keys do not work (elsewhere the system already reports the press; matching it
+    /// too would run the actions twice). Once per press: repeats and releases are ignored (FR-014).
+    /// Empty for any other key.
+    pub fn window_key(&self, event: &KeyEvent) -> Vec<&'static str> {
         if !self.window_only
             || self.recorder.recording().is_some()
             || event.state != winit::event::ElementState::Pressed
             || event.repeat
         {
-            return None;
+            return Vec::new();
         }
-        let pressed = from_window(self.modifiers, &event.key_without_modifiers(), event.physical_key)?;
+        let Some(pressed) = from_window(self.modifiers, &event.key_without_modifiers(), event.physical_key) else {
+            return Vec::new();
+        };
         self.bindings
             .iter()
-            .find(|(_, key)| *key == Some(pressed))
+            .filter(|(_, key)| *key == Some(pressed))
             .map(|(action, _)| *action)
+            .collect()
     }
 
     /// The key bound to `action` in the settings, if any (shown in the dock button's tooltip,
@@ -566,13 +592,18 @@ mod tests {
     fn both(screenshot: &str, record: &str) -> settings::Hotkeys {
         settings::Hotkeys {
             screenshot: screenshot.into(),
+            recording_screenshot: String::new(),
             record: record.into(),
         }
     }
 
-    /// The bindings with Record on its default key.
+    /// The bindings with Record on its default key and no recording screenshot key.
     fn with_record(screenshot: Option<Hotkey>) -> Vec<(&'static str, Option<Hotkey>)> {
-        vec![(SCREENSHOT, screenshot), (RECORD, key("Ctrl+Shift+F10"))]
+        vec![
+            (SCREENSHOT, screenshot),
+            (RECORDING_SCREENSHOT, None),
+            (RECORD, key("Ctrl+Shift+F10")),
+        ]
     }
 
     fn key(text: &str) -> Option<Hotkey> {
@@ -585,7 +616,11 @@ mod tests {
         assert_eq!(read(&keys("F9")), with_record(key("F9")));
         assert_eq!(
             read(&both("F9", "Alt+R")),
-            vec![(SCREENSHOT, key("F9")), (RECORD, key("Alt+R"))]
+            vec![
+                (SCREENSHOT, key("F9")),
+                (RECORDING_SCREENSHOT, None),
+                (RECORD, key("Alt+R"))
+            ]
         );
     }
 
@@ -595,7 +630,11 @@ mod tests {
         assert_eq!(read(&keys("  ")), with_record(None));
         assert_eq!(
             read(&both("Ctrl+F8", "")),
-            vec![(SCREENSHOT, key("Ctrl+F8")), (RECORD, None)]
+            vec![
+                (SCREENSHOT, key("Ctrl+F8")),
+                (RECORDING_SCREENSHOT, None),
+                (RECORD, None)
+            ]
         );
     }
 
@@ -605,23 +644,27 @@ mod tests {
             assert_eq!(read(&keys(text)), with_record(key("Ctrl+Shift+F8")), "{text}");
             assert_eq!(
                 read(&both("", text)),
-                vec![(SCREENSHOT, None), (RECORD, key("Ctrl+Shift+F10"))],
+                vec![
+                    (SCREENSHOT, None),
+                    (RECORDING_SCREENSHOT, None),
+                    (RECORD, key("Ctrl+Shift+F10"))
+                ],
                 "{text}"
             );
         }
     }
 
     #[test]
-    fn record_loses_a_key_the_screenshot_has() {
-        // Until T062 two actions cannot share a key: the screenshot, first in the table, keeps it.
+    fn actions_may_share_a_key() {
+        // Recording rule 7 (FR-036): every action keeps the key it was given.
         assert_eq!(
             read(&both("Ctrl+Shift+F10", "Ctrl+Shift+F10")),
-            vec![(SCREENSHOT, key("Ctrl+Shift+F10")), (RECORD, None)]
+            vec![
+                (SCREENSHOT, key("Ctrl+Shift+F10")),
+                (RECORDING_SCREENSHOT, None),
+                (RECORD, key("Ctrl+Shift+F10"))
+            ]
         );
-    }
-
-    #[test]
-    fn the_first_action_keeps_a_shared_key() {
         let bindings = resolve([
             ("screenshot", "Ctrl+F8", "Ctrl+F9"),
             ("record", "Ctrl+F10", "ctrl + f9"),
@@ -629,14 +672,60 @@ mod tests {
         ]);
         assert_eq!(
             bindings,
-            vec![("screenshot", key("Ctrl+F9")), ("record", None), ("live", None)]
+            vec![
+                ("screenshot", key("Ctrl+F9")),
+                ("record", key("Ctrl+F9")),
+                ("live", key("Ctrl+F9"))
+            ]
         );
+        let shared = settings::Hotkeys {
+            recording_screenshot: "Ctrl+Shift+F8".into(),
+            ..settings::Hotkeys::default()
+        };
+        assert_eq!(read(&shared)[1], (RECORDING_SCREENSHOT, key("Ctrl+Shift+F8")));
     }
 
     #[test]
-    fn a_cleared_key_frees_it_for_a_later_action() {
-        let bindings = resolve([("screenshot", "Ctrl+F8", ""), ("record", "Ctrl+F10", "Ctrl+F8")]);
-        assert_eq!(bindings, vec![("screenshot", None), ("record", key("Ctrl+F8"))]);
+    fn a_shared_key_is_registered_once_and_runs_every_action_in_order() {
+        let bindings = vec![
+            (SCREENSHOT, key("Ctrl+Shift+F8")),
+            (RECORDING_SCREENSHOT, key("Ctrl+Shift+F8")),
+            (RECORD, key("Ctrl+Shift+F10")),
+            ("live", None),
+        ];
+        // The platform takes each distinct key once, on its first action.
+        assert_eq!(
+            registered(&bindings, false),
+            vec![
+                (SCREENSHOT, key("Ctrl+Shift+F8")),
+                (RECORDING_SCREENSHOT, None),
+                (RECORD, key("Ctrl+Shift+F10")),
+                ("live", None)
+            ]
+        );
+        // The desktop (Wayland portal) gets every action as it is.
+        assert_eq!(registered(&bindings, true), bindings);
+        // A press of the shared key runs both screenshots, in the table's order.
+        assert_eq!(
+            actions_on(&bindings, SCREENSHOT, false),
+            [SCREENSHOT, RECORDING_SCREENSHOT]
+        );
+        assert_eq!(actions_on(&bindings, RECORD, false), [RECORD]);
+        // The desktop reports each action's press itself.
+        assert_eq!(actions_on(&bindings, SCREENSHOT, true), [SCREENSHOT]);
+        assert_eq!(actions_on(&bindings, "live", false), ["live"]);
+        assert!(actions_on(&bindings, "unknown", false).is_empty());
+        // All three on one key: one registration, three actions.
+        let one = vec![
+            (SCREENSHOT, key("F9")),
+            (RECORDING_SCREENSHOT, key("F9")),
+            (RECORD, key("F9")),
+        ];
+        assert_eq!(registered(&one, false).iter().filter(|(_, k)| k.is_some()).count(), 1);
+        assert_eq!(
+            actions_on(&one, SCREENSHOT, false),
+            [SCREENSHOT, RECORDING_SCREENSHOT, RECORD]
+        );
     }
 
     fn pressed(text: &str) -> Press {
@@ -658,14 +747,14 @@ mod tests {
         recorder.start("screenshot");
         assert_eq!(recorder.recording(), Some(("screenshot", None)));
         assert_eq!(
-            recorder.press(&three(), pressed("Ctrl+Shift+S")),
+            recorder.press(pressed("Ctrl+Shift+S")),
             Some(Recorded::Accepted {
                 action: "screenshot",
                 key: key("Ctrl+Shift+S").unwrap()
             })
         );
         assert_eq!(recorder.recording(), None);
-        assert_eq!(recorder.press(&three(), pressed("F9")), None);
+        assert_eq!(recorder.press(pressed("F9")), None);
     }
 
     #[test]
@@ -673,7 +762,7 @@ mod tests {
         let mut recorder = Recorder::default();
         recorder.start("screenshot");
         assert!(matches!(
-            recorder.press(&three(), pressed("Ctrl+F8")),
+            recorder.press(pressed("Ctrl+F8")),
             Some(Recorded::Accepted { .. })
         ));
     }
@@ -690,35 +779,38 @@ mod tests {
             Press::Other,
         ] {
             assert_eq!(
-                recorder.press(&three(), press),
+                recorder.press(press),
                 Some(Recorded::Refused(Refusal::NotAllowed)),
                 "{press:?}"
             );
             assert_eq!(recorder.recording(), Some(("screenshot", Some(Refusal::NotAllowed))));
         }
         assert!(matches!(
-            recorder.press(&three(), pressed("Alt+A")),
+            recorder.press(pressed("Alt+A")),
             Some(Recorded::Accepted { .. })
         ));
     }
 
     #[test]
-    fn a_key_of_another_action_is_refused_naming_it() {
+    fn a_key_of_another_action_is_accepted_to_share_it() {
         let mut recorder = Recorder::default();
         recorder.start("live");
         assert_eq!(
-            recorder.press(&three(), pressed("Ctrl+F10")),
-            Some(Recorded::Refused(Refusal::Taken("record")))
+            recorder.press(pressed("Ctrl+F10")),
+            Some(Recorded::Accepted {
+                action: "live",
+                key: key("Ctrl+F10").unwrap()
+            })
         );
-        assert_eq!(recorder.recording(), Some(("live", Some(Refusal::Taken("record")))));
+        assert_eq!(recorder.recording(), None);
     }
 
     #[test]
     fn esc_cancels_and_cancel_stops() {
         let mut recorder = Recorder::default();
         recorder.start("screenshot");
-        recorder.press(&three(), pressed("A"));
-        assert_eq!(recorder.press(&three(), Press::Escape), Some(Recorded::Cancelled));
+        recorder.press(pressed("A"));
+        assert_eq!(recorder.press(Press::Escape), Some(Recorded::Cancelled));
         assert_eq!(recorder.recording(), None);
         assert!(!recorder.cancel());
         recorder.start("screenshot");
@@ -731,18 +823,12 @@ mod tests {
         let mut bindings = three();
         assign(&mut bindings, "screenshot", None);
         assert_eq!(bindings[0], ("screenshot", None));
-        // The default is free again: a reset may take it.
-        assert_eq!(
-            check(&bindings, "screenshot", default_key("screenshot").unwrap()),
-            Ok(())
-        );
-        // Another action has it: refused, naming that action.
+        // A default another action has is allowed: they share it.
         assign(&mut bindings, "record", default_key("screenshot"));
-        assert_eq!(
-            check(&bindings, "screenshot", default_key("screenshot").unwrap()),
-            Err(Refusal::Taken("record"))
-        );
+        assert_eq!(check(default_key("screenshot").unwrap()), Ok(()));
+        assert_eq!(check(key("A").unwrap()), Err(Refusal::NotAllowed));
         assert_eq!(default_key("unknown"), None);
+        assert_eq!(default_key(RECORDING_SCREENSHOT), None);
         assert_eq!(default_key(RECORD), key("Ctrl+Shift+F10"));
     }
 
