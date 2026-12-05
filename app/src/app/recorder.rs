@@ -456,6 +456,8 @@ impl App {
                 if let Some(Some(validated)) = &mut self.recordings.encoders.validated {
                     encoders::mark_failed(validated, element);
                 }
+                // Codec shows the format's next encoder, or loses the format (FR-025).
+                self.show_record_quality();
             }
             Command::Copy { path, saved } => self.copy(&path, saved),
             Command::ShowSaved(saved) => self.event_notice(EventNotice::RecordingSaved(saved)),

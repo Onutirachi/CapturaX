@@ -1510,6 +1510,34 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_encoder_gives_its_format_to_the_next_one_or_to_h264() {
+        use record::encoders::{Vendor, mark_failed, order};
+        let entry = |codec, element, vendor| Encoder { codec, element, vendor };
+        let mut validated = vec![
+            entry(Codec::H264, "nvh264enc", Vendor::Nvidia),
+            entry(Codec::H264, "x264enc", Vendor::Software),
+            entry(Codec::Hevc, "nvh265enc", Vendor::Nvidia),
+            entry(Codec::Hevc, "amfh265enc", Vendor::Amd),
+        ];
+        let hevc = |validated: &[Encoder]| encoder(RecordCodec::Hevc, &order(validated, Some(Vendor::Nvidia)));
+        assert_eq!(hevc(&validated).map(|e| e.element), Some("nvh265enc"));
+        // NVENC's HEVC failed at Start: AMD's takes its place in Codec.
+        mark_failed(&mut validated, "nvh265enc");
+        assert_eq!(hevc(&validated).map(|e| e.element), Some("amfh265enc"));
+        // No HEVC left: the format leaves the table, and a saved HEVC records H.264.
+        mark_failed(&mut validated, "amfh265enc");
+        let table = order(&validated, Some(Vendor::Nvidia));
+        assert!(table.iter().all(|e| e.codec != Codec::Hevc));
+        assert_eq!(hevc(&validated).map(|e| e.element), Some("nvh264enc"));
+        // The hardware H.264 failed: the software one.
+        mark_failed(&mut validated, "nvh264enc");
+        assert_eq!(
+            encoder(RecordCodec::H264, &order(&validated, None)).map(|e| e.element),
+            Some("x264enc")
+        );
+    }
+
+    #[test]
     fn a_start_that_fails_goes_back_idle() {
         let at = Instant::now();
         let mut machine = Recording::new();
