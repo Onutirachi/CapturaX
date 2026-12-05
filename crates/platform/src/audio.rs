@@ -321,9 +321,10 @@ pub enum CaptureTarget {
     /// An audio input endpoint by id, shared mode.
     Input(String),
     /// Every app except these keys (and CapturaX). Windows: one process-loopback stream per app,
-    /// each a part (research R10); Linux not yet: [`AudioError::Unsupported`].
+    /// each a part (research R10); Linux: one stream from the app's own sink (R11).
     System { exclude: Vec<String> },
-    /// One app by key: Windows one part per process tree of the app; Linux not yet.
+    /// One app by key: Windows one part per process tree of the app; Linux one part, the app's
+    /// nodes summed in its own sink.
     App(String),
 }
 
@@ -569,17 +570,30 @@ mod tests {
         events
     }
 
+    /// Opens and closes at once (research R11): `Opened` once the sink's monitor gives samples, an
+    /// app's one part, then `Closed`.
     #[cfg(target_os = "linux")]
     #[test]
-    fn system_and_app_captures_are_not_supported_yet() {
-        for target in [
-            CaptureTarget::System { exclude: vec![] },
-            CaptureTarget::App("game".into()),
+    fn system_and_app_captures_open_and_close() {
+        for (target, part) in [
+            (CaptureTarget::System { exclude: vec![] }, None),
+            (
+                CaptureTarget::App("capturax.test.none".into()),
+                Some(CaptureEvent::PartAdded(1)),
+            ),
         ] {
-            assert_eq!(
-                events(target),
-                [CaptureEvent::Error(AudioError::Unsupported), CaptureEvent::Closed]
+            let events = events(target.clone());
+            // Without PipeWire running (a build machine), the capture fails instead.
+            if matches!(events[0], CaptureEvent::Error(AudioError::Failed(_))) {
+                assert_eq!(events[1..], [CaptureEvent::Closed], "{target:?}");
+                continue;
+            }
+            assert!(
+                matches!(events[0], CaptureEvent::Opened { .. }),
+                "{target:?}: {events:?}"
             );
+            assert_eq!(events[1..events.len() - 1], *part.as_slice(), "{target:?}");
+            assert_eq!(events.last(), Some(&CaptureEvent::Closed));
         }
     }
 

@@ -49,6 +49,9 @@ wayland-protocols.workspace = true
 x11rb = { workspace = true, features = ["xkb"] }
 # `statvfs` for the free space of the recording folder (recording research R20)
 libc.workspace = true
+# The apps' icons from the icon theme (recording research R13): PNG and SVG
+png.workspace = true
+resvg.workspace = true
 
 [dev-dependencies]
 # The notify example shows the app icon (brand/X.svg).

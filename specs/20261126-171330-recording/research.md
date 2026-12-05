@@ -521,8 +521,10 @@ tasks.
   so desktop sound settings that hide virtual devices, as KDE's by default, do not offer it) and links (`link-factory`) the output ports of every app node that is in System to it,
   re-linking as nodes come and go. The recording captures that sink's monitor as one stream. The
   apps keep playing to their real output too (a link adds a consumer).
-- **An app with its own source**: an input stream with `target.object` = the app node's serial
-  (several nodes of one app: one stream each, summed like System's).
+- **An app with its own source**: the same as System with one app's nodes: its own sink, the app's
+  output ports linked to it, one stream on its monitor (the sink sums the app's nodes), reported as
+  one part (T050, 2026-12-05: simpler than one stream per node with `target.object`, and nodes that
+  come later join by a link as System's do).
 - CapturaX's own nodes are never linked.
 
 **Rationale**: PipeWire lets any client link any ports; one virtual sink makes "everything but
@@ -538,6 +540,12 @@ output does not change when the sink is created. Two changes from the probe: `no
 
 **Alternatives**: capturing the default sink's monitor: includes Discord. One stream per app node
 for System: works, more streams than needed.
+
+**Built** (T047, T050, 2026-12-05, CachyOS): the watcher listed a `gst-launch-1.0` tone Playing and
+a paused mpv Open with its theme icon at 64 px; System recorded the tone (−10.5 dBFS, its level),
+excluding `gst-launch-1.0` gave silence, `App` gave the tone as part 1; `Opened` 17–33 ms after the
+open; the links showed in `pw-link -l` while recording and none was left after the close; the
+default output did not change. Scratch in `~/capx/t050/` there.
 
 ## R12. Audio inputs and sharing with the preview
 

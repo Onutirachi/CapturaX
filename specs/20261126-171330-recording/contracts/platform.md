@@ -106,19 +106,19 @@ pub enum CaptureTarget {
     /// Every app except these keys (and CapturaX): Windows one include stream per app, summed
     /// by the caller from `Part`s; Linux one stream from the app's own virtual sink.
     System { exclude: Vec<String> },
-    /// One app by key.
+    /// One app by key: Windows one part per process tree; Linux one part, the app's nodes linked
+    /// into its own virtual sink (research R11).
     App(String),
 }
 pub enum CaptureEvent {
     /// `format`: what the device runs in; each `on_samples` call carries the samples' own.
     Opened { format: Format },
     /// Windows System and App: a stream for one process tree joined or left (the caller adds or
-    /// removes a mixer input). `part` identifies it in `on_samples`; ids are never reused.
+    /// removes a mixer input). Linux App: part 1 after `Opened`, never removed. `part` identifies it in `on_samples`; ids are never reused.
     /// `Opened` comes first (the capture is ready; 48 kHz stereo f32 asked of each stream), then
     /// parts as apps open sessions and leave; `close()` removes none (`Closed` ends them all).
     PartAdded(u64), PartRemoved(u64),
     /// Final: a capture is not reopened (the device left: `Gone`); the caller opens a new one.
-    /// Linux `System` and `App` report `Unsupported` until T050.
     Error(AudioError),
     Closed,
 }

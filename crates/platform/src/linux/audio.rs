@@ -54,20 +54,38 @@ pub fn video_link(video_id: &str) -> Option<String> {
     (!bus_path.is_empty()).then(|| usb_key(bus_path).to_owned())
 }
 
-/// System and app captures (recording research R11): not yet, T050.
-pub enum Loopback {}
+/// A System or app capture (recording T050, research R11): the `pipewire` thread's own sink with
+/// the apps' ports linked to it, recorded as one stream. An app's capture is one part (the sink
+/// sums its nodes), as the recorder takes an app in parts on every system.
+pub struct Loopback {
+    number: u64,
+}
 
 impl Loopback {
     pub fn open(
-        _target: crate::audio::CaptureTarget,
-        _samples: Arc<dyn crate::audio::CaptureSamples>,
-        _on_event: Arc<dyn Fn(crate::audio::CaptureEvent) + Send + Sync>,
+        target: crate::audio::CaptureTarget,
+        samples: Arc<dyn crate::audio::CaptureSamples>,
+        on_event: Arc<dyn Fn(crate::audio::CaptureEvent) + Send + Sync>,
     ) -> Result<Self, AudioError> {
-        Err(AudioError::Unsupported)
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let (rule, part) = match target {
+            crate::audio::CaptureTarget::System { exclude } => (super::apps::Rule::System(exclude), 0),
+            crate::audio::CaptureTarget::App(key) => (super::apps::Rule::App(key), 1),
+            crate::audio::CaptureTarget::Input(_) => return Err(AudioError::Unsupported),
+        };
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        pipewire::send(Command::OpenLoop {
+            number,
+            rule,
+            part,
+            samples,
+            on_event,
+        })?;
+        Ok(Self { number })
     }
 
     pub fn close(&self) {
-        match *self {}
+        pipewire::post(Command::CloseLoop(self.number));
     }
 }
 
