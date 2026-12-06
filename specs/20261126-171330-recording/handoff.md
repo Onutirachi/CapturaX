@@ -1,40 +1,63 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-05 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-06 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
 
 ## State
 
-Phases 1 and 2 are done (T001–T021, one commit each), with fmt, clippy and tests green on
-Windows (T009–T017 on CachyOS too). Phase 3: T022–T029 are done, green on Windows; T030, T031, T031a, T031b
-and T032 are done and checked by hand on Windows; T032a is done (tests and a real run on
-Windows); T033 (manual) is measured on Windows (SC-003 passes after T032a; the CachyOS run is
-left); T022–T025 on
-CachyOS too (T026 not run there yet). US2: T034, T035 and T036 are done (Windows; they build
-and pass on CachyOS since T037); T037 and T038 are done and checked on CachyOS; T039 is done
-(pure; built and tested on CachyOS with T040); T040 is done, green on both systems, run on
-CachyOS (the portal); T041 is done and checked by hand on Windows (with a fix folded into T040's
-commit: a window minimized at Start). T042 is done: green on both
-systems, its GUI run on CachyOS deferred to the final Linux block. T043 and T043a are done and
-checked by hand on Windows (see below); not yet built on CachyOS. T044 is done on Windows (with a
-fix folded into T040's commit: a missing screen's reopen retried). US3: T046 is done (Windows;
-not yet built on CachyOS); T048 is done (pure, green on Windows); T049 is done (Windows, real run; Linux stub not yet built on CachyOS). T051 is done (pure recorder
-work, green on Windows; not yet built on CachyOS). T052 is done (Windows: tests and a real app
-capture into a file; not yet built on CachyOS, where System and apps stay silent until T050).
-T053 is done and checked by hand on Windows (not yet built on CachyOS; its Linux file chooser for
-an executable is untested). T053b, T054 and T053a are done and checked by hand on Windows (not yet built on CachyOS). T055 is done
-(run by the agent alone, accepted by the maintainer).
-The CachyOS clone is at T041's docs commit **with T042's
-working tree applied** (`git apply` of the diff, plus the new `app/src/app/record_portal.rs`); to update it, fetch a new bundle, show with `git diff FETCH_HEAD --stat`
-that its changes are in the new head (the auto-mode classifier refuses the reset until it sees
-nothing would be lost), then `git checkout -- . && git clean -fdq app crates specs && git reset
---hard FETCH_HEAD`. CI runs only
-`cargo deny check licenses bans` (green). The full `cargo deny check` fails on advisories, all
-in dependencies of Slint, tray-icon or zbus: RUSTSEC-2026-0543 (`chrono`) is ignored in
-`deny.toml` (maintainer, 2026-12-03); the others wait for the maintainer: `url` 2.5.8
-(vulnerability, fixed in 2.5.9, through the Slint compiler and `webbrowser`, `Url::origin()` not
-called by the app) and unmaintained `pin-utils`, `proc-macro-error`, `ttf-parser`,
-`zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last three, but
-Slint's accessibility still pulls zbus 5).
+**Every code task is built and committed** (T001–T067 but the manual ones), one commit per task,
+local only (never pushed), fmt, clippy `-D warnings` and the workspace's tests green on Windows
+(837, 8 ignored) and on CachyOS (824, 8 ignored, at `593e6af`, release build too). T047 and T050
+share one commit (`593e6af`): their code is interleaved in `linux/pipewire.rs` and `linux/apps.rs`.
+Manual tasks left: T033 (Linux half), T045, T056, T061, T066, T068, then T069; the maintainer's
+steps are in [measurements/test-plan.md](measurements/test-plan.md) (Windows W1–W10, then the
+Linux block). The CachyOS clone is at `593e6af` (update it as below: fetch a bundle, show with
+`git diff FETCH_HEAD --stat` that nothing would be lost, then `git checkout -- . && git reset
+--hard FETCH_HEAD`). CI runs only `cargo deny check licenses bans` (green). The full `cargo deny
+check` fails on advisories, all in dependencies of Slint, tray-icon or zbus: RUSTSEC-2026-0543
+(`chrono`) is ignored in `deny.toml` (maintainer, 2026-12-03); the others wait for the maintainer:
+`url` 2.5.8 (vulnerability, fixed in 2.5.9, through the Slint compiler and `webbrowser`,
+`Url::origin()` not called by the app) and unmaintained `pin-utils`, `proc-macro-error`,
+`ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last
+three, but Slint's accessibility still pulls zbus 5).
+
+## Done (2026-12-05 and 06, the batch T057–T067, without the maintainer)
+
+- T057 `1abef90`: `recording::device_open_choice`: a device not in the preview opens for the
+  recording in its `record_mode`/`record_range`; the Devices tab shows that mode.
+- T058 `22f89ae`: `recording::resolution_choices`, `fps_choices`, `narrowed`; `HeldScreen` keeps
+  the source's own size and opens the session and the plan at the narrowed one.
+- T059 `a16252b`: the Quality category (app/src/app/record_quality.rs, `record_panel::QualityRows`,
+  `quality_rows`, `device_quality`, `typed_mbps`…); record-panel.slint `RecordQuality`,
+  `QualityRow`, `QualitySourceRow`, `MbpsField`; the toolbar's titled Mode select, Segmented
+  (gained `enabled`), the plain Select now shows its item's tag (Codec), `LockMark.text`. The
+  chosen items are separate `Record.quality-*` properties bound two-way (a select writes its own
+  `current`). Rows built only while the category shows. Renders in `target/t059/` (q1 device, q2
+  screen, q3 locked). pt-BR texts. The SC-005 test against the long block's file (+4.2 %).
+- T060 `9bebd8d`: Codec refreshes after `EncoderFailed`; test of the table after failures.
+- T062 `26e0432`: shared keys: "Taken" removed (`Refusal::NotAllowed` only, reset never refused,
+  `hotkey_refusal` field and its text gone), `hotkeys::registered` (each key once, on its first
+  action; all actions as they are where the desktop owns the keys), `actions_on` (a press runs
+  every action on the key in table order); `event`/`window_key` return lists;
+  `hotkeys.recording_screenshot` in crates/settings and its Hotkeys row.
+- T063 `a203d87`: `Recorder::still` (a one-shot probe on the encoder's sink pad, the buffer
+  converted on its own thread by `d3d12download`/`videoconvert` to RGB; None after 1 s; contract
+  changed to `Option<Still>`); `screenshot::Image` (`Frame` or `Still`); `Inbox::flash`;
+  `EventNotice::NotRecording` ("Not recording").
+- T064 `d68280a`: `icon::with_dot`/`recording_icons` (red disc cut out of the icon at the bottom
+  right); `tray::create` takes the dotted icons, `Tray::set_recording`, `TrayEvent::Record` (both
+  systems), menu Open, Record / Stop recording, Quit; `Stop(StopFrom::Tray)` drives it.
+- T065 `ff6fc94`: crates/platform/src/taskbar.rs `set_taskbar_recording` (Windows
+  `ITaskbarList3::SetOverlayIcon`, a red dot `HICON` made once; Linux no-op); text
+  `taskbar`/"Recording" → "Gravando".
+- T047, T050 `593e6af`: Linux apps and capture (research R11 "Built"): the `pipewire` thread keeps
+  `Stream/Output/Audio` nodes, clients and ports (`Graph`); `linux::apps::listed`, `Rule`,
+  `wanted_links`, `icon_paths` (pure, tested on CachyOS); System and App each create a
+  `capturax.system.<pid>.<n>` null sink, link the taken apps' ports to it at every flush and record
+  its monitor; App is one part (decision changed, research R11 and T050 updated: the sink sums the
+  app's nodes). Checked on CachyOS with the examples (acceptance.md).
+- T067 `9ca122c`: README (Recording section, Linux plugins, `CAPTURAX_ENCODER`), AGENTS.md
+  status, product.md Spec column (F48, F50, F51), roadmap #9.
+- Results in measurements/acceptance.md "The batch without the maintainer".
 
 ## Done (2026-12-05, T055 run by the agent)
 
@@ -993,54 +1016,11 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-### The batch (maintainer, 2026-12-05): every task that does not need the maintainer, in one go
-
-The maintainer's weekly limit is short: the next conversation does **all** the code left, without
-stopping for checks, then gives the maintainer **one** step-by-step test list at the end, with as
-much automated as possible. Read this section, then tasks.md for each task's full text.
-
-**Commits (maintainer, 2026-12-05)**: one commit per task, local only (never push), made after
-`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and the workspace's
-tests pass on Windows (and on CachyOS for Linux code). Whatever the final validation finds is
-folded into that task's commit (fixup/amend), never a new "fix" commit. Update the spec first if
-a decision changes. Tasks.md boxes ticked in each task's commit.
-
-**Order** (dependencies in tasks.md; the shared files make them sequential):
-
-1. **US4**: T057 (device mode for recording), T058 (screen resolution and FPS), T059 (Quality
-   category: Source, Mode/Color range or Resolution/FPS, Codec with encoder tags, Bitrate with
-   the estimate), T060 (encoder failure). Use the preview file and renders (`target/t0xx/`) to
-   check the UI by eye; write the estimate formula's test against T055's long-block file
-   (973 307 748 bytes in 600.4 s at automatic bitrate: SC-005's ±15 %).
-2. **US5**: T062 (shared keys), T063 (recording screenshot), T064 (tray, both systems), T065
-   (taskbar badge; Linux part as tasks.md says).
-3. **US3 Linux**: T047 (app watcher), T050 (PipeWire System and app capture), built and tested over
-   SSH on CachyOS (research R11, probe P5 in measurements/probes.md). Then build the whole
-   branch on CachyOS (it is at T041 plus T042's diff: see "State" for the bundle update) and run
-   the workspace's tests there; T043–T053a were never built there.
-4. **T067** docs (README, AGENTS.md "Status", docs/product.md).
-5. **Automate the checks** that need no hands, run them, and record the results: on Windows,
-   scripts in `target/t0xx/` as in T055 (`target/t055/`: Record key, media keys, mouse via
-   `click.ps1`, screenshots via `shot.ps1`, `tracks.py`, `vol.py`); the agent may open, close
-   and drive the Windows app for these (maintainer, 2026-12-05). Candidates: check 12 (Quality
-   menus, by screenshots), 13 (SC-005 from the long-block file, no new run), 14
-   (`CAPTURAX_ENCODER=software` 1080p30), 15 (shared Ctrl+Shift+F8: count the PNGs), 16 (tray
-   item via its menu if scriptable), 17 (disk full: a small VHD made with `diskpart`, needs admin:
-   ask, else leave to the maintainer), 18 (640 × 360, themes, languages: screenshots). On
-   CachyOS everything goes over SSH (ydotool, spectacle): T056's checks 9–11 **without the
-   card's track** (apps and the C920 microphone), T045 (the portal; KDE's picker by ydotool).
-   The CachyOS screen is visible on Windows through the ezcap's preview (its HDMI goes into
-   the card), and its sound comes in on the card's input.
-6. **End**: write `measurements/test-plan.md`, the maintainer's one list: for each remaining
-   manual check, the exact steps, what to look at, and what the agent already measured. Then
-   update this handoff and stop.
-
-**Still needs the maintainer** (goes in the list, not done in the batch): the final look at the
-UI (T059's Quality, T064's tray, T065's badge), T061/T066/T068's Windows parts that need eyes,
-and the **Linux block** after the ezcap moves to the CachyOS PC (opening both cases): T033's Linux
-half, T042's GUI run, T056's SC-001 with the card, T061/T066/T068's Linux halves. T069 last.
-
-**Open question to keep**: a `wasapi2sink` app is captured silent (acceptance.md, T055).
+The maintainer runs [measurements/test-plan.md](measurements/test-plan.md)'s Windows part (W1–W10)
+and reports; each finding is folded into its task's commit (fixup), the spec first if a decision
+changes. Then the Linux block (the card moved to the CachyOS PC; the agent runs it over SSH), then
+T069 and the pull request. Still open: a `wasapi2sink` app is captured silent (acceptance.md,
+T055).
 
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that

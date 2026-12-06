@@ -216,3 +216,42 @@ tone was captured. Not looked into: which audio client mode `wasapi2sink` uses (
 by the CachyOS PC through the ezcap, not the PS5), automatic bitrate 12 000 kbps, tracks Mix,
 System, card: **973 307 748 bytes** (12.97 Mbit/s overall). SC-005 compares it with the
 estimate once Quality (T059, T060) shows one; the footage counts (maintainer). Latency results in latency.md.
+
+## The batch without the maintainer (T057–T067), 2026-12-05 and 06
+
+Measured by the agent alone; what needs eyes or hands is in [test-plan.md](test-plan.md).
+
+### Check 13: size against the estimate (SC-005), from the long block's file
+
+The long block's recording (1080p60 H.264 automatic, 12 000 kbps, tracks Mix, System, card):
+973 307 748 bytes in 600.4 s. The estimate for it is 5.6 GB per hour (`gb_per_hour(12000, 3)`),
+933 957 000 bytes for 600.4 s: the file is **+4.2 %**, within ±15 %. **Pass.** Kept as a test
+(`record_panel::tests::the_estimate_matches_the_long_blocks_recording`).
+
+### Check 14, the encoder part (SC-010)
+
+`crates/record/tests/pipeline.rs thirty_seconds_of_1080p30_with_two_sources` (x264, the Software
+encoder, release build, Windows): 30 s of 1080p30 pushed in real time, 900 frames pushed, none
+repeated or dropped, finished 19 ms after the stop. The app's run with `CAPTURAX_ENCODER=software`
+(Codec showing only H.264 Software) is in the test plan.
+
+### Recording screenshot (T063), the recorder's part
+
+`a_still_is_the_frame_going_into_the_encoder_in_srgb` (a full-range card's black and white: 0 and
+255 in the still, 640 × 360 at the plan's size) and, ignored but run on Windows,
+`a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded` (1280 × 720 white): pass. A
+still asked after the end gives none after 1 s.
+
+### Linux System and app sound (T047, T050), CachyOS over SSH
+
+Through the platform's examples (no card, nothing audible: a `gst-launch-1.0` tone into a test
+null sink): the watcher listed the tone Playing and a paused mpv Open with its 64 px theme icon;
+System recorded the tone at its level (−10.5 dBFS), excluding `gst-launch-1.0` gave silence, the
+app capture gave the tone as part 1; `Opened` 17–33 ms after the open; the links were in
+`pw-link -l` while recording and gone after the close; the default output unchanged. The app's
+own run (the Audio list, the file's tracks) is in the Linux block. Research R11 "Built".
+
+### The whole branch on CachyOS
+
+At `593e6af` (T047/T050): fmt, clippy `-D warnings`, the workspace's tests (824, 8 ignored) and the
+release build green. The first Linux build of T043–T065.
