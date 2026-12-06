@@ -5,14 +5,14 @@ console through it. Capture screens and windows, take screenshots, record, and s
 stream with friends by link. A simple alternative for these tasks, not a replacement for OBS.
 
 > **Status:** early rewrite. The app shows a capture card or webcam in its native mode and
-> plays its sound with low latency, takes screenshots with a global key, with ambient light,
-> a hideable preview and movable info bubbles, settings, tray and device notices. The previous
-> version is in [CapturaX-old](https://github.com/Onutirachi/CapturaX-old).
+> plays its sound with low latency, takes screenshots with a global key, records a device, a
+> screen or a window to crash-safe MP4 with hardware encoding and each app's sound on its own
+> track, with ambient light, a hideable preview and movable info bubbles, settings, tray and
+> device notices. The previous version is in
+> [CapturaX-old](https://github.com/Onutirachi/CapturaX-old).
 
 ## Planned
 
-- Screens and windows as a source
-- Crash-safe recordings with hardware encoding
 - Live streaming by direct link, or peer-to-peer through a self-hosted server
 - Windows and Linux, portable (settings stay in the program folder)
 
@@ -26,11 +26,13 @@ Prerequisites:
     plugin), with the development components. `.cargo/config.toml` points `PKG_CONFIG_PATH`
     at its `lib\pkgconfig` folder; add `C:\Program Files\gstreamer\1.0\msvc_x86_64\bin` to
     `PATH` to run.
-  - Linux: Arch / CachyOS `gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad`;
-    Ubuntu `libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
-    gstreamer1.0-plugins-bad libxkbcommon-dev libwayland-dev libdbus-1-dev
-    libfontconfig1-dev`. Devices open through V4L2 (plugins-good); MJPG modes also need
-    `jpegparse` (plugins-bad), and NVIDIA's `nvjpegdec` is used when present.
+  - Linux: Arch / CachyOS `gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
+    gst-plugins-ugly gst-libav gst-plugin-pipewire`; Ubuntu `libgstreamer1.0-dev
+    libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+    gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire libxkbcommon-dev
+    libwayland-dev libdbus-1-dev libfontconfig1-dev`. Devices open through V4L2
+    (plugins-good); MJPG modes also need `jpegparse` (plugins-bad), and NVIDIA's `nvjpegdec` is
+    used when present.
 - Linux audio: PipeWire (the app plays through it directly). Building needs its development
   files and `clang` (the `pipewire` crate generates its bindings): Arch / CachyOS `pipewire
   clang`; Ubuntu `libpipewire-0.3-dev clang`. Windows needs nothing more (WASAPI).
@@ -117,13 +119,52 @@ works only while CapturaX's window has the focus. The
 copied image stays pasteable on Linux while CapturaX runs, and after it quits only with a
 clipboard manager.
 
+### Recording
+
+The dock's **Record** button opens the Record panel (hovering it shows Start, View and Stop
+without opening it). The panel has three categories:
+
+- **Source**: a capture device (its mode on the right), or on Windows a screen or a window from
+  their tabs with live preview images (a window without its title bar unless **Title bar** is
+  on); on Linux **Screen or window** opens the system's picker, and the choice is remembered.
+- **Audio**: **System** (every app's sound, except the ones switched off in **Choose apps**),
+  then the sources added with **Add device** (any audio input) or **Add app** (one app's sound).
+  Each source has a volume and its own track in the file: track 1 is the mix, track 2 System,
+  then the sources in the list's order (drag the grip, or Alt+Up/Down, to reorder). A window
+  chosen as the source records its own app's sound alone, without changing the saved list.
+- **Quality**: the device's **Mode** and **Color range** (locked to the preview's when the
+  preview shows that device), or a screen's **Resolution** and **FPS**; **Codec** (H.264, HEVC,
+  AV1, only those the computer encodes in hardware, each tagged with the encoder: NVIDIA, AMD,
+  Intel, or Software for H.264 without one); **Bitrate**, **Automatic** or in Mbps, with the
+  size per hour.
+
+**Ctrl+Shift+F10**, **Start** or the tray's **Record** starts a recording with the saved
+choices; the same key, **Stop** or the tray's **Stop recording** ends it. A sound plays at the
+start and the end, the panel closes, and the recording bubble shows the time and size; the tray
+icon and, on Windows, the taskbar button get a red dot. **View in preview** shows a source the
+preview does not. Nothing in the panel changes while recording, except the volumes. A
+**Recording screenshot** key (no key by default; the settings' **Hotkeys** category) saves the
+recording's next frame at its own resolution, as a screenshot is saved; several actions may share
+a key and then all of them run (Ctrl+Shift+F8 on both screenshots saves two PNGs).
+
+Files are named `CapturaX <YYYY-MM-DD HH-MM-SS>.mp4` in `Videos/CapturaX` by default (the
+**Folders** category changes it). While recording the file is a fragmented MP4 that stays
+playable up to about the last second after a crash; on Stop it is copied into a plain MP4 with
+the same tracks, and "Recording saved" offers **Show**. Start is refused below 1 GB free.
+
+If the hardware encoder fails or the files look wrong, set `CAPTURAX_ENCODER=software` before
+starting the app: it records H.264 with x264 only. The encoders, the audio and the file come
+from GStreamer plugins: `d3d12`, `nvcodec`, `amfcodec`, `qsv`, `va`, `openh264` (plugins-bad),
+`x264` (plugins-ugly), `avenc_aac` (libav), `isomp4` (plugins-good), `audiomixer`
+(plugins-base) and, on Linux, `pipewire` for the portal's screens and windows.
+
 Developer options (`--help` lists every option):
 
 | Option | Effect |
 |---|---|
 | `--list-devices` | Prints every device (name, id) with its modes and the automatic modes it shows, the audio inputs and outputs, and the audio input paired with each device, then exits |
 | `--test-video <PRESET>` | Plays a moving test pattern (`1080p60`, `1440p60` or `WxH@FPS`) instead of a device |
-| `--stats` | Prints presentation statistics once per second (also to `capturax.log`) |
+| `--stats` | Prints presentation statistics once per second (also to `capturax.log`), and a `[record]` line every 5 s while recording |
 | `--no-audio` | Starts without the preview audio, to compare the video's measurements with and without sound |
 | `--screenshot-every <MS>` | Debug builds: takes a screenshot every `MS` milliseconds, as the key would, to measure their cost on the preview |
 | `--present-log <FILE>` | Writes one line per acquire, present and window event, to match against PresentMon |

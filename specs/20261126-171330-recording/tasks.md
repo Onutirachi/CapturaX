@@ -230,7 +230,7 @@ recording screenshot.
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T067 [P] Docs: README (recording, the Record panel, the recordings folder, `CAPTURAX_ENCODER=software` in troubleshooting, the GStreamer plugins used per research R20), AGENTS.md "Status", docs/product.md Spec column for F5, F15–F17, F20–F27, F48, F50, F51, docs/roadmap.md #9 done (with #7 and #8 merged into it) and its links
+- [x] T067 [P] Docs: README (recording, the Record panel, the recordings folder, `CAPTURAX_ENCODER=software` in troubleshooting, the GStreamer plugins used per research R20), AGENTS.md "Status", docs/product.md Spec column for F5, F15–F17, F20–F27, F48, F50, F51, docs/roadmap.md #9 done (with #7 and #8 merged into it) and its links
 - [ ] T068 (maintainer) Edge cases and look: quickstart checks 17 (below 1 GB free, disk filled mid-recording) and 18 (640 × 360, both themes, both languages); tray **Quit** and closing to the tray while recording; the CachyOS screenshots of the same by the agent for the maintainer to look at; record in measurements/acceptance.md
 - [ ] T069 Handoff and acceptance summary in measurements/acceptance.md (SC-001–SC-011); the maintainer accepts against User Stories 1 to 5 on both systems (SC-011); the branch is ready for the pull request
 

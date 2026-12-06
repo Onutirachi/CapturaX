@@ -658,7 +658,10 @@ bindings family, MIT/Apache-2.0, for audio caps and `AudioInfo`) in `crates/reco
 (process tree, R10), `Win32_UI_Shell` (taskbar overlay, already on). GStreamer plugins used:
 `d3d12` (bad), `nvcodec` (bad), `amfcodec` (bad), `qsv` (bad), `va` (bad), `x264` (ugly, GPL-2+,
 compatible with GPL-3.0), `openh264` (bad, BSD), `libav` (`avenc_aac`, LGPL), `isomp4` (good),
-`audiomixer` (base), `pipewire`. The bundling spec (#16) must ship them.
+`audiomixer` (base), `pipewire`. The bundling spec (#16) must ship them. Added while building
+(2026-12-05): `png` and `resvg` (both already in the workspace) in `crates/platform` on Linux for
+the apps' theme icons (R13), and the `windows` feature `Win32_UI_WindowsAndMessaging` for the
+taskbar overlay's `HICON`.
 
 ## R21. Preview images of screens and windows (Windows)
 

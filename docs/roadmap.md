@@ -169,6 +169,15 @@ Merged into #9 (maintainer, 2026-11-26), for the same reason.
 
 ### 9. Recording
 
+Built: [handoff](../specs/20261126-171330-recording/handoff.md),
+[acceptance](../specs/20261126-171330-recording/measurements/acceptance.md),
+[latency](../specs/20261126-171330-recording/measurements/latency.md),
+[probes](../specs/20261126-171330-recording/measurements/probes.md) and the maintainer's
+[test plan](../specs/20261126-171330-recording/measurements/test-plan.md). #7 and #8 are merged
+into it. Every task is built; left before done: the maintainer's checks of the test plan and the
+Linux block with the ezcap in the CachyOS PC (T033's and T042's Linux runs, T045, T056, the Linux
+halves of T061, T066 and T068), then T069.
+
 One spec, one pull request, its user stories built and accepted in order (record a device;
 screens and windows; PC sound per app and the mix; separate tracks, presets and the recording
 screenshot key; tray and taskbar status). The live (#10) reuses its capture, audio and encoding.
