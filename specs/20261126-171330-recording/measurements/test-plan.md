@@ -49,7 +49,8 @@ Measured: the estimate against the long block's file, +4.2 % (SC-005, check 13: 
 
 ### W5. Software encoder (check 14, SC-010)
 
-1. Quit CapturaX. In PowerShell: `$env:CAPTURAX_ENCODER='software'; target\release\capturax.exe`.
+1. Quit CapturaX from the **tray menu → Quit** (with Keep in tray on, closing the window leaves it
+   running and a new start only wakes it, without the variable). In PowerShell: `$env:CAPTURAX_ENCODER='software'; target\release\capturax.exe`.
 2. Codec lists only **H.264** tagged **Software**. Record the ezcap 1080p30 (Mode 1920 × 1080
    at 30 if it offers it, else 60) for 1 min. The file plays smoothly. Quit and start normally.
 

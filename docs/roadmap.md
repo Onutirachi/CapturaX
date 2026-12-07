@@ -335,6 +335,10 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   marquee), in rows, menus, selects and bubbles (maintainer, 2026-12-02).
 - Segmented controls (two or three choices, as **Color range** and the shadow options) slide
   their chosen fill to the new choice instead of jumping (maintainer, 2026-12-02).
+- A trial, to judge whether it gets too busy: an icon beside each setting row's name in the
+  settings panel and the Record panel's Quality (for example the toolbar Mode select's
+  `aspect_ratio` icon next to **Mode**, and one for each other setting), instead of icons inside
+  the controls; kept only if it reads well (maintainer, 2026-12-07).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the

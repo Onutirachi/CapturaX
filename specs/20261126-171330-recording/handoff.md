@@ -1,16 +1,17 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-06 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-07 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
 
 ## State
 
 **Every code task is built and committed** (T001–T067 but the manual ones), one commit per task,
 local only (never pushed), fmt, clippy `-D warnings` and the workspace's tests green on Windows
-(837, 8 ignored) and on CachyOS (824, 8 ignored, at `593e6af`, release build too). T047 and T050
-share one commit (`593e6af`): their code is interleaved in `linux/pipewire.rs` and `linux/apps.rs`.
-Manual tasks left: T033 (Linux half), T045, T056, T061, T066, T068, then T069; the maintainer's
-steps are in [measurements/test-plan.md](measurements/test-plan.md) (Windows W1–W10, then the
-Linux block). The CachyOS clone is at `593e6af` (update it as below: fetch a bundle, show with
+(837, 8 ignored) and on CachyOS (824, 8 ignored, at `593e6af`, now `955d077`, release build too). T047 and T050
+share one commit (`955d077`): their code is interleaved in `linux/pipewire.rs` and `linux/apps.rs`.
+Manual tasks left: T033 (Linux half), T045, T056, and the Linux halves of T061, T066, T068
+(their Windows halves passed on 2026-12-07: test-plan W1–W10), then T069; the Linux block's steps
+are in [measurements/test-plan.md](measurements/test-plan.md). The CachyOS clone is at `593e6af`, from before the 2026-12-07 rebase that folded W1's finding
+into T059 and changed the hashes from T059 on (update it as below: fetch a bundle, show with
 `git diff FETCH_HEAD --stat` that nothing would be lost, then `git checkout -- . && git reset
 --hard FETCH_HEAD`). CI runs only `cargo deny check licenses bans` (green). The full `cargo deny
 check` fails on advisories, all in dependencies of Slint, tray-icon or zbus: RUSTSEC-2026-0543
@@ -20,42 +21,57 @@ check` fails on advisories, all in dependencies of Slint, tray-icon or zbus: RUS
 `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive` (no upgrade; zbus 6 replaces the last
 three, but Slint's accessibility still pulls zbus 5).
 
+## Done (2026-12-07, the maintainer's Windows run, W1–W10)
+
+- Every check passed; results in measurements/acceptance.md "The maintainer's Windows run".
+  W8 (disk full, low space) simulated by the agent with a 1.5 GB VHD as `W:` (diskpart and
+  `format.com` elevated; diskpart's own `format` and `Format-Volume` failed with "invalid
+  parameter" on this machine) and a filler file (`target/w8/fill.ps1`, ignored). Also checked:
+  the window closed to the tray while recording (it goes on) and tray Quit while recording (the
+  file finished, not copied, as the spec says).
+- W5's first try showed every encoder: the app was still in the tray, so the new process with
+  `CAPTURAX_ENCODER` only woke it. The test plan now says to quit from the tray.
+- Finding folded into T059: the Quality Mode select used the toolbar's titled look ("Mode" twice,
+  its icon and shadow standing out); now the plain look of the panel's other selects, same menu
+  (tasks.md T059 reworded).
+- Roadmap #17 UI review: a trial of icons beside the setting rows' names (maintainer).
+
 ## Done (2026-12-05 and 06, the batch T057–T067, without the maintainer)
 
 - T057 `1abef90`: `recording::device_open_choice`: a device not in the preview opens for the
   recording in its `record_mode`/`record_range`; the Devices tab shows that mode.
 - T058 `22f89ae`: `recording::resolution_choices`, `fps_choices`, `narrowed`; `HeldScreen` keeps
   the source's own size and opens the session and the plan at the narrowed one.
-- T059 `a16252b`: the Quality category (app/src/app/record_quality.rs, `record_panel::QualityRows`,
+- T059 `a599f4b`: the Quality category (app/src/app/record_quality.rs, `record_panel::QualityRows`,
   `quality_rows`, `device_quality`, `typed_mbps`…); record-panel.slint `RecordQuality`,
-  `QualityRow`, `QualitySourceRow`, `MbpsField`; the toolbar's titled Mode select, Segmented
+  `QualityRow`, `QualitySourceRow`, `MbpsField`; the toolbar's Mode menu in a plain Select, Segmented
   (gained `enabled`), the plain Select now shows its item's tag (Codec), `LockMark.text`. The
   chosen items are separate `Record.quality-*` properties bound two-way (a select writes its own
   `current`). Rows built only while the category shows. Renders in `target/t059/` (q1 device, q2
   screen, q3 locked). pt-BR texts. The SC-005 test against the long block's file (+4.2 %).
-- T060 `9bebd8d`: Codec refreshes after `EncoderFailed`; test of the table after failures.
-- T062 `26e0432`: shared keys: "Taken" removed (`Refusal::NotAllowed` only, reset never refused,
+- T060 `34ad680`: Codec refreshes after `EncoderFailed`; test of the table after failures.
+- T062 `9f438f1`: shared keys: "Taken" removed (`Refusal::NotAllowed` only, reset never refused,
   `hotkey_refusal` field and its text gone), `hotkeys::registered` (each key once, on its first
   action; all actions as they are where the desktop owns the keys), `actions_on` (a press runs
   every action on the key in table order); `event`/`window_key` return lists;
   `hotkeys.recording_screenshot` in crates/settings and its Hotkeys row.
-- T063 `a203d87`: `Recorder::still` (a one-shot probe on the encoder's sink pad, the buffer
+- T063 `28b7b3d`: `Recorder::still` (a one-shot probe on the encoder's sink pad, the buffer
   converted on its own thread by `d3d12download`/`videoconvert` to RGB; None after 1 s; contract
   changed to `Option<Still>`); `screenshot::Image` (`Frame` or `Still`); `Inbox::flash`;
   `EventNotice::NotRecording` ("Not recording").
-- T064 `d68280a`: `icon::with_dot`/`recording_icons` (red disc cut out of the icon at the bottom
+- T064 `f8bd8e0`: `icon::with_dot`/`recording_icons` (red disc cut out of the icon at the bottom
   right); `tray::create` takes the dotted icons, `Tray::set_recording`, `TrayEvent::Record` (both
   systems), menu Open, Record / Stop recording, Quit; `Stop(StopFrom::Tray)` drives it.
-- T065 `ff6fc94`: crates/platform/src/taskbar.rs `set_taskbar_recording` (Windows
+- T065 `26e9025`: crates/platform/src/taskbar.rs `set_taskbar_recording` (Windows
   `ITaskbarList3::SetOverlayIcon`, a red dot `HICON` made once; Linux no-op); text
   `taskbar`/"Recording" → "Gravando".
-- T047, T050 `593e6af`: Linux apps and capture (research R11 "Built"): the `pipewire` thread keeps
+- T047, T050 `955d077`: Linux apps and capture (research R11 "Built"): the `pipewire` thread keeps
   `Stream/Output/Audio` nodes, clients and ports (`Graph`); `linux::apps::listed`, `Rule`,
   `wanted_links`, `icon_paths` (pure, tested on CachyOS); System and App each create a
   `capturax.system.<pid>.<n>` null sink, link the taken apps' ports to it at every flush and record
   its monitor; App is one part (decision changed, research R11 and T050 updated: the sink sums the
   app's nodes). Checked on CachyOS with the examples (acceptance.md).
-- T067 `9ca122c`: README (Recording section, Linux plugins, `CAPTURAX_ENCODER`), AGENTS.md
+- T067 `9a0dd9a`: README (Recording section, Linux plugins, `CAPTURAX_ENCODER`), AGENTS.md
   status, product.md Spec column (F48, F50, F51), roadmap #9.
 - Results in measurements/acceptance.md "The batch without the maintainer".
 
@@ -1016,9 +1032,10 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-The maintainer runs [measurements/test-plan.md](measurements/test-plan.md)'s Windows part (W1–W10)
-and reports; each finding is folded into its task's commit (fixup), the spec first if a decision
-changes. Then the Linux block (the card moved to the CachyOS PC; the agent runs it over SSH), then
+The Windows part is done. Next, [measurements/test-plan.md](measurements/test-plan.md)'s Linux
+block: before the maintainer moves the ezcap to the CachyOS PC, nothing else on Windows needs it.
+Each finding is folded into its task's commit (fixup), the spec first if a decision changes. The
+Linux block (the card moved to the CachyOS PC; the agent runs it over SSH), then
 T069 and the pull request. Still open: a `wasapi2sink` app is captured silent (acceptance.md,
 T055).
 
