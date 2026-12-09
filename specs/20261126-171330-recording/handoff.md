@@ -6,9 +6,15 @@
 
 1. **Windows' SC-003 to measure again** when the card is on Windows: the SC-003 fix (below) moves
    the picture there too (its files read ≈ +21 ms against DirectShow's +31.6 ms before it).
-2. T069: the acceptance summary in measurements/acceptance.md (SC-001–SC-011, both systems), the
-   maintainer's acceptance against User Stories 1 to 5, then the pull request (push only when
-   asked).
+2. T069: the summary is written (measurements/acceptance.md "Summary (T069)"); waiting on the
+   maintainer's acceptance against User Stories 1 to 5 (SC-011) and on item 1, then the pull
+   request (push only when asked). Linux glass to glass is not needed (maintainer, 2026-12-09).
+
+## Done (2026-12-09, T069's summary and SC-002's screen on Linux)
+
+- SC-002 on Linux, the screen half (the only criterion run not yet measured on CachyOS): 30 min of
+  the portal's screen with a 60 fps video, 99.99 %, pass (latency.md). Script
+  `~/capx/lnx/sc002s.sh`; the settings restored, the app closed.
 
 ## Done (2026-12-09, the CachyOS look)
 

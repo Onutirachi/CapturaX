@@ -1,5 +1,29 @@
 # Acceptance (quickstart manual checks; T033)
 
+## Summary (T069), 2026-12-09
+
+Windows: Windows 11, RTX 5070 Ti, the ezcap with the PS5 or the CachyOS PC's HDMI. Linux:
+CachyOS, KDE Plasma 6 Wayland, RTX 3050, the ezcap from the PC's own HDMI. Details below and in
+[latency.md](latency.md).
+
+| Criterion | Windows | Linux |
+|---|---|---|
+| SC-001 preview with a recording | Pass: +0.1 ms median, +0.1/+0.2 ms p95, no replaced frames (windowed, fullscreen, a screen); glass to glass +0.6 ms (29.6 against 29.0 ms) | Pass: +0.1 ms median, +0.7/+0.8 ms p95, no replaced frames; glass to glass not measured, not needed (maintainer) |
+| SC-002 frames, 30 min | Pass: the ezcap 99.94 % (60 min), a 1080p60 screen 100 % | Pass: the ezcap 99.99 % (62 min), a 1080p60 screen (the portal) 99.99 % (30 min) |
+| SC-003 A/V sync | Drift −0.4 ms in 60 min; start ≈ +21 ms against the source's +31.6 ms (before the SC-003 fix): **to measure again after the fix** | Pass after the fix: +39 to +42 ms against the source's +27.4 ms; drift −6.2 ms in 62 min |
+| SC-004 kills and Stop | Pass: 10 of 10, at most 1.02 s lost; Stop's copy 7.0 s for 5.8 GB, plays and seeks in four players | Pass: 10 of 10, at most 0.94 s lost; mpv, Haruna, Firefox (Firefox shows "corrupted" at the cut end, accepted) |
+| SC-005 size | Pass: +4.2 % | Pass: +5.3 % |
+| SC-006 app sound | Pass: 10 of 10 each; volume in the file −35 to −7 ms after the call | Pass: 10 of 10 each; volume 0.8–4.6 ms |
+| SC-007 windows | Pass (one run and T041's checks; the ten tries waived by the maintainer) | Not applicable (the portal) |
+| SC-008 Source tab | Pass: lists in 0.3 and 12 ms, images 216–270 ms (5 screens, 14–20 windows) | The portal's card and its restore (T042, check 8): pass |
+| SC-009 levels | Pass: within 3 levels | Pass: within 3 levels |
+| SC-010 software encoder | Pass: x264 1080p30, 60.8 s | Pass: x264 1080p30, 1942 frames in 64.8 s, none repeated |
+| SC-011 the maintainer's acceptance | Waiting | Waiting |
+
+Open: Windows' SC-003 start after the fix (needs the ezcap back on Windows); a `wasapi2sink` app
+not captured on Windows (open question below). Linux glass to glass not measured, not needed (maintainer, 2026-12-09). Found outside
+this spec: the ezcap's 1080p30 is upside down on Linux (flip buttons, a future idea).
+
 ## Windows (RTX 5070 Ti, Windows 11), 2026-12-03
 
 The ezcap at 1080p60 with the PS5, release build. The agent ran the app, the hotkey and the
@@ -450,5 +474,5 @@ The CachyOS PC has no screen nor keyboard of its own, so the agent did the look 
     (maintainer, 2026-12-09). Pass.
 - **Codec menu**: opened, it closes on Esc and on a click outside it (in the panel). The earlier
   "did not close" came from the earlier script, not the app. Pass.
-- Not done by the agent: looking at the 640 × 360 screenshots and the tray crops, and listening to
-  check 9's tracks (their levels are measured above); copied to the maintainer's PC.
+- The 640 × 360 screenshots and the tray crops: the maintainer looked at them, ok. Check 9's
+  tracks: by their measured levels above.

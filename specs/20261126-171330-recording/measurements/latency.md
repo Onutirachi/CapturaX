@@ -264,3 +264,11 @@ output, its sound on HDMI into the card; automatic bitrate 12 000 kbps, tracks M
 card. The file: 982 504 867 bytes in 600.09 s (35 999 video samples, 99.99 %, `tapdrop=0`). The
 estimate (5.6 GB per hour, `gb_per_hour(12000, 3)`) is 933 474 000 bytes for 600.09 s: **+5.3 %**,
 within ±15 %. Pass (check 13 on Linux).
+
+### SC-002 on Linux: a 1080p60 screen for 30 minutes
+
+2026-12-09, 17:59:46–18:29:54 UTC, the release build at `8d018ab`, `capturax --stats`, run by the
+agent alone (`~/capx/lnx/sc002s.sh`): the portal's screen (the saved permission) recorded while
+mpv played the 60 fps sync video fullscreen for 30 min. `[record]` over the run: 108 308 frames
+pushed, `repeated=6` (the first seconds), `tapdrop=0`, `queue=0`. The file (139 MB): 108 431
+video samples over 1807.2 s, **99.99 %** of 60 fps, decoded to the end with no error. Pass.
