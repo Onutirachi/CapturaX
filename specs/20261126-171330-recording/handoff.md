@@ -4,9 +4,14 @@
 
 ## Next (read first)
 
-1. T069: the summary is written (measurements/acceptance.md "Summary (T069)"); waiting on the
-   maintainer's acceptance against User Stories 1 to 5 (SC-011), then the pull request (push
-   only when asked). Linux glass to glass is not needed (maintainer, 2026-12-09).
+1. The pull request to `main` (push only when asked). Every task is done.
+
+## Done (2026-12-09, T069: the maintainer's acceptance)
+
+- **SC-011 passes**: the maintainer accepts the recording against User Stories 1 to 5 on
+  Windows 11 and on CachyOS (2026-12-09). T069 is checked; the workspace tests pass (release).
+  Still open, not blocking: a `wasapi2sink` app is captured silent on Windows (acceptance.md,
+  T055).
 
 ## Done (2026-12-09, Windows' SC-003 after the fix)
 
@@ -1108,12 +1113,8 @@ In the code, the data-model and the notes above.
 
 ## Next step
 
-The Windows part is done. Next, [measurements/test-plan.md](measurements/test-plan.md)'s Linux
-block: before the maintainer moves the ezcap to the CachyOS PC, nothing else on Windows needs it.
-Each finding is folded into its task's commit (fixup), the spec first if a decision changes. The
-Linux block (the card moved to the CachyOS PC; the agent runs it over SSH), then
-T069 and the pull request. Still open: a `wasapi2sink` app is captured silent (acceptance.md,
-T055).
+Accepted on both systems (SC-011, 2026-12-09). Next, the pull request to `main`. Still open,
+not blocking: a `wasapi2sink` app is captured silent (acceptance.md, T055).
 
 Decisions (maintainer, 2026-12-03): a killed recording is **not** repaired at the next start
 (the user deals with the interrupted file; it plays, seeking in the browsers only). Offsets that

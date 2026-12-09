@@ -16,7 +16,7 @@ Status: **next**, **in progress**, **done**, **merged** (into another spec), or 
 | 6 | [Preview extras](#6-preview-extras) ([spec](../specs/20261123-213544-preview-extras/spec.md)) | F9, F10, F42 | 3 | in progress |
 | 7 | [Screen and window capture](#7-screen-and-window-capture) | merged into 9 | | merged |
 | 8 | [Output audio](#8-output-audio) | merged into 9 | | merged |
-| 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | in progress |
+| 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
 | 10 | [Direct link](#10-direct-link) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
@@ -174,9 +174,8 @@ Built: [handoff](../specs/20261126-171330-recording/handoff.md),
 [latency](../specs/20261126-171330-recording/measurements/latency.md),
 [probes](../specs/20261126-171330-recording/measurements/probes.md) and the maintainer's
 [test plan](../specs/20261126-171330-recording/measurements/test-plan.md). #7 and #8 are merged
-into it. Every task is built; left before done: the maintainer's checks of the test plan and the
-Linux block with the ezcap in the CachyOS PC (T033's and T042's Linux runs, T045, T056, the Linux
-halves of T061, T066 and T068), then T069.
+into it. Every task is built and the maintainer accepted it on Windows 11 and on CachyOS against
+User Stories 1 to 5 (SC-011, 2026-12-09).
 
 One spec, one pull request, its user stories built and accepted in order (record a device;
 screens and windows; PC sound per app and the mix; separate tracks, presets and the recording

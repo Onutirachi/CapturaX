@@ -18,7 +18,7 @@ and capture sound, and the global hotkey framework (Ctrl+Shift+F8, Hotkeys and F
 The preview extras (spec `20261123-213544-preview-extras`) are built: ambient light with its
 intensity, hiding the preview (video and audio, device released, kept across restarts), and info
 bubbles that can be dragged to any corner and pinned. Recording (spec `20261126-171330-recording`)
-is built, its acceptance under way: the Record panel (devices, Windows screens and windows, the
+is built and accepted: the Record panel (devices, Windows screens and windows, the
 Linux portal; System and per-app audio tracks through process loopback and PipeWire; Quality),
 crash-safe fragmented MP4 copied to plain MP4, the Record and recording screenshot keys (shared
 keys), and the tray and taskbar status.

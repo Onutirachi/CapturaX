@@ -18,7 +18,7 @@ CachyOS, KDE Plasma 6 Wayland, RTX 3050, the ezcap from the PC's own HDMI. Detai
 | SC-008 Source tab | Pass: lists in 0.3 and 12 ms, images 216–270 ms (5 screens, 14–20 windows) | The portal's card and its restore (T042, check 8): pass |
 | SC-009 levels | Pass: within 3 levels | Pass: within 3 levels |
 | SC-010 software encoder | Pass: x264 1080p30, 60.8 s | Pass: x264 1080p30, 1942 frames in 64.8 s, none repeated |
-| SC-011 the maintainer's acceptance | Waiting | Waiting |
+| SC-011 the maintainer's acceptance | Accepted against User Stories 1 to 5 (maintainer, 2026-12-09) | Accepted against User Stories 1 to 5 (maintainer, 2026-12-09) |
 
 Open: a `wasapi2sink` app
 not captured on Windows (open question below). Linux glass to glass not measured, not needed (maintainer, 2026-12-09). Found outside
