@@ -4,11 +4,27 @@
 
 ## Next (read first)
 
-1. **Windows' SC-003 to measure again** when the card is on Windows: the SC-003 fix (below) moves
-   the picture there too (its files read ≈ +21 ms against DirectShow's +31.6 ms before it).
-2. T069: the summary is written (measurements/acceptance.md "Summary (T069)"); waiting on the
-   maintainer's acceptance against User Stories 1 to 5 (SC-011) and on item 1, then the pull
-   request (push only when asked). Linux glass to glass is not needed (maintainer, 2026-12-09).
+1. T069: the summary is written (measurements/acceptance.md "Summary (T069)"); waiting on the
+   maintainer's acceptance against User Stories 1 to 5 (SC-011), then the pull request (push
+   only when asked). Linux glass to glass is not needed (maintainer, 2026-12-09).
+
+## Done (2026-12-09, Windows' SC-003 after the fix)
+
+- **SC-003 on Windows passes** (maintainer, 2026-12-09): with one playback of the source,
+  CapturaX read −19.1, −19.5, −20.1 ms over three app starts while a plain GStreamer capture
+  between them read −18, +34, +31, −12 ms: the card's sound path through WASAPI lands per open at
+  one of two offsets ≈ 50 ms apart; CapturaX adds nothing. **Not compensated nor corrected**: a
+  problem that is not CapturaX's is left alone (maintainer). The way there (latency.md "Windows:
+  SC-003 after the fix"): runs from separate app starts read −68 to +29 ms (also restarting mpv);
+  the mux is faithful and the audio's QPC stamps right (probe, `target/t069/probe.patch`);
+  Media Foundation hands frames over 9.3 ms after the device's time in every open
+  (`target/t069/mfprobe`).
+- The card is back on Windows. Twelve runs from the app's start (`target/t069/run.ps1`, `run2.ps1`),
+  five DirectShow references (`refs.ps1`) and seven GStreamer ones (`gstref.ps1`, `run3.ps1`);
+  files and logs in `target/t069/`. The settings were changed for the runs and restored
+  (`target/t069/capturax.toml.before`). The recordings stay in Videos/CapturaX (18-01 to 19-22).
+- `mfvideosrc` (1.28, source read through the GitHub mirror): PTS = the clock when the
+  synchronous `ReadSample` returns; the device's `llTimestamp` is passed as null.
 
 ## Done (2026-12-09, T069's summary and SC-002's screen on Linux)
 

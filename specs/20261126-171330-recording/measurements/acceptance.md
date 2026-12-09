@@ -10,7 +10,7 @@ CachyOS, KDE Plasma 6 Wayland, RTX 3050, the ezcap from the PC's own HDMI. Detai
 |---|---|---|
 | SC-001 preview with a recording | Pass: +0.1 ms median, +0.1/+0.2 ms p95, no replaced frames (windowed, fullscreen, a screen); glass to glass +0.6 ms (29.6 against 29.0 ms) | Pass: +0.1 ms median, +0.7/+0.8 ms p95, no replaced frames; glass to glass not measured, not needed (maintainer) |
 | SC-002 frames, 30 min | Pass: the ezcap 99.94 % (60 min), a 1080p60 screen 100 % | Pass: the ezcap 99.99 % (62 min), a 1080p60 screen (the portal) 99.99 % (30 min) |
-| SC-003 A/V sync | Drift −0.4 ms in 60 min; start ≈ +21 ms against the source's +31.6 ms (before the SC-003 fix): **to measure again after the fix** | Pass after the fix: +39 to +42 ms against the source's +27.4 ms; drift −6.2 ms in 62 min |
+| SC-003 A/V sync | Pass: drift −0.4 ms in 60 min; start −19.1, −19.5, −20.1 ms over three app starts on one playback of the source; the card's own sound lands per open at one of two offsets ≈ 50 ms apart in any capture through WASAPI (not compensated, maintainer) | Pass after the fix: +39 to +42 ms against the source's +27.4 ms; drift −6.2 ms in 62 min |
 | SC-004 kills and Stop | Pass: 10 of 10, at most 1.02 s lost; Stop's copy 7.0 s for 5.8 GB, plays and seeks in four players | Pass: 10 of 10, at most 0.94 s lost; mpv, Haruna, Firefox (Firefox shows "corrupted" at the cut end, accepted) |
 | SC-005 size | Pass: +4.2 % | Pass: +5.3 % |
 | SC-006 app sound | Pass: 10 of 10 each; volume in the file −35 to −7 ms after the call | Pass: 10 of 10 each; volume 0.8–4.6 ms |
@@ -20,7 +20,7 @@ CachyOS, KDE Plasma 6 Wayland, RTX 3050, the ezcap from the PC's own HDMI. Detai
 | SC-010 software encoder | Pass: x264 1080p30, 60.8 s | Pass: x264 1080p30, 1942 frames in 64.8 s, none repeated |
 | SC-011 the maintainer's acceptance | Waiting | Waiting |
 
-Open: Windows' SC-003 start after the fix (needs the ezcap back on Windows); a `wasapi2sink` app
+Open: a `wasapi2sink` app
 not captured on Windows (open question below). Linux glass to glass not measured, not needed (maintainer, 2026-12-09). Found outside
 this spec: the ezcap's 1080p30 is upside down on Linux (flip buttons, a future idea).
 

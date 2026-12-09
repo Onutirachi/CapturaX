@@ -272,3 +272,92 @@ agent alone (`~/capx/lnx/sc002s.sh`): the portal's screen (the saved permission)
 mpv played the 60 fps sync video fullscreen for 30 min. `[record]` over the run: 108 308 frames
 pushed, `repeated=6` (the first seconds), `tapdrop=0`, `queue=0`. The file (139 MB): 108 431
 video samples over 1807.2 s, **99.99 %** of 60 fps, decoded to the end with no error. Pass.
+
+## Windows: SC-003 after the fix (T069), 2026-12-09
+
+Release build at `1423930` (the SC-003 fix in), `capturax --stats`, run by the agent
+(`target/t069/run.ps1`): the CachyOS PC's HDMI (`mpv --fs` of the sync video, 40 s from 600 s)
+into the ezcap; per run the app started, the Record key, the 40 s, the Record key, the app
+closed. Settings for the runs only: the preview's device, native resolution, the card's input
+alone (System off); restored afterwards. `syncoffset.py` (the Mix and the card's track read the
+same).
+
+| Run | Offset median | Spread in the run |
+|---|---|---|
+| 1 | +28.6 ms | 27.5–28.9 (but the first pair) |
+| 2 | −21.5 ms | −20.5 to −21.8 |
+| 3 | −25.5 ms | −25.1 to −26.9 |
+| 4 (probe build) | −29.3 ms | |
+| 5 (probe build) | −29.9 ms | |
+| 6 (probe build) | −68.1 ms | |
+
+**Fail**: steady within a run, but 97 ms apart between app starts (sound early by up to ≈ 100 ms
+against the source). Every run's file starts with the same lead (the first source frame at
+47–58 ms, 2–3 slots filled), so the fix works as meant and is not the cause.
+
+References on the same chain, each a fresh open of the card:
+
+| Path | Opens | Offset median |
+|---|---|---|
+| ffmpeg DirectShow (`dshow`, PCM) | 5 | +38.6, +35.9, +32.8, +32.2, +35.0 ms |
+| GStreamer `mfvideosrc` + `wasapi2src` into Matroska (`target/t069/gstref.ps1`) | 3 | −24.4, −21.8, −20.4 ms |
+
+What is known:
+
+- **The mux is faithful.** A scratch probe (`target/t069/probe.patch`) logged the flash's and the
+  beep's times as they enter the recording (`Feeder::push`, `AudioInput::push`): −29.2, −29.7
+  and −68.0 ms in runs 4–6, the files' values. A changed flash-and-beep test (the sound's first
+  packet 60 ms after zero) still passes: the audio track's late start is filled from zero.
+- **The stamps differ from DirectShow's by ≈ 55 ms, already in a plain GStreamer pipeline**, and
+  CapturaX adds a per-start part (−6 to −103 ms against DirectShow over six starts; GStreamer's
+  three within 4 ms).
+- `mfvideosrc` stamps a frame with the pipeline clock when `IMFSourceReader::ReadSample`
+  returns (synchronous; `llTimestamp` passed as null: the device's time is dropped), i.e. its
+  arrival.
+- **The audio's stamps are right; the sound really reaches the process first.** The probe's
+  second version (also in `probe.patch`) logged each flash's and beep's capture stamp and
+  arrival on one clock, three more runs from the app's start:
+
+  | Run | File | By capture stamp | By arrival | Video arrival − stamp | Audio arrival − stamp |
+  |---|---|---|---|---|---|
+  | 7 | −24.3 ms | −24.7 ms | −21.8 ms | 1.2 ms | 4.3 ms |
+  | 8 | −13.9 ms | −14.8 ms | −11.7 ms | 1.2 ms | 3.9 ms |
+  | 9 | −29.8 ms | −30.4 ms | −27.3 ms | 1.2 ms | 4.5 ms |
+
+  The WASAPI QPC stamps sit 4 ms before the packets' arrival (480-frame packets): no error
+  there. The video is stamped at its arrival, so whatever the frame waits before Media
+  Foundation hands it over (in the driver, the card's path or the source reader) is invisible,
+  and it changes with each open.
+- **Media Foundation hides no varying wait.** A scratch reader (`target/t069/mfprobe`, a
+  synchronous `IMFSourceReader` at 1080p60 NV12 as `mfvideosrc` uses) compared each frame's
+  `MFSampleExtension_DeviceTimestamp` with its arrival: 9.3 ms (9.0–11.3) in each of six opens,
+  the device's frames 16.67 ms apart.
+- **With one playback of the source, CapturaX is steady and the reference is not**
+  (`target/t069/run3.ps1`: mpv started once, a GStreamer reference and a CapturaX run from the
+  app's start in turn):
+
+  | Recording | Offset |
+  |---|---|
+  | GStreamer 1 | −18.1 ms |
+  | CapturaX 1 | −19.1 ms |
+  | GStreamer 2 | +34.0 ms |
+  | CapturaX 2 | −19.5 ms |
+  | GStreamer 3 | +31.2 ms |
+  | CapturaX 3 | −20.1 ms |
+  | GStreamer 4 | −12.2 ms |
+
+  Over all of the day's opens both land mostly near −20 ms, sometimes ≈ 50 ms later (CapturaX
+  +28.6 once, GStreamer +31 and +34) or earlier (CapturaX −68.1 once); DirectShow (another
+  audio path to the card) always near +35 ms. So the change comes from outside CapturaX: the
+  card's sound path through WASAPI, per open (and the earlier runs also restarted mpv each time).
+- **Verdict: pass** (maintainer, 2026-12-09): SC-003 is judged on what CapturaX adds (decision
+  of 2026-12-03); the card's own per-open offset is neither compensated nor corrected.
+- **Superseded: "which side is the truth".** DirectShow (+32 to +39 ms) and Linux (GStreamer +27.4 ms,
+  CapturaX +39 to +42 ms) put the sound 30–40 ms after the picture; the Media Foundation paths
+  put it 12–68 ms before. Windows' glass to glass of 29 ms (above) leaves little room for the
+  picture to wait 50 ms before it is handed over, but it was a different source (the PS5) and
+  day. A physical check of the source (the card's HDMI passthrough on a screen with sound,
+  filmed in slow motion) or the DirectShow path's own stamps would settle it.
+
+Before the fix the Windows files read ≈ +21 ms: the picture moved earlier by its first frame's
+time (≈ 50 ms) hid most of this.
