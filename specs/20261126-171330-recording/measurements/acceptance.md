@@ -426,3 +426,29 @@ The ezcap offers 1920 × 1080 at 30 fps only as `XR24` (BGRx), and its frames co
 upside down in the preview and in the recording, and in a plain `gst-launch-1.0 v4l2src` too, so
 the card sends them so. It cannot be told for sure; the maintainer chose flip buttons as a future
 idea (docs/product.md "Future ideas", 2026-12-09). Not fixed here.
+
+### The look left for the maintainer, done by the agent (2026-12-09, afternoon)
+
+The CachyOS PC has no screen nor keyboard of its own, so the agent did the look over SSH
+(`ydotool`, `spectacle`), looking at the screenshots itself.
+
+- **Check 8, KDE's Finalizar**: recording a screen (the saved permission, no picker), a click on
+  KDE's sharing icon in the panel opens its menu, and **Finalizar** in it ends the recording:
+  "Recording saved: CapturaX 2026-12-09 14-48-32.mp4 · Sharing ended" (pt-BR "Compartilhamento
+  encerrado"); the file (22.6 s, H.264 1920 × 1080 at 60 fps, three AAC tracks) decodes with no
+  error. The next Record key started again with no picker: KDE keeps the permission after
+  Finalizar (the system's choice; the spec only asks the recording to end). Pass.
+- **Killed files in the players** (kills 1 and 6: `10-56-07`, 17 s, and `10-59-08`, 52 s):
+  - mpv: both play to their end ("End of file" at 16.7 s and 51.7 s, no error).
+  - Haruna: both play (16 s and 52 s shown) and go on to the folder's next file at their end.
+  - Firefox: both play up to about 1 s before the kill (the recorded clock reaches 10:56:23 and
+    10:59:59), then show "O vídeo não pode ser executado porque o arquivo está corrompido" over
+    the last frame. The cause is the cut last fragment (a `moof` and a partial `mdat`): a copy
+    without it (1.5 MB less, cut at its `moof`) plays to 0:16 / 0:16 with no message. SC-004's
+    letter is met (it plays to within 2 s of the kill), but Firefox shows an error at the end.
+    Edge and Chrome on Windows showed none (check 3 above). Accepted as is, a known Firefox limit
+    (maintainer, 2026-12-09). Pass.
+- **Codec menu**: opened, it closes on Esc and on a click outside it (in the panel). The earlier
+  "did not close" came from the earlier script, not the app. Pass.
+- Not done by the agent: looking at the 640 × 360 screenshots and the tray crops, and listening to
+  check 9's tracks (their levels are measured above); copied to the maintainer's PC.

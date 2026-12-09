@@ -6,15 +6,19 @@
 
 1. **Windows' SC-003 to measure again** when the card is on Windows: the SC-003 fix (below) moves
    the picture there too (its files read ≈ +21 ms against DirectShow's +31.6 ms before it).
-2. The maintainer's look on CachyOS (one sitting, the ezcap still there): click KDE's sharing
-   indicator **Finalizar** while recording a screen (check 8); play two killed files (in
-   `~/Vídeos/CapturaX`, recorded 2026-12-09 between 10:55 and 11:02 local; logs in
-   `~/capx/lnx/kills/`) in mpv, Haruna and Firefox; look at the 640 × 360
-   screenshots (`~/capx/out/sheet-*.png`, `pt-add-app.png`) and the tray crops
-   (`crop-110.png`, `crop-112.png`); listen to check 9's tracks; try the codec menu's Esc and a
-   click outside it by hand (it did not close under `ydotool`).
-3. Then T069 (acceptance summary, PR). Tasks T033, T042, T045, T056, T061, T066, T068 are
-   checked off after the look.
+2. T069: the acceptance summary in measurements/acceptance.md (SC-001–SC-011, both systems), the
+   maintainer's acceptance against User Stories 1 to 5, then the pull request (push only when
+   asked).
+
+## Done (2026-12-09, the CachyOS look)
+
+- Done by the agent over SSH (the PC has no screen nor keyboard): Finalizar, the killed files in
+  mpv, Haruna and Firefox, the codec menu; all pass (measurements/acceptance.md "The look left
+  for the maintainer, done by the agent"). Firefox shows "file corrupted" at the end of a killed
+  file (the cut last fragment) after playing to about 1 s before the kill: accepted as is
+  (maintainer). The maintainer looked at the 640 × 360 screenshots and the tray crops: ok.
+- T033, T045, T056, T061, T066, T068 checked off. On CachyOS: the app closed, its settings back as
+  before (`~/capx/lnx/look/`), two test recordings left (`14-48-32`, `14-49-13`).
 
 ## Done (2026-12-09, the SC-003 fix)
 
