@@ -282,3 +282,147 @@ Release build at `9b23226` (`4235b9c` since the rebase that folded W1's finding 
   "Less than 1 GB free in W:\" with Settings, in the app.
 - **W9** (small window, themes, languages): pass.
 - **W10** (encoder failure): tests only, as planned.
+
+## Linux (CachyOS, KDE Plasma 6 Wayland, RTX 3050), 2026-12-09
+
+The ezcap moved to the CachyOS PC. Release build at `e451a16` plus the two findings below, run by
+the agent alone over SSH (`ydotool` for the pointer and keys, `spectacle` screenshots, the app's
+log). The PC's only screen is its HDMI output into the ezcap, so the preview shows the desktop
+it is on (a tunnel); where a source mattered, mpv played on that output fullscreen on top.
+Scratch scripts in `~/capx/lnx/` on that PC. The microphone in check 9 is the onboard analog
+input (no C920 on this PC).
+
+### Found: app audio sessions collided in the PipeWire thread (fixed)
+
+Check 9's first run recorded the ezcap's track silent, and the preview went silent when a
+recording with a microphone started. The log said `pipewire: session 1 opened twice`: the preview's
+audio, the app sounds and the recording's inputs each numbered their sessions from 1, and the
+PipeWire thread keyed them by that number, so the recording's input replaced the preview's
+session (and the ezcap track, tapped from the preview, got zeros). Fix: each `Session` takes its
+own number for the thread from one counter and gives the caller's number back on its events
+(`renumbered`, test `events_carry_the_callers_number_back`), folded into the capture-only input's
+commit. With it, check 9 passes (below).
+
+### Found: the cast card ran past the panel (fixed)
+
+On the Screen or window tab, pt-BR's "Escolhida no seletor do sistema" made the card wider than
+the tab and pushed it out of the panel. The card is now as wide as its content but no wider than
+the tab, its text elides (record-panel.slint `CastCard`), folded into T042's commit.
+
+### Checks 1 and 2
+
+- Check 1: the panel on Source → Devices with the ezcap checked and tagged **Preview**; Audio
+  shows System only the first time; the card's input added with **Add device** (track 3) stays
+  after a restart and after choosing the screen and the device again. Pass.
+- Check 2: **Start** closes the panel, the REC bubble shows time and size, the dock button turns
+  red, Mode and Color range are locked; the panel opened meanwhile shows the footer's dot, time,
+  size and Stop, everything locked but the volumes; Stop gives "Recording saved" with **Show**.
+  The file: H.264 1920 × 1080, 5571 frames in 92.9 s, tracks Mix, System and "ezcap Live GAMER
+  ULTRA Estéreo analógico", each titled. In the tray: below (T066). Pass.
+- KDE's Record shortcut had no key (T040's note); set to Ctrl+Shift+F10 through kglobalaccel, it
+  then starts and stops with the window focused, unfocused or in the tray.
+
+### Check 3: 10 kills (SC-004)
+
+Started by the Record key, `kill -9` 15–52 s later.
+
+| # | Elapsed | Lost | Frames (ffmpeg decoded) |
+|---|---|---|---|
+| 1 | 16.94 s | 0.94 s | 959 |
+| 2 | 22.93 s | 0.36 s | 1320 |
+| 3 | 30.93 s | 0.51 s | 1800 |
+| 4 | 40.93 s | 0.93 s | 2399 |
+| 5 | 18.93 s | 0.93 s | 1079 |
+| 6 | 51.92 s | 0.90 s | 3059 |
+| 7 | 26.93 s | 0.93 s | 1559 |
+| 8 | 35.93 s | 0.93 s | 2100 |
+| 9 | 14.93 s | 0.93 s | 839 |
+| 10 | 44.93 s | 0.93 s | 2640 |
+
+Every file decodes to its end with no error, at most 0.94 s lost. Pass (players: the
+maintainer's look, in the handoff).
+
+### Check 4: levels (SC-009)
+
+The same patches fullscreen in mpv on the PC's HDMI, Color range Auto: preview 0 → 0, 4 → 2, 4, 4,
+16 → 14, 17, 15, 255 → 253, 255, 255; the file within 3 levels of the preview. As on Windows. Pass.
+
+### FR-013a: the card leaves and comes back
+
+USB unbind and bind of the ezcap while recording: "disconnected · Waiting for it to come back"
+shown, the session reopened about 0.4 s after the card was back, the notice counted 21 s
+missing; the file (50.5 s, 3025 frames) is continuous. Pass.
+
+### T042 and check 8: the portal (SC-008)
+
+- **Choose** opens KDE's picker; a screen gives the card "Screen 1920 × 1080"; a restart restores
+  the card from the saved permission without the picker; where the permission is no longer valid
+  (it was for a closed window) the picker shows and the source stays the saved one until the card
+  is clicked (Clarifications 2026-12-04). **Change** → cancel keeps the card; **Change** →
+  Dolphin gives "Window 760 × 657". Clicking the device and then the card makes the card the
+  source again.
+- Closing the shared window sends the card back to **Choose** ("closed by the system") while the
+  tab shows; while recording it ends the recording with "Recording saved … · Sharing ended".
+- The Record key with a screen source and no permission shows the panel on Screen or window
+  (log: "no portal token; showing the Screen or window tab").
+- Check 8: the picker the first time, none the second; 60 fps files. KDE's indicator
+  **Finalizar** could not be clicked by script: in the maintainer's look.
+- Seen: KDE shows CapturaX's icon as a generic "W" in the taskbar and the picker (app-shell, not
+  this spec).
+
+### Checks 9, 10, 11: System and app sound (SC-006, ten tries each)
+
+Sources: mpv playing GTA V footage (kept), a 7.3 kHz tone by `pw-play` (excluded), a 3 kHz tone
+by `paplay` on the HDMI output into the card (the card's track; also excluded from System).
+
+- Check 9 (with the fix above): System has the music and neither tone; the ezcap track has the
+  3 kHz tone about 76 dB above the rest; Mix has all; the microphone is noise at −71 dB. 10 of 10.
+- Check 10: mpv added as an app (track 5); the System apps sheet shows it **Own track** with its
+  switch off and disabled, System reads "Except paplay, …"; System is digital silence (−240 dB)
+  and mpv is in track 5 and the Mix. 10 of 10.
+- Check 11: everything locked but the volumes while recording; 10 drags of System between 100 %
+  and 29 % with a tone: the file follows within 0.8–4.6 ms (median 2.6 ms), settling at 0.29 and
+  0.99–1.00. Pass.
+
+### T061 (Quality, test plan W1–W5)
+
+- W1 (a device the preview does not use): not possible, no second video device on this PC.
+- W2: the ezcap's Mode and Color range locked with "In use by the preview"; while recording every
+  control is locked. Pass.
+- W3: the portal's screen shows **Resolution** "Native (1080p)", 720p and **FPS** "Native",
+  120, 60, 30 (the portal gives no frame rate, so every step shows, as
+  `quality_rows` tests); 720p and 60: the file is 1280 × 720 at 60 fps (508 frames in 8.6 s).
+  Pass.
+- W4: Codec H.264 and HEVC, both tagged NVIDIA (no AV1 encoder on the RTX 3050); automatic
+  12 Mbps "≈ 5.6 GB per hour", 8 → "≈ 3.8 GB per hour", 400 → 150, "abc" goes back. Pass.
+- W5 (check 14, SC-010): with `CAPTURAX_ENCODER=software` Codec lists only H.264 Software; the
+  ezcap at 1920 × 1080 30 fps for 64.8 s: `x264enc`, 1942 frames (30.0 fps), `repeated=0
+  tapdrop=0 queue=0`. Pass.
+- Seen: the codec menu did not close on Esc nor on a click outside it (it closed on an item);
+  maybe `ydotool` on Wayland. For the maintainer's look.
+
+### T066: tray (no taskbar badge on Linux, by design)
+
+With Keep in tray on: the icon in KDE's tray, its menu Abrir, Gravar, Sair (pt-BR); left click
+opens the window; closing leaves it in the tray; Tray → Gravar shows the window with the panel;
+recording, the icon has a red dot and the menu reads Parar gravação; Tray → Parar gravação stops
+it with KDE's notification "Gravação salva … · Mostrar"; the Record key starts and stops with the
+window in the tray; Tray → Sair while recording quits and the file is finished (7.96 s, decodes,
+no fragment left). Pass.
+
+### T068: edge cases and the small window
+
+- Disk full (a 1.6 GB loop filesystem as the folder, 150 Mbps by hand): the recording stopped by
+  itself after 85 s, "Recording saved … · Disk full", the file kept as recorded (not copied);
+  it decodes to its last, cut fragment. Start again: refused, "Less than 1 GB free in
+  /mnt/capx-small" with **Settings**. Pass.
+- 640 × 360, dark and light, English and Português: Source (both tabs), Audio (scrolled), Add
+  device, Add app, Apps in system audio, Quality (scrolled), Settings and Hotkeys with the new row.
+  Every text translated, the rows scroll. Screenshots for the maintainer's look.
+
+### Found outside this spec: the ezcap's 1080p30 is upside down
+
+The ezcap offers 1920 × 1080 at 30 fps only as `XR24` (BGRx), and its frames come bottom-up:
+upside down in the preview and in the recording, and in a plain `gst-launch-1.0 v4l2src` too, so
+the card sends them so. It cannot be told for sure; the maintainer chose flip buttons as a future
+idea (docs/product.md "Future ideas", 2026-12-09). Not fixed here.

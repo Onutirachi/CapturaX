@@ -1,6 +1,56 @@
 # Handoff: Recording
 
-**Updated**: 2026-12-07 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+**Updated**: 2026-12-09 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261126-171330-recording`
+
+## Next (read first)
+
+1. **Windows' SC-003 to measure again** when the card is on Windows: the SC-003 fix (below) moves
+   the picture there too (its files read ≈ +21 ms against DirectShow's +31.6 ms before it).
+2. The maintainer's look on CachyOS (one sitting, the ezcap still there): click KDE's sharing
+   indicator **Finalizar** while recording a screen (check 8); play two killed files (in
+   `~/Vídeos/CapturaX`, recorded 2026-12-09 between 10:55 and 11:02 local; logs in
+   `~/capx/lnx/kills/`) in mpv, Haruna and Firefox; look at the 640 × 360
+   screenshots (`~/capx/out/sheet-*.png`, `pt-add-app.png`) and the tray crops
+   (`crop-110.png`, `crop-112.png`); listen to check 9's tracks; try the codec menu's Esc and a
+   click outside it by hand (it did not close under `ydotool`).
+3. Then T069 (acceptance summary, PR). Tasks T033, T042, T045, T056, T061, T066, T068 are
+   checked off after the look.
+
+## Done (2026-12-09, the SC-003 fix)
+
+- Cause (latency.md "SC-003 on Linux: the cause and the fix"): `mp4mux` starts the video at
+  `media_time = 0` whatever its first `pts`, so the picture moved earlier by the time the
+  source's first frame took to come (75 ms for the ezcap on Linux), and the sound read 97–136 ms
+  late. The feeder now pushes the first frame in every slot before its own (`Pacer::lead`,
+  crates/record/src/feeder.rs); the flash-and-beep test starts the video 83 ms after zero.
+  Research R4 and R8 updated. Linux after the fix: +42.2, +39.2, +41.2 ms against the
+  reference's +27.4 ms, pass. Windows: fmt, clippy `-D warnings`, 838 tests green; CachyOS:
+  clippy, 826 tests, the NVENC flash test, release built. Folded into T032a's commit `5ef9815`
+  (fix: start every recorded track at the recording's zero) after the maintainer's validation;
+  the tree after the rebase is the validated one.
+- Earlier: the two Linux fixes were folded (the session numbers into the capture-only audio
+  input's commit; the cast card's width into T042's commit). The ezcap's upside-down 1080p30
+  (`XR24`) is not detectable reliably; the maintainer chose flip buttons as a future idea
+  (docs/product.md "Future ideas"), nothing now.
+
+## Done (2026-12-09, the Linux block on CachyOS, run by the agent over SSH)
+
+- Every Linux check ran; results in measurements/acceptance.md "Linux" and latency.md "Linux,
+  the long block". Pass: checks 1–4, FR-013a, T042, check 8 (but Finalizar), checks 9–11, T061
+  W2–W5 (W1 needs a second video device), T066, T068, SC-001 (+0.1 ms median, +0.7/+0.8 ms p95),
+  SC-002 (99.99 %), SC-005 (+5.3 %), SC-003's drift (−6.2 ms in 62 min). SC-003's fixed
+  offset failed, then was fixed (above).
+- KDE: the Record key had none; set to Ctrl+Shift+F10 with
+  `gdbus call --session -d org.kde.kglobalaccel -o /kglobalaccel -m
+  org.kde.KGlobalAccel.setForeignShortcutKeys "['capturax','record','CapturaX','Gravar']"
+  "[([117440569,0,0,0],)]"` (kept).
+- The CachyOS PC: clone at this branch's head (after the SC-003 fix), release built with
+  it. Settings in `target/release/capturax.toml` back to the maintainer's (Keep in tray off,
+  window not maximized), with this spec's sections; the original in
+  `~/capx/lnx/capturax.toml.before-linux-block`. Scratch scripts in `~/capx/lnx/` (`long.sh`,
+  `sc005.sh`, `small.sh`, `py/`). The reference capture for SC-003:
+  `gst-launch-1.0 -e v4l2src device=/dev/video1 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! queue ! nvh264enc ! h264parse ! queue ! mux. pulsesrc device=alsa_input.usb-ezcap_ezcap_Live_GAMER_ULTRA_00000001-02.analog-stereo ! audioconvert ! queue ! flacenc ! queue ! mux. matroskamux name=mux ! filesink location=/tmp/ref-gst.mkv`
+  with mpv playing the sync video on the HDMI sink (`--audio-device=pipewire/alsa_output.pci-0000_01_00.1.hdmi-stereo`).
 
 ## State
 

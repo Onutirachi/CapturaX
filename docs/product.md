@@ -174,6 +174,10 @@ Not planned; listed so they are not lost.
   PC, or both (specs #10 and #12).
 - For Voicemeeter users, suggest letting Voicemeeter read the capture card directly: the lowest
   possible audio delay (measured ≈ 0, against ≈ 100 ms through its virtual input).
+- Flip buttons for a device's picture, horizontal and vertical, kept per device and applied to
+  the preview, recordings and streams. Some modes come upside down from the card itself (the
+  ezcap's 1080p30 `XR24` on Linux) and an app cannot tell that for sure; the user flips it
+  (maintainer, 2026-12-09).
 - Server mode where the server distributes the stream (upload once, any number of viewers).
 - macOS.
 - Contributor License Agreement, when the first external contributor appears.

@@ -186,3 +186,81 @@ and the card's audio recorded. `[record]` over the 10 minutes: `tapdrop=0`, `que
 repeated frames (0.41 %; the PS5 gave 14 in T033: this source is mpv showing 59.94 fps footage
 on a 120 Hz desktop). The file: 36 012 video samples in 600.4 s (99.97 % of 60 fps), 973 MB.
 Glass to glass with a recording was measured in T033 (pass); not repeated.
+
+## Linux, the long block (CachyOS, RTX 3050, KDE Plasma 6 Wayland), 2026-12-09
+
+Release build at `e451a16` plus the session-number fix (acceptance.md), `capturax --stats`, run by
+the agent alone (`~/capx/lnx/long.sh` on that PC: timers, the Record key and F11 by `ydotool`).
+The ezcap at 1920x1080@60 from the PC's own HDMI output, the PC's only screen: the preview shows
+the desktop it is on, a tunnel that changes every frame (the bubbles' numbers, the clock). The
+preview maximized, then fullscreen. Recording: the ezcap, H.264 `nvh264enc`, automatic bitrate
+(12 000 kbps), System and the card's input. `loopstats.py` over each 5-minute stretch (UTC):
+
+| Run | Stretch | Lines | `ready_ms` median | per-second max, p95 | max | `repl` | `pres` min | `lat_ms` median |
+|---|---|---|---|---|---|---|---|---|
+| windowed, no recording | 14:51:20–14:56:17 | 297 | 0.80 | 0.90 | 1.6 | 0 | 60 | 10.0 |
+| fullscreen, no recording | 14:56:20–15:01:17 | 297 | 0.80 | 0.80 | 1.1 | 0 | 60 | 9.9 |
+| windowed, recording | 15:01:25–15:06:22 | 297 | 0.90 | 1.60 | 2.2 | 0 | 60 | 10.1 |
+| fullscreen, recording | 15:06:25–15:11:22 | 297 | 0.90 | 1.60 | 1.8 | 0 | 60 | 10.1 |
+
+Result: +0.1 ms at the median in both (budget 0.5), +0.7 ms (windowed) and +0.8 ms (fullscreen)
+at the p95 (budget 1), no replaced frames. **SC-001 passes on Linux**, with less room than on
+Windows (+0.2 ms). `lat_ms` is about 10 ms here against 2 ms on Windows in both runs, with and
+without a recording (the Linux capture's own path; spec #3). `[record]` over the 10 minutes:
+35 702 frames pushed, `repeated=0`, `tapdrop=0`, `queue=0`. The file: 35 999 video samples in
+600.08 s (**99.99 %** of 60 fps), 521 558 885 bytes: below the estimate by 44 %, but this
+footage is mostly still; SC-005 is measured with game footage below.
+
+### SC-002 and SC-003 on Linux: the sync video for 62 minutes
+
+Right after the block above (same build and settings): the Record key, then
+`clips/sync-test-62min.mp4` fullscreen in mpv on the same PC (on top of the preview), its sound on
+the NVIDIA HDMI output into the card, until it ended (15:11:37–16:13:45 UTC).
+
+- **SC-002**: every `[record]` line of the run reads `repeated=0`, `tapdrop=0`, `queue=0`. The file
+  (298 MB, plain MP4): 223 628 video samples over
+  3727.3 s, **99.99 %** of 60 fps. Pass.
+- **SC-003** (`syncoffset.py --audio 2`, the card's track; 3720 pairs): the first full minute
+  +103.0 ms, minutes 1–61 between +96.6 and +97.2 ms, the last +96.8 ms: **drift −6.2 ms in 62
+  min**, pass (the card's audio 41–45 ppm fast, `audio=…:1.000045`).
+- **The fixed offset fails.** The same chain captured outside CapturaX by GStreamer
+  (`v4l2src` NV12 + `pulsesrc` of the card's input in one pipeline into Matroska, 35 pairs) gives
+  **+27.4 ms**, like Windows' DirectShow reference (+31.6 ms) and Windows' CapturaX files (≈ +21 ms).
+  So CapturaX on Linux makes the sound about **70 ms later** than the source does: SC-003's
+  ±20 ms at the start failed on Linux. Fixed the same day (below).
+
+### SC-003 on Linux: the cause and the fix
+
+Short runs (`synct.sh`: 40 s of the sync video from 600 s, the card's track) gave +128.7, +135.8
+and +111.4 ms, a different offset each run; with the ezcap's input as a capture-only stream the
+same, so not the preview's duplex session.
+
+- **The stamps are right.** A scratch probe logged when the flash reaches the process (the
+  preview's frame copy, mean luma rising) and when the beep does (the PipeWire input's process
+  callback, peak rising), each with its capture stamp. Over 40 pairs the beep's stamp is
+  **+40 ms** after the flash's, steady, near the reference. The input's `pw_time`: 128 frames a
+  cycle, `delay` 3–4 ms, nothing queued; the card's ALSA buffer about 3 ms.
+- **The file moved the picture.** In the file the video's samples start at 0 on a regular grid
+  (1/6000 time base, 100 a frame), with no edit list, while the source's first frame entered the
+  feeder at **pts 74.9 ms** (run probe2: file offset +111.4 ms, and 111.4 − 74.9 = 36.5 ms, the
+  stamps' offset). `mp4mux` starts the video at `media_time = 0` whatever its first `pts`, so the
+  whole picture moved earlier by the time the first frame took to come; the sound starts at
+  zero. The time varies with the device's start, hence the varying offset.
+- **Fix** (research R4 "The video starts at zero too", R8): the feeder pushes the first frame
+  also in every slot before its own, from zero. Test: `a_flash_and_a_beep_pushed_together_stay_together`
+  now starts the video 83 ms after zero; without the fix it reads the flash at −83.3 ms, with it
+  in step (x264 and NVENC).
+- **After the fix**, three runs: **+42.2, +39.2 and +41.2 ms**, against the reference's +27.4 ms:
+  13 ms apart, within SC-003's ±20 ms. The 62-minute run's drift (−6.2 ms) is unchanged by a
+  start fix, so the end stays within too. Pass on Linux.
+- **Windows** has the same feeder: its files (≈ +21 ms against DirectShow's +31.6 ms) also had
+  the picture moved earlier by its first frame's time, smaller there. To measure again when the
+  card is on Windows.
+
+### SC-005 on Linux: 10 minutes of game footage
+
+16:14:09–16:24:09 UTC, the GTA V footage (`gta25.mkv`) fullscreen in mpv on the PC's HDMI
+output, its sound on HDMI into the card; automatic bitrate 12 000 kbps, tracks Mix, System,
+card. The file: 982 504 867 bytes in 600.09 s (35 999 video samples, 99.99 %, `tapdrop=0`). The
+estimate (5.6 GB per hour, `gb_per_hour(12000, 3)`) is 933 474 000 bytes for 600.09 s: **+5.3 %**,
+within ±15 %. Pass (check 13 on Linux).
