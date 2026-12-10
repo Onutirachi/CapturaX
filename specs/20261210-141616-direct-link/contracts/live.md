@@ -64,6 +64,12 @@ pub struct Chunk { pub bytes: Bytes, pub key: bool, pub time: u64 /* timescale u
 /// Research R5: segments and the playlist, from the same chunks.
 pub struct Hls { /* … */ }
 impl Hls {
+    /// A run's init segment and video timescale (`Piece::Init`).
+    pub fn new(init: Bytes, timescale: u32) -> Hls;
+    /// A new run: its init replaces the old one, the old run's segments are forgotten, the
+    /// numbers go on and the next segment is a discontinuity.
+    pub fn reset(&mut self, init: Bytes, timescale: u32);
+    pub fn init(&self) -> Bytes;
     pub fn push(&mut self, chunk: &Chunk);
     pub fn playlist(&self, key: &str) -> String;
     pub fn segment(&self, number: u64) -> Option<Bytes>;
