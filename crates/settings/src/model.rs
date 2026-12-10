@@ -35,6 +35,18 @@ pub const RECORD_HEIGHTS: [u32; 3] = [1440, 1080, 720];
 pub const RECORD_FPS: [u32; 3] = [120, 60, 30];
 /// The manual bitrate's range in Mbit/s (recording FR-026).
 pub const RECORD_BITRATE_MBPS: std::ops::RangeInclusive<u32> = 1..=150;
+/// The Live key when none is stored (direct link FR-031).
+pub const DEFAULT_LIVE_KEY: &str = "Ctrl+Shift+F9";
+/// The live's manual bitrate range in Mbit/s (direct link FR-010).
+pub const LIVE_BITRATE_MBPS: std::ops::RangeInclusive<u32> = 1..=50;
+/// The viewer limits Access offers; 0 is unlimited (direct link FR-012, FR-017).
+pub const LIVE_VIEWER_LIMITS: [u32; 6] = [0, 1, 2, 3, 5, 10];
+/// The longest password kept, in bytes (direct link contracts/settings-file.md rule 3).
+pub const LIVE_PASSWORD_MAX: usize = 256;
+/// The server's port when none is stored or it is invalid (direct link FR-030).
+pub const DEFAULT_STREAMING_PORT: u16 = 8787;
+/// The ports the server may use (direct link FR-030).
+pub const STREAMING_PORTS: std::ops::RangeInclusive<u16> = 1024..=65535;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Settings {
@@ -50,6 +62,10 @@ pub struct Settings {
     pub screenshot: Screenshot,
     pub hotkeys: Hotkeys,
     pub recording: Recording,
+    /// The Stream panel's choices and the router openings to clean up (direct link FR-039).
+    pub live: Live,
+    /// The settings panel's Streaming category (direct link FR-030).
+    pub streaming: Streaming,
 }
 
 /// The `[screenshot]` table (screenshot contracts/settings-file.md).
@@ -77,6 +93,10 @@ pub struct Hotkeys {
     pub recording_screenshot: String,
     /// Starts or stops a recording (recording FR-035).
     pub record: String,
+    /// Goes live or stops the live (direct link FR-031).
+    pub live: String,
+    /// Takes a screenshot of the live (direct link FR-031); no key by default.
+    pub live_screenshot: String,
 }
 
 impl Default for Hotkeys {
@@ -85,6 +105,8 @@ impl Default for Hotkeys {
             screenshot: DEFAULT_SCREENSHOT_KEY.into(),
             recording_screenshot: String::new(),
             record: DEFAULT_RECORD_KEY.into(),
+            live: DEFAULT_LIVE_KEY.into(),
+            live_screenshot: String::new(),
         }
     }
 }
@@ -215,6 +237,166 @@ pub struct KnownApp {
     /// The executable name, lowercase, without `.exe` (research R13).
     pub key: String,
     pub name: String,
+}
+
+/// The `[live]` table (direct link data-model.md "Live settings"). The Source and Audio fields
+/// have the recording's meaning and rules; the known apps list stays `[[recording.apps]]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Live {
+    /// The panel's last category (FR-003).
+    pub category: LiveCategory,
+    pub source: RecordSource,
+    /// A device id; empty for the preview's device (FR-007).
+    pub device: String,
+    /// Windows: a monitor device path; kept as text.
+    pub screen: String,
+    /// Linux: the ScreenCast restore token; kept as text.
+    pub portal_token: String,
+    /// Windows: a window is streamed with its title bar.
+    pub title_bar: bool,
+    /// A device mode as `WxH@F` (`1280x720@30`, `1920x1080@59.94`); none is native (FR-010). Its
+    /// form only is checked here; the app matches it against the device's modes at Go live.
+    pub mode: Option<String>,
+    /// A screen or window output height from [`RECORD_HEIGHTS`]; none is native (FR-010).
+    pub resolution: Option<u32>,
+    /// A screen or window frame rate from [`RECORD_FPS`]; none is native (FR-010).
+    pub fps: Option<u32>,
+    /// Mbit/s in [`LIVE_BITRATE_MBPS`]; none is automatic (FR-010).
+    pub bitrate: Option<u32>,
+    /// System audio in the mix (FR-009).
+    pub system: bool,
+    /// 0–100.
+    pub system_volume: u8,
+    /// App keys left out of System, lowercase.
+    pub exclude: Vec<String>,
+    /// The audio sources besides System, at most [`RECORD_SOURCES_LIMIT`].
+    pub sources: Vec<AudioSource>,
+    /// The link Copy link gives (FR-012).
+    pub link: LiveLink,
+    /// One of [`LIVE_VIEWER_LIMITS`]; 0 is unlimited (FR-012, FR-017).
+    pub viewer_limit: u32,
+    /// Empty for none; at most [`LIVE_PASSWORD_MAX`] bytes (FR-018).
+    pub password: String,
+    /// The router openings made during a live, removed at the next start (FR-016).
+    pub openings: Vec<Opening>,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            category: LiveCategory::default(),
+            source: RecordSource::default(),
+            device: String::new(),
+            screen: String::new(),
+            portal_token: String::new(),
+            title_bar: false,
+            mode: None,
+            resolution: None,
+            fps: None,
+            bitrate: None,
+            system: true,
+            system_volume: DEFAULT_RECORD_VOLUME,
+            exclude: Vec::new(),
+            sources: Vec::new(),
+            link: LiveLink::default(),
+            viewer_limit: 0,
+            password: String::new(),
+            openings: Vec::new(),
+        }
+    }
+}
+
+/// The Stream panel's categories (FR-003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LiveCategory {
+    #[default]
+    Source,
+    Audio,
+    Quality,
+    Access,
+}
+
+/// The link Access copies (FR-012).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LiveLink {
+    #[default]
+    Ipv4,
+    Ipv6,
+    Local,
+}
+
+/// A `[[live.openings]]` entry: a router opening to remove (direct link data-model.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    pub kind: OpeningKind,
+    /// The router's control URL.
+    pub router: String,
+    /// The port number, or the pinhole's UniqueID.
+    pub id: String,
+    /// The PC's address the opening points to.
+    pub client: String,
+}
+
+/// What a router opening is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpeningKind {
+    /// An IPv4 port mapping.
+    Port,
+    /// An IPv6 firewall pinhole.
+    Pinhole,
+}
+
+impl OpeningKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Port => "port",
+            Self::Pinhole => "pinhole",
+        }
+    }
+
+    /// The kind with this name; none for an unknown name.
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Port, Self::Pinhole]
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+    }
+}
+
+/// The `[streaming]` table (direct link data-model.md "Streaming settings").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Streaming {
+    /// In [`STREAMING_PORTS`] (FR-030).
+    pub port: u16,
+    /// Open the port on the router through UPnP (FR-030).
+    pub upnp: bool,
+    /// Empty, an IPv4 address or a host name ([`is_public_address`]) (FR-030, FR-013).
+    pub public_address: String,
+}
+
+impl Default for Streaming {
+    fn default() -> Self {
+        Self {
+            port: DEFAULT_STREAMING_PORT,
+            upnp: true,
+            public_address: String::new(),
+        }
+    }
+}
+
+/// Whether `text` may be the public address: an IPv4 address or a host name of 1–253
+/// characters, labels of letters, digits and `-` (not at a label's ends), with at least one dot
+/// (direct link data-model.md "Streaming settings"). Empty is not an address.
+pub fn is_public_address(text: &str) -> bool {
+    if text.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    let label = |l: &str| {
+        !l.is_empty()
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    (1..=253).contains(&text.len()) && text.contains('.') && text.split('.').all(label)
 }
 
 /// The `[audio]` table (preview audio data-model.md "Output choice", "Volume").
@@ -384,11 +566,13 @@ pub struct Overlay {
     pub mode: ModeDisplay,
     /// What the recording bubble shows (recording FR-034).
     pub recording: RecordingDisplay,
+    /// What the live bubble shows (direct link FR-038).
+    pub live: LiveDisplay,
     /// Where each bubble sits and which are pinned (preview extras FR-013, FR-014).
     pub bubbles: Arrangement,
 }
 
-/// An info bubble (preview extras data-model.md "Settings"). Spec #10 adds `Live`.
+/// An info bubble (preview extras data-model.md "Settings").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BubbleKind {
     Source,
@@ -397,11 +581,26 @@ pub enum BubbleKind {
     Latency,
     /// Shown only while recording (recording FR-034).
     Recording,
+    /// Shown only while live (direct link FR-038).
+    Live,
 }
 
 impl BubbleKind {
     /// Every kind, in the order of contracts/settings-file.md rule 3 (also the default order).
-    pub const ALL: [BubbleKind; 5] = [Self::Source, Self::Mode, Self::Fps, Self::Latency, Self::Recording];
+    pub const ALL: [BubbleKind; 6] = [
+        Self::Source,
+        Self::Mode,
+        Self::Fps,
+        Self::Latency,
+        Self::Recording,
+        Self::Live,
+    ];
+
+    /// The kinds a file without them places last at the bottom right, pinned (recording rule 8,
+    /// direct link FR-038).
+    fn pinned_when_missing(self) -> bool {
+        matches!(self, Self::Recording | Self::Live)
+    }
 
     /// The name in the settings file.
     pub fn as_str(self) -> &'static str {
@@ -411,6 +610,7 @@ impl BubbleKind {
             Self::Fps => "fps",
             Self::Latency => "latency",
             Self::Recording => "recording",
+            Self::Live => "live",
         }
     }
 
@@ -437,13 +637,14 @@ pub struct Arrangement {
 }
 
 impl Default for Arrangement {
-    /// All at the bottom right, in order; only the recording bubble pinned (recording FR-034).
+    /// All at the bottom right, in order; only the recording and live bubbles pinned (recording
+    /// FR-034, direct link FR-038).
     fn default() -> Self {
         let mut corners: [Vec<BubbleKind>; 4] = Default::default();
         corners[BOTTOM_RIGHT] = BubbleKind::ALL.to_vec();
         Self {
             corners,
-            pinned: vec![BubbleKind::Recording],
+            pinned: vec![BubbleKind::Recording, BubbleKind::Live],
         }
     }
 }
@@ -483,6 +684,17 @@ pub enum RecordingDisplay {
     #[default]
     TimeSize,
     Rec,
+}
+
+/// The live bubble: the elapsed time, the viewer count, both, or the LIVE tag alone (direct link
+/// FR-038).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LiveDisplay {
+    Time,
+    Viewers,
+    #[default]
+    TimeViewers,
+    Live,
 }
 
 /// A `[devices."<id>"]` entry.
@@ -564,6 +776,9 @@ text_values!(ColorRange { Auto = "auto", Full = "full", Limited = "limited" });
 text_values!(RecordCategory { Source = "source", Audio = "audio", Quality = "quality" });
 text_values!(RecordSource { Device = "device", Screen = "screen" });
 text_values!(RecordCodec { H264 = "h264", Hevc = "hevc", Av1 = "av1" });
+text_values!(LiveDisplay { Time = "time", Viewers = "viewers", TimeViewers = "time+viewers", Live = "live" });
+text_values!(LiveCategory { Source = "source", Audio = "audio", Quality = "quality", Access = "access" });
+text_values!(LiveLink { Ipv4 = "ipv4", Ipv6 = "ipv6", Local = "local" });
 
 impl Settings {
     /// The choices stored for a device.
@@ -700,6 +915,7 @@ impl Settings {
                 fps: FpsDisplay::parse(get(overlay, "fps").and_then(Value::as_str)),
                 mode: ModeDisplay::parse(get(overlay, "mode").and_then(Value::as_str)),
                 recording: RecordingDisplay::parse(get(overlay, "recording").and_then(Value::as_str)),
+                live: LiveDisplay::parse(get(overlay, "live").and_then(Value::as_str)),
                 bubbles: read_arrangement(get(overlay, "bubbles").and_then(Value::as_table)),
             },
             devices: read_devices(table.get("devices").and_then(Value::as_table)),
@@ -725,8 +941,16 @@ impl Settings {
                 record: get(hotkeys, "record")
                     .and_then(Value::as_str)
                     .map_or(defaults.hotkeys.record, str::to_string),
+                live: get(hotkeys, "live")
+                    .and_then(Value::as_str)
+                    .map_or(defaults.hotkeys.live, str::to_string),
+                live_screenshot: get(hotkeys, "live_screenshot")
+                    .and_then(Value::as_str)
+                    .map_or(defaults.hotkeys.live_screenshot, str::to_string),
             },
             recording: read_recording(recording),
+            live: read_live(table.get("live").and_then(Value::as_table)),
+            streaming: read_streaming(table.get("streaming").and_then(Value::as_table)),
         }
     }
 
@@ -792,6 +1016,7 @@ impl Settings {
             "recording".into(),
             Value::String(self.overlay.recording.as_str().into()),
         );
+        overlay.insert("live".into(), Value::String(self.overlay.live.as_str().into()));
         let names =
             |kinds: &[BubbleKind]| Value::Array(kinds.iter().map(|k| Value::String(k.as_str().into())).collect());
         let arrangement = &self.overlay.bubbles;
@@ -871,6 +1096,11 @@ impl Settings {
             Value::String(self.hotkeys.recording_screenshot.clone()),
         );
         hotkeys.insert("record".into(), Value::String(self.hotkeys.record.clone()));
+        hotkeys.insert("live".into(), Value::String(self.hotkeys.live.clone()));
+        hotkeys.insert(
+            "live_screenshot".into(),
+            Value::String(self.hotkeys.live_screenshot.clone()),
+        );
 
         let r = &self.recording;
         let recording = category(table, "recording");
@@ -891,21 +1121,7 @@ impl Settings {
         recording.insert("system_volume".into(), Value::Integer(r.system_volume.min(100).into()));
         let exclude = r.exclude.iter().map(|key| text(key)).collect();
         recording.insert("exclude".into(), Value::Array(exclude));
-        // The entries are rebuilt: keys unknown inside an entry are not kept.
-        let sources = r
-            .sources
-            .iter()
-            .take(RECORD_SOURCES_LIMIT)
-            .map(|source| {
-                let mut entry = Table::new();
-                entry.insert("kind".into(), text(source.kind.as_str()));
-                entry.insert("id".into(), text(&source.id));
-                entry.insert("name".into(), text(&source.name));
-                entry.insert("volume".into(), Value::Integer(source.volume.min(100).into()));
-                Value::Table(entry)
-            })
-            .collect();
-        recording.insert("sources".into(), Value::Array(sources));
+        recording.insert("sources".into(), write_sources(&r.sources));
         let apps = r
             .apps
             .iter()
@@ -917,7 +1133,69 @@ impl Settings {
             })
             .collect();
         recording.insert("apps".into(), Value::Array(apps));
+
+        let l = &self.live;
+        let live = category(table, "live");
+        live.insert("category".into(), text(l.category.as_str()));
+        live.insert("source".into(), text(l.source.as_str()));
+        live.insert("device".into(), text(&l.device));
+        live.insert("screen".into(), text(&l.screen));
+        live.insert("portal_token".into(), text(&l.portal_token));
+        live.insert("title_bar".into(), Value::Boolean(l.title_bar));
+        live.insert("mode".into(), text(l.mode.as_deref().unwrap_or("native")));
+        live.insert("resolution".into(), choice(l.resolution, "native"));
+        live.insert("fps".into(), choice(l.fps, "native"));
+        live.insert("bitrate".into(), choice(l.bitrate, "auto"));
+        live.insert("system".into(), Value::Boolean(l.system));
+        live.insert("system_volume".into(), Value::Integer(l.system_volume.min(100).into()));
+        live.insert(
+            "exclude".into(),
+            Value::Array(l.exclude.iter().map(|key| text(key)).collect()),
+        );
+        live.insert("link".into(), text(l.link.as_str()));
+        live.insert("viewer_limit".into(), Value::Integer(l.viewer_limit.into()));
+        live.insert("password".into(), text(&l.password));
+        live.insert("sources".into(), write_sources(&l.sources));
+        // Rebuilt like the sources: keys unknown inside an entry are not kept.
+        let openings = l
+            .openings
+            .iter()
+            .map(|opening| {
+                let mut entry = Table::new();
+                entry.insert("kind".into(), text(opening.kind.as_str()));
+                entry.insert("router".into(), text(&opening.router));
+                entry.insert("id".into(), text(&opening.id));
+                entry.insert("client".into(), text(&opening.client));
+                Value::Table(entry)
+            })
+            .collect();
+        live.insert("openings".into(), Value::Array(openings));
+
+        let s = &self.streaming;
+        let streaming = category(table, "streaming");
+        streaming.insert("port".into(), Value::Integer(s.port.into()));
+        streaming.insert("upnp".into(), Value::Boolean(s.upnp));
+        streaming.insert("public_address".into(), text(&s.public_address));
     }
+}
+
+/// `[[recording.sources]]` and `[[live.sources]]`, at most [`RECORD_SOURCES_LIMIT`]. The entries
+/// are rebuilt: keys unknown inside an entry are not kept.
+fn write_sources(sources: &[AudioSource]) -> Value {
+    let text = |value: &str| Value::String(value.into());
+    let sources = sources
+        .iter()
+        .take(RECORD_SOURCES_LIMIT)
+        .map(|source| {
+            let mut entry = Table::new();
+            entry.insert("kind".into(), text(source.kind.as_str()));
+            entry.insert("id".into(), text(&source.id));
+            entry.insert("name".into(), text(&source.name));
+            entry.insert("volume".into(), Value::Integer(source.volume.min(100).into()));
+            Value::Table(entry)
+        })
+        .collect();
+    Value::Array(sources)
 }
 
 /// `[screenshot] folder` and `[recording] folder`: [`DEFAULT_FOLDER`] or an absolute path; a
@@ -960,8 +1238,125 @@ fn read_recording(table: Option<&Table>) -> Recording {
             Some(Value::Array(values)) => read_keys(values.iter().map(Value::as_str)),
             _ => defaults.exclude,
         },
-        sources: read_sources(get("sources")),
+        sources: read_sources("recording", get("sources")),
         apps: read_apps(get("apps")),
+    }
+}
+
+/// The `[live]` table (direct link contracts/settings-file.md rules 1 to 4 and 6); a missing table
+/// is the default. The Source and Audio keys read as `[recording]`'s.
+fn read_live(table: Option<&Table>) -> Live {
+    let defaults = Live::default();
+    let get = |key: &str| table.and_then(|t| t.get(key));
+    let text = |key: &str| get(key).and_then(Value::as_str);
+    let owned = |key: &str| text(key).unwrap_or_default().to_string();
+    let flag = |key: &str, default: bool| get(key).and_then(Value::as_bool).unwrap_or(default);
+    Live {
+        category: LiveCategory::parse(text("category")),
+        source: RecordSource::parse(text("source")),
+        device: owned("device"),
+        screen: owned("screen"),
+        portal_token: owned("portal_token"),
+        title_bar: flag("title_bar", defaults.title_bar),
+        mode: text("mode").map(str::trim).filter(|m| is_mode(m)).map(str::to_string),
+        resolution: read_choice(get("resolution")).filter(|v| RECORD_HEIGHTS.contains(v)),
+        fps: read_choice(get("fps")).filter(|v| RECORD_FPS.contains(v)),
+        bitrate: read_choice(get("bitrate")).filter(|v| LIVE_BITRATE_MBPS.contains(v)),
+        system: flag("system", defaults.system),
+        system_volume: read_record_volume(get("system_volume")),
+        exclude: match get("exclude") {
+            Some(Value::Array(values)) => read_keys(values.iter().map(Value::as_str)),
+            _ => defaults.exclude,
+        },
+        sources: read_sources("live", get("sources")),
+        link: LiveLink::parse(text("link")),
+        viewer_limit: read_choice(get("viewer_limit"))
+            .filter(|v| LIVE_VIEWER_LIMITS.contains(v))
+            .unwrap_or(defaults.viewer_limit),
+        password: text("password").map_or(defaults.password, cut_password),
+        openings: read_openings(get("openings")),
+    }
+}
+
+/// A device mode's form, `WxH@F`: a width and height above 0, a rate of digits with at most three
+/// decimals above 0 (as the capture crate's `ModeChoice` reads it).
+fn is_mode(text: &str) -> bool {
+    let positive =
+        |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) && t.parse::<u32>().is_ok_and(|v| v > 0);
+    let Some((size, rate)) = text.split_once('@') else {
+        return false;
+    };
+    let Some((width, height)) = size.split_once('x') else {
+        return false;
+    };
+    let (whole, decimals) = rate.split_once('.').unwrap_or((rate, ""));
+    let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+    let rate_ok = !whole.is_empty()
+        && digits(whole)
+        && digits(decimals)
+        && decimals.len() <= 3
+        && (!rate.contains('.') || !decimals.is_empty())
+        && rate.bytes().any(|b| (b'1'..=b'9').contains(&b));
+    positive(width) && positive(height) && rate_ok
+}
+
+/// The password as written, cut to [`LIVE_PASSWORD_MAX`] bytes at a character boundary (rule 3).
+fn cut_password(text: &str) -> String {
+    let mut end = text.len().min(LIVE_PASSWORD_MAX);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
+}
+
+/// `[[live.openings]]` (rule 4): entries that are not tables, with an unknown `kind` or an empty
+/// `router` or `id` dropped (logged).
+fn read_openings(value: Option<&Value>) -> Vec<Opening> {
+    let Some(values) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut openings = Vec::new();
+    for entry in values {
+        let Some(entry) = entry.as_table() else {
+            log::warn!("live.openings: {entry} is not a table; dropped");
+            continue;
+        };
+        let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default();
+        let (router, id) = (text("router"), text("id"));
+        let Some(kind) = OpeningKind::parse(text("kind")).filter(|_| !router.is_empty() && !id.is_empty()) else {
+            log::warn!("live.openings: unknown kind or empty router or id in {entry}; dropped");
+            continue;
+        };
+        openings.push(Opening {
+            kind,
+            router: router.to_string(),
+            id: id.to_string(),
+            client: text("client").to_string(),
+        });
+    }
+    openings
+}
+
+/// The `[streaming]` table (direct link contracts/settings-file.md rule 5); a missing table is the
+/// default.
+fn read_streaming(table: Option<&Table>) -> Streaming {
+    let defaults = Streaming::default();
+    let get = |key: &str| table.and_then(|t| t.get(key));
+    let public_address = match get("public_address") {
+        None => defaults.public_address,
+        Some(Value::String(text)) if text.is_empty() || is_public_address(text) => text.clone(),
+        Some(other) => {
+            log::warn!("streaming.public_address {other} is neither an IPv4 address nor a host name; ignored");
+            defaults.public_address
+        }
+    };
+    Streaming {
+        port: read_choice(get("port"))
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|v| STREAMING_PORTS.contains(v))
+            .unwrap_or(defaults.port),
+        upnp: get("upnp").and_then(Value::as_bool).unwrap_or(defaults.upnp),
+        public_address,
     }
 }
 
@@ -996,22 +1391,23 @@ fn read_keys<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Vec<String> {
     keys
 }
 
-/// `[[recording.sources]]` (rule 4): entries with an unknown `kind` or an empty `id` dropped
-/// (logged), duplicates (same kind and id) keep the first, at most [`RECORD_SOURCES_LIMIT`].
-fn read_sources(value: Option<&Value>) -> Vec<AudioSource> {
+/// `[[recording.sources]]` and `[[live.sources]]` (recording rule 4): entries with an unknown
+/// `kind` or an empty `id` dropped (logged), duplicates (same kind and id) keep the first, at most
+/// [`RECORD_SOURCES_LIMIT`].
+fn read_sources(table: &str, value: Option<&Value>) -> Vec<AudioSource> {
     let Some(values) = value.and_then(Value::as_array) else {
         return Vec::new();
     };
     let mut sources: Vec<AudioSource> = Vec::new();
     for entry in values {
         let Some(entry) = entry.as_table() else {
-            log::warn!("recording.sources: {entry} is not a table; dropped");
+            log::warn!("{table}.sources: {entry} is not a table; dropped");
             continue;
         };
         let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default();
         let id = text("id");
         let Some(kind) = AudioSourceKind::parse(text("kind")).filter(|_| !id.is_empty()) else {
-            log::warn!("recording.sources: unknown kind or empty id in {entry}; dropped");
+            log::warn!("{table}.sources: unknown kind or empty id in {entry}; dropped");
             continue;
         };
         if sources.iter().any(|s| s.kind == kind && s.id == id) {
@@ -1100,8 +1496,8 @@ fn read_ambient_intensity(value: Option<&Value>) -> u8 {
 /// is the default; in the corner lists an unknown kind is dropped (logged), a kind listed twice
 /// keeps its first place and a kind in no list is appended to the bottom right; `pinned` keeps
 /// only known kinds, without duplicates. A key that is not an array reads as an empty list.
-/// The recording bubble in no list is also pinned (recording contracts/settings-file.md rule 8):
-/// a file from before it places it as the defaults do.
+/// The recording and live bubbles in no list are also pinned (recording contracts/settings-file.md
+/// rule 8, direct link FR-038): a file from before them places them as the defaults do.
 fn read_arrangement(table: Option<&Table>) -> Arrangement {
     let Some(table) = table else {
         return Arrangement::default();
@@ -1139,7 +1535,7 @@ fn read_arrangement(table: Option<&Table>) -> Arrangement {
     for kind in BubbleKind::ALL {
         if !placed.contains(&kind) {
             corners[BOTTOM_RIGHT].push(kind);
-            if kind == BubbleKind::Recording {
+            if kind.pinned_when_missing() {
                 pinned.push(kind);
             }
         }
@@ -1435,6 +1831,7 @@ mod tests {
                 fps: FpsDisplay::Nominal,
                 mode: ModeDisplay::SizeAspect,
                 recording: RecordingDisplay::TimeSize,
+                live: LiveDisplay::TimeViewers,
                 bubbles: Arrangement::default(),
             }
         );
@@ -1595,7 +1992,7 @@ mod tests {
         assert_eq!(Settings::read(&table, LANGUAGES), s);
     }
 
-    use BubbleKind::{Fps, Latency, Mode, Recording as Rec, Source};
+    use BubbleKind::{Fps, Latency, Live as Lv, Mode, Recording as Rec, Source};
 
     fn bubbles(text: &str) -> Arrangement {
         read(&format!("[overlay.bubbles]\n{text}")).overlay.bubbles
@@ -1609,8 +2006,8 @@ mod tests {
     fn missing_bubbles_table_reads_as_the_defaults() {
         let a = read("[overlay]\nfps = \"nominal\"").overlay.bubbles;
         assert_eq!(a, Arrangement::default());
-        assert_eq!(corners(&a), [&[][..], &[], &[], &[Source, Mode, Fps, Latency, Rec]]);
-        assert_eq!(a.pinned, [Rec]);
+        assert_eq!(corners(&a), [&[][..], &[], &[], &[Source, Mode, Fps, Latency, Rec, Lv]]);
+        assert_eq!(a.pinned, [Rec, Lv]);
         assert_eq!(read("").overlay.bubbles, Arrangement::default());
         // A table of the wrong type is missing too.
         assert_eq!(read("[overlay]\nbubbles = 3").overlay.bubbles, Arrangement::default());
@@ -1623,11 +2020,11 @@ mod tests {
             top-left = ["latency", "fps"]
             top-right = []
             bottom-left = ["source"]
-            bottom-right = ["mode", "recording"]
+            bottom-right = ["mode", "recording", "live"]
             pinned = ["fps", "latency"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Latency, Fps][..], &[], &[Source], &[Mode, Rec]]);
+        assert_eq!(corners(&a), [&[Latency, Fps][..], &[], &[Source], &[Mode, Rec, Lv]]);
         // Listed and not pinned: the user unpinned it.
         assert_eq!(a.pinned, [Fps, Latency]);
     }
@@ -1641,14 +2038,55 @@ mod tests {
             pinned = ["mode"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Latency][..], &[], &[], &[Mode, Fps, Source, Rec]]);
-        assert_eq!(a.pinned, [Mode, Rec]);
+        assert_eq!(corners(&a), [&[Latency][..], &[], &[], &[Mode, Fps, Source, Rec, Lv]]);
+        assert_eq!(a.pinned, [Mode, Rec, Lv]);
         // Pinned in the file but in no list: once.
-        assert_eq!(bubbles("pinned = [\"recording\"]").pinned, [Rec]);
+        assert_eq!(bubbles("pinned = [\"recording\"]").pinned, [Rec, Lv]);
         // Listed elsewhere, it keeps its place and the file's pin.
-        let b = bubbles("top-right = [\"recording\"]");
-        assert_eq!(corners(&b), [&[][..], &[Rec], &[], &[Source, Mode, Fps, Latency]]);
+        let b = bubbles("top-right = [\"recording\", \"live\"]");
+        assert_eq!(corners(&b), [&[][..], &[Rec, Lv], &[], &[Source, Mode, Fps, Latency]]);
         assert!(b.pinned.is_empty());
+    }
+
+    #[test]
+    fn a_file_without_the_live_bubble_places_it_last_at_the_bottom_right_pinned() {
+        // A file from spec #9: every kind but live listed (direct link FR-038).
+        let a = bubbles(
+            r#"
+            top-left = ["recording"]
+            bottom-right = ["source", "mode", "fps", "latency"]
+            pinned = ["fps"]
+            "#,
+        );
+        assert_eq!(corners(&a), [&[Rec][..], &[], &[], &[Source, Mode, Fps, Latency, Lv]]);
+        assert_eq!(a.pinned, [Fps, Lv]);
+        // Listed, it keeps its place and the file's pin.
+        let b = bubbles(
+            "top-left = [\"live\"]\nbottom-right = [\"source\", \"mode\", \"fps\", \"latency\", \"recording\"]",
+        );
+        assert_eq!(corners(&b), [&[Lv][..], &[], &[], &[Source, Mode, Fps, Latency, Rec]]);
+        assert!(b.pinned.is_empty());
+    }
+
+    #[test]
+    fn live_display_reads_and_writes() {
+        assert_eq!(read("").overlay.live, LiveDisplay::TimeViewers);
+        for (text, display) in [
+            ("time", LiveDisplay::Time),
+            ("viewers", LiveDisplay::Viewers),
+            ("time+viewers", LiveDisplay::TimeViewers),
+            ("live", LiveDisplay::Live),
+            ("size", LiveDisplay::TimeViewers),
+        ] {
+            assert_eq!(read(&format!("[overlay]\nlive = \"{text}\"")).overlay.live, display);
+        }
+        assert_eq!(read("[overlay]\nlive = 1").overlay.live, LiveDisplay::TimeViewers);
+        let mut s = Settings::default();
+        s.overlay.live = LiveDisplay::Viewers;
+        let mut table = Table::new();
+        s.write_into(&mut table);
+        assert_eq!(table["overlay"]["live"].as_str(), Some("viewers"));
+        assert_eq!(Settings::read(&table, LANGUAGES), s);
     }
 
     #[test]
@@ -1686,11 +2124,11 @@ mod tests {
     fn unknown_bubble_kinds_are_dropped() {
         let a = bubbles(
             r#"
-            top-left = ["live", "fps", 3, "rec"]
-            bottom-right = ["source", "mode", "latency", "recording"]
+            top-left = ["chat", "fps", 3, "rec"]
+            bottom-right = ["source", "mode", "latency", "recording", "live"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Fps][..], &[], &[], &[Source, Mode, Latency, Rec]]);
+        assert_eq!(corners(&a), [&[Fps][..], &[], &[], &[Source, Mode, Latency, Rec, Lv]]);
     }
 
     #[test]
@@ -1702,13 +2140,13 @@ mod tests {
             bottom-right = ["source", "latency", "recording"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Fps, Mode][..], &[Latency], &[], &[Source, Rec]]);
+        assert_eq!(corners(&a), [&[Fps, Mode][..], &[Latency], &[], &[Source, Rec, Lv]]);
     }
 
     #[test]
     fn a_bubble_in_no_list_goes_to_the_bottom_right_in_kind_order() {
         let a = bubbles("top-left = [\"mode\"]\nbottom-right = [\"fps\"]");
-        assert_eq!(corners(&a), [&[Mode][..], &[], &[], &[Fps, Source, Latency, Rec]]);
+        assert_eq!(corners(&a), [&[Mode][..], &[], &[], &[Fps, Source, Latency, Rec, Lv]]);
         // An empty table, or lists that are not arrays, give the defaults.
         assert_eq!(bubbles(""), Arrangement::default());
         assert_eq!(bubbles("top-left = \"fps\"\nbottom-right = 2"), Arrangement::default());
@@ -1716,11 +2154,11 @@ mod tests {
 
     #[test]
     fn pinned_keeps_known_kinds_once_in_any_order() {
-        let list = "bottom-right = [\"source\", \"mode\", \"fps\", \"latency\", \"recording\"]\n";
+        let list = "bottom-right = [\"source\", \"mode\", \"fps\", \"latency\", \"recording\", \"live\"]\n";
         let a = bubbles(&format!(
-            "{list}pinned = [\"latency\", \"live\", \"source\", \"latency\", 1]"
+            "{list}pinned = [\"live\", \"latency\", \"chat\", \"source\", \"latency\", 1]"
         ));
-        assert_eq!(a.pinned, [Source, Latency]);
+        assert_eq!(a.pinned, [Source, Latency, Lv]);
         assert_eq!(corners(&a), corners(&Arrangement::default()));
         assert!(bubbles(&format!("{list}pinned = \"fps\"")).pinned.is_empty());
     }
@@ -1730,7 +2168,7 @@ mod tests {
         let mut s = Settings::default();
         s.overlay.fps = FpsDisplay::Nominal;
         s.overlay.bubbles = Arrangement {
-            corners: [vec![Latency], vec![Rec], vec![Mode, Source], vec![Fps]],
+            corners: [vec![Latency], vec![Rec], vec![Mode, Source], vec![Lv, Fps]],
             pinned: vec![Mode, Fps],
         };
         let mut table = parse("[overlay]\nlater = 1\n[overlay.bubbles]\ncenter = [\"x\"]");
@@ -1741,7 +2179,7 @@ mod tests {
         assert_eq!(names("top-left"), ["latency"]);
         assert_eq!(names("top-right"), ["recording"]);
         assert_eq!(names("bottom-left"), ["mode", "source"]);
-        assert_eq!(names("bottom-right"), ["fps"]);
+        assert_eq!(names("bottom-right"), ["live", "fps"]);
         assert_eq!(names("pinned"), ["mode", "fps"]);
         assert_eq!(names("center"), ["x"]);
         assert_eq!(written["overlay"]["later"].as_integer(), Some(1));
@@ -1753,9 +2191,12 @@ mod tests {
         Settings::default().write_into(&mut table);
         let b = &table["overlay"]["bubbles"];
         let names = |key: &str| -> Vec<&str> { b[key].as_array().unwrap().iter().filter_map(Value::as_str).collect() };
-        assert_eq!(names("bottom-right"), ["source", "mode", "fps", "latency", "recording"]);
+        assert_eq!(
+            names("bottom-right"),
+            ["source", "mode", "fps", "latency", "recording", "live"]
+        );
         assert!(names("top-left").is_empty());
-        assert_eq!(names("pinned"), ["recording"]);
+        assert_eq!(names("pinned"), ["recording", "live"]);
     }
 
     #[test]
@@ -2158,10 +2599,10 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         s.hotkeys.screenshot = String::new();
         s.hotkeys.record = "Alt+F10".into();
         s.hotkeys.recording_screenshot = "Alt+F10".into();
-        let mut table = parse("[hotkeys]\nlive = \"Ctrl+F11\"\n[screenshot]\nformat = \"png\"");
+        let mut table = parse("[hotkeys]\nchat = \"Ctrl+F11\"\n[screenshot]\nformat = \"png\"");
         s.write_into(&mut table);
         let written: Table = toml::to_string(&table).unwrap().parse().unwrap();
-        assert_eq!(written["hotkeys"]["live"].as_str(), Some("Ctrl+F11"));
+        assert_eq!(written["hotkeys"]["chat"].as_str(), Some("Ctrl+F11"));
         assert_eq!(written["hotkeys"]["screenshot"].as_str(), Some(""));
         assert_eq!(written["hotkeys"]["record"].as_str(), Some("Alt+F10"));
         assert_eq!(written["hotkeys"]["recording_screenshot"].as_str(), Some("Alt+F10"));
@@ -2485,5 +2926,385 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         assert_eq!(written["recording"]["bitrate"].as_integer(), Some(25));
         assert_eq!(written["recording"]["sources"][1]["kind"].as_str(), Some("app"));
         assert_eq!(Settings::read(&written, LANGUAGES), s);
+    }
+
+    fn live(text: &str) -> Live {
+        read(&format!("[live]\n{text}")).live
+    }
+
+    fn streaming(text: &str) -> Streaming {
+        read(&format!("[streaming]\n{text}")).streaming
+    }
+
+    #[test]
+    fn a_file_without_live_reads_every_default() {
+        // Rule 6: a file from spec #9; the live's device is the preview's, System on.
+        let s = read("[recording]\nsource = \"screen\"\nsystem = false\nbitrate = 80");
+        assert_eq!(s.live, Live::default());
+        assert_eq!(s.streaming, Streaming::default());
+        let l = &s.live;
+        assert_eq!(
+            (l.category, l.source, l.link),
+            (LiveCategory::Source, RecordSource::Device, LiveLink::Ipv4)
+        );
+        assert_eq!(l.device, "");
+        assert!(l.system && !l.title_bar);
+        assert_eq!(
+            (l.mode.as_deref(), l.resolution, l.fps, l.bitrate),
+            (None, None, None, None)
+        );
+        assert_eq!((l.system_volume, l.viewer_limit, l.password.as_str()), (100, 0, ""));
+        assert!(l.exclude.is_empty() && l.sources.is_empty() && l.openings.is_empty());
+        let st = &s.streaming;
+        assert_eq!((st.port, st.upnp, st.public_address.as_str()), (8787, true, ""));
+        assert_eq!(s.hotkeys.live, "Ctrl+Shift+F9");
+        assert_eq!(s.hotkeys.live_screenshot, "");
+        // Tables of the wrong type are missing too.
+        assert_eq!(read("live = 3\nstreaming = \"x\"").live, Live::default());
+        assert_eq!(read("live = 3\nstreaming = \"x\"").streaming, Streaming::default());
+
+        let mut table = Table::new();
+        Settings::default().write_into(&mut table);
+        let l = &table["live"];
+        assert_eq!(l["mode"].as_str(), Some("native"));
+        assert_eq!(l["resolution"].as_str(), Some("native"));
+        assert_eq!(l["bitrate"].as_str(), Some("auto"));
+        assert_eq!(l["link"].as_str(), Some("ipv4"));
+        assert_eq!(l["viewer_limit"].as_integer(), Some(0));
+        assert_eq!(table["streaming"]["port"].as_integer(), Some(8787));
+        assert_eq!(table["hotkeys"]["live"].as_str(), Some("Ctrl+Shift+F9"));
+        assert_eq!(table["hotkeys"]["live_screenshot"].as_str(), Some(""));
+        assert_eq!(Settings::read(&table, LANGUAGES), Settings::default());
+    }
+
+    #[test]
+    fn live_values() {
+        let l = live(
+            r#"
+            category = "access"
+            source = "screen"
+            device = "mf:a"
+            screen = "\\\\?\\DISPLAY#AOC2402"
+            portal_token = "tok"
+            title_bar = true
+            mode = "1280x720@30"
+            resolution = 720
+            fps = 30
+            bitrate = 50
+            system = false
+            system_volume = 70
+            exclude = ["Discord"]
+            link = "local"
+            viewer_limit = 5
+            password = "s3cret"
+            [[live.sources]]
+            kind = "input"
+            id = "{0.0.1}.{card}"
+            name = "HDMI"
+            volume = 90
+            "#,
+        );
+        assert_eq!(
+            (l.category, l.source, l.link),
+            (LiveCategory::Access, RecordSource::Screen, LiveLink::Local)
+        );
+        assert_eq!((l.device.as_str(), l.portal_token.as_str()), ("mf:a", "tok"));
+        assert_eq!(l.screen, r"\\?\DISPLAY#AOC2402");
+        assert!(l.title_bar && !l.system);
+        assert_eq!(l.mode.as_deref(), Some("1280x720@30"));
+        assert_eq!((l.resolution, l.fps, l.bitrate), (Some(720), Some(30), Some(50)));
+        assert_eq!((l.system_volume, l.viewer_limit), (70, 5));
+        assert_eq!(l.exclude, ["discord"]);
+        assert_eq!(l.password, "s3cret");
+        assert_eq!(
+            l.sources,
+            [AudioSource {
+                kind: AudioSourceKind::Input,
+                id: "{0.0.1}.{card}".into(),
+                name: "HDMI".into(),
+                volume: 90
+            }]
+        );
+        assert_eq!(live("category = \"quality\"").category, LiveCategory::Quality);
+        assert_eq!(live("link = \"ipv6\"").link, LiveLink::Ipv6);
+        assert_eq!(
+            live("mode = \"1920x1080@59.94\"").mode.as_deref(),
+            Some("1920x1080@59.94")
+        );
+        // Numbers as text are read too.
+        let l = live("bitrate = \"1\"\nviewer_limit = \"10\"");
+        assert_eq!((l.bitrate, l.viewer_limit), (Some(1), 10));
+    }
+
+    #[test]
+    fn live_source_and_audio_keys_follow_the_recording_rules() {
+        // Rule 1: as [recording]'s rules 2–6.
+        let l = live(
+            r#"
+            source = "window"
+            resolution = 900
+            fps = 50
+            system_volume = 150
+            exclude = ["Spotify", "", "spotify", 3]
+            screen = 7
+            [[live.sources]]
+            kind = "speaker"
+            id = "x"
+            [[live.sources]]
+            kind = "app"
+            id = "chrome"
+            volume = -4
+            [[live.sources]]
+            kind = "app"
+            id = "chrome"
+            "#,
+        );
+        assert_eq!(l.source, RecordSource::Device);
+        assert_eq!((l.resolution, l.fps), (None, None));
+        assert_eq!(l.system_volume, 100);
+        assert_eq!(l.exclude, ["spotify"]);
+        assert_eq!(l.screen, "");
+        assert_eq!(l.sources.len(), 1);
+        assert_eq!((l.sources[0].id.as_str(), l.sources[0].volume), ("chrome", 0));
+        let mut text = String::new();
+        for n in 0..9 {
+            text.push_str(&format!("[[live.sources]]\nkind = \"input\"\nid = \"mic{n}\"\n"));
+        }
+        assert_eq!(read(&text).live.sources.len(), RECORD_SOURCES_LIMIT);
+        // The known apps stay in [[recording.apps]]: [live] has no apps list.
+        let s = read("[[live.apps]]\nkey = \"x\"\nname = \"X\"");
+        assert!(s.recording.apps.is_empty());
+    }
+
+    #[test]
+    fn live_unknown_choices_take_their_default() {
+        // Rule 2.
+        let l = live("category = \"video\"\nlink = \"ipv5\"\nbitrate = 51\nviewer_limit = 4");
+        assert_eq!((l.category, l.link), (LiveCategory::Source, LiveLink::Ipv4));
+        assert_eq!((l.bitrate, l.viewer_limit), (None, 0));
+        let bitrate = |value: &str| live(&format!("bitrate = {value}")).bitrate;
+        assert_eq!(bitrate("0"), None);
+        assert_eq!(bitrate("-1"), None);
+        assert_eq!(bitrate("6.5"), None);
+        assert_eq!(bitrate("\"auto\""), None);
+        assert_eq!(bitrate("\"fast\""), None);
+        let limit = |value: &str| live(&format!("viewer_limit = {value}")).viewer_limit;
+        for n in [1, 2, 3, 5, 10] {
+            assert_eq!(limit(&n.to_string()), n);
+        }
+        assert_eq!(limit("-1"), 0);
+        assert_eq!(limit("20"), 0);
+        assert_eq!(limit("true"), 0);
+        let mode = |value: &str| live(&format!("mode = {value}")).mode;
+        assert_eq!(mode("\"native\""), None);
+        assert_eq!(mode("\"auto-max-fps\""), None);
+        assert_eq!(mode("\"1920x1080\""), None);
+        assert_eq!(mode("\"1920x1080@\""), None);
+        assert_eq!(mode("\"0x1080@60\""), None);
+        assert_eq!(mode("\"1920x1080@0\""), None);
+        assert_eq!(mode("\"1920x1080@60.\""), None);
+        assert_eq!(mode("\"1920x1080@59.9401\""), None);
+        assert_eq!(mode("\"1920x-1@60\""), None);
+        assert_eq!(mode("\"axb@60\""), None);
+        assert_eq!(mode("60"), None);
+        assert_eq!(mode("\" 1280x720@60 \"").as_deref(), Some("1280x720@60"));
+    }
+
+    #[test]
+    fn live_password_is_kept_as_written_up_to_256_bytes() {
+        // Rule 3.
+        assert_eq!(live("password = \" a b \"").password, " a b ");
+        assert_eq!(live("password = 1234").password, "");
+        let long = "x".repeat(300);
+        assert_eq!(
+            live(&format!("password = \"{long}\"")).password.len(),
+            LIVE_PASSWORD_MAX
+        );
+        // "é" is two bytes: 255 x then é would end at 257, so it is cut before it.
+        let text = format!("{}é", "x".repeat(255));
+        let cut = live(&format!("password = \"{text}\"")).password;
+        assert_eq!(cut, "x".repeat(255));
+        let fits = format!("{}é", "x".repeat(254));
+        assert_eq!(live(&format!("password = \"{fits}\"")).password, fits);
+    }
+
+    #[test]
+    fn live_openings_rule() {
+        // Rule 4.
+        let l = live(
+            r#"
+            [[live.openings]]
+            kind = "port"
+            router = "http://192.168.0.1:5000/ctl/IPConn"
+            id = "8787"
+            client = "192.168.0.10"
+            [[live.openings]]
+            kind = "mapping"
+            router = "http://r"
+            id = "1"
+            [[live.openings]]
+            kind = "pinhole"
+            router = ""
+            id = "5"
+            [[live.openings]]
+            kind = "pinhole"
+            router = "http://[fe80::1]:5000/ctl/v6"
+            id = ""
+            [[live.openings]]
+            kind = "pinhole"
+            router = "http://[fe80::1]:5000/ctl/v6"
+            id = "17"
+            "#,
+        );
+        assert_eq!(
+            l.openings,
+            [
+                Opening {
+                    kind: OpeningKind::Port,
+                    router: "http://192.168.0.1:5000/ctl/IPConn".into(),
+                    id: "8787".into(),
+                    client: "192.168.0.10".into()
+                },
+                Opening {
+                    kind: OpeningKind::Pinhole,
+                    router: "http://[fe80::1]:5000/ctl/v6".into(),
+                    id: "17".into(),
+                    client: String::new()
+                },
+            ]
+        );
+        assert!(live("openings = 3").openings.is_empty());
+        assert!(live("openings = [1, \"a\"]").openings.is_empty());
+    }
+
+    #[test]
+    fn streaming_port_rule() {
+        // Rule 5.
+        let port = |value: &str| streaming(&format!("port = {value}")).port;
+        assert_eq!(port("1024"), 1024);
+        assert_eq!(port("65535"), 65535);
+        assert_eq!(port("\"9000\""), 9000);
+        assert_eq!(port("1023"), 8787);
+        assert_eq!(port("65536"), 8787);
+        assert_eq!(port("0"), 8787);
+        assert_eq!(port("-80"), 8787);
+        assert_eq!(port("8080.5"), 8787);
+        assert_eq!(port("\"http\""), 8787);
+        assert!(!streaming("upnp = false").upnp);
+        assert!(streaming("upnp = \"no\"").upnp);
+    }
+
+    #[test]
+    fn streaming_public_address_rule() {
+        // Rule 5 with data-model.md's host name rule.
+        let address = |value: &str| streaming(&format!("public_address = {value}")).public_address;
+        for kept in [
+            "203.0.113.7",
+            "me.duckdns.org",
+            "a.b",
+            "x-1.example-2.net",
+            "123.example",
+            "",
+        ] {
+            assert_eq!(address(&format!("\"{kept}\"")), kept, "{kept}");
+        }
+        let label = "a".repeat(63);
+        let long = format!("{label}.{label}.{label}.{}", "a".repeat(61));
+        assert_eq!(long.len(), 253);
+        assert_eq!(address(&format!("\"{long}\"")), long);
+        for refused in [
+            "localhost",
+            "-me.duckdns.org",
+            "me-.duckdns.org",
+            "me..org",
+            ".org",
+            "org.",
+            "me_1.example.com",
+            "2001:db8::1",
+            "http://me.example.com",
+            "me.example.com:8787",
+            "ação.example",
+        ] {
+            assert_eq!(address(&format!("\"{refused}\"")), "", "{refused}");
+        }
+        assert_eq!(address(&format!("\"{long}a\"")), "");
+        assert_eq!(address("42"), "");
+        assert!(is_public_address("10.0.0.1"));
+        assert!(!is_public_address(""));
+    }
+
+    #[test]
+    fn live_hotkeys() {
+        let keys = read("[hotkeys]\nlive = \"Ctrl+F9\"\nlive_screenshot = \"Ctrl+Shift+F8\"").hotkeys;
+        assert_eq!(
+            (keys.live.as_str(), keys.live_screenshot.as_str()),
+            ("Ctrl+F9", "Ctrl+Shift+F8")
+        );
+        // Cleared is kept; not text takes the default.
+        assert_eq!(read("[hotkeys]\nlive = \"\"").hotkeys.live, "");
+        assert_eq!(read("[hotkeys]\nlive = 9").hotkeys.live, "Ctrl+Shift+F9");
+        assert_eq!(read("[hotkeys]\nlive_screenshot = 9").hotkeys.live_screenshot, "");
+    }
+
+    #[test]
+    fn live_and_streaming_round_trip_with_unknown_keys() {
+        let mut s = Settings::default();
+        let l = &mut s.live;
+        l.category = LiveCategory::Quality;
+        l.source = RecordSource::Screen;
+        l.device = C920.into();
+        l.screen = r"\\?\DISPLAY#AOC2402".into();
+        l.portal_token = "token".into();
+        l.title_bar = true;
+        l.mode = Some("1280x720@60".into());
+        l.resolution = Some(1080);
+        l.fps = Some(60);
+        l.bitrate = Some(12);
+        l.system = false;
+        l.system_volume = 30;
+        l.exclude = vec!["discord".into()];
+        l.sources = vec![AudioSource {
+            kind: AudioSourceKind::App,
+            id: "spotify".into(),
+            name: "Spotify".into(),
+            volume: 40,
+        }];
+        l.link = LiveLink::Ipv6;
+        l.viewer_limit = 3;
+        l.password = "pa ss \"quoted\"".into();
+        l.openings = vec![
+            Opening {
+                kind: OpeningKind::Port,
+                router: "http://192.168.0.1:5000/ctl/IPConn".into(),
+                id: "8787".into(),
+                client: "192.168.0.10".into(),
+            },
+            Opening {
+                kind: OpeningKind::Pinhole,
+                router: "http://[fe80::1]:5000/ctl/v6".into(),
+                id: "17".into(),
+                client: "2001:db8::10".into(),
+            },
+        ];
+        s.streaming = Streaming {
+            port: 9000,
+            upnp: false,
+            public_address: "me.duckdns.org".into(),
+        };
+        s.hotkeys.live = "Alt+F9".into();
+        s.hotkeys.live_screenshot = "Alt+F9".into();
+        s.overlay.live = LiveDisplay::Live;
+        let mut table = parse("[live]\nfuture = \"kept\"\n[streaming]\nlater = { a = 1 }");
+        s.write_into(&mut table);
+        let written: Table = toml::to_string(&table).unwrap().parse().unwrap();
+        assert_eq!(written["live"]["future"].as_str(), Some("kept"));
+        assert_eq!(written["streaming"]["later"]["a"].as_integer(), Some(1));
+        assert_eq!(written["live"]["mode"].as_str(), Some("1280x720@60"));
+        assert_eq!(written["live"]["bitrate"].as_integer(), Some(12));
+        assert_eq!(written["live"]["openings"][1]["kind"].as_str(), Some("pinhole"));
+        assert_eq!(written["streaming"]["port"].as_integer(), Some(9000));
+        assert_eq!(Settings::read(&written, LANGUAGES), s);
+        // The recording's choices stay apart.
+        assert_eq!(Settings::read(&written, LANGUAGES).recording, Recording::default());
     }
 }

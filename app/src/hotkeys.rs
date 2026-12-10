@@ -594,6 +594,7 @@ mod tests {
             screenshot: screenshot.into(),
             recording_screenshot: String::new(),
             record: record.into(),
+            ..settings::Hotkeys::default()
         }
     }
 

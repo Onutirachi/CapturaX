@@ -475,9 +475,9 @@ export component InfoBubbles inherits Rectangle {
     in property <bool> instant;
     // Per kind: its corner (0 top left, 1 top right, 2 bottom left, 3 bottom right), its place in
     // that corner's list from 0, and whether it shows also while the controls are hidden.
-    in property <[int]> bubble-corner: [3, 3, 3, 3, 3];
-    in property <[int]> bubble-rank: [0, 1, 2, 3, 4];
-    in property <[bool]> bubble-pinned: [false, false, false, false, true];
+    in property <[int]> bubble-corner: [3, 3, 3, 3, 3, 3];
+    in property <[int]> bubble-rank: [0, 1, 2, 3, 4, 5];
+    in property <[bool]> bubble-pinned: [false, false, false, false, true, true];
     // Where the toolbar dock and the side docks stand while shown, in this element's coordinates
     // (the video area's); a zero size for none.
     in property <NoticeBox> toolbar-box;
