@@ -1,14 +1,15 @@
 <!--
 Sync Impact Report
-- Version: 1.1.1 -> 1.2.0 (MINOR: guidance expanded)
-- Modified: III. One Native Media Pipeline (the preview's audio may leave GStreamer on Linux too,
-  through PipeWire directly, as on Windows through WASAPI; the audio input is part of that path,
-  so the bullet now says "video capture" stays in GStreamer)
+- Version: 1.2.0 -> 1.3.0 (MINOR: guidance expanded)
+- Modified: V. Private and Safe by Design (the allowed network traffic gains the lookup of the
+  PC's own public address for a live's link, by STUN, only when the link is shown or a live
+  starts and neither the router (UPnP) nor the settings give it; the user's server answers it
+  once it exists)
 - Added sections: none. Removed sections: none.
 - Templates: plan-template.md, spec-template.md, tasks-template.md need no change.
-- Follow-up: none; specs/20261113-103922-preview-audio plan no longer needs a deviation.
-- Source: maintainer decision, 2026-11-13, from the stack spike's Linux findings (GStreamer's
-  PipeWire elements hang on stop and starve).
+- Follow-up: specs/20261210-141616-direct-link FR-013 uses the lookup.
+- Source: maintainer decision, 2026-12-10: a user must not have to find and type their own public
+  address; the maintainer's own router does not answer UPnP while its port is forwarded by hand.
 -->
 
 # CapturaX Constitution
@@ -86,8 +87,11 @@ boundaries.
 ### V. Private and Safe by Design
 
 - No telemetry, analytics or crash reporting that sends data anywhere. The only network
-  traffic is: streams the user starts, the server the user configures, and the update check,
-  which the user can turn off.
+  traffic is: streams the user starts, the server the user configures, the update check,
+  which the user can turn off, and the lookup of the PC's own public address for a live's
+  link (a STUN request to a well-known server, sending nothing else), made only when the
+  user shows the link or starts a live and neither the router nor the user's settings give
+  that address. When the user's server exists, it answers that lookup instead.
 - Network-facing code (direct-link server, viewer page, signaling server) is read-only toward
   the host: fixed routes, no file access derived from URLs, no remote control of the app,
   request and connection limits, restrictive security headers. Viewers need no account.
@@ -187,4 +191,4 @@ starting from a fresh context.
 - Every plan MUST include a constitution check, and every pull request review MUST verify
   compliance. Deviations MUST be documented in the plan with a justification.
 
-**Version**: 1.2.0 | **Ratified**: 2026-10-26 | **Last Amended**: 2026-11-13
+**Version**: 1.3.0 | **Ratified**: 2026-10-26 | **Last Amended**: 2026-12-10
