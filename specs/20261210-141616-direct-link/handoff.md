@@ -4,14 +4,32 @@
 
 ## State
 
-The spec is committed. `/speckit-plan` wrote plan.md, research.md (R1–R20, probes P1–P6),
-data-model.md, contracts/ (http, live, platform, settings-file, stats) and quickstart.md, and
-changed spec FR-008 (Linux portal casts) and SC-007 (UPnP tested on a fake router); all
-committed after the maintainer's review. Also committed on this branch: the constitution
-amendment 1.3.0 and the recording's wasapi2sink note. `/speckit-tasks` wrote tasks.md (78 tasks,
-T001–T078), committed. Nothing is pushed.
+Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011, T012 and
+T016 are built and committed (pure, nothing wired). Nothing is pushed.
 
-## Done in the last session (2026-12-10, `/speckit-implement` T001 and the agent's probes)
+## Done in the last session (2026-12-10, Phase 2: T011, T012, T016)
+
+- T011: `Live` (`[live]`), `Opening`, `Streaming` (`[streaming]`), `hotkeys.live` /
+  `live_screenshot`, `overlay.live` (`LiveDisplay`) and `BubbleKind::Live` in
+  `crates/settings`, with the contract's read rules 1–6 and tests (84 in the crate). `mode` keeps
+  only the `WxH@F` form (checked as the capture crate's `ModeChoice` reads it) and stays text;
+  the app matches it against the device's modes later (T033). `is_public_address` is public for
+  the settings field (T034). The bubble arrays are now six wide (the Slint layout already
+  reserved index 5; Live has no value yet, so it never shows); app tests updated.
+- T012: `live_auto_kbps` and `mbps_per_viewer` in `crates/record/src/bitrate.rs`.
+- T016: `Chunker` and `KeyWindow` in `crates/live/src/chunks.rs`, `pub type Bytes = Arc<[u8]>`.
+  Two changes to the task text (tasks.md updated): a chunk's `duration` is the video samples'
+  total from its `trun` (waiting for the next chunk's `tfdt` would hold every chunk back about
+  100 ms); an audio-only fragment (isofmp4mux's last) is a chunk at the previous chunk's end with
+  duration 0. The test stream `crates/live/tests/data/stream-x264.mp4` (640×360 at 30 fps, 10 s,
+  678 KB) is made by `gst-launch-1.0` until T015 replaces it with the `Recorder`'s output.
+- Found while making that stream (recorded in probes.md, P2): `x264enc key-int-max=30` (GOP of
+  exactly 1 s) through `isofmp4mux` gives two key frames a second (x264's GOP and the muxer's key
+  requests out of step); with a GOP of 2 s the muxer's requests alone give one every second.
+- fmt, clippy and `cargo test --workspace` pass on Windows. Not run on CachyOS: no Linux code
+  changed (the Phase 2 checkpoint runs both systems).
+
+## Done the session before (T001–T004, T006, T008, T009)
 
 - T001: `crates/live` (empty modules), workspace member, `app` dependency, the platform boundary
   test covers it; fmt, clippy, tests pass on Windows and CachyOS; `cargo deny` passes.
@@ -80,10 +98,15 @@ T001–T078), committed. Nothing is pushed.
 - Whether to commit the spike's code on `spike/live-delay` (reference only, never merged) or drop
   the worktree `D:\Arquivos\Projetos\CapturaX-spike`; the plan took what it needed. Keep it at
   least until probe P1b (T005), which reuses its server and page.
+- T013: the live GOP. The task says GOP = 1 s; with x264 that doubles the key frames through
+  `isofmp4mux` (probes.md, P2). Choose in T013: a 2 s GOP that leaves the key frames to the
+  muxer's requests (AMF already relies on them), or 1 s after checking the doubled key frames do
+  no harm (each extra key frame costs bitrate).
 
 ## Next step
 
 1. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
    Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
    (P6, captures the screen) in the same sitting if possible.
-2. Phase 2 from T011 (T011, T012, T016, T019, T020 do not wait for the probes left).
+2. Phase 2 goes on with T019 (embedded page) and T020 (viewers), which do not wait for the
+   probes left; then T017 (HLS, after T016) and T021 (events). T013 after the GOP choice above.
