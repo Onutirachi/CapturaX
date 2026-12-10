@@ -31,31 +31,35 @@ LL-HLS only (about 4 s, SC-004's 1 s fails); MPEG-TS over HTTP played by mpegts.
 remuxer the page would carry; MSE plays fMP4 directly); separate audio and video streams
 (two SourceBuffers to keep aligned, no gain).
 
-## R2. The muxer: `mp4mux` in streamable fragmented mode — **to probe (P1)**
+## R2. The muxer: `isofmp4mux` (gst-plugins-rs `isobmff`) — probed (P1a)
 
-**Decision**: `mp4mux streamable=true fragment-duration=100` into an `appsink`, the element the
-recording already uses (`isomp4`, gst-plugins-good). The server splits its output into boxes and
-groups each `moof` with the `mdat` after it (the spike's parser, R4).
+**Decision**: `isofmp4mux fragment-duration=1000000000 chunk-duration=100000000` into an
+`appsink`, the element the spike measured. Its output is R4's shape: `ftyp` + `moov`, then at
+each 1 s fragment a `styp`, and every 100 ms one `moof` holding **both** tracks' `traf`s with one
+`mdat`. It asks the encoder for a key frame at each fragment start (a `force-key-unit` event
+upstream), so every fragment opens on a key chunk whatever the encoder's own GOP does.
 
-P1 checks, with test sources and then the ezcap: chunks every ~100 ms with both tracks, a `tfdt`
-in every `traf`, the sync flag on the first video sample of each key chunk, no box larger than
-the chunk; playback through MSE in Chrome, Edge and Firefox and through ManagedMediaSource on the
-iPhone (muxed audio and video in one SourceBuffer); the HLS fallback cut from it on the iPhone;
-and the delay against the spike's 0.5 s with the PC clock page.
+It is in the Windows GStreamer installer and in Arch's `extra` repository as
+`gst-plugin-isobmff` (a split package of gst-plugins-rs, MPL-2.0, GPL-3.0 compatible); the plan's
+earlier "not packaged for CachyOS" came from looking for an `fmp4` package. The CachyOS test PC
+installs it (maintainer, 2026-12-10); the bundling spec ships it with GStreamer (constitution VI),
+and the app's Linux requirements list it.
 
-**If P1 fails**: `isofmp4mux chunk-duration=100000000 fragment-duration=1000000000`, the element
-the spike measured (gst-plugins-rs `fmp4`). It is in the Windows GStreamer installer but not
-packaged for CachyOS (checked 2026-12-10: no `gst-plugin-fmp4` in its repositories); the app
-would then need it built and shipped on Linux (the bundling spec ships GStreamer anyway,
-constitution VI), and development on CachyOS would build it from gst-plugins-rs.
+P1a (measurements/probes.md) found that `mp4mux streamable=true fragment-duration=100`, the
+recording's muxer and the first choice here, writes **one `moof` per track** (video every 100 ms,
+audio every 85 ms, interleaved), never both tracks in one chunk; it also holds each chunk about
+80 ms after its last frame against about 30 ms for `isofmp4mux` (P2), and it sends no key frame
+requests, which AMF needs (R3). P1b still checks playback through MSE in Chrome, Edge and Firefox,
+ManagedMediaSource on the iPhone (muxed audio and video in one SourceBuffer), the HLS fallback cut
+from it on the iPhone, and the delay against the spike's 0.5 s with the PC clock page.
 
-**Rationale**: `mp4mux` exists on both systems today, already runs in the app, and the
-recording's work on it (AAC priming, B-frames off, the video starting at zero: recording R4)
-applies unchanged. B-frames stay off, so no edit list is needed.
+**Rationale**: the shape R4 and R5 need, the lower delay, and key frames on time on every
+encoder. B-frames stay off (R3), so no composition offsets; the recording keeps `mp4mux`
+(recording R4) and is unchanged.
 
-**Alternatives**: `isofmp4mux` first (CMAF by design, measured by the spike, but missing on
-Linux); a muxer of our own (custom media code, constitution III: not justified while a GStreamer
-element does it).
+**Alternatives**: `mp4mux streamable` (P1a: per-track fragments, ~50 ms more delay, the app
+would have to regroup fragments and request key frames itself); a muxer of our own (custom media
+code, constitution III: not justified while a GStreamer element does it).
 
 ## R3. The live pipeline in `crates/record`
 
@@ -65,7 +69,7 @@ element does it).
 appsrc(video) ! [scale/rate to the plan, R10] ! [range to limited] ! encoder(live) ! h264parse ─┐
 appsrc(source) ! volume ─┐                                                                     │
 … one per source …       ├ audiomixer ! avenc_aac(128k) ! aacparse ────────────────────────────┤
-                         ┘                       mp4mux streamable fragment-duration=100 ! appsink
+                         ┘    isofmp4mux fragment-duration=1 s chunk-duration=100 ms ! appsink
 ```
 
 - `Output::File(path)` is today's recording; `Output::Stream(on_chunk)` ends in an `appsink`
@@ -83,7 +87,12 @@ appsrc(source) ! volume ─┐                                                  
   no B-frames, GOP = 1 s, plus each encoder's low-delay switch: NVENC `zerolatency=true
   rc-lookahead=0`, AMF `usage=ultra-low-latency`, QSV `low-latency=true`, VA `target-usage`
   unchanged with `b-frames=0`, x264 `tune=zerolatency` (no lookahead; x264's
-  `sliced-threads=true` stays). The spike ran NVENC with these settings at 0.5 s.
+  `sliced-threads=true` stays). The spike ran NVENC with these settings at 0.5 s. P2 checked
+  them (measurements/probes.md): every property exists; NVENC and x264 honor GOP = 1 s with no
+  B-frames; **AMF in `ultra-low-latency` ignores `gop-size`** and gets its key frames from the
+  muxer's requests (R2), and without `ultra-low-latency` it does not keep 1080p60 in real time on
+  the iGPU (3.5 s and growing), so the switch is required, not a preference. QSV and VA were not
+  available to test and keep the settings above.
 - The **still** for the live screenshot is the recording's (`Recorder::still`, FR-036).
 
 The type is still `Recorder`; the app holds two (one recording, one live). The name stays: the
@@ -458,16 +467,17 @@ case); the setup action is spec #13. The README's troubleshooting gains a line o
 | `getrandom` 0.3 | `crates/live` | viewer keys (R9) | already in the lock file |
 
 New `windows-sys` feature: `Win32_NetworkManagement_IpHelper`, `Win32_Networking_WinSock`
-(addresses and routes, R13). No new GStreamer plugin if P1 passes (`isomp4`, `videoscale`,
-`audiomixer`, `libav` already used); if it fails, `fmp4` (gst-plugins-rs, MPL-2.0, compatible)
-for the bundling spec. The viewer page's build uses `typescript` (Apache-2.0) as a development
+(addresses and routes, R13). One new GStreamer plugin: `isobmff` (`isofmp4mux`, gst-plugins-rs,
+MPL-2.0, compatible; Arch `gst-plugin-isobmff`, in the Windows installer) for the live's muxer
+(R2, P1a), to be shipped by the bundling spec; `videoscale`, `audiomixer`, `libav` are already
+used. The viewer page's build uses `typescript` (Apache-2.0) as a development
 dependency only (`viewer/package.json`), never shipped.
 
 ## Probes (first tasks)
 
 | Probe | Checks | Blocks |
 |---|---|---|
-| P1 | `mp4mux streamable` chunks: shape, `tfdt`, key flags, muxed A+V in Chrome, Firefox, iPhone (MMS and HLS fallback), delay vs the spike (R2) | the pipeline output, the chunker |
+| P1 | The muxer's chunks (P1a: `mp4mux` failed, `isofmp4mux` chosen): shape, `tfdt`, key flags, muxed A+V in Chrome, Firefox, iPhone (MMS and HLS fallback), delay vs the spike (R2) | the pipeline output, the chunker |
 | P2 | Encoder low-delay settings on NVENC, AMF (iGPU), x264, NVENC on Linux: start time, chunk latency (R3) | `configure_live` |
 | P3 | Dual-stack socket on Windows and CachyOS: IPv4 and IPv6 clients reach `[::]:8787`; the Windows firewall prompt (R6, R19) | the server's bind |
 | P4 | UPnP against a fake IGD on 127.0.0.1 (automated; no real UPnP router is available, maintainer 2026-12-10) (R14) | the router openings |

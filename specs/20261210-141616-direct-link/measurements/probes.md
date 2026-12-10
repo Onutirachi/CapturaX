@@ -29,6 +29,16 @@ sources on Windows gives exactly R2's shape: `styp` at each 1 s fragment, then o
 (P2) also weigh on the muxer: `mp4mux` holds each chunk about 50 ms longer than `isofmp4mux`, and
 only `isofmp4mux` asks the encoder for key frames (which AMF needs).
 
+**Decision (maintainer, 2026-12-10)**: the live uses `isofmp4mux` (research R2 updated); the
+CachyOS test PC gets a full `pacman -Syu` and `gst-plugin-isobmff`.
+
+After the upgrade (kernel 7.3.8, NVIDIA 620.85.02, GStreamer 1.28.9, `gst-plugin-isobmff`
+0.15.4) and a reboot, `isofmp4mux` on CachyOS with NVENC 1080p60 gives R2's shape: `styp` each
+second, one `moof` with both `traf`s and one `mdat` every 100 ms (the last, at EOS, audio only),
+key chunks every 0.98–1.00 s. P2 there: NVENC first chunk 182 ms, encoder 4.7 ms, chunk 33.4
+(84) ms; x264 117 ms, 6.5 ms, 33.4 (80) ms. With x264 the first two key frames come one frame
+apart (the encoder's own and the muxer's request at the start): harmless.
+
 **CachyOS packaging**: `isofmp4mux` is in Arch's `extra` repository as `gst-plugin-isobmff`
 0.15.4 (a split package of gst-plugins-rs). The plan's "not packaged for CachyOS" came from looking
 for an `fmp4` package. It is not installed on the test PC, and installing it fails (404 and a bad

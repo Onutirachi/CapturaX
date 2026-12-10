@@ -6,7 +6,8 @@
 pub enum Output {
     /// Today's recording: a fragmented MP4 file.
     File(PathBuf),
-    /// The live: `mp4mux streamable=true fragment-duration=100` into an appsink (research R2).
+    /// The live: `isofmp4mux fragment-duration=1 s chunk-duration=100 ms` into an appsink
+    /// (research R2).
     /// `on_bytes` gets the muxer's output in order, on the streaming thread; it must not block.
     Stream { on_bytes: Arc<dyn Fn(&[u8]) + Send + Sync> },
 }

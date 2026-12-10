@@ -8,7 +8,7 @@
 
 The live is the recording's pipeline with another end. `crates/record` gains a stream output:
 the same `appsrc`s, feeder, encoder table and clock rules, but one mixed AAC track and
-`mp4mux streamable` cutting a fragmented MP4 into 100 ms chunks handed to the app instead of a
+`isofmp4mux` cutting a fragmented MP4 into 100 ms chunks handed to the app instead of a
 file (research R2, R3; probe P1). The app feeds it from the same taps as the recording: the
 source hub gains a third consumer, and a new screen hub shares Windows screen and window
 sessions between the recording and the live (R12).
@@ -81,10 +81,10 @@ justifications in Complexity Tracking.*
 |---|---|
 | I. Preview latency | The live taps the device after the decoder through the recording's leaky queue; scaling, encoding, muxing and serving run on their own threads; the present path is untouched. Budget and method: SC-001, measured on both systems with two viewers (quickstart, R18). |
 | II. Simple by default | One source per live. Defaults go live with the preview's device, its paired audio, automatic bitrate, UPnP on, no password, no limit. Network states are a word and a short card with the next action (Settings, Choose source, Try again). |
-| III. One native pipeline | Devices and Windows screens open once (R12); one encoding for every viewer (R1). Capture, encoding and muxing are GStreamer (`mp4mux`, R2). One clock for audio and video in one muxed stream. Hardware H.264 first, x264 fallback (R3). The chunker and HLS segmenter only regroup the muxer's boxes, justified below. |
+| III. One native pipeline | Devices and Windows screens open once (R12); one encoding for every viewer (R1). Capture, encoding and muxing are GStreamer (`isofmp4mux`, R2). One clock for audio and video in one muxed stream. Hardware H.264 first, x264 fallback (R3). The chunker and HLS segmenter only regroup the muxer's boxes, justified below. |
 | IV. Platform layer | Addresses and routes: `crates/platform/src/net.rs` (R13). UPnP and STUN are portable socket code in `crates/live`; the boundary test gains `crates/live`. Linux portal casts not shared: the degraded behavior is written in the spec's FR-008 (R12). |
 | V. Private and safe | Traffic: the live's own, UPnP to the local router, the STUN lookup only when Access is shown or a live starts and nothing else gives the address (1.3.0). Server read-only toward the PC: fixed routes, embedded files, no route that changes the app, limits, CSP and other headers (R6); the one `POST` only mints a read key, justified (R9). No account for viewers. |
-| VI. Portable | Settings and the router openings to clean up live in `capturax.toml`; the page is embedded in the binary. GStreamer elements used are already shipped (P1's fallback `fmp4` noted for the bundling spec). |
+| VI. Portable | Settings and the router openings to clean up live in `capturax.toml`; the page is embedded in the binary. GStreamer elements used are already shipped, except `isofmp4mux` (Arch `gst-plugin-isobmff`, R2) for the bundling spec. |
 | VII. Spec-driven, tested | Spec approved before this plan (2026-12-10). Pure logic unit tested; server integration tests; pipeline tests with test sources; manual checks listed. New dependencies justified (R20). |
 | Technology constraints | Rust; GStreamer; viewer page in HTML and TypeScript without a framework, shared with spec #11's server; H.264 for the live; up to 8 audio sources, the live's one track is the mix; texts in locale files (`app/lang`, `viewer/lang`). Direct link: the PC serves the stream (constitution "Live streaming"). |
 | Workflow | English; Conventional Commits without AI trailers; commits only after validation. |
@@ -98,7 +98,7 @@ device tap ─┐  (Consumer::Live, R12)          screen hub tap ─┐
             ▼                                                  ▼
 feeder ─▶ appsrc ! [videoscale] ! [range] ! H.264 (live settings) ! h264parse ─┐
 inputs ─▶ appsrc ! volume ─┬ audiomixer ! avenc_aac 128k ! aacparse ───────────┤
-                           ┘                 mp4mux streamable fragment=100ms ! appsink
+                           ┘    isofmp4mux fragment=1s chunk=100ms ! appsink
                                                                                │ bytes
 crates/live: Chunker ─▶ init + key chunks ─┬─▶ /live.mp4 per viewer (bounded queue)
                                            └─▶ HLS segments ─▶ /hls/live.m3u8, /hls/<n>.m4s
@@ -230,8 +230,9 @@ To confirm with the maintainer; written into the spec where they change it:
 - **Password**: one `POST /api/key` route, justified in R9; the password is kept as written in
   `capturax.toml`.
 - **Viewer page build**: TypeScript compiled by `tsc`, the output committed, CI checks it (R7).
-- **Muxer**: `mp4mux` (present on both systems) if P1 passes, else `isofmp4mux`, which CachyOS
-  does not package (R2).
+- **Muxer**: `isofmp4mux` (R2): probe P1a found `mp4mux streamable` writes one fragment per
+  track; `isofmp4mux` is packaged for Arch/CachyOS as `gst-plugin-isobmff` (maintainer,
+  2026-12-10).
 
 ## Complexity Tracking
 

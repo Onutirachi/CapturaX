@@ -19,20 +19,13 @@ T001–T078), committed. Nothing is pushed.
   `.gitattributes`). T009 (P5): address dumps in `crates/platform/tests/data/net/`; no global
   IPv6 on either PC, so the IPv6 pick has only a synthetic input; R13 and contracts/platform.md
   gained "not tentative".
-- T004 (P1a) and T006 (P2) run and recorded in [measurements/probes.md](measurements/probes.md),
-  **not checked off: they wait for the muxer decision below**.
-- Uncommitted: everything above. Commit after the maintainer validates.
-
-## Decision pending (maintainer)
-
-P1a failed: `mp4mux streamable` writes one `moof` per track (never both tracks in a chunk). P2
-adds: `mp4mux` holds a chunk ~90 ms vs ~39 ms for `isofmp4mux`; AMF in `ultra-low-latency`
-ignores `gop-size` and only gets periodic keys from `isofmp4mux`'s key requests. `isofmp4mux` is
-packaged for CachyOS as `gst-plugin-isobmff` (extra), but the test PC needs a full
-`pacman -Syu` before it installs. Options: (a) R2's fallback `isofmp4mux` (recommended), with
-the `-Syu` on the CachyOS PC and the bundling spec shipping `gst-plugin-isobmff`; (b) keep
-`mp4mux`, change R4's chunker to group per-track fragments and have the app request a key
-frame every second. Then T004/T006 are checked off, R2/R3 (and R4 for b) updated before T013.
+- T004 (P1a) and T006 (P2) run and recorded in [measurements/probes.md](measurements/probes.md).
+  P1a failed (`mp4mux streamable` writes one `moof` per track); the maintainer chose
+  `isofmp4mux` (2026-12-10): research R2, R3, R20, plan, contracts/live.md and tasks T005, T014,
+  T015 updated. AMF in `ultra-low-latency` ignores `gop-size` and relies on `isofmp4mux`'s key
+  requests (R3). The CachyOS test PC got a full `pacman -Syu` and `gst-plugin-isobmff`.
+- Committed: `feat(live): add the live crate`, `docs(direct-link): record probes P1a, P2, P4 and
+  P5`, and the muxer decision.
 
 ## Done in the session before (tasks)
 
@@ -87,8 +80,8 @@ frame every second. Then T004/T006 are checked off, R2/R3 (and R4 for b) updated
 
 ## Next step
 
-1. The maintainer validates and the T001/T008/T009 work and probes.md are committed.
-2. The muxer decision above; update R2/R3 (R4 for option b), check off T004 and T006.
-3. T002, T003 (setup), then the maintainer's grouped session: T005 (P1b, browsers and iPhone,
-   with the chosen muxer) and T007 (P3, Windows firewall prompt); T010 (P6, captures the screen)
-   in the same sitting if possible.
+1. T002, T003 (setup) by the agent.
+2. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
+   Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
+   (P6, captures the screen) in the same sitting if possible.
+3. Phase 2 from T011.
