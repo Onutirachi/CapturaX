@@ -1,0 +1,156 @@
+// The rows the panels share (the settings panel and the Record panel, recording plan "UI"): their
+// measures, a setting row's frame and the tabs over a list.
+import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
+
+// The measures every setting row shares (FR-034, the approved mockup page).
+export global Rows {
+    out property <length> height: 58px;
+    // The rows run the content's full width (the hover gradient reaches both edges); their text
+    // and controls keep this distance from them.
+    out property <length> pad: 24px;
+    out property <length> text: 15px;
+}
+
+// A setting row: no outline, a hairline under it (none under the category's last row), the soft
+// accent gradient while the pointer is over it, and while `flagged`: a notice's button led here
+// and this is what failed (recording FR-035b). The flag's light fades in a moment after it is set,
+// so a panel that opens with it shows first and then the row lights.
+export component Row inherits Rectangle {
+    in property <bool> hovered;
+    in property <bool> flagged;
+    in property <bool> last;
+
+    // The flag's light is on: set 450 ms after `flagged`, cleared with it.
+    property <bool> lit;
+    changed flagged => {
+        if (!self.flagged) {
+            self.lit = false;
+        }
+    }
+
+    Timer {
+        interval: 450ms;
+        running: root.flagged && !root.lit;
+        triggered => { root.lit = true; }
+    }
+
+    Rectangle {
+        background: @linear-gradient(90deg, Theme.c.accent-soft 0%, Theme.c.accent-soft.transparentize(1) 75%);
+        opacity: root.hovered ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
+    }
+
+    Rectangle {
+        background: @linear-gradient(90deg, Theme.c.accent-soft 0%, Theme.c.accent-soft.transparentize(1) 75%);
+        opacity: root.lit && !root.hovered ? 1 : 0;
+        animate opacity { duration: 400ms; easing: ease-out; }
+    }
+
+    if !root.last: Rectangle {
+        y: parent.height - self.height;
+        height: 1px;
+        background: Theme.c.hover;
+    }
+
+    @children
+}
+
+// Tabs over a list (the settings Audio category's Inputs and Outputs, the Record panel's source
+// kinds): the names in a row, the chosen one in the text tone over an accent bar, a hairline under
+// them all. One Tab stop; Left and Right (Home, End too) switch; a click chooses a tab.
+export component Tabs inherits Rectangle {
+    in property <[string]> tabs;
+    in-out property <int> current;
+    // What the tabs choose between, for screen readers.
+    in property <string> label;
+    // False keeps it out of the Tab order (another category shows).
+    in property <bool> focusable: true;
+
+    function choose(index: int) {
+        if (index >= 0 && index < root.tabs.length) {
+            root.current = index;
+        }
+    }
+
+    height: 40px;
+    accessible-role: tab-list;
+    accessible-label: root.label;
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.focusable;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                root.choose(root.current - 1);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.choose(root.current + 1);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.choose(0);
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.choose(root.tabs.length - 1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    Rectangle {
+        x: Rows.pad;
+        y: parent.height - 1px;
+        width: parent.width - 2 * Rows.pad;
+        height: 1px;
+        background: Theme.c.hover;
+    }
+
+    HorizontalLayout {
+        x: Rows.pad - 12px;
+        alignment: start;
+
+        for tab[index] in root.tabs: cell := Rectangle {
+            property <bool> chosen: index == root.current;
+
+            accessible-role: AccessibleRole.tab;
+            accessible-label: tab;
+            accessible-item-selected: self.chosen;
+            accessible-item-selectable: true;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+
+                Text {
+                    text: tab;
+                    color: cell.chosen || area.has-hover ? Theme.c.text : Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle {
+                y: parent.height - self.height;
+                height: 2px;
+                background: Theme.c.accent;
+                opacity: parent.chosen ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+
+            area := TouchArea {
+                clicked => { root.choose(index); }
+            }
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: 8px;
+    }
+}

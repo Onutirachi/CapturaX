@@ -4,7 +4,7 @@ The order in which specs are written and built. Each entry lists the features it
 from [product.md](product.md)), what it depends on, and the command that starts it in a new
 conversation. Update the status and the spec link when a spec starts and when it is merged.
 
-Status: **next**, **in progress**, **done**, or blank (not started).
+Status: **next**, **in progress**, **done**, **merged** (into another spec), or blank (not started).
 
 | # | Spec | Covers | Depends on | Status |
 |---|---|---|---|---|
@@ -14,10 +14,10 @@ Status: **next**, **in progress**, **done**, or blank (not started).
 | 4 | [Preview audio](#4-preview-audio) ([spec](../specs/20261113-103922-preview-audio/spec.md)) | F12–F14, F47 | 3 | done |
 | 5 | [Screenshot](#5-screenshot) ([spec](../specs/20261121-134830-screenshot/spec.md)) | F19, F50 (framework, screenshot) | 3 | done |
 | 6 | [Preview extras](#6-preview-extras) ([spec](../specs/20261123-213544-preview-extras/spec.md)) | F9, F10, F42 | 3 | in progress |
-| 7 | [Screen and window capture](#7-screen-and-window-capture) | F5 | 3 | |
-| 8 | [Output audio](#8-output-audio) | F15–F17 | 4 | |
-| 9 | [Recording](#9-recording) | F20–F27, F48 (Record in the tray), F50 (record), F51 (recording) | 7, 8 | |
-| 10 | [Direct link](#10-direct-link) | F28–F33, F38, F48 (Live in the tray), F50 (stream), F51 (streaming), F53 | 9 | |
+| 7 | [Screen and window capture](#7-screen-and-window-capture) | merged into 9 | | merged |
+| 8 | [Output audio](#8-output-audio) | merged into 9 | | merged |
+| 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
+| 10 | [Direct link](#10-direct-link) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
@@ -26,7 +26,7 @@ Status: **next**, **in progress**, **done**, or blank (not started).
 | 16 | [Getting started guide](#16-getting-started-guide) | F54 | 15 | |
 | 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10 | |
 
-Linux is part of every spec, not a final step. Specs 5, 6 and 7 can be done in any order;
+Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
 (specs 9 and 10), since they will add fixes that belong in it (maintainer, 2026-11-23).
 
@@ -159,36 +159,46 @@ stack spike).
 
 ### 7. Screen and window capture
 
-```text
-/speckit-specify Screen and window capture (see docs/roadmap.md #7): covers F5 from
-docs/product.md, on Windows (own list) and Linux (Wayland portal picker, X11 if supported).
-```
-
-Where the app lists the sources, the picker looks a bit like Discord's screen share picker: a
-**Screens** tab and an **Apps** tab, each item with a preview image (F5; maintainer,
-2026-11-23).
+Merged into #9 (maintainer, 2026-11-26): screens, windows and output audio are sources of the
+Record and Stream panels, which come with recording, so building them before it needed temporary
+rules (screens in the preview's device menu) that recording would undo.
 
 ### 8. Output audio
 
-```text
-/speckit-specify Output audio (see docs/roadmap.md #8): covers F15-F17 from docs/product.md.
-Audio sources list per output (up to 8), PC sound captured per app with exclusions (Windows process
-loopback, Linux PipeWire), mix on track 1 and optional separate tracks.
-```
+Merged into #9 (maintainer, 2026-11-26), for the same reason.
 
 ### 9. Recording
 
+Built: [handoff](../specs/20261126-171330-recording/handoff.md),
+[acceptance](../specs/20261126-171330-recording/measurements/acceptance.md),
+[latency](../specs/20261126-171330-recording/measurements/latency.md),
+[probes](../specs/20261126-171330-recording/measurements/probes.md) and the maintainer's
+[test plan](../specs/20261126-171330-recording/measurements/test-plan.md). #7 and #8 are merged
+into it. Every task is built and the maintainer accepted it on Windows 11 and on CachyOS against
+User Stories 1 to 5 (SC-011, 2026-12-09).
+
+One spec, one pull request, its user stories built and accepted in order (record a device;
+screens and windows; PC sound per app and the mix; separate tracks, presets and the recording
+screenshot key; tray and taskbar status). The live (#10) reuses its capture, audio and encoding.
+
 ```text
-/speckit-specify Recording (see docs/roadmap.md #9): covers F20-F27 from docs/product.md,
-including the Record panel (the Stream panel is added by spec 10), the F50 global hotkey for
-recording (the framework and the screenshot key come from spec 5, the streaming hotkey from
-spec 10), and the
-recording status of F51 on the tray icon and the taskbar button. The tray's Record entry and
-Ctrl+Shift+F10 open the Record panel in the main window (the compact window comes in spec 14).
+/speckit-specify Recording (see docs/roadmap.md #9): covers F5, F15-F17, F20-F27 from
+docs/product.md: the Record panel (inspired by Discord's live menu, in the app's style; the Stream
+panel is added by spec 10) with its source picker (devices; screens and windows with a Screens
+and an Apps tab and preview images on Windows, the system's picker on Linux Wayland and X11), View
+recording, the output audio (sources per output up to 8, PC sound per app with exclusions through
+Windows process loopback and Linux PipeWire, mix on track 1 and optional separate tracks), MP4
+recording with presets, crash-safe, the F50 recording hotkey and recording screenshot key
+(several hotkeys may share a key; the framework and the preview screenshot key come from spec 5),
+and the recording status of F51 on the tray icon and the taskbar button. The tray's Record entry
+and Ctrl+Shift+F10 open the Record panel in the main window (the compact window comes in spec 14).
 ```
 
-Decide here how screenshots work with outputs running (product.md, To reconsider: one key for
-everything running, up to 3 files, or one key each).
+The panel's look is decided on a mockup page before the spec, from a prototype the maintainer
+draws (maintainer, 2026-11-26).
+
+Screenshots with outputs running are decided (product.md F50): the preview, recording and live
+each have their own screenshot key; the live's is spec #10's.
 
 The recordings folder (default Videos/CapturaX) is a second row in the settings' **Folders**
 category, beside the screenshots folder from spec 5, reusing its row (maintainer, 2026-11-23).
@@ -198,7 +208,7 @@ category, beside the screenshots folder from spec 5, reusing its row (maintainer
 ```text
 /speckit-specify Direct link live (see docs/roadmap.md #10): covers F28-F33 and the viewer page
 F38 from docs/product.md, the Stream panel (F25, F27), the F50 global hotkey (opens the Stream
-panel, stops a live), the tray's Live entry (F48), the streaming status of F51 and the optional
+panel, stops a live) and the live screenshot key, the tray's Live entry (F48), the streaming status of F51 and the optional
 live password (F53). The PC serves the stream; automatic network setup; hardened server.
 ```
 
@@ -301,8 +311,33 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   **Notification position**'s) leaves the tooltip on screen, since the control is gone and never
   hides it. Calling `Tooltips.dismiss()` in main.slint's `changed settings-open` when it closes
   fixed it in a test (maintainer, 2026-11-26).
+- Settings panel: pressing Esc while the close control's tooltip (**Close (Esc)**) shows, with
+  the pointer still over the control, leaves the tooltip floating alone in the middle of the
+  screen (maintainer, 2026-12-02). Likely the same cause as the item above.
 - Fullscreen: the pointer hides together with the controls and comes back when the mouse moves,
   as in YouTube's fullscreen (maintainer, 2026-11-26).
+- Event notices show above an open panel (settings or Record) and its backdrop, every kind, not
+  only the recording's over the Record panel; today the others stay dimmed under the panels
+  (app shell FR-027 and main.slint's `event-notice-above`; maintainer, 2026-12-02).
+- Every scrollable area (the settings categories, the Record panel's lists, the menus, the Log)
+  shows that it scrolls (a scroll bar or a fade at the cut edge while there is more) and scrolls
+  smoothly with the wheel; today the Record panel's Audio list with many sources gives no sign
+  that there is more below (maintainer, 2026-12-02).
+- Panels with a footer of controls (the Record panel's Start, View in preview and Stop, and any
+  later one): the content above the footer fades into the panel's surface toward the footer (a
+  gradient over the content's last stretch), separating the content from the controls without a
+  line; applied to every such panel at once, together with the scroll fade above. Seen in the
+  record button popover mockup (https://claude.ai/artifact/SYUhrk6M26sXEBXhtp7NtM; maintainer,
+  2026-12-04).
+- Long names (devices, inputs, windows, apps) stay on one line instead of wrapping: cut with an
+  ellipsis and, on hover or keyboard focus, scrolled sideways to show the whole name (as a
+  marquee), in rows, menus, selects and bubbles (maintainer, 2026-12-02).
+- Segmented controls (two or three choices, as **Color range** and the shadow options) slide
+  their chosen fill to the new choice instead of jumping (maintainer, 2026-12-02).
+- A trial, to judge whether it gets too busy: an icon beside each setting row's name in the
+  settings panel and the Record panel's Quality (for example the toolbar Mode select's
+  `aspect_ratio` icon next to **Mode**, and one for each other setting), instead of icons inside
+  the controls; kept only if it reads well (maintainer, 2026-12-07).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the

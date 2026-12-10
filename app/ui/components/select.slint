@@ -8,7 +8,9 @@
 // 56 px wide, the icon and the chevron only; its tooltip gives the title and the value, and its
 // menu starts with the title as a group header. A plain select has an icon look too (the
 // notification position, FR-032): 40 px, the chosen item's icon and the chevron, its tooltip giving
-// the setting's name and the value; with `columns` above 1 its menu is a grid of icon cells.
+// the setting's name and the value; with `columns` above 1 its menu is a grid of icon cells. A
+// locked select (the toolbar's Mode and Color range while recording, recording FR-024) shows its
+// value with a lock in place of the chevron, opens no menu and gives the reason as its tooltip.
 import { Theme } from "../theme.slint";
 import { FocusRing, Input } from "focus-ring.slint";
 import { Menus, MenuItem } from "menu.slint";
@@ -43,10 +45,14 @@ export component Select inherits Rectangle {
     in property <Side> tooltip-side: Side.bottom;
     // The setting's name, for screen readers.
     in property <string> label;
+    // Not empty: the select is locked, and this is why ("In use by the recording"), its tooltip in
+    // both looks.
+    in property <string> locked-tip;
     out property <bool> has-focus: focus.has-focus;
     callback selected(int);
 
     property <bool> titled: root.title != "";
+    property <bool> locked: root.locked-tip != "";
     property <bool> valid: root.current >= 0 && root.current < root.items.length;
     property <string> chosen: root.valid ? root.items[root.current].text : "";
     property <string> tag: root.valid ? root.items[root.current].tag : "";
@@ -100,6 +106,11 @@ export component Select inherits Rectangle {
             Menus.close();
         }
     }
+    changed locked => {
+        if (self.locked && self.open) {
+            Menus.close();
+        }
+    }
     // Closed (not replaced by another menu): the keyboard comes back here.
     changed open => {
         if (!self.open && !Menus.open) {
@@ -108,7 +119,7 @@ export component Select inherits Rectangle {
     }
 
     public function open-menu() {
-        if (root.enabled && root.items.length > 0) {
+        if (root.enabled && !root.locked && root.items.length > 0) {
             root.hide-tip();
             if (root.columns > 1) {
                 Menus.show-grid(root.id, root.menu-items, root.current, root.absolute-position.x,
@@ -129,11 +140,13 @@ export component Select inherits Rectangle {
     property <int> tip;
     property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
     property <bool> just-picked;
-    property <bool> wants-tip: root.icon-look && (area.has-hover || (focus.has-focus && Input.keyboard) || root.just-picked)
+    // A locked select gives its reason in both looks.
+    property <bool> wants-tip: (root.icon-look || root.locked) && (area.has-hover || (focus.has-focus && Input.keyboard) || root.just-picked)
         && !root.open && root.visible;
 
     function show-tip() {
-        root.tip = Tooltips.show((root.titled ? root.title : root.label) + ": " + root.value, root.tooltip-side,
+        root.tip = Tooltips.show(root.locked ? root.locked-tip : (root.titled ? root.title : root.label) + ": " + root.value,
+            root.tooltip-side,
             root.absolute-position.x, root.absolute-position.y, root.width, root.height);
     }
 
@@ -142,8 +155,13 @@ export component Select inherits Rectangle {
         root.tip = 0;
     }
 
-    // The value or the language changed while the tooltip shows.
+    // The value, the lock or the language changed while the tooltip shows.
     changed value => {
+        if (self.tip-shown) {
+            self.show-tip();
+        }
+    }
+    changed locked-tip => {
         if (self.tip-shown) {
             self.show-tip();
         }
@@ -179,7 +197,8 @@ export component Select inherits Rectangle {
     accessible-label: root.label;
     accessible-value: root.value;
     accessible-enabled: root.enabled;
-    accessible-expandable: true;
+    accessible-description: root.locked-tip;
+    accessible-expandable: !root.locked;
     accessible-expanded: root.open;
     accessible-action-default => { root.open-menu(); }
     accessible-action-expand => { root.open-menu(); }
@@ -198,7 +217,7 @@ export component Select inherits Rectangle {
     Rectangle {
         border-radius: root.border-radius;
         background: area.pressed && !root.titled ? Theme.c.press
-            : area.has-hover || root.open ? Theme.c.hover
+            : (area.has-hover && !root.locked) || root.open ? Theme.c.hover
             : transparent;
         animate background { duration: Theme.quick; }
     }
@@ -305,7 +324,8 @@ export component Select inherits Rectangle {
                     Tag { value: root.rate; kind: "rate"; }
                 }
 
-                if root.titled && root.tag != "": VerticalLayout {
+                // The plain look shows the name tag too (the Record panel's Codec, recording FR-025).
+                if root.tag != "": VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     Tag { value: root.tag; kind: root.tag-kind; }
@@ -317,7 +337,7 @@ export component Select inherits Rectangle {
             alignment: center;
             horizontal-stretch: 0;
             Image {
-                source: @image-url("../assets/icons/chevron.svg");
+                source: root.locked ? @image-url("../assets/icons/lock.svg") : @image-url("../assets/icons/chevron.svg");
                 width: 16px;
                 height: 16px;
                 colorize: Theme.c.text-muted;

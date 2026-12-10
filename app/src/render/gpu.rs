@@ -237,6 +237,8 @@ pub struct Gpu {
     follow: bool,
     /// The adapter's PCI bus id when the backend gives one (e.g. `0000:01:00.0`).
     pci_bus_id: Option<String>,
+    /// The adapter's PCI vendor id (0 when the backend does not give it).
+    vendor: u32,
     /// Presents so far, for the present log's `frame`.
     presents: u64,
 }
@@ -309,6 +311,7 @@ impl Gpu {
         log::info!("presentation: {}", gpu.header());
         Ok(Self {
             pci_bus_id: Some(info.device_pci_bus_id).filter(|id| !id.is_empty()),
+            vendor: info.vendor,
             ..gpu
         })
     }
@@ -347,6 +350,7 @@ impl Gpu {
             follow: false,
             presents: 0,
             pci_bus_id: None,
+            vendor: 0,
         }
     }
 
@@ -389,6 +393,11 @@ impl Gpu {
     /// The adapter's PCI bus id, when the backend gives one.
     pub fn pci_bus_id(&self) -> Option<&str> {
         self.pci_bus_id.as_deref()
+    }
+
+    /// The adapter's PCI vendor id; 0 when the backend does not give it.
+    pub fn vendor(&self) -> u32 {
+        self.vendor
     }
 
     /// Reconfigures the surface when the window's size changed.

@@ -11,8 +11,11 @@ use winit::window::{Window, WindowAttributes};
 
 mod activation;
 pub use activation::activate;
+pub mod apps;
 pub mod audio;
 pub mod autostart;
+pub mod capture;
+pub use capture::thumbnails;
 mod desktop_entry;
 pub mod files;
 pub mod hotkeys;
@@ -20,8 +23,11 @@ pub mod instance;
 pub mod notify;
 mod nvml;
 mod pipewire;
+mod portal;
 pub mod privacy;
+pub mod screencast;
 pub mod snap;
+pub mod taskbar;
 pub mod theme;
 pub mod tray;
 
@@ -143,6 +149,14 @@ pub fn qpc() -> i64 {
     // outlives the call; CLOCK_MONOTONIC always exists, so the call does not fail.
     unsafe { clock_gettime(CLOCK_MONOTONIC, &mut time) };
     time.tv_sec * 1_000_000_000 + time.tv_nsec
+}
+
+/// The `Instant` of a `CLOCK_MONOTONIC` time in nanoseconds (PipeWire's `pw_time.now`,
+/// recording research R2). A time in the future is now.
+pub(crate) fn instant_at_monotonic_ns(time: i64) -> std::time::Instant {
+    let now = std::time::Instant::now();
+    let age = u64::try_from(qpc() - time).unwrap_or(0);
+    now.checked_sub(std::time::Duration::from_nanos(age)).unwrap_or(now)
 }
 
 /// KWin restores a tile itself after fullscreen (checked in the app shell).

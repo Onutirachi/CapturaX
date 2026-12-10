@@ -25,7 +25,11 @@ fn files_with_extension(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
     out.sort();
 }
 
-/// A string literal found in a `.slint` file.
+/// Joins a context to its text as gettext keys them (`msgctxt` EOT `msgid`).
+const CONTEXT_END: char = '\u{4}';
+
+/// A string literal found in a `.slint` file. A translated text with a context
+/// (`@tr("context" => "text")`) is one literal, its value the context, EOT and the text.
 struct Literal {
     value: String,
     line: usize,
@@ -44,6 +48,8 @@ fn literals(source: &str) -> Vec<Literal> {
     // parentheses (struct literal fields).
     let mut statement = 0;
     let mut depth = 0usize;
+    // The context of an `@tr` read last, for the text after its `=>`.
+    let mut context: Option<(String, usize)> = None;
     let mut i = 0;
     while i < chars.len() {
         match chars[i] {
@@ -75,7 +81,9 @@ fn literals(source: &str) -> Vec<Literal> {
             '"' => {
                 let start_line = line;
                 let before: String = chars[statement..i].iter().collect();
-                let translated = before.trim_end().ends_with("@tr(");
+                let opens_tr = before.trim_end().ends_with("@tr(");
+                let after_context = context.take().filter(|_| before.trim_end().ends_with("=>"));
+                let translated = opens_tr || after_context.is_some();
                 let mut value = String::new();
                 i += 1;
                 while i < chars.len() && chars[i] != '"' {
@@ -109,13 +117,23 @@ fn literals(source: &str) -> Vec<Literal> {
                     let after: String = chars[i + 1..].iter().take_while(|c| **c != ')').collect();
                     let after = after.trim_start();
                     assert!(
-                        !after.starts_with("=>") && !after.starts_with('|'),
-                        "line {start_line}: @tr with a context or plural is not handled by this test"
+                        !after.starts_with('|'),
+                        "line {start_line}: @tr with a plural is not handled by this test"
                     );
+                    if opens_tr && after.starts_with("=>") {
+                        // The context: its text comes next.
+                        context = Some((value, start_line));
+                        i += 1;
+                        continue;
+                    }
                 }
+                let (value, line_of) = match after_context {
+                    Some((context, at)) => (format!("{context}{CONTEXT_END}{value}"), at),
+                    None => (value, start_line),
+                };
                 found.push(Literal {
                     value,
-                    line: start_line,
+                    line: line_of,
                     translated,
                     property: property(&before),
                 });
@@ -148,7 +166,8 @@ struct Entry {
     fuzzy: bool,
 }
 
-/// Reads the entries of a `.po` file (no contexts or plurals; obsolete entries skipped).
+/// Reads the entries of a `.po` file (no plurals; obsolete entries skipped). An entry with a
+/// context is keyed as its literal is: the context, EOT and the text.
 fn catalog(source: &str, path: &Path) -> Vec<Entry> {
     #[derive(Clone, Copy)]
     enum Field {
@@ -158,8 +177,9 @@ fn catalog(source: &str, path: &Path) -> Vec<Entry> {
     }
     let mut entries: Vec<Entry> = Vec::new();
     let mut field = Field::None;
-    // A `#, fuzzy` flag read for the entry that comes next.
+    // A `#, fuzzy` flag and a `msgctxt` read for the entry that comes next.
     let mut fuzzy_next = false;
+    let mut context_next: Option<String> = None;
     for (n, line) in source.lines().enumerate() {
         let line = line.trim();
         let at = || format!("{}:{}", path.display(), n + 1);
@@ -171,9 +191,16 @@ fn catalog(source: &str, path: &Path) -> Vec<Entry> {
             fuzzy_next = flags.split(',').any(|f| f.trim() == "fuzzy");
         } else if line.starts_with('#') {
             continue;
+        } else if let Some(rest) = line.strip_prefix("msgctxt ") {
+            context_next = Some(po_string(rest, &at()));
+            field = Field::None;
         } else if let Some(rest) = line.strip_prefix("msgid ") {
+            let id = po_string(rest, &at());
             entries.push(Entry {
-                msgid: po_string(rest, &at()),
+                msgid: match context_next.take() {
+                    Some(context) => format!("{context}{CONTEXT_END}{id}"),
+                    None => id,
+                },
                 msgstr: String::new(),
                 fuzzy: fuzzy_next,
             });
@@ -193,8 +220,8 @@ fn catalog(source: &str, path: &Path) -> Vec<Entry> {
                 (Field::Str, Some(entry)) => entry.msgstr.push_str(&more),
                 _ => panic!("{}: text outside an entry", at()),
             }
-        } else if line.starts_with("msgctxt") || line.starts_with("msgid_plural") || line.starts_with("msgstr[") {
-            panic!("{}: contexts and plurals are not handled by this test", at());
+        } else if line.starts_with("msgid_plural") || line.starts_with("msgstr[") {
+            panic!("{}: plurals are not handled by this test", at());
         } else {
             panic!("{}: unexpected line", at());
         }

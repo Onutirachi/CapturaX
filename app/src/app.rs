@@ -24,15 +24,33 @@ use crate::notices::{EventNotice, Kind, NoticeAction, Notices};
 use crate::placement::{self, Rect};
 use crate::present_log::{self, Event as LogEvent, Stage};
 use crate::preview::{self, Command, Preview, PreviewState};
+use crate::recording;
 use crate::render::{Inbox, Presentation, Scene, VideoThread};
 use crate::sound::Sound;
+use crate::sources::Consumer;
 use crate::theme::{self, SystemTheme};
 use crate::ui::{
-    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Texts, Theme as UiTheme, Ui, WindowState,
+    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, RecordDevice, Texts,
+    Theme as UiTheme, Ui, WindowState,
 };
 use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
 use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
+
+mod device_source;
+mod record_audio;
+mod record_cards;
+mod record_portal;
+mod record_quality;
+mod recorder;
+mod screen_source;
+mod view;
+use record_audio::AudioUi;
+use record_cards::CardsUi;
+use record_portal::CastUi;
+use record_quality::QualityUi;
+use recorder::RecordUi;
+pub use view::Shows;
 
 /// Exit code when no renderer could start (contracts/cli.md).
 pub const EXIT_NO_RENDERER: i32 = 2;
@@ -99,11 +117,28 @@ pub enum UserEvent {
     Audio(crate::audio::Event),
     /// An event of the sound player's output-only session (screenshot research R10).
     SoundSession(platform::audio::SessionEvent),
+    /// An event of a recording's capture stream (recording research R12).
+    Capture {
+        number: u64,
+        event: platform::audio::CaptureEvent,
+    },
+    /// An event of a recording's System or app capture, by its tap (recording research R10).
+    AppsCapture {
+        tap: u64,
+        event: platform::audio::CaptureEvent,
+    },
     /// The video thread's answer to screenshot `serial`, asked at `asked`: its frame, or none.
     Still {
         serial: u64,
         asked: Instant,
         frame: Option<Arc<crate::render::Frame>>,
+    },
+    /// The recorder's frame for recording screenshot `serial`, none when it gave none (recording
+    /// FR-036).
+    RecordingStill {
+        serial: u64,
+        asked: Instant,
+        still: Option<capture::Still>,
     },
     /// The screenshot worker is done with screenshot `serial` (screenshot FR-008).
     Written {
@@ -114,8 +149,8 @@ pub enum UserEvent {
     Hotkey(platform::HotkeyEvent),
     /// The Hotkeys category's controls (screenshot FR-016).
     HotkeyUi(HotkeyUi),
-    /// The Folders category's screenshots row (screenshot FR-020).
-    FolderUi(FolderUi),
+    /// The Folders category's rows (screenshot FR-020, recording FR-033).
+    FolderUi(Folder, FolderUi),
     /// The wheel over the volume button, in logical pixels (preview audio FR-011).
     VolumeWheel(f32),
     /// The wheel over the ambient light button, in logical pixels (preview extras FR-001a).
@@ -127,6 +162,60 @@ pub enum UserEvent {
         id: String,
         on: bool,
     },
+    /// The Record panel's Start and Stop (recording FR-003).
+    RecordUi(RecordUi),
+    /// The Record panel's Audio category (recording FR-016).
+    RecordAudio(AudioUi),
+    /// A choice in the Record panel's Quality category (T059).
+    RecordQuality(QualityUi),
+    /// The app watcher's list while the Record panel is open (recording FR-017, FR-020).
+    RecordApps(Vec<platform::apps::App>),
+    /// The Record panel's Screens and Windows tabs (recording FR-008, FR-009).
+    RecordCards(record_cards::CardsEvent),
+    /// The Record panel's Linux Screen or window tab (recording FR-010).
+    RecordCast(CastUi),
+    /// The first frame of the Screen or window card's image session with this number (T042).
+    CastImage {
+        number: u64,
+        still: Option<capture::Still>,
+    },
+    /// The encoders the probe validated (recording research R4).
+    Encoders(Vec<record::encoders::Encoder>),
+    /// An event of the recording's screen session with this number (recording T040).
+    Screen {
+        number: u64,
+        event: capture::ScreenEvent,
+    },
+    /// The first frame of the recording's screen session with this number.
+    ScreenFrame {
+        number: u64,
+    },
+    /// An event of a portal session with this number: the recording's (Linux, recording T040) or
+    /// the Screen or window tab's (T042).
+    Cast {
+        serial: u64,
+        event: screen_source::Handed<platform::screencast::CastEvent>,
+    },
+    /// An event of the recorder with this number.
+    Recorder {
+        serial: u64,
+        event: record::pipeline::RecordEvent,
+    },
+    /// The copy into a plain MP4 with this number ended (recording FR-028).
+    Copied {
+        serial: u64,
+        saved: crate::recording::Saved,
+        result: Result<(), record::pipeline::RecordError>,
+    },
+}
+
+/// The device the preview holds in the source hub.
+struct Previewed {
+    device: String,
+    /// The preview's number for the session it asked for; its events reach the preview under it.
+    session: u64,
+    /// When the preview asked for it (SC-004).
+    asked: Instant,
 }
 
 /// The Audio select's menu and value last shown, whose rows the picks index.
@@ -183,7 +272,58 @@ pub enum HotkeyUi {
     Reset(String),
 }
 
-/// What the screenshots folder row asks for (screenshot FR-020).
+/// A folder of the Folders category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folder {
+    /// `[screenshot] folder` (screenshot FR-020).
+    Screenshots,
+    /// `[recording] folder` (recording FR-033).
+    Recordings,
+}
+
+impl Folder {
+    /// The setting's value.
+    fn setting(self, s: &settings::Settings) -> &str {
+        match self {
+            Folder::Screenshots => &s.screenshot.folder,
+            Folder::Recordings => &s.recording.folder,
+        }
+    }
+
+    /// The setting itself, to change it.
+    fn setting_mut(self, s: &mut settings::Settings) -> &mut String {
+        match self {
+            Folder::Screenshots => &mut s.screenshot.folder,
+            Folder::Recordings => &mut s.recording.folder,
+        }
+    }
+
+    /// The folder the setting names.
+    fn path(self, setting: &str) -> std::path::PathBuf {
+        match self {
+            Folder::Screenshots => crate::screenshot::folder(setting),
+            Folder::Recordings => crate::recording::folder(setting),
+        }
+    }
+
+    /// Its row in the settings panel (`Prefs.folder-picker-row`).
+    fn row(self) -> i32 {
+        match self {
+            Folder::Screenshots => 0,
+            Folder::Recordings => 1,
+        }
+    }
+
+    /// Its name in the log.
+    fn name(self) -> &'static str {
+        match self {
+            Folder::Screenshots => "screenshot",
+            Folder::Recordings => "recording",
+        }
+    }
+}
+
+/// What a folder row asks for (screenshot FR-020, recording FR-033).
 #[derive(Debug, Clone)]
 pub enum FolderUi {
     /// **Change**: the system's folder dialog.
@@ -214,6 +354,7 @@ pub enum SettingChange {
     LatencyDisplay(settings::LatencyDisplay),
     FpsDisplay(settings::FpsDisplay),
     ModeDisplay(settings::ModeDisplay),
+    RecordingDisplay(settings::RecordingDisplay),
     /// A bubble pinned or unpinned (preview extras FR-015), from its Pin toggle or menu item.
     BubblePin(settings::BubbleKind),
     /// A bubble dragged to a corner, at an index of that corner's list (preview extras FR-015).
@@ -235,6 +376,8 @@ pub enum SettingChange {
         intensity: u8,
         on: bool,
     },
+    /// The Record panel's category, opened next time (recording FR-002).
+    RecordCategory(settings::RecordCategory),
 }
 
 /// What the UI asks the window to do.
@@ -270,6 +413,14 @@ pub struct App {
     /// The device and mode menus last shown, whose rows the toolbar's picks index.
     menus: Option<(Vec<preview::Item>, Vec<preview::Item>)>,
     audio_menus: Option<AudioMenus>,
+    /// The Record panel's device rows last shown, whose picks index them (recording FR-007).
+    record_devices: Option<Vec<crate::record_panel::DeviceRow>>,
+    /// The Record panel's Audio category last shown, whose picks index it (recording FR-016).
+    record_audio: Option<crate::record_panel::AudioRows>,
+    /// The Quality rows last shown, while the category shows.
+    record_quality: Option<crate::record_panel::QualityRows>,
+    /// The apps the Audio category offers, while the Record panel is open (recording FR-017).
+    record_apps: record_audio::RecordApps,
     /// The device monitor, unless the test video plays or GStreamer cannot start.
     monitor_devices: Option<capture::Monitor>,
     /// Camera access when the monitor started or was last checked: a monitor started while
@@ -295,17 +446,19 @@ pub struct App {
     screenshot_worker: Option<crate::screenshot::Worker>,
     /// The hotkeys, started once the window exists (screenshot T018).
     hotkeys: Option<crate::hotkeys::AppHotkeys>,
-    /// A Reset refused because another action has the default: shown on that row until the next
-    /// change in the Hotkeys category.
-    hotkey_refusal: Option<(&'static str, crate::hotkeys::Refusal)>,
     /// The folder dialog is open: another **Change** is ignored until its answer.
     picking_folder: bool,
     /// The next 3 s re-read while the preview waits for a device.
     relist_at: Instant,
     /// When microphone access is read next while the audio input is Blocked.
     audio_access_at: Instant,
-    /// The open device's session, and when it was asked for (SC-004).
-    session: Option<(capture::Session, Instant)>,
+    /// The capture sessions, shared by the preview and the recording (recording research R1).
+    sources: crate::sources::Hub<crate::sources::Sessions>,
+    /// The preview's device in the hub, its session number and when it was asked for (SC-004).
+    previewed: Option<Previewed>,
+    /// The session the preview's video comes from, given to the video thread unless **View in
+    /// preview** shows the recording's source (recording FR-015).
+    preview_feed: Option<crate::render::Feed>,
     /// The open device, for the `[source]` line of `--stats` (contracts/stats.md).
     source: Option<crate::stats::Source>,
     /// The video thread's summary of the last second, for the bubbles.
@@ -369,6 +522,12 @@ pub struct App {
     volume_wheel: crate::audio::Wheel,
     /// The same over the ambient light button (preview extras FR-001a).
     ambient_wheel: crate::audio::Wheel,
+    /// The recording, its recorder, encoders and copies (recording T020).
+    recordings: recorder::Recordings,
+    /// The Record panel's Screens and Windows tabs (recording T041).
+    cards: record_cards::Cards,
+    /// The Record panel's Screen or window tab (recording T042, Linux).
+    portal: record_portal::Portal,
     proxy: EventLoopProxy<UserEvent>,
     pub exit_code: i32,
 }
@@ -429,6 +588,7 @@ impl App {
         ui.app.set_latency_display(latency::latency_index(overlay.latency));
         ui.app.set_fps_display(latency::fps_index(overlay.fps));
         ui.app.set_mode_display(latency::mode_index(overlay.mode));
+        ui.app.set_recording_display(recording::bubble_index(overlay.recording));
         show_arrangement(&ui.app, &overlay.bubbles);
         let on = send.clone();
         ui.app.on_bubble_pin_toggled(move |index| {
@@ -464,6 +624,12 @@ impl App {
                 index,
             ))));
         });
+        let on = send.clone();
+        ui.app.on_recording_display_changed(move |index| {
+            on(UserEvent::Setting(SettingChange::RecordingDisplay(
+                recording::bubble_display(index),
+            )));
+        });
         // The saved volume shows at start; the session's bridge reads it when it opens.
         let audio = &store.get().audio;
         ui.app.set_volume(i32::from(audio.volume));
@@ -494,11 +660,27 @@ impl App {
         ui.app.on_volume_wheel(move |delta| on(UserEvent::VolumeWheel(delta)));
         let on = send.clone();
         ui.app.on_audio_picked(move |index| on(UserEvent::AudioPicked(index)));
+        let on = send.clone();
+        bind_record(&ui, &store, on);
         bind_prefs(&ui, &store, send);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
         let preview_hidden = store.get().preview.hidden;
+        let sources = {
+            let inbox = Arc::clone(&inbox);
+            let proxy = sender.clone();
+            crate::sources::Hub::new(crate::sources::Sessions {
+                context: Box::new(|| capture::ErrorContext {
+                    windows: platform::IS_WINDOWS,
+                    access: Box::new(camera_access),
+                }),
+                on_frame: Arc::new(move |frame| inbox.send_frame(frame)),
+                on_event: Arc::new(move |session, event| {
+                    let _ = proxy.send_event(UserEvent::Session { session, event });
+                }),
+            })
+        };
         Self {
             options,
             process_start,
@@ -519,6 +701,10 @@ impl App {
             preview: Preview::with_access(camera_access, preview_hidden),
             menus: None,
             audio_menus: None,
+            record_devices: None,
+            record_audio: None,
+            record_quality: None,
+            record_apps: record_audio::RecordApps::default(),
             monitor_devices: None,
             monitor_access: capture::Access::Unknown,
             relisting: None,
@@ -530,12 +716,13 @@ impl App {
             screenshot_at,
             screenshot_worker: None,
             hotkeys: None,
-            hotkey_refusal: None,
             picking_folder: false,
             tick_wall: None,
             relist_at: Instant::now(),
             audio_access_at: Instant::now(),
-            session: None,
+            sources,
+            previewed: None,
+            preview_feed: None,
             source: None,
             second: crate::stats::Summary::EMPTY,
             scene: None,
@@ -562,6 +749,9 @@ impl App {
             sound,
             volume_wheel: crate::audio::Wheel::default(),
             ambient_wheel: crate::audio::Wheel::default(),
+            recordings: Default::default(),
+            cards: Default::default(),
+            portal: Default::default(),
             proxy: sender,
             exit_code: 0,
         }
@@ -585,8 +775,12 @@ impl App {
                 rgba: i.rgba,
             })
             .collect();
+        let recording: Vec<IconImage<'_>> = icon::recording_icons()
+            .iter()
+            .map(|(size, rgba)| IconImage { size: *size, rgba })
+            .collect();
         let proxy = self.proxy.clone();
-        match tray::create(&icons, &self.tray_labels(), move |event| {
+        match tray::create(&icons, &recording, &self.tray_labels(), move |event| {
             let _ = proxy.send_event(UserEvent::Tray(event));
         }) {
             Ok(tray) => self.tray = Some(tray),
@@ -664,6 +858,8 @@ impl App {
             .and_then(|last| wall.duration_since(last).ok())
             .unwrap_or_default();
         self.tick_at = now + TICK;
+        // The footer's time and size; a quit gives up waiting for the file (recording T020).
+        self.recording_event(crate::recording::Event::Tick);
         if since > WAKE_GAP {
             log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
             self.preview_event(preview::Event::Resumed);
@@ -709,6 +905,7 @@ impl App {
             sound.video_chosen(chosen.as_ref(), &self.store.get());
         }
         self.show_audio();
+        self.show_record_audio();
         let menus = self.preview.menus(&self.store.get());
         self.ui.app.set_modes_reachable(self.preview.modes_reachable());
         // The range belongs to the open device, or while hidden to the one showing would open.
@@ -718,6 +915,10 @@ impl App {
         self.ui
             .app
             .set_device_missing(self.preview.missing_name().unwrap_or_default().into());
+        self.show_locks();
+        self.show_record_devices();
+        // View in preview hides for the preview's device (recording FR-015).
+        self.show_view();
         if self.menus.as_ref() == Some(&menus) {
             return;
         }
@@ -745,6 +946,79 @@ impl App {
         self.request_redraw();
     }
 
+    /// Locks the toolbar's Mode and Color range while its device is recorded (recording FR-024).
+    fn show_locks(&mut self) {
+        let locked = self.preview.locked();
+        if self.ui.app.get_choices_locked() != locked {
+            self.ui.app.set_choices_locked(locked);
+            self.request_redraw();
+        }
+    }
+
+    /// The preview's device: the open one, or while hidden the one showing would open.
+    fn previews_device(&self) -> Option<&str> {
+        self.preview
+            .device()
+            .or_else(|| self.preview.hidden_device())
+            .map(|d| d.id.as_str())
+    }
+
+    /// Shows the Record panel's device rows when they changed (recording FR-007): a device came
+    /// or left, the preview's device or its mode changed, a choice was saved, a recording began
+    /// or ended.
+    fn show_record_devices(&mut self) {
+        let recorded = self.recordings.device.as_ref().map(|held| held.id.as_str());
+        let rows = crate::record_panel::device_rows(
+            self.preview.devices(),
+            self.previews_device(),
+            recorded,
+            self.recordings.window.is_some(),
+            &self.store.get(),
+        );
+        self.show_record_quality();
+        if self.record_devices.as_ref() == Some(&rows) {
+            return;
+        }
+        let texts = Texts::get(&self.ui.app);
+        let model: Vec<RecordDevice> = rows
+            .iter()
+            .map(|row| RecordDevice {
+                item: MenuItem {
+                    checked: row.item.current,
+                    ..crate::ui::menu_item(&row.item, &texts)
+                },
+                preview: row.preview,
+            })
+            .collect();
+        Record::get(&self.ui.app).set_devices(slint::ModelRc::new(slint::VecModel::from(model)));
+        self.record_devices = Some(rows);
+        self.request_redraw();
+    }
+
+    /// A device picked in the Devices tab: saved as the recording's source (FR-007, FR-014),
+    /// refused while recording (FR-004).
+    fn pick_record_device(&mut self, index: usize) {
+        if !self.recordings.machine.is_idle() {
+            return;
+        }
+        let Some(id) = self
+            .record_devices
+            .as_ref()
+            .and_then(|rows| rows.get(index))
+            .map(|row| row.id.clone())
+        else {
+            return;
+        };
+        let device = crate::record_panel::device_choice(&id, self.previews_device());
+        self.drop_record_window();
+        self.store.update(|s| {
+            s.recording.source = settings::RecordSource::Device;
+            s.recording.device = device;
+        });
+        self.show_record_devices();
+        self.show_record_cards();
+    }
+
     /// Shows the color range of the toolbar's device.
     fn show_range(&mut self) {
         let (choice, in_use) = self.preview.range(&self.store.get());
@@ -764,6 +1038,9 @@ impl App {
     fn reset_menus(&mut self) {
         self.menus = None;
         self.audio_menus = None;
+        self.record_devices = None;
+        self.record_audio = None;
+        self.record_quality = None;
         self.show_menus();
     }
 
@@ -928,28 +1205,17 @@ impl App {
                 // A new mode of the same device: the sound plays on (User Story 1 scenario 3).
                 let same = self.source.as_ref().is_some_and(|source| source.id == device.id);
                 self.close_video(!same);
-                self.inbox.set_session(Some(crate::render::Feed {
-                    session,
+                let acquired = self.sources.acquire(&device, &mode, range, Consumer::Preview);
+                self.set_preview_feed(Some(crate::render::Feed {
+                    session: acquired.number(),
                     fps: mode.fps_f64(),
                     gpu_performance: true,
                 }));
-                let inbox = self.inbox.clone();
-                let proxy = self.proxy.clone();
-                let opened = capture::Session::open(
-                    &device,
-                    &mode,
-                    range,
+                self.previewed = Some(Previewed {
+                    device: device.id.clone(),
                     session,
-                    capture::ErrorContext {
-                        windows: platform::IS_WINDOWS,
-                        access: Box::new(camera_access),
-                    },
-                    move |frame| inbox.send_frame(frame),
-                    move |event| {
-                        let _ = proxy.send_event(UserEvent::Session { session, event });
-                    },
-                );
-                self.session = Some((opened, Instant::now()));
+                    asked: Instant::now(),
+                });
                 if let Some(sound) = &mut self.sound {
                     sound.video_opened(session, &device, &self.store.get());
                 }
@@ -959,6 +1225,10 @@ impl App {
                     mode,
                     playing: None,
                 });
+                // A session the recording keeps plays already: the preview gets what it reported.
+                if let crate::sources::Acquired::Joined { number, seen } = acquired {
+                    self.joined(number, seen);
+                }
             }
             Command::Close => self.close_session(),
             Command::Relist => self.relist(false),
@@ -972,8 +1242,8 @@ impl App {
             }
             Command::SaveHidden(hidden) => self.store.update(|s| s.preview.hidden = hidden),
             Command::SetRange(range) => {
-                if let Some((session, _)) = &self.session {
-                    session.set_range(range);
+                if let Some(previewed) = &self.previewed {
+                    self.sources.set_range(&previewed.device, range);
                 }
             }
             Command::SaveRange { id, name, range } => {
@@ -1083,10 +1353,7 @@ impl App {
                 let default = crate::hotkeys::default_key(action);
                 let refusal = match recording {
                     Some((recorded, refusal)) if recorded == action => refusal,
-                    _ => self
-                        .hotkey_refusal
-                        .filter(|(refused, _)| *refused == action)
-                        .map(|(_, refusal)| refusal),
+                    _ => None,
                 };
                 HotkeyRowData {
                     action: action.into(),
@@ -1109,6 +1376,9 @@ impl App {
         self.ui
             .app
             .set_screenshot_key(shown(crate::hotkeys::SCREENSHOT, hotkeys.key(crate::hotkeys::SCREENSHOT)).into());
+        self.ui
+            .app
+            .set_record_key(shown(crate::hotkeys::RECORD, hotkeys.key(crate::hotkeys::RECORD)).into());
     }
 
     /// Saves `action`'s key in the settings file (FR-018).
@@ -1122,7 +1392,6 @@ impl App {
         let Some(hotkeys) = &mut self.hotkeys else {
             return;
         };
-        self.hotkey_refusal = None;
         match ui {
             HotkeyUi::Record(_) if hotkeys.by_desktop() => {
                 let opened = hotkeys.configure();
@@ -1143,26 +1412,20 @@ impl App {
                 hotkeys.clear(&action);
                 self.save_hotkey(&action, None);
             }
-            HotkeyUi::Reset(action) => match hotkeys.reset(&action) {
-                Ok(key) => self.save_hotkey(&action, key),
-                Err(refusal) => {
-                    log::info!("hotkeys: {action} reset refused ({refusal:?})");
-                    self.hotkey_refusal = hotkeys
-                        .bindings()
-                        .iter()
-                        .find(|(name, _)| *name == action)
-                        .map(|(name, _)| (*name, refusal));
-                }
-            },
+            HotkeyUi::Reset(action) => {
+                let key = hotkeys.reset(&action);
+                self.save_hotkey(&action, key);
+            }
         }
         self.show_hotkeys();
         self.request_redraw();
     }
 
-    /// The Folders category's screenshots row (FR-020, FR-022): the dialog's answer is kept as an
-    /// absolute path, Reset keeps `"default"`.
-    fn folder_ui(&mut self, ui: FolderUi) {
-        let current = crate::screenshot::folder(&self.store.get().screenshot.folder);
+    /// The Folders category's rows (screenshot FR-020, FR-022, recording FR-033): the dialog's
+    /// answer is kept as an absolute path, Reset keeps `"default"`. One folder dialog at a time.
+    fn folder_ui(&mut self, folder: Folder, ui: FolderUi) {
+        let current = folder.path(folder.setting(&self.store.get()));
+        let name = folder.name();
         match ui {
             FolderUi::Change => {
                 let Some(window) = self.window.clone() else {
@@ -1173,10 +1436,12 @@ impl App {
                 }
                 let proxy = self.proxy.clone();
                 let shown = platform::pick_folder(&window, &current, move |picked| {
-                    let _ = proxy.send_event(UserEvent::FolderUi(FolderUi::Picked(picked)));
+                    let _ = proxy.send_event(UserEvent::FolderUi(folder, FolderUi::Picked(picked)));
                 });
                 self.picking_folder = shown;
-                self.ui.app.global::<Prefs>().set_folder_picker_missing(!shown);
+                let prefs = self.ui.app.global::<Prefs>();
+                prefs.set_folder_picker_row(folder.row());
+                prefs.set_folder_picker_missing(!shown);
             }
             FolderUi::Picked(picked) => {
                 self.picking_folder = false;
@@ -1185,30 +1450,35 @@ impl App {
                 };
                 let Some(text) = path.is_absolute().then(|| path.to_str()).flatten() else {
                     log::warn!(
-                        "screenshot folder {} cannot be kept (not absolute or not UTF-8)",
+                        "{name} folder {} cannot be kept (not absolute or not UTF-8)",
                         path.display()
                     );
                     return;
                 };
                 let text = crate::screenshot::picked_folder(text);
-                log::info!("screenshot folder: {text}");
-                self.store.update(|s| s.screenshot.folder = text.to_string());
+                log::info!("{name} folder: {text}");
+                self.store.update(|s| *folder.setting_mut(s) = text.to_string());
             }
-            // The folder is made at the first screenshot: Open makes it too, as a screenshot
-            // would, so the file manager has something to show (FR-021).
+            // The folder is made at the first screenshot or recording: Open makes it too, as they
+            // would, so the file manager has something to show (screenshot FR-021; a recording's
+            // Start makes it with its parents).
             FolderUi::Open => {
-                if let Err(err) = crate::screenshot::make_folder(&current) {
-                    log::warn!("screenshot folder {}: {err:?}", current.display());
+                let made = match folder {
+                    Folder::Screenshots => crate::screenshot::make_folder(&current).map_err(|e| format!("{e:?}")),
+                    Folder::Recordings => std::fs::create_dir_all(&current).map_err(|e| e.to_string()),
+                };
+                if let Err(err) = made {
+                    log::warn!("{name} folder {}: {err}", current.display());
                 }
                 platform::open_folder(&current);
             }
             FolderUi::Reset => {
-                log::info!("screenshot folder: default");
+                log::info!("{name} folder: default");
                 self.store
-                    .update(|s| s.screenshot.folder = settings::DEFAULT_FOLDER.to_string());
+                    .update(|s| *folder.setting_mut(s) = settings::DEFAULT_FOLDER.to_string());
             }
         }
-        show_screenshot_folder(&self.ui, &self.store.get().screenshot.folder);
+        show_folders(&self.ui, &self.store.get());
         self.request_redraw();
     }
 
@@ -1228,8 +1498,11 @@ impl App {
     /// Runs a hotkey's action.
     fn hotkey_action(&mut self, action: &str) {
         log::info!("hotkeys: {action} pressed");
-        if action == crate::hotkeys::SCREENSHOT {
-            self.request_screenshot();
+        match action {
+            crate::hotkeys::SCREENSHOT => self.request_screenshot(),
+            crate::hotkeys::RECORDING_SCREENSHOT => self.request_recording_screenshot(),
+            crate::hotkeys::RECORD => self.record_key_pressed(),
+            _ => {}
         }
     }
 
@@ -1263,6 +1536,42 @@ impl App {
         }
     }
 
+    /// The recording screenshot (recording FR-036, research R18): the recording's next frame at
+    /// its own size, saved as a screenshot is (PNG, clipboard, notice, flash, sound); "Not
+    /// recording" when nothing records.
+    fn request_recording_screenshot(&mut self) {
+        let recorder = match &self.recordings.running {
+            Some(running) if self.recordings.machine.is_recording() => &running.recorder,
+            _ => {
+                log::info!("screenshot: not recording");
+                self.event_notice(crate::notices::EventNotice::NotRecording);
+                return;
+            }
+        };
+        match self.screenshots.request(true) {
+            Err(refused) => log::info!("screenshot: recording's not taken ({refused:?})"),
+            Ok(crate::screenshot::Command::Take(serial)) => {
+                let asked = Instant::now();
+                let proxy = self.proxy.clone();
+                recorder.still(move |still| {
+                    let _ = proxy.send_event(UserEvent::RecordingStill { serial, asked, still });
+                });
+            }
+            Ok(command) => log::warn!("screenshot: unexpected {command:?}"),
+        }
+    }
+
+    /// The recorder answered recording screenshot `serial`.
+    fn recording_still(&mut self, serial: u64, asked: Instant, still: Option<capture::Still>) {
+        let Some(still) = still else {
+            log::info!("screenshot {serial}: no recording frame");
+            self.screenshots.not_taken(serial);
+            return;
+        };
+        self.inbox.flash();
+        self.shot_taken(serial, asked, crate::screenshot::Image::Still(still));
+    }
+
     /// The video thread answered screenshot `serial`.
     fn still(&mut self, serial: u64, asked: Instant, frame: Option<Arc<crate::render::Frame>>) {
         let Some(frame) = frame else {
@@ -1270,6 +1579,12 @@ impl App {
             self.screenshots.not_taken(serial);
             return;
         };
+        self.shot_taken(serial, asked, crate::screenshot::Image::Frame(frame));
+    }
+
+    /// Screenshot `serial`'s image came: the sound now, then the worker writes and copies it.
+    fn shot_taken(&mut self, serial: u64, asked: Instant, image: crate::screenshot::Image) {
+        let mut image = Some(image);
         // Until the answer reached the event loop; the worker logs it with the rest.
         let taken = asked.elapsed();
         // The folder and the file name's time are the ones at the frame's arrival.
@@ -1284,9 +1599,12 @@ impl App {
                     }
                 }
                 crate::screenshot::Command::Write(serial) => {
+                    let Some(frame) = image.take() else {
+                        continue;
+                    };
                     let job = crate::screenshot::Job {
                         serial,
-                        frame: frame.clone(),
+                        frame,
                         taken,
                         folder: folder.clone(),
                         time,
@@ -1353,9 +1671,18 @@ impl App {
         };
         let (id, title, detail) =
             crate::ui::state_message(&state, &name, platform::IS_WINDOWS, &Texts::get(&self.ui.app));
+        // View in preview: the recording's source and its states (recording FR-015).
+        let (id, title, detail) = match self.viewed() {
+            Some(viewed) => crate::ui::viewed_message(viewed.shows, &viewed.name, &Texts::get(&self.ui.app)),
+            None => (id, title, detail),
+        };
         // Before the monitor's first list the video area waits as when opening (no message),
         // unless the user hid the preview: that state shows at once (preview extras FR-011).
-        let id = if !self.preview.listed() && self.monitor_devices.is_some() && !self.preview.preview_hidden() {
+        let id = if !self.recordings.viewing
+            && !self.preview.listed()
+            && self.monitor_devices.is_some()
+            && !self.preview.preview_hidden()
+        {
             "opening"
         } else {
             id
@@ -1366,6 +1693,12 @@ impl App {
         app.set_preview_enabled(button.enabled);
         app.set_preview_state(id.into());
         app.set_state_title(title.into());
+        // Hidden while the recording holds a device: "Recording continues" (spec #6 FR-008).
+        let detail = if id == "hidden" && self.recording_continues() {
+            Texts::get(app).get_recording_continues().to_string()
+        } else {
+            detail
+        };
         app.set_state_detail(detail.into());
         // The range is named only while video shows (preview extras FR-010b).
         self.show_range();
@@ -1382,11 +1715,24 @@ impl App {
         let texts = Texts::get(app);
         // After the video's fade-in, and with the first second's frame rate and latency, so the
         // four bubbles slide in together (preview extras FR-017).
-        let playing = self.preview.state() == PreviewState::Playing && self.info_at.is_none();
+        // View in preview: the recording's source (recording FR-015).
+        let viewed = self.viewed();
+        let shown = match &viewed {
+            Some(viewed) => viewed
+                .mode()
+                .filter(|_| viewed.shows == view::Shows::Video)
+                .map(|mode| (viewed.name.clone(), mode)),
+            None => self
+                .source
+                .as_ref()
+                .filter(|_| self.preview.state() == PreviewState::Playing)
+                .map(|s| (s.device.clone(), s.mode.clone())),
+        };
+        let playing = shown.is_some() && self.info_at.is_none();
         self.info_ready |= playing && self.second.latency_ms.is_some();
-        let source = self.source.as_ref().filter(|_| playing && self.info_ready);
-        let (name, size, tag, tag_kind, aspect) = source.map_or_else(Default::default, |s| {
-            let tags = s.mode.tags();
+        let source = shown.as_ref().filter(|_| playing && self.info_ready);
+        let (name, size, tag, tag_kind, aspect) = source.map_or_else(Default::default, |(device, mode)| {
+            let tags = mode.tags();
             let (tag, kind) = match tags.name {
                 Some(name) => (
                     name.into(),
@@ -1395,24 +1741,24 @@ impl App {
                 None => (texts.get_custom_resolution(), "custom".into()),
             };
             let aspect = tags.aspect.to_string().into();
-            (s.device.as_str().into(), s.mode.size_text().into(), tag, kind, aspect)
+            (device.as_str().into(), mode.size_text().into(), tag, kind, aspect)
         });
         let (fps, latency, parts) = match (source, self.second.latency_ms) {
-            (Some(s), Some(measured)) => {
+            (Some((_, mode)), Some(measured)) => {
                 let overlay = self.store.get().overlay;
                 // The estimate (data-model.md "Latency estimate"): no platform call reports
                 // variable refresh in this spec, so `vrr` is false; the calibration absorbs it.
                 let platform = latency::Platform::current();
                 let estimated = latency::estimate(
                     platform,
-                    Duration::from_secs_f64(1.0 / s.mode.fps_f64()),
+                    Duration::from_secs_f64(1.0 / mode.fps_f64()),
                     self.monitor_refresh.unwrap_or(Duration::from_secs_f64(1.0 / 60.0)),
                     false,
                     platform.calibration(),
                 );
                 let measured = Duration::from_secs_f64(measured / 1e3);
                 (
-                    latency::fps_text(overlay.fps, self.second.presented, s.mode.fps),
+                    latency::fps_text(overlay.fps, self.second.presented, mode.fps),
                     latency::latency_text(overlay.latency, measured, estimated),
                     Some(latency::LatencyParts::new(measured, estimated)),
                 )
@@ -1444,43 +1790,73 @@ impl App {
     /// Closes the video session; `audio`: its sound closes with it (not when the same device
     /// opens again at once, where the next open hands the sound on).
     fn close_video(&mut self, audio: bool) {
-        self.inbox.set_session(None);
-        self.inbox.clear_video();
+        self.set_preview_feed(None);
+        // While viewing the recording's source, its frames stay (recording FR-015).
+        if !self.recordings.viewing {
+            self.inbox.clear_video();
+            self.new_source_info();
+        }
         self.source = None;
-        // The next device's bubbles wait for its own first second.
-        self.second = crate::stats::Summary::EMPTY;
-        self.info_ready = false;
-        if let Some((session, _)) = self.session.take() {
-            let number = session.id();
-            session.close();
+        if let Some(previewed) = self.previewed.take() {
+            // The session closes unless the recording keeps it (recording research R1).
+            self.sources.release(&previewed.device, Consumer::Preview);
             // The audio follows the video session (FR-018).
             if audio && let Some(sound) = &mut self.sound {
-                sound.video_closed(number, &self.store.get());
+                sound.video_closed(previewed.session, &self.store.get());
             }
         }
     }
 
-    /// A session event: the time from the choice to the first frame is logged (SC-004), then the
-    /// preview gets it.
-    fn session_event(&mut self, session: u64, event: capture::SessionEvent) {
-        if event == capture::SessionEvent::FirstFrame
-            && let Some((open, asked)) = &self.session
-            && open.id() == session
-        {
+    /// The next source's bubbles wait for its own first second (preview extras FR-017).
+    fn new_source_info(&mut self) {
+        self.second = crate::stats::Summary::EMPTY;
+        self.info_ready = false;
+    }
+
+    /// The preview joined a session that was already open (kept by the recording): it gets the
+    /// events the session sent before, under its own number.
+    fn joined(&mut self, number: u64, seen: crate::sources::Seen) {
+        log::info!("preview: joined the running session {number}");
+        if let Some((format, matrix)) = seen.playing {
+            self.session_event(number, capture::SessionEvent::Playing { format, matrix });
+        }
+        if let Some(range) = seen.range {
+            self.session_event(number, capture::SessionEvent::Range(range));
+        }
+        if seen.first_frame {
+            self.session_event(number, capture::SessionEvent::FirstFrame);
+        }
+    }
+
+    /// A session event: the hub keeps what it reports; for the preview's session, the time from
+    /// the choice to the first frame is logged (SC-004), then the preview gets it with its own
+    /// session number. Events of other sessions (a closed one, one only the recording holds) do
+    /// not reach the preview.
+    fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
+        if let Some(device) = self.sources.event(number, &event).map(str::to_string) {
+            self.recorded_session_event(&device, &event);
+        }
+        let Some(previewed) = &self.previewed else {
+            return;
+        };
+        if self.sources.number(&previewed.device) != Some(number) {
+            return;
+        }
+        let session = previewed.session;
+        if event == capture::SessionEvent::FirstFrame {
             log::info!(
-                "session {session}: first frame {:.0} ms after the choice",
-                asked.elapsed().as_secs_f64() * 1e3
+                "session {number}: first frame {:.0} ms after the choice",
+                previewed.asked.elapsed().as_secs_f64() * 1e3
             );
         }
-        let current = self.session.as_ref().is_some_and(|(open, _)| open.id() == session);
         let range = match &event {
-            capture::SessionEvent::Playing { format, matrix } if current => {
+            capture::SessionEvent::Playing { format, matrix } => {
                 if let Some(source) = &mut self.source {
                     source.playing = Some((*format, *matrix));
                 }
                 None
             }
-            capture::SessionEvent::Range(range) if current => Some(*range),
+            capture::SessionEvent::Range(range) => Some(*range),
             _ => None,
         };
         self.preview_event(preview::Event::Session { session, event });
@@ -1499,14 +1875,17 @@ impl App {
             title: texts.get_app_name().into(),
             open: texts.get_tray_open().into(),
             quit: texts.get_tray_quit().into(),
+            record: texts.get_tray_record().into(),
+            stop_recording: texts.get_tray_stop_recording().into(),
         }
     }
 
     /// Closing the window: hidden in the tray while there is one, else the app quits (FR-014,
     /// FR-014a). Hidden, the video thread stops presenting.
-    fn close(&mut self, event_loop: &ActiveEventLoop) {
+    fn close(&mut self) {
         let (Some(window), Some(_)) = (self.window.clone(), &self.tray) else {
-            event_loop.exit();
+            // A recording is finished first (recording T020).
+            self.quit();
             return;
         };
         window.set_visible(false);
@@ -1842,10 +2221,10 @@ impl App {
         }
     }
 
-    fn act(&mut self, event_loop: &ActiveEventLoop, action: WindowAction) {
+    fn act(&mut self, action: WindowAction) {
         let Some(w) = self.window.clone() else { return };
         match action {
-            WindowAction::Close => self.close(event_loop),
+            WindowAction::Close => self.close(),
             WindowAction::Minimize => w.set_minimized(true),
             WindowAction::ToggleMaximize => w.set_maximized(!w.is_maximized()),
             WindowAction::ToggleFullscreen => self.set_fullscreen(&w, w.fullscreen().is_none()),
@@ -1941,10 +2320,16 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => {
                 let open = self.ui.app.global::<Menus>().get_open();
-                match frame::escape(open, self.ui.app.get_settings_open(), w.fullscreen().is_some()) {
+                // A sheet over the Record panel closes before the panel (recording FR-017).
+                if !open && self.close_record_sheet() {
+                    return true;
+                }
+                let panel = self.ui.app.get_settings_open() || self.ui.app.get_record_open();
+                match frame::escape(open, panel, w.fullscreen().is_some()) {
                     Escape::ToSlint | Escape::Nothing => false,
-                    Escape::CloseSettings => {
+                    Escape::ClosePanel => {
                         self.ui.app.set_settings_open(false);
+                        self.ui.app.set_record_open(false);
                         true
                     }
                     Escape::LeaveFullscreen => {
@@ -2050,7 +2435,11 @@ impl App {
             self.options.stats,
             on_second,
         ) {
-            Ok(video) => self.video = Some(video),
+            Ok(video) => {
+                // Once per run, with the presenting GPU's vendor (recording research R4).
+                self.probe_encoders(video.vendor());
+                self.video = Some(video);
+            }
             Err(err) => {
                 // main.rs shows the system message `renderer-unavailable` once the loop ends.
                 log::error!("no usable renderer: {err}");
@@ -2091,15 +2480,23 @@ impl App {
     }
 }
 
-/// The Folders category's screenshots row for `[screenshot] folder` (screenshot FR-020).
-fn show_screenshot_folder(ui: &Ui, setting: &str) {
+/// The Folders category's rows: `[screenshot] folder` (screenshot FR-020) and `[recording]
+/// folder` (recording FR-033).
+fn show_folders(ui: &Ui, settings: &settings::Settings) {
+    use crate::screenshot::short_folder;
     let prefs = ui.app.global::<Prefs>();
+    let setting = &settings.screenshot.folder;
     let folder = crate::screenshot::folder(setting);
-    prefs.set_screenshot_folder(crate::screenshot::short_folder(&folder).into());
+    prefs.set_screenshot_folder(short_folder(&folder).into());
     prefs.set_screenshot_folder_path(folder.display().to_string().into());
-    prefs
-        .set_screenshot_default_folder(crate::screenshot::short_folder(&platform::default_screenshots_folder()).into());
+    prefs.set_screenshot_default_folder(short_folder(&platform::default_screenshots_folder()).into());
     prefs.set_screenshot_folder_is_default(setting == settings::DEFAULT_FOLDER);
+    let setting = &settings.recording.folder;
+    let folder = crate::recording::folder(setting);
+    prefs.set_recording_folder(short_folder(&folder).into());
+    prefs.set_recording_folder_path(folder.display().to_string().into());
+    prefs.set_recording_default_folder(short_folder(&crate::recording::default_folder()).into());
+    prefs.set_recording_folder_is_default(setting == settings::DEFAULT_FOLDER);
 }
 
 /// Shows the saved settings in the settings panel and saves each change from it (FR-025, FR-029).
@@ -2133,13 +2530,17 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     prefs.on_hotkey_clear(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Clear(action.into()))));
     let on = send.clone();
     prefs.on_hotkey_reset(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Reset(action.into()))));
-    show_screenshot_folder(ui, &store.get().screenshot.folder);
-    let on = send.clone();
-    prefs.on_screenshot_folder_change(move || on(UserEvent::FolderUi(FolderUi::Change)));
-    let on = send.clone();
-    prefs.on_screenshot_folder_open(move || on(UserEvent::FolderUi(FolderUi::Open)));
-    let on = send.clone();
-    prefs.on_screenshot_folder_reset(move || on(UserEvent::FolderUi(FolderUi::Reset)));
+    show_folders(ui, &store.get());
+    let folder_ui = |folder: Folder, ui: FolderUi| {
+        let on = send.clone();
+        move || on(UserEvent::FolderUi(folder, ui.clone()))
+    };
+    prefs.on_screenshot_folder_change(folder_ui(Folder::Screenshots, FolderUi::Change));
+    prefs.on_screenshot_folder_open(folder_ui(Folder::Screenshots, FolderUi::Open));
+    prefs.on_screenshot_folder_reset(folder_ui(Folder::Screenshots, FolderUi::Reset));
+    prefs.on_recording_folder_change(folder_ui(Folder::Recordings, FolderUi::Change));
+    prefs.on_recording_folder_open(folder_ui(Folder::Recordings, FolderUi::Open));
+    prefs.on_recording_folder_reset(folder_ui(Folder::Recordings, FolderUi::Reset));
     set_language_items(ui);
     prefs.set_language(i18n::choice_index(&general.language));
     prefs.set_theme(theme::choice_index(general.theme));
@@ -2217,6 +2618,112 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     });
 }
 
+/// The Record panel's state (recording FR-002): the last category used, its changes saved.
+fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
+    let record = ui.app.global::<Record>();
+    record.set_category(match store.get().recording.category {
+        settings::RecordCategory::Source => RecordCategory::Source,
+        settings::RecordCategory::Audio => RecordCategory::Audio,
+        settings::RecordCategory::Quality => RecordCategory::Quality,
+    });
+    let on = send.clone();
+    record.on_category_changed(move |category| {
+        let category = match category {
+            RecordCategory::Source => settings::RecordCategory::Source,
+            RecordCategory::Audio => settings::RecordCategory::Audio,
+            RecordCategory::Quality => settings::RecordCategory::Quality,
+        };
+        on(UserEvent::Setting(SettingChange::RecordCategory(category)));
+    });
+    record_cards::init(&record, &store.get());
+    record_portal::init(&record, &store.get());
+    record_quality::init(&record, &send);
+    let on = send.clone();
+    record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
+    let on = send.clone();
+    record.on_device_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordUi(RecordUi::Device(index)));
+        }
+    });
+    let on = send.clone();
+    record.on_stop(move || on(UserEvent::RecordUi(RecordUi::Stop)));
+    let on = send.clone();
+    record.on_view(move || on(UserEvent::RecordUi(RecordUi::View)));
+    let volume = |value: i32| u8::try_from(value.clamp(0, 100)).unwrap_or(100);
+    let on = send.clone();
+    record.on_system_toggled(move |on_| on(UserEvent::RecordAudio(AudioUi::System(on_))));
+    let on = send.clone();
+    record.on_system_volume_changed(move |value| on(UserEvent::RecordAudio(AudioUi::SystemVolume(volume(value)))));
+    let on = send.clone();
+    record.on_source_volume_changed(move |index, value| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::Volume(index, volume(value))));
+        }
+    });
+    let on = send.clone();
+    record.on_source_removed(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::Remove(index)));
+        }
+    });
+    let on = send.clone();
+    let weak = ui.app.as_weak();
+    record.on_source_moved(move |from, to| {
+        let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
+            return;
+        };
+        if let Some(app) = weak.upgrade() {
+            record_audio::move_shown_source(&app.global::<Record>(), from, to);
+        }
+        on(UserEvent::RecordAudio(AudioUi::Move(from, to)));
+    });
+    let on = send.clone();
+    record.on_input_added(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::AddInput(index)));
+        }
+    });
+    let on = send.clone();
+    record.on_app_added(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::AddApp(index)));
+        }
+    });
+    let on = send.clone();
+    record.on_app_typed(move |text| on(UserEvent::RecordAudio(AudioUi::TypedApp(text.into()))));
+    let on = send.clone();
+    record.on_app_browse(move || on(UserEvent::RecordAudio(AudioUi::Browse)));
+    let on = send.clone();
+    record.on_app_switched(move |index, on_| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::RecordAudio(AudioUi::InSystem(index, on_)));
+        }
+    });
+    let on = send.clone();
+    record.on_app_excluded(move |text| on(UserEvent::RecordAudio(AudioUi::ExcludedApp(text.into()))));
+    let cards = |ui: CardsUi| UserEvent::RecordCards(record_cards::CardsEvent::Ui(ui));
+    let on = send.clone();
+    record.on_view_changed(move || on(cards(CardsUi::ViewChanged)));
+    let on = send.clone();
+    record.on_screen_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(cards(CardsUi::Screen(index)));
+        }
+    });
+    let on = send.clone();
+    record.on_window_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(cards(CardsUi::Window(index)));
+        }
+    });
+    let on = send.clone();
+    record.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(on_))));
+    let on = send.clone();
+    record.on_cast_choose(move || on(UserEvent::RecordCast(CastUi::Choose)));
+    record.on_cast_picked(move || send(UserEvent::RecordCast(CastUi::Picked)));
+}
+
 /// The notification position's cell in the settings panel's grid (FR-032): top left, top right,
 /// bottom left, bottom right.
 fn position_index(position: settings::NotificationPosition) -> i32 {
@@ -2250,6 +2757,8 @@ fn set_notification_position(ui: &Ui, position: settings::NotificationPosition) 
 fn hotkey_description(texts: &Texts<'_>, action: &str) -> String {
     match action {
         crate::hotkeys::SCREENSHOT => texts.get_hotkey_screenshot().into(),
+        crate::hotkeys::RECORDING_SCREENSHOT => texts.get_hotkey_recording_screenshot().into(),
+        crate::hotkeys::RECORD => texts.get_hotkey_record().into(),
         other => other.to_string(),
     }
 }
@@ -2283,9 +2792,6 @@ fn refusal_text(texts: &Texts<'_>, refusal: crate::hotkeys::Refusal) -> String {
     match refusal {
         crate::hotkeys::Refusal::NotAllowed => texts
             .invoke_hotkey_not_allowed(if platform::IS_WINDOWS { "Win" } else { "Super" }.into())
-            .into(),
-        crate::hotkeys::Refusal::Taken(action) => texts
-            .invoke_hotkey_taken(hotkey_description(texts, action).into())
             .into(),
     }
 }
@@ -2348,7 +2854,7 @@ impl ApplicationHandler<UserEvent> for App {
             // Through the capture crate in NV12, like a device (contracts/cli.md); no device is
             // opened.
             // The GPU request only for comparison runs (contracts/platform.md).
-            self.inbox.set_session(Some(crate::render::Feed {
+            self.set_preview_feed(Some(crate::render::Feed {
                 session: 0,
                 fps: f64::from(size.fps),
                 gpu_performance: self.options.stats,
@@ -2416,7 +2922,7 @@ impl ApplicationHandler<UserEvent> for App {
         // here would start an animation already partly or fully over. Move it to now first.
         self.ui.update_timers();
         match event {
-            UserEvent::Window(action) => self.act(event_loop, action),
+            UserEvent::Window(action) => self.act(action),
             UserEvent::TryAgain => self.preview_event(preview::Event::TryAgain),
             UserEvent::Screenshot => {
                 log::info!("screenshot: dock button");
@@ -2436,15 +2942,34 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
                 NoticeAction::Show(path) => platform::show_file(&path),
-                NoticeAction::Settings => {
+                action @ (NoticeAction::Settings | NoticeAction::RecordingFolder) => {
                     if system {
                         self.show_window(event_loop);
                     }
-                    // The screenshots folder's row (FR-008); also when the panel is already open.
-                    self.ui.app.global::<Prefs>().set_settings_category(Category::Folders);
+                    // The screenshots' or the recordings' folder row, lit until the pointer passes
+                    // over it (FR-008, recording FR-035b); also when the panel is already open.
+                    let prefs = self.ui.app.global::<Prefs>();
+                    prefs.set_settings_category(Category::Folders);
+                    prefs.set_folder_flag(i32::from(action == NoticeAction::RecordingFolder));
                     self.ui.app.set_settings_open(true);
                     self.request_redraw();
                 }
+                NoticeAction::RecordSource => {
+                    if system {
+                        self.show_window(event_loop);
+                    }
+                    // The Record panel on its source category with the devices lit (recording
+                    // FR-035b), saved as a pick.
+                    let record = self.ui.app.global::<Record>();
+                    record.set_category(RecordCategory::Source);
+                    record.set_devices_flag(true);
+                    self.store
+                        .update(|s| s.recording.category = settings::RecordCategory::Source);
+                    self.ui.app.set_record_open(true);
+                    self.request_redraw();
+                }
+                // A new start as the hotkey's: the window left as it is (recording FR-035b).
+                NoticeAction::RetryRecording => self.start_recording(),
             },
             UserEvent::DismissNotice => {
                 self.notices.dismiss();
@@ -2493,6 +3018,10 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 // The bubble shows its tags itself; only the setting is stored.
                 SettingChange::ModeDisplay(display) => self.store.update(|s| s.overlay.mode = display),
+                SettingChange::RecordingDisplay(display) => {
+                    self.store.update(|s| s.overlay.recording = display);
+                    self.show_recording();
+                }
                 // Saved at once; the layout takes the new arrays (FR-016).
                 SettingChange::BubblePin(kind) => {
                     self.store.update(|s| bubbles::toggle_pin(&mut s.overlay.bubbles, kind));
@@ -2508,6 +3037,10 @@ impl ApplicationHandler<UserEvent> for App {
                     show_arrangement(&self.ui.app, &self.store.get().overlay.bubbles);
                 }
                 SettingChange::Volume { level, muted } => self.set_volume(level, muted),
+                SettingChange::RecordCategory(category) => {
+                    self.store.update(|s| s.recording.category = category);
+                    self.show_record_quality();
+                }
                 SettingChange::KeepInTray(on) => {
                     self.store.update(|s| s.general.keep_in_tray = on);
                     self.sync_tray();
@@ -2522,9 +3055,47 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             },
             UserEvent::ShowWindow | UserEvent::Tray(TrayEvent::Open) => self.show_window(event_loop),
-            UserEvent::Tray(TrayEvent::Quit) => event_loop.exit(),
+            // A recording is finished first (recording T020).
+            UserEvent::Tray(TrayEvent::Quit) => self.quit(),
+            // Idle: the window with the Record panel; recording: stop (FR-037).
+            UserEvent::Tray(TrayEvent::Record) => {
+                self.recording_event(crate::recording::Event::Stop(crate::recording::StopFrom::Tray));
+            }
+            UserEvent::RecordUi(ui) => self.record_ui(ui),
+            UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
+            UserEvent::RecordQuality(ui) => self.record_quality_ui(ui),
+            UserEvent::RecordApps(running) => self.record_apps(running),
+            UserEvent::RecordCards(event) => self.record_cards_event(event),
+            UserEvent::RecordCast(ui) => self.cast_ui(ui),
+            UserEvent::CastImage { number, still } => self.cast_image(number, still),
+            UserEvent::Encoders(validated) => self.encoders_ready(validated),
+            UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
+            UserEvent::Screen { number, event } => {
+                if self.cast_shot(number) {
+                    self.cast_shot_event(event);
+                } else {
+                    self.screen_event(number, event);
+                }
+            }
+            UserEvent::ScreenFrame { number } => self.screen_frame(number),
+            UserEvent::Cast { serial, event } => {
+                if let Some(event) = event.take() {
+                    if self.panel_cast(serial) {
+                        self.panel_cast_event(serial, event);
+                    } else {
+                        self.cast_event(serial, event);
+                    }
+                }
+            }
+            UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::SystemTheme(theme) => self.system_theme_changed(theme.map(SystemTheme::from)),
-            UserEvent::Monitor(event) => self.preview_event(preview::Event::Monitor(event)),
+            UserEvent::Monitor(event) => {
+                // A session the recording keeps opens again before the preview sees the device.
+                if let capture::MonitorEvent::Added(device) = &event {
+                    self.sources.added(device);
+                }
+                self.preview_event(preview::Event::Monitor(event));
+            }
             UserEvent::Session { session, event } => self.session_event(session, event),
             UserEvent::Audio(event) => {
                 if let Some(sound) = &mut self.sound {
@@ -2535,6 +3106,16 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::SoundSession(event) => {
                 if let Some(sound) = &mut self.sound {
                     sound.sound_session(event);
+                }
+            }
+            UserEvent::AppsCapture { tap, event } => {
+                if let Some(sound) = &mut self.sound {
+                    sound.apps_capture_event(tap, event);
+                }
+            }
+            UserEvent::Capture { number, event } => {
+                if let Some(sound) = &mut self.sound {
+                    sound.capture_event(number, event);
                 }
             }
             // A select marks the row picked itself: the menus are shown again from the choices.
@@ -2551,7 +3132,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Hotkey(event) => {
                 let pressed = matches!(event, platform::HotkeyEvent::Pressed(_));
-                if let Some(action) = self.hotkeys.as_mut().and_then(|h| h.event(event)) {
+                let actions = self.hotkeys.as_mut().map(|h| h.event(event)).unwrap_or_default();
+                for action in actions {
                     self.hotkey_action(action);
                 }
                 // `WindowOnly` changes the category's line; `Bound` the desktop's keys.
@@ -2560,7 +3142,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::HotkeyUi(ui) => self.hotkey_ui(ui),
-            UserEvent::FolderUi(ui) => self.folder_ui(ui),
+            UserEvent::FolderUi(folder, ui) => self.folder_ui(folder, ui),
             // The level moves and the sound plays again, as with the slider.
             UserEvent::VolumeWheel(delta) => {
                 let notches = self.volume_wheel.notches(delta);
@@ -2609,6 +3191,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.reset_menus();
             }
             UserEvent::Still { serial, asked, frame } => self.still(serial, asked, frame),
+            UserEvent::RecordingStill { serial, asked, still } => self.recording_still(serial, asked, still),
             UserEvent::Written { serial, written } => {
                 let notice = self.screenshots.written(serial, written);
                 self.event_notice(notice);
@@ -2642,7 +3225,7 @@ impl ApplicationHandler<UserEvent> for App {
                 match event {
                     SnapEvent::Hover(on) => state.set_max_hover(on),
                     SnapEvent::Press(on) => state.set_max_pressed(on),
-                    SnapEvent::Click => self.act(event_loop, WindowAction::ToggleMaximize),
+                    SnapEvent::Click => self.act(WindowAction::ToggleMaximize),
                 }
                 self.request_redraw();
             }
@@ -2655,9 +3238,11 @@ impl ApplicationHandler<UserEvent> for App {
         // here would start an animation already partly or fully over. Move it to now first.
         self.ui.update_timers();
         match event {
-            WindowEvent::CloseRequested => self.close(event_loop),
+            WindowEvent::CloseRequested => self.close(),
             WindowEvent::Focused(focused) => {
                 present_log::event(LogEvent::Focus(focused));
+                // Where event notices go (FR-027): the app's balloon while focused.
+                log::info!("window focus {focused}");
                 self.focused = focused;
                 // Where minimizing cannot be read (Wayland), focus is the sign the window is back.
                 if focused {
@@ -2716,9 +3301,12 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // Only where global keys do not work (research R8); the key does not reach Slint.
             WindowEvent::KeyboardInput { ref event, .. }
-                if let Some(action) = self.hotkeys.as_ref().and_then(|h| h.window_key(event)) =>
+                if self.hotkeys.as_ref().is_some_and(|h| !h.window_key(event).is_empty()) =>
             {
-                self.hotkey_action(action);
+                let actions = self.hotkeys.as_ref().map(|h| h.window_key(event)).unwrap_or_default();
+                for action in actions {
+                    self.hotkey_action(action);
+                }
             }
             WindowEvent::ModifiersChanged(ref modifiers) => {
                 if let Some(hotkeys) = &mut self.hotkeys {
@@ -2775,6 +3363,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // The recording asked to show the window with its panel (recording T020).
+        if std::mem::take(&mut self.recordings.show_window) {
+            self.show_window(event_loop);
+        }
         if std::mem::take(&mut self.placement_changed)
             && let Some(w) = self.window.clone()
         {
@@ -2833,13 +3425,60 @@ impl ApplicationHandler<UserEvent> for App {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
+        // Start waiting for the recorded device to play gives up at its limit (recording T026).
+        self.tick_device(now);
+        if let Some(at) = self.device_wait_until() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // The same for a screen, window or cast, and the recorded window's check (T040).
+        self.tick_screen(now);
+        if let Some(at) = self.screen_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // The Record panel's shown card tab reads its list again (T041).
+        self.tick_cards(now);
+        if let Some(at) = self.cards_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // Start's "Starting…" (FR-003).
+        self.show_record_starting();
+        // A start with no first frame fails at its limit (FR-028).
+        if let Some(at) = self.recordings.machine.start_by() {
+            if now >= at {
+                self.recording_event(crate::recording::Event::Tick);
+            } else {
+                wake = Some(wake.map_or(at, |w| w.min(at)));
+            }
+        }
+        // A quit waiting for the recording's file gives up at its limit (recording T020).
+        if let Some(at) = self.recordings.machine.quit_by() {
+            if now >= at {
+                self.recording_event(crate::recording::Event::Tick);
+            } else {
+                wake = Some(wake.map_or(at, |w| w.min(at)));
+            }
+        }
+        // The `[record]` line (recording T032).
+        if let Some(at) = self.print_record_stats(now) {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        if std::mem::take(&mut self.recordings.quit) {
+            event_loop.exit();
+            return;
+        }
         if let Some(sound) = &mut self.sound {
             sound.print_stats(now);
             sound.open_queued(now);
             sound.tick_sounds(now);
-            for at in [sound.next_stats(), sound.next_open(), sound.next_sounds()]
-                .into_iter()
-                .flatten()
+            sound.tick_inputs(now);
+            for at in [
+                sound.next_stats(),
+                sound.next_open(),
+                sound.next_sounds(),
+                sound.next_inputs(),
+            ]
+            .into_iter()
+            .flatten()
             {
                 wake = Some(wake.map_or(at, |w| w.min(at)));
             }
@@ -2854,6 +3493,9 @@ impl ApplicationHandler<UserEvent> for App {
         // then the settings are flushed and the window destroyed. An audio thread still alive
         // ends with the process (`main` exits with `std::process::exit`).
         self.close_session();
+        self.drop_recordings();
+        self.drop_panel_cast();
+        self.sources.close_all();
         if let Some(sound) = &mut self.sound {
             sound.quit();
         }

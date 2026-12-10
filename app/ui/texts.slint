@@ -7,6 +7,12 @@ export global Texts {
     // Tray menu (FR-014a).
     out property <string> tray-open: @tr("Open");
     out property <string> tray-quit: @tr("Quit");
+    // The tray's Record item while idle and while recording (recording FR-037).
+    out property <string> tray-record: @tr("Record");
+    out property <string> tray-stop-recording: @tr("Stop recording");
+    // The taskbar button's badge while recording, for screen readers (recording FR-038): the
+    // state, not the noun.
+    out property <string> taskbar-recording: @tr("taskbar" => "Recording");
     // The first entry of the settings panel's Language select, before the languages' own names.
     out property <string> automatic: @tr("Automatic");
     // Notices about the settings location (FR-027, FR-028, FR-030): a title, and a text with the
@@ -62,6 +68,8 @@ export global Texts {
     // Screenshot notices (screenshot FR-008), in the same balloon and system notifications, with
     // **Show** on a saved file and **Settings** when the folder failed.
     out property <string> notice-screenshot-saved: @tr("Screenshot saved");
+    // The recording screenshot's key while nothing records (recording FR-036).
+    out property <string> notice-not-recording: @tr("Not recording");
     out property <string> notice-screenshot-saved-not-copied: @tr("Screenshot saved, not copied");
     public pure function notice-screenshot-copied-not-saved(reason: string) -> string {
         @tr("Couldn't save the screenshot: {}. Copied to the clipboard", reason)
@@ -76,15 +84,40 @@ export global Texts {
     out property <string> screenshot-write-error: @tr("write error");
     out property <string> screenshot-image-error: @tr("image error");
     out property <string> notice-show: @tr("Show");
+    // Recording notices (recording FR-032, edge cases), in the same balloon and system
+    // notifications: the saved file with **Show**, then why it ended by itself and how long the
+    // source was missing, each after " · "; or why Start was refused.
+    public pure function notice-recording-saved(file: string) -> string {
+        @tr("Recording saved: {}", file)
+    }
+    out property <string> recording-window-closed: @tr("Window closed");
+    out property <string> recording-disk-full: @tr("Disk full");
+    out property <string> recording-folder-not-writable: @tr("Folder not writable");
+    out property <string> recording-sharing-stopped: @tr("Sharing stopped");
+    out property <string> recording-error: @tr("Recording error");
+    public pure function recording-source-missing(time: string) -> string {
+        @tr("Source missing for {}", time)
+    }
+    public pure function recording-low-space(folder: string) -> string {
+        @tr("Less than 1 GB free in {}", folder)
+    }
+    public pure function recording-folder-not-creatable(folder: string) -> string {
+        @tr("Cannot create the folder {}", folder)
+    }
+    out property <string> recording-no-source: @tr("No source to record");
+    out property <string> recording-no-encoder: @tr("No encoder");
+    out property <string> recording-encoder-failed: @tr("The encoder failed to start");
+    public pure function recording-not-started(reason: string) -> string {
+        @tr("Recording not started: {}", reason)
+    }
     // The hotkey actions' names (screenshot FR-013), also given to the desktop's shortcut list.
     out property <string> hotkey-screenshot: @tr("Screenshot");
+    out property <string> hotkey-recording-screenshot: @tr("Recording screenshot");
+    out property <string> hotkey-record: @tr("Record");
     // Why the Hotkeys category refused a key (FR-016): the rules, with the platform's name of the
-    // Super key (Win, Super), and the action that already has it.
+    // Super key (Win, Super). Another action's key is allowed: they share it (recording FR-036).
     public pure function hotkey-not-allowed(super-key: string) -> string {
         @tr("Use F1–F24, or a key with Ctrl, Alt or {}", super-key)
-    }
-    public pure function hotkey-taken(action: string) -> string {
-        @tr("Already used by {}", action)
     }
     // The names of the keys that are not a letter, a digit or F1–F24, as hotkeys show them.
     out property <string> key-space: @tr("Space");
@@ -101,6 +134,7 @@ export global Texts {
     out property <string> key-pause: @tr("Pause");
     out property <string> key-print-screen: @tr("Print Screen");
     out property <string> notice-settings: @tr("Settings");
+    out property <string> notice-choose-source: @tr("Choose source");
     // The mode menu (FR-007): its group headers, the automatic modes' names, and the detail line of
     // an automatic choice, its name then the mode it opens ("Auto max FPS · 1920 × 1080 · 120").
     out property <string> modes-automatic: @tr("Automatic");
@@ -116,6 +150,17 @@ export global Texts {
         @tr("{} FPS", fps)
     }
     out property <string> custom-resolution: @tr("Custom");
+    // The Record panel's Quality (recording FR-023, FR-025): Resolution's and FPS's native item
+    // with the source's value ("Native (1080p)", "Native (144)"), or alone while it is not known,
+    // and the tag of the software encoder.
+    public pure function native-height(height: string) -> string {
+        @tr("Native ({}p)", height)
+    }
+    public pure function native-fps(fps: string) -> string {
+        @tr("Native ({})", fps)
+    }
+    out property <string> native: @tr("Native");
+    out property <string> encoder-software: @tr("Software");
     // The Audio menu (preview audio FR-008, FR-009, FR-022): its group headers, the Auto row with
     // the paired input's name, No audio, and the System default row with the default output's
     // name (without a name when the system has no output).
@@ -147,6 +192,16 @@ export global Texts {
     out property <string> audio-exclusive-unavailable: @tr("Exclusive mode unavailable");
     out property <string> audio-tag-exclusive: @tr("Exclusive");
     out property <string> try-again: @tr("Try again");
+    // Under "Preview hidden" while the recording holds a device (recording, spec #6 FR-008).
+    out property <string> recording-continues: @tr("Recording continues");
+    // View in preview (recording FR-015): a recorded window minimized, and the names of screens
+    // and portal sources without their own ("Screen 2", "Screen", "Window").
+    out property <string> window-minimized: @tr("Window minimized");
+    public pure function screen-number(n: int) -> string {
+        @tr("Screen {}", n)
+    }
+    out property <string> screen: @tr("Screen");
+    out property <string> window: @tr("Window");
     out property <string> open-privacy: @tr("Open privacy settings");
     // System message `renderer-unavailable` (FR-036): no renderer could start; the app exits.
     out property <string> renderer-unavailable: @tr("CapturaX cannot start because no graphics renderer works on this computer. Update the graphics driver and try again.");

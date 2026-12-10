@@ -1,5 +1,5 @@
 // Square icon control, ported from the stack spike's `basics.slint`. `active` marks a toggled
-// state; with `primary` it fills with the accent (recording, live). The tooltip shows after 500 ms
+// state; with `primary` it fills with the accent, with `danger` red (recording). The tooltip shows after 500 ms
 // of hover, or at once on keyboard focus, in the top layer. Disabled, it fades, ignores clicks and
 // leaves the focus order; its tooltip still shows on hover (screenshot US2 scenario 2). Enter or Space activates it (FR-020). An empty tooltip hides the one
 // shown. With `takes-wheel` the mouse wheel over it calls `wheel`; a right press calls
@@ -16,6 +16,7 @@ export component IconButton inherits Rectangle {
     in property <string> label: root.tooltip;
     in property <bool> active;
     in property <bool> primary;
+    in property <bool> danger;
     in property <length> size: 44px;
     in property <length> icon-size: 22px;
     // The icon's color when not toggled.
@@ -25,8 +26,12 @@ export component IconButton inherits Rectangle {
     in property <bool> focusable: true;
     // Where the tooltip prefers to open: towards the inside of the window.
     in property <Side> tooltip-side: Side.top;
-    // On the opaque top surface with the text buttons' corners, beside them in a settings row.
+    // On an opaque chip with the text buttons' corners: beside them in a settings row, or the
+    // Record panel's footer and the Record button's popover (recording FR-003).
     in property <bool> filled;
+    // The chip's color when `filled` and not toggled: the top surface, or the raised one on a
+    // surface that is already the top one (the Record button's popover).
+    in property <brush> fill: Theme.c.top;
     out property <bool> hovered: area.has-hover;
     out property <bool> has-focus: focus.has-focus;
     in property <bool> takes-wheel;
@@ -54,8 +59,9 @@ export component IconButton inherits Rectangle {
     // A toggled tool sits on an opaque chip: on a semi-transparent panel the video behind would
     // change the icon's contrast (the soft accent tint is laid over it below).
     background: root.active && root.primary ? (area.has-hover ? Theme.c.accent-hover : Theme.c.accent)
+        : root.active && root.danger ? Theme.c.bad
         : root.active ? Theme.c.raised
-        : root.filled ? Theme.c.top
+        : root.filled ? root.fill
         : transparent;
     animate background { duration: Theme.quick; }
     opacity: root.enabled ? 1 : 0.35;
@@ -108,7 +114,7 @@ export component IconButton inherits Rectangle {
     // The soft accent of a toggled tool, over its chip.
     Rectangle {
         border-radius: root.border-radius;
-        background: root.active && !root.primary ? Theme.c.accent-soft : transparent;
+        background: root.active && !root.primary && !root.danger ? Theme.c.accent-soft : transparent;
         animate background { duration: Theme.quick; }
     }
 
@@ -129,6 +135,7 @@ export component IconButton inherits Rectangle {
         height: root.icon-size;
         // A toggled tool shows its state in the icon color.
         colorize: root.active && root.primary ? Theme.c.accent-ink
+            : root.active && root.danger ? Theme.c.bad-ink
             : root.active ? Theme.c.accent-text
             : root.icon-color;
     }

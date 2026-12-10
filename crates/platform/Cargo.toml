@@ -16,7 +16,24 @@ arboard.workspace = true
 # The output's resync decision (preview audio FR-003a, research R16): pure code.
 audio = { package = "capturax-audio", path = "../audio" }
 windows-sys.workspace = true
-windows.workspace = true
+# Screens and windows through Windows Graphics Capture, the display paths, and the process tree
+# for the per-app audio of the recording (spec 20261126-171330-recording, research R7, R10, R20,
+# R21)
+windows = { workspace = true, features = [
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Devices_Display",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_WindowsAndMessaging",
+] }
 windows-core.workspace = true
 tray-icon.workspace = true
 
@@ -30,6 +47,11 @@ wayland-backend.workspace = true
 wayland-protocols.workspace = true
 # XKB for detectable auto-repeat (screenshot research R9); already on through winit
 x11rb = { workspace = true, features = ["xkb"] }
+# `statvfs` for the free space of the recording folder (recording research R20)
+libc.workspace = true
+# The apps' icons from the icon theme (recording research R13): PNG and SVG
+png.workspace = true
+resvg.workspace = true
 
 [dev-dependencies]
 # The notify example shows the app icon (brand/X.svg).

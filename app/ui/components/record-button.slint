@@ -1,0 +1,137 @@
+// The right dock's Record button (recording FR-001, FR-001a): toggled while the Record panel is
+// open, red while recording; a click opens or closes the panel, also while recording. Its popover,
+// to its left, holds the footer's buttons (`RecordButtons`) in the same states, so a recording
+// starts, shows or stops without opening the panel; its Start acts as the Record key (Rust runs
+// both the same way, FR-035, FR-035b).
+// Mouse: resting 300 ms on the button opens the popover, which stays while the pointer is on the
+// button, the popover or the gap between them and closes 400 ms after it leaves them; a right
+// press opens it at once. Touch: a tap opens the panel, holding the button 500 ms opens the
+// popover and a tap outside closes it. The button's tooltip hides while it is open. It opens only
+// while `active` (the chrome shows and no panel is open) and closes when that ends. It takes no
+// keyboard focus: the keyboard has the panel and the Record key.
+// The popover is a child of the button, so it follows it in the chrome's slide (as the volume's,
+// slider-button.slint).
+import { Theme } from "../theme.slint";
+import { Raised } from "raised.slint";
+import { IconButton } from "icon-button.slint";
+import { Side } from "tooltip.slint";
+import { Input } from "focus-ring.slint";
+import { Record, RecordButtons } from "record-panel.slint";
+
+export component RecordButton inherits Rectangle {
+    in property <length> size: 48px;
+    // The Record key as shown, empty when none: the button's and the popover's tooltips name it.
+    in property <string> record-key;
+    // The Record panel is open: the button shows toggled.
+    in property <bool> panel-open;
+    // False keeps the button out of the focus order (under a panel).
+    in property <bool> focusable: true;
+    // The chrome shows and no panel is open: the popover may open; when it ends the popover closes.
+    in property <bool> active: true;
+    // The window's size, for the area a tap outside the popover closes it in.
+    in property <length> window-width;
+    in property <length> window-height;
+    out property <bool> open;
+    out property <bool> has-focus: button.has-focus;
+    // A click (a tap on touch): the panel opens or closes.
+    callback clicked();
+
+    // Opened by a touch hold: it stays until a tap outside it.
+    property <bool> pinned;
+    property <bool> keep: button.hovered || (root.open && panel-area.has-hover) || root.pinned;
+
+    width: root.size;
+    height: root.size;
+    forward-focus: button;
+
+    public function close() {
+        root.open = false;
+        root.pinned = false;
+    }
+
+    changed active => {
+        if (!self.active) {
+            root.close();
+        }
+    }
+
+    button := IconButton {
+        size: root.size;
+        icon: @image-url("../assets/icons/record.svg");
+        // The popover's buttons have their own tooltips.
+        tooltip: root.open ? "" : root.record-key == "" ? @tr("Record") : @tr("Record ({})", root.record-key);
+        label: root.record-key == "" ? @tr("Record") : @tr("Record ({})", root.record-key);
+        tooltip-side: Side.left;
+        active: root.panel-open || Record.recording;
+        danger: Record.recording;
+        focusable: root.focusable;
+        takes-hold: Input.touch;
+        clicked => { root.clicked(); }
+        held => {
+            if (root.active) {
+                root.open = true;
+                root.pinned = true;
+            }
+        }
+        right-pressed => {
+            if (root.active) {
+                root.open = true;
+            }
+        }
+    }
+
+    // Opens after a short rest, so sweeping the pointer along the dock opens nothing.
+    Timer {
+        interval: 300ms;
+        running: !root.open && root.active && button.hovered && !Input.touch;
+        triggered => { root.open = true; }
+    }
+
+    Timer {
+        interval: 400ms;
+        running: root.open && !root.keep;
+        triggered => { root.close(); }
+    }
+
+    // A tap anywhere else closes a popover a hold opened (the button too, as it lies under this).
+    if root.pinned: TouchArea {
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        width: root.window-width;
+        height: root.window-height;
+        clicked => { root.close(); }
+    }
+
+    // The popover and the gap between it and the button, so crossing the gap keeps it.
+    panel-area := TouchArea {
+        // Past the dock's 8 px padding, then 8 px clear of the dock.
+        property <length> gap: 16px;
+        x: -self.width;
+        y: (root.height - panel.height) / 2;
+        width: panel.width + self.gap;
+        height: panel.height;
+        visible: root.open;
+        enabled: root.open;
+
+        property <float> appear: root.open ? 1 : 0;
+        animate appear { duration: Theme.quick; easing: ease-out; }
+
+        panel := Raised {
+            fill: Theme.c.top;
+            x: 0;
+            width: row.preferred-width;
+            height: row.preferred-height;
+            opacity: panel-area.appear;
+
+            row := HorizontalLayout {
+                padding: 8px;
+
+                RecordButtons {
+                    record-key: root.record-key;
+                    focusable: false;
+                    chip: Theme.c.raised;
+                }
+            }
+        }
+    }
+}

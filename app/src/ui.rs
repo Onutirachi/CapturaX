@@ -73,6 +73,26 @@ pub fn state_message(
     (id, title.into(), detail.into())
 }
 
+/// The video area while **View in preview** shows the recording's source (recording FR-015): its
+/// frames (`playing`), "Window minimized" (FR-013) or the source's disconnected state (FR-013a),
+/// both with "Recording continues" and no action.
+pub fn viewed_message(shows: crate::app::Shows, name: &str, texts: &Texts) -> (&'static str, String, String) {
+    use crate::app::Shows;
+    match shows {
+        Shows::Video => ("playing", String::new(), String::new()),
+        Shows::Minimized => (
+            "window-minimized",
+            texts.get_window_minimized().into(),
+            texts.get_recording_continues().into(),
+        ),
+        Shows::Missing => (
+            "viewed-disconnected",
+            texts.invoke_preview_disconnected(name.into()).into(),
+            texts.get_recording_continues().into(),
+        ),
+    }
+}
+
 /// A row of the device or mode menu as Slint shows it, its named texts read from the catalog.
 pub fn menu_item(item: &crate::preview::Item, texts: &Texts) -> MenuItem {
     use crate::preview::Label;

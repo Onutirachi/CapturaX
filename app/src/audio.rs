@@ -453,6 +453,12 @@ impl AudioController {
         (rows(&self.inputs, input), rows(&self.outputs, output))
     }
 
+    /// Every audio input of the computer, in the system's order (the Record panel's **+ Add**,
+    /// recording FR-017).
+    pub fn inputs(&self) -> &[Endpoint] {
+        &self.inputs
+    }
+
     /// The top of the Audio menu: the state's notice and its action, else the output fallback.
     fn notice(&self) -> Option<(Notice, Option<Action>)> {
         Some(match self.state() {
@@ -987,9 +993,10 @@ impl AudioController {
                         self.state = Some(match error {
                             AudioError::Gone => AudioState::Opening,
                             AudioError::InUse => AudioState::Held(name),
-                            AudioError::Blocked | AudioError::Format | AudioError::Failed(_) => {
-                                AudioState::Failed(name)
-                            }
+                            AudioError::Blocked
+                            | AudioError::Format
+                            | AudioError::Unsupported
+                            | AudioError::Failed(_) => AudioState::Failed(name),
                         });
                     }
                 }
@@ -1015,7 +1022,7 @@ impl AudioController {
                         AudioState::Blocked
                     }
                     AudioError::InUse => AudioState::Held(name),
-                    AudioError::Format | AudioError::Failed(_) => AudioState::Failed(name),
+                    AudioError::Format | AudioError::Unsupported | AudioError::Failed(_) => AudioState::Failed(name),
                 });
             }
             SessionEvent::Closed { .. } => {}

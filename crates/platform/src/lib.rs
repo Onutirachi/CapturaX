@@ -20,7 +20,12 @@ use linux as os;
 
 pub use os::autostart;
 
+pub mod apps;
 pub mod audio;
+
+pub mod capture;
+
+pub mod screencast;
 
 pub mod hotkeys;
 pub use hotkeys::{Binding, Hotkey, HotkeyEvent, Hotkeys, Key, Modifier, Modifiers};
@@ -29,7 +34,10 @@ mod clipboard;
 pub use clipboard::Clipboard;
 
 mod files;
-pub use files::{FolderPicked, default_screenshots_folder, open_folder, pick_folder, show_file};
+pub use files::{
+    FolderPicked, default_screenshots_folder, executable_name, free_space, open_folder, pick_executable, pick_folder,
+    show_file, videos_folder,
+};
 
 /// Built for Windows: the latency estimate counts the USB transfer there (device-preview
 /// data-model.md "Latency estimate"), so the app needs no platform condition of its own.
@@ -48,6 +56,7 @@ mod notify;
 pub use notify::{Notice, NoticeIcon, init_notifications, notify};
 
 pub mod snap;
+pub mod taskbar;
 pub mod theme;
 pub mod tray;
 

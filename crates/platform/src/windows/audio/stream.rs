@@ -42,7 +42,7 @@ use crate::audio::{AudioError, Format, OnSessionEvent, Samples, SessionEvent, Se
 /// How long a side waits for its device before checking the stop flag and its requests.
 const WAIT_MS: u32 = 100;
 /// The WASAPI buffer of a shared side opened the normal way: 20 ms.
-const SHARED_BUFFER_HNS: i64 = 200_000;
+pub(super) const SHARED_BUFFER_HNS: i64 = 200_000;
 /// The rates exclusive mode tries after the other side's.
 const EXCLUSIVE_RATES: [u32; 3] = [48_000, 44_100, 96_000];
 /// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: no endpoint with that id.
@@ -100,37 +100,49 @@ pub struct Session {
     shared: Arc<Shared>,
     /// None for an output-only session.
     input: Option<Sender<Open>>,
-    output: Sender<Open>,
+    /// None for an input-only session (a capture, recording research R12).
+    output: Option<Sender<Open>>,
 }
 
 impl Session {
     pub fn open(request: SessionRequest, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
+        let input = request.input.map(|input| Open {
+            device: Some(input),
+            exclusive: request.input_exclusive,
+        });
+        let output = Open {
+            device: request.output,
+            exclusive: request.output_exclusive,
+        };
+        Self::start(request.number, input, Some(output), samples, on_event)
+    }
+
+    /// An input alone, shared (recording research R12): only the `audio-in` thread runs.
+    pub fn open_input(number: u64, input: String, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
+        let input = Open {
+            device: Some(input),
+            exclusive: false,
+        };
+        Self::start(number, Some(input), None, samples, on_event)
+    }
+
+    fn start(
+        number: u64,
+        input: Option<Open>,
+        output: Option<Open>,
+        samples: Arc<dyn Samples>,
+        on_event: OnSessionEvent,
+    ) -> Self {
         let shared = Arc::new(Shared {
-            number: request.number,
+            number,
             samples,
             on_event,
             stop: AtomicBool::new(false),
-            running: AtomicUsize::new(if request.input.is_some() { 2 } else { 1 }),
+            running: AtomicUsize::new(usize::from(input.is_some()) + usize::from(output.is_some())),
             rates: [AtomicU32::new(0), AtomicU32::new(0)],
         });
-        let input = request.input.map(|input| {
-            spawn(
-                Side::Input,
-                Open {
-                    device: Some(input),
-                    exclusive: request.input_exclusive,
-                },
-                &shared,
-            )
-        });
-        let output = spawn(
-            Side::Output,
-            Open {
-                device: request.output,
-                exclusive: request.output_exclusive,
-            },
-            &shared,
-        );
+        let input = input.map(|open| spawn(Side::Input, open, &shared));
+        let output = output.map(|open| spawn(Side::Output, open, &shared));
         Self { shared, input, output }
     }
 
@@ -144,11 +156,14 @@ impl Session {
         }
     }
 
+    /// Ignored by an input-only session.
     pub fn reopen_output(&self, output: Option<String>, exclusive: bool) {
-        let _ = self.output.send(Open {
-            device: output,
-            exclusive,
-        });
+        if let Some(sender) = &self.output {
+            let _ = sender.send(Open {
+                device: output,
+                exclusive,
+            });
+        }
     }
 
     pub fn close(&self) {
@@ -269,7 +284,7 @@ fn error(side: Side, exclusive: bool, error: &windows::core::Error) -> AudioErro
 }
 
 /// The system's text of an error; WASAPI's own codes have none, so they are named.
-fn text(error: &windows::core::Error) -> String {
+pub(super) fn text(error: &windows::core::Error) -> String {
     let code = error.code();
     let names = [
         (AUDCLNT_E_DEVICE_INVALIDATED, "AUDCLNT_E_DEVICE_INVALIDATED"),
@@ -294,10 +309,10 @@ fn text(error: &windows::core::Error) -> String {
 }
 
 /// The thread's MMCSS registration, reverted when dropped.
-struct ProAudio(Option<HANDLE>);
+pub(super) struct ProAudio(Option<HANDLE>);
 
 impl ProAudio {
-    fn register() -> Self {
+    pub(super) fn register() -> Self {
         let mut task = 0u32;
         // SAFETY: a constant task name and a local index.
         match unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &raw mut task) } {
@@ -320,17 +335,17 @@ impl Drop for ProAudio {
 }
 
 /// The auto-reset event WASAPI signals when a period is ready.
-struct Event(HANDLE);
+pub(super) struct Event(pub(super) HANDLE);
 
 impl Event {
-    fn new() -> Result<Self, AudioError> {
+    pub(super) fn new() -> Result<Self, AudioError> {
         // SAFETY: an unnamed auto-reset event, closed on drop.
         unsafe { CreateEventW(None, false, false, None) }
             .map(Self)
             .map_err(|e| AudioError::Failed(e.to_string()))
     }
 
-    fn wait(&self) {
+    pub(super) fn wait(&self) {
         // SAFETY: the handle lives as long as self.
         let _ = unsafe { WaitForSingleObject(self.0, WAIT_MS) };
     }
@@ -691,6 +706,7 @@ impl Stream {
                 return next;
             }
             loop {
+                let captured;
                 // SAFETY: COM calls on this side's thread; the packet is read before it is
                 // released.
                 unsafe {
@@ -701,10 +717,13 @@ impl Stream {
                     if available == 0 {
                         break;
                     }
-                    let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
-                    if let Err(e) = capture.GetBuffer(&raw mut data, &raw mut frames, &raw mut flags, None, None) {
+                    let (mut data, mut frames, mut flags, mut qpc) = (std::ptr::null_mut(), 0u32, 0u32, 0u64);
+                    if let Err(e) =
+                        capture.GetBuffer(&raw mut data, &raw mut frames, &raw mut flags, None, Some(&raw mut qpc))
+                    {
                         return self.failed(&e);
                     }
+                    captured = crate::os::instant_at_qpc_100ns(qpc);
                     let count = frames as usize * channels;
                     samples.clear();
                     if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
@@ -717,7 +736,7 @@ impl Stream {
                         return self.failed(&e);
                     }
                 }
-                shared.samples.on_input(&samples, self.format);
+                shared.samples.on_input(&samples, self.format, captured);
             }
         }
     }

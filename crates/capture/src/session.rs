@@ -1,6 +1,7 @@
 //! The capture pipeline of one open device (research R4), ported from the stack spike's
-//! `capture/src/video.rs`: `source ! capsfilter(mode) [! decoder] [! videoconvert] ! appsink`,
-//! handing the device's own planes to the video thread.
+//! `capture/src/video.rs`: `source ! capsfilter(mode) [! decoder] [! videoconvert] ! tee !
+//! appsink`, handing the device's own planes to the video thread. Other consumers (the recording)
+//! add taps on the tee (recording spec, research R1).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,7 @@ use crate::analysis::{self, RangeChoice, RangeDetector};
 use crate::device::Device;
 use crate::frame::{self, Frame, Matrix, PixelFormat, Plane, PlanePool, Range};
 use crate::mode::{Format, Mode};
+use crate::tap::{Tap, Taps};
 
 /// Why a device cannot play (research R6).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,8 +172,8 @@ type EventSink = dyn Fn(SessionEvent) + Send + Sync;
 
 /// What the streaming thread and the session share.
 struct Shared {
-    /// The pipeline once built; `None` before and after.
-    pipeline: Mutex<Option<gst::Pipeline>>,
+    /// The pipeline once built, and the taps on its tee.
+    taps: Arc<Taps>,
     closed: AtomicBool,
     errored: AtomicBool,
     /// An error is being mapped (the first one; later ones are only logged).
@@ -187,6 +189,8 @@ struct Shared {
     context: ErrorContext,
     /// When Playing was asked for.
     play_requested: Mutex<Option<Instant>>,
+    /// The preview branch hands frames over (recording spec, research R1).
+    presenting: AtomicBool,
     on_frame: Box<FrameSink>,
     on_event: Box<EventSink>,
 }
@@ -318,7 +322,7 @@ impl Session {
     ) -> Self {
         Self {
             shared: Arc::new(Shared {
-                pipeline: Mutex::new(None),
+                taps: Taps::new(session),
                 closed: AtomicBool::new(false),
                 errored: AtomicBool::new(false),
                 mapping: AtomicBool::new(false),
@@ -329,6 +333,7 @@ impl Session {
                 device_id,
                 context,
                 play_requested: Mutex::new(None),
+                presenting: AtomicBool::new(true),
                 on_frame,
                 on_event,
             }),
@@ -349,14 +354,9 @@ impl Session {
                         return;
                     }
                 };
-                {
-                    let Ok(mut slot) = shared.pipeline.lock() else {
-                        return;
-                    };
-                    if shared.closed.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    *slot = Some(pipeline.clone());
+                // Taps asked for before the pipeline existed join it before it plays.
+                if !shared.taps.install(&pipeline, || shared.closed.load(Ordering::SeqCst)) {
+                    return;
                 }
                 if let Ok(mut requested) = shared.play_requested.lock() {
                     *requested = Some(Instant::now());
@@ -403,6 +403,27 @@ impl Session {
         }
     }
 
+    /// Adds a branch after the decoder (research R1): `queue leaky=downstream
+    /// max-size-buffers=<depth> ! appsink`, whose buffers (the same `gst::Buffer`, no copy) reach
+    /// `on_buffer` with their capture time on the branch's own streaming thread, so a slow
+    /// consumer loses its own buffers (counted by [`Tap::dropped`]) and never slows the preview.
+    /// Works before the pipeline exists and while it plays; on a closed session the tap gets
+    /// nothing. Removed by dropping the [`Tap`].
+    pub fn tap(&self, depth: u32, on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static) -> Tap {
+        self.shared
+            .taps
+            .add(depth, self.shared.closed.load(Ordering::SeqCst), on_buffer)
+    }
+
+    /// Whether the preview branch hands frames over (research R1). Off, the pipeline keeps
+    /// running for the taps, frames are not copied and `on_frame` is not called; the range in
+    /// use is still followed.
+    pub fn set_presenting(&self, presenting: bool) {
+        if self.shared.presenting.swap(presenting, Ordering::SeqCst) != presenting {
+            log::info!("session {}: presenting {presenting}", self.shared.session);
+        }
+    }
+
     /// The session number carried by its frames.
     pub fn id(&self) -> u64 {
         self.shared.session
@@ -413,7 +434,7 @@ impl Session {
         if self.shared.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        let pipeline = self.shared.pipeline.lock().ok().and_then(|mut p| p.take());
+        let pipeline = self.shared.taps.take();
         if let Some(pipeline) = pipeline {
             let started = Instant::now();
             if let Err(err) = pipeline.set_state(gst::State::Null) {
@@ -495,9 +516,15 @@ fn build(source: &Source, shared: &Arc<Shared>) -> Result<gst::Pipeline, String>
         }
         raw => vec![raw.name()],
     };
+    // The taps' branch point (research R1); the preview's appsink stays on its thread, no queue.
+    let tee = gst::ElementFactory::make("tee")
+        .name("tee")
+        .property("allow-not-linked", true)
+        .build()
+        .map_err(|_| "the GStreamer element tee is missing".to_string())?;
     let sink = appsink(&sink_formats, shared);
     let mut previous: Option<gst::Element> = parser.is_none().then(|| filter.clone());
-    for element in chain.iter().chain(std::iter::once(sink.upcast_ref())) {
+    for element in chain.iter().chain([&tee, sink.upcast_ref()]) {
         pipeline.add(element).map_err(|e| format!("pipeline: {e}"))?;
         if let Some(previous) = &previous {
             previous.link(element).map_err(|e| format!("pipeline: {e}"))?;
@@ -741,12 +768,24 @@ fn appsink(formats: &[&str], shared: &Arc<Shared>) -> gst_app::AppSink {
             .new_sample(move |sink| {
                 let shared = weak.upgrade().ok_or(gst::FlowError::Flushing)?;
                 let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                let frame = copy_frame(sink, &sample, &pool, &shared)?;
-                detect_range(&shared, &frame);
+                let frame = if shared.presenting.load(Ordering::SeqCst) {
+                    let frame = copy_frame(sink, &sample, &pool, &shared)?;
+                    if let Some(plane) = frame.planes().first() {
+                        detect_range(&shared, plane.bytes.as_slice(), plane.stride, &frame);
+                    }
+                    Some(frame)
+                } else {
+                    // Not presenting: no copy, but the range in use is still followed (the
+                    // recording's input range).
+                    detect_range_in_place(&sample, &shared);
+                    None
+                };
                 if !shared.first_frame.swap(true, Ordering::SeqCst) {
                     shared.event(SessionEvent::FirstFrame);
                 }
-                if !shared.closed.load(Ordering::SeqCst) {
+                if let Some(frame) = frame
+                    && !shared.closed.load(Ordering::SeqCst)
+                {
                     (shared.on_frame)(frame);
                 }
                 Ok(gst::FlowSuccess::Ok)
@@ -759,33 +798,67 @@ fn appsink(formats: &[&str], shared: &Arc<Shared>) -> gst_app::AppSink {
 /// How often the luma is sampled for the range detector (research R5).
 const SAMPLE_EVERY: Duration = Duration::from_millis(500);
 
+/// Whether the luma is due for sampling: the detector wants samples and [`SAMPLE_EVERY`] has
+/// passed (then it counts as sampled now).
+fn sampling_due(shared: &Shared) -> bool {
+    if !shared.detector.lock().is_ok_and(|detector| detector.wants_samples()) {
+        return false;
+    }
+    let now = Instant::now();
+    let Ok(mut sampled) = shared.sampled.lock() else {
+        return false;
+    };
+    if sampled.is_some_and(|at| now < at + SAMPLE_EVERY) {
+        return false;
+    }
+    *sampled = Some(now);
+    true
+}
+
+/// [`detect_range`] on a sample that is not copied (the preview not presenting), mapped only
+/// when due.
+fn detect_range_in_place(sample: &gst::Sample, shared: &Shared) {
+    if !sampling_due(shared) {
+        return;
+    }
+    let (Some(buffer), Some(info)) = (
+        sample.buffer(),
+        sample.caps().and_then(|c| gst_video::VideoInfo::from_caps(c).ok()),
+    ) else {
+        return;
+    };
+    let Some(format) = pixel_format(info.format()) else {
+        return;
+    };
+    let Ok(video) = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer, &info) else {
+        return;
+    };
+    let (Ok(plane), Ok(stride)) = (video.plane_data(0), usize::try_from(video.plane_stride()[0])) else {
+        return;
+    };
+    observe_luma(
+        shared,
+        &analysis::sample_luma(plane, stride, video.width(), video.height(), format),
+    );
+}
+
 /// Samples a frame's luma at most every [`SAMPLE_EVERY`], on the streaming thread (never on the
 /// video thread, FR-015), and reports a change of the range in use; the next frame carries it.
-fn detect_range(shared: &Shared, frame: &Frame) {
+fn detect_range(shared: &Shared, plane: &[u8], stride: usize, frame: &Frame) {
+    if !sampling_due(shared) {
+        return;
+    }
+    observe_luma(
+        shared,
+        &analysis::sample_luma(plane, stride, frame.width, frame.height, frame.format),
+    );
+}
+
+fn observe_luma(shared: &Shared, samples: &[u8]) {
     let Ok(mut detector) = shared.detector.lock() else {
         return;
     };
-    if !detector.wants_samples() {
-        return;
-    }
-    let now = Instant::now();
-    if let Ok(mut sampled) = shared.sampled.lock() {
-        if sampled.is_some_and(|at| now < at + SAMPLE_EVERY) {
-            return;
-        }
-        *sampled = Some(now);
-    }
-    let Some(plane) = frame.planes().first() else {
-        return;
-    };
-    let samples = analysis::sample_luma(
-        plane.bytes.as_slice(),
-        plane.stride,
-        frame.width,
-        frame.height,
-        frame.format,
-    );
-    if detector.observe(&samples) {
+    if detector.observe(samples) {
         let range = detector.in_use();
         drop(detector);
         log::info!("session {}: range in use {range:?} (inferred)", shared.session);

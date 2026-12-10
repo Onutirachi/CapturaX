@@ -1,0 +1,2139 @@
+// The Record panel (recording FR-001 to FR-005), on the panel shell (panel-shell.slint): opened
+// and closed by the right dock's Record button, also while recording, and closed with Esc, its
+// close control or a click outside it, like the settings panel; only one of the two is open at a
+// time (main.slint). The dot icon and "Record" top its column, then Source, Audio and Quality; it
+// opens on the last category used (`recording.category`). The categories' contents come with the
+// stories; the footer holds Start, or while recording the time, the size, View in preview and
+// Stop, as 44 px icon buttons (`RecordButtons`, shared with the Record button's popover in
+// record-button.slint). Opening it opens no device or capture (FR-002). Its state lives in the global `Record`,
+// set by Rust.
+import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
+import { Tooltips, Side } from "tooltip.slint";
+import { PanelShell } from "panel-shell.slint";
+import { ActionButton } from "action-button.slint";
+import { Rows, Row, Tabs } from "panel-rows.slint";
+import { MenuItem } from "menu.slint";
+import { AudioSheet, AudioSheetRow, SourceIcon } from "audio-sheets.slint";
+import { Tag } from "tag.slint";
+import { FocusRing } from "focus-ring.slint";
+import { Toggle } from "toggle.slint";
+import { IconButton } from "icon-button.slint";
+import { Slider } from "slider-button.slint";
+import { Select } from "select.slint";
+import { Segmented } from "segmented.slint";
+
+export enum RecordCategory { source, audio, quality }
+
+// The sheet over the Audio category (FR-017, FR-020): none, Add device, Add app or Choose apps.
+export enum RecordSheet { none, devices, apps, choose }
+
+// A source of the Audio list (FR-016), set by Rust (app/src/record_panel.rs): its name, its kind
+// (an app, else an input), an app's icon, or the letter of its tile when it has none, its
+// volume, 0–100, and its track in the file (FR-021).
+export struct RecordAudioSource {
+    name: string,
+    app: bool,
+    icon: image,
+    letter: string,
+    volume: int,
+    track: int,
+}
+
+// One row of the Devices tab (FR-007), set by Rust (app/src/record_panel.rs): the device menu's
+// row (its name; the mode it will record in as detail, with its rate, name and aspect tags;
+// `checked` for the chosen device) and the **Preview** tag on the preview's device.
+export struct RecordDevice {
+    item: MenuItem,
+    preview: bool,
+}
+
+// A card of the Screens or Windows tab (FR-008), set by Rust (app/src/record_panel.rs): its
+// preview image (empty until the first one comes, its corners already round), the app icon of a
+// window before its title (`icon`) and in place of the image while `minimized` (`large-icon`), each
+// shrunk by Rust to the exact pixels they show at, its name (a model or a title; with `number` above
+// 0 "Screen N" instead), its size ("1920 × 1080"), a screen's refresh rate ("144") and aspect
+// ("16:9"), and `chosen` for the chosen source.
+export struct RecordCard {
+    image: image,
+    icon: image,
+    large-icon: image,
+    name: string,
+    number: int,
+    size: string,
+    rate: string,
+    aspect: string,
+    minimized: bool,
+    chosen: bool,
+}
+
+// The Linux **Screen or window** tab's card (FR-010), set by Rust (app/src/app/record_portal.rs):
+// `shown` once a source was chosen in the system's picker or restored by its token; the first
+// frame of its stream (empty until it comes, its corners already round), the portal's name (empty:
+// "Screen" or "Window" by `window`), its size ("1920 × 1080", empty until known) and `chosen` when
+// it is the recording's source.
+export struct RecordCast {
+    shown: bool,
+    image: image,
+    name: string,
+    window: bool,
+    size: string,
+    chosen: bool,
+}
+
+// The Quality category (FR-023–FR-026), set by Rust (app/src/app/record_quality.rs). The source:
+// its name (`source-name`, or with `source-number` above 0 "Screen N"; `source-kind` 1 "Screen",
+// 2 "Window" when it has no name; -1 no source) and the **Preview** tag. A device (`device`) has
+// the toolbar's mode menu (`modes`) and its color range, both locked while the preview uses it
+// (`preview-lock`); a screen or window Resolution and FPS (items built by Rust, native first).
+// Codec: one item per format with its encoder's tag. Bitrate: the value in Mbit/s as the field
+// shows it, and the estimate in GB per hour ("5.6"). The chosen items are `Record.quality-*`.
+export struct RecordQuality {
+    source-name: string,
+    source-number: int,
+    source-kind: int,
+    preview: bool,
+    device: bool,
+    modes: [MenuItem],
+    preview-lock: bool,
+    resolutions: [MenuItem],
+    rates: [MenuItem],
+    codecs: [MenuItem],
+    mbps: string,
+    estimate: string,
+}
+
+export global Record {
+    // The Devices tab's rows; empty shows "No devices" (FR-007). A click on a row reports its
+    // index; Rust saves the choice and sets the rows again.
+    in-out property <[RecordDevice]> devices;
+    // The Source category's tab (FR-006): 0 Devices, 1 Screens, 2 Windows (Windows); 0 Devices,
+    // 1 Screen or window (Linux). Set by Rust at start (FR-014) and kept while the panel closes and
+    // opens; each change is reported.
+    in-out property <int> source-tab;
+    // The Screens and Windows tabs exist (Windows; set by Rust).
+    in-out property <bool> card-tabs;
+    // The Screen or window tab exists (Linux; set by Rust); `cast-available` when the desktop has
+    // a screen sharing picker, else the tab says screen capture is not available (FR-010).
+    in-out property <bool> cast-tab;
+    in-out property <bool> cast-available;
+    in-out property <RecordCast> cast;
+    // The picker shows, or the saved source is being restored: Choose and Change wait.
+    in-out property <bool> casting;
+    // **Choose** or **Change**: Rust opens the system's picker.
+    callback cast-choose();
+    // A click on the card: Rust makes it the recording's source again.
+    callback cast-picked();
+    // The Screens and Windows tabs' cards (FR-008), in the places they keep (FR-009). A click on a
+    // card reports its index; Rust saves the choice and sets the cards again.
+    in-out property <[RecordCard]> screens;
+    in-out property <[RecordCard]> windows;
+    callback screen-picked(int);
+    callback window-picked(int);
+    // The cards' image box width, set by the grid: Rust rounds the preview images' corners to it
+    // (the software renderer does not clip an image to a rounded box).
+    in-out property <length> card-image-width;
+    // The Windows tab's **Title bar** switch (FR-011a), set by Rust from `recording.title_bar`.
+    in-out property <bool> title-bar;
+    callback title-bar-toggled(bool);
+    // What the panel shows changed (it opened or closed, another category or tab): Rust starts or
+    // stops the cards' lists and preview images (FR-009).
+    callback view-changed();
+    // The list a notice's **Choose source** lit, until the pointer passes over it or the panel
+    // closes (FR-035b).
+    in-out property <bool> devices-flag;
+    callback device-picked(int);
+    // The Audio category (FR-016–FR-018, FR-022), set by Rust from the settings: System's switch,
+    // volume and excluded apps' names ("Discord", empty for none); the added sources; the rows of
+    // the **Add device** sheet (every input of the computer) and of the **Add app** sheet (the
+    // known apps; FR-017); `no-inputs` when the computer has none; `sources-full` at 8 sources
+    // counting System. The controls only ask: Rust saves each change and sets these again.
+    in-out property <bool> system: true;
+    in-out property <int> system-volume: 100;
+    // System's track in the file (FR-016): 2, or 0 while off (shown "–").
+    in-out property <int> system-track: 2;
+    in-out property <string> excluded;
+    in-out property <[RecordAudioSource]> audio-sources;
+    in-out property <[AudioSheetRow]> input-rows;
+    in-out property <[AudioSheetRow]> app-rows;
+    in-out property <bool> no-inputs;
+    in-out property <bool> sources-full;
+    // The sheet shown over the Audio category; Rust closes it when the panel closes and on Escape.
+    in-out property <RecordSheet> sheet: RecordSheet.none;
+    callback system-toggled(bool);
+    callback system-volume-changed(int);
+    callback source-volume-changed(int, int);
+    callback source-removed(int);
+    // A source dragged by its grip or moved with Alt+Up/Alt+Down (FR-016): from, to. Rust moves
+    // the shown rows in the same call, then saves.
+    callback source-moved(int, int);
+    // The pointer's shape asked by a grip (main.slint `pointer-cursor`): 0 none, 1 the grab hand
+    // over a grip, 2 the closed hand while dragging.
+    in-out property <int> grip-cursor;
+    // A row of the Add device or Add app sheet was clicked: added, or removed when in the list.
+    callback input-added(int);
+    callback app-added(int);
+    // Add app's field: an executable name or path; Browse… opens the system's file dialog.
+    callback app-typed(string);
+    callback app-browse();
+    // System's apps button: Choose apps opens over the panel (FR-020).
+    // Choose apps' switch on a row of `app-rows` (FR-020), and its field's app (joins switched off).
+    callback app-switched(int, bool);
+    callback app-excluded(string);
+    // The category shown, the last one used: set by Rust at start from `recording.category` and
+    // changed here, each change reported to Rust, which saves it.
+    in-out property <RecordCategory> category: RecordCategory.source;
+    callback category-changed(RecordCategory);
+    // A recording runs: the footer shows its state and every choice in the panel locks but the
+    // volumes (FR-003, FR-004). Set by Rust from the recorder (in-out only for the preview file).
+    in-out property <bool> recording;
+    // A start is under way (the source opening, the first frame awaited): **Start** reads
+    // "Starting…", grayed and not clickable (FR-003). Set by Rust.
+    in-out property <bool> starting;
+    // The footer while recording, set by Rust each second: the elapsed time (`HH:MM:SS`) and the
+    // file size (`812 MB`, `1.4 GB`).
+    in-out property <string> elapsed: "00:00:00";
+    in-out property <string> size;
+    // The footer's View in preview shows (FR-015): while recording a source that is not the
+    // preview's device (screens and windows come with US2).
+    in-out property <bool> can-view;
+    // View in preview shows the source: the button reads **Back to preview** (FR-015).
+    in-out property <bool> viewing;
+    callback start();
+    callback stop();
+    callback view();
+    // The Quality category (FR-023–FR-026): its rows, the chosen items (the mode menu's row, the
+    // color range 0 Auto, 1 Full, 2 Limited, Resolution's, FPS's and Codec's rows) and Bitrate's
+    // **Automatic** switch; each choice is reported by its index in the items.
+    in-out property <RecordQuality> quality;
+    in-out property <int> quality-mode;
+    in-out property <int> quality-range;
+    in-out property <int> quality-resolution;
+    in-out property <int> quality-fps;
+    in-out property <int> quality-codec;
+    in-out property <bool> quality-auto: true;
+    callback quality-mode-picked(int);
+    callback quality-range-picked(int);
+    callback quality-resolution-picked(int);
+    callback quality-fps-picked(int);
+    callback quality-codec-picked(int);
+    callback quality-auto-toggled(bool);
+    // The Mbps field's text, on Enter or when it loses the focus.
+    callback quality-mbps-typed(string);
+}
+
+// The recording's buttons (FR-003, FR-001a), in the panel's footer and in the Record button's
+// popover: **Start** (`player_play` on the accent) when idle, grayed while starting with the
+// tooltip "Starting…"; while recording **View in preview** (`eye`) or **Back to preview**
+// (`eye_off`, toggled with the soft accent) when the source is not the preview's device, then
+// **Stop** (`player_stop` on red). Start and Stop name the Record key in their tooltips when one
+// is set. Each name is the button's tooltip and accessible label.
+export component RecordButtons inherits HorizontalLayout {
+    // The Record key as shown, empty when none.
+    in property <string> record-key;
+    // False keeps the buttons out of the focus order (the popover takes no focus).
+    in property <bool> focusable: true;
+    // The untoggled chip's color: the top surface in the footer, the raised one in the popover
+    // (whose surface is the top one).
+    in property <brush> chip: Theme.c.top;
+
+    spacing: 6px;
+    alignment: end;
+
+    if Record.recording && Record.can-view: IconButton {
+        icon: Record.viewing ? @image-url("../assets/icons/eye_off.svg") : @image-url("../assets/icons/eye.svg");
+        tooltip: Record.viewing ? @tr("Back to preview") : @tr("View in preview");
+        active: Record.viewing;
+        filled: true;
+        fill: root.chip;
+        focusable: root.focusable;
+        clicked => { Record.view(); }
+    }
+
+    if Record.recording: IconButton {
+        icon: @image-url("../assets/icons/player_stop.svg");
+        tooltip: root.record-key == "" ? @tr("Stop") : @tr("Stop ({})", root.record-key);
+        active: true;
+        danger: true;
+        filled: true;
+        focusable: root.focusable;
+        clicked => { Record.stop(); }
+    }
+
+    if !Record.recording: IconButton {
+        icon: @image-url("../assets/icons/player_play.svg");
+        tooltip: Record.starting ? @tr("Starting…")
+            : root.record-key == "" ? @tr("Start") : @tr("Start ({})", root.record-key);
+        active: !Record.starting;
+        primary: true;
+        filled: true;
+        fill: root.chip;
+        enabled: !Record.starting;
+        focusable: root.focusable;
+        clicked => { Record.start(); }
+    }
+}
+
+// The lock beside a select or segmented control while recording (FR-004), with the tooltip
+// "Locked while recording" after 500 ms of hover; or with another reason ("In use by the preview",
+// FR-024).
+export component LockMark inherits Rectangle {
+    in property <string> text: @tr("Locked while recording");
+    // The token of the tooltip shown, 0 when none.
+    property <int> tip;
+    property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
+
+    width: 24px;
+    height: 24px;
+    accessible-role: AccessibleRole.image;
+    accessible-label: root.text;
+
+    // A language switch changes the text of a tooltip that shows.
+    changed text => {
+        if (root.tip-shown) {
+            root.show-tip();
+        }
+    }
+
+    function show-tip() {
+        root.tip = Tooltips.show(root.text, Side.top,
+            root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+    }
+
+    Image {
+        width: 18px;
+        height: 18px;
+        source: @image-url("../assets/icons/lock.svg");
+        colorize: Theme.c.text-faint;
+    }
+
+    area := TouchArea {
+        changed has-hover => {
+            if (!self.has-hover) {
+                Tooltips.hide(root.tip);
+                root.tip = 0;
+            }
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: area.has-hover && !root.tip-shown;
+        triggered => { root.show-tip(); }
+    }
+}
+
+// A device in the Devices tab: its name, under it the mode it will record in with its tags and
+// the Preview tag, and the orange check on the right when chosen. A click or Enter/Space picks it;
+// disabled (dimmed, no pick) while recording (FR-004).
+component DeviceRow inherits Row {
+    in property <RecordDevice> device;
+    in property <bool> enabled: true;
+    callback picked();
+
+    height: max(Rows.height, texts.preferred-height + 2 * Theme.gap-m);
+    hovered: self.enabled && area.has-hover;
+    flagged: Record.devices-flag;
+    changed hovered => {
+        if (self.hovered) {
+            Record.devices-flag = false;
+        }
+    }
+    opacity: self.enabled ? 1 : 0.5;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.device.item.text;
+    accessible-description: root.device.item.detail;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.device.item.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.picked(); } }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+
+        texts := VerticalLayout {
+            x: Rows.pad;
+            width: parent.width - check.width - 2 * Rows.pad - Theme.gap-m;
+            height: parent.height;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.device.item.text;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                wrap: word-wrap;
+            }
+
+            if root.device.item.detail != "" || root.device.preview: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+
+                if root.device.item.detail != "": Text {
+                    text: root.device.item.detail;
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Tag { value: root.device.item.rate; kind: "rate"; }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Tag { value: root.device.item.tag; kind: root.device.item.tag-kind; }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Tag { value: root.device.item.aspect; kind: "aspect"; }
+                }
+
+                if root.device.preview: VerticalLayout {
+                    alignment: center;
+                    Tag { value: @tr("Preview"); kind: "rate"; }
+                }
+            }
+        }
+
+        check := Image {
+            x: parent.width - self.width - Rows.pad;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            source: @image-url("../assets/icons/check.svg");
+            colorize: Theme.c.accent-text;
+            visible: root.device.item.checked;
+            accessible-role: none;
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: Theme.radius-s;
+        offset: -Theme.focus-ring;
+    }
+}
+
+// The measures of the Screens and Windows grids (the mockup page): three columns, the cards'
+// padding and gaps, the image box (16:9; an image of another aspect is fitted inside it).
+global Cards {
+    out property <length> pad-x: 18px;
+    out property <length> pad-top: 12px;
+    out property <length> gap: 8px;
+    out property <length> inset: 6px;
+    // The name line, the size line and the tags line under the image.
+    out property <length> line: 20px;
+    // The Linux card's image box width (app/src/app/record_portal.rs `CAST_IMAGE` matches it).
+    out property <length> cast-image: 220px;
+
+    // A card's height at `width`: the image box, 6 px, the three lines 4 px apart.
+    public pure function height(width: length) -> length {
+        2 * self.inset + (width - 2 * self.inset) * 9 / 16 + 6px + 3 * self.line + 2 * 4px
+    }
+}
+
+// A card of the Screens or Windows tab (FR-008): the preview image (a minimized window's app
+// icon in its place), the name (a window's app icon before it), under it the size, and under that
+// a screen's refresh rate and aspect tags; the chosen card has the soft orange fill and an orange check
+// badge. A click or Enter/Space picks it; disabled (dimmed, no pick) while recording (FR-004).
+component SourceCard inherits Rectangle {
+    in property <RecordCard> card;
+    in property <bool> enabled: true;
+    callback picked();
+
+    property <string> name: root.card.number > 0 ? @tr("Screen {}", root.card.number) : root.card.name;
+    property <length> image-height: (root.width - 2 * Cards.inset) * 9 / 16;
+    property <bool> has-icon: root.card.icon.width > 0;
+
+    height: Cards.height(root.width);
+    border-radius: 12px;
+    background: root.card.chosen ? Theme.c.accent-soft
+        : root.enabled && area.has-hover ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
+    opacity: root.enabled ? 1 : 0.6;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.name;
+    accessible-description: root.card.size;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.card.chosen;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.picked(); } }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+
+    // The image box: dark until the first image, the image fitted inside in its own aspect.
+    Rectangle {
+        x: Cards.inset;
+        y: Cards.inset;
+        width: root.width - 2 * Cards.inset;
+        height: root.image-height;
+        border-radius: 8px;
+        clip: true;
+        background: root.card.minimized ? Theme.c.top : #111216;
+
+        if !root.card.minimized: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.card.image;
+            image-fit: contain;
+            accessible-role: none;
+        }
+
+        if root.card.minimized && root.has-icon: Image {
+            width: 40px;
+            height: 40px;
+            source: root.card.large-icon;
+            accessible-role: none;
+        }
+    }
+
+    if root.card.chosen: Rectangle {
+        x: root.width - Cards.inset - 6px - self.width;
+        y: Cards.inset + 6px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: Theme.c.accent;
+
+        Image {
+            width: 14px;
+            height: 14px;
+            source: @image-url("../assets/icons/check.svg");
+            colorize: Theme.c.accent-ink;
+            accessible-role: none;
+        }
+    }
+
+    texts := VerticalLayout {
+        x: Cards.inset + 2px;
+        y: Cards.inset + root.image-height + 6px;
+        width: root.width - 2 * Cards.inset - 4px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            height: Cards.line;
+            spacing: 6px;
+
+            if root.has-icon: VerticalLayout {
+                alignment: center;
+
+                Image {
+                    width: 18px;
+                    height: 18px;
+                    source: root.card.icon;
+                    accessible-role: none;
+                }
+            }
+
+            Text {
+                text: root.name;
+                color: Theme.c.text;
+                font-size: Theme.text-m;
+                font-weight: 500;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            height: Cards.line;
+            text: root.card.size;
+            color: Theme.c.text-muted;
+            font-size: Theme.text-s;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            height: Cards.line;
+            alignment: start;
+            spacing: 6px;
+
+            if root.card.rate != "": VerticalLayout {
+                alignment: center;
+                Tag { value: @tr("{} Hz", root.card.rate); kind: "rate"; }
+            }
+
+            if root.card.aspect != "": VerticalLayout {
+                alignment: center;
+                Tag { value: root.card.aspect; kind: "aspect"; }
+            }
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: 12px;
+    }
+}
+
+// The Screens or Windows tab's cards in three columns (FR-008), scrolling when taller than the
+// area. A click on a card reports its index.
+component CardGrid inherits Flickable {
+    in property <[RecordCard]> cards;
+    in property <bool> enabled: true;
+    callback picked(int);
+
+    property <length> card-width: (root.width - 2 * Cards.pad-x - 2 * Cards.gap) / 3;
+    property <length> card-height: Cards.height(root.card-width);
+    property <int> rows: floor((root.cards.length + 2) / 3);
+
+    content-height: max(root.height, Cards.pad-top + root.rows * (root.card-height + Cards.gap) + 16px);
+
+    init => { Record.card-image-width = root.card-width - 2 * Cards.inset; }
+    changed card-width => { Record.card-image-width = root.card-width - 2 * Cards.inset; }
+
+    for card[index] in root.cards: SourceCard {
+        x: Cards.pad-x + mod(index, 3) * (root.card-width + Cards.gap);
+        y: Cards.pad-top + floor(index / 3) * (root.card-height + Cards.gap);
+        width: root.card-width;
+        card: card;
+        enabled: root.enabled;
+        picked => { root.picked(index); }
+    }
+}
+
+// The Linux Screen or window tab's card (FR-010; the mockup page's "Linux pick"): the stream's first
+// frame in a 220 px 16:9 box, at its right the name or kind and under it the size and "Chosen in
+// the system picker". The chosen card has the soft orange fill and the orange check badge; a click
+// or Enter/Space makes it the source again; disabled (dimmed, no pick) while recording (FR-004).
+component CastCard inherits Rectangle {
+    in property <RecordCast> cast;
+    in property <bool> enabled: true;
+    callback picked();
+
+    property <string> name: root.cast.name != "" ? root.cast.name
+        : root.cast.window ? @tr("Window") : @tr("Screen");
+    property <string> detail: root.cast.size != ""
+        ? @tr("{} · Chosen in the system picker", root.cast.size)
+        : @tr("Chosen in the system picker");
+
+    // As wide as its content, but never wider than the tab: a long name or a translated detail
+    // elides instead of pushing the card out of the panel.
+    preferred-width: layout.preferred-width;
+    max-width: layout.preferred-width;
+    min-width: layout.min-width;
+    height: layout.preferred-height;
+    border-radius: 12px;
+    background: root.cast.chosen ? Theme.c.accent-soft
+        : root.enabled && area.has-hover ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
+    opacity: root.enabled ? 1 : 0.6;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.name;
+    accessible-description: root.detail;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.cast.chosen;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.picked(); } }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+
+    layout := HorizontalLayout {
+        padding: Cards.inset;
+        padding-right: 18px;
+        spacing: 16px;
+
+        Rectangle {
+            width: Cards.cast-image;
+            height: self.width * 9 / 16;
+            border-radius: 8px;
+            clip: true;
+            background: #111216;
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.cast.image;
+                image-fit: contain;
+                accessible-role: none;
+            }
+
+            if root.cast.chosen: Rectangle {
+                x: parent.width - 6px - self.width;
+                y: 6px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.c.accent;
+
+                Image {
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("../assets/icons/check.svg");
+                    colorize: Theme.c.accent-ink;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.name;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.detail;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+            }
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: 12px;
+    }
+}
+
+// The measures of the Audio list's rows (the mockup page): the slider, its value in %, the slot
+// for the switch or the remove button, the gaps between them.
+global AudioRow {
+    out property <length> slider: 110px;
+    // In a narrow panel (the compact layout) the sliders shrink, so the switch and the remove
+    // buttons fit.
+    out property <length> narrow-slider: 64px;
+    out property <length> narrow-below: 500px;
+    out property <length> percent: 40px;
+    out property <length> slot: 44px;
+    out property <length> gap: 12px;
+    // An app source's icon before its name.
+    out property <length> icon: 24px;
+    // The Track column (FR-016): the grip, then the track's number.
+    out property <length> grip: 20px;
+    out property <length> track: 34px;
+    out property <length> lead-gap: 6px;
+    // A source row's height: the same for every row, so a dragged row's place is its index.
+    out property <length> source-height: 62px;
+}
+
+// The Track column's cell (FR-016): a grip's room (the grip itself in the source rows), then the
+// track's number, "–" for none (0), or the column's head (`head`).
+component TrackCell inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> head;
+    property <string> dash: "–";
+
+    spacing: AudioRow.lead-gap;
+
+    @children
+
+    Text {
+        width: AudioRow.track;
+        text: root.head != "" ? root.head : root.number > 0 ? root.number : root.dash;
+        color: Theme.c.text-faint;
+        font-size: root.head != "" ? Theme.text-s : 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+// The Audio list's column heads (FR-016): Source over the names, Volume over the sliders.
+component AudioHeads inherits HorizontalLayout {
+    in property <length> slider: AudioRow.slider;
+    padding-left: Rows.pad;
+    padding-right: Rows.pad;
+    padding-top: Theme.gap-m;
+    padding-bottom: 4px;
+    spacing: AudioRow.gap;
+
+    TrackCell {
+        head: @tr("Track");
+        Rectangle { width: AudioRow.grip; }
+    }
+
+    Text {
+        text: @tr("Source");
+        color: Theme.c.text-faint;
+        font-size: Theme.text-s;
+        font-weight: 600;
+        horizontal-stretch: 1;
+    }
+
+    Text {
+        width: root.slider + AudioRow.percent + AudioRow.gap;
+        text: @tr("Volume");
+        color: Theme.c.text-faint;
+        font-size: Theme.text-s;
+        font-weight: 600;
+    }
+
+    Rectangle { width: AudioRow.slot; }
+}
+
+// A volume slider with its value in %. It takes the focus: Left and Down lower it by 5, Right
+// and Up raise it, Home and End go to 0 and 100 (FR-022). `moved` only asks: the owner sets
+// `value`. Stays enabled while recording (FR-004).
+component VolumeControl inherits HorizontalLayout {
+    in property <length> slider: AudioRow.slider;
+    in property <int> value;
+    in property <bool> enabled: true;
+    // Its source, for screen readers.
+    in property <string> name;
+    callback moved(int);
+
+    spacing: AudioRow.gap;
+    forward-focus: focus;
+
+    function set(value: int) {
+        root.moved(clamp(value, 0, 100));
+    }
+
+    Rectangle {
+        width: root.slider;
+
+        Slider {
+            width: parent.width;
+            y: (parent.height - self.height) / 2;
+            value: root.value;
+            enabled: root.enabled;
+            off: !root.enabled;
+            label: @tr("Volume of {}", root.name);
+            moved(value) => { root.moved(value); }
+        }
+
+        focus := FocusScope {
+            enabled: root.enabled;
+            focus-on-click: false;
+            key-pressed(event) => {
+                if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                    root.set(root.value - 5);
+                    return accept;
+                }
+                if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                    root.set(root.value + 5);
+                    return accept;
+                }
+                if (event.text == Key.Home) {
+                    root.set(0);
+                    return accept;
+                }
+                if (event.text == Key.End) {
+                    root.set(100);
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        FocusRing {
+            focused: focus.has-focus;
+            radius: Theme.radius-s;
+        }
+    }
+
+    Text {
+        width: AudioRow.percent;
+        text: @tr("{}%", root.value);
+        color: Theme.c.text-muted;
+        font-size: Theme.text-m;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        opacity: root.enabled ? 1 : 0.45;
+        accessible-role: none;
+    }
+}
+
+// System, the Audio list's first row (FR-016): its icon, its name and the line "Except <apps>"
+// or "Off", the apps button (Choose apps), its volume (disabled while off) and its switch (locked
+// while recording).
+component SystemRow inherits Row {
+    in property <length> slider: AudioRow.slider;
+    height: max(Rows.height, layout.preferred-height);
+    hovered: area.has-hover;
+
+    area := TouchArea {}
+
+    layout := HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        padding-top: Theme.gap-m;
+        padding-bottom: Theme.gap-m;
+        spacing: AudioRow.gap;
+
+        TrackCell {
+            number: Record.system-track;
+            Rectangle { width: AudioRow.grip; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: AudioRow.icon;
+                height: AudioRow.icon;
+                source: @image-url("../assets/icons/squares.svg");
+                colorize: Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: @tr("System");
+                color: Theme.c.text;
+                font-size: Rows.text;
+            }
+
+            if !Record.system || Record.excluded != "": Text {
+                text: Record.system ? @tr("Except {}", Record.excluded) : @tr("Off");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                size: 36px;
+                icon-size: 18px;
+                filled: true;
+                icon: @image-url("../assets/icons/apps.svg");
+                tooltip: @tr("Choose apps");
+                clicked => { Record.sheet = RecordSheet.choose; }
+            }
+        }
+
+        VolumeControl {
+            slider: root.slider;
+            value: Record.system-volume;
+            enabled: Record.system;
+            name: @tr("System");
+            moved(value) => { Record.system-volume-changed(value); }
+        }
+
+        HorizontalLayout {
+            width: AudioRow.slot;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+
+                Toggle {
+                    held: true;
+                    checked: Record.system;
+                    enabled: !Record.recording;
+                    label: @tr("System");
+                    toggled(on) => { Record.system-toggled(on); }
+                }
+            }
+        }
+    }
+}
+
+// The Mix, the Audio list's fixed first row (FR-016, FR-021): track 1, all the sources together;
+// no volume, no switch.
+component MixRow inherits Row {
+    height: max(Rows.height, layout.preferred-height);
+
+    layout := HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        padding-top: Theme.gap-m;
+        padding-bottom: Theme.gap-m;
+        spacing: AudioRow.gap;
+
+        TrackCell {
+            number: 1;
+            Rectangle { width: AudioRow.grip; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: AudioRow.icon;
+                height: AudioRow.icon;
+                source: @image-url("../assets/icons/stack_2.svg");
+                colorize: Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: @tr("Mix");
+                color: Theme.c.text;
+                font-size: Rows.text;
+            }
+
+            Text {
+                text: @tr("All sources together");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The grip at a source's left (FR-016): pressed and moved 4 px, it drags its row (`dragged` with
+// the pointer's offset from the press point in the grip, which moves with the row; `dropped` at
+// the release); Alt+Up and Alt+Down move the
+// source by one (`step`). Locked while recording (FR-004). Over it the pointer is the app's grab
+// hand, the closed hand while pressed (`Record.grip-cursor`).
+component Grip inherits Rectangle {
+    in property <bool> enabled;
+    in property <string> name;
+    out property <bool> dragging;
+    callback dragged(length);
+    callback dropped();
+    callback step(int);
+
+    // Moving 4 px from the press starts the drag.
+    property <length> threshold: 4px;
+    property <int> shape: !root.enabled ? 0 : area.pressed || root.dragging ? 2 : area.has-hover ? 1 : 0;
+    // The shape asked last, so a grip that stops asking clears only its own.
+    property <int> asked;
+    changed shape => {
+        if (self.shape != 0) {
+            Record.grip-cursor = self.shape;
+        } else if (Record.grip-cursor == self.asked) {
+            Record.grip-cursor = 0;
+        }
+        self.asked = self.shape;
+    }
+
+    function drop() {
+        if (root.dragging) {
+            root.dragging = false;
+            root.dropped();
+        }
+    }
+
+    width: AudioRow.grip;
+    height: 32px;
+    border-radius: 6px;
+    background: root.enabled && (area.has-hover || root.dragging) ? Theme.c.hover : transparent;
+    accessible-role: button;
+    accessible-label: @tr("Move {}", root.name);
+    accessible-enabled: root.enabled;
+    forward-focus: focus;
+
+    Image {
+        width: 18px;
+        height: 18px;
+        source: @image-url("../assets/icons/grip_vertical.svg");
+        colorize: root.enabled && (area.has-hover || root.dragging || focus.has-focus) ? Theme.c.text : Theme.c.text-faint;
+        opacity: root.enabled ? 1 : 0.45;
+        accessible-role: none;
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        moved => {
+            if (!root.dragging && self.pressed && abs(self.mouse-y - self.pressed-y) >= root.threshold) {
+                root.dragging = true;
+            }
+            if (root.dragging) {
+                root.dragged(self.mouse-y - self.pressed-y);
+            }
+        }
+        // The release, or a cancel, ends the drag at once.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel
+                    || (event.button == PointerEventButton.left && event.kind == PointerEventKind.up)) {
+                root.drop();
+            }
+        }
+        changed pressed => {
+            if (!self.pressed) {
+                root.drop();
+            }
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.modifiers.alt && event.text == Key.UpArrow) {
+                root.step(-1);
+                return accept;
+            }
+            if (event.modifiers.alt && event.text == Key.DownArrow) {
+                root.step(1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: 6px;
+    }
+}
+
+// An added source (FR-016): its grip and track, its icon (an input the microphone, an app its own
+// or its letter tile), its name, its kind under it, its volume, its remove button (locked while
+// recording). `lifted` while dragged: it shows over the others, on the top fill.
+component SourceRow inherits Row {
+    in property <RecordAudioSource> source;
+    in property <length> slider: AudioRow.slider;
+    in property <bool> lifted;
+    // Set to move the keyboard focus to the grip (after an Alt+arrow move).
+    in property <bool> grip-focus;
+    callback volume-changed(int);
+    callback removed();
+    callback dragged(length);
+    callback dropped();
+    callback step(int);
+
+    changed grip-focus => {
+        if (self.grip-focus) {
+            grip.focus();
+        }
+    }
+
+    height: AudioRow.source-height;
+    hovered: area.has-hover && !root.lifted;
+    background: root.lifted ? Theme.c.top : transparent;
+    border-radius: root.lifted ? Theme.radius-s : 0;
+
+    area := TouchArea {}
+
+    HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        spacing: AudioRow.gap;
+
+        TrackCell {
+            number: root.source.track;
+
+            VerticalLayout {
+                alignment: center;
+
+                grip := Grip {
+                    enabled: !Record.recording;
+                    name: root.source.name;
+                    dragged(dy) => { root.dragged(dy); }
+                    dropped => { root.dropped(); }
+                    step(by) => { root.step(by); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            SourceIcon {
+                size: AudioRow.icon;
+                input: !root.source.app;
+                icon: root.source.icon;
+                letter: root.source.letter;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.source.name;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.source.app ? @tr("App") : @tr("Input");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+            }
+        }
+
+        VolumeControl {
+            slider: root.slider;
+            value: root.source.volume;
+            name: root.source.name;
+            moved(value) => { root.volume-changed(value); }
+        }
+
+        HorizontalLayout {
+            width: AudioRow.slot;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+
+                IconButton {
+                    size: 36px;
+                    icon-size: 18px;
+                    filled: true;
+                    icon: @image-url("../assets/icons/trash.svg");
+                    tooltip: @tr("Remove");
+                    label: @tr("Remove {}", root.source.name);
+                    enabled: !Record.recording;
+                    clicked => { root.removed(); }
+                }
+            }
+        }
+    }
+}
+
+// The added sources (FR-016), each at its index's place; a dragged one follows the pointer and the
+// ones it passes make room (sliding); the drop moves the source (`Record.source-moved`, which moves
+// the shown rows in the same call, so nothing jumps back).
+component SourceList inherits Rectangle {
+    in property <length> slider: AudioRow.slider;
+    property <length> step: AudioRow.source-height;
+    property <int> count: Record.audio-sources.length;
+    // The drag: the row taken (-1 none), where it would land, its offset from its place.
+    property <int> from: -1;
+    property <int> to: -1;
+    property <length> offset;
+    // True from a drop or a key move to the next drag: places change at once (the rows' data moved).
+    property <bool> instant: true;
+    // The row whose grip takes the focus after an Alt+arrow move.
+    property <int> focus-row: -1;
+
+    height: root.count * root.step;
+
+    for source[index] in Record.audio-sources: SourceRow {
+        property <length> shift: index == root.from ? root.offset
+            : root.from >= 0 && index > root.from && index <= root.to ? -root.step
+            : root.from >= 0 && index < root.from && index >= root.to ? root.step : 0;
+        animate shift { duration: root.instant || index == root.from ? 0ms : 140ms; easing: ease-out; }
+
+        x: 0;
+        y: index * root.step + self.shift;
+        z: index == root.from ? 1 : 0;
+        width: root.width;
+        slider: root.slider;
+        source: source;
+        lifted: index == root.from;
+        // A lifted row leaves its hairline behind (none while it moves).
+        last: index == root.from || (index == root.count - 1 && root.from < 0);
+        grip-focus: index == root.focus-row;
+        volume-changed(value) => { Record.source-volume-changed(index, value); }
+        removed => { Record.source-removed(index); }
+        dragged(dy) => {
+            if (root.from != index) {
+                root.instant = false;
+                root.from = index;
+                root.offset = 0;
+            }
+            // The grip moves with its row: the pointer's distance from the press is the row's
+            // offset plus the pointer's offset from the press point in the grip.
+            root.offset = clamp(root.offset + dy, -index * root.step, (root.count - 1 - index) * root.step);
+            root.to = clamp(index + round(root.offset / root.step), 0, root.count - 1);
+        }
+        dropped => {
+            root.instant = true;
+            if (root.from >= 0 && root.to != root.from) {
+                Record.source-moved(root.from, root.to);
+            }
+            root.from = -1;
+            root.to = -1;
+            root.offset = 0;
+        }
+        step(by) => {
+            root.focus-row = -1;
+            if (index + by >= 0 && index + by < root.count) {
+                root.instant = true;
+                Record.source-moved(index, index + by);
+                root.focus-row = index + by;
+            }
+        }
+    }
+}
+
+// **+ Add device** or **+ Add app** (FR-016, FR-017), side by side under the last source: opens
+// its sheet. Disabled while recording (FR-004), and with a tooltip after 500 ms of hover when
+// `tip-wanted` (8 sources counting System: "Up to 8 sources"; no input: "No inputs"). Enter or
+// Space opens the sheet.
+component AddButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled;
+    in property <bool> tip-wanted;
+    in property <string> tip-text;
+    callback clicked();
+
+    // The token of the tooltip shown, 0 when none.
+    property <int> tip;
+    property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
+    changed tip-wanted => {
+        if (!self.tip-wanted) {
+            root.hide-tip();
+        }
+    }
+    changed tip-text => {
+        if (root.tip-shown) {
+            root.show-tip();
+        }
+    }
+
+    function show-tip() {
+        root.tip = Tooltips.show(root.tip-text, Side.top, root.absolute-position.x, root.absolute-position.y,
+            root.width, root.height);
+    }
+
+    function hide-tip() {
+        Tooltips.hide(root.tip);
+        root.tip = 0;
+    }
+
+    function activate() {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    width: label.preferred-width;
+    height: 36px;
+    border-radius: Theme.radius-s;
+    background: root.enabled && area.has-hover ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.activate(); }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.activate();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.activate(); }
+        changed has-hover => {
+            if (!self.has-hover) {
+                root.hide-tip();
+            }
+        }
+    }
+
+    label := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 10px;
+        opacity: root.enabled ? 1 : 0.45;
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: 18px;
+                height: 18px;
+                source: @image-url("../assets/icons/plus.svg");
+                colorize: area.has-hover && root.enabled ? Theme.c.text : Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: area.has-hover && root.enabled ? Theme.c.text : Theme.c.text-muted;
+            font-size: Rows.text;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: area.has-hover && root.tip-wanted && !root.tip-shown;
+        triggered => { root.show-tip(); }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: Theme.radius-s;
+        offset: -Theme.focus-ring;
+    }
+}
+
+// The two Add buttons under the last source.
+component AddRow inherits HorizontalLayout {
+    height: 52px;
+    padding-left: Rows.pad - 8px;
+    spacing: 4px;
+    alignment: start;
+
+    VerticalLayout {
+        alignment: center;
+
+        AddButton {
+            text: @tr("Add device");
+            enabled: !Record.recording && !Record.sources-full && !Record.no-inputs;
+            tip-wanted: !Record.recording && (Record.sources-full || Record.no-inputs);
+            tip-text: Record.sources-full ? @tr("Up to 8 sources") : @tr("No inputs");
+            clicked => { Record.sheet = RecordSheet.devices; }
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        AddButton {
+            text: @tr("Add app");
+            enabled: !Record.recording && !Record.sources-full;
+            tip-wanted: !Record.recording && Record.sources-full;
+            tip-text: @tr("Up to 8 sources");
+            clicked => { Record.sheet = RecordSheet.apps; }
+        }
+    }
+}
+
+// A Quality row (FR-023): its name, a muted line under it when given, and its controls on the
+// right (the children), the soft accent gradient while the pointer is over it.
+component QualityRow inherits Row {
+    in property <string> text;
+    in property <string> line;
+
+    height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
+    hovered: area.has-hover;
+
+    area := TouchArea {
+        HorizontalLayout {
+            padding-left: Rows.pad;
+            padding-right: Rows.pad;
+            spacing: Theme.gap-m;
+
+            labels := VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: root.text;
+                    color: Theme.c.text;
+                    font-size: Rows.text;
+                    wrap: word-wrap;
+                }
+
+                if root.line != "": Text {
+                    text: root.line;
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    wrap: word-wrap;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                horizontal-stretch: 0;
+
+                @children
+            }
+        }
+    }
+}
+
+// Quality's Source row: the source's name with the **Preview** tag on the preview's device.
+component QualitySourceRow inherits Row {
+    property <RecordQuality> q: Record.quality;
+    property <string> name: self.q.source-kind < 0 ? @tr("No source to record")
+        : self.q.source-number > 0 ? @tr("Screen {}", self.q.source-number)
+        : self.q.source-name != "" ? self.q.source-name
+        : self.q.source-kind == 2 ? @tr("Window")
+        : @tr("Screen");
+
+    height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
+
+    labels := VerticalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        alignment: center;
+        spacing: 4px;
+
+        Text {
+            text: @tr("Source");
+            color: Theme.c.text;
+            font-size: Rows.text;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.gap-s;
+
+            Text {
+                text: root.name;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            if root.q.preview: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Tag { value: @tr("Preview"); kind: "rate"; }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+// The Bitrate's Mbps field (FR-026): the value right-aligned; Enter or leaving it reports the text
+// (Rust keeps it within 1-150 and shows it back). Disabled while Automatic is on or recording.
+component MbpsField inherits Rectangle {
+    in property <string> value;
+    in property <bool> enabled: true;
+    callback accepted(string);
+
+    width: 64px;
+    height: 40px;
+    border-radius: 12px;
+    background: Theme.c.top;
+    opacity: root.enabled ? 1 : 0.55;
+    forward-focus: input;
+
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.value;
+        enabled: root.enabled;
+        color: Theme.c.text;
+        font-size: Theme.text-m;
+        font-weight: 500;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: InputType.decimal;
+        accessible-label: @tr("Bitrate in Mbps");
+        accepted => { root.accepted(self.text); }
+        changed has-focus => {
+            if (!self.has-focus && self.text != root.value) {
+                root.accepted(self.text);
+            }
+        }
+    }
+
+    // A new value from Rust replaces what was typed.
+    changed value => { input.text = root.value; }
+
+    FocusRing {
+        focused: input.has-focus;
+        radius: 12px;
+    }
+}
+
+export component RecordPanel inherits PanelShell {
+    // The Record key as shown, empty when none: the footer's tooltips name it.
+    in property <string> record-key;
+    // The footer under the content: padding 10 px above and 18 px below a 44 px button.
+    property <length> footer-height: 72px;
+    // The space between the close control and the footer, where each category's content goes.
+    property <length> area-height: root.height - root.content-y - root.footer-height;
+
+    icon: @image-url("../assets/icons/record.svg");
+    title: @tr("Record");
+    category-count: 3;
+    category-icon(index) => {
+        index == 0 ? @image-url("../assets/icons/video.svg")
+            : index == 1 ? @image-url("../assets/icons/volume.svg")
+            : @image-url("../assets/icons/adjustments_horizontal.svg")
+    }
+    category-name(index) => {
+        index == 0 ? @tr("Source") : index == 1 ? @tr("Audio") : @tr("Quality")
+    }
+    category-selected(index) => { root.category-at(index) == Record.category }
+    category-chosen(index) => {
+        if (root.category-at(index) != Record.category) {
+            Record.category = root.category-at(index);
+            Record.sheet = RecordSheet.none;
+            Record.category-changed(Record.category);
+            Record.view-changed();
+        }
+    }
+
+    pure function category-at(index: int) -> RecordCategory {
+        index == 0 ? RecordCategory.source : index == 1 ? RecordCategory.audio : RecordCategory.quality
+    }
+
+    // The Source category's tab (FR-006): 0 Devices, 1 Screens, 2 Windows on Windows; 0 Devices,
+    // 1 Screen or window on Linux (Record.source-tab).
+    property <int> source-tab: Record.source-tab;
+    // Rust sets the tab too (the Record hotkey shows Screen or window on Linux, FR-035), also
+    // after a click on the tab row replaced the binding above.
+    property <int> wanted-tab: Record.source-tab;
+    changed wanted-tab => {
+        if (self.source-tab != self.wanted-tab) {
+            self.source-tab = self.wanted-tab;
+        }
+    }
+    changed source-tab => {
+        if (Record.source-tab != self.source-tab) {
+            Record.source-tab = self.source-tab;
+            Record.view-changed();
+        }
+    }
+    property <bool> choices-enabled: !Record.recording && Record.category == RecordCategory.source;
+
+    // Each category's content area (US1 to US4 fill them).
+    source-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Record.category == RecordCategory.source;
+
+        source-tabs := Tabs {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            label: @tr("Source");
+            tabs: Record.card-tabs ? [@tr("Devices"), @tr("Screens"), @tr("Windows")]
+                : Record.cast-tab ? [@tr("Devices"), @tr("Screen or window")] : [@tr("Devices")];
+            focusable: Record.category == RecordCategory.source;
+            current <=> root.source-tab;
+        }
+
+        // The Windows tab's **Title bar** switch, at the right of the tab row (FR-011a); locked
+        // while recording (FR-004).
+        if Record.card-tabs && root.source-tab == 2: HorizontalLayout {
+            x: parent.width - self.width - Rows.pad;
+            y: 0;
+            width: self.preferred-width;
+            height: source-tabs.height;
+            spacing: 10px;
+
+            Text {
+                text: @tr("Title bar");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Toggle {
+                    checked: Record.title-bar;
+                    enabled: root.choices-enabled;
+                    held: true;
+                    label: @tr("Title bar");
+                    toggled(on) => { Record.title-bar-toggled(on); }
+                }
+            }
+        }
+
+        // The screens and windows as cards (FR-008).
+        if Record.card-tabs && root.source-tab == 1: CardGrid {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            cards: Record.screens;
+            enabled: root.choices-enabled;
+            picked(index) => { Record.screen-picked(index); }
+        }
+
+        if Record.card-tabs && root.source-tab == 2 && Record.windows.length > 0: CardGrid {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            cards: Record.windows;
+            enabled: root.choices-enabled;
+            picked(index) => { Record.window-picked(index); }
+        }
+
+        if Record.card-tabs && root.source-tab == 2 && Record.windows.length == 0: Text {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            text: @tr("No windows");
+            color: Theme.c.text-muted;
+            font-size: Theme.text-m;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        // Linux: Choose opens the system's picker; after a choice the card and Change (FR-010).
+        if Record.cast-tab && root.source-tab == 1 && Record.cast-available: VerticalLayout {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            alignment: start;
+            padding-left: Rows.pad - Cards.inset;
+            padding-right: Rows.pad - Cards.inset;
+            padding-top: 20px - Cards.inset;
+            spacing: 14px;
+
+            if !Record.cast.shown: HorizontalLayout {
+                padding-left: Cards.inset;
+
+                Text {
+                    text: @tr("The system shows the screens and windows.");
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                }
+            }
+
+            if Record.cast.shown: HorizontalLayout {
+                alignment: start;
+
+                CastCard {
+                    cast: Record.cast;
+                    enabled: root.choices-enabled;
+                    picked => { Record.cast-picked(); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                padding-left: Cards.inset;
+
+                ActionButton {
+                    label: Record.cast.shown ? @tr("Change") : @tr("Choose");
+                    primary: !Record.cast.shown;
+                    enabled: root.choices-enabled && !Record.casting;
+                    clicked => { Record.cast-choose(); }
+                }
+            }
+        }
+
+        // Where the desktop has no screen sharing picker (KDE on X11, FR-010).
+        if Record.cast-tab && root.source-tab == 1 && !Record.cast-available: VerticalLayout {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            alignment: center;
+            padding: Theme.gap-m;
+            spacing: 4px;
+
+            Text {
+                text: @tr("Screen capture is not available on this desktop");
+                color: Theme.c.text;
+                font-size: Rows.text;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: @tr("Record a device instead");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        // The devices (FR-007), never an empty list: "No devices" with the preview's texts.
+        if root.source-tab == 0 && Record.devices.length > 0: Flickable {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            content-height: max(self.height, device-list.preferred-height);
+
+            device-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                for device[index] in Record.devices: DeviceRow {
+                    device: device;
+                    enabled: root.choices-enabled;
+                    last: index == Record.devices.length - 1;
+                    picked => { Record.device-picked(index); }
+                }
+            }
+        }
+
+        if root.source-tab == 0 && Record.devices.length == 0: VerticalLayout {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            alignment: center;
+            padding: Theme.gap-m;
+            spacing: 4px;
+
+            Text {
+                text: Texts.preview-no-devices;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: Texts.preview-no-devices-detail;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    audio-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        // Hidden under a sheet, so its controls leave the focus order.
+        visible: Record.category == RecordCategory.audio && Record.sheet == RecordSheet.none;
+
+        property <length> slider: self.width < AudioRow.narrow-below ? AudioRow.narrow-slider : AudioRow.slider;
+
+        // System, the added sources, the Add buttons (FR-016); the list scrolls when taller than
+        // the area.
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, audio-list.preferred-height);
+            // A mouse drag moves a source by its grip, never the list (the wheel and touch still
+            // scroll it): the Flickable would hold the press 100 ms and take vertical moves.
+            mouse-drag-pan-enabled: false;
+
+            audio-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                AudioHeads { slider: audio-area.slider; }
+
+                MixRow {}
+
+                SystemRow { slider: audio-area.slider; }
+
+                SourceList { slider: audio-area.slider; }
+
+                AddRow {}
+            }
+        }
+    }
+
+    quality-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Record.category == RecordCategory.quality;
+
+        property <RecordQuality> q: Record.quality;
+        // Every choice locks while recording (FR-004); a device's Mode and Color range also while
+        // the preview uses it (FR-024).
+        property <string> recording-tip: Record.recording ? @tr("Locked while recording") : "";
+        property <string> device-tip: Record.recording ? @tr("Locked while recording")
+            : self.q.preview-lock ? @tr("In use by the preview") : "";
+        property <length> select-width: min(200px, self.width / 2);
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, quality-list.preferred-height);
+
+            quality-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                QualitySourceRow {}
+
+                if quality-area.q.device: QualityRow {
+                    text: @tr("Mode");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: min(300px, quality-area.width / 2);
+                            label: @tr("Mode");
+                            items: quality-area.q.modes;
+                            current <=> Record.quality-mode;
+                            locked-tip: quality-area.device-tip;
+                            selected(index) => { Record.quality-mode-picked(index); }
+                        }
+                    }
+                }
+
+                if quality-area.q.device: QualityRow {
+                    text: @tr("Color range");
+
+                    if quality-area.device-tip != "": VerticalLayout {
+                        alignment: center;
+                        LockMark { text: quality-area.device-tip; }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Segmented {
+                            label: @tr("Color range");
+                            options: [@tr("Auto"), @tr("Full"), @tr("Limited")];
+                            current <=> Record.quality-range;
+                            enabled: quality-area.device-tip == "";
+                            selected(index) => { Record.quality-range-picked(index); }
+                        }
+                    }
+                }
+
+                if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
+                    text: @tr("Resolution");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: quality-area.select-width;
+                            label: @tr("Resolution");
+                            items: quality-area.q.resolutions;
+                            current <=> Record.quality-resolution;
+                            locked-tip: quality-area.recording-tip;
+                            selected(index) => { Record.quality-resolution-picked(index); }
+                        }
+                    }
+                }
+
+                if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
+                    text: @tr("FPS");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: quality-area.select-width;
+                            label: @tr("FPS");
+                            items: quality-area.q.rates;
+                            current <=> Record.quality-fps;
+                            locked-tip: quality-area.recording-tip;
+                            selected(index) => { Record.quality-fps-picked(index); }
+                        }
+                    }
+                }
+
+                QualityRow {
+                    text: @tr("Codec");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: quality-area.select-width;
+                            label: @tr("Codec");
+                            items: quality-area.q.codecs;
+                            current <=> Record.quality-codec;
+                            locked-tip: quality-area.recording-tip;
+                            selected(index) => { Record.quality-codec-picked(index); }
+                        }
+                    }
+                }
+
+                QualityRow {
+                    text: @tr("Bitrate");
+                    line: @tr("≈ {} GB per hour", quality-area.q.estimate);
+                    last: true;
+
+                    if Record.recording: VerticalLayout {
+                        alignment: center;
+                        LockMark {}
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        MbpsField {
+                            value: quality-area.q.mbps;
+                            enabled: !Record.quality-auto && !Record.recording;
+                            accepted(text) => { Record.quality-mbps-typed(text); }
+                        }
+                    }
+
+                    Text {
+                        text: @tr("Mbps");
+                        color: Theme.c.text-muted;
+                        font-size: Theme.text-m;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: @tr("Automatic");
+                        color: Theme.c.text-muted;
+                        font-size: Theme.text-m;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Toggle {
+                            label: @tr("Automatic");
+                            checked <=> Record.quality-auto;
+                            enabled: !Record.recording;
+                            toggled(on) => { Record.quality-auto-toggled(on); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The footer (FR-003): Start at the right when idle; while recording a blinking red dot, the
+    // time and the size at the left, View in preview and Stop at the right (`RecordButtons`).
+    // Under a sheet it hides, so its buttons leave the focus order.
+    HorizontalLayout {
+        visible: Record.sheet == RecordSheet.none || Record.category != RecordCategory.audio;
+        x: 0;
+        y: root.height - root.footer-height;
+        width: root.content-width;
+        height: root.footer-height;
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 10px;
+        padding-bottom: 18px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            alignment: start;
+
+            if Record.recording: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    property <bool> dim;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.c.bad;
+                    opacity: self.dim ? 0.35 : 1;
+                    animate opacity { duration: 600ms; easing: ease-in-out; }
+                    accessible-role: none;
+
+                    Timer {
+                        interval: 600ms;
+                        running: true;
+                        triggered => { parent.dim = !parent.dim; }
+                    }
+                }
+            }
+
+            if Record.recording: Text {
+                // The time and the size.
+                text: Record.size == "" ? Record.elapsed : @tr("{} · {}", Record.elapsed, Record.size);
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        RecordButtons {
+            record-key: root.record-key;
+        }
+    }
+
+    // The Add sheets over the Audio category (FR-017), from the panel's top (its close control
+    // stays over them) to its bottom.
+    if Record.category == RecordCategory.audio && Record.sheet != RecordSheet.none: AudioSheet {
+        x: 0;
+        y: 0;
+        width: root.content-width;
+        height: root.height;
+        top: root.content-y;
+        footer-height: root.footer-height;
+        heading: Record.sheet == RecordSheet.devices ? @tr("Add device")
+            : Record.sheet == RecordSheet.choose ? @tr("Apps in system audio") : @tr("Add app");
+        line: Record.sheet == RecordSheet.devices ? @tr("The computer's audio inputs. Each records on its own track.")
+            : Record.sheet == RecordSheet.choose ? @tr("Apps switched off stay out of the recording")
+            : @tr("The app's sound records on its own track and leaves System.");
+        rows: Record.sheet == RecordSheet.devices ? Record.input-rows : Record.app-rows;
+        corner: root.radius;
+        full: Record.sources-full;
+        enabled: !Record.recording;
+        field: Record.sheet != RecordSheet.devices;
+        switches: Record.sheet == RecordSheet.choose;
+        init => { self.focus(); }
+        picked(index) => {
+            if (Record.sheet == RecordSheet.devices) {
+                Record.input-added(index);
+            } else {
+                Record.app-added(index);
+            }
+        }
+        switched(index, on) => { Record.app-switched(index, on); }
+        typed(text) => {
+            if (Record.sheet == RecordSheet.choose) {
+                Record.app-excluded(text);
+            } else {
+                Record.app-typed(text);
+            }
+        }
+        browse => { Record.app-browse(); }
+        done => { Record.sheet = RecordSheet.none; }
+    }
+}

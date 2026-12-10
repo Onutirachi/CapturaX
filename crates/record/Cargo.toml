@@ -1,0 +1,20 @@
+[package]
+name = "capturax-record"
+description = "CapturaX recording: encoders, the recording pipeline and its files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+capture = { package = "capturax-capture", path = "../capture" }
+gst.workspace = true
+gst-app.workspace = true
+gst-audio.workspace = true
+gst-video.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+# The screen_record example lists the screens and windows (task T036).
+platform = { package = "capturax-platform", path = "../platform" }

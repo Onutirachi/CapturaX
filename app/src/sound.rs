@@ -4,7 +4,14 @@
 //! thread except the quit, at most [`CLOSE_WAIT`]. A session asked to open while an older one is
 //! still closing is queued until that one's `Closed` (at most [`CLOSE_WAIT`]), so a device the
 //! older one held exclusive is free (data-model.md "Audio session").
+//!
+//! It also runs the recording's audio inputs (recording data-model.md "Audio routing"): the
+//! [`InputHub`]'s capture streams and routes, System's and the apps' captures, and the recording
+//! taps ([`tap`]).
 
+mod tap;
+
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -12,13 +19,18 @@ use std::time::{Duration, Instant};
 use ::audio::bridge::Bridge;
 use ::audio::resample;
 use ::audio::sound::Voice;
-use platform::audio::{Format, Monitor, Samples, Session, SessionEvent, SessionRequest, Side};
+use platform::audio::{
+    Capture, CaptureEvent, CaptureSamples, CaptureTarget, Format, Monitor, Samples, Session, SessionEvent,
+    SessionRequest, Side,
+};
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
 use crate::audio::{AudioController, Command, Event, VideoDevice};
+use crate::inputs::{self, InputHub, Route, TapId};
 use crate::sounds::{PreviewFeed, PreviewOutput, Sounds};
 use crate::stats::AudioSide;
+use tap::{RecordTap, TapSender, Taps};
 
 /// The longest the quit waits for the audio session's `Closed` (research R9).
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
@@ -49,6 +61,8 @@ pub(crate) struct Feed {
     formats: Mutex<Formats>,
     /// The gain (`f32` bits), given to each new bridge.
     gain: AtomicU32,
+    /// The recording taps routed to this session's input.
+    taps: Taps,
 }
 
 impl Feed {
@@ -56,6 +70,7 @@ impl Feed {
         Self {
             formats: Mutex::default(),
             gain: AtomicU32::new(gain.to_bits()),
+            taps: Taps::default(),
         }
     }
 
@@ -122,7 +137,8 @@ impl Feed {
 }
 
 impl Samples for Feed {
-    fn on_input(&self, samples: &[f32], format: Format) {
+    fn on_input(&self, samples: &[f32], format: Format, captured: Instant) {
+        self.taps.push(samples, format, captured);
         if let Some(bridge) = self.bridge(format, true) {
             let frames = samples.len() / usize::from(format.channels.max(1));
             bridge.set_input_period(u32::try_from(frames).unwrap_or(u32::MAX));
@@ -178,11 +194,23 @@ impl Closed {
     }
 }
 
-/// A session asked to close whose `Closed` has not come: a preview session, or the sound
-/// player's (`own`), each numbered on its own.
+/// Whose session a [`Closing`] is; each kind numbers its sessions on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClosingKind {
+    /// The preview's.
+    Preview,
+    /// The sound player's.
+    Sound,
+    /// A recording's capture stream.
+    Capture,
+    /// A recording's System or app capture, numbered by its tap.
+    Apps,
+}
+
+/// A session asked to close whose `Closed` has not come.
 pub(crate) struct Closing {
     pub number: u64,
-    pub own: bool,
+    pub kind: ClosingKind,
     pub closed: Arc<Closed>,
     /// When it was asked.
     pub asked: Instant,
@@ -190,7 +218,12 @@ pub(crate) struct Closing {
 
 impl Closing {
     fn name(&self) -> String {
-        let kind = if self.own { "sound" } else { "audio" };
+        let kind = match self.kind {
+            ClosingKind::Preview => "audio",
+            ClosingKind::Sound => "sound",
+            ClosingKind::Capture => "capture",
+            ClosingKind::Apps => "apps capture",
+        };
         format!("{kind} session {}", self.number)
     }
 }
@@ -240,6 +273,38 @@ fn held_until(asked: impl Iterator<Item = Instant>) -> Option<Instant> {
     asked.map(|at| at + CLOSE_WAIT).max()
 }
 
+/// A capture stream's samples, handed to the taps routed to it.
+#[derive(Default)]
+struct CaptureFeed(Taps);
+
+impl CaptureSamples for CaptureFeed {
+    fn on_samples(&self, _part: u64, samples: &[f32], format: Format, captured: Instant) {
+        self.0.push(samples, format, captured);
+    }
+}
+
+/// A System or app capture's samples into its tap, by part (research R10).
+struct PartsFeed(TapSender);
+
+impl CaptureSamples for PartsFeed {
+    fn on_samples(&self, part: u64, samples: &[f32], format: Format, captured: Instant) {
+        self.0.push_part(part, samples, format, captured);
+    }
+}
+
+/// A recording's System or app capture: its own, not the hub's (data-model.md "Audio routing").
+struct AppsCapture {
+    capture: Capture,
+    closed: Arc<Closed>,
+}
+
+/// A recording's capture stream (recording research R12).
+struct OpenCapture {
+    capture: Capture,
+    feed: Arc<CaptureFeed>,
+    closed: Arc<Closed>,
+}
+
 /// The `--stats` lines' clock (contracts/stats.md).
 struct StatsClock {
     /// Where `t` counts from: the video thread's start, so `[audio] t` matches `[loop] t`.
@@ -262,6 +327,15 @@ pub struct Sound {
     queued: Option<Queued>,
     /// Some with `--stats`.
     stats: Option<StatsClock>,
+    /// The recording's inputs (data-model.md "Audio routing"): the hub, its capture streams by
+    /// number and the taps.
+    inputs: InputHub,
+    captures: HashMap<u64, OpenCapture>,
+    taps: HashMap<TapId, RecordTap>,
+    /// System's and the apps' captures by their tap, and those asked to close (they hold no
+    /// device: only the quit waits for them).
+    apps: HashMap<TapId, AppsCapture>,
+    apps_closing: Vec<Closing>,
     proxy: EventLoopProxy<UserEvent>,
 }
 
@@ -279,6 +353,11 @@ impl Sound {
                 origin: Instant::now(),
                 next: None,
             }),
+            inputs: InputHub::new(),
+            captures: HashMap::new(),
+            taps: HashMap::new(),
+            apps: HashMap::new(),
+            apps_closing: Vec::new(),
             proxy,
         }
     }
@@ -410,8 +489,29 @@ impl Sound {
     /// Hands an event to the controller and runs its commands; a state change is logged with the
     /// event that caused it.
     pub fn handle(&mut self, event: Event, settings: &settings::Settings) {
+        let now = Instant::now();
+        let current = |number: &u64| self.controller.session() == Some(*number);
+        let inputs = match &event {
+            Event::Monitor(event) => self.inputs.monitor(event, now),
+            Event::Session(SessionEvent::Closed { number }) => self.inputs.session_closed(*number, now),
+            Event::Session(SessionEvent::Opened {
+                number,
+                side: Side::Input,
+                ..
+            }) if current(number) => match &self.open {
+                Some(open) => self.inputs.preview_live(&open.input_id, now),
+                None => Vec::new(),
+            },
+            Event::Session(SessionEvent::Error {
+                number,
+                side: Side::Input,
+                ..
+            }) if current(number) => self.inputs.preview_lost(now),
+            _ => Vec::new(),
+        };
+        self.run_inputs(inputs);
         match &event {
-            Event::Session(SessionEvent::Closed { number }) => self.session_closed(*number, false),
+            Event::Session(SessionEvent::Closed { number }) => self.session_closed(*number, ClosingKind::Preview),
             Event::Session(event @ SessionEvent::Opened { number, side, .. }) => {
                 log::info!("audio: {event:?}");
                 self.side_opened(event);
@@ -441,8 +541,8 @@ impl Sound {
     }
 
     /// A session reported `Closed`: no longer holds a new one back.
-    fn session_closed(&mut self, number: u64, own: bool) {
-        if let Some(at) = self.closing.iter().position(|c| c.number == number && c.own == own) {
+    fn session_closed(&mut self, number: u64, kind: ClosingKind) {
+        if let Some(at) = self.closing.iter().position(|c| c.number == number && c.kind == kind) {
             let closing = self.closing.swap_remove(at);
             // SC-008: every close under 1 s, read from this line (quickstart).
             log::info!(
@@ -480,7 +580,7 @@ impl Sound {
     /// An event of the sound player's output-only session.
     pub fn sound_session(&mut self, event: SessionEvent) {
         if let SessionEvent::Closed { number } = event {
-            self.session_closed(number, true);
+            self.session_closed(number, ClosingKind::Sound);
         }
         let closing = self.sounds.event(event, Self::preview_feed(self.open.as_ref()));
         self.closing.extend(closing);
@@ -528,6 +628,11 @@ impl Sound {
         match command {
             Command::Open(request) => {
                 self.close();
+                let inputs =
+                    self.inputs
+                        .preview_asked(request.input.as_deref(), request.input_exclusive, Instant::now());
+                // An exclusive input a capture stream holds is waited for as an older session.
+                self.run_inputs(inputs);
                 // The sound player's session closes, and is waited for as an older one.
                 self.preview_output(PreviewOutput::Opening);
                 let gain = ::audio::volume::gain(settings.audio.volume, settings.audio.muted);
@@ -551,9 +656,15 @@ impl Sound {
                 if matches!(command, Command::ReopenOutput { .. }) {
                     self.preview_output(PreviewOutput::Opening);
                 }
+                if let Command::ReopenInput { input, exclusive } = &command {
+                    let inputs = self.inputs.preview_asked(Some(input), *exclusive, Instant::now());
+                    self.run_inputs(inputs);
+                }
                 self.queued.as_mut().expect("checked").apply(&command);
             }
             Command::ReopenInput { input, exclusive } => {
+                let inputs = self.inputs.preview_asked(Some(&input), exclusive, Instant::now());
+                self.run_inputs(inputs);
                 if let Some(open) = &mut self.open {
                     open.feed.restart_input();
                     open.input_id.clone_from(&input);
@@ -619,17 +730,246 @@ impl Sound {
     /// later).
     fn close(&mut self) {
         self.queued = None;
+        let number = self.open.as_ref().map(|open| open.number);
         if let Some(mut open) = self.open.take() {
+            open.feed.taps.clear();
             open.session.close();
             self.closing.push(Closing {
                 number: open.number,
-                own: false,
+                kind: ClosingKind::Preview,
                 closed: open.closed,
                 asked: Instant::now(),
             });
         }
+        let inputs = self.inputs.preview_closed(number, Instant::now());
+        self.run_inputs(inputs);
         if let Some(clock) = &mut self.stats {
             clock.next = None;
+        }
+    }
+
+    /// Records input `endpoint` into `input` (one source of the recording that started at
+    /// `zero`): a tap on the preview's input when it has it open, else on a capture stream of its
+    /// own (recording research R12). None when the tap's thread cannot start.
+    pub fn record_input(
+        &mut self,
+        endpoint: &str,
+        input: record::pipeline::AudioInput,
+        zero: Instant,
+    ) -> Option<TapId> {
+        let tap = match RecordTap::start(input, zero, endpoint) {
+            Ok(tap) => tap,
+            Err(e) => {
+                log::error!("record tap on {endpoint}: no thread: {e}");
+                return None;
+            }
+        };
+        let (id, commands) = self.inputs.add_tap(endpoint, Instant::now());
+        log::info!("record tap {id} on {endpoint}");
+        self.taps.insert(id, tap);
+        self.run_inputs(commands);
+        Some(id)
+    }
+
+    /// Records `target` (System or an app) into `input`, a parts source when `parts`
+    /// (`Track::parts`), through a capture of its own (research R10, R11). None when the tap's
+    /// thread cannot start. A capture that fails leaves the track silent.
+    pub fn record_apps(
+        &mut self,
+        target: CaptureTarget,
+        input: record::pipeline::AudioInput,
+        zero: Instant,
+        parts: bool,
+    ) -> Option<TapId> {
+        let name = match &target {
+            CaptureTarget::System { .. } => "System".to_string(),
+            CaptureTarget::App(key) => key.clone(),
+            CaptureTarget::Input(endpoint) => endpoint.clone(),
+        };
+        let started = if parts {
+            RecordTap::start_parts(input, zero, &name)
+        } else {
+            RecordTap::start(input, zero, &name)
+        };
+        let tap = match started {
+            Ok(tap) => tap,
+            Err(e) => {
+                log::error!("record tap on {name}: no thread: {e}");
+                return None;
+            }
+        };
+        let id = self.inputs.reserve_tap();
+        log::info!("record tap {id} on {target:?}");
+        let removed = tap.sender();
+        let closed = Arc::new(Closed::default());
+        let on_closed = Arc::clone(&closed);
+        let proxy = self.proxy.clone();
+        let capture = Capture::open(target, Arc::new(PartsFeed(tap.sender())), move |event| match event {
+            // From the part's own thread, after its last samples: in order with them.
+            CaptureEvent::PartRemoved(part) => {
+                log::info!("record tap {id}: part {part} ended");
+                removed.part_removed(part);
+            }
+            CaptureEvent::PartAdded(part) => log::info!("record tap {id}: part {part} joined"),
+            event => {
+                if matches!(event, CaptureEvent::Closed) {
+                    on_closed.set();
+                }
+                let _ = proxy.send_event(UserEvent::AppsCapture { tap: id, event });
+            }
+        });
+        self.taps.insert(id, tap);
+        self.apps.insert(id, AppsCapture { capture, closed });
+        Some(id)
+    }
+
+    /// An event of the System or app capture of tap `tap` (its parts go to the tap directly).
+    pub fn apps_capture_event(&mut self, tap: TapId, event: CaptureEvent) {
+        match event {
+            CaptureEvent::Opened { format } => log::info!("record tap {tap}: capture opened in {format}"),
+            CaptureEvent::Error(error) => {
+                log::warn!("record tap {tap}: capture failed ({error:?}); its track stays silent");
+            }
+            CaptureEvent::Closed => {
+                if let Some(at) = self.apps_closing.iter().position(|c| c.number == tap) {
+                    let closing = self.apps_closing.swap_remove(at);
+                    log::info!(
+                        "{} closed in {:.0} ms",
+                        closing.name(),
+                        closing.asked.elapsed().as_secs_f64() * 1e3
+                    );
+                }
+            }
+            CaptureEvent::PartAdded(_) | CaptureEvent::PartRemoved(_) => {}
+        }
+    }
+
+    /// Closes the System or app capture of `tap`; false when the tap is the hub's.
+    fn close_apps(&mut self, tap: TapId) -> bool {
+        let Some(mut open) = self.apps.remove(&tap) else {
+            return false;
+        };
+        open.capture.close();
+        self.apps_closing.push(Closing {
+            number: tap,
+            kind: ClosingKind::Apps,
+            closed: open.closed,
+            asked: Instant::now(),
+        });
+        true
+    }
+
+    /// The recording stopped reading this tap; a capture stream no tap reads closes.
+    pub fn drop_record_input(&mut self, tap: TapId) {
+        if self.close_apps(tap) {
+            self.taps.remove(&tap);
+            return;
+        }
+        self.detach(tap);
+        self.taps.remove(&tap);
+        let commands = self.inputs.remove_tap(tap, Instant::now());
+        self.run_inputs(commands);
+    }
+
+    /// An event of capture stream `number`.
+    pub fn capture_event(&mut self, number: u64, event: CaptureEvent) {
+        let now = Instant::now();
+        match event {
+            CaptureEvent::Opened { format } => log::info!("capture {number}: opened in {format}"),
+            CaptureEvent::Error(error) => {
+                log::info!("capture {number}: {error:?}");
+                let commands = self.inputs.capture_error(number, &error, now);
+                self.run_inputs(commands);
+            }
+            CaptureEvent::Closed => self.session_closed(number, ClosingKind::Capture),
+            CaptureEvent::PartAdded(_) | CaptureEvent::PartRemoved(_) => {}
+        }
+        self.open_queued(now);
+    }
+
+    /// The hub's retries and release waits.
+    pub fn tick_inputs(&mut self, now: Instant) {
+        if self.inputs.next_wake().is_some_and(|at| now >= at) {
+            let commands = self.inputs.tick(now);
+            self.run_inputs(commands);
+        }
+    }
+
+    /// When [`Sound::tick_inputs`] has something to do.
+    pub fn next_inputs(&self) -> Option<Instant> {
+        self.inputs.next_wake()
+    }
+
+    /// A recording tap's follower ratio (the `[record]` line, recording contracts/stats.md).
+    pub fn tap_ratio(&self, tap: TapId) -> Option<f64> {
+        self.taps.get(&tap).map(RecordTap::ratio)
+    }
+
+    /// Removes a tap from every stream.
+    fn detach(&self, tap: TapId) {
+        if let Some(open) = &self.open {
+            open.feed.taps.remove(tap);
+        }
+        for capture in self.captures.values() {
+            capture.feed.0.remove(tap);
+        }
+    }
+
+    /// Runs the hub's commands.
+    fn run_inputs(&mut self, commands: Vec<inputs::Command>) {
+        for command in commands {
+            match command {
+                inputs::Command::Open { endpoint, number } => {
+                    log::info!("capture {number}: open {endpoint}");
+                    let feed = Arc::new(CaptureFeed::default());
+                    let closed = Arc::new(Closed::default());
+                    let on_closed = Arc::clone(&closed);
+                    let proxy = self.proxy.clone();
+                    let capture = Capture::open(
+                        CaptureTarget::Input(endpoint),
+                        Arc::clone(&feed) as Arc<dyn CaptureSamples>,
+                        move |event| {
+                            if matches!(event, CaptureEvent::Closed) {
+                                on_closed.set();
+                            }
+                            let _ = proxy.send_event(UserEvent::Capture { number, event });
+                        },
+                    );
+                    self.captures.insert(number, OpenCapture { capture, feed, closed });
+                }
+                inputs::Command::Close { number } => {
+                    if let Some(mut open) = self.captures.remove(&number) {
+                        open.feed.0.clear();
+                        open.capture.close();
+                        self.closing.push(Closing {
+                            number,
+                            kind: ClosingKind::Capture,
+                            closed: open.closed,
+                            asked: Instant::now(),
+                        });
+                    }
+                }
+                inputs::Command::Route { tap, route } => {
+                    self.detach(tap);
+                    let Some(sender) = self.taps.get(&tap).map(RecordTap::sender) else {
+                        continue;
+                    };
+                    match route {
+                        Route::None => {}
+                        Route::Preview => {
+                            if let Some(open) = &self.open {
+                                open.feed.taps.add(tap, sender);
+                            }
+                        }
+                        Route::Capture(number) => {
+                            if let Some(capture) = self.captures.get(&number) {
+                                capture.feed.0.add(tap, sender);
+                            }
+                        }
+                    }
+                    log::info!("record tap {tap}: {route:?}");
+                }
+            }
         }
     }
 
@@ -638,6 +978,14 @@ impl Sound {
     /// is logged and the quit goes on (the process exits after the settings are saved).
     pub fn quit(&mut self) {
         self.close();
+        let apps: Vec<TapId> = self.apps.keys().copied().collect();
+        for tap in apps {
+            self.close_apps(tap);
+        }
+        self.closing.append(&mut self.apps_closing);
+        self.taps.clear();
+        let inputs = self.inputs.close_all();
+        self.run_inputs(inputs);
         let closing = self.sounds.quit();
         self.closing.extend(closing);
         let deadline = Instant::now() + CLOSE_WAIT;
@@ -678,7 +1026,7 @@ mod tests {
     #[test]
     fn the_bridge_is_made_from_the_calls_formats_once_both_sides_called() {
         let feed = Feed::new(1.0);
-        feed.on_input(&[0.5; 960], format(48000, 2));
+        feed.on_input(&[0.5; 960], format(48000, 2), Instant::now());
         assert!(current(&feed).is_none(), "no output format yet");
         let mut out = [1.0; 64];
         feed.fill(&mut out, format(44100, 1));
@@ -699,7 +1047,7 @@ mod tests {
             }
         );
         // Same formats keep the bridge; another output format makes a new one.
-        feed.on_input(&[0.5; 960], format(48000, 2));
+        feed.on_input(&[0.5; 960], format(48000, 2), Instant::now());
         assert!(Arc::ptr_eq(&bridge, &current(&feed).unwrap()));
         feed.fill(&mut out, format(48000, 1));
         assert!(!Arc::ptr_eq(&bridge, &current(&feed).unwrap()));
@@ -708,14 +1056,14 @@ mod tests {
     #[test]
     fn an_input_reopen_starts_an_empty_bridge_with_the_new_format() {
         let feed = Feed::new(1.0);
-        feed.on_input(&[0.5; 960], format(48000, 2));
+        feed.on_input(&[0.5; 960], format(48000, 2), Instant::now());
         feed.fill(&mut [0.0; 64], format(48000, 2));
         assert!(current(&feed).is_some());
         feed.restart_input();
         assert!(current(&feed).is_none());
         feed.fill(&mut [0.0; 64], format(48000, 2));
         assert!(current(&feed).is_none(), "waits for the new input's first call");
-        feed.on_input(&[0.5; 32], format(32000, 1));
+        feed.on_input(&[0.5; 32], format(32000, 1), Instant::now());
         assert_eq!(
             current(&feed).unwrap().input(),
             resample::Format {

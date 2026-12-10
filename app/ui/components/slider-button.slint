@@ -17,9 +17,12 @@ import { Side } from "tooltip.slint";
 import { Input } from "focus-ring.slint";
 
 // A horizontal 0–100 slider: press or drag on it. `moved` reports each value the user sets, also
-// the same one (a press while off turns on). It takes no focus: the button's keys move it.
-component Slider inherits Rectangle {
+// the same one (a press while off turns on). It takes no focus: its owner's keys move it (the
+// button's here, the Record panel's volume rows).
+export component Slider inherits Rectangle {
     in property <int> value;
+    // False: drawn off and takes no press.
+    in property <bool> enabled: true;
     // Drawn without the accent while off (muted, light off).
     in property <bool> off;
     in property <string> label;
@@ -37,6 +40,7 @@ component Slider inherits Rectangle {
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
     accessible-value-step: 5;
+    accessible-enabled: root.enabled;
     accessible-action-increment => { root.set(root.value + 5); }
     accessible-action-decrement => { root.set(root.value - 5); }
 
@@ -78,6 +82,7 @@ component Slider inherits Rectangle {
     }
 
     area := TouchArea {
+        enabled: root.enabled;
         pointer-event(event) => {
             if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                 root.pick(self.mouse-x);

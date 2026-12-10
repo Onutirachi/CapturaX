@@ -280,6 +280,125 @@ pub fn audio_line(t: u64, stats: Option<BridgeStats>) -> String {
     )
 }
 
+/// How often the `[record]` line is printed (recording contracts/stats.md).
+pub const RECORD_PERIOD: Duration = Duration::from_secs(5);
+
+/// What the `[record]` line tells of a recording's plan, fixed at Start.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordPlan {
+    /// `device`, `screen`, `window` or `portal`.
+    pub src: &'static str,
+    /// The encoder element.
+    pub enc: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+    /// The sources' track titles, in track order; the mix comes before them when there is one.
+    pub tracks: Vec<String>,
+}
+
+impl RecordPlan {
+    pub fn new(src: &'static str, plan: &record::pipeline::Plan) -> Self {
+        Self {
+            src,
+            enc: plan.encoder.element,
+            width: plan.width,
+            height: plan.height,
+            fps: plan.fps,
+            kbps: plan.bitrate_kbps,
+            tracks: plan.sources.iter().map(|track| track.title.clone()).collect(),
+        }
+    }
+}
+
+/// What is measured of a recording when its line is due.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordSample {
+    pub elapsed: Duration,
+    /// The feeder's and the encoder queue's numbers, the file's size.
+    pub recorder: record::pipeline::RecordStats,
+    /// The frames the recording tap's leaky queue dropped since the start.
+    pub tapdrop: u64,
+    /// Each source's follower ratio, in track order; None for a source with no tap.
+    pub ratios: Vec<Option<f64>>,
+}
+
+/// Paces the `[record]` line: every [`RECORD_PERIOD`] from the recording's start, with the
+/// frames of the period (contracts/stats.md).
+#[derive(Debug, Clone)]
+pub struct RecordClock {
+    next: Instant,
+    /// The feeder's counts and the tap's drops at the last line.
+    counts: record::feeder::Counts,
+    tapdrop: u64,
+}
+
+impl RecordClock {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            next: now + RECORD_PERIOD,
+            counts: record::feeder::Counts::default(),
+            tapdrop: 0,
+        }
+    }
+
+    pub fn next(&self) -> Instant {
+        self.next
+    }
+
+    /// Whether a line is due at `now`.
+    pub fn due(&self, now: Instant) -> bool {
+        now >= self.next
+    }
+
+    /// The line of `sample`, then the next period starts.
+    pub fn line(&mut self, now: Instant, plan: &RecordPlan, sample: &RecordSample) -> String {
+        let video = sample.recorder.video;
+        let pushed = video.pushed.saturating_sub(self.counts.pushed);
+        let repeated = video.repeated.saturating_sub(self.counts.repeated);
+        let tapdrop = sample.tapdrop.saturating_sub(self.tapdrop);
+        self.counts = video;
+        self.tapdrop = sample.tapdrop;
+        // A late wake does not shift the lines; one long stall gives one line.
+        while self.next <= now {
+            self.next += RECORD_PERIOD;
+        }
+        format!(
+            "[record] t={} src={} enc={} {}x{}@{} kbps={} pushed={} repeated={repeated} \
+             tapdrop={tapdrop} queue={} size={}MB audio={}",
+            crate::recording::elapsed_text(sample.elapsed),
+            plan.src,
+            plan.enc,
+            plan.width,
+            plan.height,
+            plan.fps,
+            plan.kbps,
+            pushed + repeated,
+            sample.recorder.queue,
+            (sample.recorder.size as f64 / 1e6).round(),
+            audio_text(&plan.tracks, &sample.ratios),
+        )
+    }
+}
+
+/// `mix,"title":ratio,…` (the mix only when there are sources), `-` without audio.
+fn audio_text(tracks: &[String], ratios: &[Option<f64>]) -> String {
+    if tracks.is_empty() {
+        return "-".into();
+    }
+    let mut text = String::from("mix");
+    for (index, title) in tracks.iter().enumerate() {
+        let ratio = ratios
+            .get(index)
+            .copied()
+            .flatten()
+            .map_or_else(|| "-".to_string(), |r| format!("{r:.6}"));
+        let _ = write!(text, ",\"{title}\":{ratio}");
+    }
+    text
+}
+
 fn ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1e3
 }
@@ -510,6 +629,88 @@ mod tests {
             audio_line(14, None),
             "[audio] t=14 wait_ms=-/- rate_ppm=+0 gap_ms=0.0 drop_ms=0.0"
         );
+    }
+
+    fn record_plan(tracks: &[&str]) -> RecordPlan {
+        RecordPlan {
+            src: "device",
+            enc: "nvh264enc",
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            kbps: 12000,
+            tracks: tracks.iter().map(|t| (*t).to_string()).collect(),
+        }
+    }
+
+    fn record_sample(secs: u64, pushed: u64, repeated: u64, tapdrop: u64, size: u64) -> RecordSample {
+        RecordSample {
+            elapsed: Duration::from_secs(secs),
+            recorder: record::pipeline::RecordStats {
+                video: record::feeder::Counts {
+                    pushed,
+                    repeated,
+                    dropped: 0,
+                },
+                queue: 1,
+                size,
+            },
+            tapdrop,
+            ratios: vec![Some(1.000_021), Some(0.999_987)],
+        }
+    }
+
+    #[test]
+    fn record_line_format() {
+        let start = Instant::now();
+        let mut clock = RecordClock::new(start);
+        assert!(!clock.due(at(start, 4999)));
+        assert!(clock.due(at(start, 5000)));
+        let plan = record_plan(&["System", "HDMI (ezcap Live GAMER ULTRA)"]);
+        let line = clock.line(at(start, 5000), &plan, &record_sample(300, 300, 0, 0, 451_200_000));
+        assert_eq!(
+            line,
+            "[record] t=00:05:00 src=device enc=nvh264enc 1920x1080@60 kbps=12000 pushed=300 \
+             repeated=0 tapdrop=0 queue=1 size=451MB audio=mix,\"System\":1.000021,\
+             \"HDMI (ezcap Live GAMER ULTRA)\":0.999987"
+        );
+        assert_eq!(clock.next(), at(start, 10_000));
+    }
+
+    #[test]
+    fn record_line_counts_the_period_and_repeats_are_pushed_frames() {
+        let start = Instant::now();
+        let mut clock = RecordClock::new(start);
+        let plan = record_plan(&[]);
+        clock.line(at(start, 5000), &plan, &record_sample(5, 300, 0, 1, 0));
+        // 280 new frames and 20 repeats in the next period, 2 more drops by the tap.
+        let line = clock.line(at(start, 10_000), &plan, &record_sample(10, 580, 20, 3, 2_400_000));
+        assert!(
+            line.contains(" pushed=300 repeated=20 tapdrop=2 queue=1 size=2MB audio=-"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn record_line_a_source_without_a_tap() {
+        let start = Instant::now();
+        let mut clock = RecordClock::new(start);
+        let mut sample = record_sample(5, 0, 0, 0, 0);
+        sample.ratios = vec![None];
+        let line = clock.line(at(start, 5000), &record_plan(&["Mic"]), &sample);
+        assert!(line.ends_with(" audio=mix,\"Mic\":-"), "{line}");
+    }
+
+    #[test]
+    fn record_line_late_wake_keeps_the_period() {
+        let start = Instant::now();
+        let mut clock = RecordClock::new(start);
+        let plan = record_plan(&[]);
+        clock.line(at(start, 5300), &plan, &record_sample(5, 0, 0, 0, 0));
+        assert_eq!(clock.next(), at(start, 10_000));
+        // A stall past two periods gives one line, then the period goes on.
+        clock.line(at(start, 21_000), &plan, &record_sample(21, 0, 0, 0, 0));
+        assert_eq!(clock.next(), at(start, 25_000));
     }
 
     #[test]

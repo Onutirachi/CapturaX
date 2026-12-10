@@ -1,0 +1,1144 @@
+//! The recording pipeline end to end (tasks T014, T015): test sources pushed through `Recorder`
+//! in real time with the Software encoder into a temp folder, then read back.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use capturax_record::encoders::{Codec, Encoder, Vendor};
+use capturax_record::pipeline::{
+    self, AUDIO_CHANNELS, AUDIO_RATE, InputMemory, Plan, RecordError, RecordEvent, Recorder, Track,
+};
+use gst::prelude::*;
+
+const MS: u64 = 1_000_000;
+/// The audio pushed per packet, as WASAPI's shared mode gives.
+const PACKET_NS: u64 = 10 * MS;
+
+fn software(element: &'static str) -> Encoder {
+    Encoder {
+        codec: Codec::H264,
+        element,
+        vendor: Vendor::Software,
+    }
+}
+
+fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
+    Plan {
+        path: dir.join("CapturaX 2026-12-01 15-33-08.mp4"),
+        width: height * 16 / 9,
+        height,
+        fps,
+        input_format: capture::PixelFormat::Nv12,
+        input_memory: InputMemory::System,
+        input_range: capture::Range::Full,
+        encoder: software("x264enc"),
+        bitrate_kbps: 4000,
+        sources: sources
+            .iter()
+            .map(|(title, volume)| Track {
+                title: title.to_string(),
+                volume: *volume,
+                parts: false,
+            })
+            .collect(),
+    }
+}
+
+/// A non-live test source pulled on demand.
+struct Pulled {
+    pipeline: gst::Pipeline,
+    sink: gst_app::AppSink,
+}
+
+impl Pulled {
+    fn new(description: &str) -> Pulled {
+        let pipeline = gst::parse::launch(&format!("{description} ! appsink name=out sync=false max-buffers=4"))
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        Pulled { pipeline, sink }
+    }
+
+    fn pull(&self) -> gst::Buffer {
+        self.sink.pull_sample().unwrap().buffer_owned().unwrap()
+    }
+}
+
+impl Drop for Pulled {
+    fn drop(&mut self) {
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+/// Starts `plan`, pushes `videotestsrc` and one `audiotestsrc` per source in real time for
+/// `seconds` (each frame and packet at its time since the recording's zero), and returns the
+/// recorder (not stopped) with its events.
+fn record(plan: Plan, seconds: f64) -> (Recorder, mpsc::Receiver<RecordEvent>) {
+    record_with(plan, seconds, |_| {})
+}
+
+/// [`record`], with `before` run on the recorder before the first frame.
+fn record_with(plan: Plan, seconds: f64, before: impl FnOnce(&Recorder)) -> (Recorder, mpsc::Receiver<RecordEvent>) {
+    let interval = 1_000_000_000 / u64::from(plan.fps);
+    record_paced(plan, seconds, before, &|frame| frame * interval)
+}
+
+/// [`record_with`], each frame pushed at `frame_time(frame)`, in ns since the recording's zero.
+fn record_paced(
+    plan: Plan,
+    seconds: f64,
+    before: impl FnOnce(&Recorder),
+    frame_time: &dyn Fn(u64) -> u64,
+) -> (Recorder, mpsc::Receiver<RecordEvent>) {
+    gst::init().unwrap();
+    let (width, height, fps) = (plan.width, plan.height, plan.fps);
+    let video = Pulled::new(&format!(
+        "videotestsrc pattern=ball ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1"
+    ));
+    let audio: Vec<Pulled> = (0..plan.sources.len())
+        .map(|i| {
+            Pulled::new(&format!(
+                "audiotestsrc wave=sine freq={} volume=0.3 samplesperbuffer={} ! \
+                 audio/x-raw,format=F32LE,rate={AUDIO_RATE},channels={AUDIO_CHANNELS},layout=interleaved",
+                440 * (i + 1),
+                PACKET_NS * u64::from(AUDIO_RATE) / 1_000_000_000,
+            ))
+        })
+        .collect();
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    before(&recorder);
+    push(&recorder, &video, &audio, fps, seconds, frame_time);
+    (recorder, events)
+}
+
+/// Pushes frames and packets paced on the wall clock.
+fn push(
+    recorder: &Recorder,
+    video: &Pulled,
+    audio: &[Pulled],
+    fps: u32,
+    seconds: f64,
+    frame_time: &dyn Fn(u64) -> u64,
+) {
+    let zero = recorder.zero();
+    let frames = (seconds * f64::from(fps)).round() as u64;
+    let packets = if audio.is_empty() {
+        0
+    } else {
+        (seconds * 1e9 / PACKET_NS as f64).round() as u64
+    };
+    let (input, inputs) = (
+        recorder.video(),
+        (0..audio.len()).map(|i| recorder.audio(i).unwrap()).collect::<Vec<_>>(),
+    );
+    let (mut frame, mut packet) = (0u64, 0u64);
+    while frame < frames || packet < packets {
+        let next_frame = (frame < frames).then_some(frame_time(frame));
+        let next_packet = (packet < packets).then_some(packet * PACKET_NS);
+        let next = next_frame.into_iter().chain(next_packet).min().unwrap();
+        let at = zero + Duration::from_nanos(next);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        if Some(next) == next_frame {
+            input.push(video.pull(), at);
+            frame += 1;
+        } else {
+            for (source, pulled) in inputs.iter().zip(audio) {
+                let buffer = pulled.pull();
+                let map = buffer.map_readable().unwrap();
+                let samples: Vec<f32> = map
+                    .as_slice()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b))
+                    .collect();
+                source.push(&samples, next);
+            }
+            packet += 1;
+        }
+    }
+}
+
+/// Waits for `Finished`, failing on `Failed`; returns how long it took.
+fn finished(events: &mpsc::Receiver<RecordEvent>, limit: Duration) -> Duration {
+    let started = Instant::now();
+    loop {
+        let left = limit.saturating_sub(started.elapsed());
+        match events.recv_timeout(left) {
+            Ok(RecordEvent::Finished) => return started.elapsed(),
+            Ok(RecordEvent::Failed(e)) => panic!("recording failed: {e}"),
+            Ok(_) => {}
+            Err(_) => panic!("no Finished within {limit:?}"),
+        }
+    }
+}
+
+/// One demuxed track.
+#[derive(Debug, Default, Clone)]
+struct Read {
+    /// `video/x-h264`, `audio/mpeg`…
+    kind: String,
+    title: Option<String>,
+    /// The end of the last buffer, ns.
+    end: u64,
+    /// The video's colorimetry after the parser.
+    colorimetry: Option<String>,
+    /// Decoded audio's sum of squares and sample count.
+    squares: f64,
+    samples: u64,
+    /// The same per [`WINDOW_NS`] of the track's time.
+    windows: Vec<(f64, u64)>,
+}
+
+impl Read {
+    fn rms(&self) -> f64 {
+        (self.squares / self.samples.max(1) as f64).sqrt()
+    }
+
+    fn seconds(&self) -> f64 {
+        self.end as f64 / 1e9
+    }
+
+    /// The loudness of window `index`.
+    fn window_rms(&self, index: usize) -> f64 {
+        self.windows
+            .get(index)
+            .map_or(0.0, |(squares, samples)| (squares / (*samples).max(1) as f64).sqrt())
+    }
+}
+
+/// The length of [`Read::windows`].
+const WINDOW_NS: u64 = 100 * MS;
+
+/// Every track of `path` in file order: its kind, title, end time, colorimetry and loudness.
+fn read_back(path: &Path) -> Vec<Read> {
+    gst::init().unwrap();
+    let pipeline = gst::Pipeline::new();
+    let file = gst::ElementFactory::make("filesrc")
+        .property("location", path.to_string_lossy().as_ref())
+        .build()
+        .unwrap();
+    let demux = gst::ElementFactory::make("qtdemux").build().unwrap();
+    pipeline.add_many([&file, &demux]).unwrap();
+    file.link(&demux).unwrap();
+    let tracks: Arc<Mutex<Vec<Read>>> = Arc::default();
+    {
+        let (pipeline, tracks) = (pipeline.downgrade(), tracks.clone());
+        demux.connect_pad_added(move |_, pad| {
+            let pipeline = pipeline.upgrade().unwrap();
+            let caps = pad.current_caps().unwrap();
+            let kind = caps.structure(0).unwrap().name().to_string();
+            let index = {
+                let mut tracks = tracks.lock().unwrap();
+                tracks.push(Read {
+                    kind: kind.clone(),
+                    ..Read::default()
+                });
+                tracks.len() - 1
+            };
+            let tags = tracks.clone();
+            pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+                if let Some(gst::PadProbeData::Event(event)) = &info.data
+                    && let gst::EventView::Tag(tag) = event.view()
+                    && let Some(title) = tag.tag().get::<gst::tags::Title>()
+                {
+                    tags.lock().unwrap()[index].title = Some(title.get().to_string());
+                }
+                gst::PadProbeReturn::Ok
+            });
+            let description = if kind.starts_with("video") {
+                "queue ! h264parse ! appsink name=out sync=false"
+            } else {
+                "queue ! aacparse ! avdec_aac ! audioconvert ! audio/x-raw,format=F32LE ! appsink name=out sync=false"
+            };
+            let bin = gst::parse::bin_from_description(description, true).unwrap();
+            pipeline.add(&bin).unwrap();
+            pad.link(&bin.static_pad("sink").unwrap()).unwrap();
+            let sink = bin.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+            let tracks = tracks.clone();
+            sink.set_callbacks(
+                gst_app::AppSinkCallbacks::builder()
+                    .new_sample(move |sink| {
+                        let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                        let buffer = sample.buffer().unwrap();
+                        let mut tracks = tracks.lock().unwrap();
+                        let track = &mut tracks[index];
+                        if let (Some(pts), duration) = (buffer.pts(), buffer.duration()) {
+                            let end = pts.nseconds() + duration.map_or(0, |d| d.nseconds());
+                            track.end = track.end.max(end);
+                        }
+                        let structure = sample.caps().unwrap().structure(0).unwrap();
+                        if track.kind.starts_with("video") {
+                            track.colorimetry = structure.get::<String>("colorimetry").ok();
+                        } else {
+                            let map = buffer.map_readable().unwrap();
+                            let pts = buffer.pts().map_or(0, |pts| pts.nseconds());
+                            for (i, b) in map.as_slice().as_chunks::<4>().0.iter().enumerate() {
+                                let s = f64::from(f32::from_le_bytes(*b));
+                                track.squares += s * s;
+                                track.samples += 1;
+                                let frame = (i / AUDIO_CHANNELS as usize) as u64;
+                                let at = pts + frame * 1_000_000_000 / u64::from(AUDIO_RATE);
+                                let window = (at / WINDOW_NS) as usize;
+                                if track.windows.len() <= window {
+                                    track.windows.resize(window + 1, (0.0, 0));
+                                }
+                                track.windows[window].0 += s * s;
+                                track.windows[window].1 += 1;
+                            }
+                        }
+                        Ok(gst::FlowSuccess::Ok)
+                    })
+                    .build(),
+            );
+            bin.sync_state_with_parent().unwrap();
+        });
+    }
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let bus = pipeline.bus().unwrap();
+    let message = bus
+        .timed_pop_filtered(
+            gst::ClockTime::from_seconds(60),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        )
+        .expect("the read-back ends");
+    if let gst::MessageView::Error(e) = message.view() {
+        panic!("read-back of {}: {} {:?}", path.display(), e.error(), e.debug());
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+    tracks.lock().unwrap().clone()
+}
+
+/// The file's top-level box types.
+fn top_boxes(path: &Path) -> Vec<String> {
+    let data = std::fs::read(path).unwrap();
+    let mut boxes = Vec::new();
+    let mut at = 0usize;
+    while at + 8 <= data.len() {
+        let size32 = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as u64;
+        let kind = String::from_utf8_lossy(&data[at + 4..at + 8]).into_owned();
+        let size = match size32 {
+            0 => (data.len() - at) as u64,
+            1 => u64::from_be_bytes(data[at + 8..at + 16].try_into().unwrap()),
+            n => n,
+        };
+        boxes.push(kind);
+        if size < 8 {
+            break;
+        }
+        at += size as usize;
+    }
+    boxes
+}
+
+/// How many sample descriptions the first track (the video) has: its `stsd` entry count.
+fn video_sample_descriptions(path: &Path) -> u32 {
+    let data = std::fs::read(path).unwrap();
+    let mut at = 0usize;
+    while at + 8 <= data.len() {
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        let end = match size {
+            0 => data.len(),
+            1 => at + u64::from_be_bytes(data[at + 8..at + 16].try_into().unwrap()) as usize,
+            n => at + n,
+        };
+        if &data[at + 4..at + 8] == b"moov" {
+            let moov = &data[at..end];
+            let stsd = moov.windows(4).position(|w| w == b"stsd").expect("an stsd box");
+            return u32::from_be_bytes(moov[stsd + 8..stsd + 12].try_into().unwrap());
+        }
+        at = end.max(at + 8);
+    }
+    panic!("no moov box");
+}
+
+fn kinds_and_titles(tracks: &[Read]) -> Vec<(String, Option<String>)> {
+    tracks.iter().map(|t| (t.kind.clone(), t.title.clone())).collect()
+}
+
+fn assert_ends_near(tracks: &[Read], seconds: f64) {
+    for track in tracks {
+        assert!(
+            (track.seconds() - seconds).abs() <= 0.1,
+            "{} {:?} ends at {:.3} s, recorded {seconds} s",
+            track.kind,
+            track.title,
+            track.seconds()
+        );
+    }
+}
+
+fn no_part_file(path: &Path) {
+    assert!(!pipeline::part_path(path).exists(), "a part file is left");
+}
+
+/// Waits for the copy's result.
+fn copy(path: &Path) -> Result<(), RecordError> {
+    let (sender, receiver) = mpsc::channel();
+    let _handle = pipeline::copy_to_plain(path, None, move |result| {
+        let _ = sender.send(result);
+    })?;
+    receiver.recv_timeout(Duration::from_secs(30)).expect("the copy ends")
+}
+
+#[test]
+fn thirty_seconds_of_1080p30_with_two_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan(dir.path(), 1080, 30, &[("System", 1.0), ("Card", 0.8)]);
+    let path = plan.path.clone();
+    let (recorder, events) = record(plan, 30.0);
+    recorder.stop();
+    let took = finished(&events, Duration::from_secs(2));
+    let stats = recorder.stats();
+    drop(recorder);
+    println!("Finished {} ms after stop; {stats:?}", took.as_millis());
+    assert_eq!(stats.video.pushed, 900);
+
+    let expected = [
+        ("video/x-h264".to_string(), None),
+        ("audio/mpeg".to_string(), Some("Mix".to_string())),
+        ("audio/mpeg".to_string(), Some("System".to_string())),
+        ("audio/mpeg".to_string(), Some("Card".to_string())),
+    ];
+    assert!(
+        top_boxes(&path).iter().any(|b| b == "moof"),
+        "the recording is fragmented"
+    );
+    let recorded = read_back(&path);
+    assert_eq!(kinds_and_titles(&recorded), expected);
+    assert_ends_near(&recorded, 30.0);
+    let colorimetry: gst_video::VideoColorimetry = recorded[0]
+        .colorimetry
+        .as_deref()
+        .expect("colorimetry in the stream")
+        .parse()
+        .unwrap();
+    assert_eq!(colorimetry.range(), gst_video::VideoColorRange::Range16_235);
+    assert_eq!(colorimetry.matrix(), gst_video::VideoColorMatrix::Bt709);
+
+    copy(&path).unwrap();
+    no_part_file(&path);
+    let boxes = top_boxes(&path);
+    assert!(!boxes.iter().any(|b| b == "moof"), "plain MP4: {boxes:?}");
+    let copied = read_back(&path);
+    assert_eq!(kinds_and_titles(&copied), expected);
+    assert_ends_near(&copied, 30.0);
+}
+
+#[test]
+fn a_dropped_copy_leaves_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan(dir.path(), 720, 30, &[("System", 1.0)]);
+    let path = plan.path.clone();
+    let (recorder, events) = record(plan, 2.0);
+    recorder.stop();
+    finished(&events, Duration::from_secs(2));
+    drop(recorder);
+
+    assert_eq!(
+        pipeline::copy_to_plain(&path, Some(1000), |_| {}).err(),
+        Some(RecordError::DiskFull)
+    );
+    no_part_file(&path);
+
+    let called = Arc::new(AtomicBool::new(false));
+    let handle = {
+        let called = called.clone();
+        pipeline::copy_to_plain(&path, None, move |_| called.store(true, Ordering::Relaxed)).unwrap()
+    };
+    drop(handle);
+    no_part_file(&path);
+    let tracks = read_back(&path);
+    assert_eq!(tracks.len(), 3);
+    assert_ends_near(&tracks, 2.0);
+}
+
+#[test]
+fn a_jittered_59_94_capture_copies_with_one_sample_description() {
+    // A capture card's frames: 59.94 fps, each up to half a millisecond late. Before the fix the
+    // copy had a sample description per frame rate switch (16 in 10 s, 7215 in an hour).
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan(dir.path(), 360, 60, &[("Card", 1.0)]);
+    let path = plan.path.clone();
+    const LATE_NS: [u64; 7] = [0, 170_000, 0, 340_000, 0, 170_000, 500_000];
+    let (recorder, events) = record_paced(plan, 10.0, |_| {}, &|frame| {
+        frame * 1_001_000_000 / 60 + LATE_NS[(frame % 7) as usize]
+    });
+    recorder.stop();
+    finished(&events, Duration::from_secs(2));
+    drop(recorder);
+
+    copy(&path).unwrap();
+    assert_eq!(video_sample_descriptions(&path), 1);
+    assert_ends_near(&read_back(&path), 10.0);
+}
+
+#[test]
+fn a_killed_recording_keeps_what_was_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan(dir.path(), 720, 30, &[("System", 1.0)]);
+    let path = plan.path.clone();
+    let (recorder, _events) = record(plan, 5.0);
+    // No stop and no end of stream (F22).
+    drop(recorder);
+    let tracks = read_back(&path);
+    assert_eq!(tracks.len(), 3, "{tracks:?}");
+    // Every fragment before the last second, within the 100 ms the other checks allow.
+    for track in &tracks {
+        assert!(
+            track.seconds() >= 3.9,
+            "{} ends at {:.3} s",
+            track.kind,
+            track.seconds()
+        );
+    }
+}
+
+#[test]
+fn a_muted_source_is_silent_and_leaves_the_mix() {
+    let dir = tempfile::tempdir().unwrap();
+    // 360p: the BT.601 path.
+    let plan = plan(dir.path(), 360, 30, &[("Loud", 1.0), ("Muted", 1.0)]);
+    let path = plan.path.clone();
+    // The volume changes before the first packet (FR-022).
+    let (recorder, events) = record_with(plan, 3.0, |recorder| recorder.set_volume(1, 0.0));
+    recorder.stop();
+    finished(&events, Duration::from_secs(2));
+    drop(recorder);
+
+    let tracks = read_back(&path);
+    let titles: Vec<_> = tracks.iter().map(|t| t.title.clone().unwrap_or_default()).collect();
+    assert_eq!(titles, ["", "Mix", "Loud", "Muted"]);
+    let (mix, loud, muted) = (tracks[1].rms(), tracks[2].rms(), tracks[3].rms());
+    println!("rms: mix {mix:.4}, loud {loud:.4}, muted {muted:.6}");
+    assert!(loud > 0.1, "the loud source is heard");
+    assert!(muted < 1e-3, "the muted source is silent");
+    // Both at full volume would give √2 × loud.
+    assert!((mix / loud - 1.0).abs() < 0.15, "the mix holds the loud source only");
+    let colorimetry: gst_video::VideoColorimetry = tracks[0].colorimetry.as_deref().unwrap().parse().unwrap();
+    assert_eq!(colorimetry.matrix(), gst_video::VideoColorMatrix::Bt601);
+    assert_eq!(colorimetry.range(), gst_video::VideoColorRange::Range16_235);
+}
+
+/// A 0.3 sine at 440 Hz in packets of [`PACKET_NS`] from `start`, stereo, with the phase of its
+/// time since the recording's zero.
+fn tone(start_ns: u64) -> Vec<f32> {
+    let frames = PACKET_NS * u64::from(AUDIO_RATE) / 1_000_000_000;
+    let first = start_ns * u64::from(AUDIO_RATE) / 1_000_000_000;
+    (first..first + frames)
+        .flat_map(|n| {
+            let s = 0.3 * (2.0 * std::f64::consts::PI * 440.0 * n as f64 / f64::from(AUDIO_RATE)).sin();
+            [s as f32; AUDIO_CHANNELS as usize]
+        })
+        .collect()
+}
+
+#[test]
+fn parts_join_and_leave_while_recording() {
+    // System summed from parts (task T051): part 1 sounds from 1 s to 3 s; part 2 is added as part 1
+    // leaves (its input released at once if the mixer had drained it), sounds from 3.5 s to 5 s.
+    const SECONDS: u64 = 6;
+    const LOUD: [(u64, u64); 2] = [(1000, 3000), (3500, 5000)];
+    gst::init().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 360, 30, &[("System", 1.0)]);
+    plan.sources[0].parts = true;
+    let path = plan.path.clone();
+    let video = Pulled::new("videotestsrc pattern=ball ! video/x-raw,format=NV12,width=640,height=360,framerate=30/1");
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let (zero, input, system) = (recorder.zero(), recorder.video(), recorder.audio(0).unwrap());
+    // A plain push into parts is ignored.
+    system.push(&tone(0), 0);
+
+    let (frames, packets) = (SECONDS * 30, SECONDS * 1_000_000_000 / PACKET_NS);
+    let (mut frame, mut packet) = (0u64, 0u64);
+    while frame < frames || packet < packets {
+        let next_frame = (frame < frames).then_some(frame * 1_000_000_000 / 30);
+        let next_packet = (packet < packets).then_some(packet * PACKET_NS);
+        let next = next_frame.into_iter().chain(next_packet).min().unwrap();
+        let at = zero + Duration::from_nanos(next);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        if Some(next) == next_frame {
+            input.push(video.pull(), at);
+            frame += 1;
+            continue;
+        }
+        match next / MS {
+            1000 => system.add_part(1),
+            3000 => {
+                system.remove_part(1);
+                system.add_part(2);
+                system.add_part(2);
+            }
+            5000 => system.remove_part(2),
+            _ => {}
+        }
+        for (part, (start, end)) in (1u64..).zip(LOUD) {
+            if (start * MS..end * MS).contains(&next) {
+                system.push_part(part, &tone(next), next);
+            }
+        }
+        // Part 1 after it left: ignored.
+        if next / MS >= 3000 {
+            system.push_part(1, &tone(next), next);
+        }
+        packet += 1;
+    }
+    recorder.stop();
+    finished(&events, Duration::from_secs(2));
+    drop(recorder);
+
+    let tracks = read_back(&path);
+    let titles: Vec<_> = tracks.iter().map(|t| t.title.clone().unwrap_or_default()).collect();
+    assert_eq!(titles, ["", "Mix", "System"]);
+    assert_ends_near(&tracks, SECONDS as f64);
+    let expected = SECONDS * u64::from(AUDIO_RATE) * u64::from(AUDIO_CHANNELS);
+    for track in &tracks[1..] {
+        assert!(
+            track.samples as f64 >= expected as f64 * 0.99,
+            "{:?} has {} of {expected} samples: not continuous",
+            track.title,
+            track.samples
+        );
+        // Each window clear of a change by one window: loud inside a part's sound, silent elsewhere.
+        let window_ms = WINDOW_NS / MS;
+        let loudness: Vec<String> = (0..track.windows.len())
+            .map(|w| format!("{:.2}", track.window_rms(w)))
+            .collect();
+        println!("{:?}: {}", track.title, loudness.join(" "));
+        for window in 0..(SECONDS * 1000 / window_ms) {
+            let (from, to) = (window * window_ms, (window + 1) * window_ms);
+            let near = |at: u64| from < at + window_ms && at < to + window_ms;
+            if LOUD.iter().any(|&(start, end)| near(start) || near(end)) {
+                continue;
+            }
+            let rms = track.window_rms(window as usize);
+            if LOUD.iter().any(|&(start, end)| start <= from && to <= end) {
+                assert!(rms > 0.15, "{:?} at {from} ms: {rms:.3}, a part sounds", track.title);
+            } else {
+                assert!(rms < 0.01, "{:?} at {from} ms: {rms:.3}, no part sounds", track.title);
+            }
+        }
+    }
+}
+
+#[test]
+fn openh264_records_from_nv12() {
+    gst::init().unwrap();
+    if gst::ElementFactory::find("openh264enc").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 720, 30, &[]);
+    plan.encoder = software("openh264enc");
+    let path = plan.path.clone();
+    let (recorder, events) = record(plan, 1.0);
+    recorder.stop();
+    finished(&events, Duration::from_secs(2));
+    drop(recorder);
+    let tracks = read_back(&path);
+    assert_eq!(kinds_and_titles(&tracks), [("video/x-h264".to_string(), None)]);
+    assert_ends_near(&tracks, 1.0);
+}
+
+#[test]
+fn an_unwritable_folder_is_refused_at_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 720, 30, &[]);
+    plan.path = PathBuf::from(dir.path()).join("missing").join("file.mp4");
+    let result = Recorder::start(plan, |_| {});
+    assert_eq!(result.err(), Some(RecordError::NotWritable));
+}
+
+/// The luma's lowest and highest values of the first decoded frame of `path`.
+fn first_luma_range(path: &Path) -> (u8, u8) {
+    gst::init().unwrap();
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d d.video_0 ! h264parse ! avdec_h264 ! \
+         video/x-raw,format=I420 ! appsink name=out sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let sample = sink.pull_sample().unwrap();
+    let info = gst_video::VideoInfo::from_caps(sample.caps().unwrap()).unwrap();
+    let buffer = sample.buffer().unwrap().map_readable().unwrap();
+    let luma = &buffer[..(info.width() * info.height()) as usize];
+    let range = (*luma.iter().min().unwrap(), *luma.iter().max().unwrap());
+    pipeline.set_state(gst::State::Null).unwrap();
+    range
+}
+
+/// A picture of `low` above and `high` below in an input declared `range`, recorded through
+/// `encoder` (`change` runs on the recorder before the frames); the first decoded frame's
+/// lowest and highest luma. None without the encoder.
+fn levels(
+    encoder: &'static str,
+    vendor: Vendor,
+    range: capture::Range,
+    (low, high): (u8, u8),
+    change: impl FnOnce(&Recorder),
+) -> Option<(u8, u8)> {
+    gst::init().unwrap();
+    gst::ElementFactory::find(encoder)?;
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 720, 30, &[]);
+    plan.input_range = range;
+    plan.encoder = Encoder {
+        codec: Codec::H264,
+        element: encoder,
+        vendor,
+    };
+    let path = plan.path.clone();
+    let (width, height) = (plan.width as usize, plan.height as usize);
+    let mut frame = vec![low; width * height * 3 / 2];
+    frame[width * height / 2..width * height].fill(high);
+    frame[width * height..].fill(128);
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    change(&recorder);
+    let input = recorder.video();
+    for n in 0..30u64 {
+        let at = recorder.zero() + Duration::from_millis(n * 33);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        input.push(gst::Buffer::from_slice(frame.clone()), at);
+    }
+    recorder.stop();
+    finished(&events, Duration::from_secs(10));
+    drop(recorder);
+    Some(first_luma_range(&path))
+}
+
+fn limited((low, high): (u8, u8)) -> bool {
+    (14..=18).contains(&low) && (233..=237).contains(&high)
+}
+
+#[test]
+fn a_full_range_input_is_recorded_in_limited_range() {
+    // Research R6: `videoconvert` alone keeps 0..255 between YUV formats.
+    let got = levels("x264enc", Vendor::Software, capture::Range::Full, (0, 255), |_| {}).unwrap();
+    assert!(limited(got), "{got:?}");
+}
+
+#[test]
+fn a_limited_range_input_is_kept() {
+    let got = levels("x264enc", Vendor::Software, capture::Range::Limited, (16, 235), |_| {}).unwrap();
+    assert!(limited(got), "{got:?}");
+}
+
+#[test]
+fn the_input_range_follows_the_source_while_recording() {
+    // Auto's inferred range comes after Start (FR-027).
+    let got = levels(
+        "x264enc",
+        Vendor::Software,
+        capture::Range::Limited,
+        (0, 255),
+        |recorder| {
+            recorder.set_input_range(capture::Range::Full);
+        },
+    )
+    .unwrap();
+    assert!(limited(got), "{got:?}");
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn a_full_range_input_is_recorded_in_limited_range_by_nvenc() {
+    let Some(got) = levels("nvh264enc", Vendor::Nvidia, capture::Range::Full, (0, 255), |_| {}) else {
+        return;
+    };
+    assert!(limited(got), "{got:?}");
+}
+
+/// Records 3 s of a white bar on black, 1280 × 720 at 30 fps, pushed as NV12 in D3D12 memory in
+/// limited range as a screen session gives (task T036: `d3d12convert` in another pipeline), through
+/// `encoder`; the frames pushed, the video's end in seconds and the first frame's lowest and
+/// highest luma. None without the encoder or the D3D12 elements (Windows).
+fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8, u8))> {
+    gst::init().unwrap();
+    gst::ElementFactory::find(encoder)?;
+    gst::ElementFactory::find("d3d12upload")?;
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 720, 30, &[]);
+    plan.input_memory = InputMemory::D3d12;
+    plan.input_range = capture::Range::Limited;
+    plan.encoder = Encoder {
+        codec: Codec::H264,
+        element: encoder,
+        vendor,
+    };
+    let path = plan.path.clone();
+    let frames = Pulled::new(&format!(
+        "videotestsrc pattern=bar ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 !          d3d12upload ! d3d12convert add-borders=true ! {}",
+        capture::screen::output_caps(1280, 720)
+    ));
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let input = recorder.video();
+    for n in 0..90u64 {
+        let at = recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / 30);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        input.push(frames.pull(), at);
+    }
+    recorder.stop();
+    finished(&events, Duration::from_secs(10));
+    let pushed = recorder.stats().video.pushed;
+    drop(recorder);
+    let end = read_back(&path)[0].seconds();
+    Some((pushed, end, first_luma_range(&path)))
+}
+
+#[test]
+fn d3d12_frames_are_downloaded_for_a_software_encoder() {
+    let Some((pushed, end, levels)) = record_d3d12("x264enc", Vendor::Software) else {
+        return;
+    };
+    assert_eq!(pushed, 90);
+    assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
+    assert!(limited(levels), "{levels:?}");
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn d3d12_frames_go_straight_into_nvenc() {
+    let Some((pushed, end, levels)) = record_d3d12("nvh264enc", Vendor::Nvidia) else {
+        return;
+    };
+    assert_eq!(pushed, 90);
+    assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
+    assert!(limited(levels), "{levels:?}");
+}
+
+#[test]
+#[ignore = "needs a GPU with a D3D12 video encoder"]
+fn d3d12_frames_go_straight_into_the_d3d12_encoder() {
+    let Some((pushed, end, levels)) = record_d3d12("d3d12h264enc", Vendor::Nvidia) else {
+        return;
+    };
+    assert_eq!(pushed, 90);
+    assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
+    assert!(limited(levels), "{levels:?}");
+}
+
+/// One flash and one beep a second, both at half past: the first 21 ms of a recording's sound
+/// fade in (the AAC priming dropped, research R4).
+const FLASH_SECONDS: u64 = 4;
+/// The beep: 1 kHz for 50 ms.
+const BEEP_HZ: f64 = 1000.0;
+const BEEP_SECONDS: f64 = 0.05;
+
+/// Records [`FLASH_SECONDS`] of a white frame and a beep each second, both pushed with identical
+/// times, through `encoder` (task T032a); returns the stopped recording's path (fragmented).
+fn record_flash_and_beep(dir: &Path, encoder: Encoder) -> PathBuf {
+    gst::init().unwrap();
+    let mut plan = plan(dir, 720, 60, &[("Beep", 1.0)]);
+    plan.encoder = encoder;
+    let path = plan.path.clone();
+    let (width, height) = (plan.width as usize, plan.height as usize);
+    let frame = |white: bool| {
+        let mut data = vec![if white { 255u8 } else { 0 }; width * height];
+        data.extend(std::iter::repeat_n(128u8, width * height / 2));
+        gst::Buffer::from_mut_slice(data)
+    };
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let zero = recorder.zero();
+    let (video, audio) = (recorder.video(), recorder.audio(0).unwrap());
+    let per_packet = (PACKET_NS * u64::from(AUDIO_RATE) / 1_000_000_000) as usize;
+    let (frames, packets) = (FLASH_SECONDS * 60, FLASH_SECONDS * 1_000_000_000 / PACKET_NS);
+    // The source's first frame comes 83 ms after the recording's zero, as a device's does (the
+    // ezcap's on Linux: 75 ms); the sound starts at zero.
+    let (mut frame_index, mut packet) = (5u64, 0u64);
+    while frame_index < frames || packet < packets {
+        let next_frame = (frame_index < frames).then_some(frame_index * 1_000_000_000 / 60);
+        let next_packet = (packet < packets).then_some(packet * PACKET_NS);
+        let next = next_frame.into_iter().chain(next_packet).min().unwrap();
+        let at = zero + Duration::from_nanos(next);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        if Some(next) == next_frame {
+            video.push(frame((30..33).contains(&(frame_index % 60))), at);
+            frame_index += 1;
+        } else {
+            let mut samples = Vec::with_capacity(per_packet * 2);
+            for i in 0..per_packet {
+                let t = (packet as usize * per_packet + i) as f64 / f64::from(AUDIO_RATE);
+                let s = if (t + 0.5) % 1.0 < BEEP_SECONDS && t >= 0.5 {
+                    0.5 * (2.0 * std::f64::consts::PI * BEEP_HZ * t).sin()
+                } else {
+                    0.0
+                };
+                samples.extend([s as f32, s as f32]);
+            }
+            audio.push(&samples, next);
+            packet += 1;
+        }
+    }
+    recorder.stop();
+    finished(&events, Duration::from_secs(10));
+    drop(recorder);
+    path
+}
+
+/// Onsets found in one stream: their running times, and whether the stream is loud now.
+type Onsets = Arc<Mutex<(Vec<u64>, bool)>>;
+
+/// Collects into the returned list the running time (as a player presents it, edit lists
+/// applied) of each buffer of appsink `name` where `loud` first finds a loud sample after a quiet
+/// buffer; `rate` turns the sample's index into time (none: the buffer's start).
+fn onsets(pipeline: &gst::Pipeline, name: &str, loud: fn(&[u8]) -> Option<usize>, rate: Option<u64>) -> Onsets {
+    let found = Onsets::default();
+    let sink = pipeline.by_name(name).unwrap().downcast::<gst_app::AppSink>().unwrap();
+    let state = found.clone();
+    sink.set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |sink| {
+                let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                let buffer = sample.buffer().unwrap();
+                let segment = sample.segment().unwrap().downcast_ref::<gst::ClockTime>().unwrap();
+                let Some(running) = segment.to_running_time(buffer.pts().unwrap()) else {
+                    return Ok(gst::FlowSuccess::Ok);
+                };
+                let map = buffer.map_readable().unwrap();
+                let mut state = state.lock().unwrap();
+                match loud(map.as_slice()) {
+                    Some(index) if !state.1 => {
+                        let into = rate.map_or(0, |rate| index as u64 * 1_000_000_000 / rate);
+                        state.0.push(running.nseconds() + into);
+                        state.1 = true;
+                    }
+                    None => state.1 = false,
+                    _ => {}
+                }
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+    found
+}
+
+/// Each flash's first frame and each beep's first loud sample in `path`'s video and first audio
+/// track (the mix), as running times.
+fn flash_and_beep_onsets(path: &Path) -> (Vec<u64>, Vec<u64>) {
+    gst::init().unwrap();
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d \
+         d.video_0 ! queue ! h264parse ! avdec_h264 ! videoconvert ! video/x-raw,format=GRAY8 ! \
+         appsink name=video sync=false \
+         d.audio_0 ! queue ! aacparse ! avdec_aac ! audioconvert ! \
+         audio/x-raw,format=F32LE,channels=1 ! appsink name=audio sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let video = onsets(&pipeline, "video", |luma| (luma[0] > 128).then_some(0), None);
+    let audio = onsets(
+        &pipeline,
+        "audio",
+        |bytes| {
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .position(|b| f32::from_le_bytes(*b).abs() > 0.1)
+        },
+        Some(u64::from(AUDIO_RATE)),
+    );
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let message = pipeline
+        .bus()
+        .unwrap()
+        .timed_pop_filtered(
+            gst::ClockTime::from_seconds(30),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        )
+        .expect("the read-back ends");
+    if let gst::MessageView::Error(e) = message.view() {
+        panic!("read-back of {}: {} {:?}", path.display(), e.error(), e.debug());
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+    let take = |found: Onsets| found.lock().unwrap().0.clone();
+    (take(video), take(audio))
+}
+
+/// Each flash and beep within ±2 ms of its half second (SC-003).
+fn assert_in_step(path: &Path) {
+    let (flashes, beeps) = flash_and_beep_onsets(path);
+    assert_eq!(flashes.len() as u64, FLASH_SECONDS, "flashes {flashes:?}");
+    assert_eq!(beeps.len() as u64, FLASH_SECONDS, "beeps {beeps:?}");
+    let ms = |ns: u64, second: usize| (ns as f64 - (second as f64 + 0.5) * 1e9) / 1e6;
+    for (second, (flash, beep)) in flashes.iter().zip(&beeps).enumerate() {
+        let (flash, beep) = (ms(*flash, second), ms(*beep, second));
+        println!(
+            "{}: second {second}: flash {flash:+.2} ms, beep {beep:+.2} ms",
+            path.display()
+        );
+        assert!(
+            flash.abs() <= 2.0 && beep.abs() <= 2.0,
+            "{}: second {second}: flash {flash:+.1} ms, beep {beep:+.1} ms",
+            path.display()
+        );
+    }
+}
+
+/// The recording (fragmented, as a killed one stays) and its plain copy both start every track at
+/// the recording's zero: no AAC priming, no B-frames' composition offset (task T032a).
+fn flash_and_beep_in_step(encoder: Encoder) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = record_flash_and_beep(dir.path(), encoder);
+    let fragmented = dir.path().join("fragmented.mp4");
+    std::fs::copy(&path, &fragmented).unwrap();
+    assert_in_step(&fragmented);
+    copy(&path).unwrap();
+    assert_in_step(&path);
+}
+
+#[test]
+fn a_flash_and_a_beep_pushed_together_stay_together() {
+    flash_and_beep_in_step(software("x264enc"));
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn a_flash_and_a_beep_pushed_together_stay_together_with_nvenc() {
+    flash_and_beep_in_step(Encoder {
+        codec: Codec::H264,
+        element: "nvh264enc",
+        vendor: Vendor::Nvidia,
+    });
+}
+
+/// Starts a recording of `plan`, pushes `frame()` for 10 frames, asks a still, pushes 10 more and
+/// returns the still; then a still asked after the end gives none.
+fn still_of(plan: Plan, frame: &dyn Fn() -> gst::Buffer) -> Option<capture::Still> {
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let fps = plan.fps;
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let input = recorder.video();
+    let (still_sender, still) = mpsc::channel();
+    for n in 0..20u64 {
+        if n == 10 {
+            let still_sender = still_sender.clone();
+            recorder.still(move |still| {
+                let _ = still_sender.send(still);
+            });
+        }
+        let at = recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / u64::from(fps));
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        input.push(frame(), at);
+    }
+    let got = still.recv_timeout(Duration::from_secs(5)).expect("an answer");
+    recorder.stop();
+    finished(&events, Duration::from_secs(10));
+    // Nothing goes into the encoder any more: none, after the wait.
+    let (late_sender, late) = mpsc::channel();
+    recorder.still(move |still| {
+        let _ = late_sender.send(still);
+    });
+    let late = late
+        .recv_timeout(Duration::from_secs(5))
+        .expect("an answer after the wait");
+    assert!(late.is_none(), "a still after the end");
+    got
+}
+
+/// The RGB pixel at `(x, y)`.
+fn pixel(still: &capture::Still, x: u32, y: u32) -> [u8; 3] {
+    let at = (y as usize * still.width as usize + x as usize) * 3;
+    [still.rgb[at], still.rgb[at + 1], still.rgb[at + 2]]
+}
+
+fn near(got: [u8; 3], want: u8) -> bool {
+    got.iter().all(|c| c.abs_diff(want) <= 4)
+}
+
+#[test]
+fn a_still_is_the_frame_going_into_the_encoder_in_srgb() {
+    // FR-036, research R18: a full-range card's black and white, at the recording's size.
+    gst::init().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 360, 30, &[]);
+    plan.input_range = capture::Range::Full;
+    let (width, height) = (plan.width as usize, plan.height as usize);
+    let mut frame = vec![0u8; width * height * 3 / 2];
+    frame[width * height / 2..width * height].fill(255);
+    frame[width * height..].fill(128);
+    let still = still_of(plan, &|| gst::Buffer::from_slice(frame.clone())).expect("a still");
+    assert_eq!((still.width, still.height), (640, 360));
+    assert_eq!(still.rgb.len(), 640 * 360 * 3);
+    assert!(near(pixel(&still, 10, 10), 0), "{:?}", pixel(&still, 10, 10));
+    assert!(near(pixel(&still, 10, 350), 255), "{:?}", pixel(&still, 10, 350));
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
+    gst::init().unwrap();
+    if gst::ElementFactory::find("nvh264enc").is_none() || gst::ElementFactory::find("d3d12upload").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), 720, 30, &[]);
+    plan.input_memory = InputMemory::D3d12;
+    plan.input_range = capture::Range::Limited;
+    plan.encoder = Encoder {
+        codec: Codec::H264,
+        element: "nvh264enc",
+        vendor: Vendor::Nvidia,
+    };
+    let frames = Pulled::new(&format!(
+        "videotestsrc pattern=white ! video/x-raw,format=BGRA,width=1280,height=720,framerate=30/1 ! \
+         d3d12upload ! d3d12convert ! {}",
+        capture::screen::output_caps(1280, 720)
+    ));
+    let still = still_of(plan, &|| frames.pull()).expect("a still");
+    assert_eq!((still.width, still.height), (1280, 720));
+    assert!(near(pixel(&still, 640, 360), 255), "{:?}", pixel(&still, 640, 360));
+}

@@ -232,6 +232,9 @@ pub struct Preview {
     access: AccessReader,
     /// Camera access read off since the blocked state showed: access read on then reopens once.
     access_was_denied: bool,
+    /// The device the recording holds (recording FR-024), set by the app: while it is the
+    /// toolbar's device, its mode and color range are locked ([`Self::locked`]).
+    recorded: Option<String>,
 }
 
 impl Preview {
@@ -357,16 +360,23 @@ impl Preview {
         capture::device::find(&resume.device, &self.devices)
     }
 
+    /// While closed by a hide, the user's (preview extras FR-010a) or the window's to the tray,
+    /// the listed device showing would open: what a recording records then (recording FR-035).
+    pub fn resting_device(&self) -> Option<&Device> {
+        let resume = self.resume.as_ref().filter(|_| self.preview_hidden || self.hidden)?;
+        capture::device::find(&resume.device, &self.devices)
+    }
+
     /// The devices listed now.
-    #[cfg(test)]
     pub fn devices(&self) -> &[Device] {
         &self.devices
     }
 
     /// The device the toolbar shows: the open one, else the device an error or disconnected state
     /// names (it keeps its place in the Device select, T045), else while hidden the one showing
-    /// would open (preview extras FR-010a).
-    fn shown_device(&self) -> Option<&str> {
+    /// would open (preview extras FR-010a). It is the preview's device for **View in preview**
+    /// (recording FR-015).
+    pub fn shown_device(&self) -> Option<&str> {
         self.open
             .as_ref()
             .map(|o| o.device.as_str())
@@ -392,6 +402,19 @@ impl Preview {
         capture::device::find(id, &self.devices)
             .is_none()
             .then(|| self.name(id))
+    }
+
+    /// The device the recording holds, `None` when none (recording FR-024).
+    pub fn set_recorded(&mut self, device: Option<String>) {
+        self.recorded = device;
+    }
+
+    /// The toolbar's device is the one recorded: its Mode and Color range are locked and
+    /// [`Event::ChooseMode`] and [`Event::ChooseRange`] are refused (recording FR-024).
+    pub fn locked(&self) -> bool {
+        self.recorded
+            .as_deref()
+            .is_some_and(|recorded| self.shown_device() == Some(recorded))
     }
 
     /// The mode menu can be used ([`Self::mode_device`]).
@@ -507,6 +530,9 @@ impl Preview {
                 } else {
                     self.open_device(&id, true, None, settings, &mut out);
                 }
+            }
+            Event::ChooseMode(_) | Event::ChooseRange(_) if self.locked() => {
+                log::info!("preview: the device is recorded; its mode and color range are locked");
             }
             Event::ChooseMode(choice) => self.choose_mode(choice, settings, &mut out),
             Event::ChooseRange(range) if self.preview_hidden => {
@@ -1173,22 +1199,29 @@ pub fn device_items(devices: &[Device], open: Option<&str>, settings: &Settings)
     devices
         .iter()
         .map(|device| {
-            let choice = mode_choice(device, settings.device(&device.id).map(|c| c.mode.as_str()));
-            let mode = mode::resolve(&choice, &device.modes, device.signal);
-            Item {
-                text: Label::Plain(device.name.clone()),
-                detail: mode.as_ref().map(|m| Detail {
-                    automatic: choice.is_automatic().then(|| choice.clone()),
-                    mode: m.size_text(),
-                }),
-                rate: mode.as_ref().map(|m| mode::rate_text(m.fps)),
-                tags: mode.as_ref().map(Mode::tags),
-                current: open == Some(device.id.as_str()),
-                disabled: false,
-                pick: Some(Pick::Device(device.id.clone())),
-            }
+            let stored = settings.device(&device.id).map(|c| c.mode.as_str());
+            device_item(device, stored, open == Some(device.id.as_str()))
         })
         .collect()
+}
+
+/// A device's row: its name, the mode it opens in from `stored` (else its default) and that
+/// mode's tags (the device menu's, and the Record panel's device rows, recording FR-007).
+pub fn device_item(device: &Device, stored: Option<&str>, current: bool) -> Item {
+    let choice = mode_choice(device, stored);
+    let mode = mode::resolve(&choice, &device.modes, device.signal);
+    Item {
+        text: Label::Plain(device.name.clone()),
+        detail: mode.as_ref().map(|m| Detail {
+            automatic: choice.is_automatic().then(|| choice.clone()),
+            mode: m.size_text(),
+        }),
+        rate: mode.as_ref().map(|m| mode::rate_text(m.fps)),
+        tags: mode.as_ref().map(Mode::tags),
+        current,
+        disabled: false,
+        pick: Some(Pick::Device(device.id.clone())),
+    }
 }
 
 /// The mode menu of a device: the **Automatic** header and the automatic choices it shows (no
@@ -1970,6 +2003,20 @@ mod tests {
     }
 
     #[test]
+    fn the_device_showing_would_open_is_known_in_the_tray() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        playing_720(&mut p, &settings, vec![card()]);
+        assert!(p.resting_device().is_none(), "open: the preview's device is `device()`");
+        p.handle(Event::Hidden, &settings);
+        assert!(p.device().is_none());
+        assert!(p.hidden_device().is_none(), "the toolbar's choices are not the tray's");
+        assert_eq!(p.resting_device().map(|d| d.id.as_str()), Some("card"));
+        p.handle(Event::Shown, &settings);
+        assert!(p.resting_device().is_none());
+    }
+
+    #[test]
     fn hidden_and_shown_keep_the_mode() {
         let settings = Settings::default();
         let mut p = Preview::new();
@@ -2090,6 +2137,53 @@ mod tests {
         assert_eq!(p.range(&settings).0, RangeChoice::Auto);
         // The same choice again does nothing.
         assert!(p.handle(Event::ChooseRange(RangeChoice::Auto), &settings).is_empty());
+    }
+
+    #[test]
+    fn mode_and_range_are_locked_while_the_device_is_recorded() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
+        p.handle(first_frame(session), &settings);
+        // Another device recorded: the preview's own stays free.
+        p.set_recorded(Some("cam".into()));
+        assert!(!p.locked());
+
+        p.set_recorded(Some("card".into()));
+        assert!(p.locked());
+        assert!(p.handle(Event::ChooseMode(choice("1280x720@60")), &settings).is_empty());
+        assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
+        assert_eq!(p.session(), Some(session));
+        assert_eq!(p.range(&settings).0, RangeChoice::Auto);
+
+        // The device choice stays free; the other device's choices are not locked.
+        let cam = opened(&p.handle(Event::ChooseDevice("cam".into()), &settings))
+            .unwrap()
+            .2;
+        assert!(!p.locked());
+        assert!(has(&p.handle(Event::ChooseRange(RangeChoice::Full), &settings), |c| {
+            matches!(c, Command::SetRange(RangeChoice::Full))
+        }));
+        assert_eq!(p.session(), Some(cam));
+
+        // Back on the recorded device, then the recording ends: free again.
+        p.handle(Event::ChooseDevice("card".into()), &settings);
+        assert!(p.locked());
+        p.set_recorded(None);
+        assert!(!p.locked());
+        assert!(opened(&p.handle(Event::ChooseMode(choice("1280x720@60")), &settings)).is_some());
+    }
+
+    #[test]
+    fn a_hidden_preview_locks_the_recorded_device_it_would_open() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        p.handle(listed(vec![card()]), &settings);
+        p.handle(Event::HidePreview, &settings);
+        p.set_recorded(Some("card".into()));
+        assert!(p.locked());
+        assert!(p.handle(Event::ChooseMode(choice("1280x720@60")), &settings).is_empty());
+        assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
     }
 
     #[test]

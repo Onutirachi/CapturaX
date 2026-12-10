@@ -245,6 +245,17 @@ impl Inbox {
         self.wake.notify_one();
     }
 
+    /// From the main thread: a recording screenshot was taken (recording FR-036): the flash runs
+    /// as for a screenshot, when the window is on screen.
+    pub fn flash(&self) {
+        let mut state = self.lock();
+        if state.on_screen() {
+            state.flash_at = Some(Instant::now());
+            drop(state);
+            self.wake.notify_one();
+        }
+    }
+
     /// From the main thread: screenshot `serial` wants the next frame presented, or the next one
     /// that arrives while the window is not on screen (research R1). `reply` gets it, or `None`
     /// when no frame comes within [`STILL_LIMIT`] or the source closes first. One frame answers one
@@ -363,6 +374,9 @@ pub struct Presentation {
 pub struct VideoThread {
     inbox: Arc<Inbox>,
     handle: Option<JoinHandle<()>>,
+    /// The presenting adapter's PCI vendor id (0 when unknown), for the encoder order (recording
+    /// research R4).
+    vendor: u32,
 }
 
 impl VideoThread {
@@ -380,6 +394,7 @@ impl VideoThread {
         on_second: OnSecond,
     ) -> Result<Self, RendererError> {
         let gpu = gpu::Gpu::new(window, presentation)?;
+        let vendor = gpu.vendor();
         inbox.begin();
         let thread_inbox = inbox.clone();
         let handle = std::thread::Builder::new()
@@ -389,7 +404,13 @@ impl VideoThread {
         Ok(Self {
             inbox,
             handle: Some(handle),
+            vendor,
         })
+    }
+
+    /// The presenting adapter's PCI vendor id; 0 when the backend does not give it.
+    pub fn vendor(&self) -> u32 {
+        self.vendor
     }
 
     pub fn inbox(&self) -> &Arc<Inbox> {

@@ -15,6 +15,8 @@ settings = { package = "capturax-settings", path = "../crates/settings" }
 platform = { package = "capturax-platform", path = "../crates/platform" }
 capture = { package = "capturax-capture", path = "../crates/capture" }
 audio = { package = "capturax-audio", path = "../crates/audio" }
+record = { package = "capturax-record", path = "../crates/record" }
+gst.workspace = true
 slint.workspace = true
 winit.workspace = true
 bytemuck.workspace = true
@@ -32,6 +34,7 @@ wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl", "dx12", "vu
 wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl", "vulkan", "gles"] }
 
 [dev-dependencies]
+gst-app.workspace = true
 png.workspace = true
 tempfile.workspace = true
 toml.workspace = true

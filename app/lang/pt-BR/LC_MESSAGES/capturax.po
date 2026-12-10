@@ -134,6 +134,9 @@ msgstr "Escolher dispositivo"
 msgid "Preview hidden"
 msgstr "Preview oculto"
 
+msgid "Recording continues"
+msgstr "A gravação continua"
+
 msgid "Hide preview"
 msgstr "Ocultar preview"
 
@@ -258,7 +261,7 @@ msgid "With ambient light"
 msgstr "Com luz ambiente"
 
 msgid "Off"
-msgstr "Desligada"
+msgstr "Desligado"
 
 msgid "Presentation"
 msgstr "Apresentação"
@@ -319,6 +322,24 @@ msgstr "Resolução + proporção"
 
 msgid "Resolution + name + aspect ratio"
 msgstr "Resolução + nome + proporção"
+
+msgid "Recording"
+msgstr "Gravação"
+
+msgid "Time"
+msgstr "Tempo"
+
+msgid "Size"
+msgstr "Tamanho"
+
+msgid "Time and size"
+msgstr "Tempo e tamanho"
+
+msgid "REC only"
+msgstr "Só REC"
+
+msgid "Recording: {}"
+msgstr "Gravação: {}"
 
 msgid "{}: inside CapturaX (measured)"
 msgstr "{}: dentro do CapturaX (medido)"
@@ -476,9 +497,6 @@ msgstr "Altere nas configurações do sistema"
 msgid "Use F1–F24, or a key with Ctrl, Alt or {}"
 msgstr "Use F1–F24 ou uma tecla com Ctrl, Alt ou {}"
 
-msgid "Already used by {}"
-msgstr "Já usada por {}"
-
 msgid "Space"
 msgstr "Espaço"
 
@@ -524,8 +542,285 @@ msgstr "Pastas"
 msgid "Screenshots"
 msgstr "Capturas de tela"
 
+msgid "Recordings"
+msgstr "Gravações"
+
 msgid "Change"
 msgstr "Alterar"
 
 msgid "No folder picker on this desktop"
 msgstr "Sem seletor de pastas neste ambiente"
+
+msgid "Record"
+msgstr "Gravar"
+
+msgid "Record ({})"
+msgstr "Gravar ({})"
+
+msgid "Source"
+msgstr "Fonte"
+
+msgid "Devices"
+msgstr "Dispositivos"
+
+msgid "Screens"
+msgstr "Telas"
+
+msgid "Windows"
+msgstr "Janelas"
+
+msgid "Screen {}"
+msgstr "Tela {}"
+
+msgid "{} Hz"
+msgstr "{} Hz"
+
+msgid "Title bar"
+msgstr "Barra de título"
+
+msgid "Screen or window"
+msgstr "Tela ou janela"
+
+msgid "The system shows the screens and windows."
+msgstr "O sistema mostra as telas e janelas."
+
+msgid "Choose"
+msgstr "Escolher"
+
+msgid "Screen"
+msgstr "Tela"
+
+msgid "Window"
+msgstr "Janela"
+
+msgid "{} · Chosen in the system picker"
+msgstr "{} · Escolhida no seletor do sistema"
+
+msgid "Chosen in the system picker"
+msgstr "Escolhida no seletor do sistema"
+
+msgid "Screen capture is not available on this desktop"
+msgstr "A captura de tela não está disponível neste ambiente"
+
+msgid "Record a device instead"
+msgstr "Grave um dispositivo"
+
+msgid "No windows"
+msgstr "Nenhuma janela"
+
+msgid "Quality"
+msgstr "Qualidade"
+
+msgid "Start"
+msgstr "Iniciar"
+
+msgid "Start ({})"
+msgstr "Iniciar ({})"
+
+msgid "Starting…"
+msgstr "Iniciando…"
+
+msgid "Stop"
+msgstr "Parar"
+
+msgid "Stop ({})"
+msgstr "Parar ({})"
+
+msgid "View in preview"
+msgstr "Ver no preview"
+
+msgid "Back to preview"
+msgstr "Voltar ao preview"
+
+msgid "Window minimized"
+msgstr "Janela minimizada"
+
+msgid "Locked while recording"
+msgstr "Travado durante a gravação"
+
+msgid "In use by the recording"
+msgstr "Em uso pela gravação"
+
+msgid "{} · {}"
+msgstr "{} · {}"
+
+msgid "Recording saved: {}"
+msgstr "Gravação salva: {}"
+
+msgid "Window closed"
+msgstr "Janela fechada"
+
+msgid "Disk full"
+msgstr "Disco cheio"
+
+msgid "Folder not writable"
+msgstr "Pasta sem permissão de escrita"
+
+msgid "Sharing stopped"
+msgstr "Compartilhamento encerrado"
+
+msgid "Recording error"
+msgstr "Erro na gravação"
+
+msgid "Source missing for {}"
+msgstr "Fonte ausente por {}"
+
+msgid "Less than 1 GB free in {}"
+msgstr "Menos de 1 GB livre em {}"
+
+msgid "Cannot create the folder {}"
+msgstr "Não foi possível criar a pasta {}"
+
+msgid "No source to record"
+msgstr "Nenhuma fonte para gravar"
+
+msgid "Choose source"
+msgstr "Escolher fonte"
+
+msgid "No encoder"
+msgstr "Nenhum codificador"
+
+msgid "The encoder failed to start"
+msgstr "O codificador não iniciou"
+
+msgid "Recording not started: {}"
+msgstr "Gravação não iniciada: {}"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Volume of {}"
+msgstr "Volume de {}"
+
+msgid "{}%"
+msgstr "{}%"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Except {}"
+msgstr "Exceto {}"
+
+msgid "App"
+msgstr "App"
+
+msgid "Choose apps"
+msgstr "Escolher apps"
+
+msgid "Add device"
+msgstr "Adicionar dispositivo"
+
+msgid "Add app"
+msgstr "Adicionar app"
+
+msgid "The computer's audio inputs. Each records on its own track."
+msgstr "As entradas de áudio do computador. Cada uma grava na sua faixa."
+
+msgid "The app's sound records on its own track and leaves System."
+msgstr "O som do app grava na sua faixa e sai do Sistema."
+
+msgctxt "app state"
+msgid "Playing"
+msgstr "Tocando"
+
+msgctxt "app state"
+msgid "Open"
+msgstr "Aberto"
+
+msgctxt "app state"
+msgid "Closed"
+msgstr "Fechado"
+
+msgid "Up to 8 sources counting System."
+msgstr "Até 8 fontes contando o Sistema."
+
+msgid "Executable or path, e.g. game.exe"
+msgstr "Executável ou caminho, ex.: game.exe"
+
+msgid "Browse…"
+msgstr "Procurar…"
+
+msgid "Done"
+msgstr "Concluir"
+
+msgid "Remove"
+msgstr "Remover"
+
+msgid "Remove {}"
+msgstr "Remover {}"
+
+msgid "Track"
+msgstr "Faixa"
+
+msgid "Mix"
+msgstr "Mix"
+
+msgid "All sources together"
+msgstr "Todas as fontes juntas"
+
+msgid "Move {}"
+msgstr "Mover {}"
+
+msgid "Apps in system audio"
+msgstr "Apps no áudio do sistema"
+
+msgid "Apps switched off stay out of the recording"
+msgstr "Os desligados ficam fora da gravação"
+
+msgid "Own track"
+msgstr "Faixa própria"
+
+msgid "Up to 8 sources"
+msgstr "Até 8 fontes"
+
+msgid "No inputs"
+msgstr "Nenhuma entrada"
+
+msgid "Add"
+msgstr "Adicionar"
+
+msgid "Native ({}p)"
+msgstr "Nativa ({}p)"
+
+msgid "Native ({})"
+msgstr "Nativo ({})"
+
+msgid "Native"
+msgstr "Nativo"
+
+msgid "Software"
+msgstr "Software"
+
+msgid "Bitrate in Mbps"
+msgstr "Bitrate em Mbps"
+
+msgid "FPS"
+msgstr "FPS"
+
+msgid "Codec"
+msgstr "Codec"
+
+msgid "Bitrate"
+msgstr "Bitrate"
+
+msgid "≈ {} GB per hour"
+msgstr "≈ {} GB por hora"
+
+msgid "Mbps"
+msgstr "Mbps"
+
+msgid "In use by the preview"
+msgstr "Em uso no preview"
+
+msgid "Recording screenshot"
+msgstr "Captura da gravação"
+
+msgid "Not recording"
+msgstr "Não está gravando"
+
+msgid "Stop recording"
+msgstr "Parar gravação"
+
+msgctxt "taskbar"
+msgid "Recording"
+msgstr "Gravando"

@@ -1,0 +1,253 @@
+// The Record panel for `slint-viewer` (not built into the app), at its full size and in the compact
+// layout, over a video stand-in, with the dock's Record button (its popover opens to its left)
+// and the lock mark beside them. The buttons switch the recording on and off, the start under way,
+// show View in preview and its toggle, switch Quality between a device and a screen, empty the device list (the grips drag, but the rows go back:
+// Rust moves them), show the Add sheets and Choose apps and switch the
+// theme. Sample texts are plain strings: previews are left out of the translation check.
+import { Theme } from "../theme.slint";
+import { RecordPanel, Record, RecordDevice, RecordAudioSource, RecordCard, RecordQuality, LockMark, RecordCategory, RecordSheet } from "../components/record-panel.slint";
+import { RecordButton } from "../components/record-button.slint";
+import { MenuItem } from "../components/menu.slint";
+import { TooltipLayer } from "../components/tooltip.slint";
+import "../assets/fonts/Inter.ttf";
+
+component Switch inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 170px;
+    height: 32px;
+    border-radius: 8px;
+    background: area.has-hover ? #3060c0 : #2050a0;
+    Text {
+        text: root.label;
+        color: white;
+        font-size: 13px;
+    }
+    area := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component RecordPanelPreview inherits Window {
+    title: "Record panel preview";
+    property <[RecordDevice]> sample: [
+        {
+            item: {
+                text: "ezcap Live GAMER ULTRA",
+                detail: "1920 × 1080",
+                rate: "60 FPS",
+                tag: "Full HD",
+                tag-kind: "16:9",
+                aspect: "16:9",
+                checked: true,
+            },
+            preview: true,
+        },
+        {
+            item: {
+                text: "HD Pro Webcam C920",
+                detail: "Auto max resolution · 1920 × 1080",
+                rate: "30 FPS",
+                tag: "Full HD",
+                tag-kind: "16:9",
+                aspect: "16:9",
+            },
+        },
+    ];
+    property <[RecordAudioSource]> audio-sample: [
+        { name: "HDMI (ezcap Live GAMER ULTRA)", volume: 100, track: 3 },
+        { name: "Microphone (2- Logitech G533 Gaming Headset with a long name)", volume: 80, track: 4 },
+        { name: "Spotify", app: true, icon: @image-url("../assets/icons/apps.svg"), volume: 60, track: 5 },
+        { name: "foobar2000", app: true, letter: "F", volume: 90, track: 6 },
+    ];
+    // The Screens and Windows tabs' cards, without preview images (the app takes them).
+    property <[RecordCard]> screen-sample: [
+        { number: 1, size: "1280 × 1024", rate: "60", aspect: "5:4" },
+        { name: "C24FG7x", size: "1920 × 1080", rate: "144", aspect: "16:9" },
+        { name: "27G2G4", size: "1920 × 1080", rate: "144", aspect: "16:9", chosen: true },
+        { name: "223V5", size: "1920 × 1080", rate: "60", aspect: "16:9" },
+    ];
+    property <[RecordCard]> window-sample: [
+        { name: "YouTube - Google Chrome", size: "1600 × 900" },
+        { name: "app.rs - CapturaX - Visual Studio Code", size: "1920 × 1009", chosen: true },
+        { name: "Videos", size: "1024 × 640", minimized: true },
+    ];
+    // Quality for another device (its own mode, unlocked) and for a 1440p 144 Hz screen.
+    property <[MenuItem]> codec-sample: [
+        { text: "H.264", tag: "NVIDIA", tag-kind: "rate" },
+        { text: "HEVC", tag: "NVIDIA", tag-kind: "rate" },
+        { text: "AV1", tag: "NVIDIA", tag-kind: "rate" },
+    ];
+    property <RecordQuality> device-quality: {
+        source-name: "HD Pro Webcam C920",
+        device: true,
+        modes: [
+            { text: "Automatic", kind: "header" },
+            { text: "Auto max resolution", detail: "1920 × 1080", rate: "30 FPS", tag: "Full HD", tag-kind: "16:9" },
+            { text: "Auto max FPS", detail: "1280 × 720", rate: "30 FPS", tag: "HD", tag-kind: "16:9" },
+            { text: "Modes", kind: "header" },
+            { text: "1920 × 1080", rate: "30 FPS", tag: "Full HD", tag-kind: "16:9" },
+            { text: "1280 × 720", rate: "30 FPS", tag: "HD", tag-kind: "16:9" },
+        ],
+        codecs: root.codec-sample,
+        mbps: "8",
+        estimate: "3.8",
+    };
+    property <RecordQuality> screen-quality: {
+        source-name: "27G2G4",
+        resolutions: [{ text: "Native (1440p)" }, { text: "1080p" }, { text: "720p" }],
+        rates: [{ text: "Native (144)" }, { text: "120" }, { text: "60" }, { text: "30" }],
+        codecs: root.codec-sample,
+        mbps: "26",
+        estimate: "12.0",
+    };
+    init => {
+        Record.quality = root.device-quality;
+        Record.quality-mode = 1;
+        Record.devices = root.sample;
+        Record.card-tabs = true;
+        Record.screens = root.screen-sample;
+        Record.windows = root.window-sample;
+        Record.audio-sources = root.audio-sample;
+        Record.excluded = "Discord";
+        Record.input-rows = [
+            { name: "HDMI (ezcap Live GAMER ULTRA)", input: true, added: true },
+            { name: "Microphone (Realtek USB Audio)", input: true, added: true },
+            { name: "Microphone (NVIDIA Broadcast)", input: true },
+            { name: "Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)", input: true },
+        ];
+        Record.app-rows = [
+            { name: "Google Chrome", letter: "G", state: "playing", in-system: true },
+            { name: "Spotify", icon: @image-url("../assets/icons/apps.svg"), state: "playing", added: true },
+            { name: "Discord", letter: "D", state: "open" },
+            { name: "foobar2000", letter: "F", state: "open", in-system: true },
+            { name: "OBS Studio", letter: "O", state: "closed", in-system: true },
+        ];
+        Record.category = RecordCategory.audio;
+    }
+
+    default-font-family: Theme.font;
+    preferred-width: 1460px;
+    preferred-height: 640px;
+    background: Theme.c.deep;
+
+    Rectangle {
+        x: 16px;
+        y: 56px;
+        width: 800px;
+        height: 568px;
+        background: #3b5f8a;
+        Rectangle { background: Theme.c.scrim; }
+
+        RecordPanel {
+            x: 20px;
+            y: 24px;
+            width: 760px;
+            height: 520px;
+            record-key: "Ctrl+Shift+F10";
+            close => { debug("close"); }
+        }
+    }
+
+    Rectangle {
+        x: 832px;
+        y: 56px;
+        width: 520px;
+        height: 400px;
+        background: #3b5f8a;
+        Rectangle { background: Theme.c.scrim; }
+
+        RecordPanel {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            compact: true;
+            record-key: "Ctrl+Shift+F10";
+            close => { debug("close"); }
+        }
+    }
+
+    VerticalLayout {
+        x: 1368px;
+        y: 56px;
+        spacing: 16px;
+        alignment: start;
+
+        RecordButton {
+            size: 48px;
+            record-key: "Ctrl+Shift+F10";
+            window-width: root.width;
+            window-height: root.height;
+        }
+
+        LockMark { }
+    }
+
+    HorizontalLayout {
+        x: 16px;
+        y: 12px;
+        spacing: 8px;
+        alignment: start;
+
+        Switch {
+            label: Record.recording ? "Stop recording" : "Start recording";
+            clicked => {
+                Record.recording = !Record.recording;
+                Record.elapsed = "00:12:34";
+                Record.size = "1.4 GB";
+            }
+        }
+        Switch {
+            label: Record.starting ? "Started" : "Starting";
+            clicked => { Record.starting = !Record.starting; }
+        }
+        Switch {
+            label: Record.can-view ? "Hide View in preview" : "Show View in preview";
+            clicked => { Record.can-view = !Record.can-view; }
+        }
+        Switch {
+            label: Record.viewing ? "Back to preview" : "View in preview";
+            clicked => { Record.viewing = !Record.viewing; }
+        }
+        Switch {
+            label: Record.quality.device ? "Quality: screen" : "Quality: device";
+            clicked => {
+                Record.quality = Record.quality.device ? root.screen-quality : root.device-quality;
+            }
+        }
+        Switch {
+            label: Record.devices.length == 0 ? "Show devices" : "No devices";
+            clicked => { Record.devices = Record.devices.length == 0 ? root.sample : []; }
+        }
+        Switch {
+            label: Record.sources-full ? "Sources: room" : "Sources: full";
+            clicked => { Record.sources-full = !Record.sources-full; }
+        }
+        Switch {
+            label: Record.system ? "System off" : "System on";
+            clicked => {
+                Record.system = !Record.system;
+                Record.system-track = Record.system ? 2 : 0;
+            }
+        }
+        Switch {
+            label: Record.sheet == RecordSheet.none ? "Add device" : Record.sheet == RecordSheet.devices ? "Add app"
+                : Record.sheet == RecordSheet.apps ? "Choose apps" : "No sheet";
+            clicked => {
+                Record.sheet = Record.sheet == RecordSheet.none ? RecordSheet.devices
+                    : Record.sheet == RecordSheet.devices ? RecordSheet.apps
+                    : Record.sheet == RecordSheet.apps ? RecordSheet.choose : RecordSheet.none;
+            }
+        }
+        Switch {
+            label: "Theme";
+            clicked => { Theme.dark = !Theme.dark; }
+        }
+    }
+
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}

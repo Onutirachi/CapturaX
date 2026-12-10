@@ -22,6 +22,16 @@
 //! that is not there is `Gone` and never replaced by the default. The streams belong to the
 //! connection: when it is lost each side reports `Failed`, and the app's retry opens them on the
 //! new one.
+//!
+//! A capture (recording research R12) is a session with an input alone: its stream is outside the
+//! preview's group and asks the graph for no short quantum, as a recording has no use for one.
+//!
+//! The apps live here too (recording research R11, T047, T050): the registry's `Stream/Output/Audio`
+//! nodes with their clients (the process keys are on the client, probe P5) and every port. The app
+//! watchers get the list ([`super::apps::listed`]) after each flush that changed it. A System or app
+//! capture ([`Loop`]) creates its own sink (`support.null-audio-sink`, passive and virtual, never
+//! reported as an endpoint), links the output ports of the nodes its rule takes to it, re-linking
+//! at each flush as nodes and ports come and go, and records the sink's monitor with one stream.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -29,7 +39,7 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ::pipewire as pw;
 use pw::properties::properties;
@@ -43,11 +53,19 @@ use pw::spa::utils::{Choice, ChoiceEnum, Direction};
 use pw::stream::{StreamFlags, StreamState};
 use pw::types::ObjectType;
 
+use super::apps::{self, Listed, Port, Props, Rule, StreamNode};
 use super::audio::usb_key;
+use crate::apps::App;
 use crate::audio::{
-    AudioError, AudioEvent, Endpoint, Flow, Format, OnAudioEvent, OnSessionEvent, SampleFormat, Samples, SessionEvent,
-    SessionRequest, Side, StreamMode, numbered,
+    AudioError, AudioEvent, CaptureEvent, CaptureSamples, Endpoint, Flow, Format, OnAudioEvent, OnSessionEvent,
+    SampleFormat, Samples, SessionEvent, SessionRequest, Side, StreamMode, numbered,
 };
+use crate::capture::Rgba;
+
+/// An app watcher's callback.
+pub(super) type OnAppList = Arc<dyn Fn(Vec<App>) + Send + Sync>;
+/// A System or app capture's event callback.
+pub(super) type OnLoopEvent = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 
 /// `EPIPE`: the error the core reports when the connection to the server closes.
 const EPIPE: i32 = 32;
@@ -61,9 +79,29 @@ const LATENCY: &str = "128/48000";
 /// `node.group` of both streams: PipeWire schedules a group under one driver.
 const GROUP: &str = "capturax.preview";
 
+/// `node.latency` of a capture's stream: 1024 frames, the graph's usual quantum, so a recording
+/// never makes the graph run faster than it otherwise would.
+const CAPTURE_LATENCY: &str = "1024/48000";
+
 /// Room, in frames, of the buffer the samples pass through between PipeWire and [`Samples`]; a
 /// larger cycle makes it grow once.
 const SCRATCH_FRAMES: usize = 8192;
+
+/// When an input cycle's first frame was captured (recording research R2): the stream time's
+/// `now` minus its delay; the call's own time when the stream does not say.
+fn captured(stream: &pw::stream::Stream) -> Instant {
+    stream
+        .time()
+        .ok()
+        .and_then(|time| {
+            let rate = time.rate();
+            (rate.denom != 0 && time.now() != 0).then(|| {
+                let delay = i128::from(time.delay()) * 1_000_000_000 * i128::from(rate.num) / i128::from(rate.denom);
+                crate::os::instant_at_monotonic_ns(time.now() - delay as i64)
+            })
+        })
+        .unwrap_or_else(Instant::now)
+}
 
 /// How long after its first cycle a stream that reported no delay is asked again, in
 /// milliseconds, before its side is reported `Opened` with what it says then.
@@ -75,8 +113,9 @@ pub(super) enum Command {
     Watch(u64, OnAudioEvent),
     /// Stop reporting to the watcher with this number.
     Unwatch(u64),
-    /// Open a session's two sides.
+    /// Open a session's sides.
     Open {
+        sides: Sides,
         request: SessionRequest,
         samples: Arc<dyn Samples>,
         on_event: OnSessionEvent,
@@ -92,6 +131,21 @@ pub(super) enum Command {
     Close(u64),
     /// From PipeWire's data thread: the stream with this serial ran its first cycle.
     Running(u64),
+    /// Report the apps to this callback: the list first, then each change (recording T047).
+    WatchApps(u64, OnAppList),
+    UnwatchApps(u64),
+    /// Open a System or app capture (recording T050): its own sink, its links and its stream.
+    /// `part` names its samples (0: one stream; an app's capture is one part, as Windows').
+    OpenLoop {
+        number: u64,
+        rule: Rule,
+        part: u64,
+        samples: Arc<dyn CaptureSamples>,
+        on_event: OnLoopEvent,
+    },
+    CloseLoop(u64),
+    /// From PipeWire's data thread: the capture stream with this serial gave its first samples.
+    LoopRunning(u64),
 }
 
 /// The running thread's command channel; None until the first [`send`] that reaches PipeWire.
@@ -143,11 +197,12 @@ fn run(
 ) {
     pw::init();
     let reports = Rc::new(Reports::default());
-    let sessions = Rc::new(Sessions::new(own));
+    let sessions = Rc::new(Sessions::new(own.clone()));
+    let graph = Rc::new(Graph::new(own));
     let setup = (|| {
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
-        let connection = Connection::open(&context, &mainloop, &reports, &sessions)?;
+        let connection = Connection::open(&context, &mainloop, &reports, &sessions, &graph)?;
         Ok::<_, pw::Error>((mainloop, context, connection))
     })();
     let (mainloop, context, mut connection) = match setup {
@@ -161,18 +216,30 @@ fn run(
     let _ = ready.send(Ok(()));
 
     let _commands = commands.attach(mainloop.loop_(), {
-        let (reports, sessions) = (reports.clone(), sessions.clone());
+        let (reports, sessions, graph) = (reports.clone(), sessions.clone(), graph.clone());
         move |command| match command {
             Command::Watch(number, on_event) => reports.watch(number, on_event),
             Command::Unwatch(number) => reports.unwatch(number),
             Command::Open {
+                sides,
                 request,
                 samples,
                 on_event,
-            } => sessions.open(request, samples, on_event),
+            } => sessions.open(sides, request, samples, on_event),
             Command::Reopen { number, side, target } => sessions.reopen(number, side, target),
             Command::Close(number) => sessions.close(number),
             Command::Running(serial) => sessions.running(serial),
+            Command::WatchApps(number, on_apps) => graph.watch(number, on_apps),
+            Command::UnwatchApps(number) => graph.unwatch(number),
+            Command::OpenLoop {
+                number,
+                rule,
+                part,
+                samples,
+                on_event,
+            } => graph.open(number, rule, part, samples, on_event),
+            Command::CloseLoop(number) => graph.close(number),
+            Command::LoopRunning(serial) => graph.running(serial),
         }
     });
     // Ends the wait between two attempts to connect again; commands are served during it.
@@ -185,9 +252,10 @@ fn run(
         mainloop.run();
         // Here and not where the loss is reported: that is the core's own callback.
         sessions.lost();
+        graph.lost();
         drop(connection);
         connection = loop {
-            match Connection::open(&context, &mainloop, &reports, &sessions) {
+            match Connection::open(&context, &mainloop, &reports, &sessions, &graph) {
                 Ok(connection) => break connection,
                 Err(error) => {
                     log::debug!("pipewire: not back yet: {error}");
@@ -218,13 +286,20 @@ impl Connection {
         mainloop: &pw::main_loop::MainLoopRc,
         reports: &Rc<Reports>,
         sessions: &Rc<Sessions>,
+        graph: &Rc<Graph>,
     ) -> Result<Self, pw::Error> {
         let core = context.connect_rc(None)?;
         let registry = core.get_registry_rc()?;
         // The listeners hold the state weakly: the state owns the proxies whose listeners they
         // are.
-        let state = Rc::new(State::new(core.clone(), reports.clone(), sessions.clone()));
+        let state = Rc::new(State::new(
+            core.clone(),
+            reports.clone(),
+            sessions.clone(),
+            graph.clone(),
+        ));
         *sessions.state.borrow_mut() = Rc::downgrade(&state);
+        *graph.state.borrow_mut() = Rc::downgrade(&state);
         let core_listener = core
             .add_listener_local()
             .done({
@@ -381,6 +456,14 @@ struct Metadata {
 struct State {
     nodes: RefCell<BTreeMap<u32, Node>>,
     devices: RefCell<BTreeMap<u32, Device>>,
+    /// The apps' playback nodes (`Stream/Output/Audio`), bound for their state and properties.
+    streams: RefCell<BTreeMap<u32, StreamEntry>>,
+    /// Every client, bound for its properties (the process keys, probe P5).
+    clients: RefCell<BTreeMap<u32, ClientEntry>>,
+    /// Every port, from its global's properties.
+    ports: RefCell<BTreeMap<u32, Port>>,
+    /// CapturaX's own sinks (`capturax.system.<n>`) by `node.name`: their global ids.
+    sinks: RefCell<BTreeMap<String, u32>>,
     metadata: RefCell<Option<Metadata>>,
     /// The `node.name` in the metadata's `default.audio.sink`.
     default_sink: RefCell<Option<String>>,
@@ -390,20 +473,26 @@ struct State {
     listed: Cell<bool>,
     reports: Rc<Reports>,
     sessions: Rc<Sessions>,
+    graph: Rc<Graph>,
     core: pw::core::CoreRc,
 }
 
 impl State {
-    fn new(core: pw::core::CoreRc, reports: Rc<Reports>, sessions: Rc<Sessions>) -> Self {
+    fn new(core: pw::core::CoreRc, reports: Rc<Reports>, sessions: Rc<Sessions>, graph: Rc<Graph>) -> Self {
         Self {
             nodes: RefCell::default(),
             devices: RefCell::default(),
+            streams: RefCell::default(),
+            clients: RefCell::default(),
+            ports: RefCell::default(),
+            sinks: RefCell::default(),
             metadata: RefCell::default(),
             default_sink: RefCell::default(),
             pending: Cell::new(None),
             listed: Cell::new(false),
             reports,
             sessions,
+            graph,
             core,
         }
     }
@@ -427,6 +516,82 @@ impl State {
         let id = global.id;
         let state = Rc::downgrade(this);
         match global.type_ {
+            ObjectType::Node if props.get("media.class") == Some("Stream/Output/Audio") => {
+                let Ok(proxy) = registry.bind::<pw::node::Node, _>(global) else {
+                    return;
+                };
+                let listener = proxy
+                    .add_listener_local()
+                    .info(move |info| {
+                        if let Some(state) = state.upgrade() {
+                            let running = matches!(info.state(), pw::node::NodeState::Running);
+                            if let Some(entry) = state.streams.borrow_mut().get_mut(&id) {
+                                entry.running = running;
+                                if let Some(props) = info.props() {
+                                    entry
+                                        .props
+                                        .extend(props.iter().map(|(k, v)| (k.to_owned(), v.to_owned())));
+                                    entry.client = entry.props.get("client.id").and_then(|id| id.parse().ok());
+                                }
+                            }
+                            state.sync();
+                        }
+                    })
+                    .register();
+                let props: Props = props.iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+                let entry = StreamEntry {
+                    client: props.get("client.id").and_then(|id| id.parse().ok()),
+                    props,
+                    running: false,
+                    _proxy: proxy,
+                    _listener: listener,
+                };
+                this.streams.borrow_mut().insert(id, entry);
+            }
+            ObjectType::Node
+                if props.get("media.class") == Some("Audio/Sink")
+                    && props.get("node.name").is_some_and(|name| name.starts_with(SINK_PREFIX)) =>
+            {
+                // CapturaX's own sink: never an endpoint.
+                if let Some(name) = props.get("node.name") {
+                    this.sinks.borrow_mut().insert(name.to_owned(), id);
+                }
+            }
+            ObjectType::Client => {
+                let Ok(proxy) = registry.bind::<pw::client::Client, _>(global) else {
+                    return;
+                };
+                let listener = proxy
+                    .add_listener_local()
+                    .info(move |info| {
+                        if let Some(state) = state.upgrade() {
+                            if let (Some(props), Some(entry)) = (info.props(), state.clients.borrow_mut().get_mut(&id))
+                            {
+                                entry.props = props.iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+                            }
+                            state.sync();
+                        }
+                    })
+                    .register();
+                let entry = ClientEntry {
+                    props: props.iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+                    _proxy: proxy,
+                    _listener: listener,
+                };
+                this.clients.borrow_mut().insert(id, entry);
+            }
+            ObjectType::Port => {
+                let Some(node) = props.get("node.id").and_then(|id| id.parse().ok()) else {
+                    return;
+                };
+                let port = Port {
+                    node,
+                    output: props.get("port.direction") == Some("out"),
+                    monitor: props.get("port.monitor") == Some("true"),
+                    channel: props.get("audio.channel").unwrap_or_default().to_owned(),
+                };
+                this.ports.borrow_mut().insert(id, port);
+            }
             ObjectType::Node => {
                 // Exactly these two classes: a sink's monitor is a port here, not a node, and
                 // streams and virtual sources have other classes.
@@ -528,6 +693,13 @@ impl State {
             self.sessions.node_removed(&node.name, node.flow);
         } else if self.devices.borrow_mut().remove(&id).is_some() {
             return;
+        } else if self.streams.borrow_mut().remove(&id).is_some()
+            || self.clients.borrow_mut().remove(&id).is_some()
+            || self.ports.borrow_mut().remove(&id).is_some()
+        {
+            // The apps and the links follow at the flush.
+        } else if self.sinks.borrow().values().any(|sink| *sink == id) {
+            self.sinks.borrow_mut().retain(|_, sink| *sink != id);
         } else if self.metadata.borrow().as_ref().is_some_and(|m| m.id == id) {
             *self.metadata.borrow_mut() = None;
             *self.default_sink.borrow_mut() = None;
@@ -558,6 +730,7 @@ impl State {
     fn flush(&self) {
         self.listed.set(true);
         self.sessions.settle();
+        self.graph.flush(self);
         let reports = &self.reports;
         let current: Vec<(u32, Endpoint)> = self
             .nodes
@@ -603,11 +776,48 @@ struct Sessions {
     commands: pw::channel::Sender<Command>,
 }
 
+/// Which sides a session has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sides {
+    /// The preview's input and output.
+    Both,
+    /// The app's sounds (screenshot research R10): the input is never opened.
+    OutputOnly,
+    /// A capture (recording research R12): the output is never opened.
+    InputOnly,
+}
+
+impl Sides {
+    pub(super) fn of(request: &SessionRequest) -> Self {
+        if request.input.is_some() {
+            Self::Both
+        } else {
+            Self::OutputOnly
+        }
+    }
+
+    pub(super) fn has(self, side: Side) -> bool {
+        match self {
+            Self::Both => true,
+            Self::OutputOnly => side == Side::Output,
+            Self::InputOnly => side == Side::Input,
+        }
+    }
+
+    /// The sides, the input first.
+    pub(super) fn list(self) -> &'static [Side] {
+        match self {
+            Self::Both => &[Side::Input, Side::Output],
+            Self::OutputOnly => &[Side::Output],
+            Self::InputOnly => &[Side::Input],
+        }
+    }
+}
+
 struct Session {
     samples: Arc<dyn Samples>,
     on_event: OnSessionEvent,
-    /// An output-only session (screenshot research R10): its input is never opened.
-    output_only: bool,
+    sides: Sides,
     input: Wanted,
     output: Wanted,
 }
@@ -710,13 +920,18 @@ impl Sessions {
         }
     }
 
-    fn open(self: &Rc<Self>, request: SessionRequest, samples: Arc<dyn Samples>, on_event: OnSessionEvent) {
+    fn open(
+        self: &Rc<Self>,
+        sides: Sides,
+        request: SessionRequest,
+        samples: Arc<dyn Samples>,
+        on_event: OnSessionEvent,
+    ) {
         let number = request.number;
-        let output_only = request.input.is_none();
         let session = Session {
             samples,
             on_event,
-            output_only,
+            sides,
             input: Wanted::new(request.input),
             output: Wanted::new(request.output),
         };
@@ -730,10 +945,9 @@ impl Sessions {
             }
         }
         // The capture first, as the probe: it runs first in the cycle.
-        if !output_only {
-            self.open_side(number, Side::Input);
+        for &side in sides.list() {
+            self.open_side(number, side);
         }
-        self.open_side(number, Side::Output);
     }
 
     fn reopen(self: &Rc<Self>, number: u64, side: Side, target: Option<String>) {
@@ -742,7 +956,7 @@ impl Sessions {
             let Some(session) = list.get_mut(&number) else {
                 return;
             };
-            if side == Side::Input && session.output_only {
+            if !session.sides.has(side) {
                 return;
             }
             let wanted = session.side(side);
@@ -771,22 +985,23 @@ impl Sessions {
     /// connection's first list; reports the error when it cannot.
     fn open_side(self: &Rc<Self>, number: u64, side: Side) {
         let state = self.state.borrow().upgrade();
-        let (target, samples, on_event) = {
+        let (target, samples, on_event, capture) = {
             let mut list = self.list.borrow_mut();
             let Some(session) = list.get_mut(&number) else {
                 return;
             };
             let (samples, on_event) = (session.samples.clone(), session.on_event.clone());
+            let capture = session.sides == Sides::InputOnly;
             let wanted = session.side(side);
             wanted.waiting = state.as_ref().is_some_and(|state| !state.listed.get());
             if wanted.waiting {
                 return;
             }
-            (wanted.target.clone(), samples, on_event)
+            (wanted.target.clone(), samples, on_event, capture)
         };
         // Not while the list is borrowed: connecting a stream calls its listener.
         let result = match state {
-            Some(state) => self.stream(&state, side, target.as_deref(), samples),
+            Some(state) => self.stream(&state, side, capture, target.as_deref(), samples),
             None => Err(AudioError::Failed("PipeWire is not running".into())),
         };
         match result {
@@ -799,16 +1014,19 @@ impl Sessions {
         }
     }
 
-    /// Creates and connects a side's stream with the properties of research R3. `target` is the
-    /// node's `node.name`; None leaves the choice to PipeWire, which follows the default output.
+    /// Creates and connects a side's stream with the properties of research R3, or a capture's
+    /// (`capture`: outside the preview's group, the usual quantum). `target` is the node's
+    /// `node.name`; None leaves the choice to PipeWire, which follows the default output.
     fn stream(
         self: &Rc<Self>,
         state: &State,
         side: Side,
+        capture: bool,
         target: Option<&str>,
         samples: Arc<dyn Samples>,
     ) -> Result<Stream, AudioError> {
         let (flow, direction, category, name) = match side {
+            Side::Input if capture => (Flow::Input, Direction::Input, "Capture", "Recording input"),
             Side::Input => (Flow::Input, Direction::Input, "Capture", "Preview audio input"),
             Side::Output => (Flow::Output, Direction::Output, "Playback", "Preview audio"),
         };
@@ -833,10 +1051,15 @@ impl Sessions {
         let mut properties = properties! {
             *pw::keys::MEDIA_TYPE => "Audio",
             *pw::keys::MEDIA_CATEGORY => category,
-            *pw::keys::MEDIA_ROLE => "Game",
-            *pw::keys::NODE_LATENCY => LATENCY,
-            *pw::keys::NODE_GROUP => GROUP,
         };
+        if capture {
+            properties.insert(*pw::keys::MEDIA_ROLE, "Production");
+            properties.insert(*pw::keys::NODE_LATENCY, CAPTURE_LATENCY);
+        } else {
+            properties.insert(*pw::keys::MEDIA_ROLE, "Game");
+            properties.insert(*pw::keys::NODE_LATENCY, LATENCY);
+            properties.insert(*pw::keys::NODE_GROUP, GROUP);
+        }
         if let Some(target) = target {
             properties.insert(*pw::keys::TARGET_OBJECT, target);
         }
@@ -915,7 +1138,7 @@ impl Sessions {
                         scratch.clear();
                         let samples_le = bytes[..frames * stride].as_chunks::<4>().0;
                         scratch.extend(samples_le.iter().map(|sample| f32::from_le_bytes(*sample)));
-                        samples.on_input(&scratch, format(rate));
+                        samples.on_input(&scratch, format(rate), captured(stream));
                         cycle.ran(frames, rate, serial, &commands);
                     } else {
                         let frames = {
@@ -1095,6 +1318,468 @@ impl Sessions {
         for (number, side, on_event) in failed {
             let error = AudioError::Failed("the connection to PipeWire was lost".into());
             on_event(SessionEvent::Error { number, side, error });
+        }
+    }
+}
+
+/// The prefix of CapturaX's own sinks' `node.name` (research R11).
+const SINK_PREFIX: &str = "capturax.system.";
+
+/// An app's playback node: its properties (the global's, then its info's) and state.
+struct StreamEntry {
+    props: Props,
+    /// The node's client (`client.id`).
+    client: Option<u32>,
+    /// The node is `running`.
+    running: bool,
+    _proxy: pw::node::Node,
+    _listener: pw::node::NodeListener,
+}
+
+/// A client and its properties.
+struct ClientEntry {
+    props: Props,
+    _proxy: pw::client::Client,
+    _listener: pw::client::ClientListener,
+}
+
+/// A System or app capture (recording T050, research R11).
+struct Loop {
+    rule: Rule,
+    part: u64,
+    samples: Arc<dyn CaptureSamples>,
+    on_event: OnLoopEvent,
+    /// The sink's `node.name`.
+    sink_name: String,
+    /// The sink this capture created; it goes when this drops.
+    sink: Option<pw::node::Node>,
+    /// The links made, by (output port, input port); each goes when its proxy drops.
+    links: BTreeMap<(u32, u32), pw::link::Link>,
+    stream: Option<LoopStream>,
+    /// `Opened` was reported.
+    opened: bool,
+    /// An error was reported: the capture stays silent until it closes.
+    failed: bool,
+}
+
+/// The capture's stream on the sink's monitor. The listener comes before the stream so it is
+/// dropped first.
+struct LoopStream {
+    serial: u64,
+    rate: Arc<AtomicU32>,
+    listener: pw::stream::StreamListener<()>,
+    stream: pw::stream::StreamRc,
+}
+
+impl LoopStream {
+    fn close(self) {
+        drop(self.listener);
+        if let Err(error) = self.stream.disconnect() {
+            log::debug!("pipewire: capture stream disconnect: {error}");
+        }
+    }
+}
+
+impl Loop {
+    /// Drops the stream, the links and the sink.
+    fn release(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            stream.close();
+        }
+        self.links.clear();
+        self.sink = None;
+    }
+}
+
+/// The apps' watchers and the System and app captures. Kept through every connection; the
+/// objects of a capture are not. Used on the `pipewire` thread only.
+struct Graph {
+    watchers: RefCell<Vec<(u64, OnAppList)>>,
+    /// The list last reported; None before the first.
+    reported: RefCell<Option<Vec<Listed>>>,
+    /// Each icon looked up, by icon name (else key).
+    icons: RefCell<BTreeMap<String, Option<Rgba>>>,
+    loops: RefCell<BTreeMap<u64, Loop>>,
+    state: RefCell<Weak<State>>,
+    next: Cell<u64>,
+    commands: pw::channel::Sender<Command>,
+}
+
+impl Graph {
+    fn new(commands: pw::channel::Sender<Command>) -> Self {
+        Self {
+            watchers: RefCell::default(),
+            reported: RefCell::default(),
+            icons: RefCell::default(),
+            loops: RefCell::default(),
+            state: RefCell::default(),
+            next: Cell::new(1),
+            commands,
+        }
+    }
+
+    fn watch(&self, number: u64, on_apps: OnAppList) {
+        if let Some(listed) = self.reported.borrow().as_ref() {
+            on_apps(self.apps(listed));
+        }
+        self.watchers.borrow_mut().push((number, on_apps));
+    }
+
+    fn unwatch(&self, number: u64) {
+        self.watchers.borrow_mut().retain(|(n, _)| *n != number);
+    }
+
+    /// The listed apps with their icons, each icon looked up once.
+    fn apps(&self, listed: &[Listed]) -> Vec<App> {
+        let mut icons = self.icons.borrow_mut();
+        listed
+            .iter()
+            .map(|app| {
+                let name = app.icon_name.clone().unwrap_or_else(|| app.key.clone());
+                let icon = icons.entry(name).or_insert_with_key(|name| apps::icon(name)).clone();
+                App {
+                    key: app.key.clone(),
+                    name: app.name.clone(),
+                    icon,
+                    state: app.state,
+                }
+            })
+            .collect()
+    }
+
+    /// The nodes as the rules read them.
+    fn with_nodes<T>(state: &State, f: impl FnOnce(&[StreamNode<'_>]) -> T) -> T {
+        let streams = state.streams.borrow();
+        let clients = state.clients.borrow();
+        let nodes: Vec<StreamNode<'_>> = streams
+            .iter()
+            .map(|(id, entry)| StreamNode {
+                id: *id,
+                props: &entry.props,
+                client: entry.client.and_then(|c| clients.get(&c)).map(|c| &c.props),
+                running: entry.running,
+            })
+            .collect();
+        f(&nodes)
+    }
+
+    /// The server answered everything asked: the apps' list when it changed, then each capture's
+    /// stream and links.
+    fn flush(self: &Rc<Self>, state: &State) {
+        let pid = std::process::id();
+        let listed = Self::with_nodes(state, |nodes| apps::listed(nodes, pid));
+        if self.reported.borrow().as_ref() != Some(&listed) {
+            let apps = self.apps(&listed);
+            for (_, on_apps) in self.watchers.borrow().iter() {
+                on_apps(apps.clone());
+            }
+            *self.reported.borrow_mut() = Some(listed);
+        }
+        let numbers: Vec<u64> = self.loops.borrow().keys().copied().collect();
+        for number in numbers {
+            self.relink(state, number);
+        }
+    }
+
+    fn open(
+        self: &Rc<Self>,
+        number: u64,
+        rule: Rule,
+        part: u64,
+        samples: Arc<dyn CaptureSamples>,
+        on_event: OnLoopEvent,
+    ) {
+        let sink_name = format!("{SINK_PREFIX}{}.{number}", std::process::id());
+        let mut entry = Loop {
+            rule,
+            part,
+            samples,
+            on_event: Arc::clone(&on_event),
+            sink_name,
+            sink: None,
+            links: BTreeMap::new(),
+            stream: None,
+            opened: false,
+            failed: false,
+        };
+        let state = self.state.borrow().upgrade();
+        match state.as_ref().map(|state| Self::create_sink(state, &entry.sink_name)) {
+            Some(Ok(sink)) => {
+                log::info!("pipewire: capture {number} ({:?}) into {}", entry.rule, entry.sink_name);
+                entry.sink = Some(sink);
+                if let Some(state) = &state {
+                    state.sync();
+                }
+            }
+            Some(Err(error)) => {
+                entry.failed = true;
+                on_event(CaptureEvent::Error(error));
+            }
+            None => {
+                entry.failed = true;
+                on_event(CaptureEvent::Error(AudioError::Failed(
+                    "PipeWire is not running".into(),
+                )));
+            }
+        }
+        self.loops.borrow_mut().insert(number, entry);
+    }
+
+    /// The capture's own sink (research R11): passive (it never keeps the graph running), virtual
+    /// (desktops that hide virtual devices do not offer it), not a default target.
+    fn create_sink(state: &State, name: &str) -> Result<pw::node::Node, AudioError> {
+        let props = properties! {
+            "factory.name" => "support.null-audio-sink",
+            *pw::keys::NODE_NAME => name,
+            *pw::keys::NODE_DESCRIPTION => "CapturaX recording",
+            *pw::keys::MEDIA_CLASS => "Audio/Sink",
+            "audio.position" => "FL,FR",
+            "node.passive" => "true",
+            "node.virtual" => "true",
+            "node.dont-reconnect" => "true",
+            "object.linger" => "false",
+        };
+        state
+            .core
+            .create_object::<pw::node::Node>("adapter", &props)
+            .map_err(|error| AudioError::Failed(format!("PipeWire sink: {error}")))
+    }
+
+    /// Opens the capture's stream once its sink is listed, and makes the links its rule wants now
+    /// (dropping the ones it no longer wants).
+    fn relink(self: &Rc<Self>, state: &State, number: u64) {
+        let pid = std::process::id();
+        let mut loops = self.loops.borrow_mut();
+        let Some(entry) = loops.get_mut(&number) else { return };
+        if entry.failed || entry.sink.is_none() {
+            return;
+        }
+        let Some(sink) = state.sinks.borrow().get(&entry.sink_name).copied() else {
+            return;
+        };
+        if entry.stream.is_none() {
+            match self.stream(
+                state,
+                &entry.sink_name,
+                entry.part,
+                Arc::clone(&entry.samples),
+                Arc::clone(&entry.on_event),
+            ) {
+                Ok(stream) => entry.stream = Some(stream),
+                Err(error) => {
+                    entry.failed = true;
+                    (entry.on_event)(CaptureEvent::Error(error));
+                    entry.release();
+                    return;
+                }
+            }
+        }
+        let taken: Vec<u32> = Self::with_nodes(state, |nodes| {
+            nodes
+                .iter()
+                .filter(|node| entry.rule.takes(node, pid))
+                .map(|node| node.id)
+                .collect()
+        });
+        let wanted = apps::wanted_links(&taken, &state.ports.borrow(), sink);
+        entry.links.retain(|pair, _| wanted.contains(pair));
+        let ports = state.ports.borrow();
+        for (output, input) in wanted {
+            if entry.links.contains_key(&(output, input)) {
+                continue;
+            }
+            let Some(out_node) = ports.get(&output).map(|port| port.node) else {
+                continue;
+            };
+            let (output_s, input_s, out_node_s, sink_s) = (
+                output.to_string(),
+                input.to_string(),
+                out_node.to_string(),
+                sink.to_string(),
+            );
+            let props = properties! {
+                "link.output.node" => out_node_s.as_str(),
+                "link.output.port" => output_s.as_str(),
+                "link.input.node" => sink_s.as_str(),
+                "link.input.port" => input_s.as_str(),
+                "object.linger" => "false",
+            };
+            match state.core.create_object::<pw::link::Link>("link-factory", &props) {
+                Ok(link) => {
+                    log::debug!("pipewire: capture {number} links port {output} to {input}");
+                    entry.links.insert((output, input), link);
+                }
+                Err(error) => log::warn!("pipewire: capture {number}: link {output} → {input}: {error}"),
+            }
+        }
+    }
+
+    /// The stream on the sink's monitor (F32, the sink's two channels, the graph's rate).
+    fn stream(
+        self: &Rc<Self>,
+        state: &State,
+        sink: &str,
+        part: u64,
+        samples: Arc<dyn CaptureSamples>,
+        on_event: OnLoopEvent,
+    ) -> Result<LoopStream, AudioError> {
+        let failed = |error: pw::Error| AudioError::Failed(format!("PipeWire: {error}"));
+        let stream_name = format!("{sink}.monitor-capture");
+        let properties = properties! {
+            *pw::keys::MEDIA_TYPE => "Audio",
+            *pw::keys::MEDIA_CATEGORY => "Capture",
+            *pw::keys::MEDIA_ROLE => "Production",
+            *pw::keys::NODE_LATENCY => CAPTURE_LATENCY,
+            *pw::keys::NODE_NAME => stream_name.as_str(),
+            *pw::keys::TARGET_OBJECT => sink,
+            "stream.capture.sink" => "true",
+            "node.dont-reconnect" => "true",
+        };
+        let stream =
+            pw::stream::StreamRc::new(state.core.clone(), "Recording system audio", properties).map_err(failed)?;
+        let serial = self.next.replace(self.next.get() + 1);
+        let channels: u16 = 2;
+        let stride = usize::from(channels) * size_of::<f32>();
+        let rate = Arc::new(AtomicU32::new(0));
+        let started = Arc::new(AtomicBool::new(false));
+        let mut scratch: Vec<f32> = Vec::with_capacity(SCRATCH_FRAMES * usize::from(channels));
+        let listener = stream
+            .add_local_listener_with_user_data(())
+            .state_changed(move |_, (), _, new| {
+                let error = match new {
+                    StreamState::Error(text) => AudioError::Failed(text),
+                    StreamState::Unconnected => AudioError::Failed("PipeWire closed the stream".into()),
+                    _ => return,
+                };
+                on_event(CaptureEvent::Error(error));
+            })
+            .param_changed({
+                let rate = Arc::clone(&rate);
+                move |_, (), id, pod| {
+                    if id != ParamType::Format.as_raw() {
+                        return;
+                    }
+                    let mut info = AudioInfoRaw::new();
+                    let negotiated = match pod {
+                        Some(pod) if info.parse(pod).is_ok() => info.rate(),
+                        _ => 0,
+                    };
+                    rate.store(negotiated, Ordering::Relaxed);
+                }
+            })
+            .process({
+                let (rate, commands) = (Arc::clone(&rate), self.commands.clone());
+                move |stream, ()| {
+                    let Some(mut buffer) = stream.dequeue_buffer() else {
+                        return;
+                    };
+                    let Some(data) = buffer.datas_mut().first_mut() else {
+                        return;
+                    };
+                    let rate = rate.load(Ordering::Relaxed);
+                    let (offset, size) = (data.chunk().offset() as usize, data.chunk().size() as usize);
+                    let Some(bytes) = data.data() else { return };
+                    let end = offset.saturating_add(size).min(bytes.len());
+                    let bytes = &bytes[offset.min(end)..end];
+                    let frames = bytes.len() / stride;
+                    if rate == 0 || frames == 0 {
+                        return;
+                    }
+                    scratch.clear();
+                    let samples_le = bytes[..frames * stride].as_chunks::<4>().0;
+                    scratch.extend(samples_le.iter().map(|sample| f32::from_le_bytes(*sample)));
+                    let format = Format {
+                        rate,
+                        channels,
+                        sample: SampleFormat::F32,
+                    };
+                    samples.on_samples(part, &scratch, format, captured(stream));
+                    if !started.swap(true, Ordering::Relaxed) {
+                        let _ = commands.send(Command::LoopRunning(serial));
+                    }
+                }
+            })
+            .register()
+            .map_err(failed)?;
+        let pod = stream_format(channels, &[]).ok_or(AudioError::Format)?;
+        let flags = StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS;
+        let mut params = [Pod::from_bytes(&pod).ok_or(AudioError::Format)?];
+        stream
+            .connect(Direction::Input, None, flags, &mut params)
+            .map_err(failed)?;
+        Ok(LoopStream {
+            serial,
+            rate,
+            listener,
+            stream,
+        })
+    }
+
+    /// The capture's stream gave its first samples: `Opened`, and its part for an app.
+    fn running(&self, serial: u64) {
+        let event = {
+            let mut loops = self.loops.borrow_mut();
+            let Some(entry) = loops
+                .values_mut()
+                .find(|entry| entry.stream.as_ref().is_some_and(|s| s.serial == serial))
+            else {
+                return;
+            };
+            if std::mem::replace(&mut entry.opened, true) {
+                return;
+            }
+            let rate = entry.stream.as_ref().map_or(0, |s| s.rate.load(Ordering::Relaxed));
+            (Arc::clone(&entry.on_event), rate, entry.part)
+        };
+        let (on_event, rate, part) = event;
+        on_event(CaptureEvent::Opened {
+            format: Format {
+                rate,
+                channels: 2,
+                sample: SampleFormat::F32,
+            },
+        });
+        if part != 0 {
+            on_event(CaptureEvent::PartAdded(part));
+        }
+    }
+
+    fn close(&self, number: u64) {
+        let Some(mut entry) = self.loops.borrow_mut().remove(&number) else {
+            return;
+        };
+        entry.release();
+        log::info!("pipewire: capture {number} closed");
+        (entry.on_event)(CaptureEvent::Closed);
+    }
+
+    /// The connection closed: the captures' objects died with it, and they say so. The apps are
+    /// gone until the new connection lists them.
+    fn lost(&self) {
+        let mut failed = Vec::new();
+        for entry in self.loops.borrow_mut().values_mut() {
+            // Their proxies belonged to the lost connection.
+            entry.stream = None;
+            entry.links.clear();
+            entry.sink = None;
+            if !std::mem::replace(&mut entry.failed, true) {
+                failed.push(Arc::clone(&entry.on_event));
+            }
+        }
+        for on_event in failed {
+            on_event(CaptureEvent::Error(AudioError::Failed(
+                "the connection to PipeWire was lost".into(),
+            )));
+        }
+        if self
+            .reported
+            .borrow_mut()
+            .take()
+            .is_some_and(|listed| !listed.is_empty())
+        {
+            for (_, on_apps) in self.watchers.borrow().iter() {
+                on_apps(Vec::new());
+            }
         }
     }
 }

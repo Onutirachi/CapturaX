@@ -1,5 +1,5 @@
-// The event notice's kinds for `slint-viewer` (not built into the app): the device ones and the
-// screenshot ones, with and without an action. A click on a balloon closes it, as in the app; click
+// The event notice's kinds for `slint-viewer` (not built into the app): the device, screenshot and
+// recording ones, with and without an action. A click on a balloon closes it, as in the app; click
 // the window's background to switch the theme and show them all again. Sample texts are plain
 // strings: previews are left out of the translation check.
 import { Theme } from "../theme.slint";
@@ -77,6 +77,30 @@ export component EventNoticePreview inherits Window {
             EventNotice {
                 kind: "failed";
                 text: "Couldn't take the screenshot: image error";
+                serial: root.serial;
+                room: 460px;
+            }
+        }
+        Row {
+            EventNotice {
+                kind: "recording-saved";
+                text: "Recording saved: CapturaX 2026-12-02 15-33-08.mp4";
+                action-label: "Show";
+                serial: root.serial;
+                room: 460px;
+            }
+            EventNotice {
+                kind: "recording-ended";
+                text: "Recording saved: CapturaX 2026-12-02 15-33-08.mp4 · Disk full";
+                action-label: "Show";
+                serial: root.serial;
+                room: 460px;
+            }
+        }
+        Row {
+            EventNotice {
+                kind: "recording-failed";
+                text: "Less than 1 GB free in D:\\Videos\\CapturaX";
                 serial: root.serial;
                 room: 460px;
             }

@@ -22,6 +22,19 @@ pub const DEFAULT_AMBIENT_INTENSITY: u8 = 100;
 pub const DEFAULT_FOLDER: &str = "default";
 /// The screenshot key when none is stored (screenshot FR-012).
 pub const DEFAULT_SCREENSHOT_KEY: &str = "Ctrl+Shift+F8";
+/// The Record key when none is stored (recording FR-035).
+pub const DEFAULT_RECORD_KEY: &str = "Ctrl+Shift+F10";
+/// Audio sources a recording keeps besides System (recording FR-017, contracts/settings-file.md
+/// rule 4).
+pub const RECORD_SOURCES_LIMIT: usize = 7;
+/// A recording source's volume when none is stored or it is not a number (recording rule 3).
+pub const DEFAULT_RECORD_VOLUME: u8 = 100;
+/// The heights the recording's Resolution offers besides native (recording FR-023).
+pub const RECORD_HEIGHTS: [u32; 3] = [1440, 1080, 720];
+/// The frame rates the recording's FPS offers besides native (recording FR-023).
+pub const RECORD_FPS: [u32; 3] = [120, 60, 30];
+/// The manual bitrate's range in Mbit/s (recording FR-026).
+pub const RECORD_BITRATE_MBPS: std::ops::RangeInclusive<u32> = 1..=150;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Settings {
@@ -36,6 +49,7 @@ pub struct Settings {
     pub audio_devices: Vec<(String, AudioDevice)>,
     pub screenshot: Screenshot,
     pub hotkeys: Hotkeys,
+    pub recording: Recording,
 }
 
 /// The `[screenshot]` table (screenshot contracts/settings-file.md).
@@ -54,19 +68,153 @@ impl Default for Screenshot {
 }
 
 /// The `[hotkeys]` table (screenshot contracts/settings-file.md): each action's key as text, read
-/// by the app (`Hotkey::parse`), which also checks that it is valid and allowed and that no two
-/// actions share a key (rules 2 and 3). `""` is no key.
+/// by the app (`Hotkey::parse`), which also checks that it is valid and allowed (rule 2). Two
+/// actions may share a key (recording contracts/settings-file.md rule 7, FR-036). `""` is no key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hotkeys {
     pub screenshot: String,
+    /// Takes a screenshot of the recording (recording FR-036); no key by default.
+    pub recording_screenshot: String,
+    /// Starts or stops a recording (recording FR-035).
+    pub record: String,
 }
 
 impl Default for Hotkeys {
     fn default() -> Self {
         Self {
             screenshot: DEFAULT_SCREENSHOT_KEY.into(),
+            recording_screenshot: String::new(),
+            record: DEFAULT_RECORD_KEY.into(),
         }
     }
+}
+
+/// The `[recording]` table (recording data-model.md "Settings", contracts/settings-file.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recording {
+    /// [`DEFAULT_FOLDER`] (Videos plus `CapturaX`) or an absolute path (rule 1).
+    pub folder: String,
+    /// The panel's last category (FR-002).
+    pub category: RecordCategory,
+    pub source: RecordSource,
+    /// A device id; empty for the preview's device (FR-007).
+    pub device: String,
+    /// Windows: a monitor device path; kept as text (rule 6).
+    pub screen: String,
+    /// Linux: the ScreenCast restore token; kept as text (rule 6).
+    pub portal_token: String,
+    /// Windows: a window is recorded with its title bar (FR-011a).
+    pub title_bar: bool,
+    /// An output height from [`RECORD_HEIGHTS`]; none is native (FR-023).
+    pub resolution: Option<u32>,
+    /// A frame rate from [`RECORD_FPS`]; none is native (FR-023).
+    pub fps: Option<u32>,
+    pub codec: RecordCodec,
+    /// Mbit/s in [`RECORD_BITRATE_MBPS`]; none is automatic (FR-026).
+    pub bitrate: Option<u32>,
+    /// The System track (FR-016).
+    pub system: bool,
+    /// 0–100 (FR-022).
+    pub system_volume: u8,
+    /// App keys left out of System, lowercase; none by default (FR-019).
+    pub exclude: Vec<String>,
+    /// The audio sources besides System, in track order, at most [`RECORD_SOURCES_LIMIT`]
+    /// (FR-016–FR-018, FR-021).
+    pub sources: Vec<AudioSource>,
+    /// Apps seen playing, for the Choose apps list (FR-020).
+    pub apps: Vec<KnownApp>,
+}
+
+impl Default for Recording {
+    fn default() -> Self {
+        Self {
+            folder: DEFAULT_FOLDER.into(),
+            category: RecordCategory::default(),
+            source: RecordSource::default(),
+            device: String::new(),
+            screen: String::new(),
+            portal_token: String::new(),
+            title_bar: false,
+            resolution: None,
+            fps: None,
+            codec: RecordCodec::default(),
+            bitrate: None,
+            system: true,
+            system_volume: DEFAULT_RECORD_VOLUME,
+            exclude: Vec::new(),
+            sources: Vec::new(),
+            apps: Vec::new(),
+        }
+    }
+}
+
+/// The record panel's categories (FR-002).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordCategory {
+    #[default]
+    Source,
+    Audio,
+    Quality,
+}
+
+/// What the recording records (FR-014); a window choice is never saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordSource {
+    #[default]
+    Device,
+    Screen,
+}
+
+/// The recording's video format (FR-025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordCodec {
+    #[default]
+    H264,
+    Hevc,
+    Av1,
+}
+
+/// A `[[recording.sources]]` entry (recording data-model.md "Settings").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioSource {
+    pub kind: AudioSourceKind,
+    /// The input endpoint id for `Input`, the app key for `App`.
+    pub id: String,
+    /// For the panel while the source is absent, and for people reading the file.
+    pub name: String,
+    /// 0–100 (FR-022).
+    pub volume: u8,
+}
+
+/// What an audio source is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioSourceKind {
+    /// An audio input (a microphone, a capture card's audio). Nothing follows the video source
+    /// (FR-018): the card's audio is an input the user adds.
+    Input,
+    App,
+}
+
+impl AudioSourceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::App => "app",
+        }
+    }
+
+    /// The kind with this name; none for an unknown name.
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Input, Self::App].into_iter().find(|kind| kind.as_str() == text)
+    }
+}
+
+/// A `[[recording.apps]]` entry: an app seen playing (FR-020).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownApp {
+    /// The executable name, lowercase, without `.exe` (research R13).
+    pub key: String,
+    pub name: String,
 }
 
 /// The `[audio]` table (preview audio data-model.md "Output choice", "Volume").
@@ -234,23 +382,26 @@ pub struct Overlay {
     pub latency: LatencyDisplay,
     pub fps: FpsDisplay,
     pub mode: ModeDisplay,
+    /// What the recording bubble shows (recording FR-034).
+    pub recording: RecordingDisplay,
     /// Where each bubble sits and which are pinned (preview extras FR-013, FR-014).
     pub bubbles: Arrangement,
 }
 
-/// An info bubble (preview extras data-model.md "Settings"). Specs #9 and #10 add `Recording`
-/// and `Live`.
+/// An info bubble (preview extras data-model.md "Settings"). Spec #10 adds `Live`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BubbleKind {
     Source,
     Mode,
     Fps,
     Latency,
+    /// Shown only while recording (recording FR-034).
+    Recording,
 }
 
 impl BubbleKind {
     /// Every kind, in the order of contracts/settings-file.md rule 3 (also the default order).
-    pub const ALL: [BubbleKind; 4] = [Self::Source, Self::Mode, Self::Fps, Self::Latency];
+    pub const ALL: [BubbleKind; 5] = [Self::Source, Self::Mode, Self::Fps, Self::Latency, Self::Recording];
 
     /// The name in the settings file.
     pub fn as_str(self) -> &'static str {
@@ -259,6 +410,7 @@ impl BubbleKind {
             Self::Mode => "mode",
             Self::Fps => "fps",
             Self::Latency => "latency",
+            Self::Recording => "recording",
         }
     }
 
@@ -285,13 +437,13 @@ pub struct Arrangement {
 }
 
 impl Default for Arrangement {
-    /// All four at the bottom right, in order, none pinned (today's layout).
+    /// All at the bottom right, in order; only the recording bubble pinned (recording FR-034).
     fn default() -> Self {
         let mut corners: [Vec<BubbleKind>; 4] = Default::default();
         corners[BOTTOM_RIGHT] = BubbleKind::ALL.to_vec();
         Self {
             corners,
-            pinned: Vec::new(),
+            pinned: vec![BubbleKind::Recording],
         }
     }
 }
@@ -322,6 +474,17 @@ pub enum ModeDisplay {
     SizeNameAspect,
 }
 
+/// The recording bubble: the elapsed time, the file size, both, or the REC tag alone
+/// (recording FR-034).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordingDisplay {
+    Time,
+    Size,
+    #[default]
+    TimeSize,
+    Rec,
+}
+
 /// A `[devices."<id>"]` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceChoices {
@@ -334,6 +497,11 @@ pub struct DeviceChoices {
     /// The audio choice as text (`"auto"`, `"none"` or an input endpoint id), read by the audio
     /// crate (`AudioChoice::parse`). A missing or empty value is `"auto"` (preview audio rule 1).
     pub audio: String,
+    /// The recording's mode choice, as `mode`; empty for the preview's default mode (recording
+    /// FR-024).
+    pub record_mode: String,
+    /// The recording's color range choice (recording FR-024).
+    pub record_range: ColorRange,
 }
 
 impl Default for DeviceChoices {
@@ -343,6 +511,8 @@ impl Default for DeviceChoices {
             mode: String::new(),
             color_range: ColorRange::default(),
             audio: "auto".into(),
+            record_mode: String::new(),
+            record_range: ColorRange::default(),
         }
     }
 }
@@ -389,7 +559,11 @@ text_values!(ModeDisplay {
     SizeAspect = "size+aspect",
     SizeNameAspect = "size+name+aspect"
 });
+text_values!(RecordingDisplay { Time = "time", Size = "size", TimeSize = "time+size", Rec = "rec" });
 text_values!(ColorRange { Auto = "auto", Full = "full", Limited = "limited" });
+text_values!(RecordCategory { Source = "source", Audio = "audio", Quality = "quality" });
+text_values!(RecordSource { Device = "device", Screen = "screen" });
+text_values!(RecordCodec { H264 = "h264", Hevc = "hevc", Av1 = "av1" });
 
 impl Settings {
     /// The choices stored for a device.
@@ -452,6 +626,7 @@ impl Settings {
         let audio = table.get("audio").and_then(Value::as_table);
         let screenshot = table.get("screenshot").and_then(Value::as_table);
         let hotkeys = table.get("hotkeys").and_then(Value::as_table);
+        let recording = table.get("recording").and_then(Value::as_table);
         fn get<'a>(t: Option<&'a Table>, key: &str) -> Option<&'a Value> {
             t.and_then(|t| t.get(key))
         }
@@ -524,6 +699,7 @@ impl Settings {
                 latency: LatencyDisplay::parse(get(overlay, "latency").and_then(Value::as_str)),
                 fps: FpsDisplay::parse(get(overlay, "fps").and_then(Value::as_str)),
                 mode: ModeDisplay::parse(get(overlay, "mode").and_then(Value::as_str)),
+                recording: RecordingDisplay::parse(get(overlay, "recording").and_then(Value::as_str)),
                 bubbles: read_arrangement(get(overlay, "bubbles").and_then(Value::as_table)),
             },
             devices: read_devices(table.get("devices").and_then(Value::as_table)),
@@ -537,13 +713,20 @@ impl Settings {
             },
             audio_devices: read_audio_devices(table.get("audio_devices").and_then(Value::as_table)),
             screenshot: Screenshot {
-                folder: read_folder(get(screenshot, "folder")),
+                folder: read_folder("screenshot", get(screenshot, "folder")),
             },
             hotkeys: Hotkeys {
                 screenshot: get(hotkeys, "screenshot")
                     .and_then(Value::as_str)
                     .map_or(defaults.hotkeys.screenshot, str::to_string),
+                recording_screenshot: get(hotkeys, "recording_screenshot")
+                    .and_then(Value::as_str)
+                    .map_or(defaults.hotkeys.recording_screenshot, str::to_string),
+                record: get(hotkeys, "record")
+                    .and_then(Value::as_str)
+                    .map_or(defaults.hotkeys.record, str::to_string),
             },
+            recording: read_recording(recording),
         }
     }
 
@@ -605,6 +788,10 @@ impl Settings {
         overlay.insert("latency".into(), Value::String(self.overlay.latency.as_str().into()));
         overlay.insert("fps".into(), Value::String(self.overlay.fps.as_str().into()));
         overlay.insert("mode".into(), Value::String(self.overlay.mode.as_str().into()));
+        overlay.insert(
+            "recording".into(),
+            Value::String(self.overlay.recording.as_str().into()),
+        );
         let names =
             |kinds: &[BubbleKind]| Value::Array(kinds.iter().map(|k| Value::String(k.as_str().into())).collect());
         let arrangement = &self.overlay.bubbles;
@@ -631,6 +818,12 @@ impl Settings {
             set_or_remove(&mut entry, "mode", mode);
             entry.insert("color_range".into(), Value::String(choices.color_range.as_str().into()));
             entry.insert("audio".into(), Value::String(choices.audio.clone()));
+            let record_mode = (!choices.record_mode.is_empty()).then(|| Value::String(choices.record_mode.clone()));
+            set_or_remove(&mut entry, "record_mode", record_mode);
+            entry.insert(
+                "record_range".into(),
+                Value::String(choices.record_range.as_str().into()),
+            );
             devices.insert(id.clone(), Value::Table(entry));
         }
         table.insert("devices".into(), Value::Table(devices));
@@ -673,21 +866,187 @@ impl Settings {
         screenshot.insert("folder".into(), Value::String(self.screenshot.folder.clone()));
         let hotkeys = category(table, "hotkeys");
         hotkeys.insert("screenshot".into(), Value::String(self.hotkeys.screenshot.clone()));
+        hotkeys.insert(
+            "recording_screenshot".into(),
+            Value::String(self.hotkeys.recording_screenshot.clone()),
+        );
+        hotkeys.insert("record".into(), Value::String(self.hotkeys.record.clone()));
+
+        let r = &self.recording;
+        let recording = category(table, "recording");
+        let text = |value: &str| Value::String(value.into());
+        recording.insert("folder".into(), text(&r.folder));
+        recording.insert("category".into(), text(r.category.as_str()));
+        recording.insert("source".into(), text(r.source.as_str()));
+        recording.insert("device".into(), text(&r.device));
+        recording.insert("screen".into(), text(&r.screen));
+        recording.insert("portal_token".into(), text(&r.portal_token));
+        recording.insert("title_bar".into(), Value::Boolean(r.title_bar));
+        let choice = |value: Option<u32>, none: &str| value.map_or_else(|| text(none), |v| Value::Integer(v.into()));
+        recording.insert("resolution".into(), choice(r.resolution, "native"));
+        recording.insert("fps".into(), choice(r.fps, "native"));
+        recording.insert("codec".into(), text(r.codec.as_str()));
+        recording.insert("bitrate".into(), choice(r.bitrate, "auto"));
+        recording.insert("system".into(), Value::Boolean(r.system));
+        recording.insert("system_volume".into(), Value::Integer(r.system_volume.min(100).into()));
+        let exclude = r.exclude.iter().map(|key| text(key)).collect();
+        recording.insert("exclude".into(), Value::Array(exclude));
+        // The entries are rebuilt: keys unknown inside an entry are not kept.
+        let sources = r
+            .sources
+            .iter()
+            .take(RECORD_SOURCES_LIMIT)
+            .map(|source| {
+                let mut entry = Table::new();
+                entry.insert("kind".into(), text(source.kind.as_str()));
+                entry.insert("id".into(), text(&source.id));
+                entry.insert("name".into(), text(&source.name));
+                entry.insert("volume".into(), Value::Integer(source.volume.min(100).into()));
+                Value::Table(entry)
+            })
+            .collect();
+        recording.insert("sources".into(), Value::Array(sources));
+        let apps = r
+            .apps
+            .iter()
+            .map(|app| {
+                let mut entry = Table::new();
+                entry.insert("key".into(), text(&app.key));
+                entry.insert("name".into(), text(&app.name));
+                Value::Table(entry)
+            })
+            .collect();
+        recording.insert("apps".into(), Value::Array(apps));
     }
 }
 
-/// `[screenshot] folder`: [`DEFAULT_FOLDER`] or an absolute path; a missing, empty, relative or
-/// non-text value reads as the default (rule 1, logged when present).
-fn read_folder(value: Option<&Value>) -> String {
+/// `[screenshot] folder` and `[recording] folder`: [`DEFAULT_FOLDER`] or an absolute path; a
+/// missing, empty, relative or non-text value reads as the default (rule 1, logged when present).
+fn read_folder(table: &str, value: Option<&Value>) -> String {
     match value {
         None => DEFAULT_FOLDER.into(),
         Some(Value::String(text)) if text == DEFAULT_FOLDER => DEFAULT_FOLDER.into(),
         Some(Value::String(text)) if std::path::Path::new(text).is_absolute() => text.clone(),
         Some(other) => {
-            log::warn!("screenshot folder {other} is not an absolute path; using the default");
+            log::warn!("{table} folder {other} is not an absolute path; using the default");
             DEFAULT_FOLDER.into()
         }
     }
+}
+
+/// The `[recording]` table (recording contracts/settings-file.md rules 1 to 6); a missing table
+/// is the default.
+fn read_recording(table: Option<&Table>) -> Recording {
+    let defaults = Recording::default();
+    let get = |key: &str| table.and_then(|t| t.get(key));
+    let text = |key: &str| get(key).and_then(Value::as_str);
+    let owned = |key: &str| text(key).unwrap_or_default().to_string();
+    let flag = |key: &str, default: bool| get(key).and_then(Value::as_bool).unwrap_or(default);
+    Recording {
+        folder: read_folder("recording", get("folder")),
+        category: RecordCategory::parse(text("category")),
+        source: RecordSource::parse(text("source")),
+        device: owned("device"),
+        screen: owned("screen"),
+        portal_token: owned("portal_token"),
+        title_bar: flag("title_bar", defaults.title_bar),
+        resolution: read_choice(get("resolution")).filter(|v| RECORD_HEIGHTS.contains(v)),
+        fps: read_choice(get("fps")).filter(|v| RECORD_FPS.contains(v)),
+        codec: RecordCodec::parse(text("codec")),
+        bitrate: read_choice(get("bitrate")).filter(|v| RECORD_BITRATE_MBPS.contains(v)),
+        system: flag("system", defaults.system),
+        system_volume: read_record_volume(get("system_volume")),
+        exclude: match get("exclude") {
+            Some(Value::Array(values)) => read_keys(values.iter().map(Value::as_str)),
+            _ => defaults.exclude,
+        },
+        sources: read_sources(get("sources")),
+        apps: read_apps(get("apps")),
+    }
+}
+
+/// A whole number, or its text; none for anything else (rule 2 then reads it as native or
+/// automatic).
+fn read_choice(value: Option<&Value>) -> Option<u32> {
+    match value? {
+        Value::Integer(v) => u32::try_from(*v).ok(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// A recording volume: clamped to 0–100; a non-number takes [`DEFAULT_RECORD_VOLUME`] (rule 3).
+fn read_record_volume(value: Option<&Value>) -> u8 {
+    let volume = match value {
+        Some(Value::Integer(v)) => (*v).clamp(0, 100),
+        Some(Value::Float(v)) if !v.is_nan() => v.round().clamp(0.0, 100.0) as i64,
+        _ => return DEFAULT_RECORD_VOLUME,
+    };
+    u8::try_from(volume).unwrap_or(DEFAULT_RECORD_VOLUME)
+}
+
+/// App keys (rule 5): lowercased; empty keys, non-text values and duplicates dropped.
+fn read_keys<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for key in values.flatten().map(str::to_lowercase) {
+        if !key.is_empty() && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// `[[recording.sources]]` (rule 4): entries with an unknown `kind` or an empty `id` dropped
+/// (logged), duplicates (same kind and id) keep the first, at most [`RECORD_SOURCES_LIMIT`].
+fn read_sources(value: Option<&Value>) -> Vec<AudioSource> {
+    let Some(values) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut sources: Vec<AudioSource> = Vec::new();
+    for entry in values {
+        let Some(entry) = entry.as_table() else {
+            log::warn!("recording.sources: {entry} is not a table; dropped");
+            continue;
+        };
+        let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default();
+        let id = text("id");
+        let Some(kind) = AudioSourceKind::parse(text("kind")).filter(|_| !id.is_empty()) else {
+            log::warn!("recording.sources: unknown kind or empty id in {entry}; dropped");
+            continue;
+        };
+        if sources.iter().any(|s| s.kind == kind && s.id == id) {
+            continue;
+        }
+        sources.push(AudioSource {
+            kind,
+            id: id.to_string(),
+            name: text("name").to_string(),
+            volume: read_record_volume(entry.get("volume")),
+        });
+    }
+    sources.truncate(RECORD_SOURCES_LIMIT);
+    sources
+}
+
+/// `[[recording.apps]]` (rule 5): keys lowercased; entries that are not tables, with an empty key
+/// or with a key seen before dropped.
+fn read_apps(value: Option<&Value>) -> Vec<KnownApp> {
+    let Some(values) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut apps: Vec<KnownApp> = Vec::new();
+    for entry in values.iter().filter_map(Value::as_table) {
+        let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default();
+        let key = text("key").to_lowercase();
+        if key.is_empty() || apps.iter().any(|app| app.key == key) {
+            continue;
+        }
+        apps.push(KnownApp {
+            key,
+            name: text("name").to_string(),
+        });
+    }
+    apps
 }
 
 /// The `[devices."<id>"]` entries in file order (most recently used first); entries that are not
@@ -710,6 +1069,8 @@ fn read_devices(devices: Option<&Table>) -> Vec<(String, DeviceChoices)> {
                     audio: text("audio")
                         .filter(|text| !text.is_empty())
                         .map_or_else(|| DeviceChoices::default().audio, str::to_string),
+                    record_mode: text("record_mode").unwrap_or_default().to_string(),
+                    record_range: ColorRange::parse(text("record_range")),
                 },
             ))
         })
@@ -739,6 +1100,8 @@ fn read_ambient_intensity(value: Option<&Value>) -> u8 {
 /// is the default; in the corner lists an unknown kind is dropped (logged), a kind listed twice
 /// keeps its first place and a kind in no list is appended to the bottom right; `pinned` keeps
 /// only known kinds, without duplicates. A key that is not an array reads as an empty list.
+/// The recording bubble in no list is also pinned (recording contracts/settings-file.md rule 8):
+/// a file from before it places it as the defaults do.
 fn read_arrangement(table: Option<&Table>) -> Arrangement {
     let Some(table) = table else {
         return Arrangement::default();
@@ -772,12 +1135,15 @@ fn read_arrangement(table: Option<&Table>) -> Arrangement {
             }
         }
     }
+    let mut pinned = kinds("pinned");
     for kind in BubbleKind::ALL {
         if !placed.contains(&kind) {
             corners[BOTTOM_RIGHT].push(kind);
+            if kind == BubbleKind::Recording {
+                pinned.push(kind);
+            }
         }
     }
-    let mut pinned = kinds("pinned");
     pinned.sort();
     pinned.dedup();
     Arrangement { corners, pinned }
@@ -1068,6 +1434,7 @@ mod tests {
                 latency: LatencyDisplay::Total,
                 fps: FpsDisplay::Nominal,
                 mode: ModeDisplay::SizeAspect,
+                recording: RecordingDisplay::TimeSize,
                 bubbles: Arrangement::default(),
             }
         );
@@ -1228,7 +1595,7 @@ mod tests {
         assert_eq!(Settings::read(&table, LANGUAGES), s);
     }
 
-    use BubbleKind::{Fps, Latency, Mode, Source};
+    use BubbleKind::{Fps, Latency, Mode, Recording as Rec, Source};
 
     fn bubbles(text: &str) -> Arrangement {
         read(&format!("[overlay.bubbles]\n{text}")).overlay.bubbles
@@ -1242,8 +1609,8 @@ mod tests {
     fn missing_bubbles_table_reads_as_the_defaults() {
         let a = read("[overlay]\nfps = \"nominal\"").overlay.bubbles;
         assert_eq!(a, Arrangement::default());
-        assert_eq!(corners(&a), [&[][..], &[], &[], &[Source, Mode, Fps, Latency]]);
-        assert!(a.pinned.is_empty());
+        assert_eq!(corners(&a), [&[][..], &[], &[], &[Source, Mode, Fps, Latency, Rec]]);
+        assert_eq!(a.pinned, [Rec]);
         assert_eq!(read("").overlay.bubbles, Arrangement::default());
         // A table of the wrong type is missing too.
         assert_eq!(read("[overlay]\nbubbles = 3").overlay.bubbles, Arrangement::default());
@@ -1256,23 +1623,74 @@ mod tests {
             top-left = ["latency", "fps"]
             top-right = []
             bottom-left = ["source"]
-            bottom-right = ["mode"]
+            bottom-right = ["mode", "recording"]
             pinned = ["fps", "latency"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Latency, Fps][..], &[], &[Source], &[Mode]]);
+        assert_eq!(corners(&a), [&[Latency, Fps][..], &[], &[Source], &[Mode, Rec]]);
+        // Listed and not pinned: the user unpinned it.
         assert_eq!(a.pinned, [Fps, Latency]);
+    }
+
+    #[test]
+    fn a_file_without_the_recording_bubble_places_it_last_at_the_bottom_right_pinned() {
+        let a = bubbles(
+            r#"
+            top-left = ["latency"]
+            bottom-right = ["mode", "fps", "source"]
+            pinned = ["mode"]
+            "#,
+        );
+        assert_eq!(corners(&a), [&[Latency][..], &[], &[], &[Mode, Fps, Source, Rec]]);
+        assert_eq!(a.pinned, [Mode, Rec]);
+        // Pinned in the file but in no list: once.
+        assert_eq!(bubbles("pinned = [\"recording\"]").pinned, [Rec]);
+        // Listed elsewhere, it keeps its place and the file's pin.
+        let b = bubbles("top-right = [\"recording\"]");
+        assert_eq!(corners(&b), [&[][..], &[Rec], &[], &[Source, Mode, Fps, Latency]]);
+        assert!(b.pinned.is_empty());
+    }
+
+    #[test]
+    fn recording_display_reads_and_writes() {
+        assert_eq!(read("").overlay.recording, RecordingDisplay::TimeSize);
+        for (text, display) in [
+            ("time", RecordingDisplay::Time),
+            ("size", RecordingDisplay::Size),
+            ("time+size", RecordingDisplay::TimeSize),
+            ("rec", RecordingDisplay::Rec),
+            ("bitrate", RecordingDisplay::TimeSize),
+        ] {
+            assert_eq!(
+                read(&format!("[overlay]\nrecording = \"{text}\"")).overlay.recording,
+                display
+            );
+        }
+        assert_eq!(
+            read("[overlay]\nrecording = 2").overlay.recording,
+            RecordingDisplay::TimeSize
+        );
+        let mut s = Settings::default();
+        s.overlay.recording = RecordingDisplay::Size;
+        let mut table = Table::new();
+        s.write_into(&mut table);
+        assert_eq!(table["overlay"]["recording"].as_str(), Some("size"));
+        assert_eq!(Settings::read(&table, LANGUAGES), s);
+        s.overlay.recording = RecordingDisplay::Rec;
+        s.write_into(&mut table);
+        assert_eq!(table["overlay"]["recording"].as_str(), Some("rec"));
+        assert_eq!(Settings::read(&table, LANGUAGES), s);
     }
 
     #[test]
     fn unknown_bubble_kinds_are_dropped() {
         let a = bubbles(
             r#"
-            top-left = ["recording", "fps", 3, "live"]
-            bottom-right = ["source", "mode", "latency"]
+            top-left = ["live", "fps", 3, "rec"]
+            bottom-right = ["source", "mode", "latency", "recording"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Fps][..], &[], &[], &[Source, Mode, Latency]]);
+        assert_eq!(corners(&a), [&[Fps][..], &[], &[], &[Source, Mode, Latency, Rec]]);
     }
 
     #[test]
@@ -1281,16 +1699,16 @@ mod tests {
             r#"
             top-left = ["fps", "mode", "fps"]
             top-right = ["mode", "latency"]
-            bottom-right = ["source", "latency"]
+            bottom-right = ["source", "latency", "recording"]
             "#,
         );
-        assert_eq!(corners(&a), [&[Fps, Mode][..], &[Latency], &[], &[Source]]);
+        assert_eq!(corners(&a), [&[Fps, Mode][..], &[Latency], &[], &[Source, Rec]]);
     }
 
     #[test]
     fn a_bubble_in_no_list_goes_to_the_bottom_right_in_kind_order() {
         let a = bubbles("top-left = [\"mode\"]\nbottom-right = [\"fps\"]");
-        assert_eq!(corners(&a), [&[Mode][..], &[], &[], &[Fps, Source, Latency]]);
+        assert_eq!(corners(&a), [&[Mode][..], &[], &[], &[Fps, Source, Latency, Rec]]);
         // An empty table, or lists that are not arrays, give the defaults.
         assert_eq!(bubbles(""), Arrangement::default());
         assert_eq!(bubbles("top-left = \"fps\"\nbottom-right = 2"), Arrangement::default());
@@ -1298,10 +1716,13 @@ mod tests {
 
     #[test]
     fn pinned_keeps_known_kinds_once_in_any_order() {
-        let a = bubbles("pinned = [\"latency\", \"recording\", \"source\", \"latency\", 1]");
+        let list = "bottom-right = [\"source\", \"mode\", \"fps\", \"latency\", \"recording\"]\n";
+        let a = bubbles(&format!(
+            "{list}pinned = [\"latency\", \"live\", \"source\", \"latency\", 1]"
+        ));
         assert_eq!(a.pinned, [Source, Latency]);
         assert_eq!(corners(&a), corners(&Arrangement::default()));
-        assert!(bubbles("pinned = \"fps\"").pinned.is_empty());
+        assert!(bubbles(&format!("{list}pinned = \"fps\"")).pinned.is_empty());
     }
 
     #[test]
@@ -1309,7 +1730,7 @@ mod tests {
         let mut s = Settings::default();
         s.overlay.fps = FpsDisplay::Nominal;
         s.overlay.bubbles = Arrangement {
-            corners: [vec![Latency], vec![], vec![Mode, Source], vec![Fps]],
+            corners: [vec![Latency], vec![Rec], vec![Mode, Source], vec![Fps]],
             pinned: vec![Mode, Fps],
         };
         let mut table = parse("[overlay]\nlater = 1\n[overlay.bubbles]\ncenter = [\"x\"]");
@@ -1318,7 +1739,7 @@ mod tests {
         let b = &written["overlay"]["bubbles"];
         let names = |key: &str| -> Vec<&str> { b[key].as_array().unwrap().iter().filter_map(Value::as_str).collect() };
         assert_eq!(names("top-left"), ["latency"]);
-        assert!(names("top-right").is_empty());
+        assert_eq!(names("top-right"), ["recording"]);
         assert_eq!(names("bottom-left"), ["mode", "source"]);
         assert_eq!(names("bottom-right"), ["fps"]);
         assert_eq!(names("pinned"), ["mode", "fps"]);
@@ -1332,8 +1753,9 @@ mod tests {
         Settings::default().write_into(&mut table);
         let b = &table["overlay"]["bubbles"];
         let names = |key: &str| -> Vec<&str> { b[key].as_array().unwrap().iter().filter_map(Value::as_str).collect() };
-        assert_eq!(names("bottom-right"), ["source", "mode", "fps", "latency"]);
-        assert!(names("top-left").is_empty() && names("pinned").is_empty());
+        assert_eq!(names("bottom-right"), ["source", "mode", "fps", "latency", "recording"]);
+        assert!(names("top-left").is_empty());
+        assert_eq!(names("pinned"), ["recording"]);
     }
 
     #[test]
@@ -1674,10 +2096,13 @@ later = true",
         let s = read("");
         assert_eq!(s.screenshot.folder, "default");
         assert_eq!(s.hotkeys.screenshot, "Ctrl+Shift+F8");
+        assert_eq!(s.hotkeys.record, "Ctrl+Shift+F10");
+        assert_eq!(s.hotkeys.recording_screenshot, "");
         let mut table = Table::new();
         s.write_into(&mut table);
         assert_eq!(table["screenshot"]["folder"].as_str(), Some("default"));
         assert_eq!(table["hotkeys"]["screenshot"].as_str(), Some("Ctrl+Shift+F8"));
+        assert_eq!(table["hotkeys"]["record"].as_str(), Some("Ctrl+Shift+F10"));
     }
 
     #[test]
@@ -1707,10 +2132,23 @@ later = true",
         assert_eq!(key("\"Ctrl+Nope\""), "Ctrl+Nope");
         // Not text: the default.
         assert_eq!(key("8"), "Ctrl+Shift+F8");
-        assert_eq!(
-            read("[hotkeys]\nrecord = \"Ctrl+F10\"").hotkeys.screenshot,
-            "Ctrl+Shift+F8"
-        );
+        // Each action reads its own key.
+        let both = read("[hotkeys]\nrecord = \"Ctrl+F10\"").hotkeys;
+        assert_eq!(both.screenshot, "Ctrl+Shift+F8");
+        assert_eq!(both.record, "Ctrl+F10");
+        let record = |value: &str| read(&format!("[hotkeys]\nrecord = {value}")).hotkeys.record;
+        assert_eq!(record("\"\""), "");
+        assert_eq!(record("\"Ctrl+Nope\""), "Ctrl+Nope");
+        assert_eq!(record("10"), "Ctrl+Shift+F10");
+        // Two actions may share a key (rule 7): both are kept.
+        let shared = read(
+            "[hotkeys]
+screenshot = \"Ctrl+Shift+F8\"
+recording_screenshot = \"Ctrl+Shift+F8\"",
+        )
+        .hotkeys;
+        assert_eq!(shared.screenshot, "Ctrl+Shift+F8");
+        assert_eq!(shared.recording_screenshot, "Ctrl+Shift+F8");
     }
 
     #[test]
@@ -1718,12 +2156,334 @@ later = true",
         let mut s = Settings::default();
         s.screenshot.folder = std::env::temp_dir().join("Games").display().to_string();
         s.hotkeys.screenshot = String::new();
-        let mut table = parse("[hotkeys]\nrecord = \"Ctrl+F10\"\n[screenshot]\nformat = \"png\"");
+        s.hotkeys.record = "Alt+F10".into();
+        s.hotkeys.recording_screenshot = "Alt+F10".into();
+        let mut table = parse("[hotkeys]\nlive = \"Ctrl+F11\"\n[screenshot]\nformat = \"png\"");
         s.write_into(&mut table);
         let written: Table = toml::to_string(&table).unwrap().parse().unwrap();
-        assert_eq!(written["hotkeys"]["record"].as_str(), Some("Ctrl+F10"));
+        assert_eq!(written["hotkeys"]["live"].as_str(), Some("Ctrl+F11"));
         assert_eq!(written["hotkeys"]["screenshot"].as_str(), Some(""));
+        assert_eq!(written["hotkeys"]["record"].as_str(), Some("Alt+F10"));
+        assert_eq!(written["hotkeys"]["recording_screenshot"].as_str(), Some("Alt+F10"));
         assert_eq!(written["screenshot"]["format"].as_str(), Some("png"));
+        assert_eq!(Settings::read(&written, LANGUAGES), s);
+    }
+
+    fn recording(text: &str) -> Recording {
+        read(&format!("[recording]\n{text}")).recording
+    }
+
+    #[test]
+    fn recording_defaults() {
+        let r = read("").recording;
+        assert_eq!(r, Recording::default());
+        assert_eq!(r.folder, "default");
+        assert_eq!(
+            (r.category, r.source, r.codec),
+            (RecordCategory::Source, RecordSource::Device, RecordCodec::H264)
+        );
+        assert_eq!((r.resolution, r.fps, r.bitrate), (None, None, None));
+        assert!(r.system && !r.title_bar);
+        assert_eq!(r.system_volume, 100);
+        assert!(r.exclude.is_empty() && r.sources.is_empty() && r.apps.is_empty());
+        assert_eq!(recording(""), Recording::default());
+        assert_eq!(read("recording = 3").recording, Recording::default());
+        let mut table = Table::new();
+        Settings::default().write_into(&mut table);
+        assert_eq!(table["recording"]["resolution"].as_str(), Some("native"));
+        assert_eq!(table["recording"]["bitrate"].as_str(), Some("auto"));
+        assert_eq!(Settings::read(&table, LANGUAGES), Settings::default());
+    }
+
+    #[test]
+    fn recording_values() {
+        let absolute = std::env::temp_dir().join("Videos").display().to_string();
+        let r = recording(&format!(
+            r#"
+            folder = '{absolute}'
+            category = "quality"
+            source = "screen"
+            device = "mf:a"
+            screen = "\\\\?\\DISPLAY#SAM7310#5&1&UID4353"
+            portal_token = "abc-123"
+            title_bar = true
+            resolution = 1080
+            fps = 60
+            codec = "av1"
+            bitrate = 8
+            system = false
+            system_volume = 40
+            exclude = ["discord", "spotify"]
+            "#
+        ));
+        assert_eq!(r.folder, absolute);
+        assert_eq!(
+            (r.category, r.source, r.codec),
+            (RecordCategory::Quality, RecordSource::Screen, RecordCodec::Av1)
+        );
+        assert_eq!((r.device.as_str(), r.portal_token.as_str()), ("mf:a", "abc-123"));
+        assert_eq!(r.screen, r"\\?\DISPLAY#SAM7310#5&1&UID4353");
+        assert!(r.title_bar && !r.system);
+        assert_eq!((r.resolution, r.fps, r.bitrate), (Some(1080), Some(60), Some(8)));
+        assert_eq!(r.system_volume, 40);
+        assert_eq!(r.exclude, ["discord", "spotify"]);
+        // Numbers as text are read too.
+        let r = recording("resolution = \"720\"\nfps = \"30\"\nbitrate = \"150\"");
+        assert_eq!((r.resolution, r.fps, r.bitrate), (Some(720), Some(30), Some(150)));
+    }
+
+    #[test]
+    fn recording_folder_rule() {
+        // Rule 1: as the screenshot folder.
+        let folder = |value: &str| recording(&format!("folder = {value}")).folder;
+        assert_eq!(folder("\"\""), "default");
+        assert_eq!(folder("\"Videos\""), "default");
+        assert_eq!(folder("7"), "default");
+        assert_eq!(folder("\"default\""), "default");
+    }
+
+    #[test]
+    fn recording_unknown_choices_take_their_default() {
+        // Rule 2.
+        let r = recording(
+            r#"
+            category = "video"
+            source = "window"
+            codec = "vp9"
+            resolution = 900
+            fps = 50
+            bitrate = 151
+            "#,
+        );
+        assert_eq!(
+            (r.category, r.source, r.codec),
+            (RecordCategory::Source, RecordSource::Device, RecordCodec::H264)
+        );
+        assert_eq!((r.resolution, r.fps, r.bitrate), (None, None, None));
+        let bitrate = |value: &str| recording(&format!("bitrate = {value}")).bitrate;
+        assert_eq!(bitrate("0"), None);
+        assert_eq!(bitrate("-5"), None);
+        assert_eq!(bitrate("1"), Some(1));
+        assert_eq!(bitrate("12.5"), None);
+        assert_eq!(bitrate("\"fast\""), None);
+        assert_eq!(bitrate("\"auto\""), None);
+        assert_eq!(recording("resolution = \"native\"").resolution, None);
+        assert_eq!(recording("fps = true").fps, None);
+        assert_eq!(recording("category = \"audio\"").category, RecordCategory::Audio);
+        assert_eq!(recording("codec = \"hevc\"").codec, RecordCodec::Hevc);
+    }
+
+    #[test]
+    fn recording_volumes_are_clamped() {
+        // Rule 3.
+        let volume = |value: &str| recording(&format!("system_volume = {value}")).system_volume;
+        assert_eq!(volume("150"), 100);
+        assert_eq!(volume("-3"), 0);
+        assert_eq!(volume("62.6"), 63);
+        assert_eq!(volume("\"loud\""), 100);
+        let source = |value: &str| {
+            recording(&format!(
+                "[[recording.sources]]\nkind = \"input\"\nid = \"a\"\nvolume = {value}"
+            ))
+            .sources[0]
+                .volume
+        };
+        assert_eq!(source("200"), 100);
+        assert_eq!(source("-1"), 0);
+        assert_eq!(source("30"), 30);
+        assert_eq!(source("false"), 100);
+    }
+
+    #[test]
+    fn recording_sources_rule() {
+        // Rule 4.
+        let mut text = String::from(
+            r#"
+            [[recording.sources]]
+            kind = "input"
+            id = "{0.0.1}.{card}"
+            name = "HDMI (ezcap)"
+            volume = 90
+            [[recording.sources]]
+            kind = "device"
+            id = "{0.0.2}.{mic}"
+            [[recording.sources]]
+            kind = "speaker"
+            id = "x"
+            [[recording.sources]]
+            kind = "input"
+            id = ""
+            [[recording.sources]]
+            kind = "app"
+            id = "spotify"
+            name = "Spotify"
+            [[recording.sources]]
+            kind = "input"
+            id = "{0.0.1}.{card}"
+            name = "again"
+            [[recording.sources]]
+            kind = "app"
+            id = "{0.0.1}.{card}"
+            name = "same id, other kind"
+            "#,
+        );
+        let r = read(&text).recording;
+        assert_eq!(
+            r.sources,
+            [
+                AudioSource {
+                    kind: AudioSourceKind::Input,
+                    id: "{0.0.1}.{card}".into(),
+                    name: "HDMI (ezcap)".into(),
+                    volume: 90
+                },
+                AudioSource {
+                    kind: AudioSourceKind::App,
+                    id: "spotify".into(),
+                    name: "Spotify".into(),
+                    volume: 100
+                },
+                AudioSource {
+                    kind: AudioSourceKind::App,
+                    id: "{0.0.1}.{card}".into(),
+                    name: "same id, other kind".into(),
+                    volume: 100
+                },
+            ]
+        );
+        for n in 0..6 {
+            text.push_str(&format!("[[recording.sources]]\nkind = \"input\"\nid = \"mic{n}\"\n"));
+        }
+        let sources = read(&text).recording.sources;
+        assert_eq!(sources.len(), RECORD_SOURCES_LIMIT);
+        assert_eq!(sources[6].id, "mic3");
+        // Not a list: none.
+        assert!(recording("sources = 3").sources.is_empty());
+    }
+
+    #[test]
+    fn recording_exclude_and_apps_rule() {
+        // Rule 5.
+        let r = recording(
+            r#"
+            exclude = ["Discord", "", "spotify", "DISCORD", 4]
+            [[recording.apps]]
+            key = "Spotify"
+            name = "Spotify"
+            [[recording.apps]]
+            key = ""
+            name = "Nothing"
+            [[recording.apps]]
+            key = "spotify"
+            name = "Again"
+            [[recording.apps]]
+            key = "chrome"
+            name = "Google Chrome"
+            "#,
+        );
+        assert_eq!(r.exclude, ["discord", "spotify"]);
+        assert_eq!(
+            r.apps,
+            [
+                KnownApp {
+                    key: "spotify".into(),
+                    name: "Spotify".into()
+                },
+                KnownApp {
+                    key: "chrome".into(),
+                    name: "Google Chrome".into()
+                },
+            ]
+        );
+        // Missing, empty or not a list: none.
+        assert!(recording("system = true").exclude.is_empty());
+        assert!(recording("exclude = []").exclude.is_empty());
+        assert!(recording("exclude = \"discord\"").exclude.is_empty());
+    }
+
+    #[test]
+    fn recording_screen_and_token_are_kept_as_text() {
+        // Rule 6.
+        let r = recording("screen = \"anything at all\"\nportal_token = \"not checked\"");
+        assert_eq!(
+            (r.screen.as_str(), r.portal_token.as_str()),
+            ("anything at all", "not checked")
+        );
+        assert_eq!(recording("screen = 5").screen, "");
+    }
+
+    #[test]
+    fn device_record_choices() {
+        let s = read(&format!(
+            "[devices.'{C920}']\nmode = \"auto-max-fps\"\nrecord_mode = \"1920x1080@30\"\nrecord_range = \"limited\""
+        ));
+        let device = s.device(C920).unwrap();
+        assert_eq!(device.record_mode, "1920x1080@30");
+        assert_eq!(device.record_range, ColorRange::Limited);
+        let s = read(&format!("[devices.'{C920}']\nrecord_range = \"half\"\nrecord_mode = 3"));
+        let device = s.device(C920).unwrap();
+        assert_eq!(
+            (device.record_mode.as_str(), device.record_range),
+            ("", ColorRange::Auto)
+        );
+
+        let mut s = Settings::default();
+        s.touch_device(C920, "C920").record_range = ColorRange::Full;
+        let mut table = Table::new();
+        s.write_into(&mut table);
+        let entry = &table["devices"][C920];
+        assert!(entry.get("record_mode").is_none());
+        assert_eq!(entry["record_range"].as_str(), Some("full"));
+        s.touch_device(C920, "C920").record_mode = "1280x720@60".into();
+        s.write_into(&mut table);
+        assert_eq!(table["devices"][C920]["record_mode"].as_str(), Some("1280x720@60"));
+        assert_eq!(Settings::read(&table, LANGUAGES), s);
+    }
+
+    #[test]
+    fn recording_round_trip_with_unknown_keys() {
+        let mut s = Settings::default();
+        let r = &mut s.recording;
+        r.folder = std::env::temp_dir().join("Rec").display().to_string();
+        r.category = RecordCategory::Audio;
+        r.source = RecordSource::Screen;
+        r.device = C920.into();
+        r.screen = r"\\?\DISPLAY#AOC2402".into();
+        r.portal_token = "token".into();
+        r.title_bar = true;
+        r.resolution = Some(1440);
+        r.fps = Some(120);
+        r.codec = RecordCodec::Hevc;
+        r.bitrate = Some(25);
+        r.system = false;
+        r.system_volume = 0;
+        r.exclude = Vec::new();
+        r.sources = vec![
+            AudioSource {
+                kind: AudioSourceKind::Input,
+                id: "{0.0.1}.{card}".into(),
+                name: "HDMI".into(),
+                volume: 80,
+            },
+            AudioSource {
+                kind: AudioSourceKind::App,
+                id: "spotify".into(),
+                name: "Spotify".into(),
+                volume: 0,
+            },
+        ];
+        r.apps = vec![KnownApp {
+            key: "spotify".into(),
+            name: "Spotify".into(),
+        }];
+        let mut table = parse("[recording]\nfuture = \"kept\"\nlater = { a = 1 }");
+        s.write_into(&mut table);
+        let written: Table = toml::to_string(&table).unwrap().parse().unwrap();
+        assert_eq!(written["recording"]["future"].as_str(), Some("kept"));
+        assert_eq!(written["recording"]["later"]["a"].as_integer(), Some(1));
+        assert_eq!(written["recording"]["resolution"].as_integer(), Some(1440));
+        assert_eq!(written["recording"]["bitrate"].as_integer(), Some(25));
+        assert_eq!(written["recording"]["sources"][1]["kind"].as_str(), Some("app"));
         assert_eq!(Settings::read(&written, LANGUAGES), s);
     }
 }

@@ -319,10 +319,17 @@ fn shorten(text: &str, sep: char) -> String {
     format!("{head}{sep}…{sep}{}", parts[tail_start..].join(&sep_text))
 }
 
+/// What a screenshot took: a frame the preview presents, or the recording's frame already in sRGB
+/// (recording FR-036, research R18).
+pub enum Image {
+    Frame(Arc<Frame>),
+    Still(capture::Still),
+}
+
 /// A taken frame for the worker (research R5).
 pub struct Job {
     pub serial: u64,
-    pub frame: Arc<Frame>,
+    pub frame: Image,
     /// From the request to the frame's hand-off.
     pub taken: Duration,
     /// Resolved from the settings when the frame was taken ([`folder`]).
@@ -401,16 +408,20 @@ fn process(job: Job, copy: &dyn Fn(u32, u32, Arc<[u8]>, Duration) -> Result<(), 
         time,
     } = job;
     let ms = |d: Duration| d.as_millis();
+    let (width, height, recording) = match &frame {
+        Image::Frame(frame) => (frame.width, frame.height, ""),
+        Image::Still(still) => (still.width, still.height, " (recording)"),
+    };
     let mut line = format!(
-        "screenshot {serial}: {}x{} taken +{} ms",
-        frame.width,
-        frame.height,
+        "screenshot {serial}{recording}: {width}x{height} taken +{} ms",
         ms(taken)
     );
     let at = Instant::now();
-    let still = capture::still(&frame);
-    // The frame's buffers go back to the pool now.
-    drop(frame);
+    let still = match frame {
+        // The frame's buffers go back to the pool once converted.
+        Image::Frame(frame) => capture::still(&frame),
+        Image::Still(still) => still,
+    };
     line += &format!(", rgb {} ms", ms(at.elapsed()));
 
     let at = Instant::now();
@@ -476,7 +487,7 @@ mod tests {
     fn job(serial: u64, folder: &Path) -> Job {
         Job {
             serial,
-            frame: frame(),
+            frame: Image::Frame(frame()),
             taken: Duration::from_millis(14),
             folder: folder.to_path_buf(),
             time: time(),
@@ -520,6 +531,32 @@ mod tests {
         let (w, h, rgba) = &copies[0];
         assert_eq!((*w, *h), (2, 2));
         assert_eq!(rgba[..8], [255, 0, 0, 255, 0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn a_recording_still_is_written_and_copied_as_it_is() {
+        // Recording FR-036: the recorder's frame comes already in sRGB.
+        let dir = tempfile::tempdir().unwrap();
+        let (copies, copy) = clipboard(true);
+        let still = capture::Still {
+            width: 2,
+            height: 1,
+            rgb: vec![10, 20, 30, 200, 210, 220],
+        };
+        let job = Job {
+            frame: Image::Still(still),
+            ..job(2, dir.path())
+        };
+        let written = process(job, &copy);
+        let file = dir.path().join("CapturaX 2026-11-22 09-05-07.png");
+        assert_eq!(written.saved, Ok(file.clone()));
+        let decoder = png::Decoder::new(io::BufReader::new(File::open(&file).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut rgb).unwrap();
+        assert_eq!(rgb, [10, 20, 30, 200, 210, 220]);
+        let copies = copies.lock().unwrap();
+        assert_eq!(copies[0], (2, 1, vec![10, 20, 30, 255, 200, 210, 220, 255]));
     }
 
     #[test]

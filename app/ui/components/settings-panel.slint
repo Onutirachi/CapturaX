@@ -1,15 +1,13 @@
-// The settings panel (FR-025, look FR-034): a raised panel centered over the dimmed video, opened
-// from the dock's settings button and closed with Esc, its close control or a click outside it;
-// the video keeps playing behind it. A column on the base tone runs its full height with the
-// settings icon and "Settings" at its top, then the categories with their icons; the chosen
-// one's rows fill the rest, the close control at its top right. In the compact layout the column
-// keeps only the icons, names in tooltips. Each change is reported to Rust, which saves it at
-// once (FR-029). The values live in the global `Prefs`, set by Rust.
+// The settings panel (FR-025, look FR-034), on the panel shell (panel-shell.slint): opened from
+// the dock's settings button and closed with Esc, its close control or a click outside it; the
+// video keeps playing behind it. The settings icon and "Settings" top its column; the chosen
+// category's rows fill the rest. Each change is reported to Rust, which saves it at once
+// (FR-029). The values live in the global `Prefs`, set by Rust.
 import { Theme } from "../theme.slint";
 import { Texts } from "../texts.slint";
 import { Toggle } from "toggle.slint";
 import { Tooltips, Side } from "tooltip.slint";
-import { Raised } from "raised.slint";
+import { PanelShell } from "panel-shell.slint";
 import { IconButton } from "icon-button.slint";
 import { FocusRing, Input } from "focus-ring.slint";
 import { Select } from "select.slint";
@@ -17,6 +15,7 @@ import { MenuItem } from "menu.slint";
 import { Segmented } from "segmented.slint";
 import { Tag } from "tag.slint";
 import { ActionButton } from "action-button.slint";
+import { Rows, Row, Tabs } from "panel-rows.slint";
 
 // One audio endpoint in the Audio category (preview audio FR-014), set by Rust.
 export struct AudioEndpointRow {
@@ -52,6 +51,9 @@ export global Prefs {
     // when the panel closes); Rust sets Folders before opening it from a notice's **Settings**
     // (screenshot FR-008).
     in-out property <Category> settings-category: Category.general;
+    // The folder row a notice's **Settings** lit (0 Screenshots, 1 Recordings, -1 none), until the
+    // pointer passes over it or the panel closes (recording FR-035b).
+    in-out property <int> folder-flag: -1;
     in-out property <bool> start-fullscreen;
     in-out property <bool> keep-in-tray;
     in-out property <bool> start-with-system;
@@ -97,17 +99,26 @@ export global Prefs {
     callback hotkey-cancel();
     callback hotkey-clear(string);
     callback hotkey-reset(string);
-    // The Folders category (screenshot FR-020): the folder shortened, its full path, the
-    // default folder shortened (Reset's tooltip), whether the default is in use (no Reset), and
-    // whether the last Change found no folder dialog (Linux without the portal).
+    // The Folders category (screenshot FR-020, recording FR-033), for each folder: the folder
+    // shortened, its full path, the default folder shortened (Reset's tooltip) and whether the
+    // default is in use (no Reset); and whether the last Change found no folder dialog (Linux
+    // without the portal), shown under the row whose Change it was (0 Screenshots, 1 Recordings).
     in property <string> screenshot-folder;
     in property <string> screenshot-folder-path;
     in property <string> screenshot-default-folder;
     in property <bool> screenshot-folder-is-default: true;
-    in-out property <bool> folder-picker-missing;
     callback screenshot-folder-change();
     callback screenshot-folder-open();
     callback screenshot-folder-reset();
+    in property <string> recording-folder;
+    in property <string> recording-folder-path;
+    in property <string> recording-default-folder;
+    in property <bool> recording-folder-is-default: true;
+    callback recording-folder-change();
+    callback recording-folder-open();
+    callback recording-folder-reset();
+    in-out property <bool> folder-picker-missing;
+    in property <int> folder-picker-row;
     callback background-changed(int);
     callback watermark-changed(bool);
     callback shadow-changed(int);
@@ -128,150 +139,6 @@ export global Prefs {
 struct CategoryEntry {
     id: Category,
     icon: image,
-}
-
-// One category in the column: its icon and name, tinted with the soft accent while chosen, as a
-// toggled tool button (the dock's settings button). Compact, only the icon, with the name in a
-// tooltip (after 500 ms of hover, or at once on keyboard focus). A click, Enter or Space chooses
-// it.
-component CategoryItem inherits Rectangle {
-    in property <Category> id;
-    in property <image> icon;
-    in property <bool> selected;
-    in property <bool> compact;
-    callback chosen();
-
-    // Created with the panel or when the layout switches: the chosen category takes the focus, so
-    // the keyboard starts inside the panel (the ring shows only after a key).
-    init => {
-        if (root.selected) {
-            focus.focus();
-        }
-    }
-
-    property <string> text: root.id == Category.general ? @tr("General")
-        : root.id == Category.appearance ? @tr("Appearance")
-        : root.id == Category.preview ? @tr("Preview")
-        : root.id == Category.audio ? @tr("Audio")
-        : root.id == Category.folders ? @tr("Folders")
-        : root.id == Category.hotkeys ? @tr("Hotkeys")
-        : @tr("About");
-
-    // The token of the tooltip shown, 0 when none.
-    property <int> tip;
-    // Its tooltip still shows: a size change or another control's tooltip hides it without telling.
-    property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
-    property <bool> wants-tip: root.compact && (area.has-hover || (focus.has-focus && Input.keyboard));
-    property <color> ink: root.selected ? Theme.c.accent-text : area.has-hover ? Theme.c.text : Theme.c.text-muted;
-
-    height: 44px;
-    border-radius: 12px;
-    background: root.selected ? Theme.c.accent-soft : area.has-hover ? Theme.c.hover : transparent;
-    animate background { duration: Theme.quick; }
-
-    accessible-role: AccessibleRole.tab;
-    accessible-label: root.text;
-    accessible-item-selectable: true;
-    accessible-item-selected: root.selected;
-    accessible-action-default => { root.chosen(); }
-
-    forward-focus: focus;
-
-    function show-tip() {
-        root.tip = Tooltips.show(root.text, Side.right,
-            root.absolute-position.x, root.absolute-position.y, root.width, root.height);
-    }
-
-    // A language switch changes the text of a tooltip that shows (FR-024).
-    changed text => {
-        if (root.tip-shown) {
-            root.show-tip();
-        }
-    }
-
-    changed wants-tip => {
-        if (!self.wants-tip) {
-            Tooltips.hide(root.tip);
-            root.tip = 0;
-        } else if (focus.has-focus && !area.has-hover) {
-            root.show-tip();
-        }
-    }
-
-    Image {
-        x: root.compact ? (parent.width - self.width) / 2 : Theme.gap-m;
-        width: 20px;
-        height: 20px;
-        source: root.icon;
-        colorize: root.ink;
-    }
-
-    if !root.compact: Text {
-        x: Theme.gap-m + 20px + Theme.gap-m;
-        width: parent.width - self.x - Theme.gap-m;
-        text: root.text;
-        color: root.ink;
-        font-size: 15px;
-        font-weight: root.selected ? 600 : 500;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-
-    area := TouchArea {
-        clicked => { root.chosen(); }
-    }
-
-    focus := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
-            if (event.text == Key.Return || event.text == Key.Space) {
-                root.chosen();
-                return accept;
-            }
-            reject
-        }
-    }
-
-    Timer {
-        interval: 500ms;
-        running: area.has-hover && !root.tip-shown && root.wants-tip;
-        triggered => { root.show-tip(); }
-    }
-
-    FocusRing {
-        focused: focus.has-focus;
-        radius: root.border-radius;
-    }
-}
-
-// The measures every setting row shares (FR-034, the approved mockup page).
-global Rows {
-    out property <length> height: 58px;
-    // The rows run the content's full width (the hover gradient reaches both edges); their text
-    // and controls keep this distance from them.
-    out property <length> pad: 24px;
-    out property <length> text: 15px;
-}
-
-// A setting row: no outline, a hairline under it (none under the category's last row), the soft
-// accent gradient while the pointer is over it.
-component Row inherits Rectangle {
-    in property <bool> hovered;
-    in property <bool> last;
-
-    Rectangle {
-        background: @linear-gradient(90deg, Theme.c.accent-soft 0%, Theme.c.accent-soft.transparentize(1) 75%);
-        opacity: root.hovered ? 1 : 0;
-        animate opacity { duration: Theme.quick; }
-    }
-
-    if !root.last: Rectangle {
-        y: parent.height - self.height;
-        height: 1px;
-        background: Theme.c.hover;
-    }
-
-    @children
 }
 
 // One setting: its name and a switch; a click anywhere on the row flips it.
@@ -484,105 +351,6 @@ component Heading inherits VerticalLayout {
     }
 }
 
-// Tabs over a list (the Audio category's Inputs and Outputs): the names in a row, the chosen one
-// in the text tone over an accent bar, a hairline under them all. One Tab stop; Left and Right
-// (Home, End too) switch; a click chooses a tab.
-component Tabs inherits Rectangle {
-    in property <[string]> tabs;
-    in-out property <int> current;
-    // What the tabs choose between, for screen readers.
-    in property <string> label;
-    // False keeps it out of the Tab order (another category shows).
-    in property <bool> focusable: true;
-
-    function choose(index: int) {
-        if (index >= 0 && index < root.tabs.length) {
-            root.current = index;
-        }
-    }
-
-    height: 40px;
-    accessible-role: tab-list;
-    accessible-label: root.label;
-    forward-focus: focus;
-
-    focus := FocusScope {
-        enabled: root.focusable;
-        focus-on-click: false;
-        key-pressed(event) => {
-            if (event.text == Key.LeftArrow) {
-                root.choose(root.current - 1);
-                return accept;
-            }
-            if (event.text == Key.RightArrow) {
-                root.choose(root.current + 1);
-                return accept;
-            }
-            if (event.text == Key.Home) {
-                root.choose(0);
-                return accept;
-            }
-            if (event.text == Key.End) {
-                root.choose(root.tabs.length - 1);
-                return accept;
-            }
-            reject
-        }
-    }
-
-    Rectangle {
-        x: Rows.pad;
-        y: parent.height - 1px;
-        width: parent.width - 2 * Rows.pad;
-        height: 1px;
-        background: Theme.c.hover;
-    }
-
-    HorizontalLayout {
-        x: Rows.pad - 12px;
-        alignment: start;
-
-        for tab[index] in root.tabs: cell := Rectangle {
-            property <bool> chosen: index == root.current;
-
-            accessible-role: AccessibleRole.tab;
-            accessible-label: tab;
-            accessible-item-selected: self.chosen;
-            accessible-item-selectable: true;
-
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-
-                Text {
-                    text: tab;
-                    color: cell.chosen || area.has-hover ? Theme.c.text : Theme.c.text-muted;
-                    font-size: Theme.text-m;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-            }
-
-            Rectangle {
-                y: parent.height - self.height;
-                height: 2px;
-                background: Theme.c.accent;
-                opacity: parent.chosen ? 1 : 0;
-                animate opacity { duration: Theme.quick; }
-            }
-
-            area := TouchArea {
-                clicked => { root.choose(index); }
-            }
-        }
-    }
-
-    FocusRing {
-        focused: focus.has-focus;
-        radius: 8px;
-    }
-}
-
 // The column headers over the endpoint list: the device's name, the Exclusive switch.
 component ColumnHeads inherits HorizontalLayout {
     padding-left: Rows.pad;
@@ -739,23 +507,38 @@ component HotkeyRow inherits Row {
     }
 }
 
-// A folder of the Folders category (screenshot FR-020; spec #9 adds the recordings one): its name, under it the folder shortened (the full
+// A folder of the Folders category (screenshot FR-020, recording FR-033): its name, under it the folder shortened (the full
 // path in a tooltip after 500 ms of hover on it) or why Change did nothing; then **Change** (the
 // system's folder dialog), **Open** (the file manager on it) and **Reset** while a folder other
 // than the default is set. Reset keeps its place when hidden, so the buttons do not move.
 component FolderRow inherits Row {
+    in property <string> name;
+    in property <string> folder;
+    in property <string> folder-path;
+    in property <string> default-folder;
+    in property <bool> is-default: true;
+    in property <bool> picker-missing;
+    // Its number for `Prefs.folder-flag`.
+    in property <int> flag-index: -1;
     callback change();
     callback open();
     callback reset();
+
+    flagged: root.flag-index >= 0 && Prefs.folder-flag == root.flag-index;
+    changed hovered => {
+        if (self.hovered && self.flagged) {
+            Prefs.folder-flag = -1;
+        }
+    }
 
     // The token of the tooltip shown, 0 when none.
     property <int> tip;
     // Its tooltip still shows: a size change or another control's tooltip hides it without telling.
     property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
-    property <bool> wants-tip: path-area.has-hover && Prefs.screenshot-folder-path != "";
+    property <bool> wants-tip: path-area.has-hover && root.folder-path != "";
 
     function show-tip() {
-        root.tip = Tooltips.show(Prefs.screenshot-folder-path, Side.top,
+        root.tip = Tooltips.show(root.folder-path, Side.top,
             path.absolute-position.x, path.absolute-position.y, path.width, path.height);
     }
 
@@ -784,23 +567,23 @@ component FolderRow inherits Row {
             spacing: 4px;
 
             Text {
-                text: @tr("Screenshots");
+                text: root.name;
                 color: Theme.c.text;
                 font-size: Rows.text;
                 wrap: word-wrap;
             }
 
             path := Text {
-                text: Prefs.screenshot-folder;
+                text: root.folder;
                 color: Theme.c.text-muted;
                 font-size: Theme.text-m;
                 overflow: elide;
-                accessible-description: Prefs.screenshot-folder-path;
+                accessible-description: root.folder-path;
 
                 path-area := TouchArea { }
             }
 
-            if Prefs.folder-picker-missing: Text {
+            if root.picker-missing: Text {
                 text: @tr("No folder picker on this desktop");
                 color: Theme.c.warn;
                 font-size: Theme.text-m;
@@ -832,19 +615,15 @@ component FolderRow inherits Row {
             icon-size: 18px;
             filled: true;
             icon: @image-url("../assets/icons/arrow_back_up.svg");
-            tooltip: @tr("Reset to {}", Prefs.screenshot-default-folder);
-            visible: !Prefs.screenshot-folder-is-default;
+            tooltip: @tr("Reset to {}", root.default-folder);
+            visible: !root.is-default;
             focusable: self.visible;
             clicked => { root.reset(); }
         }
     }
 }
 
-export component SettingsPanel inherits Raised {
-    // The compact layout (FR-009): the column keeps only the icons.
-    in property <bool> compact;
-    callback close();
-
+export component SettingsPanel inherits PanelShell {
     // Created each time the panel opens (`if` in main.slint).
     init => { Prefs.opened(); }
 
@@ -877,80 +656,27 @@ export component SettingsPanel inherits Raised {
         Prefs.hotkeys-desktop-dialog-missing = false;
     }
 
-    // The category column runs the panel's full height on the base tone (FR-034).
-    property <length> nav-pad: 10px;
-    property <length> nav-width: root.compact ? 44px + 2 * root.nav-pad : 210px;
-    // Where the rows start: under the close control.
-    property <length> content-y: 52px;
-
-    fill: Theme.c.raised;
-    accessible-role: groupbox;
-    accessible-label: @tr("Settings");
-
-    // Clicks on the panel stay on it.
-    TouchArea { }
-
-    // The categories come first in the focus order, then the rows, then the close control.
-    Rectangle {
-        x: 0;
-        y: 0;
-        width: root.nav-width;
-        height: root.height;
-        border-top-left-radius: root.radius;
-        border-bottom-left-radius: root.radius;
-        background: Theme.c.base;
-
-        VerticalLayout {
-            padding: root.nav-pad;
-            spacing: 4px;
-            alignment: start;
-
-            // The panel's title; compact, only its icon.
-            HorizontalLayout {
-                padding-left: root.compact ? (44px - 22px) / 2 : 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 16px;
-                spacing: 10px;
-
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 0;
-                    Image {
-                        width: 22px;
-                        height: 22px;
-                        source: @image-url("../assets/icons/settings.svg");
-                        colorize: Theme.c.text;
-                        accessible-role: none;
-                    }
-                }
-
-                if !root.compact: Text {
-                    text: @tr("Settings");
-                    color: Theme.c.text;
-                    font-size: Theme.text-l;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    accessible-role: none;
-                }
-            }
-
-            for entry in root.categories: CategoryItem {
-                id: entry.id;
-                icon: entry.icon;
-                compact: root.compact;
-                selected: entry.id == root.category;
-                chosen => { root.category = entry.id; }
-            }
-        }
+    icon: @image-url("../assets/icons/settings.svg");
+    title: @tr("Settings");
+    category-count: root.categories.length;
+    category-icon(index) => { root.categories[index].icon }
+    category-name(index) => {
+        root.categories[index].id == Category.general ? @tr("General")
+            : root.categories[index].id == Category.appearance ? @tr("Appearance")
+            : root.categories[index].id == Category.preview ? @tr("Preview")
+            : root.categories[index].id == Category.audio ? @tr("Audio")
+            : root.categories[index].id == Category.folders ? @tr("Folders")
+            : root.categories[index].id == Category.hotkeys ? @tr("Hotkeys")
+            : @tr("About")
     }
+    category-selected(index) => { root.categories[index].id == root.category }
+    category-chosen(index) => { root.category = root.categories[index].id; }
 
     // The Audio category's heading, tabs and column headers stay while its rows scroll.
     audio-head := VerticalLayout {
-        x: root.nav-width;
+        x: 0;
         y: root.content-y;
-        width: root.width - root.nav-width;
+        width: root.content-width;
         height: root.category == Category.audio ? self.preferred-height : 0;
         visible: root.category == Category.audio;
 
@@ -971,9 +697,9 @@ export component SettingsPanel inherits Raised {
 
     // The rows run the content's full width; their own padding keeps the text off the edges.
     rows := Flickable {
-        x: root.nav-width;
+        x: 0;
         y: root.content-y + audio-head.height;
-        width: root.width - root.nav-width;
+        width: root.content-width;
         height: root.height - self.y;
         content-height: max(self.height, content.preferred-height);
 
@@ -1090,11 +816,33 @@ export component SettingsPanel inherits Raised {
                 }
             }
 
-            if root.category == Category.folders: FolderRow {
-                last: true;
-                change => { Prefs.screenshot-folder-change(); }
-                open => { Prefs.screenshot-folder-open(); }
-                reset => { Prefs.screenshot-folder-reset(); }
+            if root.category == Category.folders: VerticalLayout {
+                FolderRow {
+                    flag-index: 0;
+                    name: @tr("Screenshots");
+                    folder: Prefs.screenshot-folder;
+                    folder-path: Prefs.screenshot-folder-path;
+                    default-folder: Prefs.screenshot-default-folder;
+                    is-default: Prefs.screenshot-folder-is-default;
+                    picker-missing: Prefs.folder-picker-missing && Prefs.folder-picker-row == 0;
+                    change => { Prefs.screenshot-folder-change(); }
+                    open => { Prefs.screenshot-folder-open(); }
+                    reset => { Prefs.screenshot-folder-reset(); }
+                }
+
+                FolderRow {
+                    last: true;
+                    flag-index: 1;
+                    name: @tr("Recordings");
+                    folder: Prefs.recording-folder;
+                    folder-path: Prefs.recording-folder-path;
+                    default-folder: Prefs.recording-default-folder;
+                    is-default: Prefs.recording-folder-is-default;
+                    picker-missing: Prefs.folder-picker-missing && Prefs.folder-picker-row == 1;
+                    change => { Prefs.recording-folder-change(); }
+                    open => { Prefs.recording-folder-open(); }
+                    reset => { Prefs.recording-folder-reset(); }
+                }
             }
 
             // Where global keys cannot work (Wayland without the portal, FR-012).
@@ -1166,24 +914,12 @@ export component SettingsPanel inherits Raised {
     // radius above the panel's bottom, clear of the rounded corner.
     if rows.content-height > rows.height: Rectangle {
         property <length> track: rows.height - Theme.gap-s - root.radius;
-        x: root.width - self.width - 6px;
+        x: root.content-width - self.width - 6px;
         y: rows.y + Theme.gap-s
             + (self.track - self.height) * (-rows.content-y / (rows.content-height - rows.height));
         width: 4px;
         height: max(24px, self.track * rows.height / rows.content-height);
         border-radius: self.width / 2;
         background: Theme.c.text-faint;
-    }
-
-    // Last, so it is last in the focus order: the close control at the content's top right.
-    IconButton {
-        x: root.width - self.width - 8px;
-        y: 8px;
-        size: 36px;
-        icon-size: 18px;
-        icon: @image-url("../assets/icons/close.svg");
-        tooltip: @tr("Close (Esc)");
-        tooltip-side: Side.bottom;
-        clicked => { root.close(); }
     }
 }

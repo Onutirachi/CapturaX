@@ -1,0 +1,427 @@
+// The sheets over the Record panel's Audio category (recording FR-016, FR-017, FR-020; the mockup
+// page "CapturaX Adicionar Fontes"): one frame (heading, line, list, footer with Done) for **Add
+// device**, **Add app** and **Choose apps**, their rows, and a source's icon: an app's image, else
+// a tile with its name's first letter, or the microphone for an input.
+import { Theme } from "../theme.slint";
+import { Rows, Row } from "panel-rows.slint";
+import { Tag } from "tag.slint";
+import { FocusRing } from "focus-ring.slint";
+import { ActionButton } from "action-button.slint";
+import { Toggle } from "toggle.slint";
+
+// An app without an icon of its own (FR-016): a gray tile (the tags' neutral) with its name's
+// first letter.
+export component LetterTile inherits Rectangle {
+    in property <length> size: 24px;
+    in property <string> letter;
+
+    width: root.size;
+    height: root.size;
+    border-radius: root.size * 0.25;
+    background: Theme.c.tag-custom;
+    accessible-role: none;
+
+    Text {
+        text: root.letter;
+        color: #ffffff;
+        font-size: root.size * 0.55;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A source's icon (FR-016): an input the microphone; an app its image, else its letter tile.
+export component SourceIcon inherits Rectangle {
+    in property <bool> input;
+    in property <image> icon;
+    in property <string> letter;
+    in property <length> size: 24px;
+
+    width: root.size;
+    height: root.size;
+    accessible-role: none;
+
+    if root.input: Image {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("../assets/icons/microphone.svg");
+        colorize: Theme.c.text-muted;
+    }
+
+    if !root.input && root.icon.width > 0: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.icon;
+    }
+
+    if !root.input && root.icon.width == 0 && root.letter != "": LetterTile {
+        size: root.size;
+        letter: root.letter;
+    }
+}
+
+// A row of a sheet, set by Rust (app/src/app/record_audio.rs): its name and icon; an app's state
+// (`playing`, `open`, `closed`, empty for an input); `added` when it is in the list already (in
+// Choose apps: the app has its own track); `in-system`, Choose apps' switch.
+export struct AudioSheetRow {
+    name: string,
+    input: bool,
+    icon: image,
+    letter: string,
+    state: string,
+    added: bool,
+    in-system: bool,
+}
+
+// An app's state tag (FR-017, FR-020).
+component StateTag inherits VerticalLayout {
+    in property <string> state;
+
+    alignment: center;
+
+    Tag {
+        // "Open" is also a verb elsewhere: the app states have their own context.
+        value: root.state == "playing" ? @tr("app state" => "Playing")
+            : root.state == "open" ? @tr("app state" => "Open") : @tr("app state" => "Closed");
+        kind: root.state == "playing" ? "accent" : root.state == "open" ? "rate" : "faint";
+    }
+}
+
+// A row of the Add sheets: a click (or Enter, Space) adds it, or takes it out when it is in the
+// list (its check). `enabled` false locks it; `full` (8 sources) only stops adding.
+component SheetItem inherits Row {
+    in property <AudioSheetRow> item;
+    in property <bool> enabled;
+    in property <bool> full;
+    callback picked();
+
+    property <bool> clickable: root.enabled && (root.item.added || !root.full);
+
+    height: Rows.height;
+    hovered: root.clickable && area.has-hover;
+    accessible-role: checkbox;
+    accessible-checked: root.item.added;
+    accessible-label: root.item.name;
+    accessible-enabled: root.clickable;
+    accessible-action-default => { root.picked(); }
+    forward-focus: focus;
+
+    area := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: root.clickable ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.picked(); }
+    }
+
+    focus := FocusScope {
+        enabled: root.clickable;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            SourceIcon {
+                input: root.item.input;
+                icon: root.item.icon;
+                letter: root.item.letter;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.name;
+            color: Theme.c.text;
+            font-size: Rows.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+
+            if root.item.state != "": StateTag {
+                state: root.item.state;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            width: 20px;
+
+            if root.item.added: Image {
+                width: 20px;
+                height: 20px;
+                source: @image-url("../assets/icons/check.svg");
+                colorize: Theme.c.accent-text;
+                accessible-role: none;
+            }
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: Theme.radius-s;
+        offset: -Theme.focus-ring;
+    }
+}
+
+// A row of Choose apps (FR-020): the app's icon and name, its tags (**Own track** when it has a
+// source of its own, then its state) and its switch (on: in System); an app with its own track has
+// its switch off and disabled. Locked while recording (FR-004).
+component SwitchItem inherits Row {
+    in property <AudioSheetRow> item;
+    in property <bool> enabled;
+    callback switched(bool);
+
+    height: Rows.height;
+    hovered: area.has-hover;
+    forward-focus: toggle;
+
+    area := TouchArea {}
+
+    HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            SourceIcon {
+                input: false;
+                icon: root.item.icon;
+                letter: root.item.letter;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.name;
+            color: Theme.c.text;
+            font-size: Rows.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+
+            if root.item.added: VerticalLayout {
+                alignment: center;
+                Tag {
+                    value: @tr("Own track");
+                    kind: "custom";
+                }
+            }
+
+            if root.item.state != "": StateTag {
+                state: root.item.state;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            toggle := Toggle {
+                held: true;
+                checked: root.item.in-system && !root.item.added;
+                enabled: root.enabled && !root.item.added;
+                label: root.item.name;
+                toggled(on) => { root.switched(on); }
+            }
+        }
+    }
+}
+
+// The executable field of Add app and Choose apps (FR-017, FR-020): a name or a path; Enter adds.
+component ExecutableField inherits Rectangle {
+    in property <bool> enabled;
+    in-out property <string> text;
+    callback accepted();
+
+    height: 36px;
+    border-radius: Theme.radius-s;
+    background: Theme.c.top;
+    opacity: root.enabled ? 1 : 0.45;
+    forward-focus: input;
+
+    if root.text == "": Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: @tr("Executable or path, e.g. game.exe");
+        color: Theme.c.text-faint;
+        font-size: Theme.text-m;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text <=> root.text;
+        enabled: root.enabled;
+        color: Theme.c.text;
+        font-size: Theme.text-m;
+        vertical-alignment: center;
+        single-line: true;
+        accessible-label: @tr("Executable or path, e.g. game.exe");
+        accepted => { root.accepted(); }
+    }
+
+    FocusRing {
+        focused: input.has-focus;
+        radius: Theme.radius-s;
+    }
+}
+
+// A sheet over the Audio category: its heading and line, the "Up to 8 sources" line when full,
+// the rows, and the footer (the executable field with Browse… and Add when `field`, then Done).
+export component AudioSheet inherits Rectangle {
+    in property <string> heading;
+    in property <string> line;
+    in property <[AudioSheetRow]> rows;
+    in property <bool> full;
+    // The panel's corner radius: the sheet covers its right corners.
+    in property <length> corner;
+    // False while recording (FR-004): nothing is added.
+    in property <bool> enabled: true;
+    in property <bool> field;
+    // Choose apps: the rows have switches instead of checks (`switched`), and nothing is full.
+    in property <bool> switches;
+    // The space above the heading (under the panel's close control) and the footer's height.
+    in property <length> top: 52px;
+    in property <length> footer-height: 72px;
+    callback picked(int);
+    callback switched(int, bool);
+    callback typed(string);
+    callback browse();
+    callback done();
+
+    property <string> entry;
+
+    background: Theme.c.raised;
+    border-top-right-radius: root.corner;
+    border-bottom-right-radius: root.corner;
+    forward-focus: done-button;
+
+    // Clicks do not reach the list behind.
+    TouchArea {}
+
+    Flickable {
+        y: root.top;
+        width: parent.width;
+        height: parent.height - root.top - root.footer-height;
+        content-height: max(self.height, list.preferred-height);
+
+        list := VerticalLayout {
+            alignment: start;
+            padding-bottom: 16px;
+
+            VerticalLayout {
+                padding-left: Rows.pad;
+                padding-right: Rows.pad;
+                padding-bottom: 10px;
+                spacing: 4px;
+
+                Text {
+                    text: root.heading;
+                    color: Theme.c.text;
+                    font-size: Rows.text;
+                    font-weight: 600;
+                    accessible-role: none;
+                }
+
+                Text {
+                    text: root.line;
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    wrap: word-wrap;
+                }
+
+                if root.full && !root.switches: Text {
+                    text: @tr("Up to 8 sources counting System.");
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                }
+            }
+
+            for row[index] in root.switches ? [] : root.rows: SheetItem {
+                item: row;
+                enabled: root.enabled;
+                full: root.full;
+                last: index == root.rows.length - 1;
+                picked => { root.picked(index); }
+            }
+
+            for row[index] in root.switches ? root.rows : []: SwitchItem {
+                item: row;
+                enabled: root.enabled;
+                last: index == root.rows.length - 1;
+                switched(on) => { root.switched(index, on); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        y: parent.height - root.footer-height;
+        height: root.footer-height;
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        padding-top: 10px;
+        padding-bottom: 18px;
+        spacing: 6px;
+
+        if root.field: ExecutableField {
+            horizontal-stretch: 1;
+            enabled: root.enabled && (root.switches || !root.full);
+            text <=> root.entry;
+            accepted => {
+                if (root.entry != "") {
+                    root.typed(root.entry);
+                    root.entry = "";
+                }
+            }
+        }
+
+        if root.field: ActionButton {
+            label: @tr("Browse…");
+            enabled: root.enabled && (root.switches || !root.full);
+            clicked => { root.browse(); }
+        }
+
+        if root.field: ActionButton {
+            label: @tr("Add");
+            enabled: root.enabled && (root.switches || !root.full) && root.entry != "";
+            clicked => {
+                root.typed(root.entry);
+                root.entry = "";
+            }
+        }
+
+        if !root.field: Rectangle { horizontal-stretch: 1; }
+
+        done-button := ActionButton {
+            label: @tr("Done");
+            primary: true;
+            clicked => { root.done(); }
+        }
+    }
+}

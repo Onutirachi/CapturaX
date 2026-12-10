@@ -2,7 +2,8 @@
 // two or three short options, the chosen segment filled with the accent (maintainer, 2026-11-07:
 // no dot), 40 px tall like every settings control (FR-034), corners like the dropdowns rather
 // than a full pill. One Tab stop; Left and Right (Up, Down, Home, End too) move the
-// choice; a click picks a segment. Read as a radio group of radio buttons.
+// choice; a click picks a segment. Read as a radio group of radio buttons. Disabled, it dims and
+// takes no click or key (the Record panel's Quality while locked, recording FR-004, FR-024).
 import { Theme } from "../theme.slint";
 import { FocusRing } from "focus-ring.slint";
 
@@ -15,11 +16,12 @@ export component Segmented inherits Rectangle {
     in property <string> description;
     // False keeps it out of the Tab order.
     in property <bool> focusable: true;
+    in property <bool> enabled: true;
     out property <bool> has-focus: focus.has-focus;
     callback selected(int);
 
     function choose(index: int) {
-        if (index >= 0 && index < root.options.length && index != root.current) {
+        if (root.enabled && index >= 0 && index < root.options.length && index != root.current) {
             root.current = index;
             root.selected(index);
         }
@@ -28,14 +30,16 @@ export component Segmented inherits Rectangle {
     height: 40px;
     border-radius: 12px;
     background: Theme.c.base;
+    opacity: root.enabled ? 1 : 0.55;
     accessible-role: radio-group;
+    accessible-enabled: root.enabled;
     accessible-label: root.label;
     accessible-description: root.description;
 
     forward-focus: focus;
 
     focus := FocusScope {
-        enabled: root.focusable;
+        enabled: root.focusable && root.enabled;
         focus-on-click: false;
         key-pressed(event) => {
             if (event.text == Key.RightArrow || event.text == Key.DownArrow) {
@@ -65,8 +69,8 @@ export component Segmented inherits Rectangle {
         for option[i] in root.options: segment := Rectangle {
             property <bool> chosen: i == root.current;
             border-radius: 9px;
-            background: self.chosen ? (area.has-hover ? Theme.c.accent-hover : Theme.c.accent)
-                : area.has-hover ? Theme.c.hover : transparent;
+            background: self.chosen ? (area.has-hover && root.enabled ? Theme.c.accent-hover : Theme.c.accent)
+                : area.has-hover && root.enabled ? Theme.c.hover : transparent;
             animate background { duration: Theme.quick; }
             accessible-role: radio-button;
             accessible-label: option;
@@ -75,6 +79,7 @@ export component Segmented inherits Rectangle {
             accessible-action-default => { root.choose(i); }
 
             area := TouchArea {
+                enabled: root.enabled;
                 clicked => { root.choose(i); }
             }
 

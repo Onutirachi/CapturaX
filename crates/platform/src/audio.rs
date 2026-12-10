@@ -9,9 +9,16 @@
 //! The platform layer does not know the bridge (`crates/audio`): a session hands the input's
 //! samples to [`Samples::on_input`] and asks [`Samples::fill`] for the output's, both on the
 //! audio threads; the app connects them to its bridge.
+//!
+//! A [`Capture`] is the recording's own stream (recording research R12): an input alone, shared,
+//! on the session's machinery (Windows its `audio-in` thread, Linux an input stream outside the
+//! preview's group), handing its samples to [`CaptureSamples::on_samples`]; or System or an app,
+//! on Windows one process-loopback stream per app (research R10).
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use crate::os;
 
@@ -129,6 +136,8 @@ pub enum AudioError {
     Blocked,
     /// The device accepts no format the app can use.
     Format,
+    /// This kind of capture is not available here (yet).
+    Unsupported,
     /// Anything else, with the system's text.
     Failed(String),
 }
@@ -140,6 +149,7 @@ impl fmt::Display for AudioError {
             Self::InUse => f.write_str("another app is using the device"),
             Self::Blocked => f.write_str("the microphone privacy switch blocks the device"),
             Self::Format => f.write_str("no usable format"),
+            Self::Unsupported => f.write_str("not supported"),
             Self::Failed(text) => f.write_str(text),
         }
     }
@@ -243,8 +253,11 @@ pub enum SessionEvent {
 /// return quickly and never block. The `format` of a call is the samples' own: on Windows the
 /// device's, on Linux the graph's rate and the device's channels with `f32` as the sample format.
 pub trait Samples: Send + Sync {
-    /// The input's samples, `f32` interleaved in `format`'s rate and channels.
-    fn on_input(&self, samples: &[f32], format: Format);
+    /// The input's samples, `f32` interleaved in `format`'s rate and channels. `captured` is
+    /// when the first of them was captured (recording research R2): Windows the QPC position
+    /// `IAudioCaptureClient::GetBuffer` gives; Linux `pw_stream_get_time`'s `now` minus its
+    /// delay; the call's own time when the system does not say.
+    fn on_input(&self, samples: &[f32], format: Format, captured: Instant);
     /// Fills the output's samples, `f32` interleaved in `format`'s rate and channels; silence is
     /// zeros.
     fn fill(&self, out: &mut [f32], format: Format);
@@ -298,6 +311,168 @@ impl Drop for Session {
     }
 }
 
+/// Whether a [`CaptureTarget::System`] capture comes in parts: Windows one per app (research
+/// R10); Linux one stream from the app's own sink (R11). An app's capture always does.
+pub const SYSTEM_IN_PARTS: bool = cfg!(windows);
+
+/// What a capture records (recording contracts/platform.md "Audio capture").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaptureTarget {
+    /// An audio input endpoint by id, shared mode.
+    Input(String),
+    /// Every app except these keys (and CapturaX). Windows: one process-loopback stream per app,
+    /// each a part (research R10); Linux: one stream from the app's own sink (R11).
+    System { exclude: Vec<String> },
+    /// One app by key: Windows one part per process tree of the app; Linux one part, the app's
+    /// nodes summed in its own sink.
+    App(String),
+}
+
+/// What a capture reports, from its own threads.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CaptureEvent {
+    /// The stream opened; samples flow. `format` is what the device runs in; each
+    /// [`CaptureSamples::on_samples`] call carries the samples' own. System and App on Windows:
+    /// the capture is ready (what each part asks for), and parts follow as apps play.
+    Opened {
+        format: Format,
+    },
+    /// System and App on Windows: a stream for one process tree joined or left; `part` in
+    /// [`CaptureSamples::on_samples`] names it. Parts are never reused; none is removed by the
+    /// capture's close (`Closed` ends them all).
+    PartAdded(u64),
+    PartRemoved(u64),
+    /// The stream could not open or stopped (the device left: [`AudioError::Gone`]). It is not
+    /// opened again: the caller opens a new capture.
+    Error(AudioError),
+    /// The capture released its device, after [`Capture::close`].
+    Closed,
+}
+
+/// Where a capture's samples go; called on the audio threads, so each call must return quickly
+/// and never block.
+pub trait CaptureSamples: Send + Sync {
+    /// `samples` are `f32` interleaved in `format`'s rate and channels; `captured` is when the
+    /// first of them was captured, as [`Samples::on_input`]'s. `part` is 0 for a single stream.
+    fn on_samples(&self, part: u64, samples: &[f32], format: Format, captured: Instant);
+}
+
+/// A running capture; closes when dropped.
+pub struct Capture {
+    inner: Inner,
+    on_event: OnCaptureEvent,
+    closed: bool,
+}
+
+/// What runs a capture.
+enum Inner {
+    /// An input: an input-only session.
+    Input(os::audio::Session),
+    /// System or an app (Windows: process loopback, research R10).
+    Apps(os::audio::Loopback),
+    /// A target this system cannot capture: the thread that reports the error; `Closed` waits
+    /// for it.
+    Refused(Option<std::thread::JoinHandle<()>>),
+}
+
+impl Capture {
+    /// Asks for the capture to open and returns at once; it reports `Opened` or `Error` through
+    /// `on_event`, from another thread.
+    pub fn open(
+        target: CaptureTarget,
+        samples: Arc<dyn CaptureSamples>,
+        on_event: impl Fn(CaptureEvent) + Send + Sync + 'static,
+    ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let on_event: OnCaptureEvent = Arc::new(on_event);
+        let forward = Arc::clone(&on_event);
+        let inner = match target {
+            CaptureTarget::Input(input) => Inner::Input(os::audio::Session::open_input(
+                NEXT.fetch_add(1, Ordering::Relaxed),
+                input,
+                Arc::new(Feed(samples)),
+                Arc::new(move |event| {
+                    if let Some(event) = capture_event(event) {
+                        forward(event);
+                    }
+                }),
+            )),
+            target @ (CaptureTarget::System { .. } | CaptureTarget::App(_)) => {
+                match os::audio::Loopback::open(target, samples, Arc::clone(&on_event)) {
+                    Ok(loopback) => Inner::Apps(loopback),
+                    Err(error) => Inner::Refused(Some(std::thread::spawn(move || {
+                        forward(CaptureEvent::Error(error));
+                    }))),
+                }
+            }
+        };
+        Self {
+            inner,
+            on_event,
+            closed: false,
+        }
+    }
+
+    /// Asks the capture to stop and release its device; `Closed` follows. Returns at once.
+    pub fn close(&mut self) {
+        if std::mem::replace(&mut self.closed, true) {
+            return;
+        }
+        match &mut self.inner {
+            Inner::Input(session) => session.close(),
+            Inner::Apps(loopback) => loopback.close(),
+            Inner::Refused(refused) => {
+                let (refused, on_event) = (refused.take(), Arc::clone(&self.on_event));
+                std::thread::spawn(move || {
+                    if let Some(refused) = refused {
+                        let _ = refused.join();
+                    }
+                    on_event(CaptureEvent::Closed);
+                });
+            }
+        }
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// A capture's samples through the session's input.
+struct Feed(Arc<dyn CaptureSamples>);
+
+impl Samples for Feed {
+    fn on_input(&self, samples: &[f32], format: Format, captured: Instant) {
+        self.0.on_samples(0, samples, format, captured);
+    }
+
+    /// A capture has no output.
+    fn fill(&self, _out: &mut [f32], _format: Format) {}
+}
+
+/// A capture's event from its input-only session's; None for what a capture does not report.
+fn capture_event(event: SessionEvent) -> Option<CaptureEvent> {
+    match event {
+        SessionEvent::Opened {
+            side: Side::Input,
+            format,
+            ..
+        } => Some(CaptureEvent::Opened { format }),
+        SessionEvent::Error {
+            side: Side::Input,
+            error,
+            ..
+        } => Some(CaptureEvent::Error(error)),
+        SessionEvent::Closed { .. } => Some(CaptureEvent::Closed),
+        SessionEvent::Opened { side: Side::Output, .. } | SessionEvent::Error { side: Side::Output, .. } => None,
+    }
+}
+
+/// A capture's event callback.
+type OnCaptureEvent = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
+
 /// The event callback shared by a session's threads.
 pub(crate) type OnSessionEvent = Arc<dyn Fn(SessionEvent) + Send + Sync>;
 /// The monitor's event callback.
@@ -338,6 +513,133 @@ mod tests {
         numbered(&mut endpoints);
         assert_eq!(endpoints[1].name, "USB Audio");
         assert_eq!(endpoints[3].name, "USB Audio (2)");
+    }
+
+    const FORMAT: Format = Format {
+        rate: 48000,
+        channels: 2,
+        sample: SampleFormat::F32,
+    };
+
+    #[test]
+    fn a_capture_reports_its_inputs_events() {
+        let opened = SessionEvent::Opened {
+            number: 1,
+            side: Side::Input,
+            mode: StreamMode::Shared,
+            format: FORMAT,
+            period_ms: 10.0,
+            reported_latency_ms: None,
+        };
+        assert_eq!(capture_event(opened), Some(CaptureEvent::Opened { format: FORMAT }));
+        let gone = SessionEvent::Error {
+            number: 1,
+            side: Side::Input,
+            error: AudioError::Gone,
+        };
+        assert_eq!(capture_event(gone), Some(CaptureEvent::Error(AudioError::Gone)));
+        assert_eq!(
+            capture_event(SessionEvent::Closed { number: 1 }),
+            Some(CaptureEvent::Closed)
+        );
+        let output = SessionEvent::Error {
+            number: 1,
+            side: Side::Output,
+            error: AudioError::Gone,
+        };
+        assert_eq!(capture_event(output), None);
+    }
+
+    /// The events a capture reports, in order, until `Closed` (at most 5 s each).
+    fn events(target: CaptureTarget) -> Vec<CaptureEvent> {
+        struct Ignore;
+        impl CaptureSamples for Ignore {
+            fn on_samples(&self, _: u64, _: &[f32], _: Format, _: Instant) {}
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let sender = std::sync::Mutex::new(sender);
+        let mut capture = Capture::open(target, Arc::new(Ignore), move |event| {
+            let _ = sender.lock().unwrap().send(event);
+        });
+        let wait = std::time::Duration::from_secs(5);
+        let mut events = vec![receiver.recv_timeout(wait).unwrap()];
+        capture.close();
+        while events.last() != Some(&CaptureEvent::Closed) {
+            events.push(receiver.recv_timeout(wait).unwrap());
+        }
+        events
+    }
+
+    /// Opens and closes at once (research R11): `Opened` once the sink's monitor gives samples, an
+    /// app's one part, then `Closed`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn system_and_app_captures_open_and_close() {
+        for (target, part) in [
+            (CaptureTarget::System { exclude: vec![] }, None),
+            (
+                CaptureTarget::App("capturax.test.none".into()),
+                Some(CaptureEvent::PartAdded(1)),
+            ),
+        ] {
+            let events = events(target.clone());
+            // Without PipeWire running (a build machine), the capture fails instead.
+            if matches!(events[0], CaptureEvent::Error(AudioError::Failed(_))) {
+                assert_eq!(events[1..], [CaptureEvent::Closed], "{target:?}");
+                continue;
+            }
+            assert!(
+                matches!(events[0], CaptureEvent::Opened { .. }),
+                "{target:?}: {events:?}"
+            );
+            assert_eq!(events[1..events.len() - 1], *part.as_slice(), "{target:?}");
+            assert_eq!(events.last(), Some(&CaptureEvent::Closed));
+        }
+    }
+
+    /// Opens and closes at once: `Opened` first, `Closed` last, and the parts that joined meanwhile
+    /// (apps playing on the machine) each added before it is removed.
+    #[cfg(windows)]
+    #[test]
+    fn system_and_app_captures_open_and_close() {
+        for target in [
+            CaptureTarget::System { exclude: vec![] },
+            CaptureTarget::App("capturax.test.none".into()),
+        ] {
+            let events = events(target.clone());
+            assert!(
+                matches!(events[0], CaptureEvent::Opened { .. }),
+                "{target:?}: {events:?}"
+            );
+            assert_eq!(events.last(), Some(&CaptureEvent::Closed));
+            let mut added = std::collections::HashSet::new();
+            for event in &events[1..events.len() - 1] {
+                match event {
+                    CaptureEvent::PartAdded(part) => assert!(added.insert(*part), "{events:?}"),
+                    CaptureEvent::PartRemoved(part) => assert!(added.contains(part), "{events:?}"),
+                    other => panic!("{target:?}: {other:?} in {events:?}"),
+                }
+            }
+            if matches!(target, CaptureTarget::App(_)) {
+                assert_eq!(events.len(), 2, "{events:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_input_is_gone() {
+        let missing = if cfg!(windows) {
+            "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"
+        } else {
+            "capturax.test.missing"
+        };
+        let events = events(CaptureTarget::Input(missing.into()));
+        // Without PipeWire running (a build machine), the capture fails instead.
+        assert!(
+            matches!(events[0], CaptureEvent::Error(AudioError::Gone | AudioError::Failed(_))),
+            "{events:?}"
+        );
+        assert_eq!(events[1..], [CaptureEvent::Closed]);
     }
 
     #[test]

@@ -10,7 +10,8 @@ fn main() {
     println!("cargo:rerun-if-changed=lang");
     println!("cargo:rerun-if-changed=../brand/X.svg");
 
-    // Translations are bundled and picked at runtime (research R7); `.po` entries carry no context.
+    // Translations are bundled and picked at runtime (research R7); `.po` entries carry no context
+    // but where a text says `@tr("context" => ...)` (recording: the app states, "Open").
     let config = slint_build::CompilerConfiguration::new()
         .with_bundled_translations("lang")
         .with_default_translation_context(slint_build::DefaultTranslationContext::None);
