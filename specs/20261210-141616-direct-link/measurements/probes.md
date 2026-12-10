@@ -86,6 +86,12 @@ Findings:
   `vah264enc`/`vah264lpenc` do not exist on the CachyOS PC (NVIDIA only), so VA stays untested.
 - `mp4mux` adds about 80 ms between a fragment's last frame and its delivery, `isofmp4mux`
   about 30 ms (median), with x264 and NVENC alike.
+- Seen while making the chunker's test stream (T016, 2026-12-10, Windows, 640×360 at 30 fps):
+  `x264enc key-int-max=30` (GOP of exactly 1 s) through `isofmp4mux` gives **two key frames a
+  second** (0.7 s and 0.3 s apart): x264's own GOP and the muxer's `force-key-unit` requests fall
+  out of step. With `key-int-max=60` (or 300) the key frames come only from the muxer's requests,
+  exactly every second. T013 sets the GOP to 2 s where the muxer's requests are honoured, or
+  checks that the doubled key frames do no harm.
 
 ## P4 — UPnP test data (task T008)
 
