@@ -760,6 +760,7 @@ dependencies = [
  "bytemuck",
  "capturax-audio",
  "capturax-capture",
+ "capturax-live",
  "capturax-platform",
  "capturax-record",
  "capturax-settings",
@@ -792,6 +793,16 @@ dependencies = [
  "gstreamer-video",
  "log",
  "png",
+]
+
+[[package]]
+name = "capturax-live"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "httparse",
+ "log",
+ "socket2",
 ]
 
 [[package]]
@@ -2439,6 +2450,12 @@ name = "htmlparser"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48ce8546b993eaf241d69ded33b1be6d205dd9857ec879d9d18bd05d3676e144"
+
+[[package]]
+name = "httparse"
+version = "1.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "i-slint-backend-linuxkms"
@@ -5170,6 +5187,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "socket2"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

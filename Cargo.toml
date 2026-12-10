@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app", "crates/settings", "crates/platform", "crates/capture", "crates/audio", "crates/record"]
+members = ["app", "crates/settings", "crates/platform", "crates/capture", "crates/audio", "crates/record", "crates/live"]
 
 [workspace.package]
 version = "0.1.0"
@@ -40,6 +40,12 @@ png = "0.18"
 
 # Build time
 resvg = "0.49"
+
+# Direct link live in crates/live (spec 20261210-141616-direct-link, research R20): request heads,
+# the dual-stack listening socket, the viewer keys
+httparse = "1"
+socket2 = "0.6"
+getrandom = "0.3"
 
 # OS crates: only crates/platform may depend on these (constitution IV, research R2, R13)
 windows-sys = { version = "0.61", features = [
