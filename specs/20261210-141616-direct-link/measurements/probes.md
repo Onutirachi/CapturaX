@@ -1,0 +1,125 @@
+# Probes P1–P6 (research "Probes")
+
+Run by the agent on 2026-12-10, GStreamer 1.28.8 on both systems. Probe code was throwaway
+(scratchpad), never committed.
+
+## P1a — `mp4mux streamable` chunks (task T004)
+
+Pipeline as in T004: `videotestsrc` 1280×720 at 60 fps, `x264enc tune=zerolatency key-int-max=60
+bframes=0`, `audiotestsrc` 48 kHz through `avenc_aac bitrate=128000`, into
+`mp4mux streamable=true fragment-duration=100`, 10 s. The same at 1080p60 with `nvh264enc
+zerolatency=true gop-size=60 bframes=0`. Windows (x264, NVENC) and CachyOS (x264, NVENC). A box
+parser read each output.
+
+| Check | Result (all four runs) |
+|---|---|
+| `ftyp` + `moov` first | yes |
+| A `moof` + `mdat` about every 100 ms | video yes: exactly 100 ms; audio every 4096 samples (85 ms) |
+| **Each chunk holds both tracks** | **no: one `moof` per track**, video and audio fragments interleaved by time (`moof[audio] mdat moof[video] mdat moof[audio] mdat moof[audio] mdat moof[video] …`) |
+| `tfdt` in every `traf` | yes |
+| Sync flag on the first video sample of each key chunk | yes, one key video fragment every 1.00 s (10 in 10 s) |
+| No box larger than one chunk | yes: largest `mdat` 5.5 KiB (x264 720p), 11 KiB (NVENC 1080p, test pattern) |
+| Other boxes | an `mfra` at the end of the file (written at EOS; harmless for a stream) |
+
+For comparison, `isofmp4mux fragment-duration=1000000000 chunk-duration=100000000` with the same
+sources on Windows gives exactly R2's shape: `styp` at each 1 s fragment, then one `moof` with
+**both** `traf`s and one `mdat` every 100 ms.
+
+**Verdict**: P1a fails on "each chunk holds both tracks" on both systems. Two more findings below
+(P2) also weigh on the muxer: `mp4mux` holds each chunk about 50 ms longer than `isofmp4mux`, and
+only `isofmp4mux` asks the encoder for key frames (which AMF needs).
+
+**CachyOS packaging**: `isofmp4mux` is in Arch's `extra` repository as `gst-plugin-isobmff`
+0.15.4 (a split package of gst-plugins-rs). The plan's "not packaged for CachyOS" came from looking
+for an `fmp4` package. It is not installed on the test PC, and installing it fails (404 and a bad
+signature) because the PC's package database is old: it needs a full `pacman -Syu` first, which
+changes the kernel, driver and KDE (maintainer's decision). Nothing was left installed.
+
+Outputs kept in the scratchpad (`p1/win-x264.mp4`, `p1/lin-x264.mp4`, `p1/win-nv.mp4`,
+`p1/lin-nv.mp4`, `p1/win-iso.mp4`); T015 makes the committed test data from the app's own
+pipeline.
+
+## P2 — encoder low-delay settings (task T006)
+
+`videotestsrc` 1920×1080 at 60 fps (NV12) → encoder with the recording's settings at 6000 kb/s
+(VBR, max 1.5×, GOP 60, no B-frames) plus the live switch → `h264parse` → muxer → `appsink`;
+audio `audiotestsrc` → `avenc_aac 128k`. 30 s per run. **Encoder**: time from a frame entering
+the encoder to its output. **Chunk**: time from the last frame in a video fragment entering the
+encoder to that fragment reaching the `appsink` (what the chunking adds on top of the frame
+time). First 10 % of each run skipped. Medians, p95 in brackets, ms.
+
+| System | Encoder + live switch | Muxer | First chunk | Encoder | Chunk | GOP |
+|---|---|---|---|---|---|---|
+| Windows | `x264enc tune=zerolatency` | mp4mux | 205 | 11.0 (24.6) | 92.8 (108) | 60 |
+| Windows | `nvh264enc zerolatency=true rc-lookahead=0` | mp4mux | 259 | 11.2 (23.5) | 92.9 (110) | 60 |
+| Windows | `amfh264enc usage=ultra-low-latency` (iGPU) | mp4mux | 220 | 17.9 (19.1) | 84.2 (94) | **none after the first** |
+| Windows | x264 as above | isofmp4mux | 121 | 7.0 (16.8) | 39.3 (91) | 60 |
+| Windows | NVENC as above | isofmp4mux | 176 | 8.2 (18.0) | 38.6 (86) | 60 |
+| Windows | AMF as above | isofmp4mux | 201 | 17.9 (19.1) | 78.5 (96) | 60 |
+| CachyOS | `nvh264enc zerolatency=true rc-lookahead=0` | mp4mux | 277 | 4.4 (12.7) | 82.7 (93) | 60 |
+| CachyOS | `x264enc tune=zerolatency` | mp4mux | 190 | 4.2 (16.0) | 85.8 (93) | 60 |
+
+Baselines without the live switch: NVENC the same on both systems (`rc-lookahead` is already 0,
+`zerolatency` changes nothing measurable here); **AMF with its default `usage=transcoding`
+(and `low-latency` through `mp4mux`) does not keep real time at 1080p60 on the iGPU**: 3.5 s
+median, growing to 7 s in 30 s. `ultra-low-latency` is required.
+
+Findings:
+
+- **AMF in `ultra-low-latency` (and `low-latency`) ignores `gop-size`**: through `mp4mux` the only
+  key frame is the first (checked in a 10 s file too: one key fragment; with `usage=transcoding`,
+  ten). Through `isofmp4mux` the GOP is 60 because the muxer sends a `force-key-unit` event
+  upstream at each fragment start (seen in its debug log). With `mp4mux`, a live on AMF needs the
+  app to request a key frame every second itself. The recording (AMF in `transcoding`) is not
+  affected.
+- No B-frames anywhere (no reordered timestamps). Every property of R3 exists on its element;
+  `vah264enc`/`vah264lpenc` do not exist on the CachyOS PC (NVIDIA only), so VA stays untested.
+- `mp4mux` adds about 80 ms between a fragment's last frame and its delivery, `isofmp4mux`
+  about 30 ms (median), with x264 and NVENC alike.
+
+## P4 — UPnP test data (task T008)
+
+38 files under `crates/live/tests/data/upnp/` with a README naming each source (URL, commit or
+issue, license) and whether it is a verbatim capture, a re-indented capture or derived from
+miniupnpd's `upnpsoap.c` (BSD-3-Clause). Device-identifying values masked (UUIDs, MACs, public
+addresses, serials, a host name). The folder is `-text` in `.gitattributes` so the captured CRLF
+bytes stay as sent.
+
+- Descriptions: miniupnpd (OpenWrt, IGDv2; ASUS, IGDv1), Fritz!Box 7590 (`igddesc.xml` and
+  `igd2desc.xml`), three TP-Link, Linksys, Orange LiveBox, ARRIS. Together: `WANIPConnection:1`
+  and `:2`, `WANPPPConnection:1` (Linksys, ARRIS; none on a Fritz!Box), `WANIPv6FirewallControl:1`.
+- SOAP answers for every action of R14, most from real captures; `UpdatePinhole`,
+  `DeletePinhole` and the `501` fault have no public capture and are derived from miniupnpd's
+  templates. Faults `718`, `725` (MikroTik), `606` (libupnp and Fritz!Box), `501`, plus two `402`.
+- What R14's parser must tolerate: any envelope prefix (`s:`, `SOAP-ENV:`, `SOAP:`): match the
+  namespace; `faultCode`/`faultString` case; a Fritz!Box `606` described as "Unknown Error Code"
+  (use the code only); empty answers self-closed or not; broken namespaces (`xmlns:u="DeletePortMapping"`,
+  an unbound `u:` prefix); extra attributes on value elements; no XML declaration, CRLF, LF or no
+  line breaks, a leading space; whitespace inside start tags (`<friendlyName   >`) and trailing
+  spaces in URLs; a `URLBase` absent, empty or full; absolute control URLs on another port;
+  `SCPDURL` before or after `controlURL`; a LiveBox `WANPPPConnection:2` at a URL named
+  `WANIPConn1`.
+- Router behavior for R14: MikroTik answers `725` to any lease but 0 (retry with 0, as R14
+  plans); TP-Link ER605 answers `402` to a lower-case protocol (always send `TCP`).
+
+## P5 — the PC's addresses (task T009)
+
+Dumps saved (no public address present, nothing to mask) under
+`crates/platform/tests/data/net/` with a README giving the expected picks.
+
+- **Neither PC has a global IPv6 address** on the maintainer's network today: only link-local
+  addresses (Windows marks most of them Deprecated). The stable-first rule could not be checked on
+  real addresses; `linux-if_inet6-global.txt` is a synthetic input in the kernel's format
+  (stable, temporary, temporary and deprecated, ULA, tentative, link-local) for T027, marked as
+  such.
+- IPv4 by the default route works on both: CachyOS `enp3s0` → `192.168.0.30`; Windows interface
+  10 → `192.168.0.10`. On Windows the default route's interface is a **Hyper-V external switch**
+  (`vEthernet (Ethernet Bridge)`), and Hyper-V's internal NAT switch (`172.27.80.1`) and four
+  `169.254.x.x` addresses (Tentative) are present and must not be picked: picking by the default
+  route avoids them.
+- `/proc/net/if_inet6` prints only the low 8 bits of the address flags. R13's "preferred lifetime >
+  0" has no column there; the deprecated flag `0x20` stands for it. The **tentative** flag `0x40`
+  (and Windows' DAD state other than Preferred) is not in R13's rule and should be: a tentative
+  address cannot be used yet.
+- Windows inputs came from `Get-NetIPAddress`/`Get-NetRoute` (the same unicast address table
+  `GetAdaptersAddresses` reads: prefix origin, suffix origin, DAD state, lifetimes).

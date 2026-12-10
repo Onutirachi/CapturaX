@@ -1,0 +1,21 @@
+HTTP/1.1 500 Internal Server Error
+CONTENT-LENGTH: 512
+CONTENT-TYPE: text/xml; charset="utf-8"
+DATE: Mon, 11 Sep 2023 13:31:52 GMT
+EXT:
+SERVER: RouterOS/7.11.2UPnP/1.0 MikroTik UPnP/1.0
+
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+  <s:Body>
+    <s:Fault>
+      <faultCode>s:Client</faultCode>
+      <faultString>UPnPError</faultString>
+      <detail>
+        <UPnPError xmlns="urn:schemas-upnp-org:control-1-0">
+          <errorCode>725</errorCode>
+          <errorDescription>OnlyPermanentLeasesSupported</errorDescription>
+        </UPnPError>
+      </detail>
+    </s:Fault>
+  </s:Body>
+</s:Envelope>

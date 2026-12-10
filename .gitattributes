@@ -7,3 +7,5 @@
 *.woff2 binary
 *.ttf binary
 *.otf binary
+# Captured router answers keep their exact bytes (CRLF included): spec direct-link, probe P4
+crates/live/tests/data/upnp/** -text

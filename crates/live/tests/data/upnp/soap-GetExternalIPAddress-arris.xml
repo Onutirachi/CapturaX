@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<SOAP:Envelope xmlns:SOAP="http://schemas.xmlsoap.org/soap/envelope/" SOAP:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+ <SOAP:Body>
+  <u:GetExternalIPAddressResponse xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1">
+   <NewExternalIPAddress xmlns:dt="urn:schemas-microsoft-com:datatypes" dt:type="string">203.0.113.88</NewExternalIPAddress>
+  </u:GetExternalIPAddressResponse>
+ </SOAP:Body>
+</SOAP:Envelope>

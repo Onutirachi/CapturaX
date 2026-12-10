@@ -11,7 +11,30 @@ committed after the maintainer's review. Also committed on this branch: the cons
 amendment 1.3.0 and the recording's wasapi2sink note. `/speckit-tasks` wrote tasks.md (78 tasks,
 T001–T078), committed. Nothing is pushed.
 
-## Done in the last session
+## Done in the last session (2026-12-10, `/speckit-implement` T001 and the agent's probes)
+
+- T001: `crates/live` (empty modules), workspace member, `app` dependency, the platform boundary
+  test covers it; fmt, clippy, tests pass on Windows and CachyOS; `cargo deny` passes.
+- T008 (P4): 38 UPnP files in `crates/live/tests/data/upnp/` (folder `-text` in
+  `.gitattributes`). T009 (P5): address dumps in `crates/platform/tests/data/net/`; no global
+  IPv6 on either PC, so the IPv6 pick has only a synthetic input; R13 and contracts/platform.md
+  gained "not tentative".
+- T004 (P1a) and T006 (P2) run and recorded in [measurements/probes.md](measurements/probes.md),
+  **not checked off: they wait for the muxer decision below**.
+- Uncommitted: everything above. Commit after the maintainer validates.
+
+## Decision pending (maintainer)
+
+P1a failed: `mp4mux streamable` writes one `moof` per track (never both tracks in a chunk). P2
+adds: `mp4mux` holds a chunk ~90 ms vs ~39 ms for `isofmp4mux`; AMF in `ultra-low-latency`
+ignores `gop-size` and only gets periodic keys from `isofmp4mux`'s key requests. `isofmp4mux` is
+packaged for CachyOS as `gst-plugin-isobmff` (extra), but the test PC needs a full
+`pacman -Syu` before it installs. Options: (a) R2's fallback `isofmp4mux` (recommended), with
+the `-Syu` on the CachyOS PC and the bundling spec shipping `gst-plugin-isobmff`; (b) keep
+`mp4mux`, change R4's chunker to group per-track fragments and have the app request a key
+frame every second. Then T004/T006 are checked off, R2/R3 (and R4 for b) updated before T013.
+
+## Done in the session before (tasks)
 
 - `/speckit-tasks`: tasks.md in the recording's format. Choices made there: UPnP lands in US3,
   so US1 runs on the maintainer's network shape (STUN address, amber No UPnP tag); the Stream
@@ -20,7 +43,7 @@ T001–T078), committed. Nothing is pushed.
   wall-clock jump between ticks (no OS call); probe P4 is the collection of router descriptions
   and SOAP answers into `crates/live/tests/data/upnp/`.
 
-## Done in the session before
+## Done two sessions before
 
 - `/speckit-plan`. Checked on the PCs: `isofmp4mux` (the spike's muxer) is in the Windows
   GStreamer but **not packaged for CachyOS**, so the plan uses `mp4mux streamable` (already used
@@ -64,6 +87,8 @@ T001–T078), committed. Nothing is pushed.
 
 ## Next step
 
-tasks.md is committed and `/speckit-analyze`'s findings are resolved and committed. After the
-maintainer's explicit approval, `/speckit-implement` from T001 (probes T004, T006, T008, T009 by the agent; T005, T007
-and T010 need the maintainer).
+1. The maintainer validates and the T001/T008/T009 work and probes.md are committed.
+2. The muxer decision above; update R2/R3 (R4 for option b), check off T004 and T006.
+3. T002, T003 (setup), then the maintainer's grouped session: T005 (P1b, browsers and iPhone,
+   with the chosen muxer) and T007 (P3, Windows firewall prompt); T010 (P6, captures the screen)
+   in the same sitting if possible.

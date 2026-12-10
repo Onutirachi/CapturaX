@@ -11,10 +11,11 @@ No code outside `crates/platform` calls these OS APIs (constitution IV, FR-041);
 /// Windows: GetBestRoute2 + GetAdaptersAddresses. Linux: /proc/net/route + getifaddrs.
 pub fn local_ipv4() -> Option<Ipv4Addr>;
 
-/// A global unicast IPv6 address of this PC (2000::/3, not deprecated, preferred lifetime > 0),
-/// a stable one before a temporary one (FR-015). None: the IPv6 link is not shown.
-/// Windows: GetAdaptersAddresses (SuffixOrigin Random = temporary).
-/// Linux: /proc/net/if_inet6 (flag 0x01 temporary, 0x20 deprecated; scope 00 global).
+/// A global unicast IPv6 address of this PC (2000::/3, not deprecated, not tentative, preferred
+/// lifetime > 0), a stable one before a temporary one (FR-015). None: the IPv6 link is not shown.
+/// Windows: GetAdaptersAddresses (SuffixOrigin Random = temporary; DadState Preferred only).
+/// Linux: /proc/net/if_inet6 (flag 0x01 temporary, 0x20 deprecated, 0x40 tentative; scope 00
+/// global).
 pub fn global_ipv6() -> Option<Ipv6Addr>;
 ```
 

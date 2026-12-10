@@ -329,9 +329,10 @@ viewers. The PC's own addresses count like any other (FR-017).
   (`GetAdaptersAddresses`); Linux: `/proc/net/route` (default route's interface) and
   `getifaddrs`.
 - `global_ipv6()`: a global unicast address (`2000::/3`, not ULA, not link-local, not deprecated,
-  preferred lifetime > 0), stable before temporary (FR-015). Windows: `GetAdaptersAddresses`
-  (`SuffixOrigin` `IpSuffixOriginRandom` = temporary); Linux: `/proc/net/if_inet6` (flag
-  `0x01` temporary, `0x20` deprecated).
+  not tentative, preferred lifetime > 0), stable before temporary (FR-015). Windows:
+  `GetAdaptersAddresses` (`SuffixOrigin` `IpSuffixOriginRandom` = temporary, `DadState`
+  Preferred only); Linux: `/proc/net/if_inet6` (flag `0x01` temporary, `0x20` deprecated, `0x40`
+  tentative; it has no lifetime column, the deprecated flag stands for it) (probe P5).
 - `local_ipv6_for(global)` is not needed: the server listens on all addresses.
 
 No network traffic (spec Clarifications). Read when Access is shown, at Go live and every 30 s
