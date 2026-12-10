@@ -24,6 +24,9 @@ T001–T078), committed. Nothing is pushed.
   `isofmp4mux` (2026-12-10): research R2, R3, R20, plan, contracts/live.md and tasks T005, T014,
   T015 updated. AMF in `ultra-low-latency` ignores `gop-size` and relies on `isofmp4mux`'s key
   requests (R3). The CachyOS test PC got a full `pacman -Syu` and `gst-plugin-isobmff`.
+- T002 (`windows-sys` network features) and T003 (the `viewer/` project: TypeScript 5.9, `tsc`
+  into `viewer/dist` (committed, `!/viewer/dist/` in `.gitignore`), CI job `checks` builds it and
+  fails on uncommitted compiled files, new ones included, with `git status`, not `git diff`).
 - Committed: `feat(live): add the live crate`, `docs(direct-link): record probes P1a, P2, P4 and
   P5`, and the muxer decision.
 
@@ -80,8 +83,7 @@ T001–T078), committed. Nothing is pushed.
 
 ## Next step
 
-1. T002, T003 (setup) by the agent.
-2. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
+1. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
    Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
    (P6, captures the screen) in the same sitting if possible.
-3. Phase 2 from T011.
+2. Phase 2 from T011 (T011, T012, T016, T019, T020 do not wait for the probes left).
