@@ -1,0 +1,471 @@
+# Research: Direct Link Live
+
+**Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-12-10
+
+Each item: the decision, why, and what else was considered. Items marked **to probe** are
+checked by the first tasks, before the code that depends on them (probes P1–P6, written to
+`measurements/probes.md`).
+
+## R1. One encoding, one muxed stream, chunks in the server
+
+**Decision**: the live is one GStreamer pipeline in `crates/record` (the recording's, with a
+stream output, R3). Its muxer gives a fragmented MP4 cut in **chunks** of about 100 ms, each a
+`moof` + `mdat` holding both tracks (H.264 and AAC). The app hands every chunk to the live
+server (`crates/live`), which keeps:
+
+- the **init segment** (`ftyp` + `moov`) of the current run;
+- the chunks since the last **key chunk** (a chunk whose first video sample is a sync sample);
+- for the fallback (R5), HLS segments cut from the same chunks, key chunk to key chunk.
+
+Every viewer, on every path, reads these same bytes (FR-024a): nothing is encoded per path or
+per viewer, and nothing adapts the bitrate.
+
+**Rationale**: the spike ([measurements/live-delay.md](measurements/live-delay.md)) measured
+about 0.5 s from the PC's screen to an iPhone over Wi-Fi and 5G with exactly this shape, and the
+fallback cut from the same chunks avoided `hlscmafsink`'s truncated files on Windows. One muxed
+stream keeps audio and video on one clock to the viewer (FR-022, constitution III).
+
+**Alternatives**: WebRTC from the PC (needs signaling, ICE and DTLS in the app; its bandwidth
+adaptation lowers quality by design, the very thing FR-024a forbids, spec Clarifications); HLS or
+LL-HLS only (about 4 s, SC-004's 1 s fails); MPEG-TS over HTTP played by mpegts.js (a JS
+remuxer the page would carry; MSE plays fMP4 directly); separate audio and video streams
+(two SourceBuffers to keep aligned, no gain).
+
+## R2. The muxer: `mp4mux` in streamable fragmented mode — **to probe (P1)**
+
+**Decision**: `mp4mux streamable=true fragment-duration=100` into an `appsink`, the element the
+recording already uses (`isomp4`, gst-plugins-good). The server splits its output into boxes and
+groups each `moof` with the `mdat` after it (the spike's parser, R4).
+
+P1 checks, with test sources and then the ezcap: chunks every ~100 ms with both tracks, a `tfdt`
+in every `traf`, the sync flag on the first video sample of each key chunk, no box larger than
+the chunk; playback through MSE in Chrome, Edge and Firefox and through ManagedMediaSource on the
+iPhone (muxed audio and video in one SourceBuffer); the HLS fallback cut from it on the iPhone;
+and the delay against the spike's 0.5 s with the PC clock page.
+
+**If P1 fails**: `isofmp4mux chunk-duration=100000000 fragment-duration=1000000000`, the element
+the spike measured (gst-plugins-rs `fmp4`). It is in the Windows GStreamer installer but not
+packaged for CachyOS (checked 2026-12-10: no `gst-plugin-fmp4` in its repositories); the app
+would then need it built and shipped on Linux (the bundling spec ships GStreamer anyway,
+constitution VI), and development on CachyOS would build it from gst-plugins-rs.
+
+**Rationale**: `mp4mux` exists on both systems today, already runs in the app, and the
+recording's work on it (AAC priming, B-frames off, the video starting at zero: recording R4)
+applies unchanged. B-frames stay off, so no edit list is needed.
+
+**Alternatives**: `isofmp4mux` first (CMAF by design, measured by the spike, but missing on
+Linux); a muxer of our own (custom media code, constitution III: not justified while a GStreamer
+element does it).
+
+## R3. The live pipeline in `crates/record`
+
+**Decision**: `record::pipeline::Plan` gains an **output** and a **track layout**:
+
+```text
+appsrc(video) ! [scale/rate to the plan, R10] ! [range to limited] ! encoder(live) ! h264parse ─┐
+appsrc(source) ! volume ─┐                                                                     │
+… one per source …       ├ audiomixer ! avenc_aac(128k) ! aacparse ────────────────────────────┤
+                         ┘                       mp4mux streamable fragment-duration=100 ! appsink
+```
+
+- `Output::File(path)` is today's recording; `Output::Stream(on_chunk)` ends in an `appsink`
+  whose samples (byte buffers in muxer order) go to `on_chunk` on the streaming thread.
+- `Tracks::Separate` is today's (mix + one per source); `Tracks::MixOnly` (the live, FR-009)
+  makes only the mix: each source's `volume` goes straight into the `audiomixer`, no per-source
+  encoder.
+- Audio bitrate is part of the plan: 160 kb/s per recording track, 128 kb/s for the live (spec
+  Assumptions).
+- The **feeder** (recording R8) is unchanged: it repeats the last frame of a minimized window or
+  a lost device (FR-007), and drops frames above the plan's rate.
+- Video **only H.264** (FR-011): the live asks `encoders::order` for H.264 only; the table, its
+  validation, `mark_failed` and the Software fallback are the recording's (recording R4).
+- **Encoder settings for a live** (`encoders::configure_live`): the recording's VBR, 1.5× max,
+  no B-frames, GOP = 1 s, plus each encoder's low-delay switch: NVENC `zerolatency=true
+  rc-lookahead=0`, AMF `usage=ultra-low-latency`, QSV `low-latency=true`, VA `target-usage`
+  unchanged with `b-frames=0`, x264 `tune=zerolatency` (no lookahead; x264's
+  `sliced-threads=true` stays). The spike ran NVENC with these settings at 0.5 s.
+- The **still** for the live screenshot is the recording's (`Recorder::still`, FR-036).
+
+The type is still `Recorder`; the app holds two (one recording, one live). The name stays: the
+crate is "encoders, the encoding pipeline and its outputs".
+
+**Rationale**: FR-011 and the spec's Context ask the live to reuse the recording's capture,
+per-app sound and encoders. One pipeline builder keeps one place for the clock, priming and range
+rules that took the recording several fixes (recording R4, R6).
+
+**Alternatives**: a second crate with its own pipeline (duplicates R4/R6's fixes); one encoder
+shared by the recording and the live (different bitrates, resolutions and key frame needs; the
+constitution makes them separate outputs).
+
+## R4. The chunker and the stream route
+
+**Decision**: `crates/live/src/chunks.rs`, pure and unit tested (the spike's parser in Rust):
+
+- reads boxes (32- and 64-bit sizes) from the bytes the muxer gives, across buffer bounds;
+- before the first `moof`: `ftyp` and `moov` are the init segment; reads from `moov` the video
+  track's timescale and the `avcC` profile for the page's codec string (`avc1.PPCCLL`) and the
+  audio's `mp4a.40.2`;
+- each `moof` + following `mdat` (with any `styp` or `prft` before them) is one chunk; it is a
+  key chunk when the video `traf`'s first sample is a sync sample (`trun` first-sample flags,
+  else `tfhd` default flags, else `trex`'s);
+- keeps the chunks since the last key chunk (at most 2 s: a source that gives no key frame is an
+  encoder fault, logged) and hands each new chunk to the viewers (R6).
+
+A viewer's continuous stream (`/live.mp4`) is: the init segment, the chunks since the last key
+chunk, then each new chunk. A new viewer therefore starts at most 1 s behind and the page's live
+edge control (R7) catches up.
+
+## R5. The fallback: HLS segments cut from the same chunks
+
+**Decision**: a browser without `MediaSource` or `ManagedMediaSource` that plays HLS natively
+(iPhones before iOS 17.1) gets `/hls/live.m3u8`: segments cut in the server from key chunk to key
+chunk (1 s with GOP = 1 s), a 5-segment sliding playlist, `#EXT-X-MAP` to the init segment,
+segment durations from the `tfdt` difference, `#EXT-X-INDEPENDENT-SEGMENTS`, the last 8
+segments kept. Range requests are answered (Safari asks for them).
+
+**Rationale**: the spike measured about 4 s on the iPhone 12 with exactly this; SC-004 allows 5.
+LL-HLS (partial segments, blocking playlist reload) would bring it near 1–2 s, but the browsers
+that need the fallback are few and old; not worth the server code now.
+
+**Alternatives**: `hlscmafsink` (truncated files on Windows, the spike); no fallback (the spec
+asks for one, FR-024b).
+
+## R6. The server: std threads, `httparse`, one dual-stack socket
+
+**Decision**: `crates/live/src/server.rs`, no async runtime:
+
+- **One listening socket** on `[::]:port` with `IPV6_V6ONLY` off, so IPv4, IPv6 and the local
+  network reach one server (FR-016); where the PC has IPv6 disabled, `0.0.0.0:port`. `socket2`
+  sets the option before `bind` (std cannot); the bind's error is the **Port closed** state when
+  another program holds the port (FR-013).
+- An **acceptor thread**; a thread per connection (the limits keep it at most 64). Reads have a
+  5 s timeout for the request head, heads over 8 KiB are refused, bodies over 256 bytes are
+  refused, one request per connection for media (keep-alive only for small routes).
+- Requests parsed by **`httparse`**; only the routes of [contracts/http.md](contracts/http.md);
+  anything else `404`, other methods `405`, malformed `400`, then close.
+- **Limits** (FR-021): 64 connections in total, 12 per address, 30 requests a second per
+  address (token bucket), refused with `429`/`503` and closed. The viewer limit (FR-017) is
+  separate: it counts viewers, not connections.
+- **Headers** on every answer: `Content-Security-Policy: default-src 'none'; script-src 'self';
+  style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self';
+  frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `X-Content-Type-Options:
+  nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`,
+  `Cache-Control: no-store`, no `Server` header.
+- Static files are **embedded** in the binary (`include_bytes!`) and looked up in a fixed table
+  by exact path: no path ever reaches the file system (FR-021).
+- **Slow viewers** (FR-024): the chunker hands each chunk to every viewer's bounded queue (2 s
+  of chunks); a viewer thread writes from its queue with a 10 s write timeout. When a queue is
+  full, that viewer skips everything up to the next key chunk (its page then jumps to the live
+  edge, R7); the encoder and the other viewers never wait. A write timeout closes the viewer.
+
+**Rationale**: a few viewers and fixed routes need no async runtime; blocking threads are the
+simplest readable design and match the app's style. The spec's limits keep the thread count
+small.
+
+**Alternatives**: `hyper`/`axum` on Tokio (a runtime and many crates for one small server;
+spec #11's server may use them, it does not share this code); `tiny_http` (less maintained,
+pulls more than `httparse`); a hand-written request parser (`httparse` is the parser hyper
+uses, small, no dependencies, fuzzed).
+
+## R7. The viewer page: TypeScript, MSE first, live edge control
+
+**Decision**:
+
+- Sources in `viewer/src/*.ts` (no framework), compiled by `tsc` to ES modules in
+  `viewer/dist/`, which is **committed**, so building the app needs no Node.js; CI compiles
+  again and fails when `viewer/dist` differs. The page's texts are in `viewer/lang/en.json` and
+  `viewer/lang/pt-BR.json` (constitution: no hard-coded texts), picked from
+  `navigator.languages` (Portuguese or English, else English, FR-026). The app embeds
+  `viewer/index.html`, `viewer/dist/*`, `viewer/lang/*`, `viewer/style.css` and the logo and
+  watermark SVGs from `brand/`. Spec #11's server serves the same folder.
+- **Player choice** (FR-024b): `ManagedMediaSource` (Safari 17.1+), else `MediaSource`, with
+  `isTypeSupported` of the stream's codecs; else native HLS (`canPlayType`
+  `application/vnd.apple.mpegurl`) on `/hls/live.m3u8`; else the line "This browser cannot play
+  the live."
+- **Continuous path**: one `fetch` of `/live.mp4` read as a stream into one SourceBuffer
+  (`mode = segments`); every 200 ms the page keeps 0.3 s ahead of the playhead: rate 1.08 above
+  0.45 s, a jump to the edge above 1 s or when the playhead is outside the buffer; it removes
+  what is more than 10 s behind (the spike's values, R1). A stalled read (no byte for 3 s) or an
+  ended one restarts the fetch (FR-029).
+- **State** comes over `/api/events` (Server-Sent Events, R8): `live`, `minimized`,
+  `restarting`, `password`, `ended`. The page's screens (FR-028) follow it.
+- **Controls** (FR-027): volume, mute (the video starts muted; the crossed speaker turns the
+  sound on), fullscreen (button and double click), ambient light (a 32×18 canvas drawn from the
+  video 10 times a second, scaled up behind the video with a blur, as the app's F9), hidden
+  after 2.5 s without pointer movement. The ambient light's choice is kept in the browser's
+  `localStorage`.
+- **Look** (FR-026): `/api/status` gives the background (`theme` or `black`), the watermark
+  (on/off) and the shadow (`always`, `ambient`, `off`) the app uses when the live (re)starts;
+  colors follow `prefers-color-scheme` with the app's theme tones copied into `style.css`.
+- Pure parts (the live edge controller, the screen state machine, the language pick) are
+  tested with Node's built-in test runner on the compiled modules.
+
+**Rationale**: the constitution asks for HTML and TypeScript without a heavy framework, served
+by the app and the server; committing the compiled JS keeps `cargo build` self-contained.
+
+**Alternatives**: plain JavaScript with JSDoc types (not TypeScript as the constitution says);
+compiling in `build.rs` (makes Node.js a build dependency of the app); a bundler (`esbuild`):
+nothing to bundle in a handful of modules.
+
+## R8. Status to the page: Server-Sent Events
+
+**Decision**: `GET /api/events?k=<key>` is a `text/event-stream` that sends the live's state at
+once and on every change, and a comment every 15 s (keeps mobile networks from closing it). On
+**Stop** the server sends `ended`, closes every connection and the listener within 1 s, so the
+page shows "Live ended" within 3 s (FR-020) and a reload gets no answer. On **Apply** it sends
+`restarting`, closes the media connections, and `live` once the new run's first chunk is there;
+the page shows the spinner over the last frame and fetches the stream again (FR-029, SC-005).
+A minimized window source sends `minimized` and `live` when restored (FR-007).
+
+**Rationale**: SSE is a plain GET (F33), reconnects by itself in every browser, and needs no
+second protocol.
+
+**Alternatives**: polling `/api/status` (up to a period late, more requests); in-band signals in
+the media stream (not visible to the HLS fallback).
+
+## R9. The password and the viewer key — the one exception to "GET only"
+
+**Decision**:
+
+- Every page asks `POST /api/key` once (body: the password as `text/plain`, at most 256 bytes;
+  empty when the live has none). The answer is a **viewer key**: 128 random bits
+  (`getrandom`), base64url. Every media and event route requires `?k=<key>`; without a valid
+  key, `403` and no media byte (FR-018, SC-006). The key also identifies the viewer for the
+  count and the limit (R11).
+- A wrong password answers `401`; the page clears and shakes the field. Repeated failures from
+  one address wait before answering: none for the first 3, then 1 s, 2 s, 4 s, up to 30 s,
+  reset after 10 minutes without failure (FR-018, edge case). The comparison takes constant
+  time.
+- **Apply** with a changed password revokes every key and sends `password` over the events;
+  the page shows the password screen again (FR-018). A key also dies with the live.
+- The password is kept in `capturax.toml` as written (the user sees it in the field; it guards a
+  live, not an account).
+
+**Why POST** (FR-021 asks the plan to justify it): a GET would put the password in the URL, so
+in the browser's history and in any log or proxy on the way. `POST /api/key` changes nothing in
+the app: it only mints a key that reads the live. It is the server's only non-GET route; the
+spec #11 server keeps the same route.
+
+**Alternatives**: HTTP Basic authentication (the browser's own dialog, no page look, and the
+password is sent again on every request); a cookie for the key (Safari's native HLS player does
+not reliably send cookies on media requests; a key in the URL works for every path); a
+challenge with a hash of the password (plain HTTP gives the stream to anyone who can see the
+traffic anyway; it would protect only the password itself, at the cost of crypto code in the
+page; HTTPS is out of scope).
+
+## R10. Quality: modes, scaling and the automatic bitrate
+
+**Decision**:
+
+- **Device** (FR-010): the device runs in the mode the preview (or the recording) opened it in
+  (FR-008); the live's **Resolution and FPS** list is **Native** (that mode) and, under
+  "Lower", the device's own modes whose width, height and frame rate are all at most it, deduped
+  by size and rate. A lower choice is made **in the live's pipeline** (`videoscale` with
+  threads, then the feeder drops frames to the lower rate), never by changing the device's mode.
+- **Screen or window**: Resolution (Native, 1440p, 1080p, 720p below native) and FPS (Native,
+  120, 60, 30 below native), as the recording; when the screen session is the recording's at
+  another size (R12), the live scales with borders in its pipeline (`d3d12convert` on Windows,
+  `videoscale` on Linux).
+- **Automatic bitrate** for the live, H.264, Mbps by output height and frame rate:
+
+  | Height | ≤ 30 fps | ≤ 60 fps | > 60 fps |
+  |---|---|---|---|
+  | ≤ 480 | 1.5 | 2 | 2.5 |
+  | ≤ 720 | 3 | 4 | 5 |
+  | ≤ 1080 | 4.5 | 6 | 8 |
+  | ≤ 1440 | 8 | 10 | 13 |
+  | > 1440 | 12 | 16 | 20 |
+
+  Manual: 1 to 50 Mbps. The line "≈ X Mbps/viewer" is video + 0.128, one decimal (1080p60
+  automatic: "≈ 6.1 Mbps/viewer", the spec's FR-010 example).
+
+**Rationale**: about 6 Mbps at 1080p60 is the spec's anchor (half the recording's: a home
+upload is the limit, spec Assumptions); the spike's 6 Mbps NVENC stream looked sharp at 1080p.
+Scaling in the live's own pipeline never touches the preview's device mode (constitution I).
+
+**Alternatives**: reopening the device at the lower mode (changes the preview; FR-008 keeps the
+preview's mode); the recording's table (12 Mbps at 1080p60: two viewers would fill many home
+uploads).
+
+## R11. Viewer count and limit
+
+**Decision**: a viewer is a **key with media flowing**: a `/live.mp4` connection open, or a
+`/hls/…` request in the last 4 s. The count changes when the first chunk is written to a new key
+and when its media stops (connection closed, or 4 s without an HLS request); the app's footer
+and bubble get it within 2 s (FR-025). The **limit** (FR-017) is checked when a key that is not
+counted asks for media: at the limit, `403` with `full` and the page shows "Live full". A key
+that reconnects after an Apply keeps its place for 10 s, so a full live stays full for the same
+viewers. The PC's own addresses count like any other (FR-017).
+
+## R12. Sources shared between the preview, the recording and the live
+
+**Decision**:
+
+- **Devices**: the source hub (`app/src/sources.rs`) gains `Consumer::Live`; a device used by
+  the preview, the recording and the live is one session with three consumers and two taps
+  (FR-008). Unchanged otherwise (a lost device reopens with its taps, recording FR-013a).
+- **Screens and windows on Windows**: today the recording owns its `ScreenSession`. A
+  **screen hub** (`app/src/screens.rs`, the same consumer model, generic over a backend and
+  unit tested) shares one session per monitor path or window handle between the recording and
+  the live. The session runs at the size and rate of the first consumer; the other consumer
+  scales in its own pipeline (R10). The window poll, the missing-screen poll and the
+  "minimized"/"closed" events move into the hub and reach both consumers.
+- **Linux portal**: a portal cast cannot be identified as "the same screen" (the portal gives
+  only a node, and restore tokens are single-use), so the recording's and the live's are
+  separate casts, each from its own pick. Recorded in the spec's FR-008 (plan, 2026-12-10).
+- **Audio inputs**: the input hub (`app/src/inputs.rs`) already shares an open input between
+  the preview and the recording through taps; the live adds taps the same way. Per-app sound:
+  Windows process loopback streams and the Linux virtual sink are per output (each output has
+  its own app list and exclusions), as the recording's.
+
+## R13. Addresses: the PC's own, in the platform layer
+
+**Decision**: `crates/platform/src/net.rs` (FR-041):
+
+- `local_ipv4()`: the IPv4 address of the interface with the default route. Windows:
+  `GetBestRoute2` to `0.0.0.0/0` then that interface's unicast addresses
+  (`GetAdaptersAddresses`); Linux: `/proc/net/route` (default route's interface) and
+  `getifaddrs`.
+- `global_ipv6()`: a global unicast address (`2000::/3`, not ULA, not link-local, not deprecated,
+  preferred lifetime > 0), stable before temporary (FR-015). Windows: `GetAdaptersAddresses`
+  (`SuffixOrigin` `IpSuffixOriginRandom` = temporary); Linux: `/proc/net/if_inet6` (flag
+  `0x01` temporary, `0x20` deprecated).
+- `local_ipv6_for(global)` is not needed: the server listens on all addresses.
+
+No network traffic (spec Clarifications). Read when Access is shown, at Go live and every 30 s
+during a live.
+
+## R14. UPnP: our own small IGD client
+
+**Decision**: `crates/live/src/upnp.rs`, over std sockets (no OS call: portable code):
+
+- **Discovery**: SSDP `M-SEARCH` to `239.255.255.250:1900` from the local IPv4 interface for
+  `urn:schemas-upnp-org:device:InternetGatewayDevice:1` and `:2`, 2 s timeout; the first
+  answer's `LOCATION`. One HTTP GET of the description; a small tag scanner finds the
+  `WANIPConnection:1/2` (or `WANPPPConnection:1`) and `WANIPv6FirewallControl:1` services'
+  `controlURL`. Tested against saved descriptions of miniupnpd, a Fritz!Box and a TP-Link.
+- **SOAP** (HTTP POST to the router, `Connection: close`): `GetExternalIPAddress`,
+  `GetSpecificPortMappingEntry`, `AddPortMapping` (TCP, the port to the same port on the local
+  IPv4, description "CapturaX", **lease 3600 s**, renewed every 20 minutes during a live),
+  `DeletePortMapping`; IPv6: `AddPinhole` (any remote, the PC's global IPv6, the port, TCP,
+  lease 3600 s), `UpdatePinhole` every 20 minutes, `DeletePinhole`.
+- Errors: `718 ConflictInMappingEntry` (the port is mapped to another host) and `606`/`501`
+  refusals are **Port closed**; `725 OnlyPermanentLeasesSupported` retries with lease 0.
+- **Crash safety** (FR-016): every mapping and pinhole made is written to `capturax.toml`'s
+  `[live] openings` (contracts/settings-file.md) before the live is announced; the end of the
+  live deletes them (within 2 s, in parallel with the server's shutdown) and clears the list;
+  the next start deletes any left (only a mapping whose internal client is still this PC's
+  address, checked with `GetSpecificPortMappingEntry`).
+- **States** (FR-013): the router's external address in `100.64.0.0/10` or a private range is
+  **CGNAT**; a mapping refused or the local bind failed is **Port closed**; no answer in 2 s is
+  **No UPnP**. Before a live, a router that answers and a port that is free (or already mapped
+  to this PC) show the green **UPnP** tag: it is what Go live will do.
+- **Tested without a real router** (maintainer, 2026-12-10: no network with a UPnP router is
+  available): the descriptions and SOAP answers come from public sources (miniupnpd's own
+  sources and published captures of common routers), the fake IGD answers as they do, errors
+  included, and every UPnP exchange is written to the log (action, HTTP status, UPnP error code,
+  never more), so a user's report can show what a real router answered.
+
+**Rationale**: the needed part of UPnP IGD is four SOAP actions and one discovery; no crate in
+reach does the IPv6 pinhole (`igd-next` covers IPv4 only and pulls an HTTP client and an XML
+crate), and the code is small and testable with a fake router (a test IGD on 127.0.0.1).
+
+**Alternatives**: `igd-next` plus our own pinhole code (two clients for one router); NAT-PMP /
+PCP (fewer routers; may come later if a need shows).
+
+## R15. The public IPv4: settings, router, STUN
+
+**Decision** (FR-013, constitution V 1.3.0), in order:
+
+1. the settings' **Public address** (an IPv4 or a host name, shown as written, no tag);
+2. the router's `GetExternalIPAddress` (UPnP on and a router answers);
+3. a **STUN** Binding request (RFC 8489, 20 bytes, no attribute) over UDP, reading
+   `XOR-MAPPED-ADDRESS`: `stun.cloudflare.com:3478`, then `stun.l.google.com:19302` if the first
+   gives nothing in 1 s. Only when Access is shown or a live starts, and only when 1 and 2 gave
+   nothing. Nothing else is sent. `crates/live/src/stun.rs`, pure encode/decode unit tested,
+   about 80 lines.
+
+During a live, the router's address is read again every 60 s (UPnP only); a change updates the
+link and the tag (edge case). STUN is not repeated during a live.
+
+**Rationale**: two independent well-known servers, both answering without account; no
+dependency for 20 bytes of protocol.
+
+## R16. Live state machine and Apply
+
+**Decision**: `app/src/live.rs`, pure and unit tested, as `recording.rs`: states `Idle`,
+`Starting`, `Live`, `Applying`, `Ending` (data-model.md "Live"). Commands out: open sources,
+start the pipeline, start the server, open the router, stop. Events in: first chunk served,
+encoder failed, source lost or closed, bind failed, sleep, hotkey, Apply, Stop.
+
+- **Go live** (FR-019): bind the port first (a refusal ends Starting with **Port closed**, no
+  sound), then the sources, the pipeline and the router openings in parallel; the live begins
+  when the server holds its first key chunk (the panel closes, FR-005; the start sound plays,
+  FR-035). Over 5 s without a chunk: **Try again**.
+- **Apply** (FR-006): the server keeps listening and the router openings stay; the old pipeline
+  gets EOS and is dropped without waiting for its end; sources not used any more are released
+  and new ones opened; a new pipeline starts; its first key chunk replaces the init segment and
+  sends `live`. Volumes never need Apply.
+- **Pending changes**: the panel edits the saved Live settings directly; the running live keeps
+  a copy of what it applied; a category's dot shows when its fields differ (volumes excluded).
+  Changed and changed back: no dot, no Apply (edge case). At the live's end the saved settings
+  already hold the last choices (FR-006).
+- **End** (FR-020): `ended` to viewers, the server closes, the openings are deleted, the
+  pipeline and sources are released, the stop sound plays.
+
+## R17. Keys, tray, taskbar and the bubble
+
+**Decision**:
+
+- Hotkeys `live` (`Ctrl+Shift+F9`) and `live_screenshot` (none) join the table and its shared
+  keys (recording R14).
+- Tray: four icon variants (idle, recording, streaming, both); the streaming dot is the accent
+  orange, the recording dot red, both dots side by side. Menu item **Live** / **Stop live**.
+- Taskbar (Windows `SetOverlayIcon`): a streaming badge and a "both" badge, as recording R15.
+  Linux: the tray only, as the recording (no badge on KDE).
+- Bubble kind `live` with `LiveDisplay` (`time`, `viewers`, `time+viewers`, `live`), default
+  bottom right after the others, pinned (FR-038).
+- Icons (Tabler, MIT): `broadcast` (dock, panel, tray menu), `world` (Access), `link` (Copy
+  link), `eye` (present).
+
+## R18. Measuring SC-001 and the live's stats
+
+**Decision**: the `[live]` stats line every 5 s (contracts/stats.md): frames pushed, repeated,
+dropped by the tap, encoder queue, chunks, bytes per second out, viewers, slow-viewer skips.
+SC-001's runs compare the preview's `[loop]` lines with and without a live, as the recording's
+(recording R19), with two viewers (one local, one over the internet through the phone on mobile
+data). SC-004's delay is measured as the spike did, with the PC clock page captured as the live's
+source (a window) and the viewer page's debug overlay (`?debug`, shows the PC's time synced
+through `/api/time`, available only with `CAPTURAX_LIVE_DEBUG=1`).
+
+## R19. Windows firewall
+
+**Decision**: nothing in this spec. The first listen makes Windows ask the user (the spec's edge
+case); the setup action is spec #13. The README's troubleshooting gains a line on it.
+
+## R20. Dependencies
+
+**Decision**: new crates, all MIT or Apache-2.0 (GPL-3.0 compatible), actively maintained:
+
+| Crate | Where | Purpose | Notes |
+|---|---|---|---|
+| `httparse` 1 | `crates/live` | HTTP request head parsing (R6) | from the hyper project, no dependencies |
+| `socket2` 0.6 | `crates/live` | the dual-stack listening socket (R6) | rust-lang project; already common in the ecosystem |
+| `getrandom` 0.3 | `crates/live` | viewer keys (R9) | already in the lock file |
+
+New `windows-sys` feature: `Win32_NetworkManagement_IpHelper`, `Win32_Networking_WinSock`
+(addresses and routes, R13). No new GStreamer plugin if P1 passes (`isomp4`, `videoscale`,
+`audiomixer`, `libav` already used); if it fails, `fmp4` (gst-plugins-rs, MPL-2.0, compatible)
+for the bundling spec. The viewer page's build uses `typescript` (Apache-2.0) as a development
+dependency only (`viewer/package.json`), never shipped.
+
+## Probes (first tasks)
+
+| Probe | Checks | Blocks |
+|---|---|---|
+| P1 | `mp4mux streamable` chunks: shape, `tfdt`, key flags, muxed A+V in Chrome, Firefox, iPhone (MMS and HLS fallback), delay vs the spike (R2) | the pipeline output, the chunker |
+| P2 | Encoder low-delay settings on NVENC, AMF (iGPU), x264, NVENC on Linux: start time, chunk latency (R3) | `configure_live` |
+| P3 | Dual-stack socket on Windows and CachyOS: IPv4 and IPv6 clients reach `[::]:8787`; the Windows firewall prompt (R6, R19) | the server's bind |
+| P4 | UPnP against a fake IGD on 127.0.0.1 (automated; no real UPnP router is available, maintainer 2026-12-10) (R14) | the router openings |
+| P5 | `/proc/net/if_inet6` and `GetAdaptersAddresses` on both PCs: the stable global IPv6 picked (R13) | Access's IPv6 |
+| P6 | Screen session shared by the recording and the live at different sizes (`d3d12convert` in the live's pipeline) (R12) | the screen hub |

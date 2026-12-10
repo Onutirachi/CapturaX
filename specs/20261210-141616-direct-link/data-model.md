@@ -1,0 +1,124 @@
+# Data Model: Direct Link Live
+
+## Settings (`crates/settings`)
+
+New tables `[live]` (the Stream panel's choices and the router openings to clean up) and
+`[streaming]` (the settings panel's Streaming category); additions to `[hotkeys]` and
+`[overlay]`. File form and read rules: [contracts/settings-file.md](contracts/settings-file.md).
+
+### Live settings (`[live]`, FR-039)
+
+Saved apart from `[recording]`; the Source and Audio fields have the recording's meaning and
+rules (recording data-model.md "Settings").
+
+| Field | Type | Default | Spec |
+|---|---|---|---|
+| `category` | `source`, `audio`, `quality`, `access` | `source` | FR-003 |
+| `source`, `device`, `screen`, `portal_token`, `title_bar` | as `[recording]` | device, the preview's | FR-007 |
+| `mode` | `native` or a device mode (`1280x720@30`) | `native` | FR-010 (device) |
+| `resolution` | `native`, 1440, 1080, 720 | `native` | FR-010 (screen, window) |
+| `fps` | `native`, 120, 60, 30 | `native` | FR-010 (screen, window) |
+| `bitrate` | `auto` or Mbps (1–50) | `auto` | FR-010 |
+| `system`, `system_volume`, `exclude`, `sources` | as `[recording]` | System on, 100, none, none | FR-009 |
+| `link` | `ipv4`, `ipv6`, `local` | `ipv4` | FR-012 |
+| `viewer_limit` | 0 (unlimited), 1, 2, 3, 5, 10 | 0 | FR-012, FR-017 |
+| `password` | text, empty for none | `""` | FR-012, FR-018 |
+| `openings` | list of `Opening` | `[]` | FR-016 (written by the app, not the user) |
+
+`mode` names a mode of the live's device; when that device does not list it, or it is above the
+mode the device runs in, it reads as `native` at Go live (the Quality select shows Native).
+`Opening { kind: Port | Pinhole, router: String (control URL), id: String (port number or
+pinhole UniqueID), client: String (the PC's address it points to) }`.
+
+### Streaming settings (`[streaming]`, FR-030)
+
+| Field | Type | Default | Spec |
+|---|---|---|---|
+| `port` | 1024–65535 | 8787 | FR-030 |
+| `upnp` | bool | true | FR-030 |
+| `public_address` | an IPv4 address or a host name, empty for none | `""` | FR-030, FR-013 |
+
+A host name: 1–253 characters, labels of letters, digits and `-` (not at a label's ends), at
+least one dot. Anything else is refused in the field (shown red, the last valid value kept).
+
+### Additions
+
+| Field | Default | Spec |
+|---|---|---|
+| `hotkeys.live` | `Ctrl+Shift+F9` | FR-031 |
+| `hotkeys.live_screenshot` | `""` | FR-031 |
+| `overlay.live` | `time+viewers` (`time`, `viewers`, `time+viewers`, `live`) | FR-038 |
+| `overlay.bubbles` | kind `live`: bottom right, after the others, pinned | FR-038 |
+
+## Live (`app/src/live.rs`, pure)
+
+```text
+          Go live / key                first key chunk served
+Idle ───────────────────▶ Starting ──────────────────────────▶ Live ◀──────┐
+  ▲      refusal, failure, key  │                          │ Apply          │ first key chunk
+  │◀────────────────────────────┘                          ▼               │
+  │                                                     Applying ──────────┘
+  │              Stop, key, source closed, encoder failed, sleep (from Live or Applying)
+  └──────────── Ending ◀───────────────────────────────────┘   (server closed, openings removed)
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `Idle`, `Starting`, `Live`, `Applying`, `Ending` |
+| `started` | when Live was first reached (the footer's and bubble's time; Apply does not reset it) |
+| `viewers` | the server's count (FR-025) |
+| `applied` | the Live settings in effect (a copy taken at Go live and at each Apply) |
+| `pending` | per category (Source, Audio, Quality, Access): the saved settings differ from `applied` in that category's fields, volumes excluded (FR-006) |
+| `links` | the three `Link`s (below) |
+| `ended_reason` | why a live ended by itself (FR-033): `WindowClosed`, `SourceError`, `EncoderFailed`, `Sleep`, `SharingStopped` |
+
+Refusals at Go live (FR-033), each with its notice button: `PortInUse` / `PortRefused`
+(**Settings**, Streaming → Port), `NoSource` (**Choose source**), `EncoderFailed` (**Try
+again**), `Other` (none). Volumes go to the running pipeline at once and into `applied`, so they
+never mark a category pending.
+
+Access's fields pending (FR-006): only the password; the viewer limit and the chosen link apply
+at once (they change no stream). Quality is pending when the plan's size, rate or bitrate
+differ.
+
+## Link (`crates/live::links`, pure)
+
+`Link { path: Ipv4 | Ipv6 | Local, address: Option<String>, port: u16, tag: Option<Tag>, card:
+Option<Card>, copy: bool }`. `Tag`: `Upnp` (green), `Cgnat` (red), `PortClosed` (red),
+`NoUpnp { known: bool }` (amber when the address is known, red when not). `Card`: `Cgnat`,
+`PortClosed`, `NoUpnp`. The URL: `http://<address>:<port>`, IPv6 in brackets.
+
+IPv4's state from what was found (FR-013's table, first match wins):
+
+| Input | Address | Tag | Card | Copy |
+|---|---|---|---|---|
+| `public_address` set | it | none | none | on |
+| port held by another program (bind failed) | the best known | `PortClosed` | `PortClosed` | off |
+| UPnP answered, external address private or `100.64.0.0/10` | it | `Cgnat` | `Cgnat` | off |
+| UPnP answered, mapping refused or taken by another host | external | `PortClosed` | `PortClosed` | off |
+| UPnP answered, mapping made (live) or possible (idle) | external | `Upnp` | none | on |
+| UPnP off in the settings, address from STUN | STUN's | none | none | on |
+| UPnP on, no answer, STUN answered | STUN's | `NoUpnp{known}` | none | on |
+| no answer and no STUN | "IPv4 unknown" | `NoUpnp{!known}` | `NoUpnp` | off |
+
+IPv6: present only with a global address (R13); `Upnp` tag when the pinhole is open, else none;
+its line "May not work: viewers need IPv6." always. Local: the default route's IPv4, no tag.
+When IPv6 disappears while chosen, `link` becomes `ipv4` (FR-015).
+
+## Server side (`crates/live`)
+
+| Entity | Fields | Rules |
+|---|---|---|
+| **Run** | init segment, codec strings, chunks since the last key chunk, HLS segments (last 8), the look (background, watermark, shadow) | replaced at each Apply; the server outlives it (R16) |
+| **Chunk** | bytes, key (bool), decode time, duration | R4 |
+| **Viewer key** | 128-bit random, created, last media time, counted | revoked by a password change and at the end (R9); keeps its place 10 s across an Apply (R11) |
+| **Viewer connection** | address, key, kind (stream, HLS, events, other), queue of chunks | never listed or sent to the app; only the count leaves the server (FR-025, F32) |
+| **Address record** | requests in the last second, open connections, password failures and the next allowed try | for the limits and the throttle (R6, R9); forgotten 10 minutes after its last request |
+| **Live state** (sent to pages) | `live`, `minimized`, `restarting`, `password`, `ended` | R8 |
+
+## Screen hub (`app/src/screens.rs`)
+
+As the source hub (recording data-model.md "Source hub") for Windows screen sessions: key =
+monitor device path or window handle; consumers `Recording`, `Live`; the session's size and rate
+are the first consumer's; each consumer's tap; the window state (`Normal`, `Minimized`, `Gone`)
+and a missing screen reach every consumer. Linux portal casts stay per consumer (R12).

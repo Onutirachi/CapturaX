@@ -1,0 +1,35 @@
+# Contract: Platform Additions
+
+Adds to the recording's [platform contract](../../20261126-171330-recording/contracts/platform.md).
+No code outside `crates/platform` calls these OS APIs (constitution IV, FR-041); the boundary test
+(`app/tests/platform_boundary.rs`) gains `crates/live`.
+
+## `net` (NEW, research R13)
+
+```rust
+/// The IPv4 address of the interface that holds the default route (FR-014). None: no network.
+/// Windows: GetBestRoute2 + GetAdaptersAddresses. Linux: /proc/net/route + getifaddrs.
+pub fn local_ipv4() -> Option<Ipv4Addr>;
+
+/// A global unicast IPv6 address of this PC (2000::/3, not deprecated, preferred lifetime > 0),
+/// a stable one before a temporary one (FR-015). None: the IPv6 link is not shown.
+/// Windows: GetAdaptersAddresses (SuffixOrigin Random = temporary).
+/// Linux: /proc/net/if_inet6 (flag 0x01 temporary, 0x20 deprecated; scope 00 global).
+pub fn global_ipv6() -> Option<Ipv6Addr>;
+```
+
+Pure helpers (parsing `/proc/net/route` and `/proc/net/if_inet6` lines, the stable-first pick)
+are unit tested on every system. No network traffic.
+
+## `tray` and `taskbar` (research R17)
+
+```rust
+pub enum Activity { Idle, Recording, Streaming, Both }
+/// Replaces the recording's two-state icon (FR-037).
+pub fn set_activity(tray: &Tray, activity: Activity);
+/// Windows: the overlay badge and its description ("Recording", "Live", "Recording and live");
+/// Linux: no-op (no badge on KDE, recording research R15).
+pub fn set_taskbar_activity(window: &Window, activity: Activity);
+```
+
+The tray menu's items are given by the app as today; the live adds **Live** / **Stop live**.

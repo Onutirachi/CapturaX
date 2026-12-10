@@ -343,7 +343,9 @@ shown, use the popover; give the live screenshot key the preview's key and press
   window ending the live, a device or screen that disappears keeping the last frame and resuming.
   Its choice is the live's own, remembered across restarts like Record's (recording FR-014).
 - **FR-008**: A source used by the preview, the recording and the live at once MUST be captured
-  once; a device the preview uses runs in the preview's mode.
+  once; a device the preview uses runs in the preview's mode. On Linux a screen or window comes
+  from the system's picker, which cannot tell that two picks are the same screen, so the
+  recording's and the live's are separate casts (plan research R12, 2026-12-10).
 
 **Audio**
 
@@ -548,9 +550,11 @@ fullscreen, on both systems; scripted by the agent and batched into as few sessi
 - **SC-006**: With a password set, a capture of the viewer's traffic shows no media byte before the
   right password, in 10 of 10 tries; a wrong password never plays.
 - **SC-007**: The IPv4 address and tag are right within 5 s of opening Access, on the maintainer's
-  network (no UPnP, port forwarded by hand: the address found by lookup, amber tag) and on a
-  network with UPnP (UPnP on, UPnP off in the settings, port taken by another program); and every
-  router opening is gone within 2 s of the live's end and after the app quits, in 10 of 10 tries.
+  network (no UPnP, port forwarded by hand: the address found by lookup, amber tag; UPnP off in
+  the settings; port taken by another program). With UPnP (on a test router the automated tests
+  run on the PC, since no network with a UPnP router is available for the acceptance; maintainer,
+  2026-12-10), every router opening is made at Go live and gone within 2 s of the live's end and
+  after the app quits, in 10 of 10 tries.
 - **SC-008**: A scripted probe of the server (other methods, unknown routes, path traversal, long and
   malformed requests, many connections from one address) gets refusals only, reads no file, changes
   nothing in the app, and leaves the live and the preview unaffected.

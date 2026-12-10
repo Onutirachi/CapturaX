@@ -1,38 +1,45 @@
 # Handoff: Direct Link Live
 
-**Updated**: 2026-12-10 19:20 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
+**Updated**: 2026-12-10 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
 
 ## State
 
-The spec is written, validated and committed, with no open marker; its checklist passes. Also
-committed on this branch: the constitution amendment 1.3.0 and the recording's wasapi2sink note.
-Nothing is pushed.
+The spec is committed. `/speckit-plan` wrote plan.md, research.md (R1–R20, probes P1–P6),
+data-model.md, contracts/ (http, live, platform, settings-file, stats) and quickstart.md, and
+changed spec FR-008 (Linux portal casts) and SC-007 (UPnP tested on a fake router); all
+committed after the maintainer's review. Also committed on this branch: the constitution
+amendment 1.3.0 and the recording's wasapi2sink note. Nothing is pushed.
 
 ## Done in the last session
 
-- Stream panel mockup, decisions D1–D14:
-  https://claude.ai/artifact/BLhH4GPkJmY7DbyKs1SspR (local copy only in the session's scratchpad).
-- `/speckit-specify`: spec.md and checklists/requirements.md.
-- Constitution 1.2.0 → 1.3.0 (principle V): a STUN lookup of the PC's public address is allowed,
-  only when neither the settings' Public address nor the router (UPnP) give it.
-- Roadmap: #6 done with T029 pending, #10 in progress; #17 UI review gained the item on less
-  colloquial UI texts. Product: F28, F32, F34 and a DuckDNS updater in Future ideas.
-- Delay spike on the branch `spike/live-delay` (worktree `D:\Arquivos\Projetos\CapturaX-spike`,
-  folder `spike/live-delay/`, uncommitted): continuous fMP4 about 0.5 s, HLS about 4 s, on an
-  iPhone 12 over Wi-Fi and 5G ([measurements/live-delay.md](measurements/live-delay.md)). SC-004
-  and FR-024b written from it.
+- `/speckit-plan`. Checked on the PCs: `isofmp4mux` (the spike's muxer) is in the Windows
+  GStreamer but **not packaged for CachyOS**, so the plan uses `mp4mux streamable` (already used
+  by the recording) and probe P1 confirms it; `isofmp4mux` is the fallback.
 
-## Decisions
+## Decisions (confirmed by the maintainer, 2026-12-10)
 
-- All recorded in spec.md's Clarifications (Session 2026-12-10) and FR/SC.
-- For the plan, from the spike: `hlscmafsink` truncates segment files on Windows; cut the fallback's
-  HLS segments in the server from the muxer's chunks, so every path carries the same muxed data.
+- UPnP is tested only against a fake router in the automated tests: no network with a UPnP
+  router is available (spec SC-007, quickstart §5, research R14 and P4 updated).
+- Changes during a live need Apply (short pause, pages resume by themselves); only volumes
+  apply at once (spec D8, kept).
+- Live = the recording's pipeline with a stream output (`crates/record`), one mixed AAC track at
+  128 kb/s; the server and network code in a new crate `crates/live` (R1–R3).
+- Server on std threads with `httparse` and one dual-stack socket (`socket2`) (R6).
+- Password: one `POST /api/key` route mints a viewer key carried as `?k=` (R9); the only non-GET
+  route, justified.
+- Viewer page: TypeScript in `viewer/`, compiled by `tsc`, output committed, CI checks it (R7).
+- Own small UPnP client (IPv4 mapping and IPv6 pinhole, leases, cleanup list in
+  `capturax.toml`) and own STUN request (R14, R15).
+- A lower live resolution or frame rate is made in the live's pipeline; the device keeps the
+  preview's mode (R10). Live bitrate table: about 6 Mbps at 1080p60 (R10).
+- Screens and windows on Windows shared through a new screen hub; Linux portal casts are not
+  shared (spec FR-008 updated) (R12).
 
 ## Open questions
 
 - Whether to commit the spike's code on `spike/live-delay` (reference only, never merged) or drop
-  the worktree once the plan has taken what it needs.
+  the worktree `D:\Arquivos\Projetos\CapturaX-spike`; the plan took what it needed.
 
 ## Next step
 
-`/speckit-plan` (or `/speckit-clarify` first if the maintainer wants).
+`/speckit-tasks`.
