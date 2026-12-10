@@ -9,7 +9,7 @@ data-model.md, contracts/ (http, live, platform, settings-file, stats) and quick
 changed spec FR-008 (Linux portal casts) and SC-007 (UPnP tested on a fake router); all
 committed after the maintainer's review. Also committed on this branch: the constitution
 amendment 1.3.0 and the recording's wasapi2sink note. `/speckit-tasks` wrote tasks.md (78 tasks,
-T001–T078), not yet committed. Nothing is pushed.
+T001–T078), committed. Nothing is pushed.
 
 ## Done in the last session
 
@@ -45,6 +45,17 @@ T001–T078), not yet committed. Nothing is pushed.
 - Screens and windows on Windows shared through a new screen hub; Linux portal casts are not
   shared (spec FR-008 updated) (R12).
 
+- `/speckit-analyze` findings fixed (2026-12-10): Access cards show their next action as one
+  button only where the app can fix it (**Settings** on Port closed and the red No UPnP; CGNAT
+  none, its next action is the selector) (spec Clarifications, FR-013, constitution II); the
+  router openings never delay Go live's 2 s (FR-019, R14, R16); the popover's Copy link runs
+  Access's check when the address is unknown (FR-002); a second consumer of a shared screen
+  session gets the session's size as Native, never scaled up (R12); notice texts in FR-033 and
+  FR-036; the server probe is a Rust example, not Python.
+- No server is built into the app: the Server link choice, the CGNAT card's Server button and
+  every server action appear only once the user sets a server that accepts them; hidden, not
+  grayed; the settings' server fields are always visible (product.md F36, roadmap #12).
+
 ## Open questions
 
 - Whether to commit the spike's code on `spike/live-delay` (reference only, never merged) or drop
@@ -53,6 +64,6 @@ T001–T078), not yet committed. Nothing is pushed.
 
 ## Next step
 
-The maintainer reviews tasks.md; then commit it, `/speckit-analyze`, and, after explicit
-approval, `/speckit-implement` from T001 (probes T004, T006, T008, T009 by the agent; T005, T007
+tasks.md is committed and `/speckit-analyze`'s findings are resolved and committed. After the
+maintainer's explicit approval, `/speckit-implement` from T001 (probes T004, T006, T008, T009 by the agent; T005, T007
 and T010 need the maintainer).

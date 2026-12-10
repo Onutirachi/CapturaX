@@ -25,7 +25,7 @@ the maintainer's iPhone once (grouped with the first manual session).
 
 ## 3. Server probe (agent, SC-008)
 
-During a live, a script sends: other methods, unknown and traversal paths (`/../capturax.toml`,
+During a live, `cargo run -p capturax-live --example probe -- <address>:<port>` sends: other methods, unknown and traversal paths (`/../capturax.toml`,
 `/%2e%2e/`, `//etc/passwd`), a 1 MB head, a slow head, a malformed request line, 200 connections
 from one address. Expected: only refusals, no file read, nothing changed in the app, the
 preview's `[loop]` and the live's `[live]` lines unchanged.

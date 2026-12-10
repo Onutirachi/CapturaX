@@ -86,7 +86,9 @@ differ.
 `Link { path: Ipv4 | Ipv6 | Local, address: Option<String>, port: u16, tag: Option<Tag>, card:
 Option<Card>, copy: bool }`. `Tag`: `Upnp` (green), `Cgnat` (red), `PortClosed` (red),
 `NoUpnp { known: bool }` (amber when the address is known, red when not). `Card`: `Cgnat`,
-`PortClosed`, `NoUpnp`. The URL: `http://<address>:<port>`, IPv6 in brackets.
+`PortClosed`, `NoUpnp`. A card's button (FR-013): `PortClosed` → **Settings** (Streaming, Port
+row lit), `NoUpnp` → **Settings** (Streaming, Public address row lit), `Cgnat` → none. The URL:
+`http://<address>:<port>`, IPv6 in brackets.
 
 IPv4's state from what was found (FR-013's table, first match wins):
 

@@ -163,7 +163,8 @@ crates/live: Chunker ─▶ init + key chunks ─┬─▶ /live.mp4 per viewer 
 
 ### Viewer page (`viewer/`, NEW)
 
-- `index.html`, `style.css`, `src/{main, player, edge, screens, controls, ambient, lang}.ts`,
+- `index.html` (the control icons as inline SVG elements, so no route is added),
+  `style.css`, `src/{main, player, edge, screens, controls, ambient, lang, debug}.ts`,
   `dist/` (compiled, committed), `lang/{en, pt-BR}.json`, `test/*.test.js`, `package.json`,
   `tsconfig.json`. CI: `npm ci && npx tsc && git diff --exit-code viewer/dist && node --test`.
 
@@ -195,11 +196,12 @@ specs/20261210-141616-direct-link/
 ```text
 crates/live/                     # NEW: capturax-live (server, chunks, HLS, viewers, UPnP, STUN, links)
 ├── src/{lib, chunks, hls, server, viewers, events, assets, upnp, stun, links}.rs
-└── tests/{server, upnp}.rs, tests/data/
+├── tests/{server, upnp}.rs, tests/data/
+└── examples/{hold_port, probe}.rs   # the port holder (quickstart §5) and the server probe (SC-008)
 crates/record/src/{pipeline, encoders, bitrate}.rs   # stream output, live encoder settings, live bitrate
 crates/platform/src/{net.rs (NEW), windows/net.rs (NEW), linux/net.rs (NEW), tray.rs, taskbar.rs}
 crates/settings/src/model.rs     # [live], [streaming], hotkeys, bubble, openings
-app/src/{live, stream_panel, screens}.rs, app/src/app/streamer.rs   # NEW
+app/src/{live, stream_panel, screens, panel_common}.rs, app/src/app/streamer.rs   # NEW
 app/src/{app, sources, inputs, hotkeys, bubbles, stats, screenshot, ui}.rs, app/src/app/screen_source.rs
 app/ui/components/stream-panel.slint                 # NEW
 app/ui/{main.slint, texts.slint, components/{settings-panel, dock, info-bubbles, record-panel}.slint}

@@ -308,7 +308,9 @@ viewers. The PC's own addresses count like any other (FR-017).
   **screen hub** (`app/src/screens.rs`, the same consumer model, generic over a backend and
   unit tested) shares one session per monitor path or window handle between the recording and
   the live. The session runs at the size and rate of the first consumer; the other consumer
-  scales in its own pipeline (R10). The window poll, the missing-screen poll and the
+  scales in its own pipeline (R10). For the second consumer, **Native** means the session's size
+  and rate (the most it can get), and a lower choice scales down from it; nothing scales up
+  (FR-010: "never above the source"). Its Quality select lists only what is at most the session's. The window poll, the missing-screen poll and the
   "minimized"/"closed" events move into the hub and reach both consumers.
 - **Linux portal**: a portal cast cannot be identified as "the same screen" (the portal gives
   only a node, and restore tokens are single-use), so the recording's and the live's are
@@ -352,7 +354,8 @@ during a live.
 - Errors: `718 ConflictInMappingEntry` (the port is mapped to another host) and `606`/`501`
   refusals are **Port closed**; `725 OnlyPermanentLeasesSupported` retries with lease 0.
 - **Crash safety** (FR-016): every mapping and pinhole made is written to `capturax.toml`'s
-  `[live] openings` (contracts/settings-file.md) before the live is announced; the end of the
+  `[live] openings` (contracts/settings-file.md) as soon as it is made (the openings run in
+  parallel and never delay the live's start, FR-019); the end of the
   live deletes them (within 2 s, in parallel with the server's shutdown) and clears the list;
   the next start deletes any left (only a mapping whose internal client is still this PC's
   address, checked with `GetSpecificPortMappingEntry`).
@@ -400,7 +403,7 @@ encoder failed, source lost or closed, bind failed, sleep, hotkey, Apply, Stop.
 
 - **Go live** (FR-019): bind the port first (a refusal ends Starting with **Port closed**, no
   sound), then the sources, the pipeline and the router openings in parallel; the live begins
-  when the server holds its first key chunk (the panel closes, FR-005; the start sound plays,
+  when the server holds its first key chunk, without waiting for the router (the panel closes, FR-005; the start sound plays,
   FR-035). Over 5 s without a chunk: **Try again**.
 - **Apply** (FR-006): the server keeps listening and the router openings stay; the old pipeline
   gets EOS and is dropped without waiting for its end; sources not used any more are released

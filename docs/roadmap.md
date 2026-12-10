@@ -235,6 +235,8 @@ other projects behind a shared reverse proxy.
 /speckit-specify Peer-to-peer live (see docs/roadmap.md #12): covers the app side of F34, F36
 and F37 from docs/product.md: streaming through the self-hosted server with WebRTC, server
 settings and password status in the app, link names, and the optional live password (F53).
+No server is built in: the Server link choice and the CGNAT card's Server button appear only
+once the user sets a server that accepts them (F36; spec 20261210-141616-direct-link FR-013).
 ```
 
 ### 13. Packaging and updates

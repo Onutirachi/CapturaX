@@ -50,7 +50,9 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   last). It opens on the last category used; the first time on Source. An orange dot on a category
   marks a change not yet applied during a live (D1).
 - Q: How are the links shown? → A: In **Access**, a **Link** row with a segmented control
-  **IPv4 · IPv6 · Local network** (a fourth choice, **Server**, comes with spec #12) and under it one
+  **IPv4 · IPv6 · Local network** (a fourth choice, **Server**, comes with spec #12, shown only when
+  the user has set a server in the settings and it accepted them: the app ships with no server,
+  product.md F36) and under it one
   field with the chosen link and **Copy**. No "works" tags: only problems and UPnP are tagged (D2).
 - Q: Does the live run only on the chosen path? → A: No. It runs on every path that works, encoded
   once; the selector only chooses the link shown and copied in the panel and the dock's popover.
@@ -61,12 +63,17 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   field and a short card under it: **CGNAT** with "CGNAT detected: IPv4 unavailable."; **Port
   closed** with "Port 8787 unavailable." (the router refused the port, or another program on the
   PC uses it); **No UPnP** with "UPnP unavailable." (no router answered). Copy is disabled on a
-  link that cannot work (D2).
+  link that cannot work (D2). A card shows the next action (constitution II) as one button only
+  when the app has a place where the user fixes the problem: **Settings** on Port closed (the
+  Port row lit) and on the red No UPnP (the Public address row lit); the CGNAT card has none, its
+  next action being the selector above it (IPv6, Local network). In spec #12 the CGNAT card gains
+  **Server**, only when a server is set and accepted (maintainer, 2026-12-10). Choices that
+  cannot be used are hidden, not grayed (as IPv6 without a global address).
 - Q: How is the public IPv4 known? → A: In order: the **Public address** set in the settings; else
   the router, through UPnP; else a STUN lookup to a well-known server, made only when the link is
   shown or a live starts (constitution 1.3.0, principle V, amended for this; maintainer,
   2026-12-10: a user must not have to find and type their own address). The user's server (spec
-  #12) answers that lookup once it exists. Without UPnP the app cannot tell whether the port is
+  #12) answers that lookup once it exists. When no router answers UPnP the app cannot tell whether the port is
   forwarded, so the link then shows a warning tag, not an error (D2, D14).
 - Q: IPv6? → A: The app reads the PC's own addresses (no network traffic). Without a global IPv6
   address the IPv6 choice is not shown at all. With one, the app asks the router through UPnP to
@@ -139,8 +146,10 @@ browser: the game plays, muted, until they click the speaker. When the user stop
 **Why this priority**: streaming the console to friends is the main scenario's last step and the
 reason this spec exists; everything else refines it.
 
-**Independent Test**: go live with the ezcap at 1080p60 for 10 minutes with UPnP working, watch
-from a phone on mobile data (IPv4) and from a PC on the local network at the same time, then stop.
+**Independent Test**: go live with the ezcap at 1080p60 for 10 minutes with the port forwarded by
+hand (the maintainer's network: no router answers UPnP), watch from a phone on mobile data (IPv4)
+and from a PC on the local network at the same time, then stop. Scenario 2's UPnP part is checked
+on the test router (SC-007).
 
 **Acceptance Scenarios**:
 
@@ -311,8 +320,10 @@ shown, use the popover; give the live screenshot key the preview's key and press
   idle, **Copy link** (`link` icon) and **Go live** (`player_play` on the accent; disabled while
   starting); live, **Copy link**, **View in preview** or **Back to preview** (hidden when the source
   is the preview's device) and **Stop** (`player_stop` on red). Copy link copies the link chosen in
-  Access (FR-012) and its tooltip turns into "Link copied" for 1.5 s. Go live acts as the Live key
-  (FR-034).
+  Access (FR-012) and its tooltip turns into "Link copied" for 1.5 s. Asking for the link shows it,
+  so when its address is not known yet the popover runs Access's check first (FR-013, the lookup
+  included) and copies when it ends; it is disabled, with the card's text as its tooltip, when the
+  chosen link cannot be copied (FR-013). Go live acts as the Live key (FR-034).
 - **FR-003**: The Stream panel MUST open over the video area like the Record panel (same size,
   surface, backdrop, column, close control, Esc and click-outside behavior, compact layout), with
   the broadcast icon and "Stream" at the top of the column and four categories: **Source** (`video`),
@@ -386,21 +397,27 @@ shown, use the popover; give the live screenshot key the preview's key and press
   UPnP, or when no router answers, the address a STUN lookup returns (constitution V), and its
   state, checked when Access opens and when a live starts, and kept up to date during a live:
 
-  | State | Tag on the field | Card under it | Copy |
-  |---|---|---|---|
-  | A Public address is set | none | none | on |
-  | The app opened the port through UPnP | **UPnP** (green; tooltip "Port 8787 opened on the router through UPnP") | none | on |
-  | The port works without the app (UPnP off or already forwarded) and the address is known | none | none | on |
-  | The router's internet address is a shared or private one (CGNAT) | **CGNAT** (red) | "CGNAT detected: IPv4 unavailable." | off |
-  | The router refused the port, or another program on the PC uses it | **Port closed** (red) | "Port 8787 unavailable." | off |
-  | No router answered UPnP; the STUN lookup gave the address | **No UPnP** (amber; tooltip "Manual forwarding of port 8787 required") | none | on |
-  | No router answered UPnP and the lookup failed | **No UPnP** (red); the field reads "IPv4 unknown" | "UPnP unavailable." | off |
+  | State | Tag on the field | Card under it | Card's button | Copy |
+  |---|---|---|---|---|
+  | A Public address is set | none | none | — | on |
+  | The app opened the port through UPnP | **UPnP** (green; tooltip "Port 8787 opened on the router through UPnP") | none | — | on |
+  | The port works without the app (UPnP off or already forwarded) and the address is known | none | none | — | on |
+  | The router's internet address is a shared or private one (CGNAT) | **CGNAT** (red) | "CGNAT detected: IPv4 unavailable." | none (the selector above is the next action; **Server** in spec #12, only with a server set and accepted) | off |
+  | The router refused the port, or another program on the PC uses it | **Port closed** (red) | "Port 8787 unavailable." | **Settings** (Streaming, the Port row lit) | off |
+  | No router answered UPnP; the STUN lookup gave the address | **No UPnP** (amber; tooltip "Manual forwarding of port 8787 required") | none | — | on |
+  | No router answered UPnP and the lookup failed | **No UPnP** (red); the field reads "IPv4 unknown" | "UPnP unavailable." | **Settings** (Streaming, the Public address row lit) | off |
+
+  A card has at most one button, in the notices' action style (never the primary style of Go
+  live); since a card shows only when Copy is off, it is then the row's only action. A row lit by
+  it stays lit until the pointer passes over it or the panel closes, as FR-033's.
 
   The port number in texts is the configured one. The lookup is one STUN request to a well-known
-  server (the plan picks it and a fallback), sending nothing else, made only when Access is shown
-  or a live starts, and only when neither the settings nor the router give the address; no other
-  outside service is asked (constitution V). Without UPnP, CGNAT cannot be told apart, so the
-  amber tag covers it too.
+  server (the plan picks it and a fallback), sending nothing else, made only when the link is
+  shown (Access shown, or Copy link in the popover, FR-002) or a live starts, and only when
+  neither the settings nor the router give the address; no other outside service is asked
+  (constitution V). Without UPnP, CGNAT cannot be told apart, so the amber tag covers it too.
+  During a live, a renewal the router refuses turns the link to **Port closed** (IPv4) or drops
+  the IPv6 **UPnP** tag.
 - **FR-014**: The **Local network** field MUST show the PC's address on its local network (the
   interface with the default route), with no tag.
 - **FR-015**: The IPv6 choice MUST be shown only when the PC has a global IPv6 address, read from
@@ -423,8 +440,10 @@ shown, use the popover; give the live screenshot key the preview's key and press
 **Live and server (F28, F33)**
 
 - **FR-019**: **Go live** MUST start the live within 2 s: the server listening on the configured
-  port, the router openings (FR-016), the first frame served. The server and the openings exist only
-  during a live (F28).
+  port and the first frame served. The router openings (FR-016) are made in parallel and never
+  delay the start (a router that does not answer UPnP takes 2 s to give up); each is recorded for
+  the crash cleanup as soon as it is made. The server and the openings exist only during a live
+  (F28).
 - **FR-020**: When a live ends, viewers watching MUST see "Live ended" within 3 s; a request after
   the end gets no answer from the PC (the browser's own error).
 - **FR-021**: The server MUST be read-only toward the PC (F33, constitution V): only fixed routes
@@ -480,15 +499,17 @@ shown, use the popover; give the live screenshot key the preview's key and press
   the panel instead); while starting it cancels; during a live it stops it.
 - **FR-033**: A refused or failed start, from the panel, the popover or the key, MUST show its
   notice with a button to where it is fixed, as recording FR-035b: the port in use or refused
-  **Settings** (the Streaming category's Port row lit); no source **Choose source** (the Stream
-  panel on Source); the encoder failed **Try again**; another error, none. A live that ends by itself
-  (window closed, source error, encoder failure, sleep) MUST show "Live ended" with the reason.
+  "Port 8787 unavailable." with **Settings** (the Streaming category's Port row lit); no source
+  "No source to stream" with **Choose source** (the Stream panel on Source); the encoder failed
+  "The encoder failed to start" with **Try again**; another error "Live not started: <reason>",
+  no button. A live that ends by itself MUST show "Live ended" with the reason: "Window closed",
+  "Source error", "Encoder failure", "Sharing stopped" or "The PC went to sleep".
 - **FR-034**: Go live in the popover and the Live key MUST behave the same (FR-032, FR-033).
 - **FR-035**: A live MUST play the start sound when it begins and the stop sound when it ends,
   whatever started or stopped it, as recording FR-035a.
 - **FR-036**: The live screenshot MUST save a PNG of the next frame sent to viewers, at the live's
   resolution, to the screenshots folder and the clipboard, with spec #5's notice, flash and sound;
-  refused with a notice when not live.
+  refused with the notice "Not live" when no live runs.
 - **FR-037**: The tray menu MUST gain **Live**, which shows the main window with the Stream panel
   open; during a live it reads **Stop live** and stops it. The tray icon MUST show idle, recording,
   streaming or both, and the taskbar button a badge for streaming and for both (Windows taskbar
