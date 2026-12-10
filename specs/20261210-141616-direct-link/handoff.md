@@ -5,9 +5,34 @@
 ## State
 
 Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011, T012,
-T016, T019 and T020 are built and committed (pure, nothing wired). Nothing is pushed.
+T016, T017, T019, T020 and T021 are built and committed (pure, nothing wired). Nothing is
+pushed.
 
-## Done in the last session (2026-12-10, Phase 2: T019, T020)
+## Done in the last session (2026-12-10, Phase 2: T017, T021)
+
+- T017: `crates/live/src/hls.rs`: `Hls::{new(init, timescale), reset(init, timescale), push,
+  playlist(key), segment(n), init}` (contracts/live.md and the task text updated with the
+  signatures). Choices taken there, for T022:
+  - `reset` forgets the old run's segments (they need the old init; `/hls/init.mp4` serves only
+    the current one), keeps the numbers going and marks the new run's first segment
+    `#EXT-X-DISCONTINUITY`; `#EXT-X-DISCONTINUITY-SEQUENCE` (written only when not 0) counts the
+    discontinuities gone from the playlist. A reset before any segment is no discontinuity.
+  - A segment ends only at the next key chunk (its duration is the `tfdt` difference; the
+    chunks' own total if the time goes back), so the playlist trails the live by one segment, as
+    R5 measured. `#EXT-X-TARGETDURATION` is the longest segment so far, rounded, at least 1,
+    never lowered (RFC 8216). A segment past 10 s without a key chunk is dropped.
+  - The init URI is always `init.mp4?k=`; after an Apply the page loads the stream again (R8),
+    so no per-run URI.
+- T021: `crates/live/src/events.rs`: `State` (`live`, `minimized`, `restarting`, `password`,
+  `ended`), `encode(state)`, `KEEP_ALIVE` (15 s) and `KEEP_ALIVE_TEXT` (`:`), `Events::{new,
+  set, subscribe, current, open}` with one `mpsc` channel per stream (no change is lost, so a
+  revoked page always gets `password`), `Subscription::next(keep_alive)` → text to write or
+  `None` to close. `password` goes only to the streams open at that moment and never becomes the
+  current state; `ended` does, so a late stream gets `ended` and closes. For T022: call
+  `set(Restarting)` then `set(Password)` on an Apply with a new password, before revoking keys.
+- fmt, clippy and `cargo test --workspace` pass on Windows. Not run on CachyOS (no Linux code).
+
+## Done the session before (2026-12-10, Phase 2: T019, T020)
 
 - T019: `crates/live/build.rs` lists `viewer/dist` (only top-level `.js` files named with
   letters, digits, `-`, `_`; anything else stops the build, so nothing is left out silently) and
@@ -133,6 +158,6 @@ T016, T019 and T020 are built and committed (pure, nothing wired). Nothing is pu
 1. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
    Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
    (P6, captures the screen) in the same sitting if possible.
-2. Phase 2 goes on with T017 (HLS, after T016) and T021 (events), which do not wait for the
-   probes left; T013 after the GOP choice above; then T022 (server), which settles the key cap
-   above.
+2. Phase 2: every pure task that waits for nobody is done. T013 waits for the GOP choice
+   above, T018 (server core) for T007 (P3); then T014, T015, T022 (which settles the key cap
+   above).
