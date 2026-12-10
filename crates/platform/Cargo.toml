@@ -15,7 +15,12 @@ arboard.workspace = true
 [target.'cfg(windows)'.dependencies]
 # The output's resync decision (preview audio FR-003a, research R16): pure code.
 audio = { package = "capturax-audio", path = "../audio" }
-windows-sys.workspace = true
+# The PC's addresses and default route for the live's links (spec 20261210-141616-direct-link,
+# research R13)
+windows-sys = { workspace = true, features = [
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+] }
 # Screens and windows through Windows Graphics Capture, the display paths, and the process tree
 # for the per-app audio of the recording (spec 20261126-171330-recording, research R7, R10, R20,
 # R21)
