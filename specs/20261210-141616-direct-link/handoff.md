@@ -4,10 +4,35 @@
 
 ## State
 
-Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011, T012 and
-T016 are built and committed (pure, nothing wired). Nothing is pushed.
+Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011, T012,
+T016, T019 and T020 are built and committed (pure, nothing wired). Nothing is pushed.
 
-## Done in the last session (2026-12-10, Phase 2: T011, T012, T016)
+## Done in the last session (2026-12-10, Phase 2: T019, T020)
+
+- T019: `crates/live/build.rs` lists `viewer/dist` (only top-level `.js` files named with
+  letters, digits, `-`, `_`; anything else stops the build, so nothing is left out silently) and
+  writes the `/js/<name>.js` table; `crates/live/src/assets.rs` holds the fixed routes,
+  `lookup(path)` (exact match only) and `paths()` for T023. Tests: every route's type and bytes,
+  every file of `viewer/dist` embedded, ~30 near-miss paths refused. `viewer/style.css` is still
+  empty (T003's placeholder).
+- T020: `crates/live/src/viewers.rs`: `Viewers::{mint, is_valid, admit, media_written,
+  stream_closed, tick, restart, set_password, set_limit, revoke_all, count}`, own base64url and
+  constant-time comparison (no new dependency). Readings of the rules taken there, for T022 to
+  follow:
+  - Throttle: failures 1–3 answer at once; the 4th answers `401` then the address waits 1 s, the
+    5th 2 s … 30 s. A try during the wait (even the right password) gets `Wait`, not counted as a
+    failure. A right password does not reset the count; only 10 minutes without a failure do.
+  - An admitted key **holds a place** before its first chunk (so two keys cannot both pass the
+    last place); it is **counted** only from `media_written`. A stream that ends before any chunk
+    frees the place through `stream_closed`.
+  - `restart(now)` must be called **before** the media connections close: each viewer keeps its
+    place and stays counted for 10 s (the footer does not drop to 0 during an Apply).
+- Open for T022: minted keys are kept until `revoke_all` (no cap). Without a password anyone with
+  the link can mint keys at the per-address request rate (30/s, ~100 bytes each). Decide in T022
+  whether to drop keys that never got media after some time, or cap the table.
+- fmt, clippy and `cargo test --workspace` pass on Windows. Not run on CachyOS (no Linux code).
+
+## Done the session before (2026-12-10, Phase 2: T011, T012, T016)
 
 - T011: `Live` (`[live]`), `Opening`, `Streaming` (`[streaming]`), `hotkeys.live` /
   `live_screenshot`, `overlay.live` (`LiveDisplay`) and `BubbleKind::Live` in
@@ -108,5 +133,6 @@ T016 are built and committed (pure, nothing wired). Nothing is pushed.
 1. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
    Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
    (P6, captures the screen) in the same sitting if possible.
-2. Phase 2 goes on with T019 (embedded page) and T020 (viewers), which do not wait for the
-   probes left; then T017 (HLS, after T016) and T021 (events). T013 after the GOP choice above.
+2. Phase 2 goes on with T017 (HLS, after T016) and T021 (events), which do not wait for the
+   probes left; T013 after the GOP choice above; then T022 (server), which settles the key cap
+   above.
