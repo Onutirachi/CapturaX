@@ -4,7 +4,8 @@ The order in which specs are written and built. Each entry lists the features it
 from [product.md](product.md)), what it depends on, and the command that starts it in a new
 conversation. Update the status and the spec link when a spec starts and when it is merged.
 
-Status: **next**, **in progress**, **done**, **merged** (into another spec), or blank (not started).
+Status: **next**, **in progress**, **done** (with any task still pending named), **merged** (into
+another spec), or blank (not started).
 
 | # | Spec | Covers | Depends on | Status |
 |---|---|---|---|---|
@@ -13,11 +14,11 @@ Status: **next**, **in progress**, **done**, **merged** (into another spec), or 
 | 3 | [Device preview](#3-device-preview) ([spec](../specs/20261106-170507-device-preview/spec.md)) | F1–F4, F6, F7, F11, F43, F52, F56–F58 | 2 | done |
 | 4 | [Preview audio](#4-preview-audio) ([spec](../specs/20261113-103922-preview-audio/spec.md)) | F12–F14, F47 | 3 | done |
 | 5 | [Screenshot](#5-screenshot) ([spec](../specs/20261121-134830-screenshot/spec.md)) | F19, F50 (framework, screenshot) | 3 | done |
-| 6 | [Preview extras](#6-preview-extras) ([spec](../specs/20261123-213544-preview-extras/spec.md)) | F9, F10, F42 | 3 | in progress |
+| 6 | [Preview extras](#6-preview-extras) ([spec](../specs/20261123-213544-preview-extras/spec.md)) | F9, F10, F42 | 3 | done (T029 pending) |
 | 7 | [Screen and window capture](#7-screen-and-window-capture) | merged into 9 | | merged |
 | 8 | [Output audio](#8-output-audio) | merged into 9 | | merged |
 | 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
-| 10 | [Direct link](#10-direct-link) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | |
+| 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | in progress |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
@@ -147,8 +148,8 @@ is a blurred copy of an older frame drawn under the video, so it adds no latency
 windowed: 28.9 ms median glass to glass with it on, 29.7 ms in spec #3 without it); hiding the
 preview releases the device and the preview's audio and is kept across restarts (product.md's
 "Hide preview and its audio" decided: FR-012); the bubbles are dragged to any corner and pinned,
-one arrangement for the app. Left before done: the latency run with pinned bubbles on CachyOS at
-1080p60 (T029). The 1080p120 runs go to the combined test after the last spec (see above).
+one arrangement for the app. Merged; still pending: the latency run with pinned bubbles on CachyOS
+at 1080p60 (T029). The 1080p120 runs go to the combined test after the last spec (see above).
 
 ```text
 /speckit-specify Preview extras (see docs/roadmap.md #6): covers F9, F10 and F42 from
@@ -204,6 +205,11 @@ The recordings folder (default Videos/CapturaX) is a second row in the settings'
 category, beside the screenshots folder from spec 5, reusing its row (maintainer, 2026-11-23).
 
 ### 10. Direct link
+
+In progress: [spec](../specs/20261210-141616-direct-link/spec.md), decided on the Stream panel
+mockup https://claude.ai/artifact/BLhH4GPkJmY7DbyKs1SspR (maintainer, 2026-12-10). The link exists
+only during a live and reaches every path that works (IPv4, IPv6, local network); port and UPnP
+are in the settings; no viewer list or blocking.
 
 ```text
 /speckit-specify Direct link live (see docs/roadmap.md #10): covers F28-F33 and the viewer page
@@ -338,6 +344,10 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   settings panel and the Record panel's Quality (for example the toolbar Mode select's
   `aspect_ratio` icon next to **Mode**, and one for each other setting), instead of icons inside
   the controls; kept only if it reads well (maintainer, 2026-12-07).
+- Every UI text (labels, tooltips, notices, cards, empty states) in both languages reviewed to be
+  less colloquial and more direct: short, impersonal statements in place of conversational
+  sentences, for example "Manual forwarding of port 8787 required" rather than "Port 8787 must be
+  forwarded on the router by hand" (maintainer, 2026-12-10).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the

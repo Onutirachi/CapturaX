@@ -108,11 +108,11 @@ do not change (maintainer, 2026-11-06).
 
 | ID | Feature | Spec |
 |---|---|---|
-| F28 | A fixed link. While not live the page shows "Offline" and starts playing by itself when the stream begins. | |
+| F28 | A link that exists only during a live: the PC's server and the router's port open when the live starts and close when it ends. Viewers watching when it ends see "The live is over"; reloading or opening the link later gives the browser's error. The page that shows "Offline" and starts playing by itself when the stream begins is the server's (F34) only (maintainer, 2026-12-10). | |
 | F29 | Quality first; low delay is welcome but not a priority. Works on Safari/iPhone too. | |
 | F30 | Automatic network setup: UPnP port mapping, CGNAT detection, and the links that work (internet IPv4, internet IPv6, local network). | |
 | F31 | Stream quality set separately from recording: resolution, frame rate, automatic or manual bitrate, and the upload each viewer uses. | |
-| F32 | Viewer list (address, watching for how long), block an address, viewer limit (unlimited by default). | |
+| F32 | How many are watching (in the Stream panel's footer and the live's info bubble) and a viewer limit (unlimited by default). No viewer list and no blocking: a live is private, for friends, and the optional password (F53) keeps out who was not invited (maintainer, 2026-12-10). | |
 | F33 | Hardened server: GET only on fixed routes, no file access from URLs, no route that controls the app, connection and request limits. | |
 | F53 | Optional live password, off by default, chosen in the Stream panel. When set, the viewer page asks for it before playing; the media is not sent before it is accepted. Applies to the direct link and to the server live (F34). Watching without a password stays the default. | |
 
@@ -120,7 +120,7 @@ do not change (maintainer, 2026-11-06).
 
 | ID | Feature | Spec |
 |---|---|---|
-| F34 | Peer-to-peer streaming (WebRTC): media goes from the user's PC straight to each viewer. A self-hosted server introduces both sides and serves the viewer page. When a direct connection fails (for example CGNAT on both sides), the server's TURN relay carries that viewer's media. | |
+| F34 | Peer-to-peer streaming (WebRTC): media goes from the user's PC straight to each viewer, as the same stream the direct link sends: encoded once by the app, at the quality chosen, never re-encoded or lowered by bandwidth adaptation (the old app's browser-encoded WebRTC made text unreadable; maintainer, 2026-12-10). A self-hosted server introduces both sides and serves the viewer page. When a direct connection fails (for example CGNAT on both sides), the server's TURN relay carries that viewer's media. | |
 | F35 | The server is a container image with a compose file, keeping all data in one volume, documented so anyone can host their own. | |
 | F36 | Server passwords: **admin** (the owner; can change the usage password from the app) and **usage** (for friends who may stream through the server; changing it disconnects whoever used the old one). Watching needs no password. | |
 | F37 | Link names: a nickname (`/carlos`) or a generated code, one per app key at a time; a name unused for 7 days is released. The key is stored in the settings, so restoring a backup keeps the name. | |
@@ -178,6 +178,9 @@ Not planned; listed so they are not lost.
   the preview, recordings and streams. Some modes come upside down from the card itself (the
   ezcap's 1080p30 `XR24` on Linux) and an app cannot tell that for sure; the user flips it
   (maintainer, 2026-12-09).
+- A DuckDNS updater: the app, which stays in the tray, keeps a DuckDNS name pointed at the home
+  IPv4 and fills the Streaming settings' Public address with it, so the direct link's IPv4 option (F30) uses a fixed name instead of an address that
+  changes (maintainer, 2026-12-10).
 - Server mode where the server distributes the stream (upload once, any number of viewers).
 - macOS.
 - Contributor License Agreement, when the first external contributor appears.
