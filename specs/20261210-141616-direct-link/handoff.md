@@ -4,10 +4,66 @@
 
 ## State
 
-Phase 1 done (every probe recorded). Phase 2 started: T011–T021 are built and committed (nothing
+Phase 1 done (every probe recorded). Phase 2 started: T011–T022 are built and committed (nothing
 wired to the live yet). Nothing is pushed.
 
-## Done in the last session (2026-12-11, Phase 2: T018)
+## Done in the last session (2026-12-11, Phase 2: T022)
+
+- **Contract additions (agent, docs first; contracts/live.md, the task text)**:
+  - `Server::input()` is taken **per pipeline, after `restart`**: each callback carries the run's
+    generation and one taken before the last `restart` drops its bytes (the old pipeline, sent
+    EOS and dropped without waiting, never mixes its last bytes into the new run's chunker). It
+    holds a `Weak`, so it never keeps the server alive. `pub type Input` is its type. T026 and
+    T063 must call `server.input()` for each new pipeline's `Output::Stream`.
+  - `ServerStats { chunks, bytes_out, viewers, skips }`: totals since start (bytes are every
+    head and body written); the app's `[live]` line takes the differences over 5 s.
+  - T020's open point settled: **at most 1024 viewer keys**; a mint past it drops the key unused
+    the longest among those idle (no place held, not counted). A watching viewer is never
+    dropped. `Viewers::has_password()` added for `/api/status`.
+  - Before a run's first key chunk (Go live, and after `restart` until the new run's) the media
+    routes answer `503` and the status says `restarting` (the events start as `restarting`).
+    `X-Codecs` is the chunker's string as is (`avc1.64001f,mp4a.40.2`, no space).
+- T022 in `crates/live/src/server.rs`:
+  - `Runs` (generation, chunker, current `Run` with init, codecs, `KeyWindow`, `serving`; `Hls`
+    kept across runs; the stream viewers' `Feed`s; `minimized`). `Init` starts a run (`Hls::new`
+    or `reset`); a second `Init` without a restart is logged and starts a new run too (streams
+    closed). The first key chunk sets `serving`, sends `live` (or `minimized`) and then
+    `ServerEvent::Serving` (outside the lock).
+  - Stream viewers: a `Queue` per viewer, 2 s of chunks (and at most 64 chunks, for zero-length
+    audio chunks); a full queue is emptied and skips to the next key chunk (`skips`). A new
+    viewer gets the init, the key window (only when it starts on a key chunk, else it waits for
+    the next one), then its queue. While its queue is empty the thread checks every 100 ms
+    whether the client closed (a 1 ms read), so a viewer that leaves between chunks is
+    uncounted at once. Writes keep the 10 s timeout.
+  - Routes: `/api/status` (`application/json`), `POST /api/key` (non-UTF-8 body `400`; `401`;
+    `429` with `Retry-After` = the wait rounded up, at least 1), `/api/events` (`403` without a
+    valid key), `/live.mp4` (key `403` → not serving `503` → limit `403 {"full":true}`), HLS
+    (same order; playlist, `init.mp4` and segments; `Range` on init and segments: `206`, `416`
+    with `Content-Range: bytes */n` past the end, several ranges or an unreadable one served
+    whole; `Accept-Ranges: bytes`; a segment not kept `404`; a served segment counts the
+    viewer), `/api/time` (`{"t":ms}`). JSON answers, the playlist and HLS files keep the
+    connection alive; streams and errors close it.
+  - Viewer count: sent when it changes (after a first chunk written, a stream closed, a
+    restart) and from the acceptor's 250 ms tick (`Viewers::tick`: HLS idle, restart holds);
+    never after stop.
+  - `restart`: viewers' holds, the password (revokes when changed), the look, `restarting` then
+    `password` when changed, the generation bumped, the chunker new, the run gone, every feed
+    closed. `set_minimized` sends the state only while serving. `stop()`: `ended`, feeds closed,
+    the acceptor joined, 300 ms for the connections to end by themselves (the event streams
+    write `ended`), then `shutdown(Both)` on the rest, at most 1 s in all.
+  - Tests (unit, plus loopback with `tests/data/stream-x264.mp4`): queue skips, ranges, the
+    status text, media `503` before the first key chunk then init + key window + live chunks,
+    `Viewers` 1 then 0, keys required (`403`, empty body) on every media and event route,
+    password `401` / throttled `429` / `400`, HLS files with `206`/`416`/`404`, the viewer limit
+    and lifting it, restart (`restarting`, stream closed, old input dropped, count held, new run
+    `Serving`, `live`), a new password (`password`, stream closed, old key `403`), minimized,
+    stop (`ended`, a stalled reader, < 1 s, refused after), `/api/time` only with `debug_time`.
+    T023 adds the full integration suite (IPv6 too, the skip without slowing another reader,
+    `503` past 64).
+- fmt, clippy and `cargo test --workspace` pass on Windows; clippy and the live tests pass on
+  CachyOS (its clone pulled to 1647baa from a new bundle, files copied over, tree restored).
+
+## Done the session before (2026-12-11, Phase 2: T018)
 
 - **Design change (agent, docs first)**: socket2 has no `SO_EXCLUSIVEADDRUSE`, and constitution
   IV and the boundary test keep OS calls and platform `cfg` out of `crates/live`. The bind moved
@@ -188,7 +244,8 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
     place and stays counted for 10 s (the footer does not drop to 0 during an Apply).
 - Open for T022: minted keys are kept until `revoke_all` (no cap). Without a password anyone with
   the link can mint keys at the per-address request rate (30/s, ~100 bytes each). Decide in T022
-  whether to drop keys that never got media after some time, or cap the table.
+  whether to drop keys that never got media after some time, or cap the table. (Settled in T022:
+  a cap of 1024, the idle key unused the longest dropped.)
 - fmt, clippy and `cargo test --workspace` pass on Windows. Not run on CachyOS (no Linux code).
 
 ## Done the session before (2026-12-10, Phase 2: T011, T012, T016)
@@ -287,5 +344,5 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. Phase 2: T022 (media and API routes in server.rs; settles the key cap of T020's open point);
-   T023 after T022; T024, T025 can go in parallel.
+1. Phase 2: T023 (the server integration tests, crates/live/tests/server.rs; T022's loopback
+   unit tests cover part of it); T024, T025 can go in parallel; T026 after T014, T022, T024, T025.
