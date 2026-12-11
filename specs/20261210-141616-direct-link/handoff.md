@@ -4,10 +4,48 @@
 
 ## State
 
-Phase 1 done (every probe recorded). Phase 2 started: T011–T023 are built and committed (nothing
-wired to the live yet). Nothing is pushed.
+Phase 1 done (every probe recorded). Phase 2 started: T011–T024 are built (nothing wired to the
+live yet) and committed. Nothing is pushed.
 
-## Done in the last session (2026-12-11, Phase 2: T023)
+## Done in the last session (2026-12-11, Phase 2: T024)
+
+- T024: `app/src/live.rs` (pure, 20 tests), `mod live` in `app/src/main.rs` with
+  `#[cfg_attr(not(test), allow(dead_code))]` until T026 wires it (remove the attribute then).
+  `Live::handle(Event, now) -> Vec<Command>` as `recording.rs`. Readings taken there, for T026
+  and T063 to follow:
+  - Events: `GoLive { from: GoFrom, source: bool }` (`GoFrom`: `Panel`, `Popover`, `Hotkey`;
+    named so to not shadow `std::convert::From`), `Bound(Result<(), BindError>)`, `Serving`,
+    `Viewers(n)`, `Stop(StopFrom)` (`Button`, `Popover`, `Tray`), `Apply`, `WindowClosed`,
+    `SharingStopped`, `SourceError(msg)`, `EncoderFailed`, `Sleep`, `Ended`, `Tick`, `Quit`.
+  - **The Live key is always `GoLive { from: Hotkey }`**: idle → starts, starting → cancels,
+    live/applying → stops (FR-032). `StopFrom` has no hotkey. The tray's `Stop(Tray)` while idle
+    → `OpenPanel` (FR-037), as the recording.
+  - Go live: `[StartServer, ShowStatus]` (the streamer binds with `platform::net::listen`,
+    starts the server and answers `Bound`); `Bound(Ok)` → `[OpenSources, BuildPipeline,
+    OpenRouter]`; `Bound(Err)` → `Refuse(PortInUse | PortRefused)`, no sound, nothing to stop.
+    `Serving` → `Live` with `[PlaySound(RecordStart), ClosePanel, ShowStatus]`.
+  - A start that does not become a live goes **straight to Idle** (as the diagram) with
+    `[StopServer, RemoveOpenings, Release]` when bound, then its `Refuse`: 5 s from Go live
+    (`START_LIMIT`, on `Tick`) or `EncoderFailed` → `EncoderFailed` (**Try again**);
+    `WindowClosed` → `NoSource` (**Choose source**); `SourceError(msg)` → `Other(msg)`. The key,
+    any `Stop`, `SharingStopped` and `Sleep` cancel without a notice. Go live from the panel or
+    popover while starting is ignored. `Refusal::action()` gives the button (`Settings`,
+    `ChooseSource`, `TryAgain`, none).
+  - The end from `Live` or `Applying`: `PlaySound(RecordStop)`, `ShowEnded(reason)` only when it
+    ended by itself, `StopServer`, `RemoveOpenings`, `Release`, `ShowStatus` → `Ending`; the
+    streamer answers `Ended` → `Idle`. Events other than `Ended`, `Tick` and `Quit` are ignored
+    while ending.
+  - `Apply` is minimal (`Live` → `Applying` with `[Restart, ShowStatus]`; `Serving` →
+    `Live`, no sound, the panel stays; time and viewers kept) so `Applying` is reachable and
+    tested; T063 adds `applied`, `pending` and the rest of its commands.
+  - `Quit` (`QUIT_LIMIT` 3 s): idle or not yet bound → `Quit` at once; starting bound, live or
+    applying → the end commands, `Quit` at `Ended` or on the `Tick` past the limit.
+  - `status(now)` → `Status { elapsed, viewers }` while `Live`/`Applying`; the footer reuses
+    `recording::elapsed_text`.
+- fmt, clippy (`-D warnings`) and `cargo test --workspace` pass on Windows. Not run on CachyOS
+  (no Linux code).
+
+## Done the session before (2026-12-11, Phase 2: T023)
 
 - T023: `crates/live/tests/server.rs`, 14 tests, a real server on `127.0.0.1` and `::1` (std
   loopback binds: no firewall prompt) fed `tests/data/stream-x264.mp4` at real speed by a
@@ -372,6 +410,5 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. Phase 2: T024 (the live state machine, app/src/live.rs, pure) and T025 (the Stream panel and
-   the Live button; visible: needs the maintainer's check before its commit) can go in
-   parallel; T026 after T014, T022, T024, T025.
+1. Phase 2: T025 (the Stream panel and the Live button; visible: needs the maintainer's check
+   before its commit); then T026 (after T014, T022, T024, T025).
