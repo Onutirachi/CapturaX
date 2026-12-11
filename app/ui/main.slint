@@ -18,13 +18,14 @@ import { SliderButton } from "components/slider-button.slint";
 import { SettingsPanel, Prefs, Category, AudioEndpointRow, HotkeyRowData } from "components/settings-panel.slint";
 import { PanelLayer } from "components/panel-shell.slint";
 import { RecordPanel, Record, RecordCategory, RecordDevice, RecordAudioSource, RecordCard, RecordCast } from "components/record-panel.slint";
+import { Grips } from "components/audio-list.slint";
 import { StreamPanel, Stream, StreamCategory } from "components/stream-panel.slint";
 import { Toolbar } from "components/toolbar.slint";
 import { RecordButton } from "components/record-button.slint";
 import { ProgressRing } from "components/progress-ring.slint";
 import { InfoBubbles, BubbleControls, BubbleControlsLayer } from "components/info-bubbles.slint";
 
-export { Theme, Palette, Texts, WindowState, NoticeKind, Input, Menus, MenuItem, Tooltips, Prefs, Category, AudioEndpointRow, HotkeyRowData, Record, RecordCategory, RecordDevice, RecordAudioSource, RecordCard, RecordCast, Stream, StreamCategory }
+export { Theme, Palette, Texts, WindowState, NoticeKind, Input, Menus, MenuItem, Tooltips, Prefs, Category, AudioEndpointRow, HotkeyRowData, Record, RecordCategory, RecordDevice, RecordAudioSource, RecordCard, RecordCast, Stream, StreamCategory, Grips }
 
 export component AppWindow inherits Window {
     background: transparent;
@@ -319,6 +320,7 @@ export component AppWindow inherits Window {
         }
         if (!self.stream-open) {
             Stream.devices-flag = false;
+            Stream.sheet = false;
         }
         if (!self.stream-open && !root.settings-open && !root.record-open && Input.keyboard) {
             root.reveal-chrome();
@@ -344,7 +346,7 @@ export component AppWindow inherits Window {
     // The pointer's shape asked by the UI (research R8), which Slint does not pass to the window:
     // 0 default, 1 grab, 2 grabbing (the bubbles, the Audio list's grips). Rust sets it unless a
     // resize edge's shape applies.
-    out property <int> pointer-cursor: max(info.cursor, Record.grip-cursor);
+    out property <int> pointer-cursor: max(info.cursor, Grips.cursor);
     property <bool> engaged: top-zone.has-hover || toolbar-area.has-hover || left-area.has-hover
         || right-area.has-hover || Menus.open || info.engaged || volume-button.open || ambient-button.open
         || record-button.open

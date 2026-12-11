@@ -464,22 +464,13 @@ fn key_name(key: &str) -> String {
 }
 
 fn listed(r: &Recording, kind: AudioSourceKind, id: &str) -> bool {
-    r.sources.iter().any(|s| s.kind == kind && s.id == id)
+    crate::panel_common::listed(&r.sources, kind, id)
 }
 
 /// Adds an input at the end of the list (above **+ Add**) at 100 %; refused when it is listed
 /// already or the list is full (FR-017).
 pub fn add_input(r: &mut Recording, input: &InputChoice) -> bool {
-    if r.sources.len() >= RECORD_SOURCES_LIMIT || listed(r, AudioSourceKind::Input, &input.id) {
-        return false;
-    }
-    r.sources.push(AudioSource {
-        kind: AudioSourceKind::Input,
-        id: input.id.clone(),
-        name: input.name.clone(),
-        volume: settings::DEFAULT_RECORD_VOLUME,
-    });
-    true
+    crate::panel_common::add_input(&mut r.sources, &input.id, &input.name)
 }
 
 /// Adds an app at the end of the list at 100 %, which takes it out of System (FR-019); refused
@@ -500,18 +491,12 @@ pub fn add_app(r: &mut Recording, app: &AppChoice) -> bool {
 /// Takes a source out of the list by kind and id (a second click in an Add sheet, FR-017); false
 /// when it is not listed.
 pub fn remove_listed(r: &mut Recording, kind: AudioSourceKind, id: &str) -> bool {
-    let before = r.sources.len();
-    r.sources.retain(|s| !(s.kind == kind && s.id == id));
-    r.sources.len() != before
+    crate::panel_common::remove_listed(&mut r.sources, kind, id)
 }
 
 /// Removes the source at `index`; false past the end.
 pub fn remove_source(r: &mut Recording, index: usize) -> bool {
-    if index >= r.sources.len() {
-        return false;
-    }
-    r.sources.remove(index);
-    true
+    crate::panel_common::remove_source(&mut r.sources, index)
 }
 
 /// Choose apps' switch (FR-020): on takes the app's key out of `recording.exclude`, off puts it
@@ -623,13 +608,7 @@ pub fn edit_audio(saved: &mut Recording, window: Option<&mut WindowAudio>, edit:
 /// or Alt+Up/Alt+Down); the sources between shift by one. False when either is past the end or
 /// they are the same.
 pub fn move_source(r: &mut Recording, from: usize, to: usize) -> bool {
-    let len = r.sources.len();
-    if from >= len || to >= len || from == to {
-        return false;
-    }
-    let source = r.sources.remove(from);
-    r.sources.insert(to, source);
-    true
+    crate::panel_common::move_source(&mut r.sources, from, to)
 }
 
 /// Where a known app is (data-model.md "Known app"); the order of the Choose apps list (FR-020).

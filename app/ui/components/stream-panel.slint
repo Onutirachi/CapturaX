@@ -13,6 +13,8 @@ import { IconButton } from "icon-button.slint";
 import { Tag } from "tag.slint";
 import { Rows, Tabs } from "panel-rows.slint";
 import { RecordDevice, DeviceRow } from "device-rows.slint";
+import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
+import { AudioSheet, AudioSheetRow } from "audio-sheets.slint";
 
 export enum StreamCategory { source, audio, quality, access }
 
@@ -41,6 +43,24 @@ export global Stream {
     // The devices lit by "No source to stream"'s **Choose source** (FR-033, as recording
     // FR-035b), until the pointer passes over one or the panel closes.
     in-out property <bool> devices-flag;
+    // The Audio category (FR-009), set by Rust from `[live]` (app/src/stream_panel.rs): System's
+    // switch and volume, the added sources, the **Add device** sheet's rows (every input), `no-inputs`
+    // and `sources-full` (8 counting System). The controls only ask: Rust saves each change and
+    // sets these again. Volumes reach a live at once; the rest waits for Apply (US4).
+    in-out property <bool> system: true;
+    in-out property <int> system-volume: 100;
+    in-out property <[RecordAudioSource]> audio-sources;
+    in-out property <[AudioSheetRow]> input-rows;
+    in-out property <bool> no-inputs;
+    in-out property <bool> sources-full;
+    // The **Add device** sheet shows over the Audio category; Rust closes it when the panel closes.
+    in-out property <bool> sheet;
+    callback system-toggled(bool);
+    callback system-volume-changed(int);
+    callback source-volume-changed(int, int);
+    callback source-removed(int);
+    callback source-moved(int, int);
+    callback input-added(int);
 }
 
 export component StreamPanel inherits PanelShell {
@@ -145,12 +165,41 @@ export component StreamPanel inherits PanelShell {
         }
     }
 
-    Rectangle {
+    audio-area := Rectangle {
         x: 0;
         y: root.content-y;
         width: root.content-width;
         height: root.area-height;
-        visible: Stream.category == StreamCategory.audio;
+        // Hidden under the sheet, so its controls leave the focus order.
+        visible: Stream.category == StreamCategory.audio && !Stream.sheet;
+
+        property <length> slider: self.width < AudioRow.narrow-below ? AudioRow.narrow-slider : AudioRow.slider;
+
+        // System, the added sources, **+ Add device** (FR-009); the list scrolls when taller.
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, audio-list.preferred-height);
+            // A mouse drag moves a source by its grip, never the list.
+            mouse-drag-pan-enabled: false;
+
+            audio-list := AudioList {
+                slider: audio-area.slider;
+                tracks: false;
+                apps: false;
+                system: Stream.system;
+                system-volume: Stream.system-volume;
+                sources: Stream.audio-sources;
+                sources-full: Stream.sources-full;
+                no-inputs: Stream.no-inputs;
+                system-toggled(on) => { Stream.system-toggled(on); }
+                system-volume-changed(value) => { Stream.system-volume-changed(value); }
+                source-volume-changed(index, value) => { Stream.source-volume-changed(index, value); }
+                source-removed(index) => { Stream.source-removed(index); }
+                source-moved(from, to) => { Stream.source-moved(from, to); }
+                add-device => { Stream.sheet = true; }
+            }
+        }
     }
 
     Rectangle {
@@ -169,9 +218,30 @@ export component StreamPanel inherits PanelShell {
         visible: Stream.category == StreamCategory.access;
     }
 
+    // **Add device** over the Audio category (FR-009): every input of the computer, a click adds
+    // or takes it out.
+    if Stream.category == StreamCategory.audio && Stream.sheet: AudioSheet {
+        x: 0;
+        y: 0;
+        width: root.content-width;
+        height: root.height;
+        top: root.content-y;
+        footer-height: root.footer-height;
+        heading: @tr("Add device");
+        line: @tr("The computer's audio inputs, in the live's mix.");
+        rows: Stream.input-rows;
+        corner: root.radius;
+        full: Stream.sources-full;
+        init => { self.focus(); }
+        picked(index) => { Stream.input-added(index); }
+        done => { Stream.sheet = false; }
+    }
+
     // The footer (FR-004): Go live at the right when idle; during a live the red LIVE tag, the
-    // time and an eye with the viewers at the left, Stop at the right.
+    // time and an eye with the viewers at the left, Stop at the right. Under the sheet it hides,
+    // so its buttons leave the focus order.
     HorizontalLayout {
+        visible: !Stream.sheet || Stream.category != StreamCategory.audio;
         x: 0;
         y: root.height - root.footer-height;
         width: root.content-width;

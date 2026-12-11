@@ -271,6 +271,9 @@ pub struct Live {
     pub exclude: Vec<String>,
     /// The audio sources besides System, at most [`RECORD_SOURCES_LIMIT`].
     pub sources: Vec<AudioSource>,
+    /// The preview device's paired input was put in `sources` once (US1 #1), or the user edited
+    /// the list first: it is never added by itself again.
+    pub paired_added: bool,
     /// The link Copy link gives (FR-012).
     pub link: LiveLink,
     /// One of [`LIVE_VIEWER_LIMITS`]; 0 is unlimited (FR-012, FR-017).
@@ -298,6 +301,7 @@ impl Default for Live {
             system_volume: DEFAULT_RECORD_VOLUME,
             exclude: Vec::new(),
             sources: Vec::new(),
+            paired_added: false,
             link: LiveLink::default(),
             viewer_limit: 0,
             password: String::new(),
@@ -1155,6 +1159,7 @@ impl Settings {
         live.insert("link".into(), text(l.link.as_str()));
         live.insert("viewer_limit".into(), Value::Integer(l.viewer_limit.into()));
         live.insert("password".into(), text(&l.password));
+        live.insert("paired_added".into(), Value::Boolean(l.paired_added));
         live.insert("sources".into(), write_sources(&l.sources));
         // Rebuilt like the sources: keys unknown inside an entry are not kept.
         let openings = l
@@ -1269,6 +1274,7 @@ fn read_live(table: Option<&Table>) -> Live {
             _ => defaults.exclude,
         },
         sources: read_sources("live", get("sources")),
+        paired_added: flag("paired_added", defaults.paired_added),
         link: LiveLink::parse(text("link")),
         viewer_limit: read_choice(get("viewer_limit"))
             .filter(|v| LIVE_VIEWER_LIMITS.contains(v))
@@ -2955,6 +2961,9 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         );
         assert_eq!((l.system_volume, l.viewer_limit, l.password.as_str()), (100, 0, ""));
         assert!(l.exclude.is_empty() && l.sources.is_empty() && l.openings.is_empty());
+        assert!(!l.paired_added);
+        assert!(live("paired_added = true").paired_added);
+        assert!(!live("paired_added = 1").paired_added);
         let st = &s.streaming;
         assert_eq!((st.port, st.upnp, st.public_address.as_str()), (8787, true, ""));
         assert_eq!(s.hotkeys.live, "Ctrl+Shift+F9");
@@ -2971,6 +2980,7 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         assert_eq!(l["bitrate"].as_str(), Some("auto"));
         assert_eq!(l["link"].as_str(), Some("ipv4"));
         assert_eq!(l["viewer_limit"].as_integer(), Some(0));
+        assert_eq!(l["paired_added"].as_bool(), Some(false));
         assert_eq!(table["streaming"]["port"].as_integer(), Some(8787));
         assert_eq!(table["hotkeys"]["live"].as_str(), Some("Ctrl+Shift+F9"));
         assert_eq!(table["hotkeys"]["live_screenshot"].as_str(), Some(""));

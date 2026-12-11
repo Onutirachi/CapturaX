@@ -39,6 +39,8 @@ pub enum StreamUi {
     Stop,
     /// A device picked in the Source category's Devices tab (FR-007).
     Device(usize),
+    /// A change in the Audio category (FR-009).
+    Audio(super::stream_rows::AudioUi),
 }
 
 /// The live `Recorder` that runs, with the number its events carry: events of a recorder already
@@ -67,6 +69,9 @@ pub struct Lives {
     pub(super) device: Option<LiveDevice>,
     /// The live's taps of the Audio list's inputs, with their index in the mix.
     inputs: Vec<(usize, TapId)>,
+    /// The input ids the running pipeline mixes, in mix order: a volume reaches its source by
+    /// id (FR-009); a source added since waits for Apply.
+    pub(super) mixed: Vec<String>,
     /// The port of the last start, for "Port <n> unavailable." (FR-033).
     port: u16,
     /// Servers stopping on their own thread: the live has ended when none is left.
@@ -94,6 +99,7 @@ impl App {
             StreamUi::GoLive => self.go_live(GoFrom::Panel),
             StreamUi::Stop => self.live_event(Event::Stop(StopFrom::Button)),
             StreamUi::Device(index) => self.pick_stream_device(index),
+            StreamUi::Audio(ui) => self.stream_audio_ui(ui),
         }
     }
 
@@ -326,6 +332,9 @@ impl App {
             return Some(Event::EncoderFailed);
         };
         let settings = self.store.get();
+        self.lives.mixed = live::live_inputs(&settings.live)
+            .map(|source| source.id.clone())
+            .collect();
         let plan = live::plan(
             &video,
             self.lives.lower,

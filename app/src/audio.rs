@@ -496,6 +496,15 @@ impl AudioController {
         pairing::pair(&key, &endpoints).map(str::to_string)
     }
 
+    /// The input the preview plays with the open video device (its choice, `Auto` its paired
+    /// input), when one is present: the live's first audio source (direct link US1 #1).
+    pub fn preview_input(&self, settings: &Settings) -> Option<String> {
+        match self.resolved(self.video()?, settings) {
+            Resolved::Play(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// What the open video device's choice gives with the inputs present now.
     fn resolved(&self, video: &VideoDevice, settings: &Settings) -> Resolved {
         let pair = self.pair(video);

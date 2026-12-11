@@ -8,7 +8,7 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041, T034, T031. Nothing is pushed.
+task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032. Nothing is pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
 
@@ -53,6 +53,25 @@ task's commit.** Done in the batch so far: T079, T039, T041, T034, T031. Nothing
   (NEW): `StreamRows`, `show_stream_devices` (called from `show_record_devices`, which runs on
   the same events), `pick_stream_device` (saves `live.source = device`, `live.device`; nothing
   locks). The preview file has sample devices and a No devices switch (`target/t031/`).
+- T032: `components/audio-list.slint` (NEW): the Record panel's audio list moved out
+  (`RecordAudioSource`, `AudioRow`, the rows, the grip, the Add buttons) as `AudioList`, every
+  value a property and every change a callback; `tracks: false` hides the Track column and the
+  Mix, `apps: false` hides Choose apps and **+ Add app**; the grips' pointer shape is the global
+  `Grips.cursor` (was `Record.grip-cursor`; main.slint and record_audio.rs follow). The Record
+  panel renders as before (`target/t032/record.png`). stream-panel.slint: Audio with `AudioList`
+  (no tracks, no apps) and the **Add device** sheet ("The computer's audio inputs, in the live's
+  mix." / "Entradas de áudio do computador, na mixagem da transmissão."), the footer hidden under
+  the sheet, Esc and the panel's closing close the sheet. Rust: list operations moved to
+  panel_common.rs (`listed`, `add_input`, `remove_listed`, `remove_source`, `move_source`;
+  record_panel.rs wraps them); stream_panel.rs `AudioRows`, `audio_rows`, `add_paired`,
+  `mix_index` (tests); `audio::AudioController::preview_input` (the input the preview plays with
+  its device). **Reading taken (data-model.md, contracts/settings-file.md updated)**: "the first
+  time" (US1 #1) needs a mark because the file always writes `sources`: `[live] paired_added`
+  (default false) is set when the preview's input joins the list, or by any user edit of the
+  list (remove, add); without a preview device or paired input nothing happens and it waits.
+  stream_rows.rs: `AudioUi`, `bind_audio`, `show_stream_audio` (called from `show_audio` and
+  `show_record_audio`), `stream_audio_ui` (saved at once; a volume reaches the running live by
+  id through `lives.mixed`, the inputs the pipeline was built with), `close_stream_sheet`.
 
 ## Done in the session before (2026-12-11, US1: T030)
 

@@ -80,7 +80,7 @@ impl App {
             apps.watcher = None;
             apps.running.clear();
             Record::get(&self.ui.app).set_sheet(RecordSheet::None);
-            Record::get(&self.ui.app).set_grip_cursor(0);
+            crate::ui::Grips::get(&self.ui.app).set_cursor(0);
             self.show_record_audio();
         }
     }
@@ -167,6 +167,7 @@ impl App {
     /// Shows the Audio category when it changed: an input or an app came or left, a choice was
     /// saved.
     pub(super) fn show_record_audio(&mut self) {
+        self.show_stream_audio();
         let inputs: Vec<InputChoice> = self
             .sound
             .as_ref()
@@ -417,9 +418,8 @@ impl App {
 /// Moves a row of the shown source list at once, before the move is saved, so the dropped row
 /// stays where it was dropped (the UI's drag state ends in the same call). The track numbers stay
 /// with the places.
-pub(super) fn move_shown_source(record: &Record<'_>, from: usize, to: usize) {
+pub(super) fn move_shown_source(model: &slint::ModelRc<RecordAudioSource>, from: usize, to: usize) {
     use slint::Model;
-    let model = record.get_audio_sources();
     let Some(rows) = model.as_any().downcast_ref::<slint::VecModel<RecordAudioSource>>() else {
         return;
     };

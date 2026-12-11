@@ -1089,6 +1089,7 @@ impl App {
         self.record_audio = None;
         self.record_quality = None;
         self.stream_rows = stream_rows::StreamRows::default();
+        self.show_stream_audio();
         self.show_menus();
     }
 
@@ -1097,6 +1098,8 @@ impl App {
     /// choice changed). The select's row is the input in use: none without a video device, so its
     /// value stays empty then.
     fn show_audio(&mut self) {
+        // The live's Audio list takes the preview's input the first time one plays (US1 #1).
+        self.show_stream_audio();
         let menus = {
             let Some(sound) = &self.sound else {
                 return;
@@ -2369,8 +2372,9 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => {
                 let open = self.ui.app.global::<Menus>().get_open();
-                // A sheet over the Record panel closes before the panel (recording FR-017).
-                if !open && self.close_record_sheet() {
+                // A sheet over the Record or Stream panel closes before the panel (recording
+                // FR-017).
+                if !open && (self.close_record_sheet() || self.close_stream_sheet()) {
                     return true;
                 }
                 let panel =
@@ -2711,11 +2715,13 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     stream.on_go_live(move || on(UserEvent::StreamUi(StreamUi::GoLive)));
     let on = send.clone();
     stream.on_stop(move || on(UserEvent::StreamUi(StreamUi::Stop)));
+    let on = send.clone();
     stream.on_device_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            send(UserEvent::StreamUi(StreamUi::Device(index)));
+            on(UserEvent::StreamUi(StreamUi::Device(index)));
         }
     });
+    stream_rows::bind_audio(&stream, ui, send);
 }
 
 /// The Record panel's state (recording FR-002): the last category used, its changes saved.
@@ -2774,7 +2780,7 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
             return;
         };
         if let Some(app) = weak.upgrade() {
-            record_audio::move_shown_source(&app.global::<Record>(), from, to);
+            record_audio::move_shown_source(&app.global::<Record>().get_audio_sources(), from, to);
         }
         on(UserEvent::RecordAudio(AudioUi::Move(from, to)));
     });

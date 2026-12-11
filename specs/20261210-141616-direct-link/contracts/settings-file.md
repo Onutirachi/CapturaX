@@ -19,6 +19,7 @@ bitrate = "auto"                   # auto | Mbps, 1–50
 system = true
 system_volume = 100
 exclude = []
+paired_added = false               # the paired input was listed once (US1 #1); written by the app
 link = "ipv4"                      # ipv4 | ipv6 | local (FR-012)
 viewer_limit = 0                   # 0 = unlimited | 1 | 2 | 3 | 5 | 10
 password = ""                      # "" = no password (FR-018)

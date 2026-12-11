@@ -20,6 +20,7 @@ rules (recording data-model.md "Settings").
 | `fps` | `native`, 120, 60, 30 | `native` | FR-010 (screen, window) |
 | `bitrate` | `auto` or Mbps (1–50) | `auto` | FR-010 |
 | `system`, `system_volume`, `exclude`, `sources` | as `[recording]` | System on, 100, none, none | FR-009 |
+| `paired_added` | bool: the preview device's paired input was put in `sources` once, or the user edited the list first (T032) | false | US1 #1 |
 | `link` | `ipv4`, `ipv6`, `local` | `ipv4` | FR-012 |
 | `viewer_limit` | 0 (unlimited), 1, 2, 3, 5, 10 | 0 | FR-012, FR-017 |
 | `password` | text, empty for none | `""` | FR-012, FR-018 |

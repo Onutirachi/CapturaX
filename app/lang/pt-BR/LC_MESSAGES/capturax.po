@@ -878,3 +878,6 @@ msgstr "Endereço público"
 
 msgid "IP or name, e.g. me.duckdns.org"
 msgstr "IP ou nome, ex.: eu.duckdns.org"
+
+msgid "The computer's audio inputs, in the live's mix."
+msgstr "Entradas de áudio do computador, na mixagem da transmissão."
