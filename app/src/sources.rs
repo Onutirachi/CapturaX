@@ -1,7 +1,7 @@
 //! The source hub (recording data-model.md "Source hub", research R1): one open capture session
-//! per device, shared by its consumers (the preview, the recording). A session closes when its
-//! last consumer leaves; while the recording holds a device the preview released, the session
-//! keeps running without presenting. A session that lost its device is opened again, with the
+//! per device, shared by its consumers (the preview, the recording, the live: direct link FR-008,
+//! research R12). A session closes when its last consumer leaves; while the recording or the live
+//! holds a device the preview released, the session keeps running without presenting. A session that lost its device is opened again, with the
 //! same mode, range and taps, when the device monitor lists the device again (FR-013a).
 //!
 //! The core is generic over [`Backend`], so it is tested without GStreamer; the app's backend
@@ -18,6 +18,7 @@ use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEven
 pub enum Consumer {
     Preview,
     Recording,
+    Live,
 }
 
 /// What opens, closes and taps sessions.
@@ -276,6 +277,11 @@ impl<B: Backend> Hub<B> {
         self.open.get(device).map(|e| e.number)
     }
 
+    /// The mode and range the device's open session runs in: a consumer joining asks for them.
+    pub fn opened_in(&self, device: &str) -> Option<(Mode, RangeChoice)> {
+        self.open.get(device).map(|e| (e.mode.clone(), e.range))
+    }
+
     /// Whether `consumer` holds the device.
     pub fn holds(&self, device: &str, consumer: Consumer) -> bool {
         self.open.get(device).is_some_and(|e| e.consumers.contains(&consumer))
@@ -488,7 +494,7 @@ mod tests {
         Device::described("card", "ezcap Live GAMER ULTRA", vec![mode()])
     }
 
-    use Consumer::{Preview, Recording};
+    use Consumer::{Live, Preview, Recording};
 
     #[test]
     fn the_preview_alone_opens_and_closes_as_before() {
@@ -651,6 +657,8 @@ mod tests {
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
         hub.tap("card", Recording, 2, 9);
         hub.set_range("card", RangeChoice::Limited);
+        assert_eq!(hub.opened_in("card"), Some((mode(), RangeChoice::Limited)));
+        assert_eq!(hub.opened_in("other"), None);
         hub.event(1, &SessionEvent::FirstFrame);
         // Not lost: nothing to do.
         assert_eq!(hub.added(&card()), None);
@@ -682,6 +690,69 @@ mod tests {
             Acquired::Joined { number: 2, seen } if seen == Seen::default()
         ));
         assert_eq!(hub.added(&card()), None);
+    }
+
+    #[test]
+    fn the_preview_the_recording_and_the_live_share_one_session_with_two_taps() {
+        let (mut hub, log) = hub();
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        // The live joins in the preview's mode; another one asked is kept as it is.
+        let other = Mode { fps: (30, 1), ..mode() };
+        assert!(matches!(
+            hub.acquire(&card(), &other, RangeChoice::Full, Live),
+            Acquired::Joined { number: 1, .. }
+        ));
+        assert!(matches!(
+            hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording),
+            Acquired::Joined { number: 1, .. }
+        ));
+        take(&log);
+        assert!(hub.tap("card", Recording, 2, 1));
+        assert!(hub.tap("card", Live, 2, 2));
+        assert_eq!(take(&log), [Call::Tap(1, 2, 1), Call::Tap(1, 2, 2)]);
+        assert_eq!(hub.tap_dropped("card", Live), 3);
+
+        // Lost and back: both taps on the new session, not presenting without the preview.
+        hub.event(1, &SessionEvent::Error(capture::DeviceError::Gone));
+        hub.release("card", Preview);
+        take(&log);
+        assert_eq!(hub.added(&card()), Some(2));
+        let calls = take(&log);
+        assert!(calls.contains(&Call::Presenting(2, false)));
+        assert!(calls.ends_with(&[Call::Tap(2, 2, 1), Call::Tap(2, 2, 2)]));
+
+        // The recording ends: the live keeps the session and its own tap.
+        hub.release("card", Recording);
+        assert_eq!(take(&log), [Call::Untap(2, 1)]);
+        assert!(hub.holds("card", Live));
+        hub.release("card", Live);
+        assert_eq!(take(&log), [Call::Untap(2, 2), Call::Close(2)]);
+    }
+
+    #[test]
+    fn a_session_opened_for_the_live_does_not_present() {
+        let (mut hub, log) = hub();
+        assert_eq!(
+            hub.acquire(&card(), &mode(), RangeChoice::Limited, Live),
+            Acquired::Opened { number: 1 }
+        );
+        assert_eq!(
+            take(&log),
+            [
+                Call::Open {
+                    device: "card".into(),
+                    number: 1,
+                    range: RangeChoice::Limited
+                },
+                Call::Presenting(1, false)
+            ]
+        );
+        // The preview joins and leaves: the live keeps it, presenting only meanwhile.
+        hub.acquire(&card(), &mode(), RangeChoice::Limited, Preview);
+        hub.release("card", Preview);
+        assert_eq!(take(&log), [Call::Presenting(1, true), Call::Presenting(1, false)]);
+        hub.release("card", Live);
+        assert_eq!(take(&log), [Call::Close(1)]);
     }
 
     #[test]

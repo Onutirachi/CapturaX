@@ -430,29 +430,95 @@ impl Live {
     }
 }
 
+/// A live output below its source (FR-010, research R10): made in the live's pipeline, the
+/// device keeping its mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lower {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+/// Rates this close are the same mode's (the capture crate's rule).
+const SAME_RATE: f64 = 0.5;
+
+/// The live's output for a device running in `running` (FR-010): `chosen` (`live.mode`) when
+/// the device lists it and its width, height and frame rate are all at most the running mode's;
+/// none (Native) otherwise, also for the running mode itself.
+pub fn lower_mode(running: &capture::Mode, modes: &[capture::Mode], chosen: Option<&str>) -> Option<Lower> {
+    let capture::ModeChoice::Manual { width, height, fps } = capture::ModeChoice::parse(chosen?)? else {
+        return None;
+    };
+    let rate = f64::from(fps.0) / f64::from(fps.1.max(1));
+    let Some(listed) = modes
+        .iter()
+        .find(|m| m.width == width && m.height == height && (m.fps_f64() - rate).abs() < SAME_RATE)
+    else {
+        log::info!("live: {width}x{height}@{rate} not a mode of the device; native");
+        return None;
+    };
+    if width > running.width || height > running.height || listed.fps_f64() >= running.fps_f64() + SAME_RATE {
+        log::info!("live: {} above the running {}; native", listed.text(), running.text());
+        return None;
+    }
+    let round = |mode: &capture::Mode| mode.fps_f64().round().max(1.0) as u32;
+    let lower = Lower {
+        width,
+        height,
+        fps: round(listed),
+    };
+    let native = (running.width, running.height, round(running)) == (lower.width, lower.height, lower.fps);
+    (!native).then_some(lower)
+}
+
+/// The live's audio inputs (FR-009): the `Input` sources of `live.sources`, in order, each one
+/// track of the mix. System and the apps join with their captures (T049).
+pub fn live_inputs(live: &settings::Live) -> impl Iterator<Item = &settings::AudioSource> {
+    live.sources
+        .iter()
+        .filter(|source| source.kind == settings::AudioSourceKind::Input)
+}
+
+/// The mix's tracks of [`live_inputs`], at their volumes.
+pub fn live_tracks(live: &settings::Live) -> Vec<Track> {
+    live_inputs(live)
+        .map(|source| Track {
+            title: source.name.clone(),
+            volume: f32::from(source.volume.min(100)) / 100.0,
+            parts: false,
+        })
+        .collect()
+}
+
 /// The live pipeline's plan (contracts/live.md "crates/record additions"): the source's size and
-/// rate (T033 adds the lower modes), one mixed AAC track at 128 kb/s, the low-delay encoder
-/// settings, and the muxer's bytes into `on_bytes` (the server's input). `bitrate_mbps` is
-/// `live.bitrate`: none is automatic (research R10). `sources` are the mix's inputs, in order.
+/// rate, or `lower`'s with the source's size as the input's (scaled with borders, research R10),
+/// one mixed AAC track at 128 kb/s, the low-delay encoder settings, and the muxer's bytes into
+/// `on_bytes` (the server's input). `bitrate_mbps` is `live.bitrate`: none is automatic for the
+/// output's height and rate (research R10). `sources` are the mix's inputs, in order.
 pub fn plan(
     source: &SourceVideo,
+    lower: Option<Lower>,
     encoder: Encoder,
     bitrate_mbps: Option<u32>,
     sources: Vec<Track>,
     on_bytes: OnBytes,
 ) -> Plan {
+    let (width, height, fps) = lower.map_or((source.width, source.height, source.fps), |l| {
+        (l.width, l.height, l.fps)
+    });
     let bitrate_kbps = match bitrate_mbps {
         Some(mbps) => mbps.saturating_mul(1000),
-        None => record::bitrate::live_auto_kbps(source.height, source.fps),
+        None => record::bitrate::live_auto_kbps(height, fps),
     };
+    let input_size = (width, height) != (source.width, source.height);
     Plan {
         output: Output::Stream { on_bytes },
         tracks: Tracks::MixOnly,
         audio_kbps: LIVE_AUDIO_KBPS,
-        width: source.width,
-        height: source.height,
-        fps: source.fps,
-        input_size: None,
+        width,
+        height,
+        fps,
+        input_size: input_size.then_some((source.width, source.height)),
         input_format: source.format,
         input_memory: source.memory,
         input_range: source.range,
@@ -853,7 +919,7 @@ mod tests {
             vendor: Vendor::Software,
         };
         let on_bytes: OnBytes = std::sync::Arc::new(|_: &[u8]| {});
-        let auto = plan(&source, encoder, None, Vec::new(), on_bytes.clone());
+        let auto = plan(&source, None, encoder, None, Vec::new(), on_bytes.clone());
         assert!(matches!(auto.output, Output::Stream { .. }));
         assert_eq!(auto.tracks, Tracks::MixOnly);
         assert_eq!(auto.audio_kbps, 128);
@@ -862,8 +928,117 @@ mod tests {
         assert_eq!(auto.input_size, None);
         // Automatic: research R10's table, 1080p60 = 6 Mbps.
         assert_eq!(auto.bitrate_kbps, 6000);
-        let set = plan(&source, encoder, Some(12), Vec::new(), on_bytes);
+        let set = plan(&source, None, encoder, Some(12), Vec::new(), on_bytes.clone());
         assert_eq!(set.bitrate_kbps, 12_000);
+
+        // A lower size: the source's is the input's, scaled; automatic for 720p30.
+        let lower = Lower {
+            width: 1280,
+            height: 720,
+            fps: 30,
+        };
+        let scaled = plan(&source, Some(lower), encoder, None, Vec::new(), on_bytes.clone());
+        assert_eq!((scaled.width, scaled.height, scaled.fps), (1280, 720, 30));
+        assert_eq!(scaled.input_size, Some((1920, 1080)));
+        assert_eq!(scaled.bitrate_kbps, 3000);
+        // A lower rate only: nothing scaled, the feeder drops frames to it.
+        let slower = Lower {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+        };
+        let slower = plan(&source, Some(slower), encoder, None, Vec::new(), on_bytes);
+        assert_eq!((slower.fps, slower.input_size), (30, None));
+        assert_eq!(slower.bitrate_kbps, 4500);
+    }
+
+    fn mode(width: u32, height: u32, fps: (i32, i32)) -> capture::Mode {
+        capture::Mode {
+            width,
+            height,
+            fps,
+            format: capture::mode::Format::Nv12,
+        }
+    }
+
+    #[test]
+    fn a_lower_mode_is_one_the_device_lists_at_most_the_running_one() {
+        let running = mode(1920, 1080, (60, 1));
+        let modes = [
+            mode(3840, 2160, (30, 1)),
+            mode(1920, 1080, (60, 1)),
+            mode(1920, 1080, (30, 1)),
+            mode(1280, 720, (60000, 1001)),
+            mode(1280, 720, (120, 1)),
+            mode(640, 480, (30, 1)),
+        ];
+        let lower = |chosen| lower_mode(&running, &modes, chosen);
+        assert_eq!(lower(None), None);
+        assert_eq!(lower(Some("1920x1080@60")), None, "the running mode is Native");
+        assert_eq!(
+            lower(Some("1920x1080@30")),
+            Some(Lower {
+                width: 1920,
+                height: 1080,
+                fps: 30
+            })
+        );
+        assert_eq!(
+            lower(Some("1280x720@59.94")),
+            Some(Lower {
+                width: 1280,
+                height: 720,
+                fps: 60
+            })
+        );
+        assert_eq!(
+            lower(Some("640x480@30")),
+            Some(Lower {
+                width: 640,
+                height: 480,
+                fps: 30
+            })
+        );
+        // Above the running mode, not listed, or no mode at all: Native.
+        assert_eq!(lower(Some("3840x2160@30")), None);
+        assert_eq!(lower(Some("1280x720@120")), None);
+        assert_eq!(lower(Some("1280x720@30")), None);
+        assert_eq!(lower(Some("auto-max-fps")), None);
+        assert_eq!(lower(Some("junk")), None);
+        // A 59.94 device: its own rate is Native.
+        let ntsc = mode(1920, 1080, (60000, 1001));
+        assert_eq!(
+            lower_mode(&ntsc, std::slice::from_ref(&ntsc), Some("1920x1080@59.94")),
+            None
+        );
+    }
+
+    #[test]
+    fn the_live_mixes_its_inputs_at_their_volumes() {
+        use settings::{AudioSource, AudioSourceKind};
+        let source = |kind, id: &str, volume| AudioSource {
+            kind,
+            id: id.into(),
+            name: id.to_uppercase(),
+            volume,
+        };
+        let live = settings::Live {
+            sources: vec![
+                source(AudioSourceKind::Input, "card", 100),
+                source(AudioSourceKind::App, "discord.exe", 80),
+                source(AudioSourceKind::Input, "mic", 50),
+            ],
+            ..settings::Live::default()
+        };
+        let ids: Vec<_> = live_inputs(&live).map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["card", "mic"]);
+        let tracks = live_tracks(&live);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(
+            (tracks[1].title.as_str(), tracks[1].volume, tracks[1].parts),
+            ("MIC", 0.5, false)
+        );
+        assert!(live_tracks(&settings::Live::default()).is_empty());
     }
 
     #[test]

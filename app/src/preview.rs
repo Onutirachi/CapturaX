@@ -235,6 +235,17 @@ pub struct Preview {
     /// The device the recording holds (recording FR-024), set by the app: while it is the
     /// toolbar's device, its mode and color range are locked ([`Self::locked`]).
     recorded: Option<String>,
+    /// The device the live holds (direct link FR-008): locked the same way.
+    streamed: Option<String>,
+}
+
+/// Who locks the toolbar's Mode and Color range: the tooltip names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    /// "In use by the recording" (recording FR-024); also with the live on the same device.
+    Recording,
+    /// "In use by the live" (direct link FR-008).
+    Live,
 }
 
 impl Preview {
@@ -409,12 +420,28 @@ impl Preview {
         self.recorded = device;
     }
 
-    /// The toolbar's device is the one recorded: its Mode and Color range are locked and
-    /// [`Event::ChooseMode`] and [`Event::ChooseRange`] are refused (recording FR-024).
+    /// The device the live holds, `None` when none (direct link FR-008).
+    pub fn set_streamed(&mut self, device: Option<String>) {
+        self.streamed = device;
+    }
+
+    /// The toolbar's device is the one recorded or streamed: its Mode and Color range are locked
+    /// and [`Event::ChooseMode`] and [`Event::ChooseRange`] are refused (recording FR-024, direct
+    /// link FR-008).
     pub fn locked(&self) -> bool {
-        self.recorded
-            .as_deref()
-            .is_some_and(|recorded| self.shown_device() == Some(recorded))
+        self.lock().is_some()
+    }
+
+    /// Who locks the toolbar's device, the recording first.
+    pub fn lock(&self) -> Option<Lock> {
+        let shown = self.shown_device()?;
+        if self.recorded.as_deref() == Some(shown) {
+            Some(Lock::Recording)
+        } else if self.streamed.as_deref() == Some(shown) {
+            Some(Lock::Live)
+        } else {
+            None
+        }
     }
 
     /// The mode menu can be used ([`Self::mode_device`]).
@@ -532,7 +559,10 @@ impl Preview {
                 }
             }
             Event::ChooseMode(_) | Event::ChooseRange(_) if self.locked() => {
-                log::info!("preview: the device is recorded; its mode and color range are locked");
+                log::info!(
+                    "preview: the device is in use ({:?}); its mode and color range are locked",
+                    self.lock()
+                );
             }
             Event::ChooseMode(choice) => self.choose_mode(choice, settings, &mut out),
             Event::ChooseRange(range) if self.preview_hidden => {
@@ -2184,6 +2214,31 @@ mod tests {
         assert!(p.locked());
         assert!(p.handle(Event::ChooseMode(choice("1280x720@60")), &settings).is_empty());
         assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
+    }
+
+    #[test]
+    fn the_live_locks_its_device_and_the_recording_names_a_shared_lock() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
+        p.handle(first_frame(session), &settings);
+        p.set_streamed(Some("cam".into()));
+        assert_eq!(p.lock(), None);
+
+        p.set_streamed(Some("card".into()));
+        assert_eq!(p.lock(), Some(Lock::Live));
+        assert!(p.handle(Event::ChooseMode(choice("1280x720@60")), &settings).is_empty());
+        assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
+        assert_eq!(p.session(), Some(session));
+
+        // Recorded too: the recording's tooltip; it ends, the live's again.
+        p.set_recorded(Some("card".into()));
+        assert_eq!(p.lock(), Some(Lock::Recording));
+        p.set_recorded(None);
+        assert_eq!(p.lock(), Some(Lock::Live));
+        p.set_streamed(None);
+        assert_eq!(p.lock(), None);
+        assert!(opened(&p.handle(Event::ChooseMode(choice("1280x720@60")), &settings)).is_some());
     }
 
     #[test]

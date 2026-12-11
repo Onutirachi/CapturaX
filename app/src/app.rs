@@ -38,6 +38,7 @@ use platform::snap::{self, ButtonRect, Snap, SnapEvent};
 use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 
 mod device_source;
+mod live_device;
 mod record_audio;
 mod record_cards;
 mod record_portal;
@@ -971,11 +972,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// Locks the toolbar's Mode and Color range while its device is recorded (recording FR-024).
+    /// Locks the toolbar's Mode and Color range while its device is recorded or streamed
+    /// (recording FR-024, direct link FR-008).
     fn show_locks(&mut self) {
-        let locked = self.preview.locked();
-        if self.ui.app.get_choices_locked() != locked {
+        let lock = self.preview.lock();
+        let (locked, by_live) = (lock.is_some(), lock == Some(crate::preview::Lock::Live));
+        if self.ui.app.get_choices_locked() != locked || self.ui.app.get_choices_locked_by_live() != by_live {
             self.ui.app.set_choices_locked(locked);
+            self.ui.app.set_choices_locked_by_live(by_live);
             self.request_redraw();
         }
     }
@@ -1860,6 +1864,7 @@ impl App {
     fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
         if let Some(device) = self.sources.event(number, &event).map(str::to_string) {
             self.recorded_session_event(&device, &event);
+            self.streamed_session_event(&device, &event);
         }
         let Some(previewed) = &self.previewed else {
             return;

@@ -4,12 +4,54 @@
 
 ## State
 
-Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and committed; the live
-runs end to end but has no source yet (every Go live is refused with "No source to stream" until
-T030). US1 started: T027, T028, T029, T036 built and committed (pure or platform, nothing wired
-into the app yet). Nothing is pushed.
+Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and committed. US1:
+T027, T028, T029, T036 and T030 built and committed: the live streams a real device with its
+audio inputs, chosen only through `capturax.toml` until T031–T033 give the panel its rows.
+Nothing is pushed.
 
-## Done in the last session (2026-12-11, US1: T027, T028, T029, T036)
+## Done in the last session (2026-12-11, US1: T030)
+
+- **Decision (maintainer, 2026-12-11; spec Clarifications and FR-008, task text)**: while the live
+  holds the preview's device the toolbar's Mode and Color range lock with "In use by the live"
+  (pt-BR "Em uso pela transmissão"); with the recording on it too, the recording's tooltip.
+  `Preview::set_streamed`, `Preview::lock() -> Option<Lock>`; toolbar `locked-by-live`, main
+  `choices-locked-by-live`.
+- `app/src/sources.rs`: `Consumer::Live` (does not present, as the recording), `Hub::opened_in`
+  (a joining consumer asks for the session's own mode and range); tests for three consumers and
+  two taps, the live alone, the reopen restoring both taps.
+- `app/src/live.rs`: `Lower`, `lower_mode(running, modes, live.mode)` (a listed mode with width,
+  height and rate all at most the running one; anything else Native, logged), `plan(source,
+  lower, …)` (`input_size` = the source's size when the size differs; a lower rate alone only
+  lowers `fps`, the feeder drops frames; automatic bitrate for the output), `live_inputs` /
+  `live_tracks` (the `Input` sources of `live.sources`; System and apps wait for T049).
+- `app/src/app/live_device.rs` (NEW, twin of device_source.rs): `prepare_live_device` (the
+  preview's device or `live.device`; joins an open session as it runs, else opens in the
+  preview's stored mode and range), Go live waits for `Playing` + range at most 5 s
+  ("Starting…"; the Live key cancels; no play → `GoLive { source: false }` → "No source to
+  stream"), the depth-2 tap, the range followed, missing/back logged (the hub reopens with the
+  tap, the feeder repeats the last frame), released at the end.
+- `app/src/app/streamer.rs`: `live_source` (Device; Screen → None until T046),
+  `attach_live_sources` (device tap, then one `sound.record_input` per input: the input hub
+  routes by endpoint, no consumer needed; dropped and taken again on a restart),
+  `release_live_sources`; the plan logged ("live: plan WxH@F from WxH, N kb/s, …"). **Fixed**: a
+  start refused before the bind gave no `Release`; `live_event` now releases the sources whenever
+  the machine is back to idle without a pipeline (not while the device wait runs).
+- `app/src/inputs.rs`: doc and a test (a recording's and a live's tap on the preview's input,
+  then one stream of their own).
+- Checked on Windows with the ezcap and the PS5 (maintainer clicking, agent reading `/live.mp4`
+  with a key from `POST /api/key`, `gst-discoverer`, `level`, frame counts): Go live joins the
+  preview's session, 1920×1080@60 H.264 + AAC 48 kHz stereo, ~6.5 Mbps; the card's audio through
+  the preview's input (−31 dB with sound, −84 dB noise floor without); Mode tooltip "Em uso pela
+  transmissão"; USB unplugged ~35 s: the live went on (the last frame), the audio tap moved to a
+  capture of its own, the device came back as session 2 with the tap and the preview joined it;
+  Stop released and unlocked; preview hidden → Go live opened the device for the live (played in
+  25 ms) with its own audio capture, shown again → the preview joined; `live.mode =
+  "1280x720@60"` → 1280×720 from 1920×1080, 4 Mbps automatic, 654 frames in 10.9 s; `1280x720@30`
+  (not an ezcap mode on Windows) → Native, logged.
+- fmt, clippy (`-D warnings`) and `cargo test --workspace` pass on Windows (app tests in
+  `target/alt-test`). Not run on CachyOS (no Linux code).
+
+## Done the session before (2026-12-11, US1: T027, T028, T029, T036)
 
 - T027: `crates/platform/src/net.rs` `local_ipv4()`, `global_ipv6()` and the pure parts
   (`default_route_interface` for `/proc/net/route`, lowest metric among the default routes up;
@@ -519,6 +561,6 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. US1: T030 (the device source: the first Go live with a real source, needs the ezcap on
-   Windows), then T031–T035 on it; T037 (the player) can go in parallel and feeds `main.ts`'s
-   `feed`; T079 anywhere after T026.
+1. US1: T031–T035 on T030 (T031 Source/Devices, T032 Audio, T033 Quality: its list offers only
+   the device's own modes, the ezcap on Windows has 1280x720@60 but no 1280x720@30); T037 (the
+   player) can go in parallel and feeds `main.ts`'s `feed`; T079 anywhere after T026.

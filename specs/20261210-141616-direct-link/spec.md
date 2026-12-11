@@ -139,6 +139,10 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   start and stop sounds). One sound per viewer, with no limit; when several come or go at once
   their sounds play one after another, as Discord does when people join a call (maintainer,
   2026-12-11). The viewers who reconnect after an Apply are not new viewers: no sound for them.
+- Q: Can the toolbar's Mode and Color range change while the live uses the preview's device? →
+  A: No. They lock as during a recording (recording FR-024), with the tooltip "In use by the
+  live": the device's one session (FR-008) keeps its mode until the live releases it. With a
+  recording and a live on the device, the recording's tooltip shows (maintainer, 2026-12-11).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -364,7 +368,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
   window ending the live, a device or screen that disappears keeping the last frame and resuming.
   Its choice is the live's own, remembered across restarts like Record's (recording FR-014).
 - **FR-008**: A source used by the preview, the recording and the live at once MUST be captured
-  once; a device the preview uses runs in the preview's mode. On Linux a screen or window comes
+  once; a device the preview uses runs in the preview's mode, and while the live uses it the
+  toolbar's Mode and Color range lock with the tooltip "In use by the live". On Linux a screen or window comes
   from the system's picker, which cannot tell that two picks are the same screen, so the
   recording's and the live's are separate casts (plan research R12, 2026-12-10).
 

@@ -1,5 +1,6 @@
 //! The input hub (recording data-model.md "Audio routing", research R12): which audio inputs the
-//! recording's taps take their samples from. An input the preview's session has open is shared
+//! recording's and the live's taps take their samples from (a tap is routed by its endpoint,
+//! whoever reads it: direct link research R12). An input the preview's session has open is shared
 //! with it (constitution III; it may hold it in exclusive mode); any other one opens a
 //! capture-only stream of its own, kept while a tap remains and opened again when its endpoint
 //! returns after a disconnect.
@@ -385,6 +386,30 @@ mod tests {
         let (tap, out) = hub.add_tap(CARD, now);
         assert_eq!(out, [route(tap, Route::Preview)]);
         assert!(hub.remove_tap(tap, now).is_empty(), "the preview keeps its session");
+    }
+
+    #[test]
+    fn the_recordings_and_the_lives_taps_share_the_preview_then_one_stream() {
+        let (mut hub, now) = hub();
+        hub.preview_asked(Some(CARD), false, now);
+        hub.preview_live(CARD, now);
+        let (recording, _) = hub.add_tap(CARD, now);
+        let (live, out) = hub.add_tap(CARD, now);
+        assert_eq!(out, [route(live, Route::Preview)]);
+        // The preview closes: both move to one stream of their own once it is released.
+        hub.preview_closed(Some(7), now);
+        let out = hub.session_closed(7, now);
+        assert_eq!(
+            out,
+            [
+                open(CARD, 1),
+                route(recording, Route::Capture(1)),
+                route(live, Route::Capture(1))
+            ]
+        );
+        // The recording ends: the live keeps the stream; it ends, the stream closes.
+        assert!(hub.remove_tap(recording, now).is_empty());
+        assert_eq!(hub.remove_tap(live, now), [close(1)]);
     }
 
     #[test]

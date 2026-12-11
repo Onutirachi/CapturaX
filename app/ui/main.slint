@@ -86,8 +86,10 @@ export component AppWindow inherits Window {
     // The toolbar's choices for the open device (components/toolbar.slint), set by Rust.
     in property <bool> device-open;
     in property <bool> modes-reachable;
-    // The toolbar's device is recorded: Mode and Color range are locked (recording FR-024).
+    // The toolbar's device is recorded or streamed: Mode and Color range are locked (recording
+    // FR-024, direct link FR-008); by the live alone, its tooltip names the live.
     in property <bool> choices-locked;
+    in property <bool> choices-locked-by-live;
     // View in preview shows the recording's source (recording FR-015): its name and mode in the
     // toolbar, whose selects are disabled; empty otherwise.
     in property <string> viewed-source;
@@ -426,6 +428,7 @@ export component AppWindow inherits Window {
                 device-open: root.device-open;
                 modes-reachable: root.modes-reachable;
                 locked: root.choices-locked;
+                locked-by-live: root.choices-locked-by-live;
                 viewed: root.viewed-source;
                 viewed-mode: root.viewed-mode;
                 devices: root.devices;

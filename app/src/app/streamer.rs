@@ -4,9 +4,9 @@
 //! server's input, the footer's status, the notices and the quit that ends the live first.
 //!
 //! The sources attach through [`App::live_source`] and [`App::attach_live_sources`], the live's
-//! source-attach hook, empty until each story's source kind fills it: devices (T030), screens and
-//! windows (T046), the Audio list (T032). Until then every Go live is refused with "No source to
-//! stream".
+//! source-attach hook: a device (T030, app/src/app/live_device.rs) and the `Input` sources of
+//! `live.sources` through the input hub (T030); screens and windows come with T046, System and
+//! the apps with T049. A screen chosen before T046 is refused with "No source to stream".
 
 use std::time::Instant;
 
@@ -14,7 +14,10 @@ use ::live::server::{BindError, Config, Look, Server, ServerEvent};
 use record::pipeline::{RecordError, RecordEvent, Recorder};
 use slint::Global;
 
+use super::device_source::Prepared;
+use super::live_device::LiveDevice;
 use super::{App, UserEvent};
+use crate::inputs::TapId;
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
 use crate::notices::EventNotice;
 use crate::recording::SourceVideo;
@@ -45,6 +48,12 @@ pub struct Lives {
     running: Option<Running>,
     /// The video the source-attach hook chose at Go live, for the pipeline.
     video: Option<SourceVideo>,
+    /// The output below the source's, when the Quality asks for one (FR-010).
+    pub(super) lower: Option<live::Lower>,
+    /// The device the live holds in the source hub.
+    pub(super) device: Option<LiveDevice>,
+    /// The live's taps of the Audio list's inputs.
+    inputs: Vec<TapId>,
     /// The port of the last start, for "Port <n> unavailable." (FR-033).
     port: u16,
     /// Servers stopping on their own thread: the live has ended when none is left.
@@ -66,10 +75,24 @@ impl App {
 
     /// **Go live**, the Live key or a notice's **Try again** (FR-019, FR-033): the source is
     /// chosen now, with the saved choices; a start or a live under way takes the event as is (the
-    /// key cancels or stops it).
+    /// key cancels or stops it). A device that opens for the live comes back here once it plays;
+    /// meanwhile the Live key cancels and the other buttons are ignored.
     pub(super) fn go_live(&mut self, from: GoFrom) {
+        if self.live_device_waiting() {
+            if from == GoFrom::Hotkey {
+                self.cancel_live_wait();
+            }
+            return;
+        }
         let source = if self.lives.machine.is_idle() {
-            self.lives.video = self.live_source();
+            self.lives.video = match self.live_source(from) {
+                Prepared::Ready(video) => Some(video),
+                Prepared::Waiting => {
+                    self.show_live();
+                    return;
+                }
+                Prepared::None => None,
+            };
             self.lives.video.is_some()
         } else {
             true
@@ -78,22 +101,67 @@ impl App {
     }
 
     /// The source-attach hook's video: the chosen source's size, rate, format and range, held for
-    /// the live. None until T030 (devices) and T046 (screens and windows).
-    fn live_source(&mut self) -> Option<SourceVideo> {
-        None
+    /// the live; `Waiting` while a device opens. Screens and windows come with T046.
+    fn live_source(&mut self, from: GoFrom) -> Prepared {
+        match self.store.get().live.source {
+            settings::RecordSource::Device => self.prepare_live_device(from),
+            settings::RecordSource::Screen => {
+                log::info!("live: screens come with T046");
+                self.release_live_device();
+                Prepared::None
+            }
+        }
+    }
+
+    /// The live `Recorder` that runs.
+    pub(super) fn live_recorder(&self) -> Option<&Recorder> {
+        self.lives.running.as_ref().map(|running| &running.recorder)
     }
 
     /// The source-attach hook: the chosen video source and the Audio list's inputs feed the live
-    /// `Recorder` just built (`OpenSources`). Filled by T030, T032 and T046.
-    fn attach_live_sources(&mut self) {}
+    /// `Recorder` just built (`OpenSources`, and again after a restart): the device's tap, and
+    /// each input of [`live::live_inputs`] through the input hub, shared with the preview and the
+    /// recording (research R12). System and the apps come with T049.
+    fn attach_live_sources(&mut self) {
+        self.attach_live_device();
+        self.drop_live_inputs();
+        let settings = self.store.get();
+        let (Some(running), Some(sound)) = (&self.lives.running, &mut self.sound) else {
+            return;
+        };
+        let recorder = &running.recorder;
+        for (index, source) in live::live_inputs(&settings.live).enumerate() {
+            let Some(input) = recorder.audio(index) else {
+                continue;
+            };
+            if let Some(tap) = sound.record_input(&source.id, input, recorder.zero()) {
+                self.lives.inputs.push(tap);
+            }
+        }
+    }
+
+    /// Drops the live's input taps; a capture stream no tap reads any more closes.
+    fn drop_live_inputs(&mut self) {
+        let inputs = std::mem::take(&mut self.lives.inputs);
+        if let Some(sound) = &mut self.sound {
+            for tap in inputs {
+                sound.drop_record_input(tap);
+            }
+        }
+    }
 
     /// Releases what [`Self::live_source`] and [`Self::attach_live_sources`] hold, at the end
     /// and when a start does not become a live.
-    fn release_live_sources(&mut self) {}
+    fn release_live_sources(&mut self) {
+        self.drop_live_inputs();
+        self.release_live_device();
+    }
 
     /// Hands an event to the live's state machine and runs its commands; an event a command gives
     /// back (the bind's answer, a pipeline that did not start) is handled after them. Once every
-    /// server has stopped while ending, `Ended` follows.
+    /// server has stopped while ending, `Ended` follows. Back to idle, nothing stays held: a
+    /// start refused before the bind (its port) gives no `Release`, but the source was held at Go
+    /// live.
     pub(super) fn live_event(&mut self, event: Event) {
         let mut events = std::collections::VecDeque::from([event]);
         while let Some(event) = events.pop_front() {
@@ -105,6 +173,10 @@ impl App {
             if events.is_empty() && self.live_settled() {
                 events.push_back(Event::Ended);
             }
+        }
+        if self.lives.machine.is_idle() && self.lives.running.is_none() && !self.live_device_waiting() {
+            self.release_live_sources();
+            self.lives.video = None;
         }
     }
 
@@ -193,8 +265,25 @@ impl App {
             return Some(Event::EncoderFailed);
         };
         let settings = self.store.get();
-        // The Audio list's sources come with T032: video only until then.
-        let plan = live::plan(&video, encoder, settings.live.bitrate, Vec::new(), server.input());
+        let plan = live::plan(
+            &video,
+            self.lives.lower,
+            encoder,
+            settings.live.bitrate,
+            live::live_tracks(&settings.live),
+            server.input(),
+        );
+        log::info!(
+            "live: plan {}x{}@{} from {}x{}, {} kb/s, {} audio source(s), {}",
+            plan.width,
+            plan.height,
+            plan.fps,
+            video.width,
+            video.height,
+            plan.bitrate_kbps,
+            plan.sources.len(),
+            encoder.element
+        );
         self.lives.serial += 1;
         let serial = self.lives.serial;
         let proxy = self.proxy.clone();
@@ -328,7 +417,7 @@ impl App {
         let stream = Stream::get(&self.ui.app);
         let machine = &self.lives.machine;
         stream.set_live(machine.is_live());
-        stream.set_starting(machine.is_starting());
+        stream.set_starting(machine.is_starting() || self.live_device_waiting());
         if let Some(status) = machine.status(Instant::now()) {
             stream.set_elapsed(crate::recording::elapsed_text(status.elapsed).into());
             stream.set_viewers(i32::try_from(status.viewers).unwrap_or(i32::MAX));
@@ -336,18 +425,25 @@ impl App {
         self.request_redraw();
     }
 
-    /// When the main loop must wake for the live: a start's limit or a quit's.
+    /// When the main loop must wake for the live: the device's wait, a start's limit or a quit's.
     pub(super) fn live_wake(&self) -> Option<Instant> {
         let machine = &self.lives.machine;
-        match (machine.start_by(), machine.quit_by()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [self.live_device_wait_until(), machine.start_by(), machine.quit_by()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
-    /// A start's or a quit's limit reached: a `Tick` hands it to the machine.
+    /// The device's wait ran out (Go live refused), or a start's or a quit's limit reached (a
+    /// `Tick` hands it to the machine).
     pub(super) fn tick_live(&mut self, now: Instant) {
-        if self.live_wake().is_some_and(|at| now >= at) {
+        if self.live_device_wait_until().is_some_and(|at| now >= at) {
+            log::warn!("live: the device did not play in time");
+            self.live_device_not_playing();
+        }
+        let machine = &self.lives.machine;
+        let due = [machine.start_by(), machine.quit_by()].into_iter().flatten().min();
+        if due.is_some_and(|at| now >= at) {
             self.live_event(Event::Tick);
         }
     }

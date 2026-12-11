@@ -1,0 +1,208 @@
+//! The live's device source (direct link T030), the twin of app/src/app/device_source.rs: the
+//! source-attach hook for a capture device. The device is held in the source hub as
+//! `Consumer::Live` from Go live until the live ends, one session shared with the preview and the
+//! recording (FR-008, research R12): the preview's device runs in the preview's mode, and the
+//! toolbar's Mode and Color range lock while the live holds it. A tap of depth 2 feeds the live's
+//! video feeder; a lower Resolution and FPS is made in the live's pipeline (research R10).
+//!
+//! Go live needs the session's format and range in use: a device the hub has playing gives them at
+//! once; any other is opened for the live in the preview's mode and Go live waits for its
+//! `Playing` and range, at most [`START_WAIT`], the footer reading Starting…. A device that
+//! reports an error during the live is missing (FR-007): the feeder repeats the last frame, the
+//! hub reopens the session with its tap when the device is listed again, and the live goes on.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use capture::{Device, Mode, RangeChoice, SessionEvent};
+use record::pipeline::InputMemory;
+
+use super::App;
+use super::device_source::{Prepared, TAP_DEPTH};
+use crate::live::{self, Event, GoFrom};
+use crate::recording::SourceVideo;
+use crate::sources::{Consumer, OnBuffer};
+
+/// How long Go live waits for a device opened for the live to play.
+const START_WAIT: Duration = Duration::from_secs(5);
+
+/// The device the live holds in the source hub.
+pub struct LiveDevice {
+    pub id: String,
+    /// Go live waits for the session to play until then; asked from there.
+    waiting: Option<(Instant, GoFrom)>,
+    /// The session reported an error during the live; its next first frame is the device back.
+    missing: bool,
+}
+
+impl App {
+    /// The device to stream, with the mode and range it opens in when the hub has no session for
+    /// it: the preview's device (`live.device` empty, FR-007) or the chosen one, when listed. A
+    /// session the hub has open is joined as it runs (FR-008); otherwise the device opens in the
+    /// mode and range the preview would open it in.
+    fn live_device(&self) -> Option<(Device, Mode, RangeChoice)> {
+        let settings = self.store.get();
+        let device = if settings.live.device.is_empty() {
+            self.preview
+                .device()
+                .or_else(|| self.preview.resting_device())
+                .cloned()?
+        } else {
+            capture::device::find(&settings.live.device, self.preview.devices())?.clone()
+        };
+        if let Some((mode, range)) = self.sources.opened_in(&device.id) {
+            return Some((device, mode, range));
+        }
+        let stored = settings.device(&device.id);
+        let mode = crate::preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?;
+        let range = crate::preview::range_choice(stored.map(|c| c.color_range).unwrap_or_default());
+        Some((device, mode, range))
+    }
+
+    /// The source-attach hook's video for Go live: the device held for the live (a previous one
+    /// released), its size, rate, format and range in use read from the hub, and the lower
+    /// output when `live.mode` asks for one (FR-010).
+    pub(super) fn prepare_live_device(&mut self, from: GoFrom) -> Prepared {
+        let Some((device, mode, range)) = self.live_device() else {
+            self.release_live_device();
+            return Prepared::None;
+        };
+        if self.lives.device.as_ref().is_some_and(|held| held.id != device.id) {
+            self.release_live_device();
+        }
+        if !self.sources.holds(&device.id, Consumer::Live) {
+            self.sources.acquire(&device, &mode, range, Consumer::Live);
+        }
+        self.preview.set_streamed(Some(device.id.clone()));
+        self.show_locks();
+        let held = self.lives.device.get_or_insert_with(|| LiveDevice {
+            id: device.id.clone(),
+            waiting: None,
+            missing: false,
+        });
+        held.waiting = None;
+        held.missing = false;
+        match self.sources.playing(&device.id) {
+            Some((running, (format, _), range)) => {
+                let chosen = self.store.get().live.mode.clone();
+                self.lives.lower = live::lower_mode(running, &device.modes, chosen.as_deref());
+                log::info!("live: {} in {}, out {:?}", device.id, running.text(), self.lives.lower);
+                Prepared::Ready(SourceVideo {
+                    width: running.width,
+                    height: running.height,
+                    fps: running.fps_f64().round().max(1.0) as u32,
+                    format,
+                    range,
+                    memory: InputMemory::System,
+                })
+            }
+            None => {
+                log::info!("live: waiting for {} to play", device.id);
+                held.waiting = Some((Instant::now() + START_WAIT, from));
+                Prepared::Waiting
+            }
+        }
+    }
+
+    /// Whether Go live waits for the live's device to play.
+    pub(super) fn live_device_waiting(&self) -> bool {
+        self.lives.device.as_ref().is_some_and(|held| held.waiting.is_some())
+    }
+
+    /// When the wait for the device to play gives up.
+    pub(super) fn live_device_wait_until(&self) -> Option<Instant> {
+        self.lives
+            .device
+            .as_ref()
+            .and_then(|held| held.waiting)
+            .map(|(at, _)| at)
+    }
+
+    /// The Live key while the device opens: the start is cancelled, without a notice (FR-032).
+    pub(super) fn cancel_live_wait(&mut self) {
+        log::info!("live: start cancelled while the device opens");
+        self.release_live_device();
+        self.show_live();
+    }
+
+    /// The wait for the device to play ran out, or the device failed to open: Go live is refused
+    /// with "No source to stream" (FR-033).
+    pub(super) fn live_device_not_playing(&mut self) {
+        let from = self
+            .lives
+            .device
+            .as_ref()
+            .and_then(|held| held.waiting)
+            .map_or(GoFrom::Panel, |(_, from)| from);
+        self.release_live_device();
+        self.live_event(Event::GoLive { from, source: false });
+        self.show_live();
+    }
+
+    /// Feeds the live `Recorder` just built: the device's tap into the video feeder.
+    pub(super) fn attach_live_device(&mut self) {
+        let (Some(recorder), Some(held)) = (self.live_recorder(), &self.lives.device) else {
+            return;
+        };
+        let video = recorder.video();
+        let on_buffer: OnBuffer = Arc::new(move |buffer, captured| video.push(buffer, captured));
+        if !self.sources.tap(&held.id, Consumer::Live, TAP_DEPTH, on_buffer) {
+            log::warn!("live: {} not held; no video", held.id);
+        }
+    }
+
+    /// Drops the tap and releases the device: at the end, and when a start does not go live.
+    pub(super) fn release_live_device(&mut self) {
+        let Some(held) = self.lives.device.take() else {
+            return;
+        };
+        self.sources.release(&held.id, Consumer::Live);
+        log::info!("live: {} released", held.id);
+        self.lives.lower = None;
+        self.preview.set_streamed(None);
+        self.show_locks();
+    }
+
+    /// An event of the session of `device`, for the device the live holds: Go live's wait ends
+    /// when it plays, the range in use goes to the live's pipeline, an error is the device
+    /// missing and the next first frame the device back (FR-007).
+    pub(super) fn streamed_session_event(&mut self, device: &str, event: &SessionEvent) {
+        let Some(held) = self.lives.device.as_mut().filter(|held| held.id == device) else {
+            return;
+        };
+        if let Some((_, from)) = held.waiting {
+            match event {
+                SessionEvent::Playing { .. } | SessionEvent::Range(_) => {
+                    if self.sources.playing(device).is_some() {
+                        held.waiting = None;
+                        self.go_live(from);
+                    }
+                }
+                SessionEvent::Error(error) => {
+                    log::warn!("live: {device} did not open: {error:?}");
+                    self.live_device_not_playing();
+                }
+                SessionEvent::FirstFrame => {}
+            }
+            return;
+        }
+        match event {
+            // The range in use, inferred when Auto, comes after `Playing` and changes.
+            SessionEvent::Range(range) => {
+                if let Some(recorder) = self.live_recorder() {
+                    log::info!("live: {device} range in use {range:?}");
+                    recorder.set_input_range(*range);
+                }
+            }
+            SessionEvent::Error(error) if !held.missing => {
+                log::warn!("live: {device} missing: {error:?}; the last frame holds");
+                held.missing = true;
+            }
+            SessionEvent::FirstFrame if held.missing => {
+                log::info!("live: {device} back");
+                held.missing = false;
+            }
+            _ => {}
+        }
+    }
+}

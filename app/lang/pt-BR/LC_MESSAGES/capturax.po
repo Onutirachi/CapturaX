@@ -641,6 +641,9 @@ msgstr "Travado durante a gravação"
 msgid "In use by the recording"
 msgstr "Em uso pela gravação"
 
+msgid "In use by the live"
+msgstr "Em uso pela transmissão"
+
 msgid "{} · {}"
 msgstr "{} · {}"
 
