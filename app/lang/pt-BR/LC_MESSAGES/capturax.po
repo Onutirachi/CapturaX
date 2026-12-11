@@ -686,6 +686,27 @@ msgstr "O codificador não iniciou"
 msgid "Recording not started: {}"
 msgstr "Gravação não iniciada: {}"
 
+msgid "Port {} unavailable."
+msgstr "Porta {} indisponível."
+
+msgid "No source to stream"
+msgstr "Nenhuma fonte para transmitir"
+
+msgid "Live not started: {}"
+msgstr "Transmissão não iniciada: {}"
+
+msgid "Live ended"
+msgstr "Transmissão encerrada"
+
+msgid "Source error"
+msgstr "Erro na fonte"
+
+msgid "Encoder failure"
+msgstr "Falha no codificador"
+
+msgid "The PC went to sleep"
+msgstr "O PC entrou em suspensão"
+
 msgid "Volume"
 msgstr "Volume"
 

@@ -16,6 +16,10 @@ use std::time::{Duration, Instant};
 
 use ::live::server::BindError;
 use audio::sound::Sound;
+use record::encoders::Encoder;
+use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, Track, Tracks};
+
+use crate::recording::SourceVideo;
 
 /// A start without the first key chunk served fails at this limit with **Try again** (FR-033).
 pub const START_LIMIT: Duration = Duration::from_secs(5);
@@ -27,8 +31,10 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoFrom {
     Panel,
+    #[cfg_attr(not(test), allow(dead_code))] // T069
     Popover,
     /// The Live key: also cancels a start and stops a live (FR-032).
+    #[cfg_attr(not(test), allow(dead_code))] // T068
     Hotkey,
 }
 
@@ -36,8 +42,10 @@ pub enum GoFrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopFrom {
     Button,
+    #[cfg_attr(not(test), allow(dead_code))] // T069
     Popover,
     /// The tray's **Stop live**; when nothing is live its **Live** opens the panel (FR-037).
+    #[cfg_attr(not(test), allow(dead_code))] // T070
     Tray,
 }
 
@@ -115,16 +123,20 @@ pub enum Event {
     Viewers(u32),
     Stop(StopFrom),
     /// **Apply** (FR-006); T063 adds what it carries.
+    #[cfg_attr(not(test), allow(dead_code))] // T065
     Apply,
     /// The streamed window was closed.
+    #[cfg_attr(not(test), allow(dead_code))] // T046
     WindowClosed,
     /// The Linux portal's sharing was stopped.
+    #[cfg_attr(not(test), allow(dead_code))] // T046
     SharingStopped,
     /// The source failed (a device error), with its message.
     SourceError(String),
     /// The pipeline failed: the encoder stopped working or never started.
     EncoderFailed,
     /// The PC slept (T074).
+    #[cfg_attr(not(test), allow(dead_code))] // T074
     Sleep,
     /// The streamer finished the end: server stopped, openings removed, pipeline and sources
     /// released.
@@ -260,6 +272,15 @@ impl Live {
         self.quit_by
     }
 
+    /// When a start without its first key chunk served fails ([`START_LIMIT`]): the main loop
+    /// wakes then to hand in a `Tick`.
+    pub fn start_by(&self) -> Option<Instant> {
+        match self.state {
+            State::Starting { since, .. } => Some(since + START_LIMIT),
+            _ => None,
+        }
+    }
+
     pub fn handle(&mut self, event: Event, now: Instant) -> Vec<Command> {
         use Command as C;
         if matches!(event, Event::Quit) {
@@ -302,7 +323,7 @@ impl Live {
                     started: now,
                     viewers: 0,
                 }),
-                vec![C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus],
+                vec![C::PlaySound(Sound::LiveStart), C::ClosePanel, C::ShowStatus],
             ),
             (State::Starting { since, bound, .. }, Event::Tick) if now >= since + START_LIMIT => {
                 log::warn!("live: no key chunk served within {START_LIMIT:?}; not started");
@@ -409,6 +430,39 @@ impl Live {
     }
 }
 
+/// The live pipeline's plan (contracts/live.md "crates/record additions"): the source's size and
+/// rate (T033 adds the lower modes), one mixed AAC track at 128 kb/s, the low-delay encoder
+/// settings, and the muxer's bytes into `on_bytes` (the server's input). `bitrate_mbps` is
+/// `live.bitrate`: none is automatic (research R10). `sources` are the mix's inputs, in order.
+pub fn plan(
+    source: &SourceVideo,
+    encoder: Encoder,
+    bitrate_mbps: Option<u32>,
+    sources: Vec<Track>,
+    on_bytes: OnBytes,
+) -> Plan {
+    let bitrate_kbps = match bitrate_mbps {
+        Some(mbps) => mbps.saturating_mul(1000),
+        None => record::bitrate::live_auto_kbps(source.height, source.fps),
+    };
+    Plan {
+        output: Output::Stream { on_bytes },
+        tracks: Tracks::MixOnly,
+        audio_kbps: LIVE_AUDIO_KBPS,
+        width: source.width,
+        height: source.height,
+        fps: source.fps,
+        input_size: None,
+        input_format: source.format,
+        input_memory: source.memory,
+        input_range: source.range,
+        encoder,
+        bitrate_kbps,
+        live: true,
+        sources,
+    }
+}
+
 /// The name of a state, for the log.
 fn name(state: &State) -> &'static str {
     match state {
@@ -438,7 +492,7 @@ fn refused(bound: bool, refusal: Option<Refusal>) -> Vec<Command> {
 /// then the server, the openings, the pipeline and the sources; `Ended` follows.
 fn end(reason: Option<Reason>) -> (State, Vec<Command>) {
     use Command as C;
-    let mut commands = vec![C::PlaySound(Sound::RecordStop)];
+    let mut commands = vec![C::PlaySound(Sound::LiveStop)];
     commands.extend(reason.map(C::ShowEnded));
     commands.extend([C::StopServer, C::RemoveOpenings, C::Release, C::ShowStatus]);
     (State::Ending, commands)
@@ -478,7 +532,7 @@ mod tests {
     }
 
     fn ended(reason: Option<Reason>) -> Vec<Command> {
-        let mut commands = vec![C::PlaySound(Sound::RecordStop)];
+        let mut commands = vec![C::PlaySound(Sound::LiveStop)];
         commands.extend(reason.map(C::ShowEnded));
         commands.extend(TEARDOWN);
         commands.push(C::ShowStatus);
@@ -540,10 +594,7 @@ mod tests {
         let at = Instant::now();
         let mut machine = starting(at);
         let commands = machine.handle(Event::Serving, at + secs(1));
-        assert_eq!(
-            commands,
-            [C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus]
-        );
+        assert_eq!(commands, [C::PlaySound(Sound::LiveStart), C::ClosePanel, C::ShowStatus]);
         assert_eq!(
             machine.state(),
             &State::Live(Run {
@@ -770,6 +821,49 @@ mod tests {
         assert_eq!(machine.handle(Event::Tick, at + secs(1) + QUIT_LIMIT), [C::Quit]);
         assert!(machine.is_idle());
         assert_eq!(machine.quit_by(), None);
+    }
+
+    #[test]
+    fn the_start_limit_is_known_only_while_starting() {
+        let at = Instant::now();
+        let mut machine = Live::new();
+        assert_eq!(machine.start_by(), None);
+        machine.handle(go(GoFrom::Panel), at);
+        assert_eq!(machine.start_by(), Some(at + START_LIMIT));
+        machine.handle(Event::Bound(Ok(())), at + secs(1));
+        assert_eq!(machine.start_by(), Some(at + START_LIMIT));
+        machine.handle(Event::Serving, at + secs(2));
+        assert_eq!(machine.start_by(), None);
+    }
+
+    #[test]
+    fn the_plan_streams_one_mix_with_the_live_settings() {
+        use record::encoders::{Codec, Vendor};
+        let source = SourceVideo {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            format: capture::PixelFormat::Nv12,
+            range: capture::Range::Limited,
+            memory: record::pipeline::InputMemory::System,
+        };
+        let encoder = Encoder {
+            codec: Codec::H264,
+            element: "x264enc",
+            vendor: Vendor::Software,
+        };
+        let on_bytes: OnBytes = std::sync::Arc::new(|_: &[u8]| {});
+        let auto = plan(&source, encoder, None, Vec::new(), on_bytes.clone());
+        assert!(matches!(auto.output, Output::Stream { .. }));
+        assert_eq!(auto.tracks, Tracks::MixOnly);
+        assert_eq!(auto.audio_kbps, 128);
+        assert!(auto.live);
+        assert_eq!((auto.width, auto.height, auto.fps), (1920, 1080, 60));
+        assert_eq!(auto.input_size, None);
+        // Automatic: research R10's table, 1080p60 = 6 Mbps.
+        assert_eq!(auto.bitrate_kbps, 6000);
+        let set = plan(&source, encoder, Some(12), Vec::new(), on_bytes);
+        assert_eq!(set.bitrate_kbps, 12_000);
     }
 
     #[test]

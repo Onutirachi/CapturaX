@@ -44,12 +44,14 @@ mod record_portal;
 mod record_quality;
 mod recorder;
 mod screen_source;
+mod streamer;
 mod view;
 use record_audio::AudioUi;
 use record_cards::CardsUi;
 use record_portal::CastUi;
 use record_quality::QualityUi;
 use recorder::RecordUi;
+use streamer::StreamUi;
 pub use view::Shows;
 
 /// Exit code when no renderer could start (contracts/cli.md).
@@ -207,6 +209,20 @@ pub enum UserEvent {
         saved: crate::recording::Saved,
         result: Result<(), record::pipeline::RecordError>,
     },
+    /// The Stream panel's Go live and Stop (direct link FR-004).
+    StreamUi(StreamUi),
+    /// An event of the live's server with this number.
+    LiveServer {
+        serial: u64,
+        event: ::live::server::ServerEvent,
+    },
+    /// An event of the live's pipeline with this number.
+    LiveRecorder {
+        serial: u64,
+        event: record::pipeline::RecordEvent,
+    },
+    /// A live's server finished stopping (direct link FR-020).
+    LiveStopped,
 }
 
 /// The device the preview holds in the source hub.
@@ -526,6 +542,8 @@ pub struct App {
     ambient_wheel: crate::audio::Wheel,
     /// The recording, its recorder, encoders and copies (recording T020).
     recordings: recorder::Recordings,
+    /// The live (direct link T026).
+    lives: streamer::Lives,
     /// The Record panel's Screens and Windows tabs (recording T041).
     cards: record_cards::Cards,
     /// The Record panel's Screen or window tab (recording T042, Linux).
@@ -754,6 +772,7 @@ impl App {
             volume_wheel: crate::audio::Wheel::default(),
             ambient_wheel: crate::audio::Wheel::default(),
             recordings: Default::default(),
+            lives: Default::default(),
             cards: Default::default(),
             portal: Default::default(),
             proxy: sender,
@@ -864,6 +883,8 @@ impl App {
         self.tick_at = now + TICK;
         // The footer's time and size; a quit gives up waiting for the file (recording T020).
         self.recording_event(crate::recording::Event::Tick);
+        // The live's footer time (direct link T026).
+        self.live_event(crate::live::Event::Tick);
         if since > WAKE_GAP {
             log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
             self.preview_event(preview::Event::Resumed);
@@ -2626,7 +2647,7 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
 
 /// The Stream panel's state (direct link FR-003): the last category used, Source the first time,
 /// its changes saved. Opening the panel opens no device or capture.
-fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + 'static) {
+fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
     let stream = ui.app.global::<Stream>();
     stream.set_category(match store.get().live.category {
         settings::LiveCategory::Source => StreamCategory::Source,
@@ -2634,6 +2655,7 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + 'sta
         settings::LiveCategory::Quality => StreamCategory::Quality,
         settings::LiveCategory::Access => StreamCategory::Access,
     });
+    let on = send.clone();
     stream.on_category_changed(move |category| {
         let category = match category {
             StreamCategory::Source => settings::LiveCategory::Source,
@@ -2641,8 +2663,11 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + 'sta
             StreamCategory::Quality => settings::LiveCategory::Quality,
             StreamCategory::Access => settings::LiveCategory::Access,
         };
-        send(UserEvent::Setting(SettingChange::LiveCategory(category)));
+        on(UserEvent::Setting(SettingChange::LiveCategory(category)));
     });
+    let on = send.clone();
+    stream.on_go_live(move || on(UserEvent::StreamUi(StreamUi::GoLive)));
+    stream.on_stop(move || send(UserEvent::StreamUi(StreamUi::Stop)));
 }
 
 /// The Record panel's state (recording FR-002): the last category used, its changes saved.
@@ -2997,6 +3022,27 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 // A new start as the hotkey's: the window left as it is (recording FR-035b).
                 NoticeAction::RetryRecording => self.start_recording(),
+                NoticeAction::LiveSettings => {
+                    if system {
+                        self.show_window(event_loop);
+                    }
+                    // The settings panel; T034 opens it on Streaming with the Port row lit
+                    // (direct link FR-033).
+                    self.ui.app.set_settings_open(true);
+                    self.request_redraw();
+                }
+                NoticeAction::LiveSource => {
+                    if system {
+                        self.show_window(event_loop);
+                    }
+                    // The Stream panel on Source (direct link FR-033), saved as a pick.
+                    Stream::get(&self.ui.app).set_category(StreamCategory::Source);
+                    self.store.update(|s| s.live.category = settings::LiveCategory::Source);
+                    self.ui.app.set_stream_open(true);
+                    self.request_redraw();
+                }
+                // Go live again with the saved choices, the window left as it is (FR-033).
+                NoticeAction::RetryLive => self.go_live(crate::live::GoFrom::Panel),
             },
             UserEvent::DismissNotice => {
                 self.notices.dismiss();
@@ -3100,6 +3146,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::CastImage { number, still } => self.cast_image(number, still),
             UserEvent::Encoders(validated) => self.encoders_ready(validated),
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
+            UserEvent::StreamUi(ui) => self.stream_ui(ui),
+            UserEvent::LiveServer { serial, event } => self.live_server_event(serial, event),
+            UserEvent::LiveRecorder { serial, event } => self.live_recorder_event(serial, event),
+            UserEvent::LiveStopped => self.live_stopped(),
             UserEvent::Screen { number, event } => {
                 if self.cast_shot(number) {
                     self.cast_shot_event(event);
@@ -3393,8 +3443,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // The recording asked to show the window with its panel (recording T020).
-        if std::mem::take(&mut self.recordings.show_window) {
+        // The recording or the live asked to show the window with its panel (recording T020,
+        // direct link T026).
+        let recording_panel = std::mem::take(&mut self.recordings.show_window);
+        if std::mem::take(&mut self.lives.show_window) || recording_panel {
             self.show_window(event_loop);
         }
         if std::mem::take(&mut self.placement_changed)
@@ -3492,7 +3544,14 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(at) = self.print_record_stats(now) {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
-        if std::mem::take(&mut self.recordings.quit) {
+        // A start with no key chunk served fails at its limit, a quit waiting for the live's end
+        // gives up at its own (direct link T026).
+        self.tick_live(now);
+        if let Some(at) = self.live_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // Quit once the recording's file is finished and the live has ended.
+        if self.recordings.quit && self.lives.quit {
             event_loop.exit();
             return;
         }
@@ -3524,6 +3583,7 @@ impl ApplicationHandler<UserEvent> for App {
         // ends with the process (`main` exits with `std::process::exit`).
         self.close_session();
         self.drop_recordings();
+        self.drop_lives();
         self.drop_panel_cast();
         self.sources.close_all();
         if let Some(sound) = &mut self.sound {

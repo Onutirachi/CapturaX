@@ -1453,7 +1453,7 @@ mod tests {
                 Command::ClosePanel => "close-panel",
                 Command::PlaySound(Sound::RecordStart) => "sound-start",
                 Command::PlaySound(Sound::RecordStop) => "sound-stop",
-                Command::PlaySound(Sound::Screenshot) => "sound-screenshot",
+                Command::PlaySound(Sound::Screenshot | Sound::LiveStart | Sound::LiveStop) => "sound-other",
                 Command::Quit => "quit",
             })
             .collect()

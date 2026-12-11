@@ -61,6 +61,22 @@ impl Encoders {
             _ => vec![PROBING],
         }
     }
+
+    /// The live's encoder: the table's H.264 entry (direct link FR-011), H.264 Software while the
+    /// table is probed. None when no H.264 encoder is left.
+    pub fn live(&self) -> Option<Encoder> {
+        match &self.validated {
+            Some(Some(validated)) => encoders::live_encoder(validated, self.preferred),
+            _ => Some(PROBING),
+        }
+    }
+
+    /// An encoder that failed at a start is left out for this run, for the recording and the live.
+    pub fn mark_failed(&mut self, element: &str) {
+        if let Some(Some(validated)) = &mut self.validated {
+            encoders::mark_failed(validated, element);
+        }
+    }
 }
 
 /// The recorder that runs, with the number its events carry: events of a recorder already gone
@@ -378,9 +394,11 @@ impl App {
         self.recording_event(Event::Copied(saved));
     }
 
-    /// Tray **Quit**, or the window closed to quit: the file is finished first (at most 5 s).
+    /// Tray **Quit**, or the window closed to quit: the file is finished first (at most 5 s) and
+    /// the live ended (at most 3 s, direct link FR-020); the app quits once both allow it.
     pub(super) fn quit(&mut self) {
         self.recording_event(Event::Quit);
+        self.live_event(crate::live::Event::Quit);
     }
 
     /// Hands an event to the recording's state machine and runs its commands; an event a command
@@ -453,9 +471,7 @@ impl App {
             Command::StartFailed(error) => self.event_notice(EventNotice::RecordingNotStarted(error)),
             Command::EncoderFailed(element) => {
                 log::warn!("recording: {element} left out for this run");
-                if let Some(Some(validated)) = &mut self.recordings.encoders.validated {
-                    encoders::mark_failed(validated, element);
-                }
+                self.recordings.encoders.mark_failed(element);
                 // Codec shows the format's next encoder, or loses the format (FR-025).
                 self.show_record_quality();
             }

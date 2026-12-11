@@ -11,8 +11,6 @@ mod i18n;
 mod icon;
 mod inputs;
 mod latency;
-// Pure; the streamer (T026) wires it.
-#[cfg_attr(not(test), allow(dead_code))]
 mod live;
 mod log;
 mod notices;

@@ -26,12 +26,17 @@ const SCREENSHOT_WAV: &[u8] = include_bytes!("../sounds/screenshot.wav");
 /// A recording's start and stop sounds, made by the maintainer (recording FR-035a).
 const RECORD_START_WAV: &[u8] = include_bytes!("../sounds/record-on.wav");
 const RECORD_STOP_WAV: &[u8] = include_bytes!("../sounds/record-off.wav");
+/// A live's start and stop sounds, made by the maintainer (direct link FR-035).
+const LIVE_START_WAV: &[u8] = include_bytes!("../sounds/live-on.wav");
+const LIVE_STOP_WAV: &[u8] = include_bytes!("../sounds/live-off.wav");
 
 /// Every sound with its embedded file.
-const FILES: [(Effect, &[u8]); 3] = [
+const FILES: [(Effect, &[u8]); 5] = [
     (Effect::Screenshot, SCREENSHOT_WAV),
     (Effect::RecordStart, RECORD_START_WAV),
     (Effect::RecordStop, RECORD_STOP_WAV),
+    (Effect::LiveStart, LIVE_START_WAV),
+    (Effect::LiveStop, LIVE_STOP_WAV),
 ];
 
 /// The longest a play waits for an output that is opening (FR-010).
@@ -308,8 +313,13 @@ impl Sounds {
     /// asked to close.
     pub fn play(&mut self, effect: Effect, output: Option<String>, preview: PreviewFeed<'_>) -> Vec<Closing> {
         if !self.loaded.iter().any(|l| l.effect == effect) {
+            log::warn!("sound: {effect:?} not loaded");
             return Vec::new();
         }
+        log::info!(
+            "sound: {effect:?} asked on {}",
+            output.as_deref().unwrap_or("the default output")
+        );
         self.pending = Some(effect);
         let actions = self.router.play(output, Instant::now());
         self.run(actions, preview)
@@ -457,6 +467,7 @@ impl Sounds {
                 voice
             }
         };
+        log::info!("sound: {effect:?} playing at {} Hz", format.rate);
         voice.play();
     }
 }

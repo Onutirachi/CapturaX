@@ -110,6 +110,20 @@ export global Texts {
     public pure function recording-not-started(reason: string) -> string {
         @tr("Recording not started: {}", reason)
     }
+    // Live notices (direct link FR-033): why Go live did not start a live ("The encoder failed to
+    // start" is the recording's text), and "Live ended" then " · " and why it ended by itself
+    // ("Window closed" and "Sharing stopped" are the recording's texts).
+    public pure function live-port-unavailable(port: string) -> string {
+        @tr("Port {} unavailable.", port)
+    }
+    out property <string> live-no-source: @tr("No source to stream");
+    public pure function live-not-started(reason: string) -> string {
+        @tr("Live not started: {}", reason)
+    }
+    out property <string> live-ended: @tr("Live ended");
+    out property <string> live-source-error: @tr("Source error");
+    out property <string> live-encoder-failure: @tr("Encoder failure");
+    out property <string> live-sleep: @tr("The PC went to sleep");
     // The hotkey actions' names (screenshot FR-013), also given to the desktop's shortcut list.
     out property <string> hotkey-screenshot: @tr("Screenshot");
     out property <string> hotkey-recording-screenshot: @tr("Recording screenshot");

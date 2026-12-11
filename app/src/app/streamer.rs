@@ -1,0 +1,363 @@
+//! The streamer's wiring (direct link T026), the twin of app/src/app/recorder.rs: the Stream
+//! panel's Go live and Stop go into the live's state machine (app/src/live.rs) and its commands
+//! run here: the port bound and the server started on it, the live `Recorder` built on the
+//! server's input, the footer's status, the notices and the quit that ends the live first.
+//!
+//! The sources attach through [`App::live_source`] and [`App::attach_live_sources`], the live's
+//! source-attach hook, empty until each story's source kind fills it: devices (T030), screens and
+//! windows (T046), the Audio list (T032). Until then every Go live is refused with "No source to
+//! stream".
+
+use std::time::Instant;
+
+use ::live::server::{BindError, Config, Look, Server, ServerEvent};
+use record::pipeline::{RecordError, RecordEvent, Recorder};
+use slint::Global;
+
+use super::{App, UserEvent};
+use crate::live::{self, Command, Event, GoFrom, StopFrom};
+use crate::notices::EventNotice;
+use crate::recording::SourceVideo;
+use crate::ui::Stream;
+
+/// The Stream panel's footer buttons (FR-004).
+#[derive(Debug, Clone, Copy)]
+pub enum StreamUi {
+    GoLive,
+    Stop,
+}
+
+/// The live `Recorder` that runs, with the number its events carry: events of a recorder already
+/// gone are left out.
+struct Running {
+    serial: u64,
+    recorder: Recorder,
+    /// Its encoder's element, left out of the table when it fails.
+    encoder: &'static str,
+}
+
+/// The live's state in the app.
+#[derive(Default)]
+pub struct Lives {
+    pub machine: live::Live,
+    /// The server and the number its events carry, from the bind to `StopServer`.
+    server: Option<(u64, Server)>,
+    running: Option<Running>,
+    /// The video the source-attach hook chose at Go live, for the pipeline.
+    video: Option<SourceVideo>,
+    /// The port of the last start, for "Port <n> unavailable." (FR-033).
+    port: u16,
+    /// Servers stopping on their own thread: the live has ended when none is left.
+    stopping: usize,
+    serial: u64,
+    /// Set by `Command::Quit`: the live allows the quit.
+    pub quit: bool,
+    /// Set by `Command::OpenPanel`: the main loop shows the window when it next waits.
+    pub show_window: bool,
+}
+
+impl App {
+    pub(super) fn stream_ui(&mut self, ui: StreamUi) {
+        match ui {
+            StreamUi::GoLive => self.go_live(GoFrom::Panel),
+            StreamUi::Stop => self.live_event(Event::Stop(StopFrom::Button)),
+        }
+    }
+
+    /// **Go live**, the Live key or a notice's **Try again** (FR-019, FR-033): the source is
+    /// chosen now, with the saved choices; a start or a live under way takes the event as is (the
+    /// key cancels or stops it).
+    pub(super) fn go_live(&mut self, from: GoFrom) {
+        let source = if self.lives.machine.is_idle() {
+            self.lives.video = self.live_source();
+            self.lives.video.is_some()
+        } else {
+            true
+        };
+        self.live_event(Event::GoLive { from, source });
+    }
+
+    /// The source-attach hook's video: the chosen source's size, rate, format and range, held for
+    /// the live. None until T030 (devices) and T046 (screens and windows).
+    fn live_source(&mut self) -> Option<SourceVideo> {
+        None
+    }
+
+    /// The source-attach hook: the chosen video source and the Audio list's inputs feed the live
+    /// `Recorder` just built (`OpenSources`). Filled by T030, T032 and T046.
+    fn attach_live_sources(&mut self) {}
+
+    /// Releases what [`Self::live_source`] and [`Self::attach_live_sources`] hold, at the end
+    /// and when a start does not become a live.
+    fn release_live_sources(&mut self) {}
+
+    /// Hands an event to the live's state machine and runs its commands; an event a command gives
+    /// back (the bind's answer, a pipeline that did not start) is handled after them. Once every
+    /// server has stopped while ending, `Ended` follows.
+    pub(super) fn live_event(&mut self, event: Event) {
+        let mut events = std::collections::VecDeque::from([event]);
+        while let Some(event) = events.pop_front() {
+            for command in self.lives.machine.handle(event, Instant::now()) {
+                if let Some(next) = self.run_live(command) {
+                    events.push_back(next);
+                }
+            }
+            if events.is_empty() && self.live_settled() {
+                events.push_back(Event::Ended);
+            }
+        }
+    }
+
+    /// The end is done: ending, and no server left stopping.
+    fn live_settled(&self) -> bool {
+        matches!(self.lives.machine.state(), live::State::Ending) && self.lives.stopping == 0
+    }
+
+    fn run_live(&mut self, command: Command) -> Option<Event> {
+        match command {
+            Command::Refuse(refusal) => {
+                log::info!("live: not started: {refusal:?}");
+                self.event_notice(EventNotice::LiveRefused {
+                    refusal,
+                    port: self.lives.port,
+                });
+            }
+            Command::StartServer => return Some(self.start_server()),
+            Command::OpenSources => {
+                if self.lives.running.is_some() {
+                    self.attach_live_sources();
+                }
+            }
+            Command::BuildPipeline => return self.build_live_pipeline(),
+            // The router openings come with UPnP (T055).
+            Command::OpenRouter | Command::RemoveOpenings => {}
+            Command::Restart => return self.restart_live(),
+            Command::StopServer => self.stop_server(),
+            Command::Release => self.release_live(),
+            Command::ShowStatus => self.show_live(),
+            Command::ShowEnded(reason) => self.event_notice(EventNotice::LiveEnded(reason)),
+            Command::OpenPanel => {
+                self.ui.app.set_stream_open(true);
+                self.lives.show_window = true;
+            }
+            Command::ClosePanel => self.ui.app.set_stream_open(false),
+            Command::PlaySound(effect) => {
+                if let Some(sound) = &mut self.sound {
+                    sound.play(effect, &self.store.get());
+                }
+            }
+            Command::Quit => self.lives.quit = true,
+        }
+        None
+    }
+
+    /// `StartServer`: the `[streaming]` port bound (an OS call, constitution IV), then the server
+    /// on it with the `[live]` password and viewer limit.
+    fn start_server(&mut self) -> Event {
+        let settings = self.store.get();
+        let port = settings.streaming.port;
+        self.lives.port = port;
+        let listener = match platform::net::listen(port) {
+            Ok(listener) => listener,
+            Err(e) => {
+                log::warn!("live: port {port} not bound: {e}");
+                return Event::Bound(Err(BindError::from(e)));
+            }
+        };
+        self.lives.serial += 1;
+        let serial = self.lives.serial;
+        let proxy = self.proxy.clone();
+        let config = Config {
+            password: settings.live.password.clone(),
+            viewer_limit: settings.live.viewer_limit,
+            // The app's look comes with T039, `/api/time` with T042.
+            look: Look::default(),
+            debug_time: false,
+        };
+        let server = Server::start(listener, config, move |event| {
+            let _ = proxy.send_event(UserEvent::LiveServer { serial, event });
+        });
+        log::info!("live: serving on port {port}");
+        self.lives.server = Some((serial, server));
+        Event::Bound(Ok(()))
+    }
+
+    /// `BuildPipeline`: the live `Recorder` on the server's input, with the live's encoder from
+    /// the shared table.
+    fn build_live_pipeline(&mut self) -> Option<Event> {
+        let (Some(video), Some((_, server))) = (self.lives.video, &self.lives.server) else {
+            return Some(Event::SourceError("no source".into()));
+        };
+        let Some(encoder) = self.recordings.encoders.live() else {
+            log::warn!("live: no H.264 encoder");
+            return Some(Event::EncoderFailed);
+        };
+        let settings = self.store.get();
+        // The Audio list's sources come with T032: video only until then.
+        let plan = live::plan(&video, encoder, settings.live.bitrate, Vec::new(), server.input());
+        self.lives.serial += 1;
+        let serial = self.lives.serial;
+        let proxy = self.proxy.clone();
+        match Recorder::start(plan, move |event| {
+            let _ = proxy.send_event(UserEvent::LiveRecorder { serial, event });
+        }) {
+            Ok(recorder) => {
+                self.lives.running = Some(Running {
+                    serial,
+                    recorder,
+                    encoder: encoder.element,
+                });
+                None
+            }
+            Err(e) => {
+                log::warn!("live: pipeline not started: {e}");
+                Some(self.live_failure(encoder.element, e))
+            }
+        }
+    }
+
+    /// A pipeline error as the machine's event; a failed encoder leaves the table for this run
+    /// (shared with the recording, recording research R4).
+    fn live_failure(&mut self, element: &'static str, error: RecordError) -> Event {
+        match error {
+            RecordError::EncoderFailed => {
+                log::warn!("live: {element} left out for this run");
+                self.recordings.encoders.mark_failed(element);
+                // The Record panel's Codec shows the format's next encoder.
+                self.show_record_quality();
+                Event::EncoderFailed
+            }
+            other => Event::SourceError(other.to_string()),
+        }
+    }
+
+    /// Apply (FR-006): the server restarts and a new pipeline is built on its new input; T063
+    /// adds the settings applied and the sources changed.
+    fn restart_live(&mut self) -> Option<Event> {
+        let settings = self.store.get();
+        if let Some((_, server)) = &self.lives.server {
+            server.restart(settings.live.password.clone(), Look::default());
+        }
+        // The old pipeline gets its end of stream and is dropped without waiting (research R16).
+        if let Some(running) = self.lives.running.take() {
+            running.recorder.stop();
+        }
+        let failed = self.build_live_pipeline();
+        if failed.is_none() {
+            self.attach_live_sources();
+        }
+        failed
+    }
+
+    /// `StopServer` (FR-020): `ended` to the pages and every connection closed, on a thread of its
+    /// own (up to 1 s); `Ended` follows once it is done.
+    fn stop_server(&mut self) {
+        let Some((_, server)) = self.lives.server.take() else {
+            return;
+        };
+        self.lives.stopping += 1;
+        let proxy = self.proxy.clone();
+        let spawned = std::thread::Builder::new().name("live-stop".into()).spawn(move || {
+            server.stop();
+            let _ = proxy.send_event(UserEvent::LiveStopped);
+        });
+        if let Err(e) = spawned {
+            // The thread's closure, and the server with it, was dropped: stopped here.
+            log::warn!("live: no thread to stop the server ({e}); stopped in place");
+            self.lives.stopping -= 1;
+        }
+    }
+
+    /// A server finished stopping.
+    pub(super) fn live_stopped(&mut self) {
+        self.lives.stopping = self.lives.stopping.saturating_sub(1);
+        log::info!("live: server stopped");
+        if self.live_settled() {
+            self.live_event(Event::Ended);
+        }
+    }
+
+    /// `Release`: the live `Recorder` gets its end of stream and is dropped, the sources released.
+    fn release_live(&mut self) {
+        self.release_live_sources();
+        if let Some(running) = self.lives.running.take() {
+            running.recorder.stop();
+        }
+        self.lives.video = None;
+    }
+
+    /// The server's event of server `serial`.
+    pub(super) fn live_server_event(&mut self, serial: u64, event: ServerEvent) {
+        if self.lives.server.as_ref().is_none_or(|(s, _)| *s != serial) {
+            log::debug!("live: {event:?} of an old server left out");
+            return;
+        }
+        match event {
+            ServerEvent::Serving => {
+                log::info!("live: first key chunk served");
+                self.live_event(Event::Serving);
+            }
+            ServerEvent::Viewers(viewers) => {
+                log::info!("live: {viewers} viewer(s)");
+                self.live_event(Event::Viewers(viewers));
+            }
+        }
+    }
+
+    /// The live recorder's event `event` of recorder `serial`.
+    pub(super) fn live_recorder_event(&mut self, serial: u64, event: RecordEvent) {
+        let Some(running) = self.lives.running.as_ref().filter(|r| r.serial == serial) else {
+            log::debug!("live: {event:?} of an old pipeline left out");
+            return;
+        };
+        match event {
+            RecordEvent::Failed(error) => {
+                log::warn!("live: pipeline failed: {error}");
+                let element = running.encoder;
+                let event = self.live_failure(element, error);
+                self.live_event(event);
+            }
+            RecordEvent::Started => log::info!("live: first bytes muxed"),
+            RecordEvent::Size(_) | RecordEvent::Finished => {}
+        }
+    }
+
+    /// The footer and the dock (FR-001, FR-004): live, starting, the elapsed time and the
+    /// viewers. The tray and taskbar come with T070 and T071, the bubble with T040.
+    pub(super) fn show_live(&mut self) {
+        let stream = Stream::get(&self.ui.app);
+        let machine = &self.lives.machine;
+        stream.set_live(machine.is_live());
+        stream.set_starting(machine.is_starting());
+        if let Some(status) = machine.status(Instant::now()) {
+            stream.set_elapsed(crate::recording::elapsed_text(status.elapsed).into());
+            stream.set_viewers(i32::try_from(status.viewers).unwrap_or(i32::MAX));
+        }
+        self.request_redraw();
+    }
+
+    /// When the main loop must wake for the live: a start's limit or a quit's.
+    pub(super) fn live_wake(&self) -> Option<Instant> {
+        let machine = &self.lives.machine;
+        match (machine.start_by(), machine.quit_by()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// A start's or a quit's limit reached: a `Tick` hands it to the machine.
+    pub(super) fn tick_live(&mut self, now: Instant) {
+        if self.live_wake().is_some_and(|at| now >= at) {
+            self.live_event(Event::Tick);
+        }
+    }
+
+    /// At quit: whatever still runs is stopped in place (the server within 1 s).
+    pub(super) fn drop_lives(&mut self) {
+        if !self.lives.machine.is_idle() {
+            log::warn!("live: quit before the live had ended");
+        }
+        self.release_live();
+        self.lives.server = None;
+    }
+}

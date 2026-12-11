@@ -130,6 +130,14 @@ pub enum EventNotice {
     RecordingNotStarted(record::pipeline::RecordError),
     /// The recording screenshot's key while nothing records (FR-036).
     NotRecording,
+    /// Direct link FR-033: Go live did not start a live; `port` is the start's, for "Port <n>
+    /// unavailable.".
+    LiveRefused {
+        refusal: crate::live::Refusal,
+        port: u16,
+    },
+    /// Direct link FR-033: the live ended by itself.
+    LiveEnded(crate::live::Reason),
 }
 
 /// Why a screenshot was not saved or not taken, in a few words (data-model.md "Outcome").
@@ -160,6 +168,8 @@ impl EventNotice {
             Self::RecordingSaved(_) => "recording-ended",
             Self::RecordingRefused(_) | Self::RecordingNotStarted(_) => "recording-failed",
             Self::NotRecording => "failed",
+            Self::LiveRefused { .. } => "live-failed",
+            Self::LiveEnded(_) => "live-ended",
         }
     }
 
@@ -186,6 +196,18 @@ impl EventNotice {
                 other => texts.invoke_recording_not_started(error_text(texts, other)),
             },
             Self::NotRecording => texts.get_notice_not_recording(),
+            Self::LiveRefused { refusal, port } => live_refusal_text(texts, refusal, *port),
+            Self::LiveEnded(reason) => {
+                use crate::live::Reason as R;
+                let reason = match reason {
+                    R::WindowClosed => texts.get_recording_window_closed(),
+                    R::SourceError => texts.get_live_source_error(),
+                    R::EncoderFailed => texts.get_live_encoder_failure(),
+                    R::Sleep => texts.get_live_sleep(),
+                    R::SharingStopped => texts.get_recording_sharing_stopped(),
+                };
+                format!("{} · {reason}", texts.get_live_ended()).into()
+            }
         }
     }
 
@@ -212,7 +234,25 @@ impl EventNotice {
                 RecordError::Other(_) => None,
             },
             Self::NotRecording => None,
+            // Where a start that did not become a live is fixed (direct link FR-033).
+            Self::LiveRefused { refusal, .. } => refusal.action().map(|action| match action {
+                crate::live::Action::Settings => NoticeAction::LiveSettings,
+                crate::live::Action::ChooseSource => NoticeAction::LiveSource,
+                crate::live::Action::TryAgain => NoticeAction::RetryLive,
+            }),
+            Self::LiveEnded(_) => None,
         }
+    }
+}
+
+/// Why Go live did not start a live (direct link FR-033).
+fn live_refusal_text(texts: &Texts<'_>, refusal: &crate::live::Refusal, port: u16) -> slint::SharedString {
+    use crate::live::Refusal as R;
+    match refusal {
+        R::PortInUse | R::PortRefused => texts.invoke_live_port_unavailable(port.to_string().into()),
+        R::NoSource => texts.get_live_no_source(),
+        R::EncoderFailed => texts.get_recording_encoder_failed(),
+        R::Other(reason) => texts.invoke_live_not_started(reason.as_str().into()),
     }
 }
 
@@ -290,6 +330,12 @@ pub enum NoticeAction {
     RecordSource,
     /// **Try again**: a new start with the saved choices (recording FR-035b).
     RetryRecording,
+    /// **Settings**, on Streaming with the Port row lit (direct link FR-033).
+    LiveSettings,
+    /// **Choose source**: the Stream panel on Source (direct link FR-033).
+    LiveSource,
+    /// **Try again**: Go live again with the saved choices (direct link FR-033).
+    RetryLive,
 }
 
 const SHOW_TAG: &str = "show:";
@@ -297,6 +343,9 @@ const SETTINGS_TAG: &str = "settings:screenshot";
 const RECORDING_FOLDER_TAG: &str = "settings:recording";
 const RECORD_SOURCE_TAG: &str = "record:source";
 const RETRY_RECORDING_TAG: &str = "record:retry";
+const LIVE_SETTINGS_TAG: &str = "settings:live";
+const LIVE_SOURCE_TAG: &str = "live:source";
+const RETRY_LIVE_TAG: &str = "live:retry";
 
 impl NoticeAction {
     pub fn tag(&self) -> String {
@@ -307,6 +356,9 @@ impl NoticeAction {
             Self::RecordingFolder => RECORDING_FOLDER_TAG.to_owned(),
             Self::RecordSource => RECORD_SOURCE_TAG.to_owned(),
             Self::RetryRecording => RETRY_RECORDING_TAG.to_owned(),
+            Self::LiveSettings => LIVE_SETTINGS_TAG.to_owned(),
+            Self::LiveSource => LIVE_SOURCE_TAG.to_owned(),
+            Self::RetryLive => RETRY_LIVE_TAG.to_owned(),
         }
     }
 
@@ -320,6 +372,12 @@ impl NoticeAction {
             Self::RecordSource
         } else if tag == RETRY_RECORDING_TAG {
             Self::RetryRecording
+        } else if tag == LIVE_SETTINGS_TAG {
+            Self::LiveSettings
+        } else if tag == LIVE_SOURCE_TAG {
+            Self::LiveSource
+        } else if tag == RETRY_LIVE_TAG {
+            Self::RetryLive
         } else if let Some(path) = tag.strip_prefix(SHOW_TAG) {
             Self::Show(PathBuf::from(path))
         } else {
@@ -332,9 +390,9 @@ impl NoticeAction {
         match self {
             Self::Open(_) => texts.get_notice_open(),
             Self::Show(_) => texts.get_notice_show(),
-            Self::Settings | Self::RecordingFolder => texts.get_notice_settings(),
-            Self::RecordSource => texts.get_notice_choose_source(),
-            Self::RetryRecording => texts.get_try_again(),
+            Self::Settings | Self::RecordingFolder | Self::LiveSettings => texts.get_notice_settings(),
+            Self::RecordSource | Self::LiveSource => texts.get_notice_choose_source(),
+            Self::RetryRecording | Self::RetryLive => texts.get_try_again(),
         }
     }
 }
@@ -421,6 +479,27 @@ mod tests {
             assert_eq!(failed.kind(), "recording-failed");
             assert_eq!(failed.action(), action, "{error:?}");
         }
+        // A Go live that did not start a live: the button leads to the fix (direct link FR-033);
+        // a live that ended by itself has none.
+        use crate::live::Refusal as LiveRefusal;
+        let live_refusals = [
+            (LiveRefusal::PortInUse, Some(NoticeAction::LiveSettings)),
+            (LiveRefusal::PortRefused, Some(NoticeAction::LiveSettings)),
+            (LiveRefusal::NoSource, Some(NoticeAction::LiveSource)),
+            (LiveRefusal::EncoderFailed, Some(NoticeAction::RetryLive)),
+            (LiveRefusal::Other("gone".into()), None),
+        ];
+        for (refusal, action) in live_refusals {
+            let refused = EventNotice::LiveRefused {
+                refusal: refusal.clone(),
+                port: 8787,
+            };
+            assert_eq!(refused.kind(), "live-failed");
+            assert_eq!(refused.action(), action, "{refusal:?}");
+        }
+        let ended = EventNotice::LiveEnded(crate::live::Reason::Sleep);
+        assert_eq!(ended.kind(), "live-ended");
+        assert_eq!(ended.action(), None);
         // The reason changes the text only.
         use Reason::*;
         for reason in [FolderNotFound, NoPermission, DiskFull, WriteError, ImageError] {
@@ -447,6 +526,9 @@ mod tests {
             NoticeAction::RecordingFolder,
             NoticeAction::RecordSource,
             NoticeAction::RetryRecording,
+            NoticeAction::LiveSettings,
+            NoticeAction::LiveSource,
+            NoticeAction::RetryLive,
         ];
         for action in actions {
             assert_eq!(NoticeAction::from_tag(&action.tag()), action);

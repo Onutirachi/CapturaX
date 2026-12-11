@@ -20,6 +20,10 @@ pub enum Sound {
     RecordStart,
     /// A recording ended, for any reason (recording spec FR-035a).
     RecordStop,
+    /// A live began (direct link spec FR-035).
+    LiveStart,
+    /// A live ended, for any reason (direct link spec FR-035).
+    LiveStop,
 }
 
 /// A WAV file's samples as `f32` interleaved in its own format.
