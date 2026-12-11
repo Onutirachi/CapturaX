@@ -5,11 +5,23 @@
 ## State
 
 Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and committed. US1:
-T027, T028, T029, T036 and T030 built and committed: the live streams a real device with its
-audio inputs, chosen only through `capturax.toml` until T031–T033 give the panel its rows.
-Nothing is pushed.
+T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
+T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
+maintainer validates everything at the end with T043's list; findings are folded into each
+task's commit.** Done in the batch so far: T079. Nothing is pushed.
 
-## Done in the last session (2026-12-11, US1: T030)
+## Done in this session (2026-12-11, unattended US1 batch)
+
+- T079: viewer-in.wav and viewer-out.wav moved to app/sounds/; `Sound::ViewerIn`, `ViewerOut`
+  (crates/audio) embedded in app/src/sounds.rs. `live.rs`: `Run.quiet_until` (set when an
+  Apply's run serves, `QUIET_AFTER_APPLY` 10 s), `Viewers(n)` in Live gives one
+  `PlaySound(ViewerIn|ViewerOut)` per viewer added or removed, none in Applying or before
+  `quiet_until` (the count taken silently). `sounds.rs`: pure `Queue` (`ask`, `started`,
+  `dropped`, `tick`, `next_wake`): a viewer sound waits while another sound is asked or plays
+  (its real start and length, from `play_on`), any other sound goes at once and empties the
+  queue; a play the router drops frees the turn. Tests for both. Not heard yet (T043).
+
+## Done in the session before (2026-12-11, US1: T030)
 
 - **Decision (maintainer, 2026-12-11; spec Clarifications and FR-008, task text)**: while the live
   holds the preview's device the toolbar's Mode and Color range lock with "In use by the live"

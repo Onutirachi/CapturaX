@@ -24,6 +24,10 @@ pub enum Sound {
     LiveStart,
     /// A live ended, for any reason (direct link spec FR-035).
     LiveStop,
+    /// A viewer joined a live (direct link spec FR-025a).
+    ViewerIn,
+    /// A viewer left a live (direct link spec FR-025a).
+    ViewerOut,
 }
 
 /// A WAV file's samples as `f32` interleaved in its own format.

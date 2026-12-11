@@ -26,6 +26,9 @@ pub const START_LIMIT: Duration = Duration::from_secs(5);
 /// Tray **Quit** or the window closed while live: the app quits when the live has ended, or at
 /// this limit (FR-020).
 pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
+/// After an Apply the viewers reconnect: no viewer sound until this long after the live resumes
+/// (FR-025a).
+pub const QUIET_AFTER_APPLY: Duration = Duration::from_secs(10);
 
 /// Where Go live was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +192,8 @@ pub struct Run {
     /// When Live was first reached; Apply does not reset it.
     pub started: Instant,
     pub viewers: u32,
+    /// Set when an Apply's run resumes: the count changes silently until then (FR-025a).
+    pub quiet_until: Option<Instant>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,6 +327,7 @@ impl Live {
                 State::Live(Run {
                     started: now,
                     viewers: 0,
+                    quiet_until: None,
                 }),
                 vec![C::PlaySound(Sound::LiveStart), C::ClosePanel, C::ShowStatus],
             ),
@@ -352,10 +358,21 @@ impl Live {
             // Live.
             (State::Idle, Event::Stop(StopFrom::Tray)) => (State::Idle, vec![C::OpenPanel]),
             (State::Live(run), Event::Apply) => (State::Applying(run), vec![C::Restart, C::ShowStatus]),
-            (State::Applying(run), Event::Serving) => (State::Live(run), vec![C::ShowStatus]),
-            (State::Live(mut run), Event::Viewers(viewers)) => {
-                run.viewers = viewers;
+            (State::Applying(mut run), Event::Serving) => {
+                run.quiet_until = Some(now + QUIET_AFTER_APPLY);
                 (State::Live(run), vec![C::ShowStatus])
+            }
+            (State::Live(mut run), Event::Viewers(viewers)) => {
+                let mut commands = Vec::new();
+                if run.quiet_until.is_some_and(|until| now < until) {
+                    log::debug!("live: {} → {viewers} viewers after Apply; no sound", run.viewers);
+                } else {
+                    run.quiet_until = None;
+                    commands.extend(viewer_sounds(run.viewers, viewers));
+                }
+                run.viewers = viewers;
+                commands.push(C::ShowStatus);
+                (State::Live(run), commands)
             }
             (State::Applying(mut run), Event::Viewers(viewers)) => {
                 run.viewers = viewers;
@@ -529,6 +546,16 @@ pub fn plan(
     }
 }
 
+/// One join sound per viewer added, one leave sound per viewer removed (FR-025a).
+fn viewer_sounds(before: u32, after: u32) -> impl Iterator<Item = Command> {
+    let (sound, count) = if after >= before {
+        (Sound::ViewerIn, after - before)
+    } else {
+        (Sound::ViewerOut, before - after)
+    };
+    std::iter::repeat_n(Command::PlaySound(sound), count as usize)
+}
+
 /// The name of a state, for the log.
 fn name(state: &State) -> &'static str {
     match state {
@@ -665,7 +692,8 @@ mod tests {
             machine.state(),
             &State::Live(Run {
                 started: at + secs(1),
-                viewers: 0
+                viewers: 0,
+                quiet_until: None,
             })
         );
     }
@@ -739,7 +767,7 @@ mod tests {
     fn viewers_and_ticks_show_the_status() {
         let at = Instant::now();
         let mut machine = live(at);
-        assert_eq!(machine.handle(Event::Viewers(2), at + secs(3)), [C::ShowStatus]);
+        machine.handle(Event::Viewers(2), at + secs(3));
         assert_eq!(machine.handle(Event::Tick, at + secs(5)), [C::ShowStatus]);
         assert_eq!(
             machine.status(at + secs(3725)),
@@ -765,8 +793,50 @@ mod tests {
             machine.state(),
             &State::Live(Run {
                 started: at,
-                viewers: 1
+                viewers: 1,
+                quiet_until: Some(at + secs(12) + QUIET_AFTER_APPLY),
             })
+        );
+    }
+
+    #[test]
+    fn each_viewer_added_or_removed_plays_its_sound() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        let join = C::PlaySound(Sound::ViewerIn);
+        let leave = C::PlaySound(Sound::ViewerOut);
+        assert_eq!(machine.handle(Event::Viewers(1), at), [join.clone(), C::ShowStatus]);
+        assert_eq!(
+            machine.handle(Event::Viewers(3), at),
+            [join.clone(), join.clone(), C::ShowStatus]
+        );
+        assert_eq!(machine.handle(Event::Viewers(3), at), [C::ShowStatus]);
+        assert_eq!(
+            machine.handle(Event::Viewers(0), at),
+            [leave.clone(), leave.clone(), leave, C::ShowStatus]
+        );
+        assert_eq!(machine.handle(Event::Viewers(1), at), [join, C::ShowStatus]);
+    }
+
+    #[test]
+    fn no_viewer_sound_during_an_apply_nor_ten_seconds_after_it() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        machine.handle(Event::Viewers(2), at);
+        machine.handle(Event::Apply, at + secs(1));
+        // The pages reconnect: the count drops and comes back silently.
+        assert_eq!(machine.handle(Event::Viewers(0), at + secs(1)), [C::ShowStatus]);
+        machine.handle(Event::Serving, at + secs(2));
+        assert_eq!(machine.handle(Event::Viewers(1), at + secs(3)), [C::ShowStatus]);
+        assert_eq!(machine.handle(Event::Viewers(2), at + secs(11)), [C::ShowStatus]);
+        // From 10 s after the resume, sounds follow the count from where it stands.
+        assert_eq!(
+            machine.handle(Event::Viewers(3), at + secs(12)),
+            [C::PlaySound(Sound::ViewerIn), C::ShowStatus]
+        );
+        assert_eq!(
+            machine.handle(Event::Viewers(2), at + secs(13)),
+            [C::PlaySound(Sound::ViewerOut), C::ShowStatus]
         );
     }
 
