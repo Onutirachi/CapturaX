@@ -1,1 +1,9 @@
-{}
+{
+  "connecting": "Conectando",
+  "minimized": "Janela minimizada",
+  "full": "Transmissão lotada",
+  "ended": "Transmissão encerrada",
+  "unsupported": "Este navegador não consegue reproduzir a transmissão.",
+  "password": "Senha",
+  "watch": "Assistir"
+}

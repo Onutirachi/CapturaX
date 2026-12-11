@@ -1,1 +1,9 @@
-{}
+{
+  "connecting": "Connecting",
+  "minimized": "Window minimized",
+  "full": "Live full",
+  "ended": "Live ended",
+  "unsupported": "This browser cannot play the live.",
+  "password": "Password",
+  "watch": "Watch"
+}

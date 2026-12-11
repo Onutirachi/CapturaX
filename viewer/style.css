@@ -1,0 +1,183 @@
+/* The viewer page (FR-026, FR-028, research R7). The tones are the app's (app/ui/theme.slint),
+   light or dark from the browser's theme. No inline style: the page's CSP allows only this file. */
+
+:root {
+  --deep: #dfe1e7;
+  --base: #eceef2;
+  --raised: #f7f8fa;
+  --top: #ffffff;
+  --text: #1c1e25;
+  --text-muted: #474b57;
+  --accent: #f26a00;
+  --accent-hover: #ff7304;
+  --accent-ink: #16171c;
+  --accent-text: #9e4500;
+  --info-bubble: #0000008c;
+  --info-text: #ffffff;
+  --font: Inter, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --deep: #0e0f13;
+    --base: #16171c;
+    --raised: #1e1f25;
+    --top: #282a31;
+    --text: #f2f3f6;
+    --text-muted: #a8abb5;
+    --accent: #ff7304;
+    --accent-hover: #ff8a2e;
+    --accent-ink: #16171c;
+    --accent-text: #ff7304;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--base);
+  color: var(--text);
+  font: 15px/1.4 var(--font);
+  overflow: hidden;
+}
+
+#stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* Every layer of the stage takes the same cell: the video under, the screens over it. */
+#stage > * {
+  grid-area: 1 / 1;
+}
+
+#video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+}
+
+.message {
+  margin: 0;
+  padding: 8px 14px;
+  max-width: min(90vw, 36em);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 17px;
+}
+
+/* Over the last frame the words sit on the app's info bubble, readable over any picture. */
+[data-video="last"] .message {
+  background: var(--info-bubble);
+  color: var(--info-text);
+  border-radius: 8px;
+}
+
+.spinner {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 4px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+
+/* Over the last frame the ring sits on the info bubble tone, visible over any picture. */
+[data-video="last"] .spinner {
+  background: var(--info-bubble);
+  box-shadow: 0 0 0 8px var(--info-bubble);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+.password {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: min(86vw, 320px);
+}
+
+.logo {
+  width: 100%;
+  height: auto;
+}
+
+.logo-for-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .logo-for-light {
+    display: none;
+  }
+
+  .logo-for-dark {
+    display: block;
+  }
+}
+
+.lock {
+  width: 32px;
+  height: 32px;
+  color: var(--text-muted);
+}
+
+.password input {
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+}
+
+.password button {
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.password button:hover {
+  background: var(--accent-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
