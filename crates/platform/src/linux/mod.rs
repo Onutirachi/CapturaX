@@ -20,6 +20,7 @@ mod desktop_entry;
 pub mod files;
 pub mod hotkeys;
 pub mod instance;
+pub mod net;
 pub mod notify;
 mod nvml;
 mod pipewire;

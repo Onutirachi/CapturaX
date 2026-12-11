@@ -27,6 +27,7 @@ mod dpi_rect;
 pub mod files;
 pub mod hotkeys;
 pub mod instance;
+pub mod net;
 pub mod notify;
 pub mod privacy;
 mod registry;

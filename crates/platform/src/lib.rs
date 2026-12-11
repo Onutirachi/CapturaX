@@ -28,6 +28,8 @@ pub mod capture;
 pub mod screencast;
 
 pub mod hotkeys;
+/// The live server's socket (spec 20261210-141616-direct-link, research R6).
+pub mod net;
 pub use hotkeys::{Binding, Hotkey, HotkeyEvent, Hotkeys, Key, Modifier, Modifiers};
 
 mod clipboard;

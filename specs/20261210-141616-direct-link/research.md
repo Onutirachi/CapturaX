@@ -157,7 +157,11 @@ asks for one, FR-024b).
   before `bind` (P3): without it a dual-stack bind succeeds beside another program holding
   `0.0.0.0`, `127.0.0.1` or IPv6-only on the port, and the IPv4 connections go to that program.
   `AddrInUse` is `BindError::InUse`; anything else, including `PermissionDenied` (a Hyper-V
-  excluded port range), is `Refused`. `port_free` binds the same way.
+  excluded port range), is `Refused`. `port_free` binds the same way. The bind is an OS call
+  (socket2 has no `SO_EXCLUSIVEADDRUSE`, and constitution IV keeps platform conditions out of
+  `crates/live`), so it lives in `crates/platform` (`net::listen`, `net::port_free`, socket2
+  there); the app hands the bound listener to `Server::start`, and `BindError::from` reads the
+  `io::Error` (decided in T018, 2026-12-11).
 - An **acceptor thread**; a thread per connection (the limits keep it at most 64). Reads have a
   5 s timeout for the request head, heads over 8 KiB are refused, bodies over 256 bytes are
   refused, one request per connection for media (keep-alive only for small routes).

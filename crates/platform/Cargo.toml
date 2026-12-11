@@ -11,6 +11,8 @@ winit.workspace = true
 log.workspace = true
 dirs.workspace = true
 arboard.workspace = true
+# The live server's dual-stack socket (spec 20261210-141616-direct-link, research R6)
+socket2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # The output's resync decision (preview audio FR-003a, research R16): pure code.

@@ -17,6 +17,14 @@ pub fn local_ipv4() -> Option<Ipv4Addr>;
 /// Linux: /proc/net/if_inet6 (flag 0x01 temporary, 0x20 deprecated, 0x40 tentative; scope 00
 /// global).
 pub fn global_ipv6() -> Option<Ipv6Addr>;
+
+/// The live server's socket (research R6, probe P3): `[::]:port` with `IPV6_V6ONLY` off
+/// (`0.0.0.0:port` where the PC has IPv6 disabled); on Windows `SO_EXCLUSIVEADDRUSE` before
+/// `bind`. The error is read by `live::BindError::from`.
+pub fn listen(port: u16) -> io::Result<TcpListener>;
+
+/// Is `port` free to listen on (the idle Access check, FR-013)? `listen`, released at once.
+pub fn port_free(port: u16) -> bool;
 ```
 
 Pure helpers (parsing `/proc/net/route` and `/proc/net/if_inet6` lines, the stable-first pick)
