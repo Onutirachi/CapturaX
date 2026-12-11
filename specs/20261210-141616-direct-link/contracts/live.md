@@ -32,8 +32,11 @@ pub struct Plan {
     pub live: bool,
 }
 
-/// The recording's `configure` plus each element's low-delay settings (research R3).
+/// The recording's `configure` with a GOP of 2 s plus each element's low-delay settings
+/// (research R3).
 pub fn configure_live(encoder: &gst::Element, bitrate_kbps: u32, fps: u32);
+/// `order`'s H.264 entry: the live's encoder (FR-011).
+pub fn live_encoder(validated: &[Encoder], preferred: Option<Vendor>) -> Option<Encoder>;
 
 /// Research R10's table (H.264 only).
 pub fn live_auto_kbps(height: u32, fps: u32) -> u32;

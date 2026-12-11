@@ -84,15 +84,21 @@ appsrc(source) ! volume ─┐                                                  
 - Video **only H.264** (FR-011): the live asks `encoders::order` for H.264 only; the table, its
   validation, `mark_failed` and the Software fallback are the recording's (recording R4).
 - **Encoder settings for a live** (`encoders::configure_live`): the recording's VBR, 1.5× max,
-  no B-frames, GOP = 1 s, plus each encoder's low-delay switch: NVENC `zerolatency=true
+  no B-frames, a **GOP of 2 s**, plus each encoder's low-delay switch: NVENC `zerolatency=true
   rc-lookahead=0`, AMF `usage=ultra-low-latency`, QSV `low-latency=true`, VA `target-usage`
   unchanged with `b-frames=0`, x264 `tune=zerolatency` (no lookahead; x264's
   `sliced-threads=true` stays). The spike ran NVENC with these settings at 0.5 s. P2 checked
-  them (measurements/probes.md): every property exists; NVENC and x264 honor GOP = 1 s with no
+  them (measurements/probes.md): every property exists; NVENC and x264 honor the GOP with no
   B-frames; **AMF in `ultra-low-latency` ignores `gop-size`** and gets its key frames from the
   muxer's requests (R2), and without `ultra-low-latency` it does not keep 1080p60 in real time on
   the iGPU (3.5 s and growing), so the switch is required, not a preference. QSV and VA were not
   available to test and keep the settings above.
+- **The key frame every second comes from the muxer**: `isofmp4mux` asks for one at each
+  fragment start (R2), and every encoder tried honors it (P2b: NVENC, AMF, x264, D3D12,
+  OpenH264). The encoder's own GOP is only a fallback, at 2 s so it never meets a request: with
+  1 s, x264 on CachyOS gave its own key frame one frame before the muxer's in every 20 s run (two
+  key frames 17 ms apart, one wasted); with 2 s, never (P2b). A lost request then gives a 2 s
+  key window, within R4's limit.
 - The **still** for the live screenshot is the recording's (`Recorder::still`, FR-036).
 
 The type is still `Recorder`; the app holds two (one recording, one live). The name stays: the
@@ -128,7 +134,7 @@ edge control (R7) catches up.
 
 **Decision**: a browser without `MediaSource` or `ManagedMediaSource` that plays HLS natively
 (iPhones before iOS 17.1) gets `/hls/live.m3u8`: segments cut in the server from key chunk to key
-chunk (1 s with GOP = 1 s), a 5-segment sliding playlist, `#EXT-X-MAP` to the init segment,
+chunk (1 s: the muxer's key frame requests, R3), a 5-segment sliding playlist, `#EXT-X-MAP` to the init segment,
 segment durations from the `tfdt` difference, `#EXT-X-INDEPENDENT-SEGMENTS`, the last 8
 segments kept. Range requests are answered (Safari asks for them).
 

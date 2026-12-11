@@ -90,8 +90,32 @@ Findings:
   `x264enc key-int-max=30` (GOP of exactly 1 s) through `isofmp4mux` gives **two key frames a
   second** (0.7 s and 0.3 s apart): x264's own GOP and the muxer's `force-key-unit` requests fall
   out of step. With `key-int-max=60` (or 300) the key frames come only from the muxer's requests,
-  exactly every second. T013 sets the GOP to 2 s where the muxer's requests are honoured, or
-  checks that the doubled key frames do no harm.
+  exactly every second. P2b below does not see it with `tune=zerolatency` on Windows; without
+  it, x264's lookahead takes the muxer's requests late (that stream's exact command was not kept).
+
+## P2b — key frames through `isofmp4mux` against the encoder's GOP (task T013, 2026-12-10)
+
+`videotestsrc is-live=true pattern=ball` 1920×1080 NV12, 20 s → encoder with the recording's
+settings and the live switch (R3) → `h264parse` → `isofmp4mux fragment-duration=1000000000
+chunk-duration=100000000` → file; a scratchpad parser lists every sync sample from the `trun`
+flags. Key frames in 20 s (20 = exactly one a second, all 1.00 s apart):
+
+| System | Encoder | fps | GOP 1 s | GOP 2 s |
+|---|---|---|---|---|
+| Windows | x264 `tune=zerolatency` (recording's `veryfast`, sliced threads) | 60 | 20 (×3 runs) | 20 (×3) |
+| Windows | x264 `tune=zerolatency` | 30 | 20 | 20 |
+| Windows | NVENC `zerolatency=true rc-lookahead=0` | 60, 30 | 20 | 20 |
+| Windows | AMF `usage=ultra-low-latency` (iGPU) | 60, 30 | 20 | 20 |
+| Windows | `d3d12h264enc`, `openh264enc` | 60 | 20 | 20 |
+| CachyOS | NVENC as above | 60 | 20 | 20 |
+| CachyOS | x264 as above | 60 | **21 (×4 runs)**: once 0.98 s then 0.02 s | 20 (×4) |
+
+- Every encoder takes the muxer's request at each fragment start; the GOP only decides whether
+  the encoder adds key frames of its own.
+- x264 **without** `tune=zerolatency` (640×360 at 30 fps, as T016's stream was made): GOP 1 s
+  gives 16 key frames in 10 s (gaps 0.1–0.43 s between pairs), GOP 2 s gives 9 at 1.17 s (its
+  lookahead takes the requests late). The live always sets `zerolatency`.
+- Decision (T013): the live's GOP is 2 s (research R3).
 
 ## P4 — UPnP test data (task T008)
 
