@@ -4,11 +4,36 @@
 
 ## State
 
-Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011, T012,
-T013, T014, T016, T017, T019, T020 and T021 are built and committed (nothing wired to the live
+Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011–T017,
+T019, T020 and T021 are built and committed (nothing wired to the live
 yet). Nothing is pushed.
 
-## Done in the last session (2026-12-10, Phase 2: T014)
+## Done in the last session (2026-12-10, Phase 2: T015)
+
+- T015: `crates/record/tests/pipeline.rs` gains `stream_plan` (`Output::Stream` into a list,
+  `MixOnly`, 128 kb/s, `live`) and two tests:
+  - `a_live_stream_of_a_4_3_input_at_1080p`: 960×720 (not 1280×720: a 16:9 input fills the
+    frame, no borders; task text updated) into 1920×1080, x264, two sources, 4 s: `ftyp`,
+    `moov` (one `vide`, one `soun` handler), then only `styp`/`moof`/`mdat`/`prft`; 37–43
+    chunks, median gap between `moof` arrivals 100 ms (CachyOS 102), longest ≤ 400 ms (measured
+    110–112); `stats().size` = bytes received; read back by `qtdemux`: H.264 + one AAC track
+    without title, 120 frames at 1920×1080, the first a key frame, key frames ≤ 1 s apart; black
+    side borders 240 px wide; `Finished` ≤ 1 s after `stop()` (5–6 ms).
+  - `a_flash_and_a_beep_stay_together_in_a_live_stream`: the flash-and-beep source through the
+    stream, within ±2 ms (measured +0.00 / +0.04 ms). `record_flash_and_beep` now takes a plan.
+  - Ignored `write_the_live_test_stream` writes `crates/live/tests/data/stream-x264.mp4`
+    (640×360 at 30 fps, one source, 400 kb/s, 10 s, 339 KB; replaces the gst-launch one); the
+    chunker and HLS tests pass on it unchanged.
+- Found: `isofmp4mux` closes a chunk only when it holds at least `chunk-duration`. The test
+  helper `record()` paced frames at `frame × 33 333 333 ns` (truncated), so three 30 fps frames
+  were 1 ns short of 100 ms and every chunk took a fourth frame (133 ms, 78 chunks in 10 s); the
+  helper now computes exact times. A real source whose frame times run a hair short would do the
+  same (one frame more per chunk); nothing changed in the pipeline. Worth watching in T043's
+  delay measurement; a `chunk-duration` slightly under 100 ms would absorb it if it shows.
+- fmt, clippy and `cargo test --workspace` pass on Windows; clippy and the record and live tests
+  pass on CachyOS (files copied over the bundle, then the tree restored).
+
+## Done the session before (2026-12-10, Phase 2: T014)
 
 - T014: `crates/record/src/pipeline.rs` `Plan` gains `output: Output` (`File(PathBuf)` |
   `Stream { on_bytes: OnBytes }`; `Output::file()`), `tracks: Tracks` (`Separate` | `MixOnly`),
@@ -199,6 +224,5 @@ yet). Nothing is pushed.
 1. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
    Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
    (P6, captures the screen) in the same sitting if possible.
-2. Phase 2: T015 (stream output tests in crates/record/tests/pipeline.rs, and the committed
-   `crates/live/tests/data/stream-x264.mp4` from the `Recorder`'s output). T018 (server core) waits for T007 (P3); T022 (which settles the key cap above) after
-   T018.
+2. Phase 2: T018 (server core) waits for T007 (P3); T022 (which settles the key cap above)
+   after T018; T023 after T022.
