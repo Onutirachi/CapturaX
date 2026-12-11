@@ -8,7 +8,7 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079. Nothing is pushed.
+task's commit.** Done in the batch so far: T079, T039. Nothing is pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
 
@@ -20,6 +20,8 @@ task's commit.** Done in the batch so far: T079. Nothing is pushed.
   `dropped`, `tick`, `next_wake`): a viewer sound waits while another sound is asked or plays
   (its real start and length, from `play_on`), any other sound goes at once and empties the
   queue; a play the router drops frees the turn. Tests for both. Not heard yet (T043).
+- T039: `live::look(&settings::Preview) -> Look` (background, watermark, shadow; tested), used by
+  `start_server`'s `Config.look` and `restart_live`'s `Server::restart`.
 
 ## Done in the session before (2026-12-11, US1: T030)
 

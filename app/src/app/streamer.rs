@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 
-use ::live::server::{BindError, Config, Look, Server, ServerEvent};
+use ::live::server::{BindError, Config, Server, ServerEvent};
 use record::pipeline::{RecordError, RecordEvent, Recorder};
 use slint::Global;
 
@@ -242,8 +242,8 @@ impl App {
         let config = Config {
             password: settings.live.password.clone(),
             viewer_limit: settings.live.viewer_limit,
-            // The app's look comes with T039, `/api/time` with T042.
-            look: Look::default(),
+            look: live::look(&settings.preview),
+            // `/api/time` comes with T042.
             debug_time: false,
         };
         let server = Server::start(listener, config, move |event| {
@@ -325,7 +325,7 @@ impl App {
     fn restart_live(&mut self) -> Option<Event> {
         let settings = self.store.get();
         if let Some((_, server)) = &self.lives.server {
-            server.restart(settings.live.password.clone(), Look::default());
+            server.restart(settings.live.password.clone(), live::look(&settings.preview));
         }
         // The old pipeline gets its end of stream and is dropped without waiting (research R16).
         if let Some(running) = self.lives.running.take() {

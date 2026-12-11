@@ -14,7 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use ::live::server::BindError;
+use ::live::server::{self as server, BindError, Look};
 use audio::sound::Sound;
 use record::encoders::Encoder;
 use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, Track, Tracks};
@@ -556,6 +556,24 @@ fn viewer_sounds(before: u32, after: u32) -> impl Iterator<Item = Command> {
     std::iter::repeat_n(Command::PlaySound(sound), count as usize)
 }
 
+/// The app's look as the page shows it at the live's (re)start (FR-026): the preview's video
+/// background (F56), watermark (F57) and shadow (F58); the page applies them in the viewer's own
+/// theme.
+pub fn look(preview: &settings::Preview) -> Look {
+    Look {
+        background: match preview.background {
+            settings::Background::Theme => server::Background::Theme,
+            settings::Background::Black => server::Background::Black,
+        },
+        watermark: preview.watermark,
+        shadow: match preview.shadow {
+            settings::Shadow::Always => server::Shadow::Always,
+            settings::Shadow::Ambient => server::Shadow::Ambient,
+            settings::Shadow::Off => server::Shadow::Off,
+        },
+    }
+}
+
 /// The name of a state, for the log.
 fn name(state: &State) -> &'static str {
     match state {
@@ -797,6 +815,29 @@ mod tests {
                 quiet_until: Some(at + secs(12) + QUIET_AFTER_APPLY),
             })
         );
+    }
+
+    #[test]
+    fn the_page_gets_the_preview_look() {
+        let mut preview = settings::Preview::default();
+        assert_eq!(look(&preview), Look::default());
+        preview.background = settings::Background::Black;
+        preview.watermark = false;
+        for (shadow, expected) in [
+            (settings::Shadow::Always, server::Shadow::Always),
+            (settings::Shadow::Ambient, server::Shadow::Ambient),
+            (settings::Shadow::Off, server::Shadow::Off),
+        ] {
+            preview.shadow = shadow;
+            assert_eq!(
+                look(&preview),
+                Look {
+                    background: server::Background::Black,
+                    watermark: false,
+                    shadow: expected,
+                }
+            );
+        }
     }
 
     #[test]
