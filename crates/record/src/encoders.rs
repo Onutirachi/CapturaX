@@ -320,6 +320,40 @@ fn set(element: &gst::Element, name: &str, value: &str) {
 /// Variable bitrate with `bitrate_kbps` as the target and a 1.5× maximum, a key frame every `fps`
 /// frames (1 s), no B-frames, and each encoder's quality preset (research R4 "Common settings").
 pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
+    configure_with_gop(encoder, bitrate_kbps, fps.max(1));
+}
+
+/// Each live encoder's low-delay switch (live research R3), set over [`configure`]'s settings.
+/// `vah264enc`'s `b-frames=0` is already among them; `d3d12h264enc` and `openh264enc` have none.
+const LIVE_SWITCHES: &[(&str, &[(&str, &str)])] = &[
+    ("nvh264enc", &[("zerolatency", "true"), ("rc-lookahead", "0")]),
+    // Required, not a preference: without it the iGPU does not keep 1080p60 in real time.
+    ("amfh264enc", &[("usage", "ultra-low-latency")]),
+    ("qsvh264enc", &[("low-latency", "true")]),
+    ("vah264enc", &[("b-frames", "0")]),
+    ("x264enc", &[("tune", "zerolatency")]),
+];
+
+/// [`configure`] for a live (live research R3): the same rate control and no B-frames, a GOP of
+/// 2 s, and each encoder's low-delay switch. The key frame every second comes from `isofmp4mux`,
+/// which asks for one at each fragment start; the encoder's own GOP is only a fallback, at 2 s
+/// so it never lands one frame before a request (x264 on Linux did with 1 s, probe P2b).
+pub fn configure_live(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
+    configure_with_gop(encoder, bitrate_kbps, fps.max(1).saturating_mul(2));
+    let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
+    let switches = LIVE_SWITCHES.iter().find(|(element, _)| *element == name);
+    for (property, value) in switches.map_or(&[][..], |(_, list)| list) {
+        set(encoder, property, value);
+    }
+}
+
+/// The live's encoder: [`order`]'s H.264 entry (live FR-011, H.264 only).
+pub fn live_encoder(validated: &[Encoder], preferred: Option<Vendor>) -> Option<Encoder> {
+    order(validated, preferred).into_iter().find(|e| e.codec == Codec::H264)
+}
+
+/// [`configure`] with a key frame every `gop` frames.
+fn configure_with_gop(encoder: &gst::Element, bitrate_kbps: u32, gop: u32) {
     let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
     // B-frames shift the picture by their composition offset: `mp4mux` writes no edit list in a
     // fragmented file to cancel it (task T032a). Set even where 0 is the default: x264's presets
@@ -328,7 +362,7 @@ pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
     set(encoder, "b-frames", "0");
     let target = bitrate_kbps.max(1);
     let maximum = target.saturating_mul(3) / 2;
-    let gop = fps.max(1).to_string();
+    let gop = gop.to_string();
     if name == "x264enc" {
         set(encoder, "bitrate", &target.to_string());
         set(encoder, "key-int-max", &gop);
@@ -499,6 +533,81 @@ mod tests {
         assert_eq!(
             x264.property::<String>("option-string"),
             "vbv-maxrate=18000:vbv-bufsize=18000"
+        );
+    }
+
+    #[test]
+    fn the_live_takes_the_h264_entry() {
+        let validated = [
+            encoder(Codec::Hevc, "nvh265enc", Vendor::Nvidia),
+            encoder(Codec::H264, "amfh264enc", Vendor::Amd),
+            encoder(Codec::H264, "nvh264enc", Vendor::Nvidia),
+            software(),
+        ];
+        let pick = |validated: &[Encoder]| live_encoder(validated, Some(Vendor::Nvidia));
+        assert_eq!(
+            pick(&validated),
+            Some(encoder(Codec::H264, "nvh264enc", Vendor::Nvidia))
+        );
+        assert_eq!(
+            pick(&validated[2..]),
+            Some(encoder(Codec::H264, "nvh264enc", Vendor::Nvidia))
+        );
+        assert_eq!(pick(&validated[3..]), Some(software()));
+        // A table with no H.264 has no live encoder, even with another format left.
+        assert_eq!(pick(&validated[..1]), None);
+    }
+
+    /// Every switch of [`LIVE_SWITCHES`] exists on its element and takes its value, and the GOP is
+    /// 2 s, on the encoders registered here (the others are skipped).
+    #[test]
+    fn live_settings_exist_on_each_registered_element() {
+        if gst::init().is_err() {
+            return;
+        }
+        load_media_foundation();
+        for (name, switches) in LIVE_SWITCHES {
+            if gst::ElementFactory::find(name).is_none() {
+                println!("{name} not registered: skipped");
+                continue;
+            }
+            let element = gst::ElementFactory::make(name).build().unwrap();
+            configure_live(&element, 6000, 60);
+            for (property, value) in *switches {
+                let spec = element
+                    .find_property(property)
+                    .unwrap_or_else(|| panic!("{name} has no {property}"));
+                let expected = gst::glib::Value::deserialize(value, spec.value_type())
+                    .unwrap_or_else(|_| panic!("{name}: {property}={value} is not a valid value"));
+                assert_eq!(
+                    element.property_value(property).serialize().ok(),
+                    expected.serialize().ok(),
+                    "{name}: {property}"
+                );
+            }
+            let gop = ["key-int-max", "gop-size"]
+                .into_iter()
+                .find(|p| element.find_property(p).is_some())
+                .unwrap_or_else(|| panic!("{name} has no GOP property"));
+            let gop = element.property_value(gop).serialize().unwrap();
+            assert_eq!(gop.as_str(), "120", "{name}: GOP of 2 s at 60 fps");
+        }
+    }
+
+    #[test]
+    fn x264_live_keeps_the_recordings_rate_control() {
+        if gst::init().is_err() || gst::ElementFactory::find("x264enc").is_none() {
+            return;
+        }
+        let x264 = gst::ElementFactory::make("x264enc").build().unwrap();
+        configure_live(&x264, 6000, 30);
+        assert_eq!(x264.property::<u32>("bitrate"), 6000);
+        assert_eq!(x264.property::<u32>("key-int-max"), 60);
+        assert_eq!(x264.property::<u32>("bframes"), 0);
+        assert!(x264.property::<bool>("sliced-threads"));
+        assert_eq!(
+            x264.property::<String>("option-string"),
+            "vbv-maxrate=9000:vbv-bufsize=9000"
         );
     }
 
