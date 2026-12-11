@@ -3180,6 +3180,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 SettingChange::LiveCategory(category) => {
                     self.store.update(|s| s.live.category = category);
+                    self.show_stream_quality();
                 }
                 SettingChange::KeepInTray(on) => {
                     self.store.update(|s| s.general.keep_in_tray = on);

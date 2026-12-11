@@ -85,6 +85,120 @@ pub fn mix_index(mixed: &[String], id: &str) -> Option<usize> {
     mixed.iter().position(|mixed| mixed == id)
 }
 
+/// Rates this close are the same mode's (the capture crate's rule, as app/src/live.rs).
+const SAME_RATE: f64 = 0.5;
+
+/// The **Lower** part of the Resolution and FPS select (FR-010): the device's modes whose width,
+/// height and frame rate are all at most `running` (which is **Native**, not repeated), deduped
+/// by size and rate, largest first.
+pub fn live_modes(running: &capture::Mode, modes: &[capture::Mode]) -> Vec<capture::Mode> {
+    let same = |a: &capture::Mode, b: &capture::Mode| {
+        a.width == b.width && a.height == b.height && (a.fps_f64() - b.fps_f64()).abs() < SAME_RATE
+    };
+    let mut lower: Vec<capture::Mode> = Vec::new();
+    for mode in modes {
+        let below = mode.width <= running.width
+            && mode.height <= running.height
+            && mode.fps_f64() < running.fps_f64() + SAME_RATE;
+        if below && !same(mode, running) && !lower.iter().any(|m| same(m, mode)) {
+            lower.push(mode.clone());
+        }
+    }
+    lower.sort_by(|a, b| {
+        (b.height, b.width)
+            .cmp(&(a.height, a.width))
+            .then(b.fps_f64().total_cmp(&a.fps_f64()))
+    });
+    lower
+}
+
+/// The Quality category (FR-010): the source, the device's **Resolution and FPS** and the
+/// **Bitrate** with its "≈ X Mbps/viewer".
+#[derive(Debug, Clone, PartialEq)]
+pub struct QualityRows {
+    /// The device's name; None without a device to stream (none listed, or a screen until US2).
+    pub name: Option<String>,
+    /// The preview's device: the **Preview** tag.
+    pub preview: bool,
+    /// The mode the device runs in for the live: **Native**.
+    pub running: Option<capture::Mode>,
+    /// The **Lower** modes ([`live_modes`]).
+    pub lower: Vec<capture::Mode>,
+    /// The chosen item: 0 Native, `n` the lower mode `n - 1`.
+    pub chosen: usize,
+    /// **Automatic** is on (`live.bitrate` none).
+    pub auto: bool,
+    /// The video bitrate the live would use, kbit/s: the automatic one for the output's size and
+    /// rate, else `live.bitrate`.
+    pub kbps: u32,
+    /// "≈ X Mbps/viewer": the video plus the audio track.
+    pub per_viewer: f64,
+}
+
+/// The device the live would stream (its name, whether it is the preview's, the mode it runs in)
+/// and `[live]` as the Quality rows. A saved `mode` that is not one of the lower modes reads as
+/// Native (FR-010); without a device the bitrate counts 1080p60.
+pub fn quality_rows(device: Option<(&Device, &capture::Mode, bool)>, live: &Live) -> QualityRows {
+    let (name, preview, running, lower) = match device {
+        Some((device, running, preview)) => (
+            Some(device.name.clone()),
+            preview,
+            Some(running.clone()),
+            live_modes(running, &device.modes),
+        ),
+        None => (None, false, None, Vec::new()),
+    };
+    let wanted = live.mode.as_deref().and_then(capture::ModeChoice::parse);
+    let chosen = match wanted {
+        Some(capture::ModeChoice::Manual { width, height, fps }) => {
+            let rate = f64::from(fps.0) / f64::from(fps.1.max(1));
+            lower
+                .iter()
+                .position(|m| m.width == width && m.height == height && (m.fps_f64() - rate).abs() < SAME_RATE)
+                .map_or(0, |index| index + 1)
+        }
+        _ => 0,
+    };
+    let output = chosen
+        .checked_sub(1)
+        .and_then(|index| lower.get(index))
+        .or(running.as_ref());
+    let (height, fps) = output.map_or((1080, 60), |m| (m.height, m.fps_f64().round().max(1.0) as u32));
+    let kbps = match live.bitrate {
+        Some(mbps) => mbps.saturating_mul(1000),
+        None => record::bitrate::live_auto_kbps(height, fps),
+    };
+    QualityRows {
+        name,
+        preview,
+        running,
+        lower,
+        chosen,
+        auto: live.bitrate.is_none(),
+        kbps,
+        per_viewer: record::bitrate::mbps_per_viewer(kbps),
+    }
+}
+
+/// The `live.mode` saved for the item picked: none for Native, else the lower mode's text.
+pub fn picked_mode(rows: &QualityRows, index: usize) -> Option<String> {
+    index
+        .checked_sub(1)
+        .and_then(|i| rows.lower.get(i))
+        .map(capture::Mode::text)
+}
+
+/// The Mbps typed in the Bitrate field, kept within [`settings::LIVE_BITRATE_MBPS`]; None when it
+/// is not a number.
+pub fn typed_mbps(text: &str) -> Option<u32> {
+    let value: f64 = text.trim().replace(',', ".").parse().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let range = settings::LIVE_BITRATE_MBPS;
+    Some((value.round().max(0.0) as u32).clamp(*range.start(), *range.end()))
+}
+
 /// The device the settings choose: `live.device`, or the preview's when it is empty.
 fn chosen_device<'a>(preview: Option<&'a str>, settings: &'a Settings) -> Option<&'a str> {
     if settings.live.source != RecordSource::Device {
@@ -214,6 +328,93 @@ mod tests {
         let mixed = ["card".to_string(), "mic".to_string()];
         assert_eq!(mix_index(&mixed, "mic"), Some(1));
         assert_eq!(mix_index(&mixed, "new"), None);
+    }
+
+    fn mode(width: u32, height: u32, fps: u32) -> capture::Mode {
+        let text = format!("{width}x{height}@{fps}");
+        let capture::ModeChoice::Manual { fps, .. } = capture::ModeChoice::parse(&text).unwrap() else {
+            unreachable!()
+        };
+        capture::Mode {
+            width,
+            height,
+            fps,
+            ..ezcap().modes[0].clone()
+        }
+    }
+
+    #[test]
+    fn lower_modes_are_at_most_the_running_one_deduped_largest_first() {
+        let running = mode(1920, 1080, 60);
+        let modes = [
+            mode(1280, 720, 30),
+            mode(1920, 1080, 60),
+            mode(3840, 2160, 30),
+            mode(1280, 720, 60),
+            mode(1920, 1080, 30),
+            mode(2560, 1440, 30),
+            mode(1280, 720, 60),
+            mode(1920, 1080, 120),
+            mode(1280, 1024, 60),
+        ];
+        let lower: Vec<String> = live_modes(&running, &modes).iter().map(capture::Mode::text).collect();
+        assert_eq!(lower, ["1920x1080@30", "1280x1024@60", "1280x720@60", "1280x720@30"]);
+        // The ezcap's real list on Linux: everything at or under 1080p60.
+        let card = ezcap();
+        let native = card.modes.iter().find(|m| m.text() == "1920x1080@60").unwrap();
+        let lower = live_modes(native, &card.modes);
+        assert!(!lower.is_empty());
+        assert!(
+            lower
+                .iter()
+                .all(|m| m.height <= 1080 && m.fps_f64() < 60.5 && m.text() != native.text())
+        );
+    }
+
+    #[test]
+    fn quality_rows_follow_the_saved_mode_and_bitrate() {
+        let card = ezcap();
+        let running = card.modes.iter().find(|m| m.text() == "1920x1080@60").unwrap().clone();
+        let mut live = Live::default();
+        let rows = quality_rows(Some((&card, &running, true)), &live);
+        assert_eq!(rows.name.as_deref(), Some(card.name.as_str()));
+        assert!(rows.preview && rows.auto);
+        assert_eq!(rows.chosen, 0);
+        assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
+        assert_eq!(rows.per_viewer, record::bitrate::mbps_per_viewer(rows.kbps));
+        // A lower mode chosen: its item, and the automatic bitrate for its size and rate.
+        let index = rows.lower.iter().position(|m| m.text() == "1280x720@60").unwrap() + 1;
+        live.mode = picked_mode(&rows, index);
+        assert_eq!(live.mode.as_deref(), Some("1280x720@60"));
+        let rows = quality_rows(Some((&card, &running, true)), &live);
+        assert_eq!(rows.chosen, index);
+        assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 60));
+        assert_eq!(picked_mode(&rows, 0), None);
+        // A mode the device does not list, or above the running one: Native.
+        for text in ["1280x700@60", "3840x2160@30"] {
+            live.mode = Some(text.into());
+            assert_eq!(quality_rows(Some((&card, &running, true)), &live).chosen, 0, "{text}");
+        }
+        // A manual bitrate.
+        live.bitrate = Some(8);
+        let rows = quality_rows(Some((&card, &running, false)), &live);
+        assert!(!rows.auto && !rows.preview);
+        assert_eq!((rows.kbps, rows.per_viewer), (8000, 8.1));
+        // No device: no name, no modes, 1080p60's automatic bitrate.
+        live.bitrate = None;
+        let rows = quality_rows(None, &live);
+        assert_eq!((rows.name, rows.running, rows.lower.len()), (None, None, 0));
+        assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
+    }
+
+    #[test]
+    fn typed_mbps_stays_within_one_to_fifty() {
+        assert_eq!(typed_mbps("8"), Some(8));
+        assert_eq!(typed_mbps(" 7,6 "), Some(8));
+        assert_eq!(typed_mbps("0"), Some(1));
+        assert_eq!(typed_mbps("80"), Some(50));
+        assert_eq!(typed_mbps("abc"), None);
+        assert_eq!(typed_mbps(""), None);
     }
 
     #[test]

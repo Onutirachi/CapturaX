@@ -8,7 +8,8 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032. Nothing is pushed.
+task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033. Nothing is
+pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
 
@@ -72,6 +73,21 @@ task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032. N
   stream_rows.rs: `AudioUi`, `bind_audio`, `show_stream_audio` (called from `show_audio` and
   `show_record_audio`), `stream_audio_ui` (saved at once; a volume reaches the running live by
   id through `lives.mixed`, the inputs the pipeline was built with), `close_stream_sheet`.
+- T033: `QualityRow` and `MbpsField` moved to `components/quality-rows.slint` (shared). Pure in
+  stream_panel.rs: `live_modes(running, modes)` (width, height and rate all at most the running
+  mode's, the running one left out as Native, deduped by size and rate within 0.5, largest
+  first; 1280×1024 under 1080p counts), `quality_rows` (`chosen` 0 Native or the lower mode;
+  a saved mode not in the list reads Native; the bitrate automatic for the output's height and
+  rate, or `live.bitrate`; `per_viewer` from `mbps_per_viewer`), `picked_mode`, `typed_mbps`
+  (1–50); tests. stream-panel.slint Quality: **Source** (name or "No source to stream", the
+  **Preview** tag), **Resolution and FPS** (a `Select`: Native with the running size, a
+  **Lower** header, the lower modes with their tags; hidden without a device), **Bitrate** (the
+  Mbps field, **Automatic**, "≈ X Mbps/viewer"). `Texts.lower`. stream_rows.rs
+  `show_stream_quality` (the live's device from `live_device()`, now `pub(super)`: the hub
+  session's mode, else the preview's stored mode; called from `show_stream_devices` and on a
+  category change), `stream_quality_ui` (`QualityUi`: the menu index minus the header,
+  Automatic off starts from the automatic value rounded up). `StreamUi` lost `Copy`. pt-BR:
+  Resolução e FPS, Menores, "≈ {} Mbps/espectador". Rendered (`target/t032/quality.png`).
 
 ## Done in the session before (2026-12-11, US1: T030)
 

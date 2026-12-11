@@ -881,3 +881,12 @@ msgstr "IP ou nome, ex.: eu.duckdns.org"
 
 msgid "The computer's audio inputs, in the live's mix."
 msgstr "Entradas de áudio do computador, na mixagem da transmissão."
+
+msgid "Resolution and FPS"
+msgstr "Resolução e FPS"
+
+msgid "≈ {} Mbps/viewer"
+msgstr "≈ {} Mbps/espectador"
+
+msgid "Lower"
+msgstr "Menores"

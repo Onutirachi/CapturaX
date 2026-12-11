@@ -40,7 +40,7 @@ impl App {
     /// it: the preview's device (`live.device` empty, FR-007) or the chosen one, when listed. A
     /// session the hub has open is joined as it runs (FR-008); otherwise the device opens in the
     /// mode and range the preview would open it in.
-    fn live_device(&self) -> Option<(Device, Mode, RangeChoice)> {
+    pub(super) fn live_device(&self) -> Option<(Device, Mode, RangeChoice)> {
         let settings = self.store.get();
         let device = if settings.live.device.is_empty() {
             self.preview

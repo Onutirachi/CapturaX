@@ -11,10 +11,14 @@ import { Texts } from "../texts.slint";
 import { PanelShell } from "panel-shell.slint";
 import { IconButton } from "icon-button.slint";
 import { Tag } from "tag.slint";
-import { Rows, Tabs } from "panel-rows.slint";
+import { Rows, Row, Tabs } from "panel-rows.slint";
 import { RecordDevice, DeviceRow } from "device-rows.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
 import { AudioSheet, AudioSheetRow } from "audio-sheets.slint";
+import { QualityRow, MbpsField } from "quality-rows.slint";
+import { MenuItem } from "menu.slint";
+import { Select } from "select.slint";
+import { Toggle } from "toggle.slint";
 
 export enum StreamCategory { source, audio, quality, access }
 
@@ -61,6 +65,21 @@ export global Stream {
     callback source-removed(int);
     callback source-moved(int, int);
     callback input-added(int);
+    // The Quality category (FR-010), set by Rust (app/src/stream_panel.rs): the device's name
+    // (empty: "No source to stream"), the **Preview** tag, the Resolution and FPS items (Native,
+    // then under "Lower" the device's lower modes) and the chosen one, Bitrate's **Automatic**,
+    // its Mbps as the field shows it and "≈ X Mbps/viewer". Each choice is reported by index or
+    // text; Rust saves it and sets these again.
+    in-out property <string> quality-name;
+    in-out property <bool> quality-preview;
+    in-out property <[MenuItem]> quality-modes;
+    in-out property <int> quality-mode;
+    in-out property <bool> quality-auto: true;
+    in-out property <string> quality-mbps;
+    in-out property <string> quality-per-viewer;
+    callback quality-mode-picked(int);
+    callback quality-auto-toggled(bool);
+    callback quality-mbps-typed(string);
 }
 
 export component StreamPanel inherits PanelShell {
@@ -202,12 +221,115 @@ export component StreamPanel inherits PanelShell {
         }
     }
 
-    Rectangle {
+    quality-area := Rectangle {
         x: 0;
         y: root.content-y;
         width: root.content-width;
         height: root.area-height;
         visible: Stream.category == StreamCategory.quality;
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, quality-list.preferred-height);
+
+            quality-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                // The source: its name with the **Preview** tag on the preview's device.
+                Row {
+                    height: max(Rows.height, source-labels.preferred-height + 2 * Theme.gap-m);
+
+                    source-labels := VerticalLayout {
+                        padding-left: Rows.pad;
+                        padding-right: Rows.pad;
+                        alignment: center;
+                        spacing: 4px;
+
+                        Text {
+                            text: @tr("Source");
+                            color: Theme.c.text;
+                            font-size: Rows.text;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.gap-s;
+
+                            Text {
+                                text: Stream.quality-name != "" ? Stream.quality-name : @tr("No source to stream");
+                                color: Theme.c.text-muted;
+                                font-size: Theme.text-m;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+
+                            if Stream.quality-preview: VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+                                Tag { value: @tr("Preview"); kind: "rate"; }
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                }
+
+                // Native first, then the device's lower modes (FR-010); the live never scales up.
+                if Stream.quality-modes.length > 0: QualityRow {
+                    text: @tr("Resolution and FPS");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: min(300px, quality-area.width / 2);
+                            label: @tr("Resolution and FPS");
+                            items: Stream.quality-modes;
+                            current <=> Stream.quality-mode;
+                            selected(index) => { Stream.quality-mode-picked(index); }
+                        }
+                    }
+                }
+
+                QualityRow {
+                    text: @tr("Bitrate");
+                    line: @tr("≈ {} Mbps/viewer", Stream.quality-per-viewer);
+                    last: true;
+
+                    VerticalLayout {
+                        alignment: center;
+                        MbpsField {
+                            value: Stream.quality-mbps;
+                            enabled: !Stream.quality-auto;
+                            accepted(text) => { Stream.quality-mbps-typed(text); }
+                        }
+                    }
+
+                    Text {
+                        text: @tr("Mbps");
+                        color: Theme.c.text-muted;
+                        font-size: Theme.text-m;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: @tr("Automatic");
+                        color: Theme.c.text-muted;
+                        font-size: Theme.text-m;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Toggle {
+                            label: @tr("Automatic");
+                            checked <=> Stream.quality-auto;
+                            toggled(on) => { Stream.quality-auto-toggled(on); }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Rectangle {

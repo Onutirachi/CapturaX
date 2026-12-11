@@ -33,7 +33,7 @@ pub enum StreamingRow {
 }
 
 /// The Stream panel's footer buttons (FR-004).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum StreamUi {
     GoLive,
     Stop,
@@ -41,6 +41,8 @@ pub enum StreamUi {
     Device(usize),
     /// A change in the Audio category (FR-009).
     Audio(super::stream_rows::AudioUi),
+    /// A choice in the Quality category (FR-010).
+    Quality(super::stream_rows::QualityUi),
 }
 
 /// The live `Recorder` that runs, with the number its events carry: events of a recorder already
@@ -100,6 +102,7 @@ impl App {
             StreamUi::Stop => self.live_event(Event::Stop(StopFrom::Button)),
             StreamUi::Device(index) => self.pick_stream_device(index),
             StreamUi::Audio(ui) => self.stream_audio_ui(ui),
+            StreamUi::Quality(ui) => self.stream_quality_ui(ui),
         }
     }
 

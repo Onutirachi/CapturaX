@@ -8,7 +8,7 @@ use slint::{ComponentHandle, Global};
 use super::{App, UserEvent, streamer::StreamUi};
 use crate::panel_common::{self, DeviceRow};
 use crate::record_panel::InputChoice;
-use crate::stream_panel::{self, AudioRows};
+use crate::stream_panel::{self, AudioRows, QualityRows};
 use crate::ui::{AudioSheetRow, MenuItem, RecordAudioSource, RecordDevice, Stream, Texts, Ui};
 
 /// The rows last shown, whose picks index them.
@@ -16,6 +16,17 @@ use crate::ui::{AudioSheetRow, MenuItem, RecordAudioSource, RecordDevice, Stream
 pub struct StreamRows {
     devices: Option<Vec<DeviceRow>>,
     audio: Option<AudioRows>,
+    quality: Option<QualityRows>,
+}
+
+/// A choice in the Quality category (FR-010).
+#[derive(Debug, Clone)]
+pub enum QualityUi {
+    /// An item of Resolution and FPS: 0 Native, then the lower modes.
+    Mode(usize),
+    Auto(bool),
+    /// The Mbps field's text.
+    Mbps(String),
 }
 
 /// A change asked in the Audio category (FR-009).
@@ -63,11 +74,22 @@ pub(super) fn bind_audio(stream: &Stream<'_>, ui: &Ui, send: impl Fn(UserEvent) 
         }
         audio(&on, AudioUi::Move(from, to));
     });
+    let on = send.clone();
     stream.on_input_added(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            audio(&send, AudioUi::AddInput(index));
+            audio(&on, AudioUi::AddInput(index));
         }
     });
+    let quality = move |send: &dyn Fn(UserEvent), ui: QualityUi| send(UserEvent::StreamUi(StreamUi::Quality(ui)));
+    let on = send.clone();
+    stream.on_quality_mode_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            quality(&on, QualityUi::Mode(index));
+        }
+    });
+    let on = send.clone();
+    stream.on_quality_auto_toggled(move |v| quality(&on, QualityUi::Auto(v)));
+    stream.on_quality_mbps_typed(move |text| quality(&send, QualityUi::Mbps(text.into())));
 }
 
 impl App {
@@ -75,6 +97,7 @@ impl App {
     /// the preview's device or its mode changed, a choice was saved. Called with the Record
     /// panel's rows, which change on the same events.
     pub(super) fn show_stream_devices(&mut self) {
+        self.show_stream_quality();
         let rows = crate::stream_panel::device_rows(self.preview.devices(), self.previews_device(), &self.store.get());
         if self.stream_rows.devices.as_ref() == Some(&rows) {
             return;
@@ -113,6 +136,98 @@ impl App {
             s.live.device = device;
         });
         self.show_stream_devices();
+    }
+
+    /// Shows the Quality rows when they changed (FR-010): the device the live would stream and
+    /// the mode it runs in (the session's own when the hub has it open, else the preview's stored
+    /// one), `live.mode` and `live.bitrate`.
+    pub(super) fn show_stream_quality(&mut self) {
+        let settings = self.store.get();
+        let device = (settings.live.source == settings::RecordSource::Device)
+            .then(|| self.live_device())
+            .flatten();
+        let preview = self.previews_device().map(str::to_owned);
+        let rows = stream_panel::quality_rows(
+            device
+                .as_ref()
+                .map(|(device, mode, _)| (device, mode, preview.as_deref() == Some(device.id.as_str()))),
+            &settings.live,
+        );
+        if self.stream_rows.quality.as_ref() == Some(&rows) {
+            return;
+        }
+        let stream = Stream::get(&self.ui.app);
+        let texts = Texts::get(&self.ui.app);
+        let item = |mode: &capture::Mode| {
+            crate::ui::menu_item(
+                &crate::preview::Item {
+                    text: crate::preview::Label::Plain(mode.size_text()),
+                    detail: None,
+                    rate: Some(capture::mode::rate_text(mode.fps)),
+                    tags: Some(mode.tags()),
+                    current: false,
+                    disabled: false,
+                    pick: None,
+                },
+                &texts,
+            )
+        };
+        let mut items = Vec::new();
+        if let Some(running) = &rows.running {
+            items.push(MenuItem {
+                text: texts.get_native(),
+                detail: running.size_text().into(),
+                ..item(running)
+            });
+            if !rows.lower.is_empty() {
+                items.push(MenuItem {
+                    text: texts.get_lower(),
+                    kind: "header".into(),
+                    ..MenuItem::default()
+                });
+            }
+            items.extend(rows.lower.iter().map(item));
+        }
+        // The chosen item's place in the menu: the header sits between Native and the lower modes.
+        let current = if rows.chosen == 0 { 0 } else { rows.chosen + 1 };
+        stream.set_quality_name(rows.name.as_deref().unwrap_or_default().into());
+        stream.set_quality_preview(rows.preview);
+        stream.set_quality_modes(slint::ModelRc::new(slint::VecModel::from(items)));
+        stream.set_quality_mode(i32::try_from(current).unwrap_or(0));
+        stream.set_quality_auto(rows.auto);
+        stream.set_quality_mbps(crate::record_panel::mbps_text(rows.kbps).into());
+        stream.set_quality_per_viewer(format!("{:.1}", rows.per_viewer).into());
+        self.stream_rows.quality = Some(rows);
+        self.request_redraw();
+    }
+
+    /// A choice in the Quality category, saved at once (nothing locks during a live, FR-006; it
+    /// reaches a running live at Apply, US4).
+    pub(super) fn stream_quality_ui(&mut self, ui: QualityUi) {
+        let Some(rows) = self.stream_rows.quality.clone() else {
+            return;
+        };
+        match ui {
+            // The menu's index: Native at 0, the header at 1, then the lower modes.
+            QualityUi::Mode(index) => {
+                let item = index.saturating_sub(1);
+                let mode = stream_panel::picked_mode(&rows, item);
+                self.store.update(|s| s.live.mode = mode);
+            }
+            QualityUi::Auto(on) => {
+                // Off: the field starts from the automatic value, kept within 1–50.
+                let mbps = (!on).then(|| (rows.kbps.div_ceil(1000)).clamp(1, 50));
+                self.store.update(|s| s.live.bitrate = mbps);
+            }
+            QualityUi::Mbps(text) => {
+                if let Some(mbps) = stream_panel::typed_mbps(&text).filter(|_| !rows.auto) {
+                    self.store.update(|s| s.live.bitrate = Some(mbps));
+                }
+            }
+        }
+        // A refused or changed choice: the rows again (a select marks the row picked itself).
+        self.stream_rows.quality = None;
+        self.show_stream_quality();
     }
 
     /// The inputs of the computer now, for the Audio lists.
