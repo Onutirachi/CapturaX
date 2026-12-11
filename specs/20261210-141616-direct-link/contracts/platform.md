@@ -14,8 +14,9 @@ pub fn local_ipv4() -> Option<Ipv4Addr>;
 /// A global unicast IPv6 address of this PC (2000::/3, not deprecated, not tentative, preferred
 /// lifetime > 0), a stable one before a temporary one (FR-015). None: the IPv6 link is not shown.
 /// Windows: GetAdaptersAddresses (SuffixOrigin Random = temporary; DadState Preferred only).
-/// Linux: /proc/net/if_inet6 (flag 0x01 temporary, 0x20 deprecated, 0x40 tentative; scope 00
-/// global).
+/// Linux: /proc/net/if_inet6 (flag 0x01 temporary, 0x20 deprecated, 0x40 tentative, 0x08 duplicate;
+/// scope 00 global). Teredo (2001::/32) and 6to4 (2002::/16) are never picked; on Windows only
+/// interfaces that are up and not tunnels are read.
 pub fn global_ipv6() -> Option<Ipv6Addr>;
 
 /// The live server's socket (research R6, probe P3): `[::]:port` with `IPV6_V6ONLY` off

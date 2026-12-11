@@ -21,6 +21,7 @@ audio = { package = "capturax-audio", path = "../audio" }
 # research R13)
 windows-sys = { workspace = true, features = [
     "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
 ] }
 # Screens and windows through Windows Graphics Capture, the display paths, and the process tree
