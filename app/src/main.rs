@@ -14,6 +14,7 @@ mod latency;
 mod live;
 mod log;
 mod notices;
+mod panel_common;
 mod placement;
 mod present_log;
 mod preview;
@@ -26,6 +27,7 @@ mod sound;
 mod sounds;
 mod sources;
 mod stats;
+mod stream_panel;
 mod theme;
 mod ui;
 

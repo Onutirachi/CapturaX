@@ -37,6 +37,8 @@ pub enum StreamingRow {
 pub enum StreamUi {
     GoLive,
     Stop,
+    /// A device picked in the Source category's Devices tab (FR-007).
+    Device(usize),
 }
 
 /// The live `Recorder` that runs, with the number its events carry: events of a recorder already
@@ -91,6 +93,7 @@ impl App {
         match ui {
             StreamUi::GoLive => self.go_live(GoFrom::Panel),
             StreamUi::Stop => self.live_event(Event::Stop(StopFrom::Button)),
+            StreamUi::Device(index) => self.pick_stream_device(index),
         }
     }
 

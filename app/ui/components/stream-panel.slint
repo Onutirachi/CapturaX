@@ -7,9 +7,12 @@
 // LIVE tag, the time and the viewers, and Stop, as 44 px icon buttons. Opening it opens no device
 // or capture (FR-003). Its state lives in the global `Stream`, set by Rust.
 import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
 import { PanelShell } from "panel-shell.slint";
 import { IconButton } from "icon-button.slint";
 import { Tag } from "tag.slint";
+import { Rows, Tabs } from "panel-rows.slint";
+import { RecordDevice, DeviceRow } from "device-rows.slint";
 
 export enum StreamCategory { source, audio, quality, access }
 
@@ -30,6 +33,14 @@ export global Stream {
     in-out property <int> viewers;
     callback go-live();
     callback stop();
+    // The Source category's Devices tab (FR-007), set by Rust (app/src/stream_panel.rs): every
+    // listed device with the mode the live opens it in, the chosen one checked, the preview's
+    // with the Preview tag; a pick is saved as `live.device`. Nothing locks during a live.
+    in-out property <[RecordDevice]> devices;
+    callback device-picked(int);
+    // The devices lit by "No source to stream"'s **Choose source** (FR-033, as recording
+    // FR-035b), until the pointer passes over one or the panel closes.
+    in-out property <bool> devices-flag;
 }
 
 export component StreamPanel inherits PanelShell {
@@ -65,13 +76,73 @@ export component StreamPanel inherits PanelShell {
             : StreamCategory.access
     }
 
+    // The Source tab: Devices only until US2 adds Screens and Windows (Screen or window on Linux).
+    property <int> source-tab: 0;
+
     // Each category's content area (US1 to US4 fill them).
-    Rectangle {
+    source-area := Rectangle {
         x: 0;
         y: root.content-y;
         width: root.content-width;
         height: root.area-height;
         visible: Stream.category == StreamCategory.source;
+
+        source-tabs := Tabs {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            label: @tr("Source");
+            tabs: [@tr("Devices")];
+            focusable: Stream.category == StreamCategory.source;
+            current <=> root.source-tab;
+        }
+
+        // The devices (FR-007), never an empty list: "No devices" with the preview's texts.
+        if root.source-tab == 0 && Stream.devices.length > 0: Flickable {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            content-height: max(self.height, device-list.preferred-height);
+
+            device-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                for device[index] in Stream.devices: DeviceRow {
+                    device: device;
+                    flagged: Stream.devices-flag;
+                    unflag => { Stream.devices-flag = false; }
+                    last: index == Stream.devices.length - 1;
+                    picked => { Stream.device-picked(index); }
+                }
+            }
+        }
+
+        if root.source-tab == 0 && Stream.devices.length == 0: VerticalLayout {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            alignment: center;
+            padding: Theme.gap-m;
+            spacing: 4px;
+
+            Text {
+                text: Texts.preview-no-devices;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: Texts.preview-no-devices-detail;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                horizontal-alignment: center;
+            }
+        }
     }
 
     Rectangle {

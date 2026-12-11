@@ -6,19 +6,9 @@ use platform::apps::{App, AppState};
 use platform::capture::{Rgba, Screen, Thumbnail, Window};
 use settings::{AudioSource, AudioSourceKind, RECORD_SOURCES_LIMIT, RecordSource, Recording, Settings};
 
+pub use crate::panel_common::{DeviceRow, device_choice};
 use crate::preview::{self, Item};
 use crate::recording::{self, ShownName};
-
-/// One row of the Source category's **Devices** tab (FR-007).
-#[derive(Debug, Clone, PartialEq)]
-pub struct DeviceRow {
-    pub id: String,
-    /// The device's name, the mode it will record in and that mode's tags, as the toolbar's device
-    /// menu shows them; `current` marks the chosen device (the orange check).
-    pub item: Item,
-    /// The preview's device: the **Preview** tag.
-    pub preview: bool,
-}
 
 /// The **Devices** tab's rows: every listed device with the mode it will record in. The preview's
 /// device records in the preview's mode (FR-024): its stored choice, as the preview opens it;
@@ -40,18 +30,9 @@ pub fn device_rows(
             chosen_device(preview, settings)
         }
     });
-    devices
-        .iter()
-        .map(|device| {
-            let previews = preview == Some(device.id.as_str());
-            let (stored, _) = crate::recording::device_open_choice(settings.device(&device.id), previews);
-            DeviceRow {
-                id: device.id.clone(),
-                item: preview::device_item(device, stored, chosen == Some(device.id.as_str())),
-                preview: previews,
-            }
-        })
-        .collect()
+    crate::panel_common::device_rows(devices, preview, chosen, |device, previews| {
+        crate::recording::device_open_choice(settings.device(&device.id), previews).0
+    })
 }
 
 /// The device the settings choose: `recording.device`, or the preview's when it is empty.
@@ -63,16 +44,6 @@ fn chosen_device<'a>(preview: Option<&'a str>, settings: &'a Settings) -> Option
         preview
     } else {
         Some(&settings.recording.device)
-    }
-}
-
-/// The `recording.device` saved for a picked device: empty for the preview's device, so the
-/// recording follows the preview's device as by default; else the device's id (FR-007, FR-014).
-pub fn device_choice(picked: &str, preview: Option<&str>) -> String {
-    if preview == Some(picked) {
-        String::new()
-    } else {
-        picked.to_string()
     }
 }
 

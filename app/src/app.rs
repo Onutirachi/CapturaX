@@ -47,6 +47,7 @@ mod record_portal;
 mod record_quality;
 mod recorder;
 mod screen_source;
+mod stream_rows;
 mod streamer;
 mod view;
 use record_audio::AudioUi;
@@ -453,6 +454,8 @@ pub struct App {
     record_quality: Option<crate::record_panel::QualityRows>,
     /// The apps the Audio category offers, while the Record panel is open (recording FR-017).
     record_apps: record_audio::RecordApps,
+    /// The Stream panel's rows last shown (direct link T031–T033).
+    stream_rows: stream_rows::StreamRows,
     /// The device monitor, unless the test video plays or GStreamer cannot start.
     monitor_devices: Option<capture::Monitor>,
     /// Camera access when the monitor started or was last checked: a monitor started while
@@ -738,6 +741,7 @@ impl App {
             menus: None,
             audio_menus: None,
             record_devices: None,
+            stream_rows: stream_rows::StreamRows::default(),
             record_audio: None,
             record_quality: None,
             record_apps: record_audio::RecordApps::default(),
@@ -1009,6 +1013,7 @@ impl App {
     /// or left, the preview's device or its mode changed, a choice was saved, a recording began
     /// or ended.
     fn show_record_devices(&mut self) {
+        self.show_stream_devices();
         let recorded = self.recordings.device.as_ref().map(|held| held.id.as_str());
         let rows = crate::record_panel::device_rows(
             self.preview.devices(),
@@ -1083,6 +1088,7 @@ impl App {
         self.record_devices = None;
         self.record_audio = None;
         self.record_quality = None;
+        self.stream_rows = stream_rows::StreamRows::default();
         self.show_menus();
     }
 
@@ -2703,7 +2709,13 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     let on = send.clone();
     stream.on_go_live(move || on(UserEvent::StreamUi(StreamUi::GoLive)));
-    stream.on_stop(move || send(UserEvent::StreamUi(StreamUi::Stop)));
+    let on = send.clone();
+    stream.on_stop(move || on(UserEvent::StreamUi(StreamUi::Stop)));
+    stream.on_device_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            send(UserEvent::StreamUi(StreamUi::Device(index)));
+        }
+    });
 }
 
 /// The Record panel's state (recording FR-002): the last category used, its changes saved.
@@ -3071,6 +3083,7 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                     // The Stream panel on Source (direct link FR-033), saved as a pick.
                     Stream::get(&self.ui.app).set_category(StreamCategory::Source);
+                    Stream::get(&self.ui.app).set_devices_flag(true);
                     self.store.update(|s| s.live.category = settings::LiveCategory::Source);
                     self.ui.app.set_stream_open(true);
                     self.request_redraw();

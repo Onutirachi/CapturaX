@@ -317,6 +317,9 @@ export component AppWindow inherits Window {
             root.settings-open = false;
             root.record-open = false;
         }
+        if (!self.stream-open) {
+            Stream.devices-flag = false;
+        }
         if (!self.stream-open && !root.settings-open && !root.record-open && Input.keyboard) {
             root.reveal-chrome();
             live-button.focus();

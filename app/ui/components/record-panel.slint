@@ -22,6 +22,9 @@ import { IconButton } from "icon-button.slint";
 import { Slider } from "slider-button.slint";
 import { Select } from "select.slint";
 import { Segmented } from "segmented.slint";
+import { RecordDevice, DeviceRow } from "device-rows.slint";
+
+export { RecordDevice }
 
 export enum RecordCategory { source, audio, quality }
 
@@ -38,14 +41,6 @@ export struct RecordAudioSource {
     letter: string,
     volume: int,
     track: int,
-}
-
-// One row of the Devices tab (FR-007), set by Rust (app/src/record_panel.rs): the device menu's
-// row (its name; the mode it will record in as detail, with its rate, name and aspect tags;
-// `checked` for the chosen device) and the **Preview** tag on the preview's device.
-export struct RecordDevice {
-    item: MenuItem,
-    preview: bool,
 }
 
 // A card of the Screens or Windows tab (FR-008), set by Rust (app/src/record_panel.rs): its
@@ -323,115 +318,6 @@ export component LockMark inherits Rectangle {
     }
 }
 
-// A device in the Devices tab: its name, under it the mode it will record in with its tags and
-// the Preview tag, and the orange check on the right when chosen. A click or Enter/Space picks it;
-// disabled (dimmed, no pick) while recording (FR-004).
-component DeviceRow inherits Row {
-    in property <RecordDevice> device;
-    in property <bool> enabled: true;
-    callback picked();
-
-    height: max(Rows.height, texts.preferred-height + 2 * Theme.gap-m);
-    hovered: self.enabled && area.has-hover;
-    flagged: Record.devices-flag;
-    changed hovered => {
-        if (self.hovered) {
-            Record.devices-flag = false;
-        }
-    }
-    opacity: self.enabled ? 1 : 0.5;
-    accessible-role: AccessibleRole.list-item;
-    accessible-label: root.device.item.text;
-    accessible-description: root.device.item.detail;
-    accessible-item-selectable: true;
-    accessible-item-selected: root.device.item.checked;
-    accessible-enabled: root.enabled;
-    accessible-action-default => { if (root.enabled) { root.picked(); } }
-    forward-focus: focus;
-
-    focus := FocusScope {
-        enabled: root.enabled;
-        focus-on-click: false;
-        key-pressed(event) => {
-            if (event.text == " " || event.text == Key.Return) {
-                root.picked();
-                return accept;
-            }
-            reject
-        }
-    }
-
-    area := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { root.picked(); }
-
-        texts := VerticalLayout {
-            x: Rows.pad;
-            width: parent.width - check.width - 2 * Rows.pad - Theme.gap-m;
-            height: parent.height;
-            alignment: center;
-            spacing: 4px;
-
-            Text {
-                text: root.device.item.text;
-                color: Theme.c.text;
-                font-size: Rows.text;
-                wrap: word-wrap;
-            }
-
-            if root.device.item.detail != "" || root.device.preview: HorizontalLayout {
-                alignment: start;
-                spacing: 6px;
-
-                if root.device.item.detail != "": Text {
-                    text: root.device.item.detail;
-                    color: Theme.c.text-muted;
-                    font-size: Theme.text-m;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-
-                VerticalLayout {
-                    alignment: center;
-                    Tag { value: root.device.item.rate; kind: "rate"; }
-                }
-
-                VerticalLayout {
-                    alignment: center;
-                    Tag { value: root.device.item.tag; kind: root.device.item.tag-kind; }
-                }
-
-                VerticalLayout {
-                    alignment: center;
-                    Tag { value: root.device.item.aspect; kind: "aspect"; }
-                }
-
-                if root.device.preview: VerticalLayout {
-                    alignment: center;
-                    Tag { value: @tr("Preview"); kind: "rate"; }
-                }
-            }
-        }
-
-        check := Image {
-            x: parent.width - self.width - Rows.pad;
-            y: (parent.height - self.height) / 2;
-            width: 20px;
-            height: 20px;
-            source: @image-url("../assets/icons/check.svg");
-            colorize: Theme.c.accent-text;
-            visible: root.device.item.checked;
-            accessible-role: none;
-        }
-    }
-
-    FocusRing {
-        focused: focus.has-focus;
-        radius: Theme.radius-s;
-        offset: -Theme.focus-ring;
-    }
-}
 
 // The measures of the Screens and Windows grids (the mockup page): three columns, the cards'
 // padding and gaps, the image box (16:9; an image of another aspect is fitted inside it).
@@ -1815,6 +1701,8 @@ export component RecordPanel inherits PanelShell {
 
                 for device[index] in Record.devices: DeviceRow {
                     device: device;
+                    flagged: Record.devices-flag;
+                    unflag => { Record.devices-flag = false; }
                     enabled: root.choices-enabled;
                     last: index == Record.devices.length - 1;
                     picked => { Record.device-picked(index); }

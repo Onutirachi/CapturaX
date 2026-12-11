@@ -8,7 +8,7 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041, T034. Nothing is pushed.
+task's commit.** Done in the batch so far: T079, T039, T041, T034, T031. Nothing is pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
 
@@ -40,6 +40,19 @@ task's commit.** Done in the batch so far: T079, T039, T041, T034. Nothing is pu
   lit. pt-BR: Transmissão, Porta, Endereço público, "IP ou nome, ex.: eu.duckdns.org". Rendered
   with slint-viewer (`target/t034/`); an untracked `app/ui/previews/tmp-*.slint` is excluded in
   `.git/info/exclude` for such renders.
+- T031: `app/src/panel_common.rs` (NEW: `DeviceRow`, `device_rows(devices, preview, chosen,
+  mode)`, `device_choice`), record_panel.rs builds on it (re-exports both, behavior and tests
+  unchanged). `app/src/stream_panel.rs` (NEW, pure): `device_rows` from `[live]` (every device
+  with the **preview's stored mode**, the mode the live opens it in; chosen `live.device` or the
+  preview's when empty; none for a screen source), 4 tests. Slint: `RecordDevice` and `DeviceRow`
+  moved to `components/device-rows.slint` (the row takes `flagged` and calls `unflag`;
+  record-panel.slint re-exports `RecordDevice`); stream-panel.slint Source: `Tabs` with
+  **Devices** only, the device list, "No devices" as Record's; `Stream.devices`,
+  `device-picked`, `devices-flag` (lit by "No source to stream"'s **Choose source**, as
+  recording FR-035b; cleared on hover and when the panel closes). `app/src/app/stream_rows.rs`
+  (NEW): `StreamRows`, `show_stream_devices` (called from `show_record_devices`, which runs on
+  the same events), `pick_stream_device` (saves `live.source = device`, `live.device`; nothing
+  locks). The preview file has sample devices and a No devices switch (`target/t031/`).
 
 ## Done in the session before (2026-12-11, US1: T030)
 
