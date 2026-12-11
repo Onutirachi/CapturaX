@@ -5,10 +5,38 @@
 ## State
 
 Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011, T012,
-T013, T016, T017, T019, T020 and T021 are built and committed (pure, nothing wired). Nothing is
-pushed.
+T013, T014, T016, T017, T019, T020 and T021 are built and committed (nothing wired to the live
+yet). Nothing is pushed.
 
-## Done in the last session (2026-12-10, Phase 2: T013)
+## Done in the last session (2026-12-10, Phase 2: T014)
+
+- T014: `crates/record/src/pipeline.rs` `Plan` gains `output: Output` (`File(PathBuf)` |
+  `Stream { on_bytes: OnBytes }`; `Output::file()`), `tracks: Tracks` (`Separate` | `MixOnly`),
+  `audio_kbps` (`RECORDING_AUDIO_KBPS` 160, `LIVE_AUDIO_KBPS` 128), `input_size` and `live`
+  (contracts/live.md updated with the alias, `file()` and the constants).
+  - `Stream`: `isofmp4mux fragment-duration=1 s chunk-duration=100 ms ! appsink sync=false`
+    with a `new_sample` callback; the AAC branch gains `aacparse` (`isofmp4mux` takes only parsed
+    AAC); the muxer's pads are `sink_%u`. `Started` = the first bytes in `on_bytes` (the init
+    segment, which `isofmp4mux` writes with the first chunk); no `Size`; `stats().size` = bytes
+    given to `on_bytes`.
+  - `MixOnly`: each source `input ! volume ! audiomixer`, one AAC track without `taginject`.
+  - `input_size`: system memory `videoconvert ! videoscale add-borders=true n-threads=0 !
+    caps(output size, PAR 1/1)`; D3D12 `d3d12convert add-borders=true ! caps(D3D12, NV12, output
+    size)` then, for an encoder without D3D12 input, `d3d12download ! videoconvert ! caps`.
+  - App callers use `Output::File` (`recording::file(&plan)` for the path); behavior unchanged.
+- Checked with a throwaway test (not kept; T015 writes the real ones), x264, 1080p30 from a
+  960×720 input, two sources, `MixOnly`, `live`: `ftyp`, `moov`, `styp`, then `moof`/`mdat`
+  ~every 100 ms (27 in 3 s); `Started` 170–180 ms after zero; `Finished` 9–21 ms after `stop()`;
+  one H.264 1920×1080 track and one AAC track; the frame has black side borders. The D3D12 chain
+  negotiates with `gst-launch` (NVENC in D3D12 memory, AMF through the download).
+- README: Arch / CachyOS packages gain `gst-plugin-isobmff`. Ubuntu and Debian package no build
+  of it (packages.ubuntu.com and packages.debian.org, by file `libgstisobmff.so` and
+  `libgstfmp4.so`, resolute, noble, sid, trixie): the README says to build the crate from
+  gst-plugins-rs (`cargo cinstall`).
+- fmt, clippy and `cargo test --workspace` pass on Windows; clippy and the record and app tests
+  pass on CachyOS.
+
+## Done the session before (2026-12-10, Phase 2: T013)
 
 - Probe P2b (measurements/probes.md): key frames through `isofmp4mux` with the encoder's GOP at
   1 s and 2 s, 1080p, 20 s, on NVENC, AMF, x264, D3D12, OpenH264 (Windows) and NVENC, x264
@@ -171,6 +199,6 @@ pushed.
 1. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
    Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
    (P6, captures the screen) in the same sitting if possible.
-2. Phase 2: T014 (stream output in `crates/record`) is unblocked (T004, T012, T013 done), then
-   T015. T018 (server core) waits for T007 (P3); T022 (which settles the key cap above) after
+2. Phase 2: T015 (stream output tests in crates/record/tests/pipeline.rs, and the committed
+   `crates/live/tests/data/stream-x264.mp4` from the `Recorder`'s output). T018 (server core) waits for T007 (P3); T022 (which settles the key cap above) after
    T018.
