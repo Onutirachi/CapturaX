@@ -10,3 +10,7 @@ publish.workspace = true
 httparse.workspace = true
 getrandom.workspace = true
 log.workspace = true
+
+[dev-dependencies]
+# Bind before connect: connections from several loopback addresses (the 64-connection total).
+socket2.workspace = true
