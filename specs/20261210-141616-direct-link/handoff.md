@@ -6,9 +6,45 @@
 
 Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and committed; the live
 runs end to end but has no source yet (every Go live is refused with "No source to stream" until
-T030). Nothing is pushed.
+T030). US1 started: T027, T028, T029, T036 built and committed (pure or platform, nothing wired
+into the app yet). Nothing is pushed.
 
-## Done in the last session (2026-12-11, Phase 2: T026)
+## Done in the last session (2026-12-11, US1: T027, T028, T029, T036)
+
+- T027: `crates/platform/src/net.rs` `local_ipv4()`, `global_ipv6()` and the pure parts
+  (`default_route_interface` for `/proc/net/route`, lowest metric among the default routes up;
+  `parse_if_inet6`; `windows_ipv6_entry`; `pick_ipv4` skips loopback, `169.254/16`, unspecified;
+  `pick_ipv6` stable first, never Teredo `2001::/32` or 6to4 `2002::/16`), tested with P5's dumps.
+  Windows (`windows/net.rs`): `GetBestRoute2` to `0.0.0.0` → interface index → that adapter's IPv4
+  from `GetAdaptersAddresses`; IPv6 from adapters up and not tunnels. `windows-sys` gains
+  `Win32_NetworkManagement_Ndis`. Linux (`linux/net.rs`): `/proc/net/route` + `getifaddrs`,
+  `/proc/net/if_inet6`. Real calls: Windows 192.168.0.10, CachyOS 192.168.0.30, no global IPv6 on
+  either (contracts/platform.md updated).
+- T028: `crates/live/src/stun.rs` (`SERVERS`, `WAIT` 1 s, `request`, `mapped_address`,
+  `public_ipv4`; private `ask` ignores stray datagrams and other transactions). Tested with RFC
+  5769's sample answers (IPv4 and IPv6), built answers and a fake server on loopback. An ignored
+  test `the_public_servers_answer` asks both real servers (run once: both answered in ~10 ms).
+- T029: `crates/live/src/links.rs` (`Found`, `RouterFound`, `Mapping`, `Path`, `Tag`, `Card`,
+  `CardAction`, `Link::url`, `links`, `is_cgnat`, `valid_public_address`), every row tested.
+  Readings taken (data-model.md "Link" and contracts/live.md updated): router rows fall back to
+  STUN's address when the router gives none or `0.0.0.0`; UPnP off ignores a router found
+  earlier; Local always listed, Copy off without an address; `valid_public_address("")` false (the
+  settings treat empty as no address); host names: labels 1–63 of letters, digits, inner hyphens,
+  ≤ 253, last label not all digits, no trailing dot.
+- T036: `viewer/src/lang.ts` (`pickLanguage`: the first Portuguese or English of the list, else
+  en; `loadTexts`, `text`), `viewer/src/screens.ts` (pure `step`/`screen`/`view`: inputs `state`,
+  `playing`, `stalled`, `full`, `unlocked`, `unsupported`; `ended` and `unsupported` final;
+  `restarting` and `connecting` keep the last frame under a spinner), `viewer/src/main.ts`
+  (language, texts into `data-text`/`data-label`, `feed(input)` draws; T037 feeds it),
+  index.html (video, spinner, message, the password form with both logos and Tabler's lock),
+  style.css (the app's tones, light and dark, the message and spinner on the info bubble tone
+  over the last frame; no inline style, the CSP forbids it), texts in both JSON files, 16 Node
+  tests. Each screen rendered with headless Edge in both themes and looked at by the agent.
+- fmt, clippy (`-D warnings`) and the workspace tests pass on Windows (the app's tests in
+  `target/alt-test`: the app was open and held `capturax.exe`); clippy, the platform and live
+  tests and the boundary test pass on CachyOS (files copied over the pulled bundle, tree restored).
+
+## Done the session before (2026-12-11, Phase 2: T026)
 
 - T026: `app/src/app/streamer.rs` (`Lives`, `StreamUi`), the twin of recorder.rs. `StartServer`
   binds with `platform::net::listen` on `[streaming].port` and starts `Server` with `[live]`'s
@@ -483,5 +519,6 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. US1 (T079 anywhere after T026): T027, T028, T029, T036 in parallel (pure or platform, no UI), then T030 (the device
-   source: the first Go live with a real source).
+1. US1: T030 (the device source: the first Go live with a real source, needs the ezcap on
+   Windows), then T031–T035 on it; T037 (the player) can go in parallel and feeds `main.ts`'s
+   `feed`; T079 anywhere after T026.
