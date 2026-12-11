@@ -315,8 +315,8 @@ impl App {
             password: settings.live.password.clone(),
             viewer_limit: settings.live.viewer_limit,
             look: live::look(&settings.preview),
-            // `/api/time` comes with T042.
-            debug_time: false,
+            // The delay measurement aid's `/api/time` (research R18, quickstart SC-004).
+            debug_time: std::env::var_os("CAPTURAX_LIVE_DEBUG").is_some_and(|value| value == "1"),
         };
         let server = Server::start(listener, config, move |event| {
             let _ = proxy.send_event(UserEvent::LiveServer { serial, event });

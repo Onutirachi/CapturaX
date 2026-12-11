@@ -173,6 +173,11 @@ Developer options (`--help` lists every option):
 | `--present-log <FILE>` | Writes one line per acquire, present and window event, to match against PresentMon |
 | `--backend`, `--present` | Force the graphics backend (`dx12`, `vulkan`, `gl`) or the present mode |
 
+To measure a live's delay, start the app with `CAPTURAX_LIVE_DEBUG=1` and open the viewer page with
+`?debug` (for example `http://192.168.0.10:8787/?debug`): an overlay shows the PC's time synced
+with the app, the buffer ahead, the playback rate and the frame counts. `?hls` forces the HLS
+fallback.
+
 ### GPU performance request (Linux, NVIDIA)
 
 At its default clocks an NVIDIA GPU on Linux adds several milliseconds to every frame. While

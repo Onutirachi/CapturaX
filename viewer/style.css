@@ -337,3 +337,16 @@ body[data-full="off"] .full-exit {
 body[data-ambient="on"] #light {
   color: var(--accent);
 }
+
+/* The delay measurement aid (`?debug`, research R18): large enough to read on a photo. */
+.debug {
+  align-self: start;
+  justify-self: start;
+  margin: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--info-bubble);
+  color: var(--info-text);
+  font: 600 28px/1.25 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  pointer-events: none;
+}

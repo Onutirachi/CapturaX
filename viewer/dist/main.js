@@ -4,6 +4,7 @@
 // controls and the app's look (FR-026, FR-027) around the video.
 import { Ambient } from "./ambient.js";
 import { startControls } from "./controls.js";
+import { startDebug } from "./debug.js";
 import { loadTexts, pickLanguage, text } from "./lang.js";
 import { defaultLook, fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
@@ -179,6 +180,7 @@ async function main() {
     window.addEventListener("resize", fitVideo);
     fitVideo();
     startControls(texts, new Ambient(element("ambient"), video));
+    void startDebug(video);
     await connect();
 }
 void main();

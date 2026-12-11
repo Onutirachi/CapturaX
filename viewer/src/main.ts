@@ -5,6 +5,7 @@
 
 import { Ambient } from "./ambient.js";
 import { startControls } from "./controls.js";
+import { startDebug } from "./debug.js";
 import { loadTexts, pickLanguage, text, type Texts } from "./lang.js";
 import { defaultLook, fitBox, readLook, type Look } from "./look.js";
 import { Player } from "./player.js";
@@ -193,6 +194,7 @@ async function main(): Promise<void> {
   window.addEventListener("resize", fitVideo);
   fitVideo();
   startControls(texts, new Ambient(element<HTMLCanvasElement>("ambient"), video));
+  void startDebug(video);
   await connect();
 }
 

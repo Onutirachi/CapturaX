@@ -5,11 +5,13 @@
 ## State
 
 Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and committed. US1:
-T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
-T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
-maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033, T035, T040, T037, T038. Nothing is
-pushed.
+T027–T042 and T079 built and committed locally (the unattended batch of 2026-12-11: T079,
+T039, T041, T034, T031, T032, T033, T035, T040, T037, T038, T042, one commit per task after
+fmt, clippy and tests). fmt, clippy (`-D warnings`), `cargo test --workspace` and the 30 Node
+tests pass on Windows and on CachyOS (fast-forwarded there from a bundle to d9a0ba5). Nothing
+is pushed. **Nothing of the batch has been seen running in the app yet**: the GUI was not
+started on Windows (a foreground test); the viewer page was checked in headless Edge against the
+real server. T043 (maintainer) is next.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
 
@@ -151,6 +153,16 @@ pushed.
   texts, SVGs, API ≈ 17): `every_static_route_has_its_type_on_both_families` (2 requests a path)
   hit 429, so it pauses every 7 paths (folded in here). A reload within the same second could
   get a 429 on a module: worth a look in T043 (F5 twice quickly).
+- T042: `CAPTURAX_LIVE_DEBUG=1` sets `Config.debug_time` in `start_server` (README's developer
+  options gained a paragraph on it and `?hls`). `viewer/src/debug.ts`: only with `?debug`, 1.5 s
+  after the load (its 5 requests stay out of the load's second, see T038's rate finding), 5
+  round trips to `/api/time` (100 ms apart), `bestOffset` (the shortest trip, the PC's time at
+  its middle) and `clockText` (`HH:MM:SS.mmm`), tested; any failure (404 without the variable)
+  leaves the overlay hidden. The overlay (`<pre id="debug">`, 28 px monospace on the info
+  bubble tone, top left): the PC's time each frame, ahead and rate, `getVideoPlaybackQuality`
+  frames and dropped; labels not translated (a measuring aid). Checked in headless Edge against
+  the real server with `debug_time` on: the PC's time matches the page's own on the same PC.
+  30 Node tests.
 
 ## Done in the session before (2026-12-11, US1: T030)
 
@@ -704,6 +716,11 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. US1: T031–T035 on T030 (T031 Source/Devices, T032 Audio, T033 Quality: its list offers only
-   the device's own modes, the ezcap on Windows has 1280x720@60 but no 1280x720@30); T037 (the
-   player) can go in parallel and feeds `main.ts`'s `feed`; T079 anywhere after T026.
+1. T043 with the maintainer (one sitting; the list given in the chat of 2026-12-11 follows
+   tasks.md's T043): Stream panel (Source, Audio with the paired input added once, Quality,
+   Access's link, tags, card and Copy, Streaming settings rows lit), Go live, the LIVE bubble and
+   its menu, the viewer page on the iPhone (mobile data, the hand-forwarded port) and on the
+   CachyOS PC's browser (local network), viewer sounds, Stop and "Live ended", `?hls`, a quick
+   double reload (the 30 requests/s limit, T038's finding). Fold every finding into the task's
+   commit; then the same on CachyOS by the agent over SSH before the ezcap moves.
+2. Then US2 (T044 on).
