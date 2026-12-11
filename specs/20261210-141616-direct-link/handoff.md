@@ -8,7 +8,7 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041. Nothing is pushed.
+task's commit.** Done in the batch so far: T079, T039, T041, T034. Nothing is pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
 
@@ -27,6 +27,19 @@ task's commit.** Done in the batch so far: T079, T039, T041. Nothing is pushed.
   `App::print_live_stats` beside `print_record_stats` in the main loop; the live's `Running`
   keeps `RecordPlan::new("device", …)` with `--stats` (`src` follows the source with T046);
   `lives.inputs` now `(index, TapId)` for the ratios; `live_tap_dropped` in live_device.rs.
+- T034: settings-panel.slint `Category.streaming` (`broadcast` icon, before About), a
+  `FieldRow` (name + field; red border while a typed value is refused; Enter or leaving the
+  field saves a valid value or puts the last valid one back; `flag-index` against
+  `Prefs.streaming-flag`, 0 Port, 1 Public address, cleared on hover and when the panel closes).
+  Port: number field 96 px, 1024–65535 checked in Slint. Public address: 280 px, placeholder,
+  checked by `app::public_address_valid` (empty, or `links::valid_public_address` **and**
+  `settings::is_public_address`: the file reader wants a dot in a name, so "localhost" is
+  refused rather than saved and dropped at the next start; tested). `SettingChange::StreamingPort`,
+  `PublicAddress` (SettingChange lost `Copy`). `streamer::StreamingRow` and
+  `App::open_streaming_settings(row)`: the notice's **Settings** opens Streaming with the Port row
+  lit. pt-BR: Transmissão, Porta, Endereço público, "IP ou nome, ex.: eu.duckdns.org". Rendered
+  with slint-viewer (`target/t034/`); an untracked `app/ui/previews/tmp-*.slint` is excluded in
+  `.git/info/exclude` for such renders.
 
 ## Done in the session before (2026-12-11, US1: T030)
 

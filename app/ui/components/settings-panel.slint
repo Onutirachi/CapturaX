@@ -44,7 +44,7 @@ export struct HotkeyRowData {
 }
 
 // Later specs add their categories here (F40), with their names in `CategoryItem`.
-export enum Category { general, appearance, preview, audio, folders, hotkeys, about }
+export enum Category { general, appearance, preview, audio, folders, hotkeys, streaming, about }
 
 export global Prefs {
     // The category shown: General when the panel opens from its button (main.slint sets it back
@@ -54,6 +54,16 @@ export global Prefs {
     // The folder row a notice's **Settings** lit (0 Screenshots, 1 Recordings, -1 none), until the
     // pointer passes over it or the panel closes (recording FR-035b).
     in-out property <int> folder-flag: -1;
+    // The Streaming row a notice's or an Access card's **Settings** lit (0 Port, 1 Public address,
+    // -1 none), until the pointer passes over it or the panel closes (direct link FR-013, FR-033).
+    in-out property <int> streaming-flag: -1;
+    // The Streaming category (direct link FR-030): the port and the Public address saved.
+    in property <int> streaming-port: 8787;
+    in property <string> public-address;
+    // Whether a typed Public address is an IPv4 address or a host name (empty is: no address).
+    pure callback public-address-valid(string) -> bool;
+    callback streaming-port-changed(int);
+    callback public-address-changed(string);
     in-out property <bool> start-fullscreen;
     in-out property <bool> keep-in-tray;
     in-out property <bool> start-with-system;
@@ -322,6 +332,112 @@ component SegmentedRow inherits Row {
             selected(index) => { root.selected(index); }
         }
     }
+}
+
+// A setting typed in a field (direct link FR-030): its name, the field at the right. A value
+// `valid` refuses shows the field red while typed; Enter or leaving the field reports a valid one
+// (`accepted`) or puts the last valid `value` back.
+component FieldRow inherits Row {
+    in property <string> text;
+    in property <string> value;
+    in property <string> placeholder;
+    in property <length> field-width: 200px;
+    in property <InputType> input-type: InputType.text;
+    // Its number for `Prefs.streaming-flag`.
+    in property <int> flag-index: -1;
+    pure callback valid(string) -> bool;
+    callback accepted(string);
+
+    property <bool> invalid;
+
+    function settle() {
+        if (input.text == root.value) {
+            root.invalid = false;
+        } else if (root.valid(input.text)) {
+            root.invalid = false;
+            root.accepted(input.text);
+        } else {
+            input.text = root.value;
+            root.invalid = false;
+        }
+    }
+
+    flagged: root.flag-index >= 0 && Prefs.streaming-flag == root.flag-index;
+    changed hovered => {
+        if (self.hovered && self.flagged) {
+            Prefs.streaming-flag = -1;
+        }
+    }
+
+    height: max(Rows.height, label.preferred-height + 2 * Theme.gap-m);
+    hovered: area.has-hover;
+
+    area := TouchArea {
+        clicked => { input.focus(); }
+
+        label := Text {
+            x: Rows.pad;
+            width: parent.width - field.width - 2 * Rows.pad - Theme.gap-m;
+            height: parent.height;
+            text: root.text;
+            color: Theme.c.text;
+            font-size: Rows.text;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+
+        field := Rectangle {
+            x: parent.width - self.width - Rows.pad;
+            y: (parent.height - self.height) / 2;
+            width: min(root.field-width, parent.width / 2);
+            height: 40px;
+            border-radius: 12px;
+            background: Theme.c.top;
+            border-width: root.invalid ? 2px : 0;
+            border-color: Theme.c.bad;
+
+            if input.text == "": Text {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.c.text-faint;
+                font-size: Theme.text-m;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            input := TextInput {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                text: root.value;
+                color: Theme.c.text;
+                font-size: Theme.text-m;
+                font-weight: 500;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: root.input-type;
+                accessible-label: root.text;
+                edited => { root.invalid = self.text != root.value && !root.valid(self.text); }
+                accepted => { root.settle(); }
+                changed has-focus => {
+                    if (!self.has-focus) {
+                        root.settle();
+                    }
+                }
+            }
+
+            FocusRing {
+                focused: input.has-focus;
+                radius: 12px;
+            }
+        }
+    }
+
+    // A new value from Rust replaces what was typed.
+    changed value => { input.text = root.value; }
 }
 
 // The Audio category's heading: its name with the line under it.
@@ -639,6 +755,7 @@ export component SettingsPanel inherits PanelShell {
         { id: Category.audio, icon: @image-url("../assets/icons/volume.svg") },
         { id: Category.folders, icon: @image-url("../assets/icons/folder.svg") },
         { id: Category.hotkeys, icon: @image-url("../assets/icons/keyboard.svg") },
+        { id: Category.streaming, icon: @image-url("../assets/icons/broadcast.svg") },
         { id: Category.about, icon: @image-url("../assets/icons/info_circle.svg") },
     ] : [
         { id: Category.general, icon: @image-url("../assets/icons/adjustments_horizontal.svg") },
@@ -646,6 +763,7 @@ export component SettingsPanel inherits PanelShell {
         { id: Category.preview, icon: @image-url("../assets/icons/device_tv.svg") },
         { id: Category.folders, icon: @image-url("../assets/icons/folder.svg") },
         { id: Category.hotkeys, icon: @image-url("../assets/icons/keyboard.svg") },
+        { id: Category.streaming, icon: @image-url("../assets/icons/broadcast.svg") },
         { id: Category.about, icon: @image-url("../assets/icons/info_circle.svg") },
     ];
     // A recording ends when its row goes away (FR-016).
@@ -667,6 +785,7 @@ export component SettingsPanel inherits PanelShell {
             : root.categories[index].id == Category.audio ? @tr("Audio")
             : root.categories[index].id == Category.folders ? @tr("Folders")
             : root.categories[index].id == Category.hotkeys ? @tr("Hotkeys")
+            : root.categories[index].id == Category.streaming ? @tr("Streaming")
             : @tr("About")
     }
     category-selected(index) => { root.categories[index].id == root.category }
@@ -883,6 +1002,31 @@ export component SettingsPanel inherits PanelShell {
                     clear => { Prefs.hotkey-clear(row.action); }
                     reset => { Prefs.hotkey-reset(row.action); }
                 }
+            }
+
+            // Port 1024–65535 (the UPnP switch comes in US3, the lock in US4).
+            if root.category == Category.streaming: FieldRow {
+                text: @tr("Port");
+                flag-index: 0;
+                field-width: 96px;
+                input-type: InputType.number;
+                value: Prefs.streaming-port;
+                valid(text) => {
+                    text.is-float() && text.to-float() == Math.round(text.to-float())
+                        && text.to-float() >= 1024 && text.to-float() <= 65535
+                }
+                accepted(text) => { Prefs.streaming-port-changed(text.to-float()); }
+            }
+
+            if root.category == Category.streaming: FieldRow {
+                text: @tr("Public address");
+                last: true;
+                flag-index: 1;
+                field-width: 280px;
+                placeholder: @tr("IP or name, e.g. me.duckdns.org");
+                value: Prefs.public-address;
+                valid(text) => { Prefs.public-address-valid(text) }
+                accepted(text) => { Prefs.public-address-changed(text); }
             }
 
             if root.category == Category.about: VerticalLayout {

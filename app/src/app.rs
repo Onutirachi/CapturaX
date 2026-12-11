@@ -37,6 +37,8 @@ use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
 use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 
+use streamer::StreamingRow;
+
 mod device_source;
 mod live_device;
 mod record_audio;
@@ -354,7 +356,7 @@ pub enum FolderUi {
 }
 
 /// A change made in the settings panel.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum SettingChange {
     /// `auto` or a code from `i18n::LANGUAGES`.
     Language(&'static str),
@@ -397,6 +399,17 @@ pub enum SettingChange {
     RecordCategory(settings::RecordCategory),
     /// The Stream panel's category, opened next time (direct link FR-003).
     LiveCategory(settings::LiveCategory),
+    /// The Streaming category's Port, 1024–65535 (direct link FR-030).
+    StreamingPort(u16),
+    /// The Streaming category's Public address: empty or valid ([`public_address_valid`]).
+    PublicAddress(String),
+}
+
+/// Whether the Public address field takes `text` (direct link FR-030): empty (no address), or an
+/// IPv4 address or a host name by the link rules that the settings file also reads back (it wants a
+/// dot in a name).
+pub fn public_address_valid(text: &str) -> bool {
+    text.is_empty() || (::live::links::valid_public_address(text) && settings::is_public_address(text))
 }
 
 /// What the UI asks the window to do.
@@ -2640,13 +2653,31 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
         };
         on(UserEvent::Setting(SettingChange::Shadow(shadow)));
     });
+    let on = send.clone();
     prefs.on_presentation_changed(move |index| {
         let presentation = if index == 1 {
             settings::Presentation::FollowMonitor
         } else {
             settings::Presentation::LowestLatency
         };
-        send(UserEvent::Setting(SettingChange::Presentation(presentation)));
+        on(UserEvent::Setting(SettingChange::Presentation(presentation)));
+    });
+    // Streaming (direct link FR-030): the field checks the address as it is typed.
+    let streaming = store.get().streaming;
+    prefs.set_streaming_port(i32::from(streaming.port));
+    prefs.set_public_address(streaming.public_address.into());
+    prefs.on_public_address_valid(|text| public_address_valid(&text));
+    let on = send.clone();
+    prefs.on_streaming_port_changed(move |port| {
+        if let Ok(port) = u16::try_from(port).map(|p| p.max(*settings::STREAMING_PORTS.start())) {
+            on(UserEvent::Setting(SettingChange::StreamingPort(port)));
+        }
+    });
+    prefs.on_public_address_changed(move |text| {
+        let text = text.trim().to_owned();
+        if public_address_valid(&text) {
+            send(UserEvent::Setting(SettingChange::PublicAddress(text)));
+        }
     });
 }
 
@@ -3031,10 +3062,8 @@ impl ApplicationHandler<UserEvent> for App {
                     if system {
                         self.show_window(event_loop);
                     }
-                    // The settings panel; T034 opens it on Streaming with the Port row lit
-                    // (direct link FR-033).
-                    self.ui.app.set_settings_open(true);
-                    self.request_redraw();
+                    // The settings on Streaming with the Port row lit (direct link FR-033).
+                    self.open_streaming_settings(StreamingRow::Port);
                 }
                 NoticeAction::LiveSource => {
                     if system {
@@ -3063,6 +3092,17 @@ impl ApplicationHandler<UserEvent> for App {
                     self.apply_theme();
                 }
                 SettingChange::StartFullscreen(on) => self.store.update(|s| s.general.start_fullscreen = on),
+                SettingChange::StreamingPort(port) => {
+                    self.store.update(|s| s.streaming.port = port);
+                    self.ui.app.global::<Prefs>().set_streaming_port(i32::from(port));
+                }
+                SettingChange::PublicAddress(address) => {
+                    self.ui
+                        .app
+                        .global::<Prefs>()
+                        .set_public_address(address.as_str().into());
+                    self.store.update(|s| s.streaming.public_address = address);
+                }
                 SettingChange::NotificationPosition(position) => {
                     self.store.update(|s| s.general.notification_position = position);
                     set_notification_position(&self.ui, position);
@@ -3638,4 +3678,28 @@ fn show_arrangement(app: &crate::ui::AppWindow, arrangement: &settings::Arrangem
     app.set_bubble_corner(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.corner)));
     app.set_bubble_rank(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.rank)));
     app.set_bubble_pinned(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.pinned)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_public_address_field_takes_what_the_file_reads_back() {
+        for text in ["", "203.0.113.7", "me.duckdns.org", "my-pc.example.com"] {
+            assert!(public_address_valid(text), "{text}");
+        }
+        // A name without a dot, a URL, a port, IPv6, a bad label or a numeric last label.
+        for text in [
+            "localhost",
+            "http://me.duckdns.org",
+            "me.duckdns.org:8787",
+            "2001:db8::1",
+            "-me.duckdns.org",
+            "1.2.3.4.5",
+            "me..org",
+        ] {
+            assert!(!public_address_valid(text), "{text}");
+        }
+    }
 }

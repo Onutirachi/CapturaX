@@ -276,6 +276,7 @@ export component AppWindow inherits Window {
             // It opens on General next time (Rust picks Folders for a notice's Settings).
             Prefs.settings-category = Category.general;
             Prefs.folder-flag = -1;
+            Prefs.streaming-flag = -1;
         }
         if (!self.settings-open && !root.record-open && !root.stream-open && Input.keyboard) {
             root.reveal-chrome();

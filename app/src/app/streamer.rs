@@ -22,7 +22,15 @@ use crate::live::{self, Command, Event, GoFrom, StopFrom};
 use crate::notices::EventNotice;
 use crate::recording::SourceVideo;
 use crate::stats::{LiveClock, LiveSample, RecordPlan};
-use crate::ui::Stream;
+use crate::ui::{Category, Prefs, Stream};
+
+/// A Streaming row the settings open lit (FR-013, FR-033): its `Prefs.streaming-flag`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamingRow {
+    Port = 0,
+    #[allow(dead_code)] // T035
+    PublicAddress = 1,
+}
 
 /// The Stream panel's footer buttons (FR-004).
 #[derive(Debug, Clone, Copy)]
@@ -69,6 +77,16 @@ pub struct Lives {
 }
 
 impl App {
+    /// The settings on Streaming with `row` lit until the pointer passes over it or the panel
+    /// closes (FR-013, FR-033); the panel takes the place of the Stream panel.
+    pub(super) fn open_streaming_settings(&mut self, row: StreamingRow) {
+        let prefs = Prefs::get(&self.ui.app);
+        prefs.set_settings_category(Category::Streaming);
+        prefs.set_streaming_flag(row as i32);
+        self.ui.app.set_settings_open(true);
+        self.request_redraw();
+    }
+
     pub(super) fn stream_ui(&mut self, ui: StreamUi) {
         match ui {
             StreamUi::GoLive => self.go_live(GoFrom::Panel),

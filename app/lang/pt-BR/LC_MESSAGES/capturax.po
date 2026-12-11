@@ -866,3 +866,15 @@ msgstr "AO VIVO"
 
 msgid "Viewers: {}"
 msgstr "Espectadores: {}"
+
+msgid "Streaming"
+msgstr "Transmissão"
+
+msgid "Port"
+msgstr "Porta"
+
+msgid "Public address"
+msgstr "Endereço público"
+
+msgid "IP or name, e.g. me.duckdns.org"
+msgstr "IP ou nome, ex.: eu.duckdns.org"
