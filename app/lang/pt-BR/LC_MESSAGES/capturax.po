@@ -824,3 +824,21 @@ msgstr "Parar gravação"
 msgctxt "taskbar"
 msgid "Recording"
 msgstr "Gravando"
+
+msgid "Live"
+msgstr "Ao vivo"
+
+msgid "Stream"
+msgstr "Transmissão"
+
+msgid "Access"
+msgstr "Acesso"
+
+msgid "Go live"
+msgstr "Entrar ao vivo"
+
+msgid "LIVE"
+msgstr "AO VIVO"
+
+msgid "Viewers: {}"
+msgstr "Espectadores: {}"

@@ -1,0 +1,116 @@
+// The Stream panel for `slint-viewer` (not built into the app), at its full size and in the compact
+// layout, over a video stand-in, with the dock's Live button beside them (toggled red while live).
+// The buttons switch the live on and off, the start under way, the viewer count and the theme.
+// Sample texts are plain strings: previews are left out of the translation check.
+import { Theme } from "../theme.slint";
+import { StreamPanel, Stream } from "../components/stream-panel.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { TooltipLayer, Side } from "../components/tooltip.slint";
+import "../assets/fonts/Inter.ttf";
+
+component Switch inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 170px;
+    height: 32px;
+    border-radius: 8px;
+    background: area.has-hover ? #3060c0 : #2050a0;
+    Text {
+        text: root.label;
+        color: white;
+        font-size: 13px;
+    }
+    area := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component StreamPanelPreview inherits Window {
+    title: "Stream panel preview";
+    property <bool> open: true;
+
+    default-font-family: Theme.font;
+    preferred-width: 1460px;
+    preferred-height: 640px;
+    background: Theme.c.deep;
+
+    Rectangle {
+        x: 16px;
+        y: 56px;
+        width: 800px;
+        height: 568px;
+        background: #3b5f8a;
+        Rectangle { background: Theme.c.scrim; }
+        StreamPanel {
+            x: 20px;
+            y: 24px;
+            width: 760px;
+            height: 520px;
+            close => { debug("close"); }
+        }
+    }
+
+    Rectangle {
+        x: 832px;
+        y: 56px;
+        width: 520px;
+        height: 400px;
+        background: #3b5f8a;
+        Rectangle { background: Theme.c.scrim; }
+        StreamPanel {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            compact: true;
+            close => { debug("close"); }
+        }
+    }
+
+    VerticalLayout {
+        x: 1368px;
+        y: 56px;
+        alignment: start;
+        IconButton {
+            size: 48px;
+            icon: @image-url("../assets/icons/broadcast.svg");
+            tooltip: "Live";
+            tooltip-side: Side.left;
+            active: root.open || Stream.live;
+            danger: Stream.live;
+            clicked => { root.open = !root.open; }
+        }
+    }
+
+    HorizontalLayout {
+        x: 16px;
+        y: 12px;
+        spacing: 8px;
+        alignment: start;
+        Switch {
+            label: Stream.live ? "Stop live" : "Go live";
+            clicked => {
+                Stream.live = !Stream.live;
+                Stream.starting = false;
+                Stream.elapsed = "00:12:34";
+            }
+        }
+        Switch {
+            label: Stream.starting ? "Started" : "Starting";
+            clicked => { Stream.starting = !Stream.starting; }
+        }
+        Switch {
+            label: "Viewers: " + Stream.viewers;
+            clicked => { Stream.viewers = Math.mod(Stream.viewers + 1, 12); }
+        }
+        Switch {
+            label: "Theme";
+            clicked => { Theme.dark = !Theme.dark; }
+        }
+    }
+
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}

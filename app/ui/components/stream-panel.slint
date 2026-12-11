@@ -1,0 +1,186 @@
+// The Stream panel (direct link FR-001, FR-003, FR-004), on the panel shell (panel-shell.slint):
+// opened and closed by the right dock's Live button, also while live, and closed with Esc, its
+// close control or a click outside it, like the settings and Record panels; only one of the three
+// is open at a time (main.slint). The broadcast icon and "Stream" top its column, then Source,
+// Audio, Quality and Access; it opens on the last category used (`live.category`). The
+// categories' contents come with the stories; the footer holds Go live, or during a live the red
+// LIVE tag, the time and the viewers, and Stop, as 44 px icon buttons. Opening it opens no device
+// or capture (FR-003). Its state lives in the global `Stream`, set by Rust.
+import { Theme } from "../theme.slint";
+import { PanelShell } from "panel-shell.slint";
+import { IconButton } from "icon-button.slint";
+import { Tag } from "tag.slint";
+
+export enum StreamCategory { source, audio, quality, access }
+
+export global Stream {
+    // The category shown, the last one used: set by Rust at start from `live.category` and
+    // changed here, each change reported to Rust, which saves it.
+    in-out property <StreamCategory> category: StreamCategory.source;
+    callback category-changed(StreamCategory);
+    // A live runs (from Live to its end): the footer shows its state and the dock's Live button
+    // shows red. Set by Rust from the live (in-out only for the preview file).
+    in-out property <bool> live;
+    // A start is under way (the server binding, the first frame awaited): **Go live** is grayed
+    // with the tooltip "Starting…" (FR-004). Set by Rust.
+    in-out property <bool> starting;
+    // The footer during a live, set by Rust each second: the elapsed time (`HH:MM:SS`) and the
+    // number of viewers.
+    in-out property <string> elapsed: "00:00:00";
+    in-out property <int> viewers;
+    callback go-live();
+    callback stop();
+}
+
+export component StreamPanel inherits PanelShell {
+    // The footer under the content: padding 10 px above and 18 px below a 44 px button.
+    property <length> footer-height: 72px;
+    // The space between the close control and the footer, where each category's content goes.
+    property <length> area-height: root.height - root.content-y - root.footer-height;
+
+    icon: @image-url("../assets/icons/broadcast.svg");
+    title: @tr("Stream");
+    category-count: 4;
+    category-icon(index) => {
+        index == 0 ? @image-url("../assets/icons/video.svg")
+            : index == 1 ? @image-url("../assets/icons/volume.svg")
+            : index == 2 ? @image-url("../assets/icons/adjustments_horizontal.svg")
+            : @image-url("../assets/icons/world.svg")
+    }
+    category-name(index) => {
+        index == 0 ? @tr("Source") : index == 1 ? @tr("Audio") : index == 2 ? @tr("Quality") : @tr("Access")
+    }
+    category-selected(index) => { root.category-at(index) == Stream.category }
+    category-chosen(index) => {
+        if (root.category-at(index) != Stream.category) {
+            Stream.category = root.category-at(index);
+            Stream.category-changed(Stream.category);
+        }
+    }
+
+    pure function category-at(index: int) -> StreamCategory {
+        index == 0 ? StreamCategory.source
+            : index == 1 ? StreamCategory.audio
+            : index == 2 ? StreamCategory.quality
+            : StreamCategory.access
+    }
+
+    // Each category's content area (US1 to US4 fill them).
+    Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Stream.category == StreamCategory.source;
+    }
+
+    Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Stream.category == StreamCategory.audio;
+    }
+
+    Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Stream.category == StreamCategory.quality;
+    }
+
+    Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Stream.category == StreamCategory.access;
+    }
+
+    // The footer (FR-004): Go live at the right when idle; during a live the red LIVE tag, the
+    // time and an eye with the viewers at the left, Stop at the right.
+    HorizontalLayout {
+        x: 0;
+        y: root.height - root.footer-height;
+        width: root.content-width;
+        height: root.footer-height;
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 10px;
+        padding-bottom: 18px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            alignment: start;
+
+            if Stream.live: VerticalLayout {
+                alignment: center;
+                Tag {
+                    value: @tr("LIVE");
+                    kind: "live";
+                }
+            }
+
+            if Stream.live: Text {
+                text: Stream.elapsed;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                vertical-alignment: center;
+            }
+
+            if Stream.live: HorizontalLayout {
+                spacing: 4px;
+                padding-left: 4px;
+                accessible-role: text;
+                accessible-label: @tr("Viewers: {}", Stream.viewers);
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 18px;
+                        height: 18px;
+                        source: @image-url("../assets/icons/eye.svg");
+                        colorize: Theme.c.text-muted;
+                        accessible-role: none;
+                    }
+                }
+
+                Text {
+                    text: Stream.viewers;
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+
+            if Stream.live: IconButton {
+                icon: @image-url("../assets/icons/player_stop.svg");
+                tooltip: @tr("Stop");
+                active: true;
+                danger: true;
+                filled: true;
+                clicked => { Stream.stop(); }
+            }
+
+            if !Stream.live: IconButton {
+                icon: @image-url("../assets/icons/player_play.svg");
+                tooltip: Stream.starting ? @tr("Starting…") : @tr("Go live");
+                active: !Stream.starting;
+                primary: true;
+                filled: true;
+                fill: Theme.c.top;
+                enabled: !Stream.starting;
+                clicked => { Stream.go-live(); }
+            }
+        }
+    }
+}

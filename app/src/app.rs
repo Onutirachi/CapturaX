@@ -30,8 +30,8 @@ use crate::sound::Sound;
 use crate::sources::Consumer;
 use crate::theme::{self, SystemTheme};
 use crate::ui::{
-    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, RecordDevice, Texts,
-    Theme as UiTheme, Ui, WindowState,
+    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, RecordDevice, Stream,
+    StreamCategory, Texts, Theme as UiTheme, Ui, WindowState,
 };
 use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
@@ -378,6 +378,8 @@ pub enum SettingChange {
     },
     /// The Record panel's category, opened next time (recording FR-002).
     RecordCategory(settings::RecordCategory),
+    /// The Stream panel's category, opened next time (direct link FR-003).
+    LiveCategory(settings::LiveCategory),
 }
 
 /// What the UI asks the window to do.
@@ -662,6 +664,8 @@ impl App {
         ui.app.on_audio_picked(move |index| on(UserEvent::AudioPicked(index)));
         let on = send.clone();
         bind_record(&ui, &store, on);
+        let on = send.clone();
+        bind_stream(&ui, &store, on);
         bind_prefs(&ui, &store, send);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
@@ -2324,12 +2328,14 @@ impl App {
                 if !open && self.close_record_sheet() {
                     return true;
                 }
-                let panel = self.ui.app.get_settings_open() || self.ui.app.get_record_open();
+                let panel =
+                    self.ui.app.get_settings_open() || self.ui.app.get_record_open() || self.ui.app.get_stream_open();
                 match frame::escape(open, panel, w.fullscreen().is_some()) {
                     Escape::ToSlint | Escape::Nothing => false,
                     Escape::ClosePanel => {
                         self.ui.app.set_settings_open(false);
                         self.ui.app.set_record_open(false);
+                        self.ui.app.set_stream_open(false);
                         true
                     }
                     Escape::LeaveFullscreen => {
@@ -2615,6 +2621,27 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
             settings::Presentation::LowestLatency
         };
         send(UserEvent::Setting(SettingChange::Presentation(presentation)));
+    });
+}
+
+/// The Stream panel's state (direct link FR-003): the last category used, Source the first time,
+/// its changes saved. Opening the panel opens no device or capture.
+fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + 'static) {
+    let stream = ui.app.global::<Stream>();
+    stream.set_category(match store.get().live.category {
+        settings::LiveCategory::Source => StreamCategory::Source,
+        settings::LiveCategory::Audio => StreamCategory::Audio,
+        settings::LiveCategory::Quality => StreamCategory::Quality,
+        settings::LiveCategory::Access => StreamCategory::Access,
+    });
+    stream.on_category_changed(move |category| {
+        let category = match category {
+            StreamCategory::Source => settings::LiveCategory::Source,
+            StreamCategory::Audio => settings::LiveCategory::Audio,
+            StreamCategory::Quality => settings::LiveCategory::Quality,
+            StreamCategory::Access => settings::LiveCategory::Access,
+        };
+        send(UserEvent::Setting(SettingChange::LiveCategory(category)));
     });
 }
 
@@ -3040,6 +3067,9 @@ impl ApplicationHandler<UserEvent> for App {
                 SettingChange::RecordCategory(category) => {
                     self.store.update(|s| s.recording.category = category);
                     self.show_record_quality();
+                }
+                SettingChange::LiveCategory(category) => {
+                    self.store.update(|s| s.live.category = category);
                 }
                 SettingChange::KeepInTray(on) => {
                     self.store.update(|s| s.general.keep_in_tray = on);
