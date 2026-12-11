@@ -1,0 +1,315 @@
+// The player (research R7, FR-024, FR-024b, FR-029): `ManagedMediaSource` (Safari 17.1+), else
+// `MediaSource`, when it supports the codecs of the stream's `X-Codecs` header: one `fetch` of
+// `/live.mp4` read as a stream into one SourceBuffer, the live edge kept by edge.ts. Else the
+// browser's own HLS on `/hls/live.m3u8`; `?hls` in the page's address forces it (quickstart
+// SC-004). Else the page says the browser cannot play the live. A read with no byte for 3 s, or
+// one that ends, is fetched again.
+
+import { PERIOD_MS, fresh, steer, type Edge } from "./edge.js";
+
+/** What the player tells the page (screens.ts's inputs). */
+export interface PlayerEvents {
+  /** The video shows frames. */
+  playing(): void;
+  /** The video stopped getting frames. */
+  stalled(): void;
+  /** The live is at its viewer limit (`403 {"full":true}`). */
+  full(): void;
+  /** No way to play the live in this browser. */
+  unsupported(): void;
+  /** The key was refused (`403` without `full`): a new one is needed. */
+  refused(): void;
+}
+
+/** No byte for this long restarts the read. */
+const STALL_MS = 3000;
+/** A failed fetch is tried again after this long. */
+const RETRY_MS = 1000;
+
+type MediaSourceClass = typeof MediaSource;
+
+/** `ManagedMediaSource` where the browser has it, else `MediaSource`, else null. */
+function mediaSourceClass(): MediaSourceClass | null {
+  const managed = (window as unknown as { ManagedMediaSource?: MediaSourceClass }).ManagedMediaSource;
+  if (managed !== undefined) {
+    return managed;
+  }
+  return typeof MediaSource === "undefined" ? null : MediaSource;
+}
+
+/** The type `isTypeSupported` and `addSourceBuffer` take for the header's codecs. */
+export function mimeType(codecs: string): string {
+  const list = codecs
+    .split(",")
+    .map((codec) => codec.trim())
+    .filter((codec) => codec !== "");
+  return `video/mp4; codecs="${list.join(", ")}"`;
+}
+
+export class Player {
+  private readonly video: HTMLVideoElement;
+  private readonly key: string;
+  private readonly events: PlayerEvents;
+  private readonly forceHls: boolean;
+  /** The current read, aborted on stop or restart. */
+  private abort: AbortController | null = null;
+  private timers: number[] = [];
+  private running = false;
+  private hls = false;
+  private edge: Edge = fresh;
+  private url: string | null = null;
+
+  constructor(video: HTMLVideoElement, key: string, forceHls: boolean, events: PlayerEvents) {
+    this.video = video;
+    this.key = key;
+    this.forceHls = forceHls;
+    this.events = events;
+    video.addEventListener("playing", () => {
+      if (this.running) {
+        this.events.playing();
+      }
+    });
+    video.addEventListener("waiting", () => {
+      if (this.running) {
+        this.events.stalled();
+      }
+    });
+    if (forceHls || mediaSourceClass() === null) {
+      this.hls = true;
+    }
+  }
+
+  /** Starts playing (again): a new read, the last frame left on the video until it plays. */
+  start(): void {
+    this.stop();
+    this.running = true;
+    if (this.hls) {
+      this.startHls();
+    } else {
+      void this.startMse();
+    }
+  }
+
+  /** Stops reading; the video keeps its last frame. */
+  stop(): void {
+    this.running = false;
+    this.abort?.abort();
+    this.abort = null;
+    for (const timer of this.timers) {
+      window.clearInterval(timer);
+      window.clearTimeout(timer);
+    }
+    this.timers = [];
+  }
+
+  /** The native HLS fallback, or `unsupported` when the browser has none. */
+  private startHls(): void {
+    if (this.video.canPlayType("application/vnd.apple.mpegurl") === "") {
+      this.running = false;
+      this.events.unsupported();
+      return;
+    }
+    this.video.src = `/hls/live.m3u8?k=${encodeURIComponent(this.key)}`;
+    void this.video.play().catch(() => undefined);
+    this.video.onerror = () => {
+      if (this.running) {
+        this.events.stalled();
+        this.later(() => this.start(), RETRY_MS);
+      }
+    };
+  }
+
+  /** The continuous path: the fetch, then the MediaSource fed from it. */
+  private async startMse(): Promise<void> {
+    const abort = new AbortController();
+    this.abort = abort;
+    let response: Response;
+    try {
+      response = await fetch(`/live.mp4?k=${encodeURIComponent(this.key)}`, { signal: abort.signal });
+    } catch {
+      this.retry(abort);
+      return;
+    }
+    if (abort.signal.aborted) {
+      return;
+    }
+    if (response.status === 403) {
+      const body = await response.json().catch(() => null);
+      this.running = false;
+      if (body !== null && body.full === true) {
+        this.events.full();
+      } else {
+        this.events.refused();
+      }
+      return;
+    }
+    if (response.status === 503) {
+      // Restarting: the page starts again at `live`.
+      this.running = false;
+      return;
+    }
+    if (!response.ok || response.body === null) {
+      this.retry(abort);
+      return;
+    }
+    const type = mimeType(response.headers.get("X-Codecs") ?? "");
+    const Source = mediaSourceClass();
+    if (Source === null || !Source.isTypeSupported(type)) {
+      abort.abort();
+      this.hls = true;
+      this.start();
+      return;
+    }
+    this.feed(Source, type, response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>, abort);
+  }
+
+  /** A new MediaSource on the video, fed with the read's bytes as they come. */
+  private feed(
+    Source: MediaSourceClass,
+    type: string,
+    reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
+    abort: AbortController,
+  ): void {
+    const source = new Source();
+    // ManagedMediaSource plays only with remote playback off.
+    this.video.disableRemotePlayback = true;
+    if (this.url !== null) {
+      URL.revokeObjectURL(this.url);
+    }
+    this.url = URL.createObjectURL(source);
+    this.video.src = this.url;
+    this.edge = fresh;
+    const queue: Uint8Array<ArrayBuffer>[] = [];
+    let buffer: SourceBuffer | null = null;
+    let lastByte = performance.now();
+    let started = false;
+    let removing: number | null = null;
+
+    const pump = (): void => {
+      if (buffer === null || buffer.updating || abort.signal.aborted) {
+        return;
+      }
+      if (removing !== null) {
+        const end = removing;
+        removing = null;
+        try {
+          buffer.remove(0, end);
+          return;
+        } catch {
+          // Nothing removable now; appends go on.
+        }
+      }
+      const next = queue.shift();
+      if (next === undefined) {
+        return;
+      }
+      try {
+        buffer.appendBuffer(next);
+      } catch {
+        // A full buffer or a closed source: read again from the next key chunk.
+        this.retry(abort);
+        return;
+      }
+      if (!started) {
+        started = true;
+        void this.video.play().catch(() => undefined);
+      }
+    };
+
+    source.addEventListener("sourceopen", () => {
+      try {
+        buffer = source.addSourceBuffer(type);
+        buffer.mode = "segments";
+      } catch {
+        abort.abort();
+        this.hls = true;
+        this.start();
+        return;
+      }
+      buffer.addEventListener("updateend", pump);
+      pump();
+    });
+
+    const read = async (): Promise<void> => {
+      for (;;) {
+        let result: ReadableStreamReadResult<Uint8Array<ArrayBuffer>>;
+        try {
+          result = await reader.read();
+        } catch {
+          break;
+        }
+        if (result.done) {
+          break;
+        }
+        lastByte = performance.now();
+        queue.push(result.value);
+        pump();
+      }
+      // The read ended (or was aborted): read again unless the page stopped it.
+      this.retry(abort);
+    };
+    void read();
+
+    this.every(() => {
+      if (abort.signal.aborted) {
+        return;
+      }
+      if (performance.now() - lastByte > STALL_MS) {
+        this.events.stalled();
+        abort.abort();
+        return;
+      }
+      const action = this.steer();
+      if (action !== null) {
+        removing = action;
+        pump();
+      }
+    }, PERIOD_MS);
+  }
+
+  /** One look of the edge control; the time before which to remove, if any. */
+  private steer(): number | null {
+    const video = this.video;
+    const buffered: Array<[number, number]> = [];
+    for (let i = 0; i < video.buffered.length; i += 1) {
+      buffered.push([video.buffered.start(i), video.buffered.end(i)]);
+    }
+    const { edge, action } = steer(this.edge, {
+      now: performance.now(),
+      current: video.currentTime,
+      buffered,
+      rate: video.playbackRate,
+      paused: video.paused,
+    });
+    this.edge = edge;
+    if (action.seek !== null) {
+      video.currentTime = action.seek;
+    }
+    if (video.playbackRate !== action.rate) {
+      video.playbackRate = action.rate;
+    }
+    return action.removeBefore;
+  }
+
+  /** The read of `abort` failed or ended: a new one shortly, unless stopped or replaced. */
+  private retry(abort: AbortController): void {
+    if (!this.running || this.abort !== abort) {
+      return;
+    }
+    abort.abort();
+    this.events.stalled();
+    this.later(() => {
+      if (this.running && this.abort === abort) {
+        this.start();
+      }
+    }, RETRY_MS);
+  }
+
+  private later(run: () => void, ms: number): void {
+    this.timers.push(window.setTimeout(run, ms));
+  }
+
+  private every(run: () => void, ms: number): void {
+    this.timers.push(window.setInterval(run, ms));
+  }
+}

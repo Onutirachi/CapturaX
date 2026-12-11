@@ -1,9 +1,18 @@
-// The viewer page (research R7): the language, then the screens. The player (T037) and the
-// controls (T038) feed the screens through `feed`.
+// The viewer page (research R7): the language, a viewer key (`POST /api/key`), then the server's
+// state over `/api/events` driving the screens and the player: `live` plays (again), `restarting`
+// stops the read over the last frame until the next `live`, `ended` stops it for good. The
+// controls (T038) come on top.
 import { loadTexts, pickLanguage, text } from "./lang.js";
+import { Player } from "./player.js";
 import { screen, start, step, view } from "./screens.js";
 let texts = {};
 let model = start;
+let player = null;
+let events = null;
+/** The player was started for the current run (`live` or `minimized` seen since the last stop). */
+let playerRunning = false;
+/** A refused key is minted again after this long. */
+const KEY_RETRY_MS = 2000;
 function element(id) {
     const found = document.getElementById(id);
     if (found === null) {
@@ -38,11 +47,102 @@ export function feed(input) {
     model = step(model, input);
     draw();
 }
+const STATES = ["live", "minimized", "restarting", "password", "ended"];
+/** An `event: state` from the server. */
+function serverState(state) {
+    feed({ kind: "state", state });
+    switch (state) {
+        case "live":
+        case "minimized":
+            // Minimized keeps the stream (its last frame repeated): the read goes on.
+            if (player !== null && !playerRunning) {
+                playerRunning = true;
+                player.start();
+            }
+            break;
+        case "restarting":
+            playerRunning = false;
+            player?.stop();
+            break;
+        case "password":
+        case "ended":
+            playerRunning = false;
+            player?.stop();
+            events?.close();
+            events = null;
+            break;
+    }
+}
+/**
+ * Mints a key: the empty password until US3's password screen. Null when the page cannot go on
+ * now (the live asks for a password, or the server is gone).
+ */
+async function mintKey() {
+    for (;;) {
+        let response;
+        try {
+            response = await fetch("/api/key", {
+                method: "POST",
+                headers: { "Content-Type": "text/plain; charset=utf-8" },
+                body: "",
+            });
+        }
+        catch {
+            return null;
+        }
+        if (response.ok) {
+            const body = await response.json().catch(() => null);
+            return typeof body?.key === "string" ? body.key : null;
+        }
+        if (response.status === 401) {
+            feed({ kind: "state", state: "password" });
+            return null;
+        }
+        const wait = Number(response.headers.get("Retry-After") ?? "") * 1000;
+        await new Promise((resolve) => window.setTimeout(resolve, wait > 0 ? wait : KEY_RETRY_MS));
+    }
+}
+/** The key, then the player and the event stream on it. */
+async function connect() {
+    const key = await mintKey();
+    if (key === null) {
+        return;
+    }
+    const forceHls = new URLSearchParams(location.search).has("hls");
+    player = new Player(element("video"), key, forceHls, {
+        playing: () => feed({ kind: "playing" }),
+        stalled: () => feed({ kind: "stalled" }),
+        full: () => {
+            playerRunning = false;
+            feed({ kind: "full" });
+        },
+        unsupported: () => {
+            playerRunning = false;
+            feed({ kind: "unsupported" });
+        },
+        refused: () => {
+            // The key was revoked: a new key and a new stream.
+            playerRunning = false;
+            events?.close();
+            events = null;
+            player = null;
+            window.setTimeout(() => void connect(), KEY_RETRY_MS);
+        },
+    });
+    events = new EventSource(`/api/events?k=${encodeURIComponent(key)}`);
+    events.addEventListener("state", (event) => {
+        const state = event.data;
+        if (STATES.includes(state)) {
+            serverState(state);
+        }
+    });
+}
 async function main() {
     const language = pickLanguage(navigator.languages ?? [navigator.language]);
     document.documentElement.lang = language;
     texts = await loadTexts(language);
     translate();
     draw();
+    await connect();
 }
 void main();

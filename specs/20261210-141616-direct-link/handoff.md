@@ -8,7 +8,7 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033, T035, T040. Nothing is
+task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033, T035, T040, T037. Nothing is
 pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
@@ -116,6 +116,23 @@ pushed.
   machine's status (empty when not live, so it slides out); `SettingChange::LiveDisplay` saves
   `overlay.live`. pt-BR: Espectadores, Tempo e espectadores, Só AO VIVO, "Ao vivo: {}". The
   preview file shows it (`target/t040/`).
+- T037: `viewer/src/edge.ts` (pure `steer(edge, sample)`: 0.3 s target, 1.08 above 0.45 s, the
+  rate kept between them, a jump to `end - 0.3` above 1 s or outside the buffer (the last range's
+  edge), `removeBefore` past 10 s behind; the rate counts as ineffective after 5 ticks at 1.08
+  that advanced under 1.04x (stalls under 0.5x ignored), then the jump comes from 0.55 s ahead
+  and the rate stays 1; 9 tests in `test/edge.test.js`). `viewer/src/player.ts`:
+  `ManagedMediaSource` else `MediaSource`; one fetch of `/live.mp4?k=`, `X-Codecs` →
+  `isTypeSupported`, else native HLS (`canPlayType`), else `unsupported`; a new MediaSource per
+  read, appends queued, `remove` from the edge control, 3 s without a byte or an ended read →
+  `stalled` and a new read after 1 s; `403 {"full":true}` → `full`, another 403 → a new key;
+  `503` waits for `live`; `?hls` forces HLS. `main.ts`: `POST /api/key` (empty body; `401` shows
+  the password screen for US3; `429`/others wait `Retry-After`), then `/api/events`: `live` and
+  `minimized` start the player once per run, `restarting` stops it over the last frame,
+  `password`/`ended` stop it and close the stream. dist rebuilt, 25 Node tests. **Checked in
+  headless Edge over CDP** against the real server fed `stream-x264.mp4` (a throwaway example,
+  not committed): MSE plays within 0.5 s, the playhead ~0.25 s behind the buffered end; a viewer
+  joining at 5 s starts at the last key chunk ~0.45 s behind; the end of the feed shows the
+  spinner, `ended` shows "Live ended"; `?hls` plays natively (~3 s behind, as expected).
 
 ## Done in the session before (2026-12-11, US1: T030)
 
