@@ -4,10 +4,38 @@
 
 ## State
 
-Phase 1 done (every probe recorded). Phase 2 started: T011–T022 are built and committed (nothing
+Phase 1 done (every probe recorded). Phase 2 started: T011–T023 are built and committed (nothing
 wired to the live yet). Nothing is pushed.
 
-## Done in the last session (2026-12-11, Phase 2: T022)
+## Done in the last session (2026-12-11, Phase 2: T023)
+
+- T023: `crates/live/tests/server.rs`, 14 tests, a real server on `127.0.0.1` and `::1` (std
+  loopback binds: no firewall prompt) fed `tests/data/stream-x264.mp4` at real speed by a
+  `Feeder` thread (the init segment, then each chunk at its duration, the chunks over and over).
+  Every answer read is checked for the five headers and no `Server` or CORS header.
+  Covered: every static route (GET and HEAD, keep-alive) on both families; `404` (also
+  `/../capturax.toml`, `/%2e%2e/`, `//etc/passwd`, `/hls/007.m4s`), `405` with each `Allow`,
+  `400`, `413`, `431` (65 lines and a 9 KiB line), each closing; `408` after 5 s; `429` after
+  the burst of 30 pipelined requests and on the 13th connection; `503` on the 65th connection
+  (64 held from 127.0.0.2–.7); `403` with an empty body on every media and event route without,
+  with a wrong or with a revoked key; password right, `401`, `429` `Retry-After: 1`; limit 1
+  (`403 {"full":true}` on `/live.mp4` and the playlist, then the freed place); a stream joined
+  mid-window starts with the init segment and a key chunk, then the recorded chunks in order;
+  a stalled reader skips (first skip ~2.9 s Windows, ~3.1 s CachyOS) while the other gets every
+  byte fed in the same time, in order; restart (`restarting`, stream ended, `503`, `live`, the
+  new init); stop (two event streams get `ended`, ≤ 1.05 s, refused after); `Viewers` exactly
+  1, 2, 1, 0.
+- `socket2` (already a workspace dependency) is a dev-dependency of `crates/live`: bind before
+  connect for the extra loopback addresses, and the skip test's listener with a 16 KiB
+  `SO_SNDBUF` (inherited by accepted connections). Without it the test failed on CachyOS: Linux
+  grows a stalled loopback connection's send buffer (64 KiB segments) to about 1 MB, half a
+  minute of this stream before the server's queue fills. A loopback artifact, nothing changed
+  in the server. The boundary test checks `[dev-dependencies]` too; socket2 is not an OS crate
+  there.
+- fmt, clippy and `cargo test --workspace` pass on Windows; clippy and the server tests (5 runs)
+  pass on CachyOS (pulled to 6b8f183 from a new bundle, files copied over, tree restored).
+
+## Done the session before (2026-12-11, Phase 2: T022)
 
 - **Contract additions (agent, docs first; contracts/live.md, the task text)**:
   - `Server::input()` is taken **per pipeline, after `restart`**: each callback carries the run's
@@ -344,5 +372,6 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. Phase 2: T023 (the server integration tests, crates/live/tests/server.rs; T022's loopback
-   unit tests cover part of it); T024, T025 can go in parallel; T026 after T014, T022, T024, T025.
+1. Phase 2: T024 (the live state machine, app/src/live.rs, pure) and T025 (the Stream panel and
+   the Live button; visible: needs the maintainer's check before its commit) can go in
+   parallel; T026 after T014, T022, T024, T025.
