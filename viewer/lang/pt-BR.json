@@ -5,5 +5,11 @@
   "ended": "Transmissão encerrada",
   "unsupported": "Este navegador não consegue reproduzir a transmissão.",
   "password": "Senha",
-  "watch": "Assistir"
+  "watch": "Assistir",
+  "mute": "Silenciar",
+  "unmute": "Ativar som",
+  "volume": "Volume",
+  "ambient": "Luz ambiente",
+  "fullscreen": "Tela cheia",
+  "exit-fullscreen": "Sair da tela cheia"
 }

@@ -1,8 +1,11 @@
 // The viewer page (research R7): the language, a viewer key (`POST /api/key`), then the server's
 // state over `/api/events` driving the screens and the player: `live` plays (again), `restarting`
 // stops the read over the last frame until the next `live`, `ended` stops it for good. The
-// controls (T038) come on top.
+// controls and the app's look (FR-026, FR-027) around the video.
+import { Ambient } from "./ambient.js";
+import { startControls } from "./controls.js";
 import { loadTexts, pickLanguage, text } from "./lang.js";
+import { defaultLook, fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
 import { screen, start, step, view } from "./screens.js";
 let texts = {};
@@ -42,6 +45,30 @@ function draw() {
     message.textContent = shown.message === null ? "" : text(texts, shown.message);
     element("password").hidden = !shown.password;
 }
+/** The app's look on the page: the background, the watermark and the shadow (style.css). */
+function showLook(look) {
+    document.body.dataset.background = look.background;
+    document.body.dataset.watermark = look.watermark ? "on" : "off";
+    document.body.dataset.shadow = look.shadow;
+}
+/** The look the app used when the live (re)started, from `/api/status`. */
+async function loadLook() {
+    try {
+        const response = await fetch("/api/status");
+        showLook(readLook(response.ok ? await response.json() : null));
+    }
+    catch {
+        // The server is gone: the page keeps what it shows.
+    }
+}
+/** The video's box is its picture fitted in the stage, so the shadow hugs the picture. */
+function fitVideo() {
+    const video = element("video");
+    const stage = element("stage");
+    const box = fitBox(stage.clientWidth, stage.clientHeight, video.videoWidth, video.videoHeight);
+    video.style.width = `${box.width}px`;
+    video.style.height = `${box.height}px`;
+}
 /** A change from the server or the player. */
 export function feed(input) {
     model = step(model, input);
@@ -53,6 +80,8 @@ function serverState(state) {
     feed({ kind: "state", state });
     switch (state) {
         case "live":
+            void loadLook();
+        // falls through
         case "minimized":
             // Minimized keeps the stream (its last frame repeated): the read goes on.
             if (player !== null && !playerRunning) {
@@ -142,7 +171,14 @@ async function main() {
     document.documentElement.lang = language;
     texts = await loadTexts(language);
     translate();
+    showLook(defaultLook);
     draw();
+    const video = element("video");
+    video.addEventListener("resize", fitVideo);
+    video.addEventListener("loadedmetadata", fitVideo);
+    window.addEventListener("resize", fitVideo);
+    fitVideo();
+    startControls(texts, new Ambient(element("ambient"), video));
     await connect();
 }
 void main();

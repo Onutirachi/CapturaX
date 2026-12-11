@@ -63,9 +63,23 @@ body {
   height: 100%;
 }
 
-/* Every layer of the stage takes the same cell: the video under, the screens over it. */
+/* Every layer of the stage takes the same cell: the look under the video, the screens and the
+   controls over it, in this order. */
 #stage > * {
   grid-area: 1 / 1;
+  z-index: 3;
+}
+
+#stage > #ambient {
+  z-index: 0;
+}
+
+#stage > #watermark {
+  z-index: 1;
+}
+
+#stage > #video {
+  z-index: 2;
 }
 
 #video {
@@ -180,4 +194,146 @@ body {
 :focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
+}
+
+/* The app's look around the video (FR-026): the ground (F56), the watermark (F57), the ambient
+   light (F9) and the shadow (F58), under the video in that order. */
+body[data-background="theme"] {
+  background: var(--deep);
+}
+
+body[data-background="black"] {
+  background: #000;
+  --watermark: #ffffff;
+}
+
+:root {
+  --watermark: #000000;
+  --shadow: 0 0 48px 10px rgb(0 0 0 / 0.28);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --watermark: #ffffff;
+    --shadow: 0 0 48px 10px rgb(0 0 0 / 0.55);
+  }
+}
+
+body[data-background="black"] {
+  --shadow: 0 0 48px 10px rgb(0 0 0 / 0.55);
+}
+
+/* The CapturaX X as tall as the stage, at its bottom right, a part cut off by the right edge;
+   soft over the ground, clearer over the ambient light. */
+#watermark {
+  justify-self: end;
+  align-self: end;
+  height: 100%;
+  aspect-ratio: 1;
+  transform: translateX(22%);
+  background: var(--watermark);
+  -webkit-mask: url("/x.svg") center / contain no-repeat;
+  mask: url("/x.svg") center / contain no-repeat;
+  opacity: 0.06;
+  pointer-events: none;
+}
+
+body[data-watermark="off"] #watermark {
+  display: none;
+}
+
+body[data-ambient="on"] #watermark {
+  opacity: 0.12;
+}
+
+/* 32×18 pixels scaled to the stage and blurred, as the app's glow. */
+#ambient {
+  width: 100%;
+  height: 100%;
+  filter: blur(48px) saturate(1.2);
+  transform: scale(1.15);
+  opacity: 0;
+  transition: opacity 250ms ease-out;
+  pointer-events: none;
+}
+
+body[data-ambient="on"][data-video="live"] #ambient,
+body[data-ambient="on"][data-video="last"] #ambient {
+  opacity: 0.9;
+}
+
+body[data-shadow="always"] #video,
+body[data-shadow="ambient"][data-ambient="on"] #video {
+  box-shadow: var(--shadow);
+}
+
+/* The controls (FR-027): a bar at the bottom over the video, hidden with the pointer while it is
+   still. */
+.controls {
+  align-self: end;
+  justify-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 24px 12px 10px;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.55), transparent);
+  color: #ffffff;
+  transition: opacity 200ms ease-out;
+}
+
+body[data-video="hidden"] .controls {
+  display: none;
+}
+
+body[data-idle="yes"] .controls {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body[data-idle="yes"] {
+  cursor: none;
+}
+
+.controls button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.controls button:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.controls .icon {
+  width: 24px;
+  height: 24px;
+}
+
+.controls .grow {
+  flex: 1;
+}
+
+#volume {
+  width: min(140px, 28vw);
+  accent-color: var(--accent);
+}
+
+body[data-sound="on"] .sound-off,
+body[data-sound="off"] .sound-on,
+body[data-ambient="on"] .light-off,
+body[data-ambient="off"] .light-on,
+body[data-full="on"] .full-enter,
+body[data-full="off"] .full-exit {
+  display: none;
+}
+
+body[data-ambient="on"] #light {
+  color: var(--accent);
 }

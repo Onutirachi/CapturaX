@@ -5,5 +5,11 @@
   "ended": "Live ended",
   "unsupported": "This browser cannot play the live.",
   "password": "Password",
-  "watch": "Watch"
+  "watch": "Watch",
+  "mute": "Mute",
+  "unmute": "Turn sound on",
+  "volume": "Volume",
+  "ambient": "Ambient light",
+  "fullscreen": "Fullscreen",
+  "exit-fullscreen": "Exit fullscreen"
 }

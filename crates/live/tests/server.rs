@@ -335,7 +335,11 @@ fn every_static_route_has_its_type_on_both_families() {
     for ip in [V4, V6] {
         let live = Live::start(ip, Config::default());
         let mut stream = live.connect();
-        for path in assets::paths() {
+        for (i, path) in assets::paths().enumerate() {
+            // Two requests a path: a pause every 7 paths keeps under 30 a second per address.
+            if i % 7 == 6 {
+                thread::sleep(Duration::from_secs(1));
+            }
             let asset = assets::lookup(path).unwrap();
             stream
                 .write_all(format!("GET {path}?v=2 HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())

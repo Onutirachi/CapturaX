@@ -8,7 +8,7 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033, T035, T040, T037. Nothing is
+task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033, T035, T040, T037, T038. Nothing is
 pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
@@ -133,6 +133,24 @@ pushed.
   not committed): MSE plays within 0.5 s, the playhead ~0.25 s behind the buffered end; a viewer
   joining at 5 s starts at the last key chunk ~0.45 s behind; the end of the feed shows the
   spinner, `ended` shows "Live ended"; `?hls` plays natively (~3 s behind, as expected).
+- T038: `viewer/src/look.ts` (pure `readLook(status)`: each value not understood is the app's
+  default; `fitBox` fits the picture in the stage; tests in `test/look.test.js`),
+  `ambient.ts` (32×18 canvas drawn 10×/s while on, `localStorage` `capturax.ambient`, off at
+  first as in the app), `controls.ts` (mute with the crossed speaker, volume range (unmutes),
+  ambient bulb, fullscreen button and double click (iPhone: `webkitEnterFullscreen`), controls
+  and pointer hidden after 2.5 s still; labels from the JSON texts). `main.ts`: the look from
+  `/api/status` at start and at each `live` (body `data-background`, `data-watermark`,
+  `data-shadow`), the video's box set to its fitted picture (CSSOM, allowed by the CSP) so the
+  shadow hugs it. index.html: the ambient canvas, the watermark div (`/x.svg` as a CSS mask in
+  the text tone at 6 %, 12 % over the ambient light, as tall as the stage, cut by the right
+  edge), the controls with Tabler icons inline. style.css: explicit z-order (ambient 0,
+  watermark 1, video 2, the rest 3: without it headless Edge painted the blurred canvas over the
+  video). Rendered in headless Edge against the real server (`target/t038/`: dark, dark with
+  ambient, light with controls), no CSP report in the log. **Found**: the server's 30 requests
+  a second per address (contracts/http.md) is now close to a page load (8 modules + page, style,
+  texts, SVGs, API ≈ 17): `every_static_route_has_its_type_on_both_families` (2 requests a path)
+  hit 429, so it pauses every 7 paths (folded in here). A reload within the same second could
+  get a 429 on a module: worth a look in T043 (F5 twice quickly).
 
 ## Done in the session before (2026-12-11, US1: T030)
 
