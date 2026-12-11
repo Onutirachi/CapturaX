@@ -116,6 +116,8 @@ pub struct Server { /* acceptor and connection threads */ }
 impl Server {
     pub fn start(listener: TcpListener, config: Config, on_event: impl Fn(ServerEvent) + Send + Sync + 'static) -> Server;
     /// The live pipeline's `Output::Stream` callback: feeds the chunker of the current run.
+    /// Take one per pipeline, after `restart`: a callback taken before the last `restart` drops
+    /// its bytes, so the old pipeline's last bytes never mix with the new run's.
     pub fn input(&self) -> Arc<dyn Fn(&[u8]) + Send + Sync>;
     /// Apply (research R16): `restarting` to pages, media connections closed; the next input's
     /// init segment starts the new run. A changed password revokes every key (`password`).
@@ -127,7 +129,24 @@ impl Server {
     pub fn stop(self);
     pub fn stats(&self) -> ServerStats;   // contracts/stats.md
 }
+
+/// Totals since `start`; the app's `[live]` line shows the differences over 5 s.
+pub struct ServerStats {
+    pub chunks: u64,      // chunks out of the chunker, every run
+    pub bytes_out: u64,   // bytes written to every connection (heads and bodies)
+    pub viewers: u32,     // the count now
+    pub skips: u64,       // times a slow stream viewer skipped to the next key chunk
+}
 ```
+
+Viewer keys live until a password change or the end of the live, at most 1024: a key minted
+past it drops the key unused the longest among those holding no place and not counted, so a
+flood of key requests cannot grow the table and a watching viewer is never dropped. A page
+whose key is refused (`403` on `/api/events`) asks for a new one.
+
+Before a run's first key chunk (Go live, and after `restart` until the new run's), the media
+routes answer `503` and `/api/status` says `restarting`; `/live.mp4`'s `X-Codecs` is the
+chunker's codec string (`avc1.64001f,mp4a.40.2`).
 
 ### `upnp` (research R14)
 

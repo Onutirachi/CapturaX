@@ -5,16 +5,20 @@
 //! error. Nothing a request carries ever reaches the file system: the routes are a fixed table
 //! compared exactly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::assets::{self, Asset};
+use crate::chunks::{Bytes, Chunk, Chunker, KeyWindow, Piece};
+use crate::events::{self, Events, State};
+use crate::hls::Hls;
+use crate::viewers::{Admit, Key, Media, Mint, Viewers};
 
 /// A request head must be complete within this long (`408`).
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
@@ -50,6 +54,17 @@ const REFUSED_LINGER: Duration = Duration::from_secs(1);
 const MAX_LINGERING: usize = 64;
 /// How long [`Server::stop`] waits for the connection threads (FR-020).
 const STOP_WAIT: Duration = Duration::from_secs(1);
+/// At stop, connections get this long to end by themselves (an event stream writes `ended`)
+/// before their sockets are shut.
+const STOP_GRACE: Duration = Duration::from_millis(300);
+/// A stream viewer's queue holds this much media (research R6); past it the viewer skips to the
+/// next key chunk.
+const QUEUE_SECONDS: u64 = 2;
+/// The most chunks in a viewer's queue whatever their durations (an audio-only chunk lasts 0).
+const QUEUE_CHUNKS: usize = 64;
+/// How often the viewers' times are checked (an HLS viewer gone, a restart's hold over), well
+/// within FR-025's 2 s.
+const VIEWER_TICK: Duration = Duration::from_millis(250);
 
 /// Every answer carries these (contracts/http.md "General rules"). No `Server`, no CORS.
 const SECURITY_HEADERS: &[(&str, &str)] = &[
@@ -151,6 +166,23 @@ impl fmt::Display for BindError {
 
 impl std::error::Error for BindError {}
 
+/// The live pipeline's `Output::Stream` callback ([`Server::input`]).
+pub type Input = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+/// Totals since [`Server::start`] (contracts/stats.md); the app's `[live]` line shows the
+/// differences over 5 s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ServerStats {
+    /// Chunks out of the chunker, every run.
+    pub chunks: u64,
+    /// Bytes written to every connection, heads and bodies.
+    pub bytes_out: u64,
+    /// The viewer count now.
+    pub viewers: u32,
+    /// Times a slow stream viewer skipped to the next key chunk (research R6).
+    pub skips: u64,
+}
+
 /// The live's server: an acceptor thread and a thread per connection (research R6).
 pub struct Server {
     shared: Arc<Shared>,
@@ -159,7 +191,7 @@ pub struct Server {
 
 impl Server {
     /// Serves on `listener` until [`Server::stop`]. `on_event` is called from the server's
-    /// threads.
+    /// threads. Pages see `restarting` until the first run's first key chunk.
     pub fn start(
         listener: TcpListener,
         config: Config,
@@ -169,11 +201,19 @@ impl Server {
             .set_nonblocking(true)
             .expect("a bound listener can be made nonblocking");
         let shared = Arc::new(Shared {
-            config: Mutex::new(config),
+            debug_time: config.debug_time,
+            look: Mutex::new(config.look),
             on_event: Box::new(on_event),
             stopping: AtomicBool::new(false),
             connections: Mutex::new(Connections::default()),
             closed: Condvar::new(),
+            viewers: Mutex::new(Viewers::new(&config.password, config.viewer_limit)),
+            events: Events::new(State::Restarting),
+            runs: Mutex::new(Runs::default()),
+            reported: Mutex::new(0),
+            chunks: AtomicU64::new(0),
+            bytes_out: AtomicU64::new(0),
+            skips: AtomicU64::new(0),
         });
         let acceptor = {
             let shared = Arc::clone(&shared);
@@ -188,40 +228,106 @@ impl Server {
         }
     }
 
-    /// Stop (FR-020): the listening socket and every connection close; returns once the
-    /// connection threads ended, or after 1 s.
+    /// The live pipeline's `Output::Stream` callback: feeds the chunker of the current run. Take
+    /// one per pipeline, after [`Server::restart`]: a callback taken before the last restart
+    /// drops its bytes, so an old pipeline's last bytes never mix with the new run's. It holds
+    /// no reference that keeps the server alive.
+    pub fn input(&self) -> Input {
+        let generation = lock(&self.shared.runs).generation;
+        let shared: Weak<Shared> = Arc::downgrade(&self.shared);
+        Arc::new(move |bytes: &[u8]| {
+            if let Some(shared) = shared.upgrade() {
+                shared.feed(generation, bytes);
+            }
+        })
+    }
+
+    /// Apply (research R16): `restarting` to pages and the media connections closed; the next
+    /// input's init segment starts the new run, and its first key chunk sends `live` and
+    /// [`ServerEvent::Serving`]. A changed password revokes every key (`password` to pages).
+    /// Each viewer keeps its place 10 s to reconnect (R11).
+    pub fn restart(&self, password: String, look: Look) {
+        let shared = &self.shared;
+        let changed = {
+            let mut viewers = lock(&shared.viewers);
+            viewers.restart(Instant::now());
+            viewers.set_password(&password)
+        };
+        *lock(&shared.look) = look;
+        {
+            let mut runs = lock(&shared.runs);
+            shared.events.set(State::Restarting);
+            if changed {
+                shared.events.set(State::Password);
+            }
+            runs.generation += 1;
+            runs.chunker = Chunker::new();
+            runs.run = None;
+            for feed in runs.feeds.drain(..) {
+                feed.close();
+            }
+        }
+        shared.report_viewers();
+    }
+
+    /// 0: unlimited. Viewers over a lowered limit stay; new ones wait for a place (FR-017).
+    pub fn set_viewer_limit(&self, limit: u32) {
+        lock(&self.shared.viewers).set_limit(limit);
+    }
+
+    /// A minimized window source (FR-007): `minimized`, then `live` when restored.
+    pub fn set_minimized(&self, minimized: bool) {
+        let mut runs = lock(&self.shared.runs);
+        if runs.minimized == minimized {
+            return;
+        }
+        runs.minimized = minimized;
+        if runs.served().is_some() {
+            self.shared.events.set(runs.live_state());
+        }
+    }
+
+    pub fn stats(&self) -> ServerStats {
+        let shared = &self.shared;
+        ServerStats {
+            chunks: shared.chunks.load(Ordering::Relaxed),
+            bytes_out: shared.bytes_out.load(Ordering::Relaxed),
+            viewers: lock(&shared.viewers).count() as u32,
+            skips: shared.skips.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Stop (FR-020): `ended` to every event stream, then the listening socket and every
+    /// connection close; returns once the connection threads ended, or after 1 s.
     pub fn stop(self) {
         drop(self);
     }
 
     fn shut_down(&mut self) {
-        self.shared.stopping.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        let shared = &self.shared;
+        shared.events.set(State::Ended);
+        shared.stopping.store(true, Ordering::SeqCst);
+        for feed in lock(&shared.runs).feeds.drain(..) {
+            feed.close();
+        }
         if let Some(acceptor) = self.acceptor.take()
             && acceptor.join().is_err()
         {
             log::error!("[live] the acceptor thread panicked");
         }
-        let deadline = Instant::now() + STOP_WAIT;
-        let mut connections = self.shared.lock_connections();
+        // Event streams write `ended`; quiet connections see the stop at their next read slice.
+        let mut connections = shared.wait_for_connections(shared.lock_connections(), started + STOP_GRACE);
         for stream in connections.open.values() {
-            // The thread sees its socket closed at its next read or write.
+            // A thread blocked on a write sees its socket closed.
             let _ = stream.shutdown(Shutdown::Both);
         }
-        while !connections.open.is_empty() {
-            let now = Instant::now();
-            if now >= deadline {
-                log::warn!(
-                    "[live] {} connection threads still running at stop",
-                    connections.open.len()
-                );
-                break;
-            }
-            connections = self
-                .shared
-                .closed
-                .wait_timeout(connections, deadline - now)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+        connections = shared.wait_for_connections(connections, started + STOP_WAIT);
+        if !connections.open.is_empty() {
+            log::warn!(
+                "[live] {} connection threads still running at stop",
+                connections.open.len()
+            );
         }
     }
 }
@@ -232,15 +338,30 @@ impl Drop for Server {
     }
 }
 
-/// What the server's threads share.
+/// A lock whose holder panicked is still used: every value behind one stays consistent between
+/// statements.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the server's threads share. A thread holds one lock at a time, except `runs` then a
+/// feed's queue or the events, and `reported` then `viewers`.
 struct Shared {
-    config: Mutex<Config>,
-    #[expect(dead_code, reason = "T022 sends the viewer count and Serving")]
+    debug_time: bool,
+    look: Mutex<Look>,
     on_event: Box<dyn Fn(ServerEvent) + Send + Sync>,
     stopping: AtomicBool,
     connections: Mutex<Connections>,
     /// Signalled when a connection closes.
     closed: Condvar,
+    viewers: Mutex<Viewers>,
+    events: Events,
+    runs: Mutex<Runs>,
+    /// The viewer count last sent to the app.
+    reported: Mutex<u32>,
+    chunks: AtomicU64,
+    bytes_out: AtomicU64,
+    skips: AtomicU64,
 }
 
 impl Shared {
@@ -249,11 +370,316 @@ impl Shared {
     }
 
     fn lock_connections(&self) -> MutexGuard<'_, Connections> {
-        self.connections.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.connections)
     }
 
-    fn debug_time(&self) -> bool {
-        self.config.lock().unwrap_or_else(|e| e.into_inner()).debug_time
+    /// Waits until every connection thread ended or `deadline` passed.
+    fn wait_for_connections<'a>(
+        &self,
+        mut connections: MutexGuard<'a, Connections>,
+        deadline: Instant,
+    ) -> MutexGuard<'a, Connections> {
+        while !connections.open.is_empty() {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            connections = self
+                .closed
+                .wait_timeout(connections, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        connections
+    }
+
+    /// Sends the viewer count when it changed since the last one sent (FR-025).
+    fn report_viewers(&self) {
+        if self.stopping() {
+            return;
+        }
+        let mut reported = lock(&self.reported);
+        let count = lock(&self.viewers).count() as u32;
+        if count != *reported {
+            *reported = count;
+            (self.on_event)(ServerEvent::Viewers(count));
+        }
+    }
+
+    /// The pipeline's bytes, from a callback taken in run `generation`.
+    fn feed(&self, generation: u64, bytes: &[u8]) {
+        let mut serving = false;
+        {
+            let mut runs = lock(&self.runs);
+            if runs.generation != generation || self.stopping() {
+                return;
+            }
+            let pieces = runs.chunker.push(bytes);
+            for piece in pieces {
+                match piece {
+                    Piece::Init {
+                        bytes,
+                        codecs,
+                        timescale,
+                    } => runs.start_run(bytes, codecs, timescale),
+                    Piece::Chunk(chunk) => {
+                        self.chunks.fetch_add(1, Ordering::Relaxed);
+                        serving |= self.deliver(&mut runs, &chunk);
+                    }
+                }
+            }
+        }
+        if serving {
+            (self.on_event)(ServerEvent::Serving);
+        }
+    }
+
+    /// A chunk to the key window, the HLS segments and every stream viewer's queue; true when
+    /// it is the run's first key chunk (the run is served from now on).
+    fn deliver(&self, runs: &mut Runs, chunk: &Chunk) -> bool {
+        let live_state = runs.live_state();
+        let Runs { run, hls, feeds, .. } = runs;
+        let Some(run) = run.as_mut() else {
+            return false;
+        };
+        run.window.push(chunk);
+        if let Some(hls) = hls.as_mut() {
+            hls.push(chunk);
+        }
+        let first = !run.serving && chunk.key;
+        if first {
+            run.serving = true;
+            self.events.set(live_state);
+        }
+        feeds.retain(|feed| match feed.offer(chunk) {
+            Offer::Queued => true,
+            Offer::Skipped => {
+                self.skips.fetch_add(1, Ordering::Relaxed);
+                true
+            }
+            Offer::Closed => false,
+        });
+        first
+    }
+
+    /// Counts bytes written to a client.
+    fn wrote(&self, bytes: usize) {
+        self.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+}
+
+// --- Runs and stream viewers --------------------------------------------------------------------
+
+/// The pipeline's output: one run per pipeline (Go live, then each Apply).
+#[derive(Default)]
+struct Runs {
+    /// Bumped by each restart: callbacks taken before it are ignored.
+    generation: u64,
+    chunker: Chunker,
+    /// The current run, from its init segment on; none between a restart and the next init.
+    run: Option<Run>,
+    /// The fallback's segments; kept across runs so the numbers go on (research R5).
+    hls: Option<Hls>,
+    /// The stream viewers' queues.
+    feeds: Vec<Arc<Feed>>,
+    minimized: bool,
+}
+
+impl Runs {
+    /// An init segment starts a run. A second one without a restart (the pipeline started over
+    /// by itself) is a new run too: the stream viewers reconnect.
+    fn start_run(&mut self, init: Bytes, codecs: String, timescale: u32) {
+        if self.run.is_some() {
+            log::warn!("[live] a new init segment without a restart; a new run starts");
+            for feed in self.feeds.drain(..) {
+                feed.close();
+            }
+        }
+        match &mut self.hls {
+            Some(hls) => hls.reset(init.clone(), timescale),
+            None => self.hls = Some(Hls::new(init.clone(), timescale)),
+        }
+        self.run = Some(Run {
+            init,
+            codecs,
+            timescale,
+            window: KeyWindow::new(timescale),
+            serving: false,
+        });
+    }
+
+    /// What pages see while a run is served.
+    fn live_state(&self) -> State {
+        if self.minimized { State::Minimized } else { State::Live }
+    }
+
+    /// The served run, if any (the media routes answer `503` otherwise).
+    fn served(&self) -> Option<&Run> {
+        self.run.as_ref().filter(|r| r.serving)
+    }
+}
+
+/// One run: the init segment and what a new viewer starts with.
+struct Run {
+    init: Bytes,
+    /// `X-Codecs`.
+    codecs: String,
+    timescale: u32,
+    window: KeyWindow,
+    /// Its first key chunk came: media routes serve it.
+    serving: bool,
+}
+
+/// What offering a chunk to a viewer's queue did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    Queued,
+    /// The queue was full: what it held is dropped and the viewer waits for the next key chunk
+    /// (this one, when it is key).
+    Skipped,
+    /// The viewer is gone: forget the queue.
+    Closed,
+}
+
+/// The chunks waiting for one stream viewer. Pure: [`Feed`] wraps it for the threads.
+#[derive(Debug)]
+struct Queue {
+    chunks: VecDeque<Chunk>,
+    /// The queued chunks' total duration, in the run's timescale.
+    span: u64,
+    /// The most `span` may reach (2 s).
+    limit: u64,
+    /// Chunks are dropped until the next key chunk.
+    skipping: bool,
+    closed: bool,
+}
+
+impl Queue {
+    fn new(timescale: u32, skipping: bool) -> Queue {
+        Queue {
+            chunks: VecDeque::new(),
+            span: 0,
+            limit: u64::from(timescale.max(1)) * QUEUE_SECONDS,
+            skipping,
+            closed: false,
+        }
+    }
+
+    fn offer(&mut self, chunk: &Chunk) -> Offer {
+        if self.closed {
+            return Offer::Closed;
+        }
+        let mut offer = Offer::Queued;
+        if !self.skipping && (self.span + chunk.duration > self.limit || self.chunks.len() >= QUEUE_CHUNKS) {
+            self.chunks.clear();
+            self.span = 0;
+            self.skipping = true;
+            offer = Offer::Skipped;
+        }
+        if self.skipping {
+            if !chunk.key {
+                return offer;
+            }
+            self.skipping = false;
+        }
+        self.span += chunk.duration;
+        self.chunks.push_back(chunk.clone());
+        offer
+    }
+
+    fn take(&mut self) -> Option<Chunk> {
+        let chunk = self.chunks.pop_front()?;
+        self.span = self.span.saturating_sub(chunk.duration);
+        Some(chunk)
+    }
+}
+
+/// A stream viewer's queue, shared by the pipeline's thread (which offers) and the viewer's
+/// connection thread (which writes).
+struct Feed {
+    queue: Mutex<Queue>,
+    ready: Condvar,
+}
+
+impl Feed {
+    fn new(queue: Queue) -> Feed {
+        Feed {
+            queue: Mutex::new(queue),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn offer(&self, chunk: &Chunk) -> Offer {
+        let offer = lock(&self.queue).offer(chunk);
+        if offer != Offer::Closed {
+            self.ready.notify_one();
+        }
+        offer
+    }
+
+    fn close(&self) {
+        lock(&self.queue).closed = true;
+        self.ready.notify_one();
+    }
+
+    /// The next chunk to write; none once the feed closed, the server stops, or `open` (asked
+    /// after each `READ_SLICE` without a chunk, the queue unlocked) says the viewer left.
+    fn next(&self, shared: &Shared, mut open: impl FnMut() -> bool) -> Option<Chunk> {
+        let mut queue = lock(&self.queue);
+        loop {
+            if queue.closed || shared.stopping() {
+                return None;
+            }
+            if let Some(chunk) = queue.take() {
+                return Some(chunk);
+            }
+            let (guard, waited) = self
+                .ready
+                .wait_timeout(queue, READ_SLICE)
+                .unwrap_or_else(|e| e.into_inner());
+            queue = guard;
+            if waited.timed_out() && queue.chunks.is_empty() {
+                drop(queue);
+                if !open() {
+                    return None;
+                }
+                queue = lock(&self.queue);
+            }
+        }
+    }
+}
+
+/// Whether a viewer that sends nothing after its request still holds its connection open: a
+/// read that ends (or fails) means it left. Bytes it sends are dropped. Waits at most 1 ms.
+fn peer_open(mut stream: &TcpStream) -> bool {
+    let mut scratch = [0u8; 512];
+    if stream.set_read_timeout(Some(Duration::from_millis(1))).is_err() {
+        return false;
+    }
+    match stream.read(&mut scratch) {
+        Ok(0) => false,
+        Ok(_) => true,
+        Err(e) => matches!(
+            e.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+        ),
+    }
+}
+
+/// Closes a stream viewer's feed and frees its place when its connection ends, however it ends.
+struct Watching<'a> {
+    shared: &'a Shared,
+    key: Key,
+    feed: Option<Arc<Feed>>,
+}
+
+impl Drop for Watching<'_> {
+    fn drop(&mut self) {
+        if let Some(feed) = &self.feed {
+            feed.close();
+        }
+        lock(&self.shared.viewers).stream_closed(&self.key, Instant::now());
+        self.shared.report_viewers();
     }
 }
 
@@ -453,18 +879,99 @@ fn split_target(target: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// The fallback's files (research R5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HlsFile {
+    Playlist,
+    Init,
+    Segment(u64),
+}
+
+/// The JSON routes' type.
+const JSON: &str = "application/json";
+
+/// `/api/status`'s body (contracts/http.md). `password` and `ended` are never the current
+/// state; they read as `restarting` should one come.
+fn status_json(state: State, password: bool, look: Look) -> String {
+    let state = match state {
+        State::Live => "live",
+        State::Minimized => "minimized",
+        State::Restarting | State::Password | State::Ended => "restarting",
+    };
+    let background = match look.background {
+        Background::Theme => "theme",
+        Background::Black => "black",
+    };
+    let shadow = match look.shadow {
+        Shadow::Always => "always",
+        Shadow::Ambient => "ambient",
+        Shadow::Off => "off",
+    };
+    format!(
+        "{{\"state\":\"{state}\",\"password\":{password},\"look\":{{\"background\":\"{background}\",\
+         \"watermark\":{},\"shadow\":\"{shadow}\"}}}}",
+        look.watermark
+    )
+}
+
+/// A `Range` value read: see [`byte_range`].
+type ByteRange = Option<Result<(usize, usize), ()>>;
+
+/// The first and last byte of a `Range` value over `length` bytes: `None` to answer the whole
+/// file (no `bytes=` unit, several ranges, or unreadable: RFC 9110 lets a server ignore it),
+/// `Err` when the range starts past the end (`416`).
+fn byte_range(value: &str, length: usize) -> ByteRange {
+    let spec = value.trim().strip_prefix("bytes=")?.trim();
+    if spec.contains(',') {
+        return None;
+    }
+    let (first, last) = spec.split_once('-')?;
+    let number = |text: &str| -> Option<usize> {
+        let text = text.trim();
+        if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(text.parse().unwrap_or(usize::MAX))
+    };
+    if first.trim().is_empty() {
+        // The last `n` bytes.
+        let n = number(last)?;
+        if n == 0 || length == 0 {
+            return Some(Err(()));
+        }
+        return Some(Ok((length - n.min(length), length - 1)));
+    }
+    let first = number(first)?;
+    let last = if last.trim().is_empty() {
+        usize::MAX
+    } else {
+        number(last)?
+    };
+    if last < first {
+        return None;
+    }
+    if first >= length {
+        return Some(Err(()));
+    }
+    Some(Ok((first, last.min(length - 1))))
+}
+
 // --- Requests and answers -----------------------------------------------------------------------
 
 /// An answer's status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
     Ok,
+    PartialContent,
     BadRequest,
+    Unauthorized,
+    Forbidden,
     NotFound,
     MethodNotAllowed,
     RequestTimeout,
     ContentTooLarge,
     TooManyRequests,
+    RangeNotSatisfiable,
     HeadTooLarge,
     Unavailable,
 }
@@ -473,12 +980,16 @@ impl Status {
     fn line(self) -> &'static str {
         match self {
             Status::Ok => "200 OK",
+            Status::PartialContent => "206 Partial Content",
             Status::BadRequest => "400 Bad Request",
+            Status::Unauthorized => "401 Unauthorized",
+            Status::Forbidden => "403 Forbidden",
             Status::NotFound => "404 Not Found",
             Status::MethodNotAllowed => "405 Method Not Allowed",
             Status::RequestTimeout => "408 Request Timeout",
             Status::ContentTooLarge => "413 Content Too Large",
             Status::TooManyRequests => "429 Too Many Requests",
+            Status::RangeNotSatisfiable => "416 Range Not Satisfiable",
             Status::HeadTooLarge => "431 Request Header Fields Too Large",
             Status::Unavailable => "503 Service Unavailable",
         }
@@ -518,6 +1029,8 @@ struct Head {
     length: usize,
     /// The body's length.
     body: usize,
+    /// The `Range` header, when one came (only the media files read it).
+    range: Option<String>,
 }
 
 /// The head at the start of `bytes`: `Ok(None)` while incomplete, `Err` with the answer to give
@@ -542,6 +1055,7 @@ fn parse_head(bytes: &[u8]) -> Result<Option<Head>, Status> {
     };
     let mut close = version == 0;
     let mut body: Option<usize> = None;
+    let mut range = None;
     for header in request.headers.iter() {
         if header.name.eq_ignore_ascii_case("connection") {
             let value = std::str::from_utf8(header.value).map_err(|_| Status::BadRequest)?;
@@ -554,6 +1068,12 @@ fn parse_head(bytes: &[u8]) -> Result<Option<Head>, Status> {
                 return Err(Status::BadRequest);
             }
             body = Some(value);
+        } else if header.name.eq_ignore_ascii_case("range") {
+            range = Some(
+                std::str::from_utf8(header.value)
+                    .map_err(|_| Status::BadRequest)?
+                    .to_owned(),
+            );
         } else if header.name.eq_ignore_ascii_case("transfer-encoding") {
             // Bodies are a password at most, always sent with a length.
             return Err(Status::BadRequest);
@@ -569,6 +1089,7 @@ fn parse_head(bytes: &[u8]) -> Result<Option<Head>, Status> {
         close,
         length,
         body,
+        range,
     }))
 }
 
@@ -585,7 +1106,14 @@ fn content_length(value: &[u8]) -> Option<usize> {
 /// The acceptor: admits connections within the limits until the server stops.
 fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     let mut lingering: Vec<(TcpStream, Instant)> = Vec::new();
+    let mut ticked = Instant::now();
     while !shared.stopping() {
+        let now = Instant::now();
+        if now.saturating_duration_since(ticked) >= VIEWER_TICK {
+            ticked = now;
+            lock(&shared.viewers).tick(now);
+            shared.report_viewers();
+        }
         match listener.accept() {
             Ok((stream, peer)) => {
                 if let Some(refused) = admit(stream, peer, shared) {
@@ -749,50 +1277,266 @@ impl Connection<'_> {
     }
 
     /// Answers one request; false when the connection closes after it.
-    fn answer(&mut self, head: &Head, _body: &[u8]) -> bool {
+    fn answer(&mut self, head: &Head, body: &[u8]) -> bool {
         let allowed = self.shared.lock_connections().limits.request(self.ip, Instant::now());
         if !allowed {
-            let answer = refusal_head(Status::TooManyRequests, &[("Retry-After", RETRY_AFTER)]);
-            self.send(&answer, &[]);
-            return false;
+            return self.refuse(Status::TooManyRequests, &[("Retry-After", RETRY_AFTER)]);
         }
-        let (path, _key) = split_target(&head.target);
-        match route(&head.method, path, self.shared.debug_time()) {
-            Err(Miss::NotFound) => {
-                self.send(&refusal_head(Status::NotFound, &[]), &[]);
-                false
-            }
-            Err(Miss::Method(allow)) => {
-                let answer = refusal_head(Status::MethodNotAllowed, &[("Allow", allow)]);
-                self.send(&answer, &[]);
-                false
-            }
+        let (path, key) = split_target(&head.target);
+        let key = key.map(Key::from_request);
+        match route(&head.method, path, self.shared.debug_time) {
+            Err(Miss::NotFound) => self.refuse(Status::NotFound, &[]),
+            Err(Miss::Method(allow)) => self.refuse(Status::MethodNotAllowed, &[("Allow", allow)]),
             Ok(Route::Static { asset, head: no_body }) => {
-                let close = head.close;
-                let text = self::head(
-                    Status::Ok,
-                    &[("Content-Type", asset.content_type)],
-                    Some(asset.bytes.len()),
-                    close,
-                );
                 let body = if no_body { &[][..] } else { asset.bytes };
-                self.send(&text, body) && !close
+                self.reply(head, asset.content_type, asset.bytes.len(), body)
             }
-            // The API and media routes come with T022.
-            Ok(_) => {
-                self.send(&refusal_head(Status::NotFound, &[]), &[]);
-                false
+            Ok(Route::Status) => {
+                let text = self.status_json();
+                self.reply(head, JSON, text.len(), text.as_bytes())
+            }
+            Ok(Route::Key) => self.mint(head, body),
+            Ok(Route::Time) => {
+                let ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis());
+                let text = format!("{{\"t\":{ms}}}");
+                self.reply(head, JSON, text.len(), text.as_bytes())
+            }
+            Ok(Route::Events) => self.events(key),
+            Ok(Route::Live) => self.stream(key),
+            Ok(Route::Playlist) => self.hls(head, key, HlsFile::Playlist),
+            Ok(Route::HlsInit) => self.hls(head, key, HlsFile::Init),
+            Ok(Route::Segment(number)) => self.hls(head, key, HlsFile::Segment(number)),
+        }
+    }
+
+    /// `/api/status`: the state, whether a key needs a password and the look; nothing else
+    /// (FR-021).
+    fn status_json(&self) -> String {
+        let state = self.shared.events.current();
+        let password = lock(&self.shared.viewers).has_password();
+        let look = *lock(&self.shared.look);
+        status_json(state, password, look)
+    }
+
+    /// `POST /api/key`.
+    fn mint(&mut self, head: &Head, body: &[u8]) -> bool {
+        let Ok(given) = std::str::from_utf8(body) else {
+            return self.refuse(Status::BadRequest, &[]);
+        };
+        let minted = lock(&self.shared.viewers).mint(given, self.ip, Instant::now());
+        match minted {
+            Mint::Key(key) => {
+                let text = format!("{{\"key\":\"{}\"}}", key.as_str());
+                self.reply(head, JSON, text.len(), text.as_bytes())
+            }
+            Mint::Wrong => self.refuse(Status::Unauthorized, &[]),
+            Mint::Wait(wait) => {
+                let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+                let seconds = seconds.max(1).to_string();
+                self.refuse(Status::TooManyRequests, &[("Retry-After", &seconds)])
             }
         }
     }
 
-    /// Writes an answer; false when the write failed.
+    /// `/api/events`: the state on connect and on each change until `ended` or `password`.
+    fn events(&mut self, key: Option<Key>) -> bool {
+        if !key.is_some_and(|k| lock(&self.shared.viewers).is_valid(&k)) {
+            return self.refuse(Status::Forbidden, &[]);
+        }
+        let mut subscription = self.shared.events.subscribe();
+        let text = self::head(Status::Ok, &[("Content-Type", "text/event-stream")], None, true);
+        if !self.send(&text, &[]) {
+            return false;
+        }
+        while let Some(text) = subscription.next(events::KEEP_ALIVE) {
+            if !self.send("", text.as_bytes()) {
+                break;
+            }
+        }
+        false
+    }
+
+    /// `/live.mp4`: the init segment, the key window, then each new chunk until the run ends,
+    /// the viewer falls too far behind for a write or the server stops (research R4, R6).
+    fn stream(&mut self, key: Option<Key>) -> bool {
+        let Some(key) = key.filter(|k| lock(&self.shared.viewers).is_valid(k)) else {
+            return self.refuse(Status::Forbidden, &[]);
+        };
+        if lock(&self.shared.runs).served().is_none() {
+            return self.refuse(Status::Unavailable, &[]);
+        }
+        let admitted = lock(&self.shared.viewers).admit(&key, Media::Stream, Instant::now());
+        match admitted {
+            Admit::Ok => {}
+            Admit::Full => return self.full(),
+            Admit::Unknown => return self.refuse(Status::Forbidden, &[]),
+        }
+        let mut watching = Watching {
+            shared: self.shared,
+            key,
+            feed: None,
+        };
+        let start = {
+            let mut runs = lock(&self.shared.runs);
+            match runs.served() {
+                None => None,
+                Some(run) => {
+                    let window: Vec<Chunk> = run.window.chunks().cloned().collect();
+                    let starts_with_key = run.window.starts_with_key();
+                    // A window without a key chunk (an encoder fault) is not sent: the viewer
+                    // starts at the next key chunk.
+                    let feed = Arc::new(Feed::new(Queue::new(run.timescale, !starts_with_key)));
+                    let start = (
+                        run.init.clone(),
+                        run.codecs.clone(),
+                        if starts_with_key { window } else { Vec::new() },
+                    );
+                    runs.feeds.push(Arc::clone(&feed));
+                    watching.feed = Some(feed);
+                    Some(start)
+                }
+            }
+        };
+        let Some((init, codecs, window)) = start else {
+            return self.refuse(Status::Unavailable, &[]);
+        };
+        let text = self::head(
+            Status::Ok,
+            &[("Content-Type", "video/mp4"), ("X-Codecs", &codecs)],
+            None,
+            true,
+        );
+        if !self.send(&text, &init) {
+            return false;
+        }
+        let feed = watching.feed.clone().expect("set with the start");
+        let mut counted = false;
+        let mut chunks = window.into_iter();
+        loop {
+            let chunk = match chunks.next() {
+                Some(chunk) => chunk,
+                None => match feed.next(self.shared, || peer_open(&self.stream)) {
+                    Some(chunk) => chunk,
+                    None => break,
+                },
+            };
+            if !self.send("", &chunk.bytes) {
+                break;
+            }
+            if !counted {
+                counted = true;
+                lock(&self.shared.viewers).media_written(&watching.key);
+                self.shared.report_viewers();
+            }
+        }
+        false
+    }
+
+    /// The HLS fallback's playlist, init segment and segments (research R5).
+    fn hls(&mut self, head: &Head, key: Option<Key>, file: HlsFile) -> bool {
+        let Some(key) = key.filter(|k| lock(&self.shared.viewers).is_valid(k)) else {
+            return self.refuse(Status::Forbidden, &[]);
+        };
+        let found = {
+            let runs = lock(&self.shared.runs);
+            match (runs.served(), runs.hls.as_ref()) {
+                (Some(_), Some(hls)) => Some(match file {
+                    HlsFile::Playlist => Some(Bytes::from(hls.playlist(key.as_str()).into_bytes())),
+                    HlsFile::Init => Some(hls.init()),
+                    HlsFile::Segment(number) => hls.segment(number),
+                }),
+                _ => None,
+            }
+        };
+        let Some(found) = found else {
+            return self.refuse(Status::Unavailable, &[]);
+        };
+        let admitted = lock(&self.shared.viewers).admit(&key, Media::Hls, Instant::now());
+        match admitted {
+            Admit::Ok => {}
+            Admit::Full => return self.full(),
+            Admit::Unknown => return self.refuse(Status::Forbidden, &[]),
+        }
+        let Some(bytes) = found else {
+            return self.refuse(Status::NotFound, &[]);
+        };
+        let kept = match file {
+            HlsFile::Playlist => self.reply(head, "application/vnd.apple.mpegurl", bytes.len(), &bytes),
+            HlsFile::Init => self.reply_range(head, "video/mp4", &bytes),
+            HlsFile::Segment(_) => self.reply_range(head, "video/iso.segment", &bytes),
+        };
+        if matches!(file, HlsFile::Segment(_)) {
+            lock(&self.shared.viewers).media_written(&key);
+            self.shared.report_viewers();
+        }
+        kept
+    }
+
+    /// `403 {"full":true}`: the live is at its viewer limit (FR-017).
+    fn full(&mut self) -> bool {
+        let body = br#"{"full":true}"#;
+        let text = self::head(Status::Forbidden, &[("Content-Type", JSON)], Some(body.len()), true);
+        self.send(&text, body);
+        false
+    }
+
+    /// A media file, whole or the one byte range asked (`206`; `416` past its end).
+    fn reply_range(&mut self, head: &Head, content_type: &str, bytes: &[u8]) -> bool {
+        let close = head.close;
+        let accept = ("Accept-Ranges", "bytes");
+        match head.range.as_deref().and_then(|r| byte_range(r, bytes.len())) {
+            None => {
+                let text = self::head(
+                    Status::Ok,
+                    &[("Content-Type", content_type), accept],
+                    Some(bytes.len()),
+                    close,
+                );
+                self.send(&text, bytes) && !close
+            }
+            Some(Ok((first, last))) => {
+                let range = format!("bytes {first}-{last}/{}", bytes.len());
+                let text = self::head(
+                    Status::PartialContent,
+                    &[("Content-Type", content_type), accept, ("Content-Range", &range)],
+                    Some(last + 1 - first),
+                    close,
+                );
+                self.send(&text, &bytes[first..=last]) && !close
+            }
+            Some(Err(())) => {
+                let range = format!("bytes */{}", bytes.len());
+                self.refuse(Status::RangeNotSatisfiable, &[("Content-Range", &range)])
+            }
+        }
+    }
+
+    /// A `200` with a body of `length` bytes (`body` empty for `HEAD`); the connection stays
+    /// unless the client asked to close.
+    fn reply(&mut self, head: &Head, content_type: &str, length: usize, body: &[u8]) -> bool {
+        let close = head.close;
+        let text = self::head(Status::Ok, &[("Content-Type", content_type)], Some(length), close);
+        self.send(&text, body) && !close
+    }
+
+    /// An empty error answer; the connection closes after it.
+    fn refuse(&mut self, status: Status, fields: &[(&str, &str)]) -> bool {
+        self.send(&refusal_head(status, fields), &[]);
+        false
+    }
+
+    /// Writes an answer or a part of one; false when the write failed.
     fn send(&mut self, head: &str, body: &[u8]) -> bool {
         let written = self
             .stream
             .write_all(head.as_bytes())
             .and_then(|()| self.stream.write_all(body))
             .and_then(|()| self.stream.flush());
+        if written.is_ok() {
+            self.shared.wrote(head.len() + body.len());
+        }
         written.is_ok()
     }
 
@@ -1384,5 +2128,568 @@ mod tests {
         assert_eq!(quiet.read_to_end(&mut rest).unwrap_or(0), 0);
         assert_eq!(kept.read_to_end(&mut rest).unwrap_or(0), 0);
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+
+    // --- Stream viewer queues
+
+    /// A chunk of 100 ms at a 1000 timescale.
+    fn chunk(n: u8, key: bool) -> Chunk {
+        Chunk {
+            bytes: Bytes::from(vec![n]),
+            key,
+            time: u64::from(n) * 100,
+            duration: 100,
+        }
+    }
+
+    fn taken(queue: &mut Queue) -> Vec<u8> {
+        std::iter::from_fn(|| queue.take()).map(|c| c.bytes[0]).collect()
+    }
+
+    #[test]
+    fn a_queue_holds_2_s_then_skips_to_the_next_key_chunk() {
+        let mut queue = Queue::new(1000, false);
+        for n in 0..20 {
+            assert_eq!(queue.offer(&chunk(n, n % 10 == 0)), Offer::Queued, "{n}");
+        }
+        // Full: the 21st drops the queue and waits for a key chunk.
+        assert_eq!(queue.offer(&chunk(20, false)), Offer::Skipped);
+        assert!(queue.take().is_none());
+        assert_eq!(queue.offer(&chunk(21, false)), Offer::Queued);
+        assert_eq!(queue.offer(&chunk(30, true)), Offer::Queued);
+        assert_eq!(queue.offer(&chunk(31, false)), Offer::Queued);
+        assert_eq!(taken(&mut queue), [30, 31]);
+    }
+
+    #[test]
+    fn a_full_queue_offered_a_key_chunk_restarts_at_it() {
+        let mut queue = Queue::new(1000, false);
+        for n in 0..20 {
+            queue.offer(&chunk(n, false));
+        }
+        assert_eq!(queue.offer(&chunk(20, true)), Offer::Skipped);
+        assert_eq!(taken(&mut queue), [20]);
+    }
+
+    #[test]
+    fn a_queue_that_is_read_never_skips() {
+        let mut queue = Queue::new(1000, false);
+        for n in 0..200u8 {
+            assert_eq!(queue.offer(&chunk(n, n % 10 == 0)), Offer::Queued);
+            assert_eq!(taken(&mut queue), [n]);
+        }
+    }
+
+    #[test]
+    fn a_queue_bounds_chunks_without_duration() {
+        let mut queue = Queue::new(1000, false);
+        let audio = |n| Chunk {
+            duration: 0,
+            ..chunk(n, false)
+        };
+        for n in 0..QUEUE_CHUNKS as u8 {
+            assert_eq!(queue.offer(&audio(n)), Offer::Queued);
+        }
+        assert_eq!(queue.offer(&audio(255)), Offer::Skipped);
+    }
+
+    #[test]
+    fn a_queue_started_skipping_waits_for_a_key_chunk_and_a_closed_one_refuses() {
+        let mut queue = Queue::new(1000, true);
+        assert_eq!(queue.offer(&chunk(1, false)), Offer::Queued);
+        assert!(queue.take().is_none());
+        queue.offer(&chunk(2, true));
+        assert_eq!(taken(&mut queue), [2]);
+        queue.closed = true;
+        assert_eq!(queue.offer(&chunk(3, true)), Offer::Closed);
+    }
+
+    // --- Ranges and the status
+
+    #[test]
+    fn byte_ranges() {
+        let cases: [(&str, ByteRange); 16] = [
+            ("bytes=0-9", Some(Ok((0, 9)))),
+            ("bytes=0-0", Some(Ok((0, 0)))),
+            ("bytes=5-", Some(Ok((5, 99)))),
+            ("bytes=90-200", Some(Ok((90, 99)))),
+            ("bytes=-10", Some(Ok((90, 99)))),
+            ("bytes=-500", Some(Ok((0, 99)))),
+            (" bytes= 1 - 2 ", Some(Ok((1, 2)))),
+            ("bytes=100-", Some(Err(()))),
+            ("bytes=-0", Some(Err(()))),
+            ("bytes=99999999999999999999999-", Some(Err(()))),
+            ("bytes=9-5", None),
+            ("bytes=0-1,5-6", None),
+            ("items=0-9", None),
+            ("bytes=a-b", None),
+            ("bytes=", None),
+            ("bytes=+1-2", None),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(byte_range(value, 100), expected, "{value}");
+        }
+        assert_eq!(byte_range("bytes=0-", 0), Some(Err(())));
+        assert_eq!(byte_range("bytes=-1", 0), Some(Err(())));
+    }
+
+    #[test]
+    fn the_status_says_the_state_the_password_and_the_look_only() {
+        assert_eq!(
+            status_json(State::Live, true, Look::default()),
+            r#"{"state":"live","password":true,"look":{"background":"theme","watermark":true,"shadow":"always"}}"#
+        );
+        let look = Look {
+            background: Background::Black,
+            watermark: false,
+            shadow: Shadow::Ambient,
+        };
+        assert_eq!(
+            status_json(State::Minimized, false, look),
+            r#"{"state":"minimized","password":false,"look":{"background":"black","watermark":false,"shadow":"ambient"}}"#
+        );
+        let off = Look {
+            shadow: Shadow::Off,
+            ..look
+        };
+        assert!(status_json(State::Restarting, false, off).contains(r#""state":"restarting""#));
+        assert!(status_json(State::Restarting, false, off).contains(r#""shadow":"off""#));
+    }
+
+    // --- A live on loopback, fed the recorded stream
+
+    /// 10 s of the live pipeline's output (x264 at 30 fps, a key frame every second, AAC).
+    const STREAM: &[u8] = include_bytes!("../tests/data/stream-x264.mp4");
+
+    /// The stream's init segment and chunks.
+    fn stream_pieces() -> (Bytes, Vec<Chunk>) {
+        let mut pieces = Chunker::new().push(STREAM).into_iter();
+        let Some(Piece::Init { bytes, .. }) = pieces.next() else {
+            panic!("the stream starts with its init segment");
+        };
+        let chunks = pieces
+            .map(|p| match p {
+                Piece::Chunk(c) => c,
+                Piece::Init { .. } => panic!("one init segment"),
+            })
+            .collect();
+        (bytes, chunks)
+    }
+
+    struct Live {
+        server: Server,
+        port: u16,
+        events: Arc<Mutex<Vec<ServerEvent>>>,
+    }
+
+    impl Live {
+        fn start(config: Config) -> Live {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let sink = Arc::clone(&events);
+            let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e));
+            Live { server, port, events }
+        }
+
+        fn events(&self) -> Vec<ServerEvent> {
+            self.events.lock().unwrap().clone()
+        }
+
+        /// Waits up to 2 s for `event`.
+        fn wait_for(&self, event: ServerEvent) {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !self.events().contains(&event) {
+                assert!(Instant::now() < deadline, "no {event:?} in {:?}", self.events());
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        fn connect(&self) -> TcpStream {
+            let stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream
+        }
+
+        /// One request on its own connection; the answer's head and body.
+        fn ask(&self, request: impl AsRef<[u8]>) -> (String, Vec<u8>) {
+            let mut stream = self.connect();
+            stream.write_all(request.as_ref()).unwrap();
+            read_answer(&mut stream)
+        }
+
+        fn get(&self, target: &str) -> (String, Vec<u8>) {
+            self.ask(format!("GET {target} HTTP/1.1\r\nConnection: close\r\n\r\n"))
+        }
+
+        fn key(&self, password: &str) -> String {
+            let (head, body) = self.ask(format!(
+                "POST /api/key HTTP/1.1\r\nContent-Length: {}\r\n\r\n{password}",
+                password.len()
+            ));
+            assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+            let body = String::from_utf8(body).unwrap();
+            body.strip_prefix(r#"{"key":""#)
+                .and_then(|b| b.strip_suffix(r#""}"#))
+                .unwrap()
+                .to_owned()
+        }
+    }
+
+    fn status(head: &str) -> &str {
+        &head[9..12]
+    }
+
+    /// Reads a streamed answer's head (no length), then exactly `length` body bytes.
+    fn read_stream(stream: &mut TcpStream, length: usize) -> (String, Vec<u8>) {
+        let mut bytes = Vec::new();
+        let mut byte = [0u8];
+        while !bytes.ends_with(b"\r\n\r\n") {
+            assert_eq!(stream.read(&mut byte).unwrap(), 1, "the answer ended early");
+            bytes.push(byte[0]);
+        }
+        let mut body = vec![0u8; length];
+        stream.read_exact(&mut body).unwrap();
+        (String::from_utf8(bytes).unwrap(), body)
+    }
+
+    #[test]
+    fn media_waits_for_the_first_key_chunk_then_streams_from_the_init_segment() {
+        let live = Live::start(Config::default());
+        let key = live.key("");
+        let (head, _) = live.get("/api/status");
+        assert!(head.contains("\r\nContent-Type: application/json\r\n"));
+        let (_, body) = live.get("/api/status");
+        assert!(String::from_utf8(body).unwrap().contains(r#""state":"restarting""#));
+        assert_eq!(status(&live.get(&format!("/live.mp4?k={key}")).0), "503");
+        assert_eq!(status(&live.get(&format!("/hls/live.m3u8?k={key}")).0), "503");
+
+        let (init, chunks) = stream_pieces();
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        assert_eq!(live.events().iter().filter(|e| **e == ServerEvent::Serving).count(), 1);
+        let (_, body) = live.get("/api/status");
+        assert!(String::from_utf8(body).unwrap().contains(r#""state":"live""#));
+        assert_eq!(live.server.stats().chunks, chunks.len() as u64);
+
+        // The init segment, then the chunks since the last key chunk.
+        let last_key = chunks.iter().rposition(|c| c.key).unwrap();
+        let window: Vec<u8> = chunks[last_key..].iter().flat_map(|c| c.bytes.to_vec()).collect();
+        let mut stream = live.connect();
+        stream
+            .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        let (head, body) = read_stream(&mut stream, init.len() + window.len());
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        assert!(head.contains("\r\nContent-Type: video/mp4\r\n"));
+        assert!(head.contains("\r\nX-Codecs: avc1."), "{head}");
+        assert!(head.contains(",mp4a.40.2\r\n"), "{head}");
+        assert!(head.contains("\r\nConnection: close\r\n"));
+        assert!(!head.contains("Content-Length"));
+        assert_eq!(&body[..init.len()], &init[..]);
+        assert_eq!(&body[init.len()..], &window[..]);
+        live.wait_for(ServerEvent::Viewers(1));
+
+        // A new chunk goes to the open stream.
+        let next = &chunks[last_key];
+        live.server.input()(&next.bytes);
+        let mut more = vec![0u8; next.bytes.len()];
+        stream.read_exact(&mut more).unwrap();
+        assert_eq!(&more[..], &next.bytes[..]);
+
+        drop(stream);
+        live.wait_for(ServerEvent::Viewers(0));
+        live.server.stop();
+    }
+
+    #[test]
+    fn media_and_events_need_a_valid_key() {
+        let live = Live::start(Config::default());
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        for path in [
+            "/live.mp4",
+            "/hls/live.m3u8",
+            "/hls/init.mp4",
+            "/hls/0.m4s",
+            "/api/events",
+        ] {
+            for query in ["", "?k=", "?k=AAAAAAAAAAAAAAAAAAAAAA", "?x=1"] {
+                let (head, body) = live.get(&format!("{path}{query}"));
+                assert_eq!(status(&head), "403", "{path}{query}");
+                assert!(body.is_empty());
+            }
+        }
+        live.server.stop();
+    }
+
+    #[test]
+    fn a_wrong_password_is_refused_then_throttled() {
+        let live = Live::start(Config {
+            password: "sesame".into(),
+            ..Config::default()
+        });
+        let (_, body) = live.get("/api/status");
+        assert!(String::from_utf8(body).unwrap().contains(r#""password":true"#));
+        let post = |p: &str| {
+            live.ask(format!(
+                "POST /api/key HTTP/1.1\r\nContent-Length: {}\r\n\r\n{p}",
+                p.len()
+            ))
+        };
+        for _ in 0..4 {
+            assert_eq!(status(&post("nope").0), "401");
+        }
+        let (head, _) = post("sesame");
+        assert_eq!(status(&head), "429");
+        assert!(head.contains("\r\nRetry-After: 1\r\n"), "{head}");
+        let (head, _) = live.ask(b"POST /api/key HTTP/1.1\r\nContent-Length: 2\r\n\r\n\xff\xfe");
+        assert_eq!(status(&head), "400");
+        thread::sleep(Duration::from_millis(1050));
+        assert_eq!(live.key("sesame").len(), 22);
+        live.server.stop();
+    }
+
+    #[test]
+    fn the_hls_files_are_served_with_ranges() {
+        let live = Live::start(Config::default());
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let key = live.key("");
+        let (head, body) = live.get(&format!("/hls/live.m3u8?k={key}"));
+        assert!(
+            head.contains("\r\nContent-Type: application/vnd.apple.mpegurl\r\n"),
+            "{head}"
+        );
+        let playlist = String::from_utf8(body).unwrap();
+        assert!(playlist.contains(&format!("#EXT-X-MAP:URI=\"init.mp4?k={key}\"")));
+        let last = playlist
+            .lines()
+            .filter_map(|l| l.strip_suffix(&format!(".m4s?k={key}")))
+            .next_back()
+            .unwrap()
+            .to_owned();
+
+        let (init, _) = stream_pieces();
+        let (head, body) = live.get(&format!("/hls/init.mp4?k={key}"));
+        assert!(head.contains("\r\nContent-Type: video/mp4\r\n"));
+        assert!(head.contains("\r\nAccept-Ranges: bytes\r\n"));
+        assert_eq!(body, &init[..]);
+
+        let (head, whole) = live.get(&format!("/hls/{last}.m4s?k={key}"));
+        assert_eq!(status(&head), "200");
+        assert!(head.contains("\r\nContent-Type: video/iso.segment\r\n"));
+        let (head, part) = live.ask(format!(
+            "GET /hls/{last}.m4s?k={key} HTTP/1.1\r\nRange: bytes=10-19\r\nConnection: close\r\n\r\n"
+        ));
+        assert_eq!(status(&head), "206", "{head}");
+        assert!(head.contains(&format!("\r\nContent-Range: bytes 10-19/{}\r\n", whole.len())));
+        assert_eq!(part, &whole[10..20]);
+        let (head, _) = live.ask(format!(
+            "GET /hls/{last}.m4s?k={key} HTTP/1.1\r\nRange: bytes={}-\r\n\r\n",
+            whole.len()
+        ));
+        assert_eq!(status(&head), "416");
+        assert!(head.contains(&format!("\r\nContent-Range: bytes */{}\r\n", whole.len())));
+        // A segment not kept.
+        assert_eq!(status(&live.get(&format!("/hls/0.m4s?k={key}")).0), "404");
+        assert_eq!(status(&live.get(&format!("/hls/9999.m4s?k={key}")).0), "404");
+        // A segment served counts the viewer.
+        live.wait_for(ServerEvent::Viewers(1));
+        live.server.stop();
+    }
+
+    #[test]
+    fn the_viewer_limit_refuses_a_second_key() {
+        let live = Live::start(Config {
+            viewer_limit: 1,
+            ..Config::default()
+        });
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let first = live.key("");
+        let mut watching = live.connect();
+        watching
+            .write_all(format!("GET /live.mp4?k={first} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_stream(&mut watching, 8);
+        let second = live.key("");
+        let (head, body) = live.get(&format!("/live.mp4?k={second}"));
+        assert_eq!(status(&head), "403");
+        assert!(head.contains("\r\nContent-Type: application/json\r\n"));
+        assert_eq!(body, br#"{"full":true}"#);
+        live.server.set_viewer_limit(0);
+        let mut other = live.connect();
+        other
+            .write_all(format!("GET /live.mp4?k={second} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        let (head, _) = read_stream(&mut other, 8);
+        assert!(head.starts_with("HTTP/1.1 200 "));
+        live.wait_for(ServerEvent::Viewers(2));
+        live.server.stop();
+    }
+
+    /// Reads event stream lines until `data: <state>`.
+    fn read_until_state(stream: &mut TcpStream, state: &str) {
+        let wanted = format!("data: {state}\n\n");
+        let mut seen = Vec::new();
+        let mut byte = [0u8];
+        while !seen.ends_with(wanted.as_bytes()) {
+            let n = stream.read(&mut byte).unwrap();
+            assert_eq!(
+                n,
+                1,
+                "the stream closed before {state}: {}",
+                String::from_utf8_lossy(&seen)
+            );
+            seen.push(byte[0]);
+        }
+    }
+
+    #[test]
+    fn a_restart_ends_the_streams_and_the_next_init_starts_a_new_run() {
+        let live = Live::start(Config::default());
+        let old_input = live.server.input();
+        old_input(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let key = live.key("");
+        let mut events = live.connect();
+        events
+            .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_until_state(&mut events, "live");
+        let mut watching = live.connect();
+        watching
+            .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_stream(&mut watching, 8);
+        live.wait_for(ServerEvent::Viewers(1));
+
+        live.server.restart(String::new(), Look::default());
+        read_until_state(&mut events, "restarting");
+        let mut rest = Vec::new();
+        watching.read_to_end(&mut rest).unwrap();
+        assert_eq!(status(&live.get(&format!("/live.mp4?k={key}")).0), "503");
+        // The old pipeline's last bytes are dropped; the count holds through the restart.
+        old_input(STREAM);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(live.events().iter().filter(|e| **e == ServerEvent::Serving).count(), 1);
+        assert_eq!(live.server.stats().viewers, 1);
+
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        assert_eq!(live.events().iter().filter(|e| **e == ServerEvent::Serving).count(), 2);
+        read_until_state(&mut events, "live");
+        let (head, _) = live.get(&format!("/hls/live.m3u8?k={key}"));
+        assert_eq!(status(&head), "200");
+        live.server.stop();
+    }
+
+    #[test]
+    fn a_new_password_revokes_the_keys() {
+        let live = Live::start(Config::default());
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let key = live.key("");
+        let mut events = live.connect();
+        events
+            .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_until_state(&mut events, "live");
+        live.server.restart("new".into(), Look::default());
+        read_until_state(&mut events, "restarting");
+        read_until_state(&mut events, "password");
+        let mut rest = Vec::new();
+        events.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty(), "closed after password");
+        assert_eq!(status(&live.get(&format!("/api/events?k={key}")).0), "403");
+        assert_eq!(live.key("new").len(), 22);
+        live.server.stop();
+    }
+
+    #[test]
+    fn minimized_reaches_the_pages() {
+        let live = Live::start(Config::default());
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let key = live.key("");
+        let mut events = live.connect();
+        events
+            .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_until_state(&mut events, "live");
+        live.server.set_minimized(true);
+        read_until_state(&mut events, "minimized");
+        let (_, body) = live.get("/api/status");
+        assert!(String::from_utf8(body).unwrap().contains(r#""state":"minimized""#));
+        live.server.set_minimized(false);
+        read_until_state(&mut events, "live");
+        live.server.stop();
+    }
+
+    #[test]
+    fn stop_sends_ended_and_closes_every_stream_within_a_second() {
+        let live = Live::start(Config::default());
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let key = live.key("");
+        let mut events = live.connect();
+        events
+            .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_until_state(&mut events, "live");
+        let mut watching = live.connect();
+        watching
+            .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_stream(&mut watching, 8);
+        // A reader that stopped reading: its socket buffers fill.
+        let mut stalled = live.connect();
+        stalled
+            .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        for _ in 0..20 {
+            live.server.input()(&STREAM[STREAM.len() / 2..]);
+        }
+
+        let port = live.port;
+        let started = Instant::now();
+        live.server.stop();
+        assert!(
+            started.elapsed() <= STOP_WAIT + Duration::from_millis(50),
+            "{:?}",
+            started.elapsed()
+        );
+        read_until_state(&mut events, "ended");
+        let mut rest = Vec::new();
+        assert_eq!(events.read_to_end(&mut rest).unwrap_or(0), 0);
+        let _ = watching.read_to_end(&mut rest);
+        stalled.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let _ = stalled.read_to_end(&mut rest);
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+
+    #[test]
+    fn the_time_route_answers_only_when_debugging() {
+        let live = Live::start(Config {
+            debug_time: true,
+            ..Config::default()
+        });
+        let (head, body) = live.get("/api/time");
+        assert_eq!(status(&head), "200");
+        let body = String::from_utf8(body).unwrap();
+        let ms: u128 = body
+            .strip_prefix(r#"{"t":"#)
+            .unwrap()
+            .strip_suffix('}')
+            .unwrap()
+            .parse()
+            .unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+        assert!(now.abs_diff(ms) < 5_000);
+        live.server.stop();
+        let live = Live::start(Config::default());
+        assert_eq!(status(&live.get("/api/time").0), "404");
+        live.server.stop();
     }
 }

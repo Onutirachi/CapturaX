@@ -21,6 +21,8 @@ const FAILURES_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
 const HLS_IDLE: Duration = Duration::from_secs(4);
 /// How long a viewer keeps its place across a restart (Apply) to reconnect (R11).
 const RESTART_HOLD: Duration = Duration::from_secs(10);
+/// The most keys kept; a key minted past it drops the idle key unused the longest.
+const MAX_KEYS: usize = 1024;
 
 /// A viewer key: 128 random bits as 22 characters of base64url without padding.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -85,6 +87,8 @@ struct Viewer {
     counted: bool,
     /// Its place is kept until then after a restart, for it to reconnect.
     held_until: Option<Instant>,
+    /// Its mint or its last media request: the idle key unused the longest goes first.
+    last_used: Instant,
 }
 
 impl Viewer {
@@ -99,6 +103,11 @@ impl Viewer {
     /// It takes one of the limit's places.
     fn holds_place(&self, now: Instant) -> bool {
         self.active(now) || self.held_until.is_some_and(|t| now < t)
+    }
+
+    /// Nothing is lost by dropping it: no place held, not counted.
+    fn idle(&self, now: Instant) -> bool {
+        !self.counted && !self.holds_place(now)
     }
 }
 
@@ -153,6 +162,9 @@ impl Viewers {
             f.next_try = now + wait_after(f.count);
             return Mint::Wrong;
         }
+        if self.keys.len() >= MAX_KEYS {
+            self.drop_idle_key(now);
+        }
         let key = Key::new();
         self.keys.insert(
             key.clone(),
@@ -161,6 +173,7 @@ impl Viewers {
                 last_hls: None,
                 counted: false,
                 held_until: None,
+                last_used: now,
             },
         );
         Mint::Key(key)
@@ -189,6 +202,7 @@ impl Viewers {
             Media::Hls => viewer.last_hls = Some(now),
         }
         viewer.held_until = None;
+        viewer.last_used = now;
         Admit::Ok
     }
 
@@ -248,6 +262,26 @@ impl Viewers {
     /// The viewers now (the app's footer and bubble).
     pub fn count(&self) -> usize {
         self.keys.values().filter(|v| v.counted).count()
+    }
+
+    /// A key needs a password (`/api/status`).
+    pub fn has_password(&self) -> bool {
+        !self.password.is_empty()
+    }
+
+    /// Makes room for a key: drops the idle key unused the longest. When every key holds a place
+    /// (places last 4 s after an HLS request, 10 s after a restart), the table grows past the cap
+    /// until places free.
+    fn drop_idle_key(&mut self, now: Instant) {
+        let oldest = self
+            .keys
+            .iter()
+            .filter(|(_, v)| v.idle(now))
+            .min_by_key(|(_, v)| v.last_used)
+            .map(|(k, _)| k.clone());
+        if let Some(key) = oldest {
+            self.keys.remove(&key);
+        }
     }
 }
 
@@ -618,6 +652,44 @@ mod tests {
             Admit::Full,
             "too late: b took it"
         );
+    }
+
+    #[test]
+    fn the_key_table_is_capped_and_drops_the_idle_key_unused_longest() {
+        let start = Instant::now();
+        let mut v = Viewers::new("", 0);
+        let watching = watcher(&mut v, start);
+        let first_idle = key(&mut v, start + secs(1));
+        let used_later = key(&mut v, start + secs(2));
+        for i in 3..MAX_KEYS as u64 {
+            key(&mut v, start + secs(3) + Duration::from_millis(i));
+        }
+        assert_eq!(v.keys.len(), MAX_KEYS);
+        // `used_later` asked for media and stopped: used after every other idle key.
+        assert_eq!(v.admit(&used_later, Media::Hls, start + secs(10)), Admit::Ok);
+        let later = start + secs(20);
+        v.tick(later);
+
+        let new = key(&mut v, later);
+        assert_eq!(v.keys.len(), MAX_KEYS);
+        assert!(v.is_valid(&new));
+        assert!(!v.is_valid(&first_idle), "the idle key unused the longest went");
+        assert!(v.is_valid(&watching), "a watching viewer is never dropped");
+        assert!(v.is_valid(&used_later));
+        for _ in 0..MAX_KEYS * 2 {
+            key(&mut v, later);
+        }
+        assert_eq!(v.keys.len(), MAX_KEYS);
+        assert!(v.is_valid(&watching));
+        assert_eq!(v.count(), 1);
+    }
+
+    #[test]
+    fn the_status_tells_whether_a_password_is_needed() {
+        let mut v = Viewers::new("", 0);
+        assert!(!v.has_password());
+        v.set_password("p");
+        assert!(v.has_password());
     }
 
     #[test]
