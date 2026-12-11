@@ -108,6 +108,12 @@ IPv6: present only with a global address (R13); `Upnp` tag when the pinhole is o
 its line "May not work: viewers need IPv6." always. Local: the default route's IPv4, no tag.
 When IPv6 disappears while chosen, `link` becomes `ipv4` (FR-015).
 
+Read in T029: the router rows take its external address, else STUN's (a router that gives none, or
+`0.0.0.0` while its internet side is down); an open or possible mapping with neither address is
+"IPv4 unknown". With UPnP off a router found earlier is ignored. Local is always listed; with no
+default route its address is unknown and Copy is off. `valid_public_address("")` is false: an empty
+field means no Public address, which the settings take apart.
+
 ## Server side (`crates/live`)
 
 | Entity | Fields | Rules |

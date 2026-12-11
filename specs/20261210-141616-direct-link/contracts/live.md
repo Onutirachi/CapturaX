@@ -203,4 +203,9 @@ pub struct Found {
 pub fn links(found: &Found) -> [Option<Link>; 3];
 pub fn is_cgnat(address: Ipv4Addr) -> bool;   // private ranges and 100.64.0.0/10
 pub fn valid_public_address(text: &str) -> bool;   // FR-030: IPv4 or host name
+pub struct RouterFound { pub external: Option<Ipv4Addr> /* 0.0.0.0 reads as none */, pub mapping: Mapping }
+pub enum Mapping { Made, Possible, Refused, Conflict }
+pub enum Path { Ipv4, Ipv6, Local }   // the order of `links`' array
+impl Card { pub fn action(self) -> Option<CardAction>; }   // SettingsPort | SettingsPublicAddress
+impl Link { pub fn url(&self) -> Option<String>; }          // None while the address is unknown
 ```
