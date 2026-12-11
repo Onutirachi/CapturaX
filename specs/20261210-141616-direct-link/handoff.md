@@ -4,10 +4,54 @@
 
 ## State
 
-Phase 1 done (every probe recorded). Phase 2 started: T011–T017, T019, T020 and T021 are built
-and committed (nothing wired to the live yet). Nothing is pushed.
+Phase 1 done (every probe recorded). Phase 2 started: T011–T021 are built and committed (nothing
+wired to the live yet). Nothing is pushed.
 
-## Done in the last session (2026-12-10/11, the maintainer's probes T005, T007, T010)
+## Done in the last session (2026-12-11, Phase 2: T018)
+
+- **Design change (agent, docs first)**: socket2 has no `SO_EXCLUSIVEADDRUSE`, and constitution
+  IV and the boundary test keep OS calls and platform `cfg` out of `crates/live`. The bind moved
+  to `crates/platform/src/net.rs`: `listen(port) -> io::Result<TcpListener>` (`[::]` dual-stack,
+  `0.0.0.0` fallback when an IPv6 socket cannot be made, `SO_EXCLUSIVEADDRUSE` through
+  windows-sys on Windows, a no-op on Linux, backlog 128) and `port_free(port)`. The live crate
+  has `BindError::from(io::Error)` and `Server::start(listener, config, on_event) -> Server`
+  (infallible); `Config.port` is gone; socket2 left `crates/live`. Research R6,
+  contracts/live.md, contracts/platform.md and T018, T026, T035 updated.
+  Tests in platform: dual-stack reach (127.0.0.1 and ::1), a second bind, an IPv4-only holder
+  (`127.0.0.1`, `0.0.0.0`) and an IPv6-only holder all give `AddrInUse`.
+- T018: `crates/live/src/server.rs`: `Look` (own `Background`, `Shadow`; the app maps the
+  settings' enums), `Config`, `ServerEvent`, `BindError`, `Server::{start, stop}` (also on drop).
+  Choices for T022/T023 to follow:
+  - Acceptor polls a nonblocking listener every 10 ms (no self-connect to wake it). A refused
+    connection (`503` total, `429` per address, `Retry-After: 2`) is answered by the acceptor
+    without a thread and kept up to 1 s (at most 64) so the client reads the answer before the
+    close (closing with the request unread resets it).
+  - Address records: keyed by the canonical IP (IPv4-mapped IPv6 → IPv4), forgotten 10 min after
+    the last connection or request when nothing is open; **at most 4096 records** (a new address
+    past it gets `503`): not in the contract, keeps the table bounded against an IPv6 prefix.
+  - Reads in 100 ms slices (each checks the stop flag), one 5 s deadline for the head and the
+    body; a quiet keep-alive connection closes silently, a first request gets `408`. Writes have a
+    10 s timeout. 64 header lines at most (`431` past it); `Transfer-Encoding` is `400`;
+    duplicate different `Content-Length` is `400`.
+  - Every error closes the connection (`404` and `405` included); static answers keep it alive
+    unless the client asked to close or spoke HTTP/1.0. The rate token is taken per request.
+  - The API and media routes are in the route table (`405` and `Allow` work) but answer `404`
+    until T022 (`Route::Status` … `Route::Time`; `/api/time` exists only with `debug_time`;
+    `/hls/<n>.m4s` only with canonical decimal `n`). `on_event` is stored, unused until T022.
+  - `stop()`: stop flag, acceptor joined (the listener closes), `shutdown(Both)` on every
+    connection, waits for the threads at most 1 s.
+  - Tests: route table, target split, token bucket, limits, address forgetting and cap, header
+    set and CSP, head parsing (`400`/`413`/`431`), bind errors, and on loopback: static GET and
+    HEAD with keep-alive, errors close, the 13th connection gets `429`, `stop()` < 1 s with open
+    connections. On Windows a connect to a closed port takes ~2 s (the OS retries on loopback),
+    so that test takes 2 s.
+- The first run of the platform tests raised the Windows firewall prompt (`listen` binds every
+  interface); it was answered Allow: rules for `capturax_platform-bea850e794675892.exe`. The live
+  crate's tests bind loopback only (no prompt). A new test exe hash can prompt again.
+- fmt, clippy and `cargo test --workspace` pass on Windows; clippy, the live and platform tests
+  and the boundary test pass on CachyOS (files copied over the bundle, then the tree restored).
+
+## Done the session before (2026-12-10/11, the maintainer's probes T005, T007, T010)
 
 All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
@@ -238,9 +282,10 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 - Whether to commit the spike's code on `spike/live-delay` (reference only, never merged) or drop
   the worktree `D:\Arquivos\Projetos\CapturaX-spike`; P1b was its last use. T052 can reuse its
   clock page (`clock.html`) if the app's debug page does not replace it.
-- The Windows firewall rules `p3-listen.exe` (scratchpad probe) can be deleted.
+- The Windows firewall rules `p3-listen.exe` (scratchpad probe) and
+  `capturax_platform-bea850e794675892.exe` (T018's platform tests) can be deleted.
 
 ## Next step
 
-1. Phase 2: T018 (server core, now with `SO_EXCLUSIVEADDRUSE` on Windows); T022 (which settles
-   the key cap above) after T018; T023 after T022; T024, T025 can go in parallel.
+1. Phase 2: T022 (media and API routes in server.rs; settles the key cap of T020's open point);
+   T023 after T022; T024, T025 can go in parallel.
