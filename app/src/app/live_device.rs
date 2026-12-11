@@ -151,6 +151,12 @@ impl App {
         }
     }
 
+    /// The frames the live's device tap dropped since it began (`[live]`'s `tapdrop`).
+    pub(super) fn live_tap_dropped(&self) -> Option<u64> {
+        let held = self.lives.device.as_ref()?;
+        Some(self.sources.tap_dropped(&held.id, Consumer::Live))
+    }
+
     /// Drops the tap and releases the device: at the end, and when a start does not go live.
     pub(super) fn release_live_device(&mut self) {
         let Some(held) = self.lives.device.take() else {

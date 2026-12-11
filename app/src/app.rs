@@ -3549,6 +3549,10 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(at) = self.print_record_stats(now) {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
+        // The `[live]` line (direct link T041).
+        if let Some(at) = self.print_live_stats(now) {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
         // A start with no key chunk served fails at its limit, a quit waiting for the live's end
         // gives up at its own (direct link T026).
         self.tick_live(now);

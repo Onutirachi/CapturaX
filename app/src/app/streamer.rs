@@ -21,6 +21,7 @@ use crate::inputs::TapId;
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
 use crate::notices::EventNotice;
 use crate::recording::SourceVideo;
+use crate::stats::{LiveClock, LiveSample, RecordPlan};
 use crate::ui::Stream;
 
 /// The Stream panel's footer buttons (FR-004).
@@ -37,6 +38,8 @@ struct Running {
     recorder: Recorder,
     /// Its encoder's element, left out of the table when it fails.
     encoder: &'static str,
+    /// With `--stats`: the `[live]` line's plan, and its clock from the live's start.
+    stats: Option<(RecordPlan, Option<LiveClock>)>,
 }
 
 /// The live's state in the app.
@@ -52,8 +55,8 @@ pub struct Lives {
     pub(super) lower: Option<live::Lower>,
     /// The device the live holds in the source hub.
     pub(super) device: Option<LiveDevice>,
-    /// The live's taps of the Audio list's inputs.
-    inputs: Vec<TapId>,
+    /// The live's taps of the Audio list's inputs, with their index in the mix.
+    inputs: Vec<(usize, TapId)>,
     /// The port of the last start, for "Port <n> unavailable." (FR-033).
     port: u16,
     /// Servers stopping on their own thread: the live has ended when none is left.
@@ -135,7 +138,7 @@ impl App {
                 continue;
             };
             if let Some(tap) = sound.record_input(&source.id, input, recorder.zero()) {
-                self.lives.inputs.push(tap);
+                self.lives.inputs.push((index, tap));
             }
         }
     }
@@ -144,10 +147,47 @@ impl App {
     fn drop_live_inputs(&mut self) {
         let inputs = std::mem::take(&mut self.lives.inputs);
         if let Some(sound) = &mut self.sound {
-            for tap in inputs {
+            for (_, tap) in inputs {
                 sound.drop_record_input(tap);
             }
         }
+    }
+
+    /// With `--stats`, the `[live]` line every 5 s while live (direct link contracts/stats.md);
+    /// when the next one is due.
+    pub(super) fn print_live_stats(&mut self, now: Instant) -> Option<Instant> {
+        let status = self.lives.machine.status(now);
+        let (plan, clock) = self.lives.running.as_mut()?.stats.as_mut()?;
+        let Some(status) = status else {
+            *clock = None;
+            return None;
+        };
+        let clock = clock.get_or_insert_with(|| LiveClock::new(now));
+        if !clock.due(now) {
+            return Some(clock.next());
+        }
+        let mut ratios = vec![None; plan.tracks.len()];
+        if let Some(sound) = &self.sound {
+            for &(index, tap) in &self.lives.inputs {
+                if let Some(ratio) = ratios.get_mut(index) {
+                    *ratio = sound.tap_ratio(tap);
+                }
+            }
+        }
+        let tapdrop = self.live_tap_dropped().unwrap_or(0);
+        let server = self.lives.server.as_ref()?.1.stats();
+        let running = self.lives.running.as_mut()?;
+        let sample = LiveSample {
+            elapsed: status.elapsed,
+            recorder: running.recorder.stats(),
+            tapdrop,
+            ratios,
+            server,
+        };
+        let (plan, clock) = running.stats.as_mut()?;
+        let clock = clock.as_mut()?;
+        crate::render::print_stats(&clock.line(now, plan, &sample));
+        Some(clock.next())
     }
 
     /// Releases what [`Self::live_source`] and [`Self::attach_live_sources`] hold, at the end
@@ -287,6 +327,7 @@ impl App {
         self.lives.serial += 1;
         let serial = self.lives.serial;
         let proxy = self.proxy.clone();
+        let stats = self.options.stats.then(|| (RecordPlan::new("device", &plan), None));
         match Recorder::start(plan, move |event| {
             let _ = proxy.send_event(UserEvent::LiveRecorder { serial, event });
         }) {
@@ -295,6 +336,7 @@ impl App {
                     serial,
                     recorder,
                     encoder: encoder.element,
+                    stats,
                 });
                 None
             }
