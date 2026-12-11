@@ -4,10 +4,28 @@
 
 ## State
 
-Phase 1 done (every probe recorded). Phase 2 started: T011–T024 are built (nothing wired to the
+Phase 1 done (every probe recorded). Phase 2 started: T011–T025 are built (nothing wired to the
 live yet) and committed. Nothing is pushed.
 
-## Done in the last session (2026-12-11, Phase 2: T024)
+## Done in the last session (2026-12-11, Phase 2: T025)
+
+- T025: `app/ui/components/stream-panel.slint` (`StreamPanel` on the panel shell, the global
+  `Stream`: `category`, `live`, `starting`, `elapsed`, `viewers`, `go-live()`, `stop()`,
+  `category-changed`), the four empty category areas, the footer (Go live / Starting…; live: the
+  LIVE tag, the time, `eye` + viewers, Stop). `Tag` gains `kind: "live"` (bad fill, white text;
+  T040's bubble can reuse it). In `main.slint` `stream-open`, the Live button after Record (plain
+  `IconButton`: the popover is FR-002's own task), one panel at a time among the three, the focus
+  back to the button. `app.rs`: `bind_stream` (`live.category` read and saved through
+  `SettingChange::LiveCategory`), Esc closes it. Icons `broadcast.svg`, `world.svg` (Tabler 3,
+  from unpkg). pt-BR: Ao vivo, Transmissão, Acesso, Entrar ao vivo, AO VIVO, Espectadores: {}.
+  `go-live` and `stop` are not bound yet (T026 binds them; the live key in the tooltips comes
+  with the Live hotkey). Preview `app/ui/previews/stream-panel-preview.slint`
+  (`slint-viewer --screenshot` renders without a window; its shot does not draw the `Raised`
+  surface, the Record preview's neither).
+- fmt, clippy and `cargo test --workspace` pass on Windows. The maintainer checked the app and the
+  preview and approved them, translations included.
+
+## Done the session before (2026-12-11, Phase 2: T024)
 
 - T024: `app/src/live.rs` (pure, 20 tests), `mod live` in `app/src/main.rs` with
   `#[cfg_attr(not(test), allow(dead_code))]` until T026 wires it (remove the attribute then).
@@ -410,5 +428,5 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. Phase 2: T025 (the Stream panel and the Live button; visible: needs the maintainer's check
-   before its commit); then T026 (after T014, T022, T024, T025).
+1. Phase 2: T026 (the streamer wiring; after T014, T022, T024, T025): binds `Stream.go-live`
+   and `Stream.stop`, sets `Stream.live`, `starting`, `elapsed`, `viewers`.
