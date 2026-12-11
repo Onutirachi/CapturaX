@@ -36,6 +36,8 @@ export component IconButton inherits Rectangle {
     out property <bool> has-focus: focus.has-focus;
     in property <bool> takes-wheel;
     in property <bool> takes-hold;
+    // The tooltip shows again after a click, with the text the click set ("Link copied").
+    in property <bool> tip-on-click;
     callback clicked();
     // A press held 500 ms (with `takes-hold`); the release then clicks nothing.
     callback held();
@@ -79,6 +81,9 @@ export component IconButton inherits Rectangle {
             Tooltips.hide(root.tip);
             root.tip = -1;
             root.clicked();
+            if (root.tip-on-click) {
+                root.show-tip();
+            }
         }
     }
 

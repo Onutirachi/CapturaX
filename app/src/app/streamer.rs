@@ -28,7 +28,6 @@ use crate::ui::{Category, Prefs, Stream};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamingRow {
     Port = 0,
-    #[allow(dead_code)] // T035
     PublicAddress = 1,
 }
 
@@ -43,6 +42,8 @@ pub enum StreamUi {
     Audio(super::stream_rows::AudioUi),
     /// A choice in the Quality category (FR-010).
     Quality(super::stream_rows::QualityUi),
+    /// A change in the Access category (FR-012).
+    Access(super::access::AccessUi),
 }
 
 /// The live `Recorder` that runs, with the number its events carry: events of a recorder already
@@ -103,6 +104,7 @@ impl App {
             StreamUi::Device(index) => self.pick_stream_device(index),
             StreamUi::Audio(ui) => self.stream_audio_ui(ui),
             StreamUi::Quality(ui) => self.stream_quality_ui(ui),
+            StreamUi::Access(ui) => self.access_ui(ui),
         }
     }
 
@@ -321,6 +323,8 @@ impl App {
         });
         log::info!("live: serving on port {port}");
         self.lives.server = Some((serial, server));
+        // Access gathers at Go live, with the lookup (FR-013).
+        self.access_live_started(Instant::now());
         Event::Bound(Ok(()))
     }
 
@@ -439,6 +443,9 @@ impl App {
         if self.live_settled() {
             self.live_event(Event::Ended);
         }
+        if self.lives.server.is_none() {
+            self.access_live_ended();
+        }
     }
 
     /// `Release`: the live `Recorder` gets its end of stream and is dropped, the sources released.
@@ -466,6 +473,11 @@ impl App {
                 self.live_event(Event::Viewers(viewers));
             }
         }
+    }
+
+    /// The live's server holds the port.
+    pub(super) fn live_server_bound(&self) -> bool {
+        self.lives.server.is_some()
     }
 
     /// The live recorder's event `event` of recorder `serial`.

@@ -890,3 +890,52 @@ msgstr "≈ {} Mbps/espectador"
 
 msgid "Lower"
 msgstr "Menores"
+
+msgid "Link"
+msgstr "Link"
+
+msgid "Local network"
+msgstr "Rede local"
+
+msgid "IPv4 unknown"
+msgstr "IPv4 desconhecido"
+
+msgid "Port closed"
+msgstr "Porta fechada"
+
+msgid "No UPnP"
+msgstr "Sem UPnP"
+
+msgid "Port {} opened on the router through UPnP"
+msgstr "Porta {} aberta no roteador via UPnP"
+
+msgid "Manual forwarding of port {} required"
+msgstr "Encaminhamento manual da porta {} necessário"
+
+msgid "CGNAT detected: IPv4 unavailable."
+msgstr "CGNAT detectado: IPv4 indisponível."
+
+
+msgid "UPnP unavailable."
+msgstr "UPnP indisponível."
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Link copied"
+msgstr "Link copiado"
+
+msgid "Copy link"
+msgstr "Copiar link"
+
+msgid "IPv4"
+msgstr "IPv4"
+
+msgid "IPv6"
+msgstr "IPv6"
+
+msgid "UPnP"
+msgstr "UPnP"
+
+msgid "CGNAT"
+msgstr "CGNAT"

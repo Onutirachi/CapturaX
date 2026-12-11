@@ -39,6 +39,7 @@ use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
 
 use streamer::StreamingRow;
 
+mod access;
 mod device_source;
 mod live_device;
 mod record_audio;
@@ -227,6 +228,8 @@ pub enum UserEvent {
     },
     /// A live's server finished stopping (direct link FR-020).
     LiveStopped,
+    /// The STUN lookup's answer (direct link FR-013).
+    Stun(Option<std::net::Ipv4Addr>),
 }
 
 /// The device the preview holds in the source hub.
@@ -561,6 +564,8 @@ pub struct App {
     recordings: recorder::Recordings,
     /// The live (direct link T026).
     lives: streamer::Lives,
+    /// The Stream panel's Access category (direct link T035).
+    access: access::Access,
     /// The Record panel's Screens and Windows tabs (recording T041).
     cards: record_cards::Cards,
     /// The Record panel's Screen or window tab (recording T042, Linux).
@@ -791,6 +796,7 @@ impl App {
             ambient_wheel: crate::audio::Wheel::default(),
             recordings: Default::default(),
             lives: Default::default(),
+            access: Default::default(),
             cards: Default::default(),
             portal: Default::default(),
             proxy: sender,
@@ -2721,6 +2727,19 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
             on(UserEvent::StreamUi(StreamUi::Device(index)));
         }
     });
+    // Access (direct link T035): shown or hidden, a path picked, Copy and the card's button.
+    let on = send.clone();
+    stream.on_view_changed(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Shown))));
+    let on = send.clone();
+    stream.on_link_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Path(index))));
+        }
+    });
+    let on = send.clone();
+    stream.on_copy_link(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Copy))));
+    let on = send.clone();
+    stream.on_link_settings(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Settings))));
     stream_rows::bind_audio(&stream, ui, send);
 }
 
@@ -3114,6 +3133,7 @@ impl ApplicationHandler<UserEvent> for App {
                 SettingChange::StreamingPort(port) => {
                     self.store.update(|s| s.streaming.port = port);
                     self.ui.app.global::<Prefs>().set_streaming_port(i32::from(port));
+                    self.access_settings_changed();
                 }
                 SettingChange::PublicAddress(address) => {
                     self.ui
@@ -3121,6 +3141,7 @@ impl ApplicationHandler<UserEvent> for App {
                         .global::<Prefs>()
                         .set_public_address(address.as_str().into());
                     self.store.update(|s| s.streaming.public_address = address);
+                    self.access_settings_changed();
                 }
                 SettingChange::NotificationPosition(position) => {
                     self.store.update(|s| s.general.notification_position = position);
@@ -3181,6 +3202,7 @@ impl ApplicationHandler<UserEvent> for App {
                 SettingChange::LiveCategory(category) => {
                     self.store.update(|s| s.live.category = category);
                     self.show_stream_quality();
+                    self.access_ui(access::AccessUi::Shown);
                 }
                 SettingChange::KeepInTray(on) => {
                     self.store.update(|s| s.general.keep_in_tray = on);
@@ -3215,6 +3237,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::LiveServer { serial, event } => self.live_server_event(serial, event),
             UserEvent::LiveRecorder { serial, event } => self.live_recorder_event(serial, event),
             UserEvent::LiveStopped => self.live_stopped(),
+            UserEvent::Stun(address) => self.stun_answered(address),
             UserEvent::Screen { number, event } => {
                 if self.cast_shot(number) {
                     self.cast_shot_event(event);
@@ -3617,6 +3640,11 @@ impl ApplicationHandler<UserEvent> for App {
         // gives up at its own (direct link T026).
         self.tick_live(now);
         if let Some(at) = self.live_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // Access gathers again every 30 s during a live (direct link T035).
+        self.tick_access(now);
+        if let Some(at) = self.access_wake() {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         // Quit once the recording's file is finished and the live has ended.

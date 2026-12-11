@@ -8,7 +8,7 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033. Nothing is
+task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033, T035. Nothing is
 pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
@@ -88,6 +88,25 @@ pushed.
   category change), `stream_quality_ui` (`QualityUi`: the menu index minus the header,
   Automatic off starts from the automatic value rounded up). `StreamUi` lost `Copy`. pt-BR:
   Resolução e FPS, Menores, "≈ {} Mbps/espectador". Rendered (`target/t032/quality.png`).
+- T035: `platform::Clipboard::set_text` (same thread, no wait, failure logged). Pure in
+  stream_panel.rs: `LinkRow` / `link_row(found, live.link, checking)` (paths offered, chosen
+  index (an unoffered IPv6 reads IPv4), url, `LinkTag` code, card, copy; **while the lookup runs
+  and the address is still unknown no tag and no card show yet**, so the red state does not flash
+  before the answer), `picked_link`; tests. `app/src/app/access.rs` (NEW): `Access` (`Found`,
+  `looking`, `next`, the row, the text clipboard); `gather_access(lookup)` (Public address,
+  UPnP switch, port, `port_held_elsewhere` = `!port_free` unless the live's server holds it,
+  `local_ipv4`; IPv6 and router None until US3), the STUN lookup on a `stun` thread
+  (`UserEvent::Stun`) only with `lookup` and no Public address; gathered when Access shows
+  (`Stream.view-changed` from main.slint on open/close, and the category change), at Go live
+  (`start_server` after the bind, `access_live_started`, then every 30 s without the lookup
+  in the main loop), after the live (`access_live_ended`, the port checked again), and when the
+  port or Public address changes. Slint: Access's **Link** row (`Segmented` IPv4 · Local
+  network, the field with "IPv4 unknown", `TipTag` (Tag with a 500 ms tooltip; Tag gained kind
+  `good` in `Theme.c.ok`), **Copy** (`copy` icon, Tabler, added to research's list), the card
+  (alert icon, the text, **Settings** as the notice's action button; none for CGNAT)), the
+  footer's **Copy link** (`link` icon) during a live; IconButton `tip-on-click` shows the
+  tooltip again after a click ("Link copied" for 1.5 s). pt-BR texts. Rendered
+  (`target/t035/a1.png`, `a2.png`).
 
 ## Done in the session before (2026-12-11, US1: T030)
 

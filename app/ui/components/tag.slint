@@ -13,8 +13,8 @@ export component Tag inherits Rectangle {
 
     property <bool> shown: root.value != "";
     property <bool> outlined: root.kind == "rate" || root.kind == "faint";
-    property <bool> state: root.kind == "warn" || root.kind == "bad";
-    property <color> tone: root.kind == "warn" ? Theme.c.warn : Theme.c.bad;
+    property <bool> state: root.kind == "good" || root.kind == "warn" || root.kind == "bad";
+    property <color> tone: root.kind == "good" ? Theme.c.ok : root.kind == "warn" ? Theme.c.warn : Theme.c.bad;
 
     visible: root.shown;
     width: root.shown ? label.preferred-width + 10px : 0;

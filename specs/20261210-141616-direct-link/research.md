@@ -459,7 +459,7 @@ encoder failed, source lost or closed, bind failed, sleep, hotkey, Apply, Stop.
 - Bubble kind `live` with `LiveDisplay` (`time`, `viewers`, `time+viewers`, `live`), default
   bottom right after the others, pinned (FR-038).
 - Icons (Tabler, MIT): `broadcast` (dock, panel, tray menu), `world` (Access), `link` (Copy
-  link), `eye` (present).
+  link), `copy` (Access's Copy), `eye` (present).
 
 ## R18. Measuring SC-001 and the live's stats
 
