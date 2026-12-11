@@ -475,14 +475,13 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
   `capturax_platform-bea850e794675892.exe` (T018's platform tests) can be deleted.
 - **Viewer sounds (maintainer, 2026-12-11)**: the maintainer made `viewer-in.wav` and
   `viewer-out.wav`, left **uncommitted in the repository root** until their task. They add a
-  sound when the viewer count goes up or down during a live: a new FR beside FR-025, data-model,
-  and a task (`Sound::ViewerIn`, `ViewerOut` in crates/audio, app/src/sounds.rs, the files moved
-  to app/sounds/, played from `Event::Viewers` in app/src/live.rs). Open: how often, when several
-  viewers come at once (Apply's reconnection). Proposed to the maintainer: one sound per change,
-  at most one a second (recommended); or every change; or none for 10 s after an Apply.
+  sound when the viewer count goes up or down during a live. Specified (spec Clarifications
+  2026-12-11, FR-025a, edge case, data-model `quiet_until`, task T079): one sound per viewer, no
+  limit, played one after another as Discord does (maintainer's choice); no sound from an Apply
+  until 10 s after the live resumes (maintainer, 2026-12-11: Apply would otherwise replay every
+  sound). T079 moves the files to app/sounds/.
 
 ## Next step
 
-1. Spec update for the viewer sounds (Open questions), with the maintainer, then its task.
-2. US1: T027, T028, T029, T036 in parallel (pure or platform, no UI), then T030 (the device
+1. US1 (T079 anywhere after T026): T027, T028, T029, T036 in parallel (pure or platform, no UI), then T030 (the device
    source: the first Go live with a real source).

@@ -67,6 +67,7 @@ Idle ───────────────────▶ Starting ─�
 | `state` | `Idle`, `Starting`, `Live`, `Applying`, `Ending` |
 | `started` | when Live was first reached (the footer's and bubble's time; Apply does not reset it) |
 | `viewers` | the server's count (FR-025) |
+| `quiet_until` | set at Apply: no viewer sound until 10 s after the live resumes (FR-025a); after it, a change of `viewers` gives `PlaySound(ViewerIn)` or `PlaySound(ViewerOut)` once per viewer added or removed |
 | `applied` | the Live settings in effect (a copy taken at Go live and at each Apply) |
 | `pending` | per category (Source, Audio, Quality, Access): the saved settings differ from `applied` in that category's fields, volumes excluded (FR-006) |
 | `links` | the three `Link`s (below) |

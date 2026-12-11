@@ -137,7 +137,7 @@ crates/live: Chunker ─▶ init + key chunks ─┬─▶ /live.mp4 per viewer 
   session, window poll and missing-screen poll into it.
 - `app/src/app/streamer.rs` (NEW): the live's wiring, the twin of `recorder.rs`: the plan from
   the settings, the `Recorder` with a stream output, the `live::Server`, the router openings,
-  the links refresh, notices (FR-033), sounds (FR-035), the live screenshot (FR-036).
+  the links refresh, notices (FR-033), sounds (FR-035, FR-025a), the live screenshot (FR-036).
 - `app/src/sources.rs`: `Consumer::Live`. `app/src/inputs.rs`: the live's taps.
 - `app/src/hotkeys.rs`: `live`, `live_screenshot`. `app/src/bubbles.rs`: the `live` kind.
   `app/src/stats.rs`: the `[live]` line. `app/src/screenshot.rs`: the live screenshot.

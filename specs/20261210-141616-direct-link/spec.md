@@ -132,6 +132,14 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   0.5 s and about 4 s on an iPhone 12, over Wi-Fi and 5G, through the internet
   ([measurements/live-delay.md](measurements/live-delay.md); maintainer, 2026-12-10).
 
+### Session 2026-12-11
+
+- Q: Should the streamer hear when viewers come and go? → A: Yes. The app plays a sound when a
+  viewer joins and another when a viewer leaves (made by the maintainer, distinct from the live's
+  start and stop sounds). One sound per viewer, with no limit; when several come or go at once
+  their sounds play one after another, as Discord does when people join a call (maintainer,
+  2026-12-11). The viewers who reconnect after an Apply are not new viewers: no sound for them.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Go live with the capture card and share the link (Priority: P1)
@@ -303,6 +311,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
 - The live starts while the Stream panel has pending invalid choices (a window that closed): the
   start is refused with the notice **Choose source**.
 - The PC sleeps during a live: the live ends with its notice when the PC wakes.
+- Several viewers open the link at once (a link posted in a group): one join sound each, one after
+  another; a leave in the middle takes its turn.
 - Apply with no change actually different (changed and changed back): Apply hides; no restart.
 
 ## Requirements *(mandatory)*
@@ -467,6 +477,12 @@ shown, use the popover; give the live screenshot key the preview's key and press
   to the same muxed stream delivered in segments (FR-024a), with no choice or message for the viewer.
 - **FR-025**: Each viewer counts from the moment media flows to them until they leave; the number in
   the footer and the bubble updates within 2 s.
+- **FR-025a**: During a live, the app MUST play the viewer join sound once for each viewer added to
+  the count (FR-025) and the viewer leave sound once for each viewer removed (both made by the
+  maintainer), on the output of the live's other sounds (FR-035). Sounds that come together play
+  one after another, never on top of each other and never dropped, until the live ends. From an
+  Apply until 10 s after the live resumes, changes of the count play no sound (the viewers are
+  reconnecting); afterwards, sounds follow the count from where it stands.
 
 **Viewer page (F38)**
 
