@@ -27,12 +27,15 @@ Prerequisites:
     at its `lib\pkgconfig` folder; add `C:\Program Files\gstreamer\1.0\msvc_x86_64\bin` to
     `PATH` to run.
   - Linux: Arch / CachyOS `gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
-    gst-plugins-ugly gst-libav gst-plugin-pipewire`; Ubuntu `libgstreamer1.0-dev
+    gst-plugins-ugly gst-libav gst-plugin-pipewire gst-plugin-isobmff`; Ubuntu `libgstreamer1.0-dev
     libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
     gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire libxkbcommon-dev
     libwayland-dev libdbus-1-dev libfontconfig1-dev`. Devices open through V4L2
     (plugins-good); MJPG modes also need `jpegparse` (plugins-bad), and NVIDIA's `nvjpegdec` is
-    used when present.
+    used when present. The live needs `isofmp4mux` (`gst-plugin-isobmff` on Arch / CachyOS);
+    Ubuntu and Debian package no build of it (checked 2026-12-10), so there it comes from
+    building the `gst-plugin-isobmff` crate of
+    [gst-plugins-rs](https://gitlab.freedesktop.org/gstreamer/gst-plugins-rs) (`cargo cinstall`).
 - Linux audio: PipeWire (the app plays through it directly). Building needs its development
   files and `clang` (the `pipewire` crate generates its bindings): Arch / CachyOS `pipewire
   clang`; Ubuntu `libpipewire-0.3-dev clang`. Windows needs nothing more (WASAPI).

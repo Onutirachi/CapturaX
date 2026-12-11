@@ -9,8 +9,18 @@ pub enum Output {
     /// The live: `isofmp4mux fragment-duration=1 s chunk-duration=100 ms` into an appsink
     /// (research R2).
     /// `on_bytes` gets the muxer's output in order, on the streaming thread; it must not block.
-    Stream { on_bytes: Arc<dyn Fn(&[u8]) + Send + Sync> },
+    Stream { on_bytes: OnBytes },
 }
+pub type OnBytes = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+impl Output {
+    /// The file a recording writes; none for a stream.
+    pub fn file(&self) -> Option<&Path>;
+}
+
+/// `Plan::audio_kbps` values.
+pub const RECORDING_AUDIO_KBPS: u32 = 160;
+pub const LIVE_AUDIO_KBPS: u32 = 128;
 
 pub enum Tracks {
     /// Mix first, then one track per source (the recording, FR-021 there).
@@ -47,7 +57,8 @@ pub fn mbps_per_viewer(video_kbps: u32) -> f64;
 `Recorder` is unchanged otherwise: `start`, `zero`, `video`, `audio`, `set_volume`,
 `set_input_range`, `still` (the live screenshot, FR-036), `stop`, `stats`. With
 `Output::Stream`, `RecordEvent::Size` is not sent and `Finished` follows `stop()` within 1 s;
-`Started` means the first chunk reached `on_bytes`.
+`Started` means the first bytes reached `on_bytes` (the init segment), and `stats().size`
+counts the bytes given to it.
 
 ## `crates/live` (new: `capturax-live`)
 

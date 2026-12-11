@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use capturax_record::encoders::{Codec, Encoder, Vendor};
 use capturax_record::pipeline::{
-    self, AUDIO_CHANNELS, AUDIO_RATE, InputMemory, Plan, RecordError, RecordEvent, Recorder, Track,
+    self, AUDIO_CHANNELS, AUDIO_RATE, InputMemory, Output, Plan, RECORDING_AUDIO_KBPS, RecordError, RecordEvent,
+    Recorder, Track, Tracks,
 };
 use gst::prelude::*;
 
@@ -27,7 +28,11 @@ fn software(element: &'static str) -> Encoder {
 
 fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
     Plan {
-        path: dir.join("CapturaX 2026-12-01 15-33-08.mp4"),
+        output: Output::File(dir.join("CapturaX 2026-12-01 15-33-08.mp4")),
+        tracks: Tracks::Separate,
+        audio_kbps: RECORDING_AUDIO_KBPS,
+        input_size: None,
+        live: false,
         width: height * 16 / 9,
         height,
         fps,
@@ -397,7 +402,7 @@ fn copy(path: &Path) -> Result<(), RecordError> {
 fn thirty_seconds_of_1080p30_with_two_sources() {
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 1080, 30, &[("System", 1.0), ("Card", 0.8)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (recorder, events) = record(plan, 30.0);
     recorder.stop();
     let took = finished(&events, Duration::from_secs(2));
@@ -441,7 +446,7 @@ fn thirty_seconds_of_1080p30_with_two_sources() {
 fn a_dropped_copy_leaves_the_recording() {
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 720, 30, &[("System", 1.0)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (recorder, events) = record(plan, 2.0);
     recorder.stop();
     finished(&events, Duration::from_secs(2));
@@ -471,7 +476,7 @@ fn a_jittered_59_94_capture_copies_with_one_sample_description() {
     // copy had a sample description per frame rate switch (16 in 10 s, 7215 in an hour).
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 360, 60, &[("Card", 1.0)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     const LATE_NS: [u64; 7] = [0, 170_000, 0, 340_000, 0, 170_000, 500_000];
     let (recorder, events) = record_paced(plan, 10.0, |_| {}, &|frame| {
         frame * 1_001_000_000 / 60 + LATE_NS[(frame % 7) as usize]
@@ -489,7 +494,7 @@ fn a_jittered_59_94_capture_copies_with_one_sample_description() {
 fn a_killed_recording_keeps_what_was_written() {
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 720, 30, &[("System", 1.0)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (recorder, _events) = record(plan, 5.0);
     // No stop and no end of stream (F22).
     drop(recorder);
@@ -511,7 +516,7 @@ fn a_muted_source_is_silent_and_leaves_the_mix() {
     let dir = tempfile::tempdir().unwrap();
     // 360p: the BT.601 path.
     let plan = plan(dir.path(), 360, 30, &[("Loud", 1.0), ("Muted", 1.0)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     // The volume changes before the first packet (FR-022).
     let (recorder, events) = record_with(plan, 3.0, |recorder| recorder.set_volume(1, 0.0));
     recorder.stop();
@@ -555,7 +560,7 @@ fn parts_join_and_leave_while_recording() {
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 360, 30, &[("System", 1.0)]);
     plan.sources[0].parts = true;
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let video = Pulled::new("videotestsrc pattern=ball ! video/x-raw,format=NV12,width=640,height=360,framerate=30/1");
     let (sender, events) = mpsc::channel();
     let sender = Mutex::new(sender);
@@ -650,7 +655,7 @@ fn openh264_records_from_nv12() {
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.encoder = software("openh264enc");
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (recorder, events) = record(plan, 1.0);
     recorder.stop();
     finished(&events, Duration::from_secs(2));
@@ -664,7 +669,7 @@ fn openh264_records_from_nv12() {
 fn an_unwritable_folder_is_refused_at_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 720, 30, &[]);
-    plan.path = PathBuf::from(dir.path()).join("missing").join("file.mp4");
+    plan.output = Output::File(PathBuf::from(dir.path()).join("missing").join("file.mp4"));
     let result = Recorder::start(plan, |_| {});
     assert_eq!(result.err(), Some(RecordError::NotWritable));
 }
@@ -711,7 +716,7 @@ fn levels(
         element: encoder,
         vendor,
     };
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (width, height) = (plan.width as usize, plan.height as usize);
     let mut frame = vec![low; width * height * 3 / 2];
     frame[width * height / 2..width * height].fill(high);
@@ -796,7 +801,7 @@ fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8,
         element: encoder,
         vendor,
     };
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let frames = Pulled::new(&format!(
         "videotestsrc pattern=bar ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 !          d3d12upload ! d3d12convert add-borders=true ! {}",
         capture::screen::output_caps(1280, 720)
@@ -868,7 +873,7 @@ fn record_flash_and_beep(dir: &Path, encoder: Encoder) -> PathBuf {
     gst::init().unwrap();
     let mut plan = plan(dir, 720, 60, &[("Beep", 1.0)]);
     plan.encoder = encoder;
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (width, height) = (plan.width as usize, plan.height as usize);
     let frame = |white: bool| {
         let mut data = vec![if white { 255u8 } else { 0 }; width * height];

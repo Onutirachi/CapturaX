@@ -752,7 +752,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tap.mp4");
         let plan = Plan {
-            path: path.clone(),
+            output: record::pipeline::Output::File(path.clone()),
+            tracks: record::pipeline::Tracks::Separate,
+            audio_kbps: record::pipeline::RECORDING_AUDIO_KBPS,
+            input_size: None,
+            live: false,
             width: 320,
             height: 180,
             fps: 30,
@@ -885,7 +889,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.mp4");
         let plan = Plan {
-            path: path.clone(),
+            output: record::pipeline::Output::File(path.clone()),
+            tracks: record::pipeline::Tracks::Separate,
+            audio_kbps: record::pipeline::RECORDING_AUDIO_KBPS,
+            input_size: None,
+            live: false,
             width: 320,
             height: 180,
             fps: 30,

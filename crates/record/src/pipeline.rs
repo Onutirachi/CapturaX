@@ -10,6 +10,12 @@
 //!                                          ┘           mp4mux fragment-duration=1000 ! filesink
 //! ```
 //!
+//! The live (live research R2, R3) is the same pipeline with [`Output::Stream`] and
+//! [`Tracks::MixOnly`]: each source's `volume` goes straight into the `audiomixer`, one AAC track
+//! without a title, and `isofmp4mux` (1 s fragments, 100 ms chunks) into an `appsink` whose bytes
+//! go to `on_bytes`. An input of another size ([`Plan::input_size`]) is scaled with borders
+//! before the encoder: `videoscale` for system memory, `d3d12convert` for D3D12 memory.
+//!
 //! A source summed from parts (`Track::parts`: System or an app, research R10) has a mixer in
 //! place of its `appsrc`: `audiotestsrc wave=silence ! audiomixer`, with one `appsrc` per part
 //! linked in and released while recording.
@@ -20,7 +26,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -36,12 +42,19 @@ pub const MIX_TITLE: &str = "Mix";
 /// The audio the sources push: 48 kHz stereo `f32`, interleaved (research R2).
 pub const AUDIO_RATE: u32 = 48_000;
 pub const AUDIO_CHANNELS: u32 = 2;
-/// Each AAC track's bitrate in bits per second (research R3).
-const AAC_BITRATE: i32 = 160_000;
+/// Each AAC track's bitrate for a recording, in kb/s (research R3).
+pub const RECORDING_AUDIO_KBPS: u32 = 160;
+/// The live's one AAC track, in kb/s (live spec Assumptions).
+pub const LIVE_AUDIO_KBPS: u32 = 128;
 /// The samples `avenc_aac` (FFmpeg's AAC encoder) puts before the first input sample: one packet.
 const AAC_PRIMING: u64 = 1024;
 /// One fragment a second (research R3): a killed recording keeps every second written.
 const FRAGMENT_MS: u32 = 1000;
+/// The live's fragments: one a second, each starting on a key frame the muxer asks for (live
+/// research R2, R3).
+const STREAM_FRAGMENT: Duration = Duration::from_secs(1);
+/// The live's chunks: a `moof` + `mdat` holding both tracks every 100 ms (live research R2).
+const STREAM_CHUNK: Duration = Duration::from_millis(100);
 /// How long the mix waits for a late source before it mixes without it.
 const MIX_LATENCY: Duration = Duration::from_millis(200);
 /// What a source's `appsrc` holds before it drops its oldest buffers (the encoder is too slow, or
@@ -77,13 +90,72 @@ pub enum InputMemory {
     D3d12,
 }
 
+/// What the muxer's bytes become.
+#[derive(Clone)]
+pub enum Output {
+    /// A recording: a fragmented MP4 file (`mp4mux`).
+    File(PathBuf),
+    /// The live (live research R2): `isofmp4mux` with 1 s fragments and 100 ms chunks into an
+    /// `appsink`. `on_bytes` gets the muxer's output in order, on the streaming thread; it must not
+    /// block.
+    Stream { on_bytes: OnBytes },
+}
+
+/// [`Output::Stream`]'s receiver of the muxer's bytes.
+pub type OnBytes = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+impl Output {
+    /// The file a recording writes; none for a stream.
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Stream { .. } => None,
+        }
+    }
+
+    /// What the log calls it: the file, or "stream".
+    fn label(&self) -> String {
+        match self {
+            Self::File(path) => path.display().to_string(),
+            Self::Stream { .. } => "stream".into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Output {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File(path) => f.debug_tuple("File").field(path).finish(),
+            Self::Stream { .. } => f.write_str("Stream"),
+        }
+    }
+}
+
+/// The audio tracks made from the sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tracks {
+    /// The mix first, then one track per source (a recording, its FR-021).
+    Separate,
+    /// The mix only (the live, its FR-009): the sources go straight into the mixer, and the track
+    /// has no title.
+    MixOnly,
+}
+
 /// The recording settings in effect (data-model.md), fixed at Start.
 #[derive(Debug, Clone)]
 pub struct Plan {
-    pub path: PathBuf,
+    pub output: Output,
+    pub tracks: Tracks,
+    /// Per AAC track: [`RECORDING_AUDIO_KBPS`] or [`LIVE_AUDIO_KBPS`].
+    pub audio_kbps: u32,
+    /// The output's size; the input's too unless [`input_size`](Self::input_size) says otherwise.
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// The input's size when it differs from `width × height` (a lower device mode for the live,
+    /// or a screen session sized for the recording): scaled with borders before the encoder (live
+    /// research R10).
+    pub input_size: Option<(u32, u32)>,
     /// The pixel format the video input pushes (NV12 for [`InputMemory::D3d12`]).
     pub input_format: capture::PixelFormat,
     pub input_memory: InputMemory,
@@ -91,6 +163,8 @@ pub struct Plan {
     pub input_range: capture::Range,
     pub encoder: Encoder,
     pub bitrate_kbps: u32,
+    /// The live's low-delay encoder settings ([`encoders::configure_live`], live research R3).
+    pub live: bool,
     /// The sources in track order (System first when on); the mix is made by the pipeline and is
     /// first in the file. Empty: video only.
     pub sources: Vec<Track>,
@@ -122,9 +196,10 @@ impl std::error::Error for RecordError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordEvent {
-    /// The first frame came out of the encoder.
+    /// The first frame came out of the encoder; for a stream, the first bytes reached
+    /// `on_bytes`.
     Started,
-    /// The file's current size, every second.
+    /// The file's current size, every second (not sent for a stream).
     Size(u64),
     /// The pipeline stopped on an error; the file keeps what was written (a fragmented MP4) and
     /// no `Finished` follows.
@@ -140,7 +215,7 @@ pub struct RecordStats {
     pub video: Counts,
     /// Buffers waiting before the encoder.
     pub queue: u64,
-    /// The file's size.
+    /// The file's size; for a stream, the bytes given to `on_bytes`.
     pub size: u64,
 }
 
@@ -352,7 +427,10 @@ impl Parts {
 pub struct Recorder {
     pipeline: gst::Pipeline,
     zero: Instant,
-    path: PathBuf,
+    /// The file; none for a stream.
+    path: Option<PathBuf>,
+    /// The bytes given to `on_bytes` (a stream).
+    sent: Arc<AtomicU64>,
     video_source: gst_app::AppSrc,
     video: VideoInput,
     /// The video encoder: [`Recorder::still`] takes the frame going into it.
@@ -374,7 +452,9 @@ impl Recorder {
     pub fn start(plan: Plan, on_event: impl Fn(RecordEvent) + Send + Sync + 'static) -> Result<Recorder, RecordError> {
         gst::init().map_err(|e| RecordError::Other(e.to_string()))?;
         let on_event: OnEvent = Arc::new(on_event);
-        let built = build(&plan, on_event.clone())?;
+        let sent = Arc::new(AtomicU64::new(0));
+        let built = build(&plan, on_event.clone(), sent.clone())?;
+        let label = plan.output.label();
         let pipeline = built.pipeline;
 
         // The running time is the time since `zero` on the monotonic clock (research R2).
@@ -395,27 +475,35 @@ impl Recorder {
                 })
                 .unwrap_or_else(|| RecordError::Other("the pipeline did not start".into()));
             let _ = pipeline.set_state(gst::State::Null);
-            log::warn!("record: {} not started: {error}", plan.path.display());
+            log::warn!("record: {label} not started: {error}");
             return Err(error);
         }
         log::info!(
-            "record: {} {}x{}@{} {} {} kbps, {} source(s)",
-            plan.path.display(),
+            "record: {label} {}x{}@{}{} {} {} kbps{}, {} source(s){}",
             plan.width,
             plan.height,
             plan.fps,
+            plan.input_size
+                .map(|(w, h)| format!(" from {w}x{h}"))
+                .unwrap_or_default(),
             plan.encoder.element,
             plan.bitrate_kbps,
-            plan.sources.len()
+            if plan.live { " live" } else { "" },
+            plan.sources.len(),
+            if plan.tracks == Tracks::MixOnly {
+                ", mix only"
+            } else {
+                ""
+            },
         );
 
         let quit = Arc::new(AtomicBool::new(false));
         let watcher = {
-            let (pipeline, quit, path, encoder) =
-                (pipeline.clone(), quit.clone(), plan.path.clone(), built.encoder.clone());
+            let (pipeline, quit, encoder) = (pipeline.clone(), quit.clone(), built.encoder.clone());
+            let file = plan.output.file().map(Path::to_path_buf);
             std::thread::Builder::new()
                 .name("record-bus".into())
-                .spawn(move || watch(&pipeline, &bus, &quit, &path, &encoder, &*on_event))
+                .spawn(move || watch(&pipeline, &bus, &quit, file.as_deref(), &label, &encoder, &*on_event))
                 .map_err(|e| RecordError::Other(e.to_string()))
         };
         let watcher = match watcher {
@@ -430,7 +518,8 @@ impl Recorder {
         Ok(Recorder {
             pipeline,
             zero,
-            path: plan.path,
+            path: plan.output.file().map(Path::to_path_buf),
+            sent,
             video_source: built.video_source,
             encoder: built.encoder,
             balance: built.balance,
@@ -529,7 +618,7 @@ impl Recorder {
     }
 
     /// Ends the recording: no more frames, then the end of stream into every input. `Finished`
-    /// follows once the file is complete.
+    /// follows once the file is complete (for a stream, once the muxer gave its last bytes).
     pub fn stop(&self) {
         self.video.feeder.halt();
         let _ = self.video_source.end_of_stream();
@@ -542,7 +631,10 @@ impl Recorder {
         RecordStats {
             video: self.video.feeder.counts(),
             queue: self.video_source.property::<u64>("current-level-buffers"),
-            size: std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0),
+            size: match &self.path {
+                Some(path) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                None => self.sent.load(Ordering::Relaxed),
+            },
         }
     }
 }
@@ -671,20 +763,34 @@ fn skip_aac_priming(encoder: &gst::Element) {
     });
 }
 
-/// `avenc_aac ! taginject title=… ` linked into `mux` on a new audio pad; returns the encoder.
-fn aac_into_mux(pipeline: &gst::Pipeline, mux: &gst::Element, title: &str) -> Result<gst::Element, RecordError> {
+/// `avenc_aac ! [taginject title=…] ! aacparse` linked into the muxer on a new audio pad;
+/// returns the encoder. No title: no `taginject` (the live's one track).
+fn aac_into_mux(
+    pipeline: &gst::Pipeline,
+    mux: &Mux,
+    kbps: u32,
+    title: Option<&str>,
+) -> Result<gst::Element, RecordError> {
     let encoder = make("avenc_aac")?;
-    encoder.set_property("bitrate", AAC_BITRATE);
-    let tags = make("taginject")?;
-    tags.set_property("tags", title_tags(title));
-    pipeline.add_many([&encoder, &tags]).map_err(other)?;
-    encoder.link(&tags).map_err(other)?;
+    encoder.set_property("bitrate", i32::try_from(kbps.saturating_mul(1000)).unwrap_or(i32::MAX));
+    let mut chain = vec![encoder.clone()];
+    if let Some(title) = title {
+        let tags = make("taginject")?;
+        tags.set_property("tags", title_tags(title));
+        chain.push(tags);
+    }
+    if mux.stream {
+        // `isofmp4mux` takes only parsed AAC.
+        chain.push(make("aacparse")?);
+    }
+    pipeline.add_many(&chain).map_err(other)?;
+    gst::Element::link_many(&chain).map_err(other)?;
     skip_aac_priming(&encoder);
-    let pad = mux
-        .request_pad_simple("audio_%u")
-        .ok_or_else(|| RecordError::Other("mp4mux gave no audio pad".into()))?;
-    tags.static_pad("src")
-        .expect("taginject has a src pad")
+    let pad = mux.pad(true)?;
+    chain
+        .last()
+        .and_then(|last| last.static_pad("src"))
+        .expect("the last audio element has a src pad")
         .link(&pad)
         .map_err(other)?;
     Ok(encoder)
@@ -780,26 +886,55 @@ fn blank_frame(caps: &gst::Caps) -> Result<gst::Buffer, RecordError> {
         .ok_or_else(|| RecordError::Other("no black frame".into()))
 }
 
+/// The video input's size: [`Plan::input_size`], else the output's.
+fn input_size(plan: &Plan) -> (u32, u32) {
+    plan.input_size.unwrap_or((plan.width, plan.height))
+}
+
+/// Whether the input is scaled to the output's size (live research R10).
+fn scales(plan: &Plan) -> bool {
+    input_size(plan) != (plan.width, plan.height)
+}
+
+/// The input caps: its size, the plan's rate, progressive.
 fn sized<T>(caps: gst::caps::Builder<T>, plan: &Plan) -> gst::caps::Builder<T> {
-    caps.field("width", plan.width as i32)
-        .field("height", plan.height as i32)
+    let (width, height) = input_size(plan);
+    caps.field("width", width as i32)
+        .field("height", height as i32)
         .field("framerate", gst::Fraction::new(plan.fps.max(1) as i32, 1))
         .field("interlace-mode", "progressive")
 }
 
-/// `videoconvert ! capsfilter` into the encoder's raw format in limited range.
-fn into_encoder_format(plan: &Plan) -> Result<[gst::Element; 2], RecordError> {
-    let convert = make("videoconvert")?;
-    let limited = gst::Caps::builder("video/x-raw")
+/// The output's size with square pixels: a scaler keeps the picture's shape and fills the rest
+/// with black borders.
+fn output_sized<T>(caps: gst::caps::Builder<T>, plan: &Plan) -> gst::caps::Builder<T> {
+    caps.field("width", plan.width as i32)
+        .field("height", plan.height as i32)
+        .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+}
+
+/// `videoconvert [! videoscale] ! capsfilter` into the encoder's raw format in limited range, at
+/// the output's size.
+fn into_encoder_format(plan: &Plan) -> Result<Vec<gst::Element>, RecordError> {
+    let mut chain = vec![make("videoconvert")?];
+    let mut limited = gst::Caps::builder("video/x-raw")
         .field("format", encoder_format(&plan.encoder))
         .field(
             "colorimetry",
             capture::frame::colorimetry(plan.height, capture::Range::Limited).to_string(),
-        )
-        .build();
+        );
+    if scales(plan) {
+        let scale = make("videoscale")?;
+        scale.set_property("add-borders", true);
+        // 0: one thread per core.
+        scale.set_property("n-threads", 0u32);
+        chain.push(scale);
+        limited = output_sized(limited, plan);
+    }
     let filter = make("capsfilter")?;
-    filter.set_property("caps", &limited);
-    Ok([convert, filter])
+    filter.set_property("caps", limited.build());
+    chain.push(filter);
+    Ok(chain)
 }
 
 /// A system-memory input: its `appsrc`, the balance mapping it to limited range (research R6) and
@@ -816,13 +951,14 @@ fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, gst::Element, Vec<gst::
     )
     .field(
         "colorimetry",
-        capture::frame::colorimetry(plan.height, declared).to_string(),
+        capture::frame::colorimetry(input_size(plan).1, declared).to_string(),
     )
     .build();
     let balance = make("videobalance")?;
     set_balance(&balance, plan.input_format, plan.input_range);
-    let [convert, filter] = into_encoder_format(plan)?;
-    Ok((source(&caps), balance.clone(), vec![balance, convert, filter]))
+    let mut chain = vec![balance.clone()];
+    chain.extend(into_encoder_format(plan)?);
+    Ok((source(&caps), balance, chain))
 }
 
 /// Whether `encoder` takes frames in D3D12 memory (probe P2: NVENC and `d3d12*` do, AMF not).
@@ -834,42 +970,134 @@ fn takes_d3d12(encoder: &gst::Element) -> bool {
     })
 }
 
-/// A D3D12 input (research R7): NV12 in limited range, as a screen session gives; downloaded and
-/// converted only for an encoder that takes no D3D12 memory. Its `appsrc` and the elements up to
-/// the encoder (none when it takes the frames as they are).
+/// A D3D12 input (research R7): NV12 in limited range, as a screen session gives; scaled with
+/// borders by `d3d12convert` when its size is not the output's (live research R10), then
+/// downloaded and converted only for an encoder that takes no D3D12 memory. Its `appsrc` and the
+/// elements up to the encoder (none when it takes the frames as they are).
 fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, Vec<gst::Element>), RecordError> {
+    let colorimetry = |height| capture::frame::colorimetry(height, capture::Range::Limited).to_string();
     let caps = sized(
         gst::Caps::builder("video/x-raw")
             .features(["memory:D3D12Memory"])
             .field("format", "NV12"),
         plan,
     )
-    .field(
-        "colorimetry",
-        capture::frame::colorimetry(plan.height, capture::Range::Limited).to_string(),
-    )
+    .field("colorimetry", colorimetry(input_size(plan).1))
     .build();
-    if takes_d3d12(encoder) {
-        return Ok((source(&caps), Vec::new()));
+    let mut chain = Vec::new();
+    if scales(plan) {
+        let convert = make("d3d12convert")?;
+        convert.set_property("add-borders", true);
+        let scaled = output_sized(
+            gst::Caps::builder("video/x-raw")
+                .features(["memory:D3D12Memory"])
+                .field("format", "NV12"),
+            plan,
+        )
+        .field("colorimetry", colorimetry(plan.height))
+        .build();
+        let filter = make("capsfilter")?;
+        filter.set_property("caps", &scaled);
+        chain.extend([convert, filter]);
     }
-    let [convert, filter] = into_encoder_format(plan)?;
-    Ok((source(&caps), vec![make("d3d12download")?, convert, filter]))
+    if !takes_d3d12(encoder) {
+        chain.push(make("d3d12download")?);
+        // Already at the output's size: only the format changes.
+        let unscaled = Plan {
+            input_size: None,
+            ..plan.clone()
+        };
+        chain.extend(into_encoder_format(&unscaled)?);
+    }
+    Ok((source(&caps), chain))
 }
 
-fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
-    let pipeline = gst::Pipeline::with_name("recording");
-    let mux = make("mp4mux")?;
-    mux.set_property("fragment-duration", FRAGMENT_MS);
-    let sink = make("filesink")?;
-    sink.set_property("location", plan.path.to_string_lossy().as_ref());
-    pipeline.add_many([&mux, &sink]).map_err(other)?;
-    mux.link(&sink).map_err(other)?;
+/// The muxer: `mp4mux` for a file, `isofmp4mux` for a stream.
+struct Mux {
+    element: gst::Element,
+    stream: bool,
+}
+
+impl Mux {
+    /// A new sink pad for a video or an audio stream.
+    fn pad(&self, audio: bool) -> Result<gst::Pad, RecordError> {
+        let template = match (self.stream, audio) {
+            (true, _) => "sink_%u",
+            (false, false) => "video_%u",
+            (false, true) => "audio_%u",
+        };
+        self.element
+            .request_pad_simple(template)
+            .ok_or_else(|| RecordError::Other(format!("the muxer gave no {template} pad")))
+    }
+}
+
+/// The muxer and what follows it: `mp4mux ! filesink`, or `isofmp4mux ! appsink` whose bytes go
+/// to `on_bytes` (counted in `sent`, `Started` at the first).
+fn output(pipeline: &gst::Pipeline, plan: &Plan, on_event: &OnEvent, sent: Arc<AtomicU64>) -> Result<Mux, RecordError> {
+    match &plan.output {
+        Output::File(path) => {
+            let mux = make("mp4mux")?;
+            mux.set_property("fragment-duration", FRAGMENT_MS);
+            let sink = make("filesink")?;
+            sink.set_property("location", path.to_string_lossy().as_ref());
+            pipeline.add_many([&mux, &sink]).map_err(other)?;
+            mux.link(&sink).map_err(other)?;
+            Ok(Mux {
+                element: mux,
+                stream: false,
+            })
+        }
+        Output::Stream { on_bytes } => {
+            let mux = make("isofmp4mux")?;
+            mux.set_property("fragment-duration", STREAM_FRAGMENT.as_nanos() as u64);
+            mux.set_property("chunk-duration", STREAM_CHUNK.as_nanos() as u64);
+            let (on_bytes, on_event) = (on_bytes.clone(), on_event.clone());
+            let sink = gst_app::AppSink::builder()
+                .sync(false)
+                .callbacks(
+                    gst_app::AppSinkCallbacks::builder()
+                        .new_sample(move |sink| {
+                            let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                            let Some(buffer) = sample.buffer() else {
+                                return Ok(gst::FlowSuccess::Ok);
+                            };
+                            let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+                            on_bytes(&map);
+                            if sent.fetch_add(map.len() as u64, Ordering::Relaxed) == 0 && !map.is_empty() {
+                                on_event(RecordEvent::Started);
+                            }
+                            Ok(gst::FlowSuccess::Ok)
+                        })
+                        .build(),
+                )
+                .build();
+            pipeline.add_many([&mux, sink.upcast_ref()]).map_err(other)?;
+            mux.link(&sink).map_err(other)?;
+            Ok(Mux {
+                element: mux,
+                stream: true,
+            })
+        }
+    }
+}
+
+fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, RecordError> {
+    let pipeline = gst::Pipeline::with_name(match plan.output {
+        Output::File(_) => "recording",
+        Output::Stream { .. } => "live",
+    });
+    let mux = output(&pipeline, plan, &on_event, sent)?;
 
     // Video, first in the file.
     let encoder = gst::ElementFactory::make(plan.encoder.element)
         .build()
         .map_err(|_| RecordError::EncoderFailed)?;
-    encoders::configure(&encoder, plan.bitrate_kbps, plan.fps);
+    if plan.live {
+        encoders::configure_live(&encoder, plan.bitrate_kbps, plan.fps);
+    } else {
+        encoders::configure(&encoder, plan.bitrate_kbps, plan.fps);
+    }
     let parse = make(parser(plan.encoder.codec))?;
     let (video_source, balance, mut chain) = match plan.input_memory {
         InputMemory::System => {
@@ -886,15 +1114,15 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
     pipeline.add_many(&chain).map_err(other)?;
     video_source.link(&chain[0]).map_err(other)?;
     gst::Element::link_many(&chain).map_err(other)?;
-    let video_pad = mux
-        .request_pad_simple("video_%u")
-        .ok_or_else(|| RecordError::Other("mp4mux gave no video pad".into()))?;
+    let video_pad = mux.pad(false)?;
     let parsed = parse.static_pad("src").expect("a parser has a src pad");
     parsed.link(&video_pad).map_err(other)?;
-    parsed.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
-        on_event(RecordEvent::Started);
-        gst::PadProbeReturn::Remove
-    });
+    if !mux.stream {
+        parsed.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            on_event(RecordEvent::Started);
+            gst::PadProbeReturn::Remove
+        });
+    }
 
     if plan.sources.is_empty() {
         return Ok(Built {
@@ -915,10 +1143,12 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
     let mix_convert = make("audioconvert")?;
     pipeline.add_many([&mixer, &mixed, &mix_convert]).map_err(other)?;
     gst::Element::link_many([&mixer, &mixed, &mix_convert]).map_err(other)?;
-    let mix_encoder = aac_into_mux(&pipeline, &mux, MIX_TITLE)?;
+    let title = (plan.tracks == Tracks::Separate).then_some(MIX_TITLE);
+    let mix_encoder = aac_into_mux(&pipeline, &mux, plan.audio_kbps, title)?;
     mix_convert.link(&mix_encoder).map_err(other)?;
 
-    // Each source: its volume, then its own track and its share of the mix.
+    // Each source: its volume, then its own track and its share of the mix, or (mix only) the
+    // mix alone.
     let mut audio = Vec::new();
     let mut volumes = Vec::new();
     for track in &plan.sources {
@@ -932,21 +1162,27 @@ fn build(plan: &Plan, on_event: OnEvent) -> Result<Built, RecordError> {
         };
         let volume = make("volume")?;
         volume.set_property("volume", f64::from(track.volume.clamp(0.0, 1.0)));
+        pipeline.add(&volume).map_err(other)?;
+        input.link(&volume).map_err(other)?;
+        audio.push(AudioInput { feed });
+        volumes.push(volume.clone());
+        if plan.tracks == Tracks::MixOnly {
+            volume.link(&mixer).map_err(other)?;
+            continue;
+        }
         let tee = make("tee")?;
         let own_queue = make("queue")?;
         let convert = make("audioconvert")?;
         let mix_queue = make("queue")?;
-        let chain = [&input, &volume, &tee];
-        pipeline.add_many([&volume, &tee]).map_err(other)?;
-        pipeline.add_many([&own_queue, &convert, &mix_queue]).map_err(other)?;
-        gst::Element::link_many(chain).map_err(other)?;
+        pipeline
+            .add_many([&tee, &own_queue, &convert, &mix_queue])
+            .map_err(other)?;
+        volume.link(&tee).map_err(other)?;
         gst::Element::link_many([&tee, &own_queue, &convert]).map_err(other)?;
-        let encoder = aac_into_mux(&pipeline, &mux, &track.title)?;
+        let encoder = aac_into_mux(&pipeline, &mux, plan.audio_kbps, Some(&track.title))?;
         convert.link(&encoder).map_err(other)?;
         tee.link(&mix_queue).map_err(other)?;
         mix_queue.link(&mixer).map_err(other)?;
-        audio.push(AudioInput { feed });
-        volumes.push(volume);
     }
 
     Ok(Built {
@@ -1015,13 +1251,14 @@ fn map_error(error: &gst::message::Error, encoder: Option<&gst::Element>) -> Rec
     }
 }
 
-/// The bus thread: `Finished` at the end of stream, `Failed` on an error, `Size` every second,
-/// until `quit`.
+/// The bus thread: `Finished` at the end of stream, `Failed` on an error, `Size` every second
+/// for a file, until `quit`.
 fn watch(
     pipeline: &gst::Pipeline,
     bus: &gst::Bus,
     quit: &AtomicBool,
-    path: &Path,
+    file: Option<&Path>,
+    label: &str,
     encoder: &gst::Element,
     on_event: &(dyn Fn(RecordEvent) + Send + Sync),
 ) {
@@ -1031,7 +1268,7 @@ fn watch(
             match message.view() {
                 gst::MessageView::Eos(_) => {
                     let _ = pipeline.set_state(gst::State::Null);
-                    log::info!("record: {} finished", path.display());
+                    log::info!("record: {label} finished");
                     on_event(RecordEvent::Finished);
                     return;
                 }
@@ -1045,7 +1282,9 @@ fn watch(
                 _ => {}
             }
         }
-        if sized.elapsed() >= SIZE_PERIOD {
+        if let Some(path) = file
+            && sized.elapsed() >= SIZE_PERIOD
+        {
             sized = Instant::now();
             on_event(RecordEvent::Size(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)));
         }

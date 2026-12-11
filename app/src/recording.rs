@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use audio::sound::Sound;
 use record::encoders::{Codec, Encoder};
 use record::name::{LocalTime, file_name};
-use record::pipeline::{InputMemory, Plan, RecordError, Track};
+use record::pipeline::{InputMemory, Output, Plan, RECORDING_AUDIO_KBPS, RecordError, Track, Tracks};
 use settings::{RecordCodec, RecordingDisplay};
 
 /// Start is refused below this much free space in the folder (edge cases).
@@ -106,7 +106,11 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
     };
     let name = file_name(facts.now, |name| exists(&facts.folder.join(name)));
     Ok(Plan {
-        path: facts.folder.join(name),
+        output: Output::File(facts.folder.join(name)),
+        tracks: Tracks::Separate,
+        audio_kbps: RECORDING_AUDIO_KBPS,
+        input_size: None,
+        live: false,
         width: source.width,
         height: source.height,
         fps: source.fps,
@@ -118,6 +122,11 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
         bitrate_kbps,
         sources: tracks(settings),
     })
+}
+
+/// The recording's file: a recording's plan always writes one.
+fn file(plan: &Plan) -> PathBuf {
+    plan.output.file().map(Path::to_path_buf).unwrap_or_default()
 }
 
 /// The table's entry for the chosen format; H.264's when the table has none for it (the Codec
@@ -654,7 +663,7 @@ impl Recording {
             (State::Starting { plan, .. }, Event::Started) => (
                 State::Recording(Run {
                     started: now,
-                    path: plan.path,
+                    path: file(&plan),
                     size: 0,
                     missing_since: None,
                     missing_total: Duration::ZERO,
@@ -662,7 +671,7 @@ impl Recording {
                 vec![C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus],
             ),
             (State::Starting { plan, .. }, Event::Failed(error)) => {
-                let mut commands = vec![C::Discard { path: plan.path }];
+                let mut commands = vec![C::Discard { path: file(&plan) }];
                 if error == RecordError::EncoderFailed {
                     commands.push(C::EncoderFailed(plan.encoder.element));
                 }
@@ -675,11 +684,11 @@ impl Recording {
                 let error = RecordError::Other(format!("no frame within {} s", START_LIMIT.as_secs()));
                 (
                     State::Idle,
-                    vec![C::Discard { path: plan.path }, C::StartFailed(error), C::ShowStatus],
+                    vec![C::Discard { path: file(&plan) }, C::StartFailed(error), C::ShowStatus],
                 )
             }
             (State::Starting { plan, .. }, Event::Stop(_) | Event::WindowClosed | Event::SharingStopped) => {
-                (State::Idle, vec![C::Discard { path: plan.path }, C::ShowStatus])
+                (State::Idle, vec![C::Discard { path: file(&plan) }, C::ShowStatus])
             }
 
             // Stop.
@@ -755,7 +764,7 @@ impl Recording {
         use Command as C;
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => vec![C::Quit],
-            State::Starting { plan, .. } => vec![C::Discard { path: plan.path }, C::ShowStatus, C::Quit],
+            State::Starting { plan, .. } => vec![C::Discard { path: file(&plan) }, C::ShowStatus, C::Quit],
             State::Recording(run) => {
                 self.quit_by = Some(now + QUIT_LIMIT);
                 let (state, commands) = finish(run, Reason::Quit, now);
@@ -971,7 +980,7 @@ mod tests {
     #[test]
     fn the_plan_takes_the_source_video_and_the_table_encoder() {
         let plan = a_plan();
-        assert_eq!(plan.path, folder_path().join(NAME));
+        assert_eq!(file(&plan), folder_path().join(NAME));
         assert_eq!((plan.width, plan.height, plan.fps), (1920, 1080, 60));
         assert_eq!(plan.input_format, capture::PixelFormat::Nv12);
         // The input's range; the pipeline always writes limited range.
@@ -991,7 +1000,7 @@ mod tests {
             taken.iter().any(|t| t == path)
         })
         .unwrap();
-        assert_eq!(plan.path, folder.join("CapturaX 2026-12-01 09-05-07 (3).mp4"));
+        assert_eq!(file(&plan), folder.join("CapturaX 2026-12-01 09-05-07 (3).mp4"));
     }
 
     #[test]
@@ -1486,7 +1495,7 @@ mod tests {
         let mut machine = Recording::new();
         let commands = machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(kinds(&commands), ["build", "open", "status"]);
-        assert!(matches!(&commands[0], Command::BuildPipeline(plan) if plan.path.ends_with(NAME)));
+        assert!(matches!(&commands[0], Command::BuildPipeline(plan) if file(plan).ends_with(NAME)));
         assert!(matches!(machine.state(), State::Starting { .. }));
         assert!(!machine.is_recording());
         assert_eq!(machine.status(at), None);
