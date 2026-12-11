@@ -8,6 +8,5 @@ publish.workspace = true
 
 [dependencies]
 httparse.workspace = true
-socket2.workspace = true
 getrandom.workspace = true
 log.workspace = true

@@ -90,7 +90,6 @@ impl Hls {
 }
 
 pub struct Config {
-    pub port: u16,
     /// Empty: no password (FR-018).
     pub password: String,
     /// 0: unlimited (FR-017).
@@ -106,13 +105,16 @@ pub enum ServerEvent {
     Serving,
 }
 
+/// `platform::net::listen`'s error, read (research R6, P3): `AddrInUse` → `InUse`, any other
+/// error → `Refused`; a refusal is the Port closed state (FR-013, FR-033).
 pub enum BindError { InUse, Refused(String) }
+impl From<std::io::Error> for BindError;
 
-/// Research R6. Binds at once (`SO_EXCLUSIVEADDRUSE` on Windows, P3): `AddrInUse` → `InUse`,
-/// any other error → `Refused`; a refusal is the Port closed state (FR-013, FR-033).
+/// Research R6. Serves on the listener the app bound with `platform::net::listen` (the bind is
+/// an OS call, constitution IV).
 pub struct Server { /* acceptor and connection threads */ }
 impl Server {
-    pub fn start(config: Config, on_event: impl Fn(ServerEvent) + Send + Sync + 'static) -> Result<Server, BindError>;
+    pub fn start(listener: TcpListener, config: Config, on_event: impl Fn(ServerEvent) + Send + Sync + 'static) -> Server;
     /// The live pipeline's `Output::Stream` callback: feeds the chunker of the current run.
     pub fn input(&self) -> Arc<dyn Fn(&[u8]) + Send + Sync>;
     /// Apply (research R16): `restarting` to pages, media connections closed; the next input's
@@ -125,9 +127,6 @@ impl Server {
     pub fn stop(self);
     pub fn stats(&self) -> ServerStats;   // contracts/stats.md
 }
-
-/// Is `port` free to listen on (the idle Access check, FR-013)? Binds and releases at once.
-pub fn port_free(port: u16) -> bool;
 ```
 
 ### `upnp` (research R14)
