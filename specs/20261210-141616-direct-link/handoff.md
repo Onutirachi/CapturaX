@@ -5,10 +5,27 @@
 ## State
 
 Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011, T012,
-T016, T017, T019, T020 and T021 are built and committed (pure, nothing wired). Nothing is
+T013, T016, T017, T019, T020 and T021 are built and committed (pure, nothing wired). Nothing is
 pushed.
 
-## Done in the last session (2026-12-10, Phase 2: T017, T021)
+## Done in the last session (2026-12-10, Phase 2: T013)
+
+- Probe P2b (measurements/probes.md): key frames through `isofmp4mux` with the encoder's GOP at
+  1 s and 2 s, 1080p, 20 s, on NVENC, AMF, x264, D3D12, OpenH264 (Windows) and NVENC, x264
+  (CachyOS). Every encoder takes the muxer's request each second. With GOP 1 s, x264 on CachyOS
+  adds its own key frame one frame before the request in every run (4 of 4); with 2 s, never.
+  T016's doubled key frames did not reproduce with `tune=zerolatency`. Parser:
+  scratchpad `gop/keys.js` (Node), not kept.
+- Decision (agent, from P2b; research R3 and R5, contracts/live.md, the task updated): the live's
+  GOP is **2 s**; the key frame each second comes from the muxer, the GOP is the fallback.
+- T013: `crates/record/src/encoders.rs` `configure_live` (the recording's settings with GOP
+  2 × fps, plus `LIVE_SWITCHES`: NVENC `zerolatency rc-lookahead=0`, AMF
+  `usage=ultra-low-latency`, QSV `low-latency`, VA `b-frames=0`, x264 `tune=zerolatency`) and
+  `live_encoder` (`order`'s H.264 entry). Tests: each switch exists and takes its value on every
+  registered element, GOP 120 at 60 fps (QSV and VA not registered on either PC: skipped).
+- fmt, clippy, `cargo test --workspace` pass on Windows; the encoders tests pass on CachyOS.
+
+## Done the session before (2026-12-10, Phase 2: T017, T021)
 
 - T017: `crates/live/src/hls.rs`: `Hls::{new(init, timescale), reset(init, timescale), push,
   playlist(key), segment(n), init}` (contracts/live.md and the task text updated with the
@@ -148,16 +165,12 @@ pushed.
 - Whether to commit the spike's code on `spike/live-delay` (reference only, never merged) or drop
   the worktree `D:\Arquivos\Projetos\CapturaX-spike`; the plan took what it needed. Keep it at
   least until probe P1b (T005), which reuses its server and page.
-- T013: the live GOP. The task says GOP = 1 s; with x264 that doubles the key frames through
-  `isofmp4mux` (probes.md, P2). Choose in T013: a 2 s GOP that leaves the key frames to the
-  muxer's requests (AMF already relies on them), or 1 s after checking the doubled key frames do
-  no harm (each extra key frame costs bitrate).
 
 ## Next step
 
 1. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
    Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
    (P6, captures the screen) in the same sitting if possible.
-2. Phase 2: every pure task that waits for nobody is done. T013 waits for the GOP choice
-   above, T018 (server core) for T007 (P3); then T014, T015, T022 (which settles the key cap
-   above).
+2. Phase 2: T014 (stream output in `crates/record`) is unblocked (T004, T012, T013 done), then
+   T015. T018 (server core) waits for T007 (P3); T022 (which settles the key cap above) after
+   T018.
