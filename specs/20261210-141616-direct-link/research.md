@@ -31,7 +31,7 @@ LL-HLS only (about 4 s, SC-004's 1 s fails); MPEG-TS over HTTP played by mpegts.
 remuxer the page would carry; MSE plays fMP4 directly); separate audio and video streams
 (two SourceBuffers to keep aligned, no gain).
 
-## R2. The muxer: `isofmp4mux` (gst-plugins-rs `isobmff`) — probed (P1a)
+## R2. The muxer: `isofmp4mux` (gst-plugins-rs `isobmff`) — probed (P1a, P1b)
 
 **Decision**: `isofmp4mux fragment-duration=1000000000 chunk-duration=100000000` into an
 `appsink`, the element the spike measured. Its output is R4's shape: `ftyp` + `moov`, then at
@@ -49,9 +49,10 @@ P1a (measurements/probes.md) found that `mp4mux streamable=true fragment-duratio
 recording's muxer and the first choice here, writes **one `moof` per track** (video every 100 ms,
 audio every 85 ms, interleaved), never both tracks in one chunk; it also holds each chunk about
 80 ms after its last frame against about 30 ms for `isofmp4mux` (P2), and it sends no key frame
-requests, which AMF needs (R3). P1b still checks playback through MSE in Chrome, Edge and Firefox,
-ManagedMediaSource on the iPhone (muxed audio and video in one SourceBuffer), the HLS fallback cut
-from it on the iPhone, and the delay against the spike's 0.5 s with the PC clock page.
+requests, which AMF needs (R3). P1b (measurements/probes.md) confirmed playback of the muxed stream through MSE in Chrome, Edge
+and Firefox and ManagedMediaSource on the iPhone (audio and video in one SourceBuffer, no frame
+dropped), the HLS fallback cut from it on the iPhone (and natively in Chrome and Edge 158), and the
+spike's ~0.5 s on the PC; the iPhone's ~0.8 s comes from the page's edge control (R7).
 
 **Rationale**: the shape R4 and R5 need, the lower delay, and key frames on time on every
 encoder. B-frames stay off (R3), so no composition offsets; the recording keeps `mp4mux`
@@ -152,7 +153,11 @@ asks for one, FR-024b).
 - **One listening socket** on `[::]:port` with `IPV6_V6ONLY` off, so IPv4, IPv6 and the local
   network reach one server (FR-016); where the PC has IPv6 disabled, `0.0.0.0:port`. `socket2`
   sets the option before `bind` (std cannot); the bind's error is the **Port closed** state when
-  another program holds the port (FR-013).
+  another program holds the port (FR-013). On Windows the socket also gets `SO_EXCLUSIVEADDRUSE`
+  before `bind` (P3): without it a dual-stack bind succeeds beside another program holding
+  `0.0.0.0`, `127.0.0.1` or IPv6-only on the port, and the IPv4 connections go to that program.
+  `AddrInUse` is `BindError::InUse`; anything else, including `PermissionDenied` (a Hyper-V
+  excluded port range), is `Refused`. `port_free` binds the same way.
 - An **acceptor thread**; a thread per connection (the limits keep it at most 64). Reads have a
   5 s timeout for the request head, heads over 8 KiB are refused, bodies over 256 bytes are
   refused, one request per connection for media (keep-alive only for small routes).
@@ -200,7 +205,12 @@ uses, small, no dependencies, fuzzed).
 - **Continuous path**: one `fetch` of `/live.mp4` read as a stream into one SourceBuffer
   (`mode = segments`); every 200 ms the page keeps 0.3 s ahead of the playhead: rate 1.08 above
   0.45 s, a jump to the edge above 1 s or when the playhead is outside the buffer; it removes
-  what is more than 10 s behind (the spike's values, R1). A stalled read (no byte for 3 s) or an
+  what is more than 10 s behind (the spike's values, R1). P1b: on an iPhone 14 Pro Max (iOS
+  27.2.1) with the muxed audio track the playhead stayed 0.6–0.8 s behind the buffered end at
+  rate 1.08 without converging (delay ~0.8 s against ~0.5 s on the PC, sound on or off). An
+  **improvement, not a blocker** (maintainer, 2026-12-11; within SC-004): the edge control checks
+  that the rate change takes effect (playhead advance against the clock) and, where it does not,
+  jumps to the edge from about 0.25 s above the target instead of 1 s. A stalled read (no byte for 3 s) or an
   ended one restarts the fetch (FR-029).
 - **State** comes over `/api/events` (Server-Sent Events, R8): `live`, `minimized`,
   `restarting`, `password`, `ended`. The page's screens (FR-028) follow it.
@@ -312,7 +322,7 @@ counted asks for media: at the limit, `403` with `full` and the page shows "Live
 that reconnects after an Apply keeps its place for 10 s, so a full live stays full for the same
 viewers. The PC's own addresses count like any other (FR-017).
 
-## R12. Sources shared between the preview, the recording and the live
+## R12. Sources shared between the preview, the recording and the live — probed (P6)
 
 **Decision**:
 
@@ -460,7 +470,11 @@ through `/api/time`, available only with `CAPTURAX_LIVE_DEBUG=1`).
 ## R19. Windows firewall
 
 **Decision**: nothing in this spec. The first listen makes Windows ask the user (the spec's edge
-case); the setup action is spec #13. The README's troubleshooting gains a line on it.
+case); the setup action is spec #13. The README's troubleshooting gains a line on it. P3: the
+prompt names the executable's file description (the file name when there is none) and, on Allow,
+creates inbound TCP and UDP rules; until then only loopback connects. On Linux a firewall such as
+ufw (enabled with incoming denied on CachyOS) blocks the port the same way: the README's line
+covers both.
 
 ## R20. Dependencies
 

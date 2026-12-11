@@ -108,7 +108,8 @@ pub enum ServerEvent {
 
 pub enum BindError { InUse, Refused(String) }
 
-/// Research R6. Binds at once: a refusal is the Port closed state (FR-013, FR-033).
+/// Research R6. Binds at once (`SO_EXCLUSIVEADDRUSE` on Windows, P3): `AddrInUse` → `InUse`,
+/// any other error → `Refused`; a refusal is the Port closed state (FR-013, FR-033).
 pub struct Server { /* acceptor and connection threads */ }
 impl Server {
     pub fn start(config: Config, on_event: impl Fn(ServerEvent) + Send + Sync + 'static) -> Result<Server, BindError>;

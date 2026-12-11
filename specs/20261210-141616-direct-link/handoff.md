@@ -1,14 +1,34 @@
 # Handoff: Direct Link Live
 
-**Updated**: 2026-12-10 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
+**Updated**: 2026-12-11 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
 
 ## State
 
-Phase 1 done except the maintainer's probes T005, T007, T010. Phase 2 started: T011–T017,
-T019, T020 and T021 are built and committed (nothing wired to the live
-yet). Nothing is pushed.
+Phase 1 done (every probe recorded). Phase 2 started: T011–T017, T019, T020 and T021 are built
+and committed (nothing wired to the live yet). Nothing is pushed.
 
-## Done in the last session (2026-12-10, Phase 2: T015)
+## Done in the last session (2026-12-10/11, the maintainer's probes T005, T007, T010)
+
+All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
+
+- T005 (P1b): the spike fed `isofmp4mux` with an AAC track (changes in the spike's worktree,
+  uncommitted). Muxed A+V plays in one SourceBuffer in Chrome, Edge, Firefox (installed with
+  winget for it) and on an iPhone 14 Pro Max (a friend's, another network, through the forwarded
+  port 8787): no frame dropped, sound heard. Delay A ~0.5 s on the PC, **~0.8 s on the iPhone**
+  (sound on or off: the page's 1.08 rate does not converge on iOS with audio); B ~3.5 s (Chrome,
+  Edge 158 now play HLS natively), ~4.1 s on the iPhone. **Maintainer**: low delay wanted but not
+  strict; the iOS catch-up is an improvement in T037 (research R7), not a blocker.
+- T007 (P3): dual-stack reach confirmed on both systems. CachyOS's **ufw** blocks incoming by
+  default (R19 notes it). **Windows**: a plain dual-stack bind succeeds beside another program on
+  `0.0.0.0`/`127.0.0.1`/IPv6-only (the port is split); with `SO_EXCLUSIVEADDRUSE` it fails with
+  `AddrInUse`. Decision (agent): set it on Windows; R6, contracts/live.md and T018 updated.
+  The prompt was answered Allow (the maintainer did not look at the boxes): rules on Private and
+  Public for the scratchpad exe `p3-listen.exe`, still present.
+- T010 (P6): no 1440p monitor, so a 1080p monitor and the 1264×752 clock window, each with a
+  native tap (NVENC) and a 1280×720 tap with borders (x264): 3600/3600 frames in both, borders
+  as expected, the ezcap preview's `[loop]` unchanged. R12 holds.
+
+## Done the session before (2026-12-10, Phase 2: T015)
 
 - T015: `crates/record/tests/pipeline.rs` gains `stream_plan` (`Output::Stream` into a list,
   `MixOnly`, 128 kb/s, `live`) and two tests:
@@ -216,13 +236,11 @@ yet). Nothing is pushed.
 ## Open questions
 
 - Whether to commit the spike's code on `spike/live-delay` (reference only, never merged) or drop
-  the worktree `D:\Arquivos\Projetos\CapturaX-spike`; the plan took what it needed. Keep it at
-  least until probe P1b (T005), which reuses its server and page.
+  the worktree `D:\Arquivos\Projetos\CapturaX-spike`; P1b was its last use. T052 can reuse its
+  clock page (`clock.html`) if the app's debug page does not replace it.
+- The Windows firewall rules `p3-listen.exe` (scratchpad probe) can be deleted.
 
 ## Next step
 
-1. The maintainer's grouped session: T005 (P1b: the spike's `isofmp4mux` page in Chrome, Edge,
-   Firefox and on the iPhone, MMS then forced HLS) and T007 (P3, Windows firewall prompt); T010
-   (P6, captures the screen) in the same sitting if possible.
-2. Phase 2: T018 (server core) waits for T007 (P3); T022 (which settles the key cap above)
-   after T018; T023 after T022.
+1. Phase 2: T018 (server core, now with `SO_EXCLUSIVEADDRUSE` on Windows); T022 (which settles
+   the key cap above) after T018; T023 after T022; T024, T025 can go in parallel.

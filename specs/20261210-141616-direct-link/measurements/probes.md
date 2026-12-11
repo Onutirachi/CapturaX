@@ -49,6 +49,41 @@ Outputs kept in the scratchpad (`p1/win-x264.mp4`, `p1/lin-x264.mp4`, `p1/win-nv
 `p1/lin-nv.mp4`, `p1/win-iso.mp4`); T015 makes the committed test data from the app's own
 pipeline.
 
+## P1b — playback of the `isofmp4mux` stream with audio (task T005, 2026-12-10)
+
+The spike (`spike/live-delay`, worktree `D:\Arquivos\Projetos\CapturaX-spike`) changed for the
+probe, never committed: the clock window (WGC) through `nvh264enc` with the live's switches
+(GOP 2 s, `zerolatency`, `rc-lookahead=0`, no B-frames, 6000 kb/s) and an `audiotestsrc
+wave=ticks` track through `avenc_aac` 128 kb/s and `aacparse`, both into `isofmp4mux` (1 s
+fragments, 100 ms chunks); the server's codec string gains `mp4a.40.2`; the page gains a sound
+button and audio counters. Chunks: 10 a second, one key chunk a second (the muxer's requests).
+
+Delay = the PC's time on the page minus the clock inside the video, from screenshots (the agent's
+on Windows, the viewer's on the iPhone). "Ahead" = buffered end minus playhead.
+
+| Viewer | Path | Delay (each screenshot) | Ahead | Audio |
+|---|---|---|---|---|
+| Chrome 158, Windows, LAN | A (MediaSource) | 0.492, 0.506, 0.485 s | 0.37–0.42 s | decoded, 0 frames dropped |
+| Chrome 158 | B (native HLS) | 3.540, 3.507 s | 2.26–2.51 s | decoded |
+| Edge 158 (InPrivate) | A | 0.500 s | 0.45 s | decoded |
+| Edge 158 | B (native HLS) | 3.624 s | 2.74 s | decoded |
+| Firefox 162 | A | 0.519, 0.526 s | 0.30 s | `mozHasAudio` true |
+| iPhone 14 Pro Max, iOS 27.2.1, another network over the forwarded port (RTT 26–33 ms) | A (ManagedMediaSource) | 0.751, 0.853, 0.724 s | 0.32–0.67 s | one audio track, heard |
+| same | B (native HLS) | 4.121, 4.105, 4.109 s | 2.24–2.46 s | heard |
+| same, second run, muted | A | 0.760, 0.898, 0.868 s | 0.60–0.76 s | muted |
+| same, second run, sound on the speaker (no Bluetooth) | A | 0.899, 0.725, 0.785 s | 0.57–0.79 s | heard |
+
+- Muxed audio and video play from one SourceBuffer everywhere (MSE on Chrome, Edge, Firefox;
+  ManagedMediaSource on the iPhone), with no frame dropped. The HLS fallback cut by the server
+  plays on the iPhone and, new since the spike, natively in Chrome and Edge 158.
+- On the PC the delay is the spike's ~0.5 s. On the iPhone it is ~0.8 s, sound on or off: the
+  page's playhead stays 0.6–0.8 s behind the buffered end instead of 0.3 s, with the rate at 1.08
+  the whole time and never converging, and below the 1 s jump threshold. The server and the muxer
+  deliver on time; the excess is the page's edge control on iOS (the rate change seemingly not
+  applied with an audio track; the spike's stream had none). Within SC-004 (1 s).
+- **Decision (maintainer, 2026-12-11)**: low delay is wanted but not at any cost; the iOS
+  catch-up is an improvement for the viewer's edge control (T037, research R7), not a blocker.
+
 ## P2 — encoder low-delay settings (task T006)
 
 `videotestsrc` 1920×1080 at 60 fps (NV12) → encoder with the recording's settings at 6000 kb/s
@@ -117,6 +152,36 @@ flags. Key frames in 20 s (20 = exactly one a second, all 1.00 s apart):
   lookahead takes the requests late). The live always sets `zerolatency`.
 - Decision (T013): the live's GOP is 2 s (research R3).
 
+## P3 — the dual-stack socket and the Windows firewall (task T007, 2026-12-10)
+
+A scratchpad program (`socket2` 0.6.5): `[::]:8787` with `IPV6_V6ONLY` off, answering `200` with
+the peer's address; modes to hold the port as `0.0.0.0`, `127.0.0.1` or IPv6-only.
+
+- **Reach**: on both systems `127.0.0.1`, `::1`, the LAN IPv4 and the other PC reach the one
+  socket (IPv4 peers as `::ffff:a.b.c.d`); link-local IPv6 from the other PC too (with a zone).
+  No global IPv6 on either PC (P5).
+- **Windows firewall**: the first listen showed the prompt; the maintainer clicked **Allow**
+  without looking at the boxes. It created two inbound rules named after the file
+  (`p3-listen.exe`, TCP and UDP, "Query User" rules), Allow on **Private and Public**. Until the
+  answer, connections from the other PC fail; loopback works regardless.
+- **Linux**: CachyOS runs **ufw** with incoming denied by default: the other PC could not connect
+  until `ufw allow 8787/tcp` (rule removed after). A Linux firewall is the Linux side of R19.
+- **Bind errors on Linux**: `[::]:8787` fails with `AddrInUse` (os 98) when another program holds
+  the port as dual-stack, `0.0.0.0`, `127.0.0.1` or IPv6-only.
+- **Bind errors on Windows, plain bind**: `[::]:8787` dual-stack fails with `AddrInUse` (10048)
+  only when the other program is also dual-stack on `::`. Held as `0.0.0.0`, `127.0.0.1` or
+  IPv6-only, **the bind succeeds** and the two share the port: IPv4 connections go to the IPv4
+  holder, IPv6 ones to us. Likewise, while we hold it, another program can still bind
+  `0.0.0.0:8787` or `127.0.0.1:8787`.
+- **With `SO_EXCLUSIVEADDRUSE`** (Windows) set before `bind`: our bind fails with `AddrInUse`
+  (10048) whenever any other program holds the port (dual-stack, `0.0.0.0`, `127.0.0.1`,
+  IPv6-only), and while we hold it, others get `PermissionDenied` (10013). A port inside a
+  Hyper-V excluded range (`netsh int ipv4 show excludedportrange tcp`: 49692–50159, 55829–60031,
+  63402–63501 here) also gives `PermissionDenied` (10013) to our bind.
+- **Decision (agent, from P3; research R6, T018 updated)**: on Windows the server sets
+  `SO_EXCLUSIVEADDRUSE` before `bind`; `AddrInUse` → `BindError::InUse`, anything else
+  (`PermissionDenied` included) → `Refused`.
+
 ## P4 — UPnP test data (task T008)
 
 38 files under `crates/live/tests/data/upnp/` with a README naming each source (URL, commit or
@@ -163,3 +228,27 @@ Dumps saved (no public address present, nothing to mask) under
   address cannot be used yet.
 - Windows inputs came from `Get-NetIPAddress`/`Get-NetRoute` (the same unicast address table
   `GetAdaptersAddresses` reads: prefix origin, suffix origin, DAD state, lifetimes).
+
+## P6 — one screen session, two taps at different sizes (task T010, 2026-12-11)
+
+No 1440p monitor on the Windows PC (four at 1080p or less), so the session was a 1080p monitor
+and a non-16:9 window instead. `d3d12screencapturesrc` (WGC, 60 fps, `num-buffers` 3600) →
+`d3d12convert` → D3D12 NV12 at the session's size → `tee`: tap 1 `d3d12download ! nvh264enc !
+mp4mux` at the session's size ("the recording"); tap 2 `d3d12convert add-borders=true` to
+1280×720 → `d3d12download ! x264enc tune=zerolatency ! mp4mux` ("the live"). Meanwhile CapturaX
+(release, `--stats`) showed the ezcap preview at 1080p60.
+
+| Session | Wall time | Tap 1 | Tap 2 |
+|---|---|---|---|
+| Monitor DISPLAY3, 1920×1080 | 61.04 s | 3600 frames, 59.99 s, 60.01 fps | 1280×720, 3600 frames, 59.99 s |
+| Clock window, 1264×752 (client area) | 60.97 s | 3600 frames, 59.99 s, 60.01 fps | 1280×720, 3600 frames, 59.99 s |
+
+- Both taps keep real time (no frame lost to the leaky queues; ~1 s of the wall time is start-up).
+- Borders: the window's frame in tap 2 is scaled uniformly (the clock bar measures 1137 px in
+  tap 1 and 1087 px in tap 2: 0.956, as 720/752) and centered with ~35 px black side borders.
+  Checked before with color bars from a 1280×960 session: 160 px each side.
+- The preview's `[loop]` did not change: 60/60 fps received and presented in every second, no
+  replaced frame, median gap 17.2–17.7 ms (17.6 before), median capture-to-present latency
+  2.2–2.3 ms (2.2 before), the largest gap 18.7 ms during the probes against 31.7 ms in the
+  start-up seconds before them.
+- R12 holds: one session, the second consumer scaled in its own branch.
