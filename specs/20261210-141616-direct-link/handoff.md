@@ -4,10 +4,58 @@
 
 ## State
 
-Phase 1 done (every probe recorded). Phase 2 started: T011–T025 are built (nothing wired to the
-live yet) and committed. Nothing is pushed.
+Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and committed; the live
+runs end to end but has no source yet (every Go live is refused with "No source to stream" until
+T030). Nothing is pushed.
 
-## Done in the last session (2026-12-11, Phase 2: T025)
+## Done in the last session (2026-12-11, Phase 2: T026)
+
+- T026: `app/src/app/streamer.rs` (`Lives`, `StreamUi`), the twin of recorder.rs. `StartServer`
+  binds with `platform::net::listen` on `[streaming].port` and starts `Server` with `[live]`'s
+  password and limit (`Look::default()` until T039, `debug_time` false until T042), answering
+  `Bound`; `BuildPipeline` builds a second `Recorder` from `live::plan` (NEW, pure, tested: the
+  source's size and rate, `MixOnly`, 128 kb/s, `live: true`, `live.bitrate` or
+  `live_auto_kbps`) on `server.input()`; `Encoders::live()` (the table's H.264, x264 while
+  probing) and `Encoders::mark_failed` shared with the recording. `ServerEvent` → `Serving` /
+  `Viewers` (by server serial), `RecordEvent::Failed(EncoderFailed)` → `EncoderFailed` (encoder
+  marked failed), other failures → `SourceError(msg)`. `StopServer` runs `Server::stop` on a
+  `live-stop` thread (up to 1 s, not on the UI thread) and `UserEvent::LiveStopped` comes back;
+  `Ended` is handed in once Ending and no server is left stopping. `OpenRouter` /
+  `RemoveOpenings` do nothing until T055; `Restart` restarts the server and rebuilds the pipeline
+  (T063 completes it, Apply has no UI yet).
+- **The source-attach hook** (`live_source`, `attach_live_sources`, `release_live_sources`) is
+  empty until T030 (devices), T032 (audio) and T046 (screens, windows), as the recording's T020.
+- `live::Live::start_by()` (the main loop wakes for the 5 s limit), `live_wake` / `tick_live` in
+  `about_to_wait`, a `Tick` every second from `tick()`. Quit: tray **Quit** and window close send
+  `Quit` to both machines; the app exits when `recordings.quit && lives.quit`. `drop_lives` at
+  exit.
+- **Fixed in T024's machine** (folded into its commit): `Bound(Ok)` now gives `[BuildPipeline,
+  OpenSources, OpenRouter]`, the recording's order; with the sources first the hook ran before the
+  `Recorder` existed and every start failed at 5 s.
+- Notices (app/src/notices.rs): `EventNotice::LiveRefused { refusal, port }` (kind
+  `live-failed`) and `LiveEnded(reason)` (`live-ended`, "Live ended · <reason>"), actions
+  `LiveSettings` (opens the settings panel; T034 adds Streaming and the lit Port row),
+  `LiveSource` (Stream panel on Source, saved), `RetryLive` (Go live again). notice.slint: the
+  `broadcast` icon for live kinds; main.slint: live notices above the Stream panel while it is
+  open. Texts and pt-BR: "Porta {} indisponível.", "Nenhuma fonte para transmitir", "Transmissão
+  não iniciada: {}", "Transmissão encerrada", "Erro na fonte", "Falha no codificador", "O PC
+  entrou em suspensão" (Window closed, Sharing stopped and the encoder text reuse the
+  recording's).
+- The live's own sounds (FR-035 changed, maintainer 2026-12-11): `Sound::LiveStart`, `LiveStop`
+  in crates/audio, app/sounds/live-on.wav and live-off.wav (the maintainer's), embedded in
+  app/src/sounds.rs; the machine plays them at `Serving` and at the end.
+- `app/src/sounds.rs` logs each play ("sound: X asked on <output>", "playing at N Hz").
+- The `allow(dead_code)` on `mod live` is gone; only the variants a later task builds carry it
+  (T046, T065, T068, T069, T070).
+- Checked by the maintainer on Windows with a temporary black 720p30 source (reverted, not
+  committed): no source notice and **Choose source**; Go live served the first key chunk in
+  ~0.2 s, panel closed, LIVE footer; a `curl` viewer counted 1 then 0 (61 KB, `ftyp` + `moov`
+  first); Stop; port 8787 held → "Port 8787 unavailable." with **Settings**; tray **Quit** while
+  live quit in ~0.1 s; the start and stop sounds play (the recording's then; a first "no sound"
+  was the output set to VAIO3 without Voicemeeter).
+- fmt, clippy and `cargo test --workspace` pass on Windows. Not run on CachyOS (no Linux code).
+
+## Done the session before (2026-12-11, Phase 2: T025)
 
 - T025: `app/ui/components/stream-panel.slint` (`StreamPanel` on the panel shell, the global
   `Stream`: `category`, `live`, `starting`, `elapsed`, `viewers`, `go-live()`, `stop()`,
@@ -39,8 +87,8 @@ live yet) and committed. Nothing is pushed.
     live/applying → stops (FR-032). `StopFrom` has no hotkey. The tray's `Stop(Tray)` while idle
     → `OpenPanel` (FR-037), as the recording.
   - Go live: `[StartServer, ShowStatus]` (the streamer binds with `platform::net::listen`,
-    starts the server and answers `Bound`); `Bound(Ok)` → `[OpenSources, BuildPipeline,
-    OpenRouter]`; `Bound(Err)` → `Refuse(PortInUse | PortRefused)`, no sound, nothing to stop.
+    starts the server and answers `Bound`); `Bound(Ok)` → `[BuildPipeline, OpenSources,
+    OpenRouter]` (fixed in T026); `Bound(Err)` → `Refuse(PortInUse | PortRefused)`, no sound, nothing to stop.
     `Serving` → `Live` with `[PlaySound(RecordStart), ClosePanel, ShowStatus]`.
   - A start that does not become a live goes **straight to Idle** (as the diagram) with
     `[StopServer, RemoveOpenings, Release]` when bound, then its `Refuse`: 5 s from Go live
@@ -425,8 +473,16 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
   clock page (`clock.html`) if the app's debug page does not replace it.
 - The Windows firewall rules `p3-listen.exe` (scratchpad probe) and
   `capturax_platform-bea850e794675892.exe` (T018's platform tests) can be deleted.
+- **Viewer sounds (maintainer, 2026-12-11)**: the maintainer made `viewer-in.wav` and
+  `viewer-out.wav`, left **uncommitted in the repository root** until their task. They add a
+  sound when the viewer count goes up or down during a live: a new FR beside FR-025, data-model,
+  and a task (`Sound::ViewerIn`, `ViewerOut` in crates/audio, app/src/sounds.rs, the files moved
+  to app/sounds/, played from `Event::Viewers` in app/src/live.rs). Open: how often, when several
+  viewers come at once (Apply's reconnection). Proposed to the maintainer: one sound per change,
+  at most one a second (recommended); or every change; or none for 10 s after an Apply.
 
 ## Next step
 
-1. Phase 2: T026 (the streamer wiring; after T014, T022, T024, T025): binds `Stream.go-live`
-   and `Stream.stop`, sets `Stream.live`, `starting`, `elapsed`, `viewers`.
+1. Spec update for the viewer sounds (Open questions), with the maintainer, then its task.
+2. US1: T027, T028, T029, T036 in parallel (pure or platform, no UI), then T030 (the device
+   source: the first Go live with a real source).

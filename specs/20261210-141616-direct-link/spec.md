@@ -505,8 +505,9 @@ shown, use the popover; give the live screenshot key the preview's key and press
   no button. A live that ends by itself MUST show "Live ended" with the reason: "Window closed",
   "Source error", "Encoder failure", "Sharing stopped" or "The PC went to sleep".
 - **FR-034**: Go live in the popover and the Live key MUST behave the same (FR-032, FR-033).
-- **FR-035**: A live MUST play the start sound when it begins and the stop sound when it ends,
-  whatever started or stopped it, as recording FR-035a.
+- **FR-035**: A live MUST play its own start sound when it begins and its own stop sound when it
+  ends (made by the maintainer, distinct from the recording's), whatever started or stopped it,
+  as recording FR-035a.
 - **FR-036**: The live screenshot MUST save a PNG of the next frame sent to viewers, at the live's
   resolution, to the screenshots folder and the clipboard, with spec #5's notice, flash and sound;
   refused with the notice "Not live" when no live runs.
