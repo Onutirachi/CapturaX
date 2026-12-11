@@ -1,0 +1,783 @@
+//! The live's state machine (spec 20261210-141616-direct-link, data-model.md "Live", research
+//! R16). Pure: what the server, the pipeline and the user reported go in, commands for the app's
+//! streamer come out. No socket, no GStreamer call, no settings write.
+//!
+//! Go live (FR-019): the server is bound first ([`Command::StartServer`], answered by
+//! [`Event::Bound`]); a refused bind ends the start with no sound. Then the sources, the pipeline
+//! and the router openings start together, and the live begins at the server's first key chunk
+//! ([`Event::Serving`]), whatever the router does. A live that ends goes through `Ending`: the
+//! streamer stops the server, removes the openings and releases the pipeline and the sources, then
+//! answers [`Event::Ended`].
+//!
+//! The Live key is [`Event::GoLive`] from [`GoFrom::Hotkey`] in every state (FR-032): it starts a
+//! live, cancels a start, or stops a live.
+
+use std::time::{Duration, Instant};
+
+use ::live::server::BindError;
+use audio::sound::Sound;
+
+/// A start without the first key chunk served fails at this limit with **Try again** (FR-033).
+pub const START_LIMIT: Duration = Duration::from_secs(5);
+/// Tray **Quit** or the window closed while live: the app quits when the live has ended, or at
+/// this limit (FR-020).
+pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
+
+/// Where Go live was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoFrom {
+    Panel,
+    Popover,
+    /// The Live key: also cancels a start and stops a live (FR-032).
+    Hotkey,
+}
+
+/// Who asked to stop (the key stops through [`Event::GoLive`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopFrom {
+    Button,
+    Popover,
+    /// The tray's **Stop live**; when nothing is live its **Live** opens the panel (FR-037).
+    Tray,
+}
+
+/// Why Go live did not start a live (FR-033), each with its notice's button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// "Port <n> unavailable." with **Settings** (Streaming, the Port row lit).
+    PortInUse,
+    /// As [`Refusal::PortInUse`]: the system refused the port (Hyper-V's reserved ranges).
+    PortRefused,
+    /// "No source to stream" with **Choose source** (the Stream panel on Source).
+    NoSource,
+    /// "The encoder failed to start" with **Try again**.
+    EncoderFailed,
+    /// "Live not started: <reason>", no button.
+    Other(String),
+}
+
+impl Refusal {
+    /// The notice's button.
+    pub fn action(&self) -> Option<Action> {
+        match self {
+            Self::PortInUse | Self::PortRefused => Some(Action::Settings),
+            Self::NoSource => Some(Action::ChooseSource),
+            Self::EncoderFailed => Some(Action::TryAgain),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+impl From<BindError> for Refusal {
+    fn from(error: BindError) -> Self {
+        match error {
+            BindError::InUse => Self::PortInUse,
+            BindError::Refused(_) => Self::PortRefused,
+        }
+    }
+}
+
+/// A refusal notice's button (FR-033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// The settings on Streaming with the Port row lit.
+    Settings,
+    /// The Stream panel on Source.
+    ChooseSource,
+    /// Go live again with the same choices.
+    TryAgain,
+}
+
+/// Why a live ended by itself: "Live ended" names it (FR-033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    WindowClosed,
+    SourceError,
+    EncoderFailed,
+    Sleep,
+    SharingStopped,
+}
+
+/// What goes into [`Live::handle`].
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// **Go live**, the popover's Go live, the Live key or a notice's **Try again**; `source` is
+    /// whether the chosen source is available.
+    GoLive {
+        from: GoFrom,
+        source: bool,
+    },
+    /// [`Command::StartServer`]'s answer: the port bound and the server started, or why not.
+    Bound(Result<(), BindError>),
+    /// The server's `Serving`: the first key chunk of a run is served.
+    Serving,
+    /// The server's `Viewers`.
+    Viewers(u32),
+    Stop(StopFrom),
+    /// **Apply** (FR-006); T063 adds what it carries.
+    Apply,
+    /// The streamed window was closed.
+    WindowClosed,
+    /// The Linux portal's sharing was stopped.
+    SharingStopped,
+    /// The source failed (a device error), with its message.
+    SourceError(String),
+    /// The pipeline failed: the encoder stopped working or never started.
+    EncoderFailed,
+    /// The PC slept (T074).
+    Sleep,
+    /// The streamer finished the end: server stopped, openings removed, pipeline and sources
+    /// released.
+    Ended,
+    /// Every second.
+    Tick,
+    /// Tray **Quit**, or the window closed to quit.
+    Quit,
+}
+
+/// What the app's streamer does for the live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Tell why Go live did not start a live; the window and the panel stay as they are.
+    Refuse(Refusal),
+    /// `platform::net::listen` on the port, then `Server::start`; answer with [`Event::Bound`].
+    StartServer,
+    /// Attach the chosen sources (each story's source-attach hook).
+    OpenSources,
+    /// Build the live `Recorder` on `server.input()`.
+    BuildPipeline,
+    /// Make the router openings and record each for the crash cleanup; never awaited (FR-019).
+    OpenRouter,
+    /// Apply: `Server::restart`, the old pipeline dropped, the new one built (T063, T064).
+    Restart,
+    /// `Server::stop`: `ended` to the pages (FR-020).
+    StopServer,
+    /// Delete the router openings and their cleanup records.
+    RemoveOpenings,
+    /// Drop the live `Recorder` and release the sources.
+    Release,
+    /// The state changed, a second passed or the viewers changed: show [`Live::status`]
+    /// (footer, dock, tray, taskbar, bubble).
+    ShowStatus,
+    /// "Live ended" with the reason (FR-033).
+    ShowEnded(Reason),
+    /// Show the main window with the Stream panel open: the tray's **Live** when idle (FR-037).
+    OpenPanel,
+    /// Close the Stream panel: the live began (FR-005).
+    ClosePanel,
+    /// The start sound when the live begins, the stop sound when it ends (FR-035).
+    PlaySound(Sound),
+    /// Quit the app.
+    Quit,
+}
+
+/// A live under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    /// When Live was first reached; Apply does not reset it.
+    pub started: Instant,
+    pub viewers: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    /// Go live was asked at `since`; `bound` once the server listens. Fails at `since` +
+    /// [`START_LIMIT`].
+    Starting {
+        from: GoFrom,
+        since: Instant,
+        bound: bool,
+    },
+    Live(Run),
+    /// Apply: the server keeps listening, the new run has not served its first key chunk.
+    Applying(Run),
+    /// The streamer is stopping everything; `Ended` follows.
+    Ending,
+}
+
+/// The footer's and the bubble's values (FR-004, FR-038).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Status {
+    pub elapsed: Duration,
+    pub viewers: u32,
+}
+
+/// The live's state machine (data-model.md "Live").
+#[derive(Debug)]
+pub struct Live {
+    state: State,
+    /// Set by [`Event::Quit`] while ending: the app quits at `Ended` or at this time.
+    quit_by: Option<Instant>,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Live {
+    pub fn new() -> Self {
+        Self {
+            state: State::Idle,
+            quit_by: None,
+        }
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// Go live can be pressed.
+    pub fn is_idle(&self) -> bool {
+        matches!(self.state, State::Idle)
+    }
+
+    /// Go live is grayed with "Starting…".
+    pub fn is_starting(&self) -> bool {
+        matches!(self.state, State::Starting { .. })
+    }
+
+    /// A live runs (Apply included): the dock's button is red, the footer shows LIVE.
+    pub fn is_live(&self) -> bool {
+        matches!(self.state, State::Live(_) | State::Applying(_))
+    }
+
+    /// The elapsed time and the viewers while live.
+    pub fn status(&self, now: Instant) -> Option<Status> {
+        match &self.state {
+            State::Live(run) | State::Applying(run) => Some(Status {
+                elapsed: now.saturating_duration_since(run.started),
+                viewers: run.viewers,
+            }),
+            State::Idle | State::Starting { .. } | State::Ending => None,
+        }
+    }
+
+    /// When the app quits even if the live has not ended.
+    pub fn quit_by(&self) -> Option<Instant> {
+        self.quit_by
+    }
+
+    pub fn handle(&mut self, event: Event, now: Instant) -> Vec<Command> {
+        use Command as C;
+        if matches!(event, Event::Quit) {
+            return self.quit(now);
+        }
+        let state = std::mem::replace(&mut self.state, State::Idle);
+        let (state, commands) = match (state, event) {
+            // Go live.
+            (State::Idle, Event::GoLive { source: false, .. }) => (State::Idle, vec![C::Refuse(Refusal::NoSource)]),
+            (State::Idle, Event::GoLive { from, source: true }) => (
+                State::Starting {
+                    from,
+                    since: now,
+                    bound: false,
+                },
+                vec![C::StartServer, C::ShowStatus],
+            ),
+            (
+                State::Starting {
+                    from,
+                    since,
+                    bound: false,
+                },
+                Event::Bound(Ok(())),
+            ) => (
+                State::Starting {
+                    from,
+                    since,
+                    bound: true,
+                },
+                vec![C::BuildPipeline, C::OpenSources, C::OpenRouter],
+            ),
+            // Nothing else started yet: no sound, nothing to release.
+            (State::Starting { bound: false, .. }, Event::Bound(Err(error))) => {
+                log::warn!("live: port not bound: {error:?}");
+                (State::Idle, vec![C::Refuse(error.into()), C::ShowStatus])
+            }
+            (State::Starting { .. }, Event::Serving) => (
+                State::Live(Run {
+                    started: now,
+                    viewers: 0,
+                }),
+                vec![C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus],
+            ),
+            (State::Starting { since, bound, .. }, Event::Tick) if now >= since + START_LIMIT => {
+                log::warn!("live: no key chunk served within {START_LIMIT:?}; not started");
+                (State::Idle, refused(bound, Some(Refusal::EncoderFailed)))
+            }
+            (State::Starting { bound, .. }, Event::EncoderFailed) => {
+                (State::Idle, refused(bound, Some(Refusal::EncoderFailed)))
+            }
+            (State::Starting { bound, .. }, Event::WindowClosed) => {
+                (State::Idle, refused(bound, Some(Refusal::NoSource)))
+            }
+            (State::Starting { bound, .. }, Event::SourceError(message)) => {
+                (State::Idle, refused(bound, Some(Refusal::Other(message))))
+            }
+            // The user's own acts: cancelled without a notice.
+            (
+                State::Starting { bound, .. },
+                Event::GoLive {
+                    from: GoFrom::Hotkey, ..
+                }
+                | Event::Stop(_)
+                | Event::SharingStopped
+                | Event::Sleep,
+            ) => (State::Idle, refused(bound, None)),
+
+            // Live.
+            (State::Idle, Event::Stop(StopFrom::Tray)) => (State::Idle, vec![C::OpenPanel]),
+            (State::Live(run), Event::Apply) => (State::Applying(run), vec![C::Restart, C::ShowStatus]),
+            (State::Applying(run), Event::Serving) => (State::Live(run), vec![C::ShowStatus]),
+            (State::Live(mut run), Event::Viewers(viewers)) => {
+                run.viewers = viewers;
+                (State::Live(run), vec![C::ShowStatus])
+            }
+            (State::Applying(mut run), Event::Viewers(viewers)) => {
+                run.viewers = viewers;
+                (State::Applying(run), vec![C::ShowStatus])
+            }
+            (state @ (State::Live(_) | State::Applying(_)), Event::Tick) => (state, vec![C::ShowStatus]),
+
+            // The end.
+            (
+                State::Live(_) | State::Applying(_),
+                Event::GoLive {
+                    from: GoFrom::Hotkey, ..
+                }
+                | Event::Stop(_),
+            ) => end(None),
+            (State::Live(_) | State::Applying(_), Event::WindowClosed) => end(Some(Reason::WindowClosed)),
+            (State::Live(_) | State::Applying(_), Event::SharingStopped) => end(Some(Reason::SharingStopped)),
+            (State::Live(_) | State::Applying(_), Event::SourceError(message)) => {
+                log::warn!("live: source error: {message}");
+                end(Some(Reason::SourceError))
+            }
+            (State::Live(_) | State::Applying(_), Event::EncoderFailed) => end(Some(Reason::EncoderFailed)),
+            (State::Live(_) | State::Applying(_), Event::Sleep) => end(Some(Reason::Sleep)),
+            (State::Ending, Event::Ended) => {
+                let mut commands = vec![C::ShowStatus];
+                if self.quit_by.is_some() {
+                    commands.push(C::Quit);
+                }
+                (State::Idle, commands)
+            }
+            (State::Ending, Event::Tick) if self.quit_by.is_some_and(|limit| now >= limit) => {
+                log::warn!("live: not ended {QUIT_LIMIT:?} after quit; quitting");
+                (State::Idle, vec![C::Quit])
+            }
+
+            (state, event) => {
+                log::debug!("live: {event:?} ignored in {}", name(&state));
+                (state, vec![])
+            }
+        };
+        if commands.contains(&C::Quit) {
+            self.quit_by = None;
+        }
+        self.state = state;
+        commands
+    }
+
+    /// `Quit`: at once when idle; else the live ends first and the app quits at `Ended` or after
+    /// [`QUIT_LIMIT`] (checked on `Tick`).
+    fn quit(&mut self, now: Instant) -> Vec<Command> {
+        use Command as C;
+        match std::mem::replace(&mut self.state, State::Idle) {
+            State::Idle => vec![C::Quit],
+            State::Starting { bound: false, .. } => vec![C::ShowStatus, C::Quit],
+            State::Starting { bound: true, .. } => {
+                self.quit_by = Some(now + QUIT_LIMIT);
+                self.state = State::Ending;
+                vec![C::StopServer, C::RemoveOpenings, C::Release, C::ShowStatus]
+            }
+            State::Live(_) | State::Applying(_) => {
+                self.quit_by = Some(now + QUIT_LIMIT);
+                let (state, commands) = end(None);
+                self.state = state;
+                commands
+            }
+            ending @ State::Ending => {
+                self.quit_by.get_or_insert(now + QUIT_LIMIT);
+                self.state = ending;
+                vec![]
+            }
+        }
+    }
+}
+
+/// The name of a state, for the log.
+fn name(state: &State) -> &'static str {
+    match state {
+        State::Idle => "idle",
+        State::Starting { .. } => "starting",
+        State::Live(_) => "live",
+        State::Applying(_) => "applying",
+        State::Ending => "ending",
+    }
+}
+
+/// A start that did not become a live: what it started is stopped (no sound: nothing was live),
+/// then its notice, if any.
+fn refused(bound: bool, refusal: Option<Refusal>) -> Vec<Command> {
+    use Command as C;
+    let mut commands = if bound {
+        vec![C::StopServer, C::RemoveOpenings, C::Release]
+    } else {
+        vec![]
+    };
+    commands.extend(refusal.map(C::Refuse));
+    commands.push(C::ShowStatus);
+    commands
+}
+
+/// The end of a live (FR-020, FR-035): the stop sound, "Live ended" when it ended by itself,
+/// then the server, the openings, the pipeline and the sources; `Ended` follows.
+fn end(reason: Option<Reason>) -> (State, Vec<Command>) {
+    use Command as C;
+    let mut commands = vec![C::PlaySound(Sound::RecordStop)];
+    commands.extend(reason.map(C::ShowEnded));
+    commands.extend([C::StopServer, C::RemoveOpenings, C::Release, C::ShowStatus]);
+    (State::Ending, commands)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use Command as C;
+
+    fn secs(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    const TEARDOWN: [Command; 3] = [C::StopServer, C::RemoveOpenings, C::Release];
+
+    fn go(from: GoFrom) -> Event {
+        Event::GoLive { from, source: true }
+    }
+
+    /// A machine starting since `at`, the server bound.
+    fn starting(at: Instant) -> Live {
+        let mut machine = Live::new();
+        machine.handle(go(GoFrom::Panel), at);
+        machine.handle(Event::Bound(Ok(())), at);
+        assert!(machine.is_starting());
+        machine
+    }
+
+    /// A machine live since `at`.
+    fn live(at: Instant) -> Live {
+        let mut machine = starting(at);
+        machine.handle(Event::Serving, at);
+        assert!(machine.is_live());
+        machine
+    }
+
+    fn ended(reason: Option<Reason>) -> Vec<Command> {
+        let mut commands = vec![C::PlaySound(Sound::RecordStop)];
+        commands.extend(reason.map(C::ShowEnded));
+        commands.extend(TEARDOWN);
+        commands.push(C::ShowStatus);
+        commands
+    }
+
+    #[test]
+    fn go_live_without_a_source_is_refused() {
+        let mut machine = Live::new();
+        let commands = machine.handle(
+            Event::GoLive {
+                from: GoFrom::Panel,
+                source: false,
+            },
+            Instant::now(),
+        );
+        assert_eq!(commands, [C::Refuse(Refusal::NoSource)]);
+        assert!(machine.is_idle());
+    }
+
+    #[test]
+    fn go_live_binds_first_then_starts_the_rest_together() {
+        let at = Instant::now();
+        let mut machine = Live::new();
+        assert_eq!(machine.handle(go(GoFrom::Popover), at), [C::StartServer, C::ShowStatus]);
+        assert_eq!(
+            machine.state(),
+            &State::Starting {
+                from: GoFrom::Popover,
+                since: at,
+                bound: false
+            }
+        );
+        assert_eq!(
+            machine.handle(Event::Bound(Ok(())), at),
+            [C::BuildPipeline, C::OpenSources, C::OpenRouter]
+        );
+        assert!(machine.is_starting());
+        assert_eq!(machine.status(at), None);
+    }
+
+    #[test]
+    fn a_refused_bind_ends_the_start_without_sound() {
+        for (error, refusal) in [
+            (BindError::InUse, Refusal::PortInUse),
+            (BindError::Refused("reserved".into()), Refusal::PortRefused),
+        ] {
+            let mut machine = Live::new();
+            let at = Instant::now();
+            machine.handle(go(GoFrom::Panel), at);
+            let commands = machine.handle(Event::Bound(Err(error)), at);
+            assert_eq!(commands, [C::Refuse(refusal), C::ShowStatus]);
+            assert!(machine.is_idle());
+        }
+    }
+
+    #[test]
+    fn the_first_key_chunk_begins_the_live() {
+        let at = Instant::now();
+        let mut machine = starting(at);
+        let commands = machine.handle(Event::Serving, at + secs(1));
+        assert_eq!(
+            commands,
+            [C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus]
+        );
+        assert_eq!(
+            machine.state(),
+            &State::Live(Run {
+                started: at + secs(1),
+                viewers: 0
+            })
+        );
+    }
+
+    #[test]
+    fn a_start_without_a_key_chunk_fails_at_its_limit() {
+        let at = Instant::now();
+        let mut machine = starting(at);
+        assert_eq!(machine.handle(Event::Tick, at + secs(4)), []);
+        assert!(machine.is_starting());
+        let mut expected = TEARDOWN.to_vec();
+        expected.extend([C::Refuse(Refusal::EncoderFailed), C::ShowStatus]);
+        assert_eq!(machine.handle(Event::Tick, at + START_LIMIT), expected);
+        assert!(machine.is_idle());
+    }
+
+    #[test]
+    fn failures_while_starting_are_refusals_with_their_notice() {
+        let cases = [
+            (Event::EncoderFailed, Refusal::EncoderFailed),
+            (Event::WindowClosed, Refusal::NoSource),
+            (
+                Event::SourceError("device lost".into()),
+                Refusal::Other("device lost".into()),
+            ),
+        ];
+        for (event, refusal) in cases {
+            let at = Instant::now();
+            let mut machine = starting(at);
+            let mut expected = TEARDOWN.to_vec();
+            expected.extend([C::Refuse(refusal), C::ShowStatus]);
+            assert_eq!(machine.handle(event, at), expected);
+            assert!(machine.is_idle());
+        }
+    }
+
+    #[test]
+    fn the_key_stop_sharing_or_sleep_cancel_a_start_silently() {
+        let events = [
+            go(GoFrom::Hotkey),
+            Event::Stop(StopFrom::Button),
+            Event::Stop(StopFrom::Tray),
+            Event::SharingStopped,
+            Event::Sleep,
+        ];
+        for event in events {
+            let at = Instant::now();
+            let mut machine = starting(at);
+            let mut expected = TEARDOWN.to_vec();
+            expected.push(C::ShowStatus);
+            assert_eq!(machine.handle(event, at), expected);
+            assert!(machine.is_idle());
+        }
+        // Before the bind's answer nothing was started.
+        let mut machine = Live::new();
+        machine.handle(go(GoFrom::Panel), Instant::now());
+        assert_eq!(machine.handle(go(GoFrom::Hotkey), Instant::now()), [C::ShowStatus]);
+        assert!(machine.is_idle());
+    }
+
+    #[test]
+    fn go_live_from_the_panel_or_popover_does_nothing_while_starting() {
+        let at = Instant::now();
+        let mut machine = starting(at);
+        assert_eq!(machine.handle(go(GoFrom::Panel), at), []);
+        assert_eq!(machine.handle(go(GoFrom::Popover), at), []);
+        assert!(machine.is_starting());
+    }
+
+    #[test]
+    fn viewers_and_ticks_show_the_status() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        assert_eq!(machine.handle(Event::Viewers(2), at + secs(3)), [C::ShowStatus]);
+        assert_eq!(machine.handle(Event::Tick, at + secs(5)), [C::ShowStatus]);
+        assert_eq!(
+            machine.status(at + secs(3725)),
+            Some(Status {
+                elapsed: secs(3725),
+                viewers: 2
+            })
+        );
+        assert_eq!(crate::recording::elapsed_text(secs(3725)), "01:02:05");
+    }
+
+    #[test]
+    fn apply_keeps_the_time_and_the_viewers() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        machine.handle(Event::Viewers(3), at);
+        assert_eq!(machine.handle(Event::Apply, at + secs(10)), [C::Restart, C::ShowStatus]);
+        assert!(machine.is_live());
+        assert_eq!(machine.handle(Event::Viewers(1), at + secs(11)), [C::ShowStatus]);
+        // The new run's first key chunk: no sound, the panel stays.
+        assert_eq!(machine.handle(Event::Serving, at + secs(12)), [C::ShowStatus]);
+        assert_eq!(
+            machine.state(),
+            &State::Live(Run {
+                started: at,
+                viewers: 1
+            })
+        );
+    }
+
+    #[test]
+    fn stop_from_anywhere_ends_the_live_without_a_notice() {
+        let events = [
+            Event::Stop(StopFrom::Button),
+            Event::Stop(StopFrom::Popover),
+            Event::Stop(StopFrom::Tray),
+            go(GoFrom::Hotkey),
+        ];
+        for event in events {
+            let at = Instant::now();
+            let mut machine = live(at);
+            assert_eq!(machine.handle(event, at), ended(None));
+            assert_eq!(machine.state(), &State::Ending);
+            assert!(!machine.is_live());
+            assert_eq!(machine.handle(Event::Ended, at), [C::ShowStatus]);
+            assert!(machine.is_idle());
+        }
+    }
+
+    #[test]
+    fn a_live_that_ends_by_itself_names_the_reason() {
+        let cases = [
+            (Event::WindowClosed, Reason::WindowClosed),
+            (Event::SharingStopped, Reason::SharingStopped),
+            (Event::SourceError("gone".into()), Reason::SourceError),
+            (Event::EncoderFailed, Reason::EncoderFailed),
+            (Event::Sleep, Reason::Sleep),
+        ];
+        for (event, reason) in cases {
+            for applying in [false, true] {
+                let at = Instant::now();
+                let mut machine = live(at);
+                if applying {
+                    machine.handle(Event::Apply, at);
+                }
+                assert_eq!(machine.handle(event.clone(), at), ended(Some(reason)));
+                assert_eq!(machine.state(), &State::Ending);
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_starts_while_ending() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        machine.handle(Event::Stop(StopFrom::Button), at);
+        assert_eq!(machine.handle(go(GoFrom::Panel), at), []);
+        assert_eq!(machine.handle(go(GoFrom::Hotkey), at), []);
+        assert_eq!(machine.handle(Event::Viewers(1), at), []);
+        assert_eq!(machine.state(), &State::Ending);
+    }
+
+    #[test]
+    fn the_tray_opens_the_panel_when_idle() {
+        let mut machine = Live::new();
+        assert_eq!(
+            machine.handle(Event::Stop(StopFrom::Tray), Instant::now()),
+            [C::OpenPanel]
+        );
+        assert_eq!(machine.handle(Event::Stop(StopFrom::Button), Instant::now()), []);
+        assert!(machine.is_idle());
+    }
+
+    #[test]
+    fn the_hotkey_starts_cancels_and_stops() {
+        let at = Instant::now();
+        let mut machine = Live::new();
+        assert_eq!(machine.handle(go(GoFrom::Hotkey), at), [C::StartServer, C::ShowStatus]);
+        machine.handle(Event::Bound(Ok(())), at);
+        machine.handle(Event::Serving, at);
+        assert!(machine.is_live());
+        assert_eq!(machine.handle(go(GoFrom::Hotkey), at), ended(None));
+    }
+
+    #[test]
+    fn quit_when_idle_or_before_the_bind_quits_at_once() {
+        let mut machine = Live::new();
+        assert_eq!(machine.handle(Event::Quit, Instant::now()), [C::Quit]);
+        let mut machine = Live::new();
+        machine.handle(go(GoFrom::Panel), Instant::now());
+        assert_eq!(machine.handle(Event::Quit, Instant::now()), [C::ShowStatus, C::Quit]);
+        assert!(machine.is_idle());
+    }
+
+    #[test]
+    fn quit_while_live_ends_it_then_quits() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        assert_eq!(machine.handle(Event::Quit, at), ended(None));
+        assert_eq!(machine.quit_by(), Some(at + QUIT_LIMIT));
+        assert_eq!(machine.handle(Event::Ended, at + secs(1)), [C::ShowStatus, C::Quit]);
+        assert_eq!(machine.quit_by(), None);
+        assert!(machine.is_idle());
+    }
+
+    #[test]
+    fn quit_while_starting_stops_what_started() {
+        let at = Instant::now();
+        let mut machine = starting(at);
+        let mut expected = TEARDOWN.to_vec();
+        expected.push(C::ShowStatus);
+        assert_eq!(machine.handle(Event::Quit, at), expected);
+        assert_eq!(machine.state(), &State::Ending);
+        assert_eq!(machine.handle(Event::Ended, at), [C::ShowStatus, C::Quit]);
+    }
+
+    #[test]
+    fn quit_does_not_wait_past_its_limit() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        machine.handle(Event::Stop(StopFrom::Button), at);
+        // Quit while already ending: the limit starts now.
+        assert_eq!(machine.handle(Event::Quit, at + secs(1)), []);
+        assert_eq!(machine.handle(Event::Tick, at + secs(3)), []);
+        assert_eq!(machine.handle(Event::Tick, at + secs(1) + QUIT_LIMIT), [C::Quit]);
+        assert!(machine.is_idle());
+        assert_eq!(machine.quit_by(), None);
+    }
+
+    #[test]
+    fn each_refusal_has_its_button() {
+        assert_eq!(Refusal::PortInUse.action(), Some(Action::Settings));
+        assert_eq!(Refusal::PortRefused.action(), Some(Action::Settings));
+        assert_eq!(Refusal::NoSource.action(), Some(Action::ChooseSource));
+        assert_eq!(Refusal::EncoderFailed.action(), Some(Action::TryAgain));
+        assert_eq!(Refusal::Other("x".into()).action(), None);
+    }
+}
