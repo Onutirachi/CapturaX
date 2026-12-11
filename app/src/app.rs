@@ -378,6 +378,8 @@ pub enum SettingChange {
     FpsDisplay(settings::FpsDisplay),
     ModeDisplay(settings::ModeDisplay),
     RecordingDisplay(settings::RecordingDisplay),
+    /// The live bubble's display (direct link FR-038).
+    LiveDisplay(settings::LiveDisplay),
     /// A bubble pinned or unpinned (preview extras FR-015), from its Pin toggle or menu item.
     BubblePin(settings::BubbleKind),
     /// A bubble dragged to a corner, at an index of that corner's list (preview extras FR-015).
@@ -631,6 +633,7 @@ impl App {
         ui.app.set_fps_display(latency::fps_index(overlay.fps));
         ui.app.set_mode_display(latency::mode_index(overlay.mode));
         ui.app.set_recording_display(recording::bubble_index(overlay.recording));
+        ui.app.set_live_display(crate::live::bubble_index(overlay.live));
         show_arrangement(&ui.app, &overlay.bubbles);
         let on = send.clone();
         ui.app.on_bubble_pin_toggled(move |index| {
@@ -670,6 +673,12 @@ impl App {
         ui.app.on_recording_display_changed(move |index| {
             on(UserEvent::Setting(SettingChange::RecordingDisplay(
                 recording::bubble_display(index),
+            )));
+        });
+        let on = send.clone();
+        ui.app.on_live_display_changed(move |index| {
+            on(UserEvent::Setting(SettingChange::LiveDisplay(
+                crate::live::bubble_display(index),
             )));
         });
         // The saved volume shows at start; the session's bridge reads it when it opens.
@@ -3179,6 +3188,10 @@ impl ApplicationHandler<UserEvent> for App {
                 SettingChange::RecordingDisplay(display) => {
                     self.store.update(|s| s.overlay.recording = display);
                     self.show_recording();
+                }
+                SettingChange::LiveDisplay(display) => {
+                    self.store.update(|s| s.overlay.live = display);
+                    self.show_live();
                 }
                 // Saved at once; the layout takes the new arrays (FR-016).
                 SettingChange::BubblePin(kind) => {

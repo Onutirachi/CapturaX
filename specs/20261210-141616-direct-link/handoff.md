@@ -8,7 +8,7 @@ Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and com
 T027–T030 and T036 built and committed. **Unattended batch running (maintainer, 2026-12-11):
 T031–T042 and T079, one local commit per task after fmt, clippy and tests, no push; the
 maintainer validates everything at the end with T043's list; findings are folded into each
-task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033, T035. Nothing is
+task's commit.** Done in the batch so far: T079, T039, T041, T034, T031, T032, T033, T035, T040. Nothing is
 pushed.
 
 ## Done in this session (2026-12-11, unattended US1 batch)
@@ -107,6 +107,15 @@ pushed.
   footer's **Copy link** (`link` icon) during a live; IconButton `tip-on-click` shows the
   tooltip again after a click ("Link copied" for 1.5 s). pt-BR texts. Rendered
   (`target/t035/a1.png`, `a2.png`).
+- T040: `live::bubble_text(LiveDisplay, Status)` (`00:12:34`, `2`, `00:12:34 · 2`; LIVE only
+  sends the time as the label), `bubble_display` / `bubble_index` (menu rows Time 0, Viewers 1,
+  Time and viewers 2, LIVE only 3); test. info-bubbles.slint: `live` and `live-display`, the
+  `live-bubble` (red LIVE tag, an eye before the number with Viewers, the text only widening as
+  the recording's), kind 5 joined to every unrolled sum (has, width, drag, engaged, cursor);
+  main.slint `info-live`, `live-display`, arrays of six. `show_live` sets the text from the
+  machine's status (empty when not live, so it slides out); `SettingChange::LiveDisplay` saves
+  `overlay.live`. pt-BR: Espectadores, Tempo e espectadores, Só AO VIVO, "Ao vivo: {}". The
+  preview file shows it (`target/t040/`).
 
 ## Done in the session before (2026-12-11, US1: T030)
 

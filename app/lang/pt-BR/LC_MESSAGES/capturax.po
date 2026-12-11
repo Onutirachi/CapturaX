@@ -939,3 +939,15 @@ msgstr "UPnP"
 
 msgid "CGNAT"
 msgstr "CGNAT"
+
+msgid "Viewers"
+msgstr "Espectadores"
+
+msgid "Time and viewers"
+msgstr "Tempo e espectadores"
+
+msgid "LIVE only"
+msgstr "Só AO VIVO"
+
+msgid "Live: {}"
+msgstr "Ao vivo: {}"

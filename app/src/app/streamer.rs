@@ -498,17 +498,23 @@ impl App {
         }
     }
 
-    /// The footer and the dock (FR-001, FR-004): live, starting, the elapsed time and the
-    /// viewers. The tray and taskbar come with T070 and T071, the bubble with T040.
+    /// The footer, the dock and the live bubble (FR-001, FR-004, FR-038): live, starting, the
+    /// elapsed time and the viewers. The tray and taskbar come with T070 and T071.
     pub(super) fn show_live(&mut self) {
         let stream = Stream::get(&self.ui.app);
         let machine = &self.lives.machine;
         stream.set_live(machine.is_live());
         stream.set_starting(machine.is_starting() || self.live_device_waiting());
-        if let Some(status) = machine.status(Instant::now()) {
+        let status = machine.status(Instant::now());
+        if let Some(status) = status {
             stream.set_elapsed(crate::recording::elapsed_text(status.elapsed).into());
             stream.set_viewers(i32::try_from(status.viewers).unwrap_or(i32::MAX));
         }
+        // The bubble shows only during a live (FR-038).
+        let bubble = status
+            .map(|status| live::bubble_text(self.store.get().overlay.live, status))
+            .unwrap_or_default();
+        self.ui.app.set_info_live(bubble.into());
         self.request_redraw();
     }
 

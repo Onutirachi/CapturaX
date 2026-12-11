@@ -574,6 +574,39 @@ pub fn look(preview: &settings::Preview) -> Look {
     }
 }
 
+/// What the live bubble shows (FR-038): `00:12:34`, the viewers (`2`, after the bubble's eye)
+/// or `00:12:34 · 2`. With the LIVE tag alone the bubble hides its text, and the time is still
+/// sent: the bubble shows while its text is not empty, and the time is its accessible label.
+pub fn bubble_text(display: settings::LiveDisplay, status: Status) -> String {
+    let time = crate::recording::elapsed_text(status.elapsed);
+    match display {
+        settings::LiveDisplay::Time | settings::LiveDisplay::Live => time,
+        settings::LiveDisplay::Viewers => status.viewers.to_string(),
+        settings::LiveDisplay::TimeViewers => format!("{time} · {}", status.viewers),
+    }
+}
+
+/// The live bubble's display at this row of its menu (after the header): Time 0, Viewers 1,
+/// Time and viewers 2, LIVE only 3; another index is the default.
+pub fn bubble_display(index: i32) -> settings::LiveDisplay {
+    match index {
+        0 => settings::LiveDisplay::Time,
+        1 => settings::LiveDisplay::Viewers,
+        3 => settings::LiveDisplay::Live,
+        _ => settings::LiveDisplay::TimeViewers,
+    }
+}
+
+/// The menu row of a display, as [`bubble_display`] reads it.
+pub fn bubble_index(display: settings::LiveDisplay) -> i32 {
+    match display {
+        settings::LiveDisplay::Time => 0,
+        settings::LiveDisplay::Viewers => 1,
+        settings::LiveDisplay::TimeViewers => 2,
+        settings::LiveDisplay::Live => 3,
+    }
+}
+
 /// The name of a state, for the log.
 fn name(state: &State) -> &'static str {
     match state {
@@ -1159,5 +1192,22 @@ mod tests {
         assert_eq!(Refusal::NoSource.action(), Some(Action::ChooseSource));
         assert_eq!(Refusal::EncoderFailed.action(), Some(Action::TryAgain));
         assert_eq!(Refusal::Other("x".into()).action(), None);
+    }
+
+    #[test]
+    fn bubble_text_by_display() {
+        use settings::LiveDisplay as D;
+        let status = Status {
+            elapsed: Duration::from_secs(12 * 60 + 34),
+            viewers: 2,
+        };
+        assert_eq!(bubble_text(D::Time, status), "00:12:34");
+        assert_eq!(bubble_text(D::Viewers, status), "2");
+        assert_eq!(bubble_text(D::TimeViewers, status), "00:12:34 · 2");
+        assert_eq!(bubble_text(D::Live, status), "00:12:34");
+        for display in [D::Time, D::Viewers, D::TimeViewers, D::Live] {
+            assert_eq!(bubble_display(bubble_index(display)), display);
+        }
+        assert_eq!(bubble_display(-1), D::TimeViewers);
     }
 }

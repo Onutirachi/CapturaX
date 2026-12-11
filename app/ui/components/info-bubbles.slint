@@ -447,7 +447,7 @@ export component BubbleDragLayer {
 }
 
 // Covers the video area; only the bubbles take the pointer. Each bubble kind (Source 0, Mode 1,
-// Fps 2, Latency 3, Recording 4; live status comes with spec #10) has a corner, a place
+// Fps 2, Latency 3, Recording 4, Live 5) has a corner, a place
 // in that corner's list and a pinned flag, from Rust (`bubbles::slint_arrays`). Slint functions
 // have no loops, so the sums over the kinds are unrolled over six; a kind past the arrays' end,
 // or one with no bubble yet, has no value (data-model.md).
@@ -504,6 +504,9 @@ export component InfoBubbles inherits Rectangle {
     // The recording bubble (recording FR-034): its text as its display shows it, empty when not
     // recording. It shows behind the orange REC tag.
     in property <string> recording;
+    // The live bubble (direct link FR-038): its text as its display shows it, empty when not live.
+    // It shows behind the red LIVE tag, the viewers after an eye.
+    in property <string> live;
     // The displays (data-model.md "Bubble displays"): latency 0 measured, 1 measured + estimated,
     // 2 total; frame rate 0 presented, 1 presented / nominal, 2 nominal; mode 0 size, 1 size +
     // name, 2 size + aspect ratio, 3 size + name + aspect ratio (FR-017a).
@@ -513,10 +516,14 @@ export component InfoBubbles inherits Rectangle {
     // Time 0, Size 1, Time and size 2, REC only 3 (the tag alone; the text, still sent, is the
     // accessible label).
     in-out property <int> recording-display: 2;
+    // Time 0, Viewers 1, Time and viewers 2, LIVE only 3 (the text, still sent, is the accessible
+    // label).
+    in-out property <int> live-display: 2;
     callback latency-display-changed(int);
     callback fps-display-changed(int);
     callback mode-display-changed(int);
     callback recording-display-changed(int);
+    callback live-display-changed(int);
     // The Pin toggle or the Pin item of bubble kind k (FR-015); Rust saves it and sends the arrays
     // back.
     callback pin-toggled(int);
@@ -525,10 +532,10 @@ export component InfoBubbles inherits Rectangle {
     // arrays back (FR-015).
     callback bubble-moved(int /* kind */, int /* corner */, int /* index */);
     out property <bool> engaged: source-bubble.engaged || mode-bubble.engaged || fps-bubble.engaged
-        || latency-bubble.engaged || recording-bubble.engaged;
+        || latency-bubble.engaged || recording-bubble.engaged || live-bubble.engaged;
     // The pointer's shape from the bubble under it or being dragged (`Bubble.cursor`).
     out property <int> cursor: max(source-bubble.cursor, mode-bubble.cursor, fps-bubble.cursor,
-        latency-bubble.cursor, recording-bubble.cursor);
+        latency-bubble.cursor, recording-bubble.cursor, live-bubble.cursor);
     // What each corner's bubbles cover while the controls show (`boxes`) and while they are
     // hidden (`pinned-boxes`, the pinned ones only); a zero size for none.
     out property <[NoticeBox]> boxes: [root.extent(0, 1), root.extent(1, 1), root.extent(2, 1),
@@ -567,9 +574,11 @@ export component InfoBubbles inherits Rectangle {
     property <bool> fps-live: root.active || root.pinned(2);
     property <bool> latency-live: root.active || root.pinned(3);
     property <bool> recording-live: root.active || root.pinned(4);
+    property <bool> live-live: root.active || root.pinned(5);
     property <string> fps-text: root.fps-live && root.fps != "" ? root.fps : root.fps-held;
     property <string> latency-text: root.latency-live && root.latency != "" ? root.latency : root.latency-held;
     property <string> recording-text: root.recording-live && root.recording != "" ? root.recording : root.recording-held;
+    property <string> live-text: root.live-live && root.live != "" ? root.live : root.live-held;
     property <string> source-held;
     property <string> mode-held;
     property <string> mode-tag-held;
@@ -578,6 +587,7 @@ export component InfoBubbles inherits Rectangle {
     property <string> fps-held;
     property <string> latency-held;
     property <string> recording-held;
+    property <string> live-held;
     function hold-mode() {
         if (root.mode != "") {
             root.mode-held = root.mode;
@@ -603,6 +613,11 @@ export component InfoBubbles inherits Rectangle {
             root.recording-held = root.recording;
         }
     }
+    function hold-live(always: bool) {
+        if (root.live != "" && (always || root.live-held == "")) {
+            root.live-held = root.live;
+        }
+    }
     changed source => {
         if (self.source != "") {
             self.source-held = self.source;
@@ -623,12 +638,20 @@ export component InfoBubbles inherits Rectangle {
         }
     }
     changed recording-live => { root.hold-recording(self.recording-live); }
+    changed live => {
+        root.hold-live(self.live-live);
+        if (self.live == "") {
+            self.live-fresh = true;
+        }
+    }
+    changed live-live => { root.hold-live(self.live-live); }
     init => {
         self.source-held = self.source;
         root.hold-mode();
         root.hold-fps(true);
         root.hold-latency(true);
         root.hold-recording(true);
+        root.hold-live(true);
     }
 
     // The two steps (as the spike): `spread` keeps the pinned bubbles where they stand with every
@@ -700,6 +723,30 @@ export component InfoBubbles inherits Rectangle {
         { text: @tr("Time and size") },
         { text: @tr("REC only") },
     ];
+    // The live bubble widens only, as the recording's.
+    property <length> live-widest;
+    property <bool> live-fresh: true;
+    property <length> live-natural: live-measure.preferred-width;
+    changed live-natural => {
+        if (self.live-fresh) {
+            self.live-fresh = false;
+            self.live-widest = self.live-natural;
+        } else if (self.live-natural > self.live-widest) {
+            self.live-widest = self.live-natural;
+        }
+    }
+    changed live-display => { self.live-fresh = true; }
+    live-measure := BubbleText {
+        visible: false;
+        text: root.live-text;
+    }
+    property <[MenuItem]> live-items: [
+        { text: @tr("Live"), kind: "header" },
+        { text: @tr("Time") },
+        { text: @tr("Viewers") },
+        { text: @tr("Time and viewers") },
+        { text: @tr("LIVE only") },
+    ];
     property <bool> name-shown: root.mode-display == 1 || root.mode-display == 3;
     property <bool> aspect-shown: root.mode-display >= 2;
 
@@ -719,7 +766,8 @@ export component InfoBubbles inherits Rectangle {
     }
     pure function has(k: int) -> bool {
         k < root.bubble-corner.length && (k == 0 ? root.source != "" : k == 1 ? root.mode != ""
-            : k == 2 ? root.fps != "" : k == 3 ? root.latency != "" : k == 4 ? root.recording != "" : false)
+            : k == 2 ? root.fps != "" : k == 3 ? root.latency != "" : k == 4 ? root.recording != ""
+            : k == 5 ? root.live != "" : false)
     }
     pure function pinned(k: int) -> bool {
         k < root.bubble-pinned.length && root.bubble-pinned[k]
@@ -737,7 +785,7 @@ export component InfoBubbles inherits Rectangle {
     }
     pure function w(k: int) -> length {
         k == 0 ? source-bubble.width : k == 1 ? mode-bubble.width : k == 2 ? fps-bubble.width
-            : k == 3 ? latency-bubble.width : k == 4 ? recording-bubble.width : 0
+            : k == 3 ? latency-bubble.width : k == 4 ? recording-bubble.width : k == 5 ? live-bubble.width : 0
     }
 
     // The layout modes: 0 the pinned bubbles only (the controls are hidden), 1 every bubble that
@@ -924,13 +972,13 @@ export component InfoBubbles inherits Rectangle {
 
     // The drag (FR-015, research R7): the kind being dragged (-1 for none) and the pointer.
     property <int> dragged: source-bubble.dragging ? 0 : mode-bubble.dragging ? 1 : fps-bubble.dragging ? 2
-        : latency-bubble.dragging ? 3 : recording-bubble.dragging ? 4 : -1;
+        : latency-bubble.dragging ? 3 : recording-bubble.dragging ? 4 : live-bubble.dragging ? 5 : -1;
     property <length> drag-px: root.dragged == 0 ? source-bubble.pointer-x : root.dragged == 1 ? mode-bubble.pointer-x
         : root.dragged == 2 ? fps-bubble.pointer-x : root.dragged == 3 ? latency-bubble.pointer-x
-        : recording-bubble.pointer-x;
+        : root.dragged == 4 ? recording-bubble.pointer-x : live-bubble.pointer-x;
     property <length> drag-py: root.dragged == 0 ? source-bubble.pointer-y : root.dragged == 1 ? mode-bubble.pointer-y
         : root.dragged == 2 ? fps-bubble.pointer-y : root.dragged == 3 ? latency-bubble.pointer-y
-        : recording-bubble.pointer-y;
+        : root.dragged == 4 ? recording-bubble.pointer-y : live-bubble.pointer-y;
     // The corner it would land in (the pointer's quadrant of the video area) and its index in
     // that corner's list (the place of the first other bubble past the pointer, else the list's
     // end). Set on each move, not bound: the layout follows them, and a binding would loop.
@@ -1215,6 +1263,62 @@ export component InfoBubbles inherits Rectangle {
         if root.recording-display != 3: BubbleText {
             text: root.recording-text;
             min-width: root.recording-widest;
+        }
+    }
+
+    // The red LIVE tag, then the time, the viewers (an eye and the number) or both (direct link
+    // FR-038).
+    live-bubble := Bubble {
+        side-x: root.side-x(5);
+        property <length> live-x: root.lay-x-now(5);
+        property <length> held-x;
+        init => { self.held-x = self.live-x; }
+        changed live-x => {
+            if (root.has(5)) {
+                self.held-x = self.live-x;
+            }
+        }
+        offset-x: (root.has(5) ? self.live-x : self.held-x) - self.side-x * root.width;
+        side-y: root.side-y(5);
+        offset-y: root.to-y(5) - self.side-y * root.height;
+        room-width: root.width;
+        room-height: root.height;
+        slide: root.slide;
+        active: root.active;
+        focusable: root.focusable && root.laid(5);
+        tip-side: root.tip-side(5);
+        pinned: root.pinned(5);
+        marked: root.marked(5);
+        pin-toggled => { root.pin-toggled(5); }
+        dropped => { root.drop(5); }
+        started => { root.aim-start(); }
+        aimed => { root.aim(); }
+        widest: root.room;
+        choices: root.live-items;
+        accessible-role: button;
+        choice: root.live-display + 1;
+        accessible-label: @tr("Live: {}", root.live-text);
+        picked(index) => {
+            root.live-display = index - 1;
+            root.live-display-changed(root.live-display);
+        }
+        VerticalLayout {
+            alignment: center;
+            Tag { value: @tr("LIVE"); kind: "live"; }
+        }
+        if root.live-display == 1: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 18px;
+                height: 18px;
+                source: @image-url("../assets/icons/eye.svg");
+                colorize: Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+        if root.live-display != 3: BubbleText {
+            text: root.live-text;
+            min-width: root.live-widest;
         }
     }
 }

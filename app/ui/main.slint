@@ -132,20 +132,25 @@ export component AppWindow inherits Window {
     // The recording bubble's text (recording FR-034): `00:12:34 · 1.4 GB` as its display shows
     // it, empty when not recording.
     in property <string> info-recording;
+    // The live bubble's text (direct link FR-038): `00:12:34 · 2` as its display shows it, empty
+    // when not live.
+    in property <string> info-live;
     in-out property <int> latency-display: 1;
     in-out property <int> fps-display: 1;
     in-out property <int> mode-display: 3;
     in-out property <int> recording-display: 2;
+    in-out property <int> live-display: 2;
     callback latency-display-changed(int);
     callback fps-display-changed(int);
     callback mode-display-changed(int);
     callback recording-display-changed(int);
+    callback live-display-changed(int);
     // The bubbles' arrangement (preview extras FR-013), per kind (source, mode, frame rate,
-    // latency, recording): corner, place in its corner and pinned, from Rust
+    // latency, recording, live): corner, place in its corner and pinned, from Rust
     // (`bubbles::slint_arrays`).
-    in property <[int]> bubble-corner: [3, 3, 3, 3, 3];
-    in property <[int]> bubble-rank: [0, 1, 2, 3, 4];
-    in property <[bool]> bubble-pinned: [false, false, false, false, true];
+    in property <[int]> bubble-corner: [3, 3, 3, 3, 3, 3];
+    in property <[int]> bubble-rank: [0, 1, 2, 3, 4, 5];
+    in property <[bool]> bubble-pinned: [false, false, false, false, true, true];
     // Pin or unpin bubble kind k (preview extras FR-015).
     callback bubble-pin-toggled(int);
     // Bubble kind k dragged to a corner at an index of its list (preview extras FR-015,
@@ -642,14 +647,17 @@ export component AppWindow inherits Window {
             latency-estimated: root.info-latency-estimated;
             latency-total: root.info-latency-total;
             recording: root.info-recording;
+            live: root.info-live;
             latency-display <=> root.latency-display;
             fps-display <=> root.fps-display;
             mode-display <=> root.mode-display;
             recording-display <=> root.recording-display;
+            live-display <=> root.live-display;
             latency-display-changed(display) => { root.latency-display-changed(display); }
             fps-display-changed(display) => { root.fps-display-changed(display); }
             mode-display-changed(display) => { root.mode-display-changed(display); }
             recording-display-changed(display) => { root.recording-display-changed(display); }
+            live-display-changed(display) => { root.live-display-changed(display); }
             pin-toggled(kind) => { root.bubble-pin-toggled(kind); }
             bubble-moved(kind, corner, index) => { root.bubble-moved(kind, corner, index); }
         }
