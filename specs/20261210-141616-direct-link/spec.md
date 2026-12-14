@@ -193,6 +193,17 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   virtual PipeWire source as its audio) and a headless viewer on the local network; a short check
   with the real ezcap on CachyOS stays open and is done at the start of the long runs there
   (T076), which need the card on CachyOS anyway (maintainer, 2026-12-14).
+- Q: Does the Stream panel's manual Mbps need Enter, as the Record panel's field? → A: No. What
+  is typed is the choice as it is typed: outside a live it is saved at once; during a live it is a
+  pending change as any other (the category's dot and Apply) and reaches the live with Apply,
+  together with the other pending changes. Built with Apply (US4) (maintainer, 2026-12-14).
+- Q: A 144 fps screen live shows only 48 new pictures a second (finding of T048): fix it how? →
+  A: Our own Windows screen and window capture through Windows.Graphics.Capture, with the
+  session's `MinUpdateInterval` set (half the frame period, at least 1 ms, as OBS and Apollo do)
+  and each picture taken when it arrives, for the live and the recording alike; where Windows has
+  no `MinUpdateInterval` (before Windows 11 24H2), a whole screen uses DXGI desktop duplication and
+  a window keeps the 60 a second cap. GStreamer's `d3d12screencapturesrc` caps WGC at 48 on a
+  144 Hz screen and has no property for it (maintainer, 2026-12-14).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -443,7 +454,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
   largest); a screen or window: **Native (Np)** and **Native (N)** first, then the same lists
   below them. A saved choice above the source reads as the first item; the live never scales up
   and keeps the source's aspect; then **Bitrate**: a Mbps field and an **Automatic** switch (on by
-  default; about 6 Mbps for 1080p60, the plan sets the table) with the line "≈ X Mbps/viewer" (video
+  default; about 6 Mbps for 1080p60, the plan sets the table; the field needs no Enter, its value
+  is the choice as typed, applied as the other choices) with the line "≈ X Mbps/viewer" (video
   plus audio), updated at once. The live never scales above its source.
 - **FR-011**: The live's video MUST be H.264 and its audio AAC, playable in current Chrome, Edge,
   Firefox and Safari, on iPhone and Android too (F29). There is no codec choice. The encoder is
@@ -627,6 +639,11 @@ shown, use the popover; give the live screenshot key the preview's key and press
   platform layer where it calls the system (constitution IV).
 - **FR-042**: Every requirement MUST work on Windows 11 and on Linux (CachyOS, KDE Plasma on
   Wayland), except where it names one system.
+- **FR-043**: On Windows a screen or window source MUST deliver every picture the screen shows, up
+  to its refresh rate (144 new pictures a second on a 144 Hz screen at 144 fps), in the live and
+  in the recording (recording spec's screen and window sources): our own Windows.Graphics.Capture
+  source with `MinUpdateInterval` set and pictures taken as they arrive; before Windows 11 24H2, a
+  whole screen through DXGI desktop duplication and a window capped at 60 a second.
 
 ### Key Entities
 

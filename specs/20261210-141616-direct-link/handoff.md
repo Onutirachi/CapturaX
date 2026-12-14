@@ -15,7 +15,7 @@ day with a simulated capture device (maintainer's choice: the ezcap stayed on Wi
 it found T084 (the port refused for a minute after Stop on Linux), fixed. **T043 is done; US1 is
 complete.** US2 started: T044 (the screen hub's pure core), T045 (the hub in the app) and T046
 (the live's screen and window source) are done. T047 (the Source tabs) is done: checked on
-CachyOS and Windows, validated by the maintainer and committed. T048 (Quality for a screen or window) is done and committed. Next: T049, after the 144 fps
+CachyOS and Windows, validated by the maintainer and committed. T048 (Quality for a screen or window) is done and committed. Next: T085 (full-rate Windows capture), then T049; the 144 fps
 finding below.
 
 ## Done in this session (2026-12-14, US2: T048)
@@ -41,10 +41,25 @@ finding below.
 - 534 tests, clippy and fmt clean. The maintainer checked it (2026-12-14): it works.
 - **Maintainer's findings (2026-12-14)**: (1) Quality changes do not reach a running live: expected,
   Apply is US4 (FR-006). (2) The manual Mbps applies on Enter (or leaving the field), as the
-  Record panel's field. (3) **testufo.com in a 144 fps screen live: 144 and 72 fps UFOs look the
-  same and stutter.** Those lives ran without `--stats` (no `[live]` lines); open: is the stream
-  itself 144 evenly spaced (timestamps of a headless viewer's file), and what the viewer ran on
-  (browser, display refresh). Diagnose before T049.
+  Record panel's field: decided to need no Enter and to reach a running live with Apply (spec
+  Clarifications 2026-12-14, FR-010); built with US4. (3) **testufo.com in a 144 fps screen live:
+  144 and 72 fps UFOs look the same and stutter.** Diagnosed (target/t047/ufo.ps1, raw-*.gray):
+  the stream is 144 evenly spaced timestamps, but decoding a headless viewer's 30 s file shows
+  only **48 new pictures per second**, each followed by 2 repeats. `d3d12screencapturesrc` alone
+  (no app, 10 s of the AOC 27G2G4 at 144 Hz) gives the same: `capture-api=wgc` 48.1 new/s,
+  `capture-api=dxgi` 118.1 new/s. WGC paces itself to at most 60 per second by default, which on
+  a 144 Hz screen rounds to every 3rd refresh; `GraphicsCaptureSession.MinUpdateInterval`
+  (Windows 11 24H2, build 26100) lifts it, but GStreamer 1.28.8's element has no property for it.
+  The same cap hits the Record panel's screen and window recordings above 60 fps. A decision for
+  the maintainer: DXGI for whole screens (windows stay WGC), or setting MinUpdateInterval
+  ourselves (a patched or own WGC source). Decided: our own WGC source, T085 (FR-043).
+  Re-measured with only the UFO on the screen: dxgi 142.6 new/s at 144 (the 118 was with Chrome
+  playing the live on the next monitor), wgc 48 at both 144 and 288 sampling. How others solve it
+  (sources read): OBS (PR #12759, merged 2026-11-28) sets MinUpdateInterval to half the output
+  frame period; Apollo the same (PR #785); Sunshine 4 ms and paces from the frame's arrival with
+  a high-resolution timer; WebRTC 1/max_frame_rate. Win32CaptureSample #82: default or below 1 ms
+  gives ~50 fps on 144 Hz, 1 ms gives 144. GStreamer's element sets none and samples on a fixed
+  clock grid (`AcquireNextFrame(0)` per tick for dxgi).
 
 ## Done in the session before (2026-12-14, US2: T047)
 
@@ -991,7 +1006,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. Diagnose the 144 fps stutter (finding 3 under T048), then T049 (per-app sound for the live). The maintainer's friend with the iPhone is available
+1. T085 (our own WGC capture with MinUpdateInterval, decided 2026-12-14: spec Clarifications, FR-043), then T049 (per-app sound for the live). The maintainer's friend with the iPhone is available
    for T052's delay measurements when US2 gets there. The real ezcap's live on CachyOS is checked at the start of
    T076 (tasks.md), the next time the card is there.
 2. Before the next CachyOS build: in its clone `git checkout -- .`, delete the untracked
