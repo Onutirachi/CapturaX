@@ -6,10 +6,13 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use socket2::Socket;
 
-/// Nothing to do: a Linux bind already fails with `AddrInUse` beside another socket on the port
-/// (no `SO_REUSEADDR` or `SO_REUSEPORT` is set).
-pub fn make_exclusive(_socket: &Socket) -> io::Result<()> {
-    Ok(())
+/// `SO_REUSEADDR`, before `bind`: without it the port stays refused for about a minute after a
+/// live, while the connections the server closed wait in `TIME_WAIT` (T043 on CachyOS: Go live
+/// after Stop failed, and Access read the port as closed). On Linux it frees only that: a bind
+/// still fails with `AddrInUse` beside a socket listening on the port, whatever its options
+/// (`SO_REUSEPORT`, which would share the port, is not set).
+pub fn make_exclusive(socket: &Socket) -> io::Result<()> {
+    socket.set_reuse_address(true)
 }
 
 /// The default route interface's IPv4 address (research R13): `/proc/net/route`, then that

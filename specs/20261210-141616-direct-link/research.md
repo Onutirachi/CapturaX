@@ -156,6 +156,10 @@ asks for one, FR-024b).
   another program holds the port (FR-013). On Windows the socket also gets `SO_EXCLUSIVEADDRUSE`
   before `bind` (P3): without it a dual-stack bind succeeds beside another program holding
   `0.0.0.0`, `127.0.0.1` or IPv6-only on the port, and the IPv4 connections go to that program.
+  On Linux it gets `SO_REUSEADDR` (T084): without it the port is refused for about a minute after
+  a live, while the connections the server closed wait in `TIME_WAIT` (T043 on CachyOS: Go live
+  after Stop failed and Access read Port closed); on Linux the option frees only that, a bind
+  beside a listening socket still fails (`SO_REUSEPORT`, which shares the port, is not set).
   `AddrInUse` is `BindError::InUse`; anything else, including `PermissionDenied` (a Hyper-V
   excluded port range), is `Refused`. `port_free` binds the same way. The bind is an OS call
   (socket2 has no `SO_EXCLUSIVEADDRUSE`, and constitution IV keeps platform conditions out of

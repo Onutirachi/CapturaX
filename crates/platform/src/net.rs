@@ -16,7 +16,8 @@ const BACKLOG: i32 = 128;
 /// the local network reach one server (FR-016), or `0.0.0.0:port` where the PC has IPv6
 /// disabled. On Windows the socket is exclusive (`SO_EXCLUSIVEADDRUSE`, probe P3): without it the
 /// bind succeeds beside another program holding the port on `0.0.0.0`, `127.0.0.1` or IPv6 only,
-/// and that program gets the IPv4 connections. Another program on the port is `AddrInUse`.
+/// and that program gets the IPv4 connections. On Linux it takes `SO_REUSEADDR`, so the port
+/// listens again at once after a live (T084). Another program on the port is `AddrInUse`.
 pub fn listen(port: u16) -> io::Result<TcpListener> {
     let (socket, address): (Socket, SocketAddr) = match dual_stack() {
         Some(socket) => (socket, (Ipv6Addr::UNSPECIFIED, port).into()),
@@ -197,6 +198,28 @@ mod tests {
         assert!(!port_free(port));
         drop(first);
         assert!(port_free(port));
+    }
+
+    /// T043 on CachyOS: the server closes its connections at Stop, which leaves them in
+    /// `TIME_WAIT` on the port; the next Go live must still listen there at once.
+    #[test]
+    fn the_port_listens_again_right_after_a_live() {
+        let listener = listen(0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut clients = Vec::new();
+        for _ in 0..3 {
+            let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            drop(server);
+            let mut rest = Vec::new();
+            client.read_to_end(&mut rest).unwrap();
+            clients.push(client);
+        }
+        drop(listener);
+        drop(clients);
+        assert!(port_free(port));
+        let again = listen(port).unwrap();
+        assert_eq!(again.local_addr().unwrap().port(), port);
     }
 
     /// Probe P3: another program on `127.0.0.1` or `0.0.0.0` of the port. On Windows only the
