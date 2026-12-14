@@ -1158,6 +1158,36 @@ mod tests {
     }
 
     #[test]
+    fn a_window_streams_at_the_chosen_resolution_and_fps_keeping_its_aspect() {
+        // The Notepad window of the T047 run: 1606x990 on a 144 Hz screen, live at 720p60.
+        let window = crate::recording::screen_video(1606, 990, 144, record::pipeline::InputMemory::D3d12);
+        // The live opens the session at the narrowed size: its pipeline has nothing to lower.
+        let opened = crate::recording::narrowed(window, Some(720), Some(60));
+        assert_eq!((opened.width, opened.height, opened.fps), (1168, 720, 60));
+        assert_eq!(lower_video(&opened, Some(720), Some(60)), None);
+        // Joined at the window's own size (the recording opened it): scaled in the live's
+        // pipeline, width even and in the window's aspect.
+        assert_eq!(
+            lower_video(&window, Some(720), Some(60)),
+            Some(Lower {
+                width: 1168,
+                height: 720,
+                fps: 60
+            })
+        );
+        // Native: the window as it is; a choice above it changes nothing.
+        assert_eq!(lower_video(&window, None, None), None);
+        assert_eq!(
+            lower_video(&window, Some(1080), Some(120)),
+            Some(Lower {
+                width: 1606,
+                height: 990,
+                fps: 120
+            })
+        );
+    }
+
+    #[test]
     fn a_screen_session_at_another_size_is_scaled_in_the_live_never_up() {
         // The recording's session of a 1440p144 screen, opened at 1080p60 (research R12).
         let session = crate::recording::screen_video(1920, 1080, 60, record::pipeline::InputMemory::D3d12);

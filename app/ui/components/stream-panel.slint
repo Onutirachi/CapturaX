@@ -96,12 +96,16 @@ export global Stream {
     callback source-removed(int);
     callback source-moved(int, int);
     callback input-added(int);
-    // The Quality category (FR-010), set by Rust (app/src/stream_panel.rs): the device's name
-    // (empty: "No source to stream"), the **Preview** tag, the Resolution and the FPS items (the
-    // source's first, then the lower ones) and the chosen ones, Bitrate's **Automatic**,
+    // The Quality category (FR-010), set by Rust (app/src/stream_panel.rs): the source's name (a
+    // device's, a screen's model or a window's title; with `quality-number` above 0 "Screen N";
+    // `quality-kind` 1 "Screen", 2 "Window" when it has no name, -1 "No source to stream"), the
+    // **Preview** tag, the Resolution and the FPS items (the source's first, "Native (1080p)" and
+    // "Native (144)" for a screen or window, then the lower ones) and the chosen ones, Bitrate's **Automatic**,
     // its Mbps as the field shows it and "≈ X Mbps/viewer". Each choice is reported by index or
     // text; Rust saves it and sets these again.
     in-out property <string> quality-name;
+    in-out property <int> quality-number;
+    in-out property <int> quality-kind: -1;
     in-out property <bool> quality-preview;
     in-out property <[MenuItem]> quality-resolutions;
     in-out property <int> quality-resolution;
@@ -393,7 +397,10 @@ export component StreamPanel inherits PanelShell {
                             spacing: Theme.gap-s;
 
                             Text {
-                                text: Stream.quality-name != "" ? Stream.quality-name : @tr("No source to stream");
+                                text: Stream.quality-kind < 0 ? @tr("No source to stream")
+                                    : Stream.quality-number > 0 ? @tr("Screen {}", Stream.quality-number)
+                                    : Stream.quality-name != "" ? Stream.quality-name
+                                    : Stream.quality-kind == 2 ? @tr("Window") : @tr("Screen");
                                 color: Theme.c.text-muted;
                                 font-size: Theme.text-m;
                                 overflow: elide;

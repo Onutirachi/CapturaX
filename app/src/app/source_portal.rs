@@ -472,6 +472,8 @@ impl App {
                 {
                     card.size = Some((width, height));
                     self.show_cast_card(panel);
+                    // Quality's Native items follow the size now known (direct link T048).
+                    self.show_devices(panel);
                 }
             }
             ScreenEvent::Lost | ScreenEvent::Error(_) => {

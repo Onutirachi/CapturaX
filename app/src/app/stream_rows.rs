@@ -6,9 +6,11 @@
 use slint::{ComponentHandle, Global};
 
 use super::{App, UserEvent, streamer::StreamUi};
+use crate::panel_common::Panel;
 use crate::panel_common::{self, DeviceRow};
 use crate::record_panel::InputChoice;
-use crate::stream_panel::{self, AudioRows, QualityRows, QualitySource};
+use crate::recording::{self, ShownName, VideoChoice};
+use crate::stream_panel::{self, AudioRows, QualityFrom, QualityRows, QualitySource};
 use crate::ui::{AudioSheetRow, MenuItem, RecordAudioSource, RecordDevice, Stream, Texts, Ui};
 
 /// The rows last shown, whose picks index them.
@@ -153,11 +155,20 @@ impl App {
         self.show_source_cards();
     }
 
-    /// Shows the Quality rows when they changed (FR-010): the device the live would stream and
-    /// the size and rate its first items give, `live.resolution`, `live.fps` and `live.bitrate`.
+    /// Shows the Quality rows when they changed (FR-010): the device, screen or window the live
+    /// would stream and the size and rate its first items give, `live.resolution`, `live.fps` and
+    /// `live.bitrate`.
     pub(super) fn show_stream_quality(&mut self) {
         let settings = self.store.get();
-        let device = (settings.live.source == settings::RecordSource::Device)
+        let screens = platform::capture::screens();
+        let windows = match self.lives.window {
+            Some(_) => platform::capture::windows(),
+            None => Vec::new(),
+        };
+        let portal =
+            settings.live.source == settings::RecordSource::Screen && platform::screencast::ScreenCast::available();
+        let choice = recording::video_choice(&settings.live, &screens, self.lives.window, &windows, portal);
+        let device = matches!(choice, Some(VideoChoice::Device))
             .then(|| self.live_device())
             .flatten();
         let preview = self.previews_device().map(str::to_owned);
@@ -176,10 +187,37 @@ impl App {
                 (device, largest, QualitySource::Device)
             }
         });
-        let rows = stream_panel::quality_rows(
-            source.as_ref().map(|(device, mode, kind)| (*device, mode, *kind)),
-            &settings.live,
-        );
+        // A screen or window: its own size and rate (T048), Native first.
+        let screen = match &choice {
+            Some(VideoChoice::Screen(screen)) => {
+                let name = screens
+                    .iter()
+                    .position(|s| s.path == screen.path)
+                    .and_then(|i| recording::screen_names(&screens).into_iter().nth(i))
+                    .unwrap_or(ShownName::Screen);
+                Some((name, (screen.width, screen.height, screen.refresh_hz)))
+            }
+            Some(VideoChoice::Window(window)) => Some((
+                recording::window_name(window),
+                (window.width, window.height, recording::window_fps(window, &screens)),
+            )),
+            Some(VideoChoice::Portal) => {
+                let (name, (width, height)) = self.portal_source(Panel::Stream).unwrap_or((ShownName::Screen, (0, 0)));
+                Some((name, (width, height, 0)))
+            }
+            Some(VideoChoice::Device) | None => None,
+        };
+        let from = match (&source, &screen) {
+            (Some((device, mode, kind)), _) => QualityFrom::Device(device, mode, *kind),
+            (None, Some((name, (width, height, fps)))) => QualityFrom::Screen {
+                name,
+                width: *width,
+                height: *height,
+                fps: *fps,
+            },
+            (None, None) => QualityFrom::None,
+        };
+        let rows = stream_panel::quality_rows(from, &settings.live);
         if self.stream_rows.quality.as_ref() == Some(&rows) {
             return;
         }
@@ -203,6 +241,12 @@ impl App {
             .resolutions
             .iter()
             .map(|choice| match choice {
+                // A screen or window: "Native (1080p)", or "Native" while its size is not known.
+                None if rows.source == Some(QualitySource::Screen) => plain(if rows.height == 0 {
+                    texts.get_native().into()
+                } else {
+                    texts.invoke_native_height(rows.height.to_string().into()).into()
+                }),
                 None => tagged(format!("{} × {}", rows.width, rows.height)),
                 Some(height) => plain(format!("{height}p")),
             })
@@ -211,12 +255,28 @@ impl App {
             .rates
             .iter()
             .map(|choice| match choice {
+                None if rows.source == Some(QualitySource::Screen) => plain(if rows.fps == 0 {
+                    texts.get_native().into()
+                } else {
+                    texts.invoke_native_fps(rows.fps_text.as_str().into()).into()
+                }),
                 None => tagged(rows.fps_text.clone()),
                 Some(fps) => plain(fps.to_string()),
             })
             .collect();
         let index = |i: usize| i32::try_from(i).unwrap_or(0);
-        stream.set_quality_name(rows.name.as_deref().unwrap_or_default().into());
+        // The source's name; "Screen N", "Screen" and "Window" are translated in Slint.
+        let (name, number, kind) = match (&rows.name, &rows.screen) {
+            (Some(name), _) => (name.as_str().into(), 0, 0),
+            (None, Some(ShownName::Given(name))) => (name.as_str().into(), 0, 0),
+            (None, Some(ShownName::ScreenNumber(n))) => (Default::default(), index(*n), 0),
+            (None, Some(ShownName::Screen)) => (Default::default(), 0, 1),
+            (None, Some(ShownName::Window)) => (Default::default(), 0, 2),
+            (None, None) => (Default::default(), 0, -1),
+        };
+        stream.set_quality_name(name);
+        stream.set_quality_number(number);
+        stream.set_quality_kind(kind);
         stream.set_quality_preview(rows.preview);
         stream.set_quality_resolutions(slint::ModelRc::new(slint::VecModel::from(resolutions)));
         stream.set_quality_resolution(index(rows.resolution));

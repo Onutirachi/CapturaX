@@ -15,9 +15,38 @@ day with a simulated capture device (maintainer's choice: the ezcap stayed on Wi
 it found T084 (the port refused for a minute after Stop on Linux), fixed. **T043 is done; US1 is
 complete.** US2 started: T044 (the screen hub's pure core), T045 (the hub in the app) and T046
 (the live's screen and window source) are done. T047 (the Source tabs) is done: checked on
-CachyOS and Windows, validated by the maintainer and committed. Next: T048 (Quality for a screen or window).
+CachyOS and Windows, validated by the maintainer and committed. T048 (Quality for a screen or window) is done and committed. Next: T049, after the 144 fps
+finding below.
 
-## Done in this session (2026-12-14, US2: T047)
+## Done in this session (2026-12-14, US2: T048)
+
+- stream_panel.rs: `QualitySource::Screen`; `quality_rows(QualityFrom, &Live)` with
+  `QualityFrom::{None, Device(device, mode, kind), Screen { name, width, height, fps }}`;
+  `QualityRows.screen` (the `ShownName`). `live_heights`/`live_rates` offer every step while the
+  size or rate is not known (0: a portal source before it plays), as the recording's; the
+  bitrate then counts 1080p60. Spec FR-010's lists are used (480p included for screens; tasks.md
+  named only 1440/1080/720, the spec wins). Test `a_screen_offers_native_then_the_steps_below_it`.
+- stream_rows.rs `show_stream_quality`: the source from `recording::video_choice(&live, …)`
+  (the picked window first): a screen with its model name and refresh, a window with its title
+  and its screen's refresh, the portal with the Stream card's size (`portal_source(Stream)`); the
+  first items "Native (1080p)" / "Native (144)" ("Native" alone while unknown), no Preview tag.
+  stream-panel.slint: `quality-number`, `quality-kind` (-1 none, 1 Screen, 2 Window) for "Screen
+  N", "Screen", "Window", "No source to stream". source_portal.rs: the card image's size reaches
+  Quality (`show_devices(panel)`).
+- live.rs test `a_window_streams_at_the_chosen_resolution_and_fps_keeping_its_aspect` (1606x990
+  at 720p60 → 1168x720@60, opened narrowed or scaled when joined). The plan itself was T046's
+  (`HeldScreen` opens at `narrowed`, `lower_video` for a joined session).
+- Not done: a session the recording opened at another size is the live's Native (R12), but
+  Quality shows the screen's own size (not the session's) while both run.
+- 534 tests, clippy and fmt clean. The maintainer checked it (2026-12-14): it works.
+- **Maintainer's findings (2026-12-14)**: (1) Quality changes do not reach a running live: expected,
+  Apply is US4 (FR-006). (2) The manual Mbps applies on Enter (or leaving the field), as the
+  Record panel's field. (3) **testufo.com in a 144 fps screen live: 144 and 72 fps UFOs look the
+  same and stutter.** Those lives ran without `--stats` (no `[live]` lines); open: is the stream
+  itself 144 evenly spaced (timestamps of a headless viewer's file), and what the viewer ran on
+  (browser, display refresh). Diagnose before T049.
+
+## Done in the session before (2026-12-14, US2: T047)
 
 - **Shared pure layer**: the card models and helpers moved from app/src/record_panel.rs to
   app/src/panel_common.rs with their tests (`SourceTab`, `shown_tab`, `ScreenCard`/`screen_cards`,
@@ -962,7 +991,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T048 (Quality for a screen or window). The maintainer's friend with the iPhone is available
+1. Diagnose the 144 fps stutter (finding 3 under T048), then T049 (per-app sound for the live). The maintainer's friend with the iPhone is available
    for T052's delay measurements when US2 gets there. The real ezcap's live on CachyOS is checked at the start of
    T076 (tasks.md), the next time the card is there.
 2. Before the next CachyOS build: in its clone `git checkout -- .`, delete the untracked

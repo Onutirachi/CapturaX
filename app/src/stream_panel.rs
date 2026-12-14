@@ -9,6 +9,7 @@ use settings::{AudioSourceKind, Live, LiveLink, RECORD_SOURCES_LIMIT, RecordSour
 
 use crate::panel_common::{self, DeviceRow};
 use crate::record_panel::{InputChoice, InputRow, SourceRow};
+use crate::recording::ShownName;
 
 /// The **Devices** tab's rows (FR-007): every listed device with the mode the live would open it
 /// in, the preview's stored mode (the preview's device runs in it, FR-008; another device opens
@@ -102,19 +103,42 @@ pub enum QualitySource {
     Preview,
     /// Another device: its largest mode, no tag.
     Device,
+    /// A screen or window: **Native (Np)** and **Native (N)** (T048).
+    Screen,
+}
+
+/// What the live would stream, for the Quality rows (FR-010).
+#[derive(Debug, Clone, Copy)]
+pub enum QualityFrom<'a> {
+    /// Nothing to stream (no device listed, a picked window gone).
+    None,
+    /// A device with the mode its first items give.
+    Device(&'a Device, &'a capture::Mode, QualitySource),
+    /// A screen or window: its shown name, its size and rate (0 while not known: a portal source
+    /// before it plays, a window on a screen not listed).
+    Screen {
+        name: &'a ShownName,
+        width: u32,
+        height: u32,
+        fps: u32,
+    },
 }
 
 /// The Quality category (FR-010): the source, the live's **Resolution** and **FPS** (its output,
 /// never above the source) and the **Bitrate** with its "≈ X Mbps/viewer".
 #[derive(Debug, Clone, PartialEq)]
 pub struct QualityRows {
-    /// The device's name; None without a device to stream (none listed, or a screen until US2).
+    /// The device's name; None for a screen or window (`screen`) or without a source.
     pub name: Option<String>,
+    /// A screen's or window's shown name ("Screen N", "Screen" and "Window" translated where
+    /// they show).
+    pub screen: Option<ShownName>,
     /// The preview's device: the **Preview** tag.
     pub preview: bool,
     /// What the first items stand for; None without a device.
     pub source: Option<QualitySource>,
-    /// The source's size and rate: the first items.
+    /// The source's size and rate: the first items (0 for a screen or window not known yet: the
+    /// first items read "Native" alone).
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -137,18 +161,29 @@ pub struct QualityRows {
 }
 
 /// The Resolution items for a source `native` pixels tall: the source's (None) first, then each
-/// of 1440, 1080, 720 and 480 below it.
+/// of 1440, 1080, 720 and 480 below it; every one while the size is not known (0), as the
+/// recording's.
 pub fn live_heights(native: u32) -> Vec<Option<u32>> {
     std::iter::once(None)
-        .chain(settings::LIVE_HEIGHTS.iter().filter(|&&h| h < native).map(|&h| Some(h)))
+        .chain(
+            settings::LIVE_HEIGHTS
+                .iter()
+                .filter(|&&h| native == 0 || h < native)
+                .map(|&h| Some(h)),
+        )
         .collect()
 }
 
 /// The FPS items for a source at `native` frames a second: the source's (None) first, then each
-/// of 120, 60 and 30 below it.
+/// of 120, 60 and 30 below it; every one while the rate is not known (0).
 pub fn live_rates(native: u32) -> Vec<Option<u32>> {
     std::iter::once(None)
-        .chain(settings::LIVE_FPS.iter().filter(|&&f| f < native).map(|&f| Some(f)))
+        .chain(
+            settings::LIVE_FPS
+                .iter()
+                .filter(|&&f| native == 0 || f < native)
+                .map(|&f| Some(f)),
+        )
         .collect()
 }
 
@@ -166,19 +201,35 @@ pub fn whole_fps(mode: &capture::Mode) -> u32 {
     mode.fps_f64().round().max(1.0) as u32
 }
 
-/// The device the live would stream (its name, what the first items stand for, the size and rate
-/// they give) and `[live]` as the Quality rows. Without a device the bitrate counts 1080p60.
-pub fn quality_rows(device: Option<(&Device, &capture::Mode, QualitySource)>, live: &Live) -> QualityRows {
-    let (name, source, width, height, fps, fps_text) = match device {
-        Some((device, mode, source)) => (
+/// What the live would stream (a device with the mode its first items give, or a screen or
+/// window with its size and rate) and `[live]` as the Quality rows. Without a source, or while a
+/// screen's size or rate is not known, the bitrate counts 1080p60.
+pub fn quality_rows(from: QualityFrom<'_>, live: &Live) -> QualityRows {
+    let (name, screen, source, width, height, fps, fps_text) = match from {
+        QualityFrom::Device(device, mode, source) => (
             Some(device.name.clone()),
+            None,
             Some(source),
             mode.width,
             mode.height,
             whole_fps(mode),
             capture::mode::rate_text(mode.fps),
         ),
-        None => (None, None, 1920, 1080, 60, "60".to_string()),
+        QualityFrom::Screen {
+            name,
+            width,
+            height,
+            fps,
+        } => (
+            None,
+            Some(name.clone()),
+            Some(QualitySource::Screen),
+            width,
+            height,
+            fps,
+            fps.to_string(),
+        ),
+        QualityFrom::None => (None, None, None, 1920, 1080, 60, "60".to_string()),
     };
     let (resolutions, rates) = if source.is_some() {
         (live_heights(height), live_rates(fps))
@@ -192,14 +243,23 @@ pub fn quality_rows(device: Option<(&Device, &capture::Mode, QualitySource)>, li
     };
     let resolution = at(&resolutions, live.resolution);
     let rate = at(&rates, live.fps);
-    let out_height = resolutions.get(resolution).copied().flatten().unwrap_or(height);
-    let out_fps = rates.get(rate).copied().flatten().unwrap_or(fps);
+    let out_height = resolutions
+        .get(resolution)
+        .copied()
+        .flatten()
+        .unwrap_or(if height > 0 { height } else { 1080 });
+    let out_fps = rates
+        .get(rate)
+        .copied()
+        .flatten()
+        .unwrap_or(if fps > 0 { fps } else { 60 });
     let kbps = match live.bitrate {
         Some(mbps) => mbps.saturating_mul(1000),
         None => record::bitrate::live_auto_kbps(out_height, out_fps),
     };
     QualityRows {
         name,
+        screen,
         preview: source == Some(QualitySource::Preview),
         source,
         width,
@@ -460,7 +520,7 @@ mod tests {
         let card = ezcap();
         let running = card.modes.iter().find(|m| m.text() == "1920x1080@60").unwrap().clone();
         let mut live = Live::default();
-        let rows = quality_rows(Some((&card, &running, QualitySource::Preview)), &live);
+        let rows = quality_rows(QualityFrom::Device(&card, &running, QualitySource::Preview), &live);
         assert_eq!(rows.name.as_deref(), Some(card.name.as_str()));
         assert!(rows.preview && rows.auto);
         assert_eq!((rows.width, rows.height, rows.fps), (1920, 1080, 60));
@@ -470,7 +530,7 @@ mod tests {
         // Lower choices: their items, and the automatic bitrate for them.
         live.resolution = Some(720);
         live.fps = Some(30);
-        let rows = quality_rows(Some((&card, &running, QualitySource::Preview)), &live);
+        let rows = quality_rows(QualityFrom::Device(&card, &running, QualitySource::Preview), &live);
         assert_eq!((rows.resolution, rows.rate), (1, 1));
         assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 30));
         // Above the source (the preview went down to 720p): the source's.
@@ -482,23 +542,64 @@ mod tests {
             .clone();
         live.resolution = Some(1080);
         live.fps = Some(60);
-        let rows = quality_rows(Some((&card, &small, QualitySource::Preview)), &live);
+        let rows = quality_rows(QualityFrom::Device(&card, &small, QualitySource::Preview), &live);
         assert_eq!((rows.resolution, rows.rate), (0, 0));
         assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 60));
         // Another device: no Preview tag.
-        let rows = quality_rows(Some((&card, &running, QualitySource::Device)), &live);
+        let rows = quality_rows(QualityFrom::Device(&card, &running, QualitySource::Device), &live);
         assert!(!rows.preview);
         assert_eq!(rows.source, Some(QualitySource::Device));
         // A manual bitrate.
         live.bitrate = Some(8);
-        let rows = quality_rows(Some((&card, &running, QualitySource::Device)), &live);
+        let rows = quality_rows(QualityFrom::Device(&card, &running, QualitySource::Device), &live);
         assert!(!rows.auto);
         assert_eq!((rows.kbps, rows.per_viewer), (8000, 8.1));
         // No device: no items, 1080p60's automatic bitrate.
         live.bitrate = None;
-        let rows = quality_rows(None, &live);
+        let rows = quality_rows(QualityFrom::None, &live);
         assert_eq!((rows.name, rows.source, rows.resolutions.len()), (None, None, 0));
         assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
+    }
+
+    #[test]
+    fn a_screen_offers_native_then_the_steps_below_it() {
+        let name = ShownName::Given("27G2G4".into());
+        let screen = |height, fps| QualityFrom::Screen {
+            name: &name,
+            width: height * 16 / 9,
+            height,
+            fps,
+        };
+        let mut live = Live::default();
+        let rows = quality_rows(screen(1080, 144), &live);
+        assert_eq!((rows.name, rows.screen.as_ref()), (None, Some(&name)));
+        assert_eq!(rows.source, Some(QualitySource::Screen));
+        assert!(!rows.preview);
+        assert_eq!(rows.resolutions, [None, Some(720), Some(480)]);
+        assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
+        assert_eq!((rows.resolution, rows.rate), (0, 0));
+        assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 144));
+        // A 1440p screen offers 1080p; the choices and their bitrate.
+        live.resolution = Some(1080);
+        live.fps = Some(60);
+        let rows = quality_rows(screen(1440, 144), &live);
+        assert_eq!(rows.resolutions, [None, Some(1080), Some(720), Some(480)]);
+        assert_eq!((rows.resolution, rows.rate), (1, 2));
+        assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
+        // Above a 720p60 window: its native items, never scaled up.
+        let rows = quality_rows(screen(720, 60), &live);
+        assert_eq!(rows.resolutions, [None, Some(480)]);
+        assert_eq!(rows.rates, [None, Some(30)]);
+        assert_eq!((rows.resolution, rows.rate), (0, 0));
+        assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 60));
+        // Not known yet (a portal source before it plays): "Native" and every step, 1080p60's
+        // bitrate unless a step is chosen.
+        let rows = quality_rows(screen(0, 0), &Live::default());
+        assert_eq!(rows.resolutions, [None, Some(1440), Some(1080), Some(720), Some(480)]);
+        assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
+        assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
+        let rows = quality_rows(screen(0, 0), &live);
+        assert_eq!((rows.resolution, rows.rate), (2, 2));
     }
 
     #[test]
