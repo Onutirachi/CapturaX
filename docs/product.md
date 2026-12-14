@@ -129,7 +129,7 @@ do not change (maintainer, 2026-11-06).
 
 | ID | Feature | Spec |
 |---|---|---|
-| F38 | Plays in any browser, with volume and mute, fullscreen (double click), ambient light and "click for sound". Uses the viewer's browser language. The page has the app's look around the video: the video background (F56), the watermark (F57), the shadow (F58) and the theme; whether the viewer or the streamer chooses them is decided in its spec (maintainer, 2026-11-07). | |
+| F38 | Plays in any browser, with volume and mute, fullscreen (double click), ambient light and "click for sound". Uses the viewer's browser language. The page has the app's look around the video: the video background (F56), the watermark (F57), the shadow (F58) and the theme; the app's look is the default and the viewer may change the theme, background, shadow and watermark for themselves, in a page that looks as the app (a left dock and the app's settings panel) (maintainer, 2026-12-14). | [direct link](../specs/20261210-141616-direct-link/spec.md) |
 
 ### K. General
 
@@ -168,7 +168,9 @@ Not planned; listed so they are not lost.
 - Replay buffer: save the last N seconds, N set by the user. Maybe also for viewers in the
   viewer page, with their own N and their own resources. Both can be turned off. Check
   feasibility, browser side above all.
-- Play a sound when a viewer joins the live (specs #10 and #12).
+- The viewer page's right dock, as the app's: a screenshot of the live for the viewer, and clips
+  (the viewer saves the last minutes of the live). Decided at the end of the product (maintainer,
+  2026-12-14).
 - End a live after a long inactivity, so it cannot be left on by mistake (the old app streamed
   for 2 days unnoticed). What counts as inactive is open: no viewers for a while, no input on the
   PC, or both (specs #10 and #12).

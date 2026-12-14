@@ -505,8 +505,10 @@ export component InfoBubbles inherits Rectangle {
     // recording. It shows behind the orange REC tag.
     in property <string> recording;
     // The live bubble (direct link FR-038): its text as its display shows it, empty when not live.
-    // It shows behind the red LIVE tag, the viewers after an eye.
+    // It shows behind the red LIVE tag, the viewers after an eye. Time and viewers gives the time
+    // here and the viewers in `live-viewers`, shown after a dot and the eye.
     in property <string> live;
+    in property <string> live-viewers;
     // The displays (data-model.md "Bubble displays"): latency 0 measured, 1 measured + estimated,
     // 2 total; frame rate 0 presented, 1 presented / nominal, 2 nominal; mode 0 size, 1 size +
     // name, 2 size + aspect ratio, 3 size + name + aspect ratio (FR-017a).
@@ -588,6 +590,8 @@ export component InfoBubbles inherits Rectangle {
     property <string> latency-held;
     property <string> recording-held;
     property <string> live-held;
+    property <string> live-viewers-held;
+    property <string> live-viewers-text: root.live-live && root.live != "" ? root.live-viewers : root.live-viewers-held;
     function hold-mode() {
         if (root.mode != "") {
             root.mode-held = root.mode;
@@ -616,6 +620,7 @@ export component InfoBubbles inherits Rectangle {
     function hold-live(always: bool) {
         if (root.live != "" && (always || root.live-held == "")) {
             root.live-held = root.live;
+            root.live-viewers-held = root.live-viewers;
         }
     }
     changed source => {
@@ -1297,7 +1302,9 @@ export component InfoBubbles inherits Rectangle {
         choices: root.live-items;
         accessible-role: button;
         choice: root.live-display + 1;
-        accessible-label: @tr("Live: {}", root.live-text);
+        accessible-label: root.live-display == 2
+            ? @tr("Live: {} · {}", root.live-text, root.live-viewers-text)
+            : @tr("Live: {}", root.live-text);
         picked(index) => {
             root.live-display = index - 1;
             root.live-display-changed(root.live-display);
@@ -1306,19 +1313,53 @@ export component InfoBubbles inherits Rectangle {
             alignment: center;
             Tag { value: @tr("LIVE"); kind: "live"; }
         }
-        if root.live-display == 1: VerticalLayout {
-            alignment: center;
-            Image {
-                width: 18px;
-                height: 18px;
-                source: @image-url("../assets/icons/eye.svg");
-                colorize: Theme.c.text-muted;
-                accessible-role: none;
-            }
-        }
-        if root.live-display != 3: BubbleText {
+        // Time and viewers: the time, the recording bubble's "·", the eye and the number, 4 px
+        // apart (about the width of the space around the recording bubble's "·").
+        if root.live-display == 0: BubbleText {
             text: root.live-text;
             min-width: root.live-widest;
+        }
+        if root.live-display == 1: HorizontalLayout {
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 18px;
+                    height: 18px;
+                    source: @image-url("../assets/icons/eye.svg");
+                    colorize: Theme.c.text-muted;
+                    accessible-role: none;
+                }
+            }
+            BubbleText {
+                text: root.live-text;
+                min-width: root.live-widest;
+            }
+        }
+        if root.live-display == 2: HorizontalLayout {
+            spacing: 4px;
+            BubbleText {
+                text: root.live-text;
+                min-width: root.live-widest;
+            }
+            BubbleText {
+                text: "·";
+                accessible-role: none;
+            }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 18px;
+                    height: 18px;
+                    source: @image-url("../assets/icons/eye.svg");
+                    colorize: Theme.c.text-muted;
+                    accessible-role: none;
+                }
+            }
+            BubbleText {
+                text: root.live-viewers-text;
+                accessible-role: none;
+            }
         }
     }
 }

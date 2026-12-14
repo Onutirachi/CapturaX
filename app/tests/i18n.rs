@@ -335,7 +335,9 @@ fn user_facing_properties_use_tr() {
             let user_facing = USER_FACING
                 .iter()
                 .any(|p| property == *p || property.ends_with(&format!("-{p}")));
-            if user_facing && !literal.translated && !literal.value.is_empty() {
+            // A symbol alone (a separator such as "·") has nothing to translate.
+            let words = literal.value.chars().any(char::is_alphabetic);
+            if user_facing && !literal.translated && words {
                 failures.push(format!(
                     "{}:{}: {property} = {:?} without @tr",
                     relative(&path),

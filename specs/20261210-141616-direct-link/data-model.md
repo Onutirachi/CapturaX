@@ -15,9 +15,8 @@ rules (recording data-model.md "Settings").
 |---|---|---|---|
 | `category` | `source`, `audio`, `quality`, `access` | `source` | FR-003 |
 | `source`, `device`, `screen`, `portal_token`, `title_bar` | as `[recording]` | device, the preview's | FR-007 |
-| `mode` | `native` or a device mode (`1280x720@30`) | `native` | FR-010 (device) |
-| `resolution` | `native`, 1440, 1080, 720 | `native` | FR-010 (screen, window) |
-| `fps` | `native`, 120, 60, 30 | `native` | FR-010 (screen, window) |
+| `resolution` | `native`, 1440, 1080, 720, 480 | `native` | FR-010 (every source) |
+| `fps` | `native`, 120, 60, 30 | `native` | FR-010 (every source) |
 | `bitrate` | `auto` or Mbps (1–50) | `auto` | FR-010 |
 | `system`, `system_volume`, `exclude`, `sources` | as `[recording]` | System on, 100, none, none | FR-009 |
 | `paired_added` | bool: the preview device's paired input was put in `sources` once, or the user edited the list first (T032) | false | US1 #1 |
@@ -26,8 +25,9 @@ rules (recording data-model.md "Settings").
 | `password` | text, empty for none | `""` | FR-012, FR-018 |
 | `openings` | list of `Opening` | `[]` | FR-016 (written by the app, not the user) |
 
-`mode` names a mode of the live's device; when that device does not list it, or it is above the
-mode the device runs in, it reads as `native` at Go live (the Quality select shows Native).
+`native` is the preview's size and rate for the preview's device, the largest mode for another
+device, the screen's or window's own for those; a choice above the source reads as `native` (the
+live never scales up). A `mode` key from an earlier build is kept as an unknown key and ignored.
 `Opening { kind: Port | Pinhole, router: String (control URL), id: String (port number or
 pinhole UniqueID), client: String (the PC's address it points to) }`.
 

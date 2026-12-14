@@ -456,36 +456,44 @@ pub struct Lower {
     pub fps: u32,
 }
 
-/// Rates this close are the same mode's (the capture crate's rule).
-const SAME_RATE: f64 = 0.5;
-
-/// The live's output for a device running in `running` (FR-010): `chosen` (`live.mode`) when
-/// the device lists it and its width, height and frame rate are all at most the running mode's;
-/// none (Native) otherwise, also for the running mode itself.
-pub fn lower_mode(running: &capture::Mode, modes: &[capture::Mode], chosen: Option<&str>) -> Option<Lower> {
-    let capture::ModeChoice::Manual { width, height, fps } = capture::ModeChoice::parse(chosen?)? else {
-        return None;
-    };
-    let rate = f64::from(fps.0) / f64::from(fps.1.max(1));
-    let Some(listed) = modes
-        .iter()
-        .find(|m| m.width == width && m.height == height && (m.fps_f64() - rate).abs() < SAME_RATE)
-    else {
-        log::info!("live: {width}x{height}@{rate} not a mode of the device; native");
-        return None;
-    };
-    if width > running.width || height > running.height || listed.fps_f64() >= running.fps_f64() + SAME_RATE {
-        log::info!("live: {} above the running {}; native", listed.text(), running.text());
-        return None;
-    }
-    let round = |mode: &capture::Mode| mode.fps_f64().round().max(1.0) as u32;
+/// The live's output for a device running in `running` (FR-010): the chosen height when below the
+/// running one, the width keeping the device's aspect, both even (the recording's `narrowed`
+/// rule); the chosen rate when below the running one. None when it is the running mode itself:
+/// the live never scales up.
+pub fn lower_output(running: &capture::Mode, resolution: Option<u32>, fps: Option<u32>) -> Option<Lower> {
+    let source = crate::recording::screen_video(
+        running.width,
+        running.height,
+        crate::stream_panel::whole_fps(running),
+        record::pipeline::InputMemory::System,
+    );
+    let out = crate::recording::narrowed(source, resolution, fps);
     let lower = Lower {
-        width,
-        height,
-        fps: round(listed),
+        width: out.width,
+        height: out.height,
+        fps: out.fps,
     };
-    let native = (running.width, running.height, round(running)) == (lower.width, lower.height, lower.fps);
-    (!native).then_some(lower)
+    let same = (lower.width, lower.height, lower.fps) == (source.width, source.height, source.fps);
+    (!same).then_some(lower)
+}
+
+/// The mode a device outside the preview opens in for the live (FR-010): the smallest of its modes
+/// at least as tall as the chosen height and at least as fast as the chosen rate (none chosen: the
+/// largest), else its largest.
+pub fn open_mode(modes: &[capture::Mode], resolution: Option<u32>, fps: Option<u32>) -> Option<capture::Mode> {
+    let largest = crate::stream_panel::largest_mode(modes)?;
+    let height = resolution.unwrap_or(largest.height);
+    let rate = fps.unwrap_or_else(|| crate::stream_panel::whole_fps(largest));
+    modes
+        .iter()
+        .filter(|m| m.height >= height && crate::stream_panel::whole_fps(m) >= rate)
+        .min_by(|a, b| {
+            (a.height, a.width)
+                .cmp(&(b.height, b.width))
+                .then(a.fps_f64().total_cmp(&b.fps_f64()))
+        })
+        .or(Some(largest))
+        .cloned()
 }
 
 /// The live's audio inputs (FR-009): the `Input` sources of `live.sources`, in order, each one
@@ -574,15 +582,14 @@ pub fn look(preview: &settings::Preview) -> Look {
     }
 }
 
-/// What the live bubble shows (FR-038): `00:12:34`, the viewers (`2`, after the bubble's eye)
-/// or `00:12:34 · 2`. With the LIVE tag alone the bubble hides its text, and the time is still
-/// sent: the bubble shows while its text is not empty, and the time is its accessible label.
+/// The live bubble's main text (FR-038): the time (`00:12:34`), or the viewers (`2`) for Viewers.
+/// Time and viewers sends the time here and the viewers apart ([`Status::viewers`]): the bubble
+/// draws `00:12:34 · <eye> 2`. With the LIVE tag alone the bubble hides its text, and the time is
+/// still sent: the bubble shows while its text is not empty, and the time is its accessible label.
 pub fn bubble_text(display: settings::LiveDisplay, status: Status) -> String {
-    let time = crate::recording::elapsed_text(status.elapsed);
     match display {
-        settings::LiveDisplay::Time | settings::LiveDisplay::Live => time,
         settings::LiveDisplay::Viewers => status.viewers.to_string(),
-        settings::LiveDisplay::TimeViewers => format!("{time} · {}", status.viewers),
+        _ => crate::recording::elapsed_text(status.elapsed),
     }
 }
 
@@ -1106,8 +1113,45 @@ mod tests {
     }
 
     #[test]
-    fn a_lower_mode_is_one_the_device_lists_at_most_the_running_one() {
+    fn the_lower_output_never_scales_up_and_keeps_the_aspect() {
         let running = mode(1920, 1080, (60, 1));
+        let lower = |resolution, fps| lower_output(&running, resolution, fps);
+        assert_eq!(lower(None, None), None);
+        assert_eq!(lower(Some(1080), Some(60)), None, "the running mode itself");
+        assert_eq!(lower(Some(1440), Some(120)), None, "above it");
+        assert_eq!(
+            lower(Some(720), None),
+            Some(Lower {
+                width: 1280,
+                height: 720,
+                fps: 60
+            })
+        );
+        assert_eq!(
+            lower(None, Some(30)),
+            Some(Lower {
+                width: 1920,
+                height: 1080,
+                fps: 30
+            })
+        );
+        // A 4:3 source keeps its aspect, even sizes.
+        let square = mode(1440, 1080, (60, 1));
+        assert_eq!(
+            lower_output(&square, Some(480), Some(30)),
+            Some(Lower {
+                width: 640,
+                height: 480,
+                fps: 30
+            })
+        );
+        // A 59.94 device at its own rate: nothing to lower.
+        let ntsc = mode(1920, 1080, (60000, 1001));
+        assert_eq!(lower_output(&ntsc, None, Some(60)), None);
+    }
+
+    #[test]
+    fn a_device_outside_the_preview_opens_the_smallest_mode_that_gives_the_choice() {
         let modes = [
             mode(3840, 2160, (30, 1)),
             mode(1920, 1080, (60, 1)),
@@ -1116,45 +1160,16 @@ mod tests {
             mode(1280, 720, (120, 1)),
             mode(640, 480, (30, 1)),
         ];
-        let lower = |chosen| lower_mode(&running, &modes, chosen);
-        assert_eq!(lower(None), None);
-        assert_eq!(lower(Some("1920x1080@60")), None, "the running mode is Native");
-        assert_eq!(
-            lower(Some("1920x1080@30")),
-            Some(Lower {
-                width: 1920,
-                height: 1080,
-                fps: 30
-            })
-        );
-        assert_eq!(
-            lower(Some("1280x720@59.94")),
-            Some(Lower {
-                width: 1280,
-                height: 720,
-                fps: 60
-            })
-        );
-        assert_eq!(
-            lower(Some("640x480@30")),
-            Some(Lower {
-                width: 640,
-                height: 480,
-                fps: 30
-            })
-        );
-        // Above the running mode, not listed, or no mode at all: Native.
-        assert_eq!(lower(Some("3840x2160@30")), None);
-        assert_eq!(lower(Some("1280x720@120")), None);
-        assert_eq!(lower(Some("1280x720@30")), None);
-        assert_eq!(lower(Some("auto-max-fps")), None);
-        assert_eq!(lower(Some("junk")), None);
-        // A 59.94 device: its own rate is Native.
-        let ntsc = mode(1920, 1080, (60000, 1001));
-        assert_eq!(
-            lower_mode(&ntsc, std::slice::from_ref(&ntsc), Some("1920x1080@59.94")),
-            None
-        );
+        let open = |resolution, fps| open_mode(&modes, resolution, fps).map(|m| m.text());
+        // Nothing chosen: the largest.
+        assert_eq!(open(None, None).as_deref(), Some("3840x2160@30"));
+        assert_eq!(open(Some(720), Some(60)).as_deref(), Some("1280x720@59.94"));
+        assert_eq!(open(Some(720), Some(120)).as_deref(), Some("1280x720@120"));
+        assert_eq!(open(Some(1080), Some(30)).as_deref(), Some("1920x1080@30"));
+        assert_eq!(open(Some(480), None).as_deref(), Some("640x480@30"));
+        // None gives it: the largest.
+        assert_eq!(open(Some(1440), Some(60)).as_deref(), Some("3840x2160@30"));
+        assert_eq!(open_mode(&[], None, None), None);
     }
 
     #[test]
@@ -1203,7 +1218,7 @@ mod tests {
         };
         assert_eq!(bubble_text(D::Time, status), "00:12:34");
         assert_eq!(bubble_text(D::Viewers, status), "2");
-        assert_eq!(bubble_text(D::TimeViewers, status), "00:12:34 · 2");
+        assert_eq!(bubble_text(D::TimeViewers, status), "00:12:34");
         assert_eq!(bubble_text(D::Live, status), "00:12:34");
         for display in [D::Time, D::Viewers, D::TimeViewers, D::Live] {
             assert_eq!(bubble_display(bubble_index(display)), display);

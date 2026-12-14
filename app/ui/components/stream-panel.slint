@@ -69,18 +69,21 @@ export global Stream {
     callback source-moved(int, int);
     callback input-added(int);
     // The Quality category (FR-010), set by Rust (app/src/stream_panel.rs): the device's name
-    // (empty: "No source to stream"), the **Preview** tag, the Resolution and FPS items (Native,
-    // then under "Lower" the device's lower modes) and the chosen one, Bitrate's **Automatic**,
+    // (empty: "No source to stream"), the **Preview** tag, the Resolution and the FPS items (the
+    // source's first, then the lower ones) and the chosen ones, Bitrate's **Automatic**,
     // its Mbps as the field shows it and "≈ X Mbps/viewer". Each choice is reported by index or
     // text; Rust saves it and sets these again.
     in-out property <string> quality-name;
     in-out property <bool> quality-preview;
-    in-out property <[MenuItem]> quality-modes;
-    in-out property <int> quality-mode;
+    in-out property <[MenuItem]> quality-resolutions;
+    in-out property <int> quality-resolution;
+    in-out property <[MenuItem]> quality-rates;
+    in-out property <int> quality-rate;
     in-out property <bool> quality-auto: true;
     in-out property <string> quality-mbps;
     in-out property <string> quality-per-viewer;
-    callback quality-mode-picked(int);
+    callback quality-resolution-picked(int);
+    callback quality-rate-picked(int);
     callback quality-auto-toggled(bool);
     callback quality-mbps-typed(string);
     // The panel opened or closed (main.slint): Access gathers when it shows (FR-013).
@@ -339,18 +342,34 @@ export component StreamPanel inherits PanelShell {
                     }
                 }
 
-                // Native first, then the device's lower modes (FR-010); the live never scales up.
-                if Stream.quality-modes.length > 0: QualityRow {
-                    text: @tr("Resolution and FPS");
+                // The live's output (FR-010): the source's size and rate first, then the lower
+                // ones; the live never scales up.
+                if Stream.quality-resolutions.length > 0: QualityRow {
+                    text: @tr("Resolution");
 
                     VerticalLayout {
                         alignment: center;
                         Select {
-                            width: min(300px, quality-area.width / 2);
-                            label: @tr("Resolution and FPS");
-                            items: Stream.quality-modes;
-                            current <=> Stream.quality-mode;
-                            selected(index) => { Stream.quality-mode-picked(index); }
+                            width: min(220px, quality-area.width / 2);
+                            label: @tr("Resolution");
+                            items: Stream.quality-resolutions;
+                            current <=> Stream.quality-resolution;
+                            selected(index) => { Stream.quality-resolution-picked(index); }
+                        }
+                    }
+                }
+
+                if Stream.quality-rates.length > 0: QualityRow {
+                    text: @tr("FPS");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: min(220px, quality-area.width / 2);
+                            label: @tr("FPS");
+                            items: Stream.quality-rates;
+                            current <=> Stream.quality-rate;
+                            selected(index) => { Stream.quality-rate-picked(index); }
                         }
                     }
                 }
@@ -616,9 +635,18 @@ export component StreamPanel inherits PanelShell {
                 vertical-alignment: center;
             }
 
+            if Stream.live: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 4px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.c.text-muted;
+                }
+            }
+
             if Stream.live: HorizontalLayout {
                 spacing: 4px;
-                padding-left: 4px;
                 accessible-role: text;
                 accessible-label: @tr("Viewers: {}", Stream.viewers);
 

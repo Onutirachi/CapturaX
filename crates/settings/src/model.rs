@@ -33,6 +33,10 @@ pub const DEFAULT_RECORD_VOLUME: u8 = 100;
 pub const RECORD_HEIGHTS: [u32; 3] = [1440, 1080, 720];
 /// The frame rates the recording's FPS offers besides native (recording FR-023).
 pub const RECORD_FPS: [u32; 3] = [120, 60, 30];
+/// The heights the live's Resolution offers below its source (direct link FR-010).
+pub const LIVE_HEIGHTS: [u32; 4] = [1440, 1080, 720, 480];
+/// The frame rates the live's FPS offers below its source (direct link FR-010).
+pub const LIVE_FPS: [u32; 3] = RECORD_FPS;
 /// The manual bitrate's range in Mbit/s (recording FR-026).
 pub const RECORD_BITRATE_MBPS: std::ops::RangeInclusive<u32> = 1..=150;
 /// The Live key when none is stored (direct link FR-031).
@@ -254,12 +258,10 @@ pub struct Live {
     pub portal_token: String,
     /// Windows: a window is streamed with its title bar.
     pub title_bar: bool,
-    /// A device mode as `WxH@F` (`1280x720@30`, `1920x1080@59.94`); none is native (FR-010). Its
-    /// form only is checked here; the app matches it against the device's modes at Go live.
-    pub mode: Option<String>,
-    /// A screen or window output height from [`RECORD_HEIGHTS`]; none is native (FR-010).
+    /// The output height from [`LIVE_HEIGHTS`], for every source; none is native: the preview's
+    /// size, another device's largest mode, a screen's or window's own (FR-010).
     pub resolution: Option<u32>,
-    /// A screen or window frame rate from [`RECORD_FPS`]; none is native (FR-010).
+    /// The output frame rate from [`LIVE_FPS`]; none is native (FR-010).
     pub fps: Option<u32>,
     /// Mbit/s in [`LIVE_BITRATE_MBPS`]; none is automatic (FR-010).
     pub bitrate: Option<u32>,
@@ -293,7 +295,6 @@ impl Default for Live {
             screen: String::new(),
             portal_token: String::new(),
             title_bar: false,
-            mode: None,
             resolution: None,
             fps: None,
             bitrate: None,
@@ -1146,7 +1147,6 @@ impl Settings {
         live.insert("screen".into(), text(&l.screen));
         live.insert("portal_token".into(), text(&l.portal_token));
         live.insert("title_bar".into(), Value::Boolean(l.title_bar));
-        live.insert("mode".into(), text(l.mode.as_deref().unwrap_or("native")));
         live.insert("resolution".into(), choice(l.resolution, "native"));
         live.insert("fps".into(), choice(l.fps, "native"));
         live.insert("bitrate".into(), choice(l.bitrate, "auto"));
@@ -1263,9 +1263,8 @@ fn read_live(table: Option<&Table>) -> Live {
         screen: owned("screen"),
         portal_token: owned("portal_token"),
         title_bar: flag("title_bar", defaults.title_bar),
-        mode: text("mode").map(str::trim).filter(|m| is_mode(m)).map(str::to_string),
-        resolution: read_choice(get("resolution")).filter(|v| RECORD_HEIGHTS.contains(v)),
-        fps: read_choice(get("fps")).filter(|v| RECORD_FPS.contains(v)),
+        resolution: read_choice(get("resolution")).filter(|v| LIVE_HEIGHTS.contains(v)),
+        fps: read_choice(get("fps")).filter(|v| LIVE_FPS.contains(v)),
         bitrate: read_choice(get("bitrate")).filter(|v| LIVE_BITRATE_MBPS.contains(v)),
         system: flag("system", defaults.system),
         system_volume: read_record_volume(get("system_volume")),
@@ -1282,28 +1281,6 @@ fn read_live(table: Option<&Table>) -> Live {
         password: text("password").map_or(defaults.password, cut_password),
         openings: read_openings(get("openings")),
     }
-}
-
-/// A device mode's form, `WxH@F`: a width and height above 0, a rate of digits with at most three
-/// decimals above 0 (as the capture crate's `ModeChoice` reads it).
-fn is_mode(text: &str) -> bool {
-    let positive =
-        |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) && t.parse::<u32>().is_ok_and(|v| v > 0);
-    let Some((size, rate)) = text.split_once('@') else {
-        return false;
-    };
-    let Some((width, height)) = size.split_once('x') else {
-        return false;
-    };
-    let (whole, decimals) = rate.split_once('.').unwrap_or((rate, ""));
-    let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
-    let rate_ok = !whole.is_empty()
-        && digits(whole)
-        && digits(decimals)
-        && decimals.len() <= 3
-        && (!rate.contains('.') || !decimals.is_empty())
-        && rate.bytes().any(|b| (b'1'..=b'9').contains(&b));
-    positive(width) && positive(height) && rate_ok
 }
 
 /// The password as written, cut to [`LIVE_PASSWORD_MAX`] bytes at a character boundary (rule 3).
@@ -2955,10 +2932,7 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         );
         assert_eq!(l.device, "");
         assert!(l.system && !l.title_bar);
-        assert_eq!(
-            (l.mode.as_deref(), l.resolution, l.fps, l.bitrate),
-            (None, None, None, None)
-        );
+        assert_eq!((l.resolution, l.fps, l.bitrate), (None, None, None));
         assert_eq!((l.system_volume, l.viewer_limit, l.password.as_str()), (100, 0, ""));
         assert!(l.exclude.is_empty() && l.sources.is_empty() && l.openings.is_empty());
         assert!(!l.paired_added);
@@ -2975,8 +2949,9 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         let mut table = Table::new();
         Settings::default().write_into(&mut table);
         let l = &table["live"];
-        assert_eq!(l["mode"].as_str(), Some("native"));
+        assert!(l.get("mode").is_none());
         assert_eq!(l["resolution"].as_str(), Some("native"));
+        assert_eq!(l["fps"].as_str(), Some("native"));
         assert_eq!(l["bitrate"].as_str(), Some("auto"));
         assert_eq!(l["link"].as_str(), Some("ipv4"));
         assert_eq!(l["viewer_limit"].as_integer(), Some(0));
@@ -2998,7 +2973,7 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
             portal_token = "tok"
             title_bar = true
             mode = "1280x720@30"
-            resolution = 720
+            resolution = 480
             fps = 30
             bitrate = 50
             system = false
@@ -3021,8 +2996,8 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         assert_eq!((l.device.as_str(), l.portal_token.as_str()), ("mf:a", "tok"));
         assert_eq!(l.screen, r"\\?\DISPLAY#AOC2402");
         assert!(l.title_bar && !l.system);
-        assert_eq!(l.mode.as_deref(), Some("1280x720@30"));
-        assert_eq!((l.resolution, l.fps, l.bitrate), (Some(720), Some(30), Some(50)));
+        // An earlier build's device mode is an unknown key now.
+        assert_eq!((l.resolution, l.fps, l.bitrate), (Some(480), Some(30), Some(50)));
         assert_eq!((l.system_volume, l.viewer_limit), (70, 5));
         assert_eq!(l.exclude, ["discord"]);
         assert_eq!(l.password, "s3cret");
@@ -3037,10 +3012,6 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         );
         assert_eq!(live("category = \"quality\"").category, LiveCategory::Quality);
         assert_eq!(live("link = \"ipv6\"").link, LiveLink::Ipv6);
-        assert_eq!(
-            live("mode = \"1920x1080@59.94\"").mode.as_deref(),
-            Some("1920x1080@59.94")
-        );
         // Numbers as text are read too.
         let l = live("bitrate = \"1\"\nviewer_limit = \"10\"");
         assert_eq!((l.bitrate, l.viewer_limit), (Some(1), 10));
@@ -3105,19 +3076,15 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         assert_eq!(limit("-1"), 0);
         assert_eq!(limit("20"), 0);
         assert_eq!(limit("true"), 0);
-        let mode = |value: &str| live(&format!("mode = {value}")).mode;
-        assert_eq!(mode("\"native\""), None);
-        assert_eq!(mode("\"auto-max-fps\""), None);
-        assert_eq!(mode("\"1920x1080\""), None);
-        assert_eq!(mode("\"1920x1080@\""), None);
-        assert_eq!(mode("\"0x1080@60\""), None);
-        assert_eq!(mode("\"1920x1080@0\""), None);
-        assert_eq!(mode("\"1920x1080@60.\""), None);
-        assert_eq!(mode("\"1920x1080@59.9401\""), None);
-        assert_eq!(mode("\"1920x-1@60\""), None);
-        assert_eq!(mode("\"axb@60\""), None);
-        assert_eq!(mode("60"), None);
-        assert_eq!(mode("\" 1280x720@60 \"").as_deref(), Some("1280x720@60"));
+        let resolution = |value: &str| live(&format!("resolution = {value}")).resolution;
+        for h in LIVE_HEIGHTS {
+            assert_eq!(resolution(&h.to_string()), Some(h));
+        }
+        assert_eq!(resolution("2160"), None);
+        assert_eq!(resolution("\"native\""), None);
+        let fps = |value: &str| live(&format!("fps = {value}")).fps;
+        assert_eq!(fps("60"), Some(60));
+        assert_eq!(fps("59"), None);
     }
 
     #[test]
@@ -3266,8 +3233,7 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         l.screen = r"\\?\DISPLAY#AOC2402".into();
         l.portal_token = "token".into();
         l.title_bar = true;
-        l.mode = Some("1280x720@60".into());
-        l.resolution = Some(1080);
+        l.resolution = Some(480);
         l.fps = Some(60);
         l.bitrate = Some(12);
         l.system = false;
@@ -3304,12 +3270,14 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
         s.hotkeys.live = "Alt+F9".into();
         s.hotkeys.live_screenshot = "Alt+F9".into();
         s.overlay.live = LiveDisplay::Live;
-        let mut table = parse("[live]\nfuture = \"kept\"\n[streaming]\nlater = { a = 1 }");
+        let mut table = parse("[live]\nfuture = \"kept\"\nmode = \"1280x720@60\"\n[streaming]\nlater = { a = 1 }");
         s.write_into(&mut table);
         let written: Table = toml::to_string(&table).unwrap().parse().unwrap();
         assert_eq!(written["live"]["future"].as_str(), Some("kept"));
         assert_eq!(written["streaming"]["later"]["a"].as_integer(), Some(1));
+        // An earlier build's `mode` stays as an unknown key.
         assert_eq!(written["live"]["mode"].as_str(), Some("1280x720@60"));
+        assert_eq!(written["live"]["resolution"].as_integer(), Some(480));
         assert_eq!(written["live"]["bitrate"].as_integer(), Some(12));
         assert_eq!(written["live"]["openings"][1]["kind"].as_str(), Some("pinhole"));
         assert_eq!(written["streaming"]["port"].as_integer(), Some(9000));

@@ -38,8 +38,9 @@ pub struct LiveDevice {
 impl App {
     /// The device to stream, with the mode and range it opens in when the hub has no session for
     /// it: the preview's device (`live.device` empty, FR-007) or the chosen one, when listed. A
-    /// session the hub has open is joined as it runs (FR-008); otherwise the device opens in the
-    /// mode and range the preview would open it in.
+    /// session the hub has open is joined as it runs (FR-008); otherwise the preview's device
+    /// opens in the mode and range the preview would open it in, another device in the smallest of
+    /// its modes that gives the live's Resolution and FPS (FR-010).
     pub(super) fn live_device(&self) -> Option<(Device, Mode, RangeChoice)> {
         let settings = self.store.get();
         let device = if settings.live.device.is_empty() {
@@ -54,14 +55,18 @@ impl App {
             return Some((device, mode, range));
         }
         let stored = settings.device(&device.id);
-        let mode = crate::preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?;
+        let mode = if settings.live.device.is_empty() || self.previews_device() == Some(device.id.as_str()) {
+            crate::preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?
+        } else {
+            live::open_mode(&device.modes, settings.live.resolution, settings.live.fps)?
+        };
         let range = crate::preview::range_choice(stored.map(|c| c.color_range).unwrap_or_default());
         Some((device, mode, range))
     }
 
     /// The source-attach hook's video for Go live: the device held for the live (a previous one
     /// released), its size, rate, format and range in use read from the hub, and the lower
-    /// output when `live.mode` asks for one (FR-010).
+    /// output when the live's Resolution or FPS asks for one (FR-010).
     pub(super) fn prepare_live_device(&mut self, from: GoFrom) -> Prepared {
         let Some((device, mode, range)) = self.live_device() else {
             self.release_live_device();
@@ -84,8 +89,8 @@ impl App {
         held.missing = false;
         match self.sources.playing(&device.id) {
             Some((running, (format, _), range)) => {
-                let chosen = self.store.get().live.mode.clone();
-                self.lives.lower = live::lower_mode(running, &device.modes, chosen.as_deref());
+                let settings = self.store.get();
+                self.lives.lower = live::lower_output(running, settings.live.resolution, settings.live.fps);
                 log::info!("live: {} in {}, out {:?}", device.id, running.text(), self.lives.lower);
                 Prepared::Ready(SourceVideo {
                     width: running.width,

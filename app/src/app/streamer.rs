@@ -515,6 +515,8 @@ impl App {
             .map(|status| live::bubble_text(self.store.get().overlay.live, status))
             .unwrap_or_default();
         self.ui.app.set_info_live(bubble.into());
+        let viewers = status.map(|status| status.viewers.to_string()).unwrap_or_default();
+        self.ui.app.set_info_live_viewers(viewers.into());
         self.request_redraw();
     }
 

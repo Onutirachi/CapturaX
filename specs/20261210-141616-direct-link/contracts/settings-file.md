@@ -12,9 +12,8 @@ device = ""                        # "" = the preview's device
 screen = ""
 portal_token = ""
 title_bar = false
-mode = "native"                    # device: native | a mode "1280x720@30" (FR-010)
-resolution = "native"              # screen, window: native | 1440 | 1080 | 720
-fps = "native"                     # screen, window: native | 120 | 60 | 30
+resolution = "native"              # every source: native | 1440 | 1080 | 720 | 480 (FR-010)
+fps = "native"                     # every source: native | 120 | 60 | 30
 bitrate = "auto"                   # auto | Mbps, 1–50
 system = true
 system_volume = 100
@@ -55,8 +54,8 @@ Rules:
 
 1. `[live]`'s Source and Audio keys read as `[recording]`'s (its rules 2–6). The known apps list
    stays `[[recording.apps]]` (one list for both panels).
-2. Unknown `category`, `link` read as their defaults; `mode` not of the form `WxH@F` reads as
-   `native`; `bitrate` outside 1–50 or not a number reads as `auto`; `viewer_limit` not in the
+2. Unknown `category`, `link` read as their defaults; `resolution` or `fps` not in its
+   list reads as `native`; `bitrate` outside 1–50 or not a number reads as `auto`; `viewer_limit` not in the
    list reads as 0.
 3. `password` is kept as written (any text, at most 256 bytes; longer is cut at a character
    boundary).

@@ -132,9 +132,10 @@ export component AppWindow inherits Window {
     // The recording bubble's text (recording FR-034): `00:12:34 · 1.4 GB` as its display shows
     // it, empty when not recording.
     in property <string> info-recording;
-    // The live bubble's text (direct link FR-038): `00:12:34 · 2` as its display shows it, empty
-    // when not live.
+    // The live bubble's text (direct link FR-038): the time, or the viewers for Viewers, empty
+    // when not live; the viewers apart, for Time and viewers.
     in property <string> info-live;
+    in property <string> info-live-viewers;
     in-out property <int> latency-display: 1;
     in-out property <int> fps-display: 1;
     in-out property <int> mode-display: 3;
@@ -648,6 +649,7 @@ export component AppWindow inherits Window {
             latency-total: root.info-latency-total;
             recording: root.info-recording;
             live: root.info-live;
+            live-viewers: root.info-live-viewers;
             latency-display <=> root.latency-display;
             fps-display <=> root.fps-display;
             mode-display <=> root.mode-display;
