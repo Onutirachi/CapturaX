@@ -10,10 +10,41 @@ fixed by T080–T083; the maintainer checked them running on 2026-12-14 (Stream 
 bubble and footer, Record FPS tag, the page's dock, popovers, settings and ambient light on the PC
 and the iPhone, the comeback after Stop and Go live): all work. Committed as a25f374 (app) and the
 viewer commit after it; the two cover four tasks because several files mix them. T043 part 2
-(SC-001 on Windows, 2026-12-14) passed; recorded in measurements/latency.md and acceptance.md (not
-committed yet). Next: CachyOS over SSH, which needs the ezcap and the PS5 moved to the CachyOS PC.
+(SC-001 on Windows, 2026-12-14) passed and is committed (2ff3250). T043's CachyOS part ran the same
+day with a simulated capture device (maintainer's choice: the ezcap stayed on Windows) and passed;
+it found T084 (the port refused for a minute after Stop on Linux), fixed. **T043 is done; US1 is
+complete.** Next: US2.
 
-## Done in this session (2026-12-14, T043 part 2)
+## Done in this session (2026-12-14, T043 on CachyOS, T084)
+
+- **Decision (maintainer, spec Clarifications 2026-12-14)**: CachyOS ran with a simulated capture
+  device; the real ezcap's short check there is at the start of T076 (it needs the card on CachyOS
+  anyway). T051 is Windows only, so it is not the place.
+- Simulated device: `sudo modprobe v4l2loopback video_nr=10 card_label="CapturaX Test Card"
+  exclusive_caps=1`, fed by `ffmpeg -re -f lavfi -i testsrc2=size=1920x1080:rate=60 -pix_fmt
+  yuyv422 -f v4l2 /dev/video10`, then `v4l2-ctl -d /dev/video10 --set-parm=60` (else the app reads
+  @30). GStreamer's `v4l2sink` as the writer breaks `v4l2src`'s mmap reads ("Failed to allocate a
+  buffer"); only `io-mode=rw` reads it. Virtual PipeWire sources do not show in **Add device**
+  (hardware inputs only). Helpers in `~/capx/t043.sh` on the PC (copies with the run's scripts in
+  `target/t043/`): `app_start` through `systemd-run --user` (a plain `nohup` app kept the SSH
+  session open), `snap` with `spectacle -m` (`-f` saves nothing now), `fakecam`.
+- **The CachyOS monitor was off at first**: all connectors `disconnected`, KWin on a
+  "Placeholder-1" output (windows did not maximize, screenshots caught half animations). Check
+  `/sys/class/drm/card*-*/status` before any UI test there.
+- US1's scenarios 1, 3–6 passed (measurements/acceptance.md); SC-001 preliminary passed
+  (measurements/latency.md): the live lowers `ready_ms` there (likely the CPU kept out of deep
+  idle; not measured).
+- **T084**: Linux `make_exclusive` sets `SO_REUSEADDR`; test
+  `the_port_listens_again_right_after_a_live` (failed on Linux before the fix, passes on both).
+  Research R6 and contracts/platform.md updated.
+- ufw on CachyOS denies incoming: 8787/tcp was allowed for the run (maintainer's ok) and deleted
+  after. The headless viewer (`target/t043/viewer.sh`: `POST /api/key`, `/api/events`,
+  `/live.mp4` by curl) needs no window, a good LAN viewer for scripted runs.
+- Left on CachyOS: the app closed, the loopback and the tone removed, `capturax.toml` restored
+  from `~/capx/capturax.toml.bak-t043` (no `[live]` section, the ezcap as the preview's device);
+  the run's file in `~/capx/capturax.toml.after-t043`.
+
+## Done in the session before (2026-12-14, T043 part 2)
 
 - SC-001 preliminary on Windows, the maintainer away: windowed +0.1 ms median / +0.2 ms p95,
   fullscreen +0.2 / +0.1, every received frame presented, live `tapdrop=0 queue=0 skips=0`, 6 Mbps
@@ -783,10 +814,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. Maintainer: commit T043 part 2's records (measurements/latency.md, acceptance.md, this
-   handoff) after looking at them.
-2. CachyOS by the agent over SSH: the maintainer moves the ezcap (and the PS5's HDMI) to the
-   CachyOS PC; the agent runs US1's scenarios there and SC-001 as on Windows (a Linux version of
-   `sc001b.ps1`: ydotool for the clicks, `--stats` in the app's folder, the Windows Firefox or a
-   phone as the viewer). Fold findings into T043's commit; then T043 is done.
-3. Then US2 (T044 on).
+1. US2 (T044 on). US1 and T043 are done; the real ezcap's live on CachyOS is checked at the start
+   of T076 (tasks.md), the next time the card is there.
+2. Before the next CachyOS build: `git checkout -- .` in its clone (it holds T084's two files,
+   copied by scp before the commit), then the bundle and `git pull` as usual.

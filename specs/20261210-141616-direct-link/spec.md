@@ -188,6 +188,11 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   video).
 - Q: Screenshots and clips on the page? → A: Future ideas (docs/product.md), decided at the end of
   the product (maintainer, 2026-12-14).
+- Q: Must T043's CachyOS part wait for the ezcap to be moved? → A: No. It runs now with a
+  simulated capture device (v4l2loopback fed by a GStreamer test pattern at 1920x1080@60, a
+  virtual PipeWire source as its audio) and a headless viewer on the local network; a short check
+  with the real ezcap on CachyOS stays open and is done at the start of the long runs there
+  (T076), which need the card on CachyOS anyway (maintainer, 2026-12-14).
 
 ## User Scenarios & Testing *(mandatory)*
 
