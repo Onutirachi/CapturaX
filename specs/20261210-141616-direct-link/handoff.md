@@ -9,8 +9,32 @@ T043 part 1 (the maintainer with the ezcap, the PS5 and the iPhone, 2026-12-13) 
 fixed by T080–T083; the maintainer checked them running on 2026-12-14 (Stream panel Quality,
 bubble and footer, Record FPS tag, the page's dock, popovers, settings and ambient light on the PC
 and the iPhone, the comeback after Stop and Go live): all work. Committed as a25f374 (app) and the
-viewer commit after it; the two cover four tasks because several files mix them. Next: T043 part 2
-(SC-001), then CachyOS over SSH.
+viewer commit after it; the two cover four tasks because several files mix them. T043 part 2
+(SC-001 on Windows, 2026-12-14) passed; recorded in measurements/latency.md and acceptance.md (not
+committed yet). Next: CachyOS over SSH, which needs the ezcap and the PS5 moved to the CachyOS PC.
+
+## Done in this session (2026-12-14, T043 part 2)
+
+- SC-001 preliminary on Windows, the maintainer away: windowed +0.1 ms median / +0.2 ms p95,
+  fullscreen +0.2 / +0.1, every received frame presented, live `tapdrop=0 queue=0 skips=0`, 6 Mbps
+  automatic, one LAN viewer (CachyOS Firefox); no internet viewer (no phone at hand).
+- **The Live key does not exist yet** (US5, T068): `sc001.ps1`'s first run pressed Ctrl+Shift+F9
+  and measured four stretches without a live (kept as a baseline). `target/t043/sc001b.ps1` drives
+  the live by mouse instead: the chrome shows when the pointer reaches the top 100 px; the dock's
+  Live button is at (1876, mid + 80), the panel's Go live / Stop at (1294, mid + 220), its close at
+  (1314, mid − 234), mid being the video area's centre (32 + (h − 32) / 2 windowed, h / 2
+  fullscreen). Go live closes the panel; Stop keeps it open and asks nothing. The app exposes no UI
+  Automation tree (0 elements), so clicks are the only way until T068.
+- Driving notes: `capturax.log` rotates at 1 MB with one backup (`capturax.log.1`): a 20-minute
+  run overflows it, so the script copies each new backup. PowerShell 5.1 prefixes a BOM when
+  piping to `ssh … 'bash -s'`: put a throwaway first line. Quoted `ssh "bash -c …"` from
+  PowerShell lost `pkill`'s arguments. F11 from a maximized window is the known false fullscreen
+  (client 1920x1032, the taskbar on top): restore the window first (`ShowWindow` 9).
+- `[live]` check after Stop: the last 40 log lines still hold `[live]` lines from before the stop,
+  so the script wrongly logged "LIVE STILL RUNNING"; the `[live]` lines' times show it stopped.
+- The CachyOS checkout is at af875a4 (bundle via /tmp/capturax.bundle), release built, every Rust
+  test and the viewer's tests pass there.
+- `target/release/capturax.toml`: `[live] bitrate` was a fixed 15 from part 1, set to `"auto"`.
 
 ## Done in this session (2026-12-13/14, T043 part 1 and its findings: T080–T083)
 
@@ -759,8 +783,10 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T043 part 2: SC-001 with `target/t043/sc001.ps1` (about 21 min unattended, beeps; it holds
-   the PC), record in measurements/latency.md and measurements/acceptance.md.
-2. Then the same on CachyOS by the agent over SSH (the maintainer only looks at the preview and
-   the phone), before the ezcap moves. Fold findings into T043's commit.
+1. Maintainer: commit T043 part 2's records (measurements/latency.md, acceptance.md, this
+   handoff) after looking at them.
+2. CachyOS by the agent over SSH: the maintainer moves the ezcap (and the PS5's HDMI) to the
+   CachyOS PC; the agent runs US1's scenarios there and SC-001 as on Windows (a Linux version of
+   `sc001b.ps1`: ydotool for the clicks, `--stats` in the app's folder, the Windows Firefox or a
+   phone as the viewer). Fold findings into T043's commit; then T043 is done.
 3. Then US2 (T044 on).
