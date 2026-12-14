@@ -132,3 +132,14 @@ As the source hub (recording data-model.md "Source hub") for Windows screen sess
 monitor device path or window handle; consumers `Recording`, `Live`; the session's size and rate
 are the first consumer's; each consumer's tap; the window state (`Normal`, `Minimized`, `Gone`)
 and a missing screen reach every consumer. Linux portal casts stay per consumer (R12).
+
+- A joining consumer gets the session's size as its source (R12); a window joined with another
+  **Title bar** choice keeps the session's (the first consumer's), logged, as a device's mode.
+- Taps per consumer in two slots, **Feed** (its pipeline) and **View** (**View in preview**);
+  a reopen (a screen back, a resize) taps the new session again and keeps the drops counted.
+- Changes reaching the consumers: `Minimized`, `Restored`, `Gone` (window, polled every 250 ms,
+  or its session's end), `Missing` (a screen's session lost: closed, the screen list read every
+  1 s), `Reopened` (listed again, with its new `HMONITOR`), `Back` (its first frame).
+- `resize` opens the session again at another size with its taps (the recording's source that
+  plays at another size than listed). Session numbers come from the backend, shared with the
+  source hub's.

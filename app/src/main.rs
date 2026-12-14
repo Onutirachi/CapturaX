@@ -21,6 +21,7 @@ mod preview;
 mod record_panel;
 mod recording;
 mod render;
+mod screens;
 mod screenshot;
 mod shadows;
 mod sound;

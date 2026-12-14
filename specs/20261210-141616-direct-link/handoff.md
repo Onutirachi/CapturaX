@@ -13,9 +13,26 @@ viewer commit after it; the two cover four tasks because several files mix them.
 (SC-001 on Windows, 2026-12-14) passed and is committed (2ff3250). T043's CachyOS part ran the same
 day with a simulated capture device (maintainer's choice: the ezcap stayed on Windows) and passed;
 it found T084 (the port refused for a minute after Stop on Linux), fixed. **T043 is done; US1 is
-complete.** Next: US2.
+complete.** US2 started: T044 (the screen hub's pure core) is done. Next: T045.
 
-## Done in this session (2026-12-14, T043 on CachyOS, T084)
+## Done in this session (2026-12-14, US2: T044)
+
+- app/src/screens.rs (NEW, not wired yet: `allow(dead_code)` outside tests until T045): `Hub`
+  generic over `Backend` (`number`, `open(source, size, number)`, `close`, `tap`, `dropped`,
+  `window_state`, `monitor(path)`); `Key::{Monitor(path), Window(handle)}`; `Source` carries the
+  current `HMONITOR` or the window's title bar; `Consumer::{Recording, Live}`; taps in `Slot::Feed`
+  and `Slot::View`; `acquire(source, size, consumer, now)` returns `Opened` or `Joined { size,
+  seen }`; `playing`, `first_frame`, `lost`, `tick(now)`, `wake()` return `Change`s (`Minimized`,
+  `Restored`, `Gone`, `Missing`, `Reopened`, `Back`) for every consumer; `resize` reopens with
+  the taps. 9 tests. Design notes added to data-model.md "Screen hub".
+- **For T045**: session numbers come from the backend: the app must give the screen hub the
+  source hub's counter (today `Hub::next_number` on `sources`; e.g. a shared counter). The
+  recording's Start logic (stages, `OPEN_WAIT`, `FRAME_WAIT`, the once-only resize, the black
+  first frame, minimized at Start) stays in screen_source.rs as the `Recording` consumer; the
+  hub's `seen.window` replaces its `window_state` call at `Playing`. The portal stays outside the
+  hub.
+
+## Done in the session before (2026-12-14, T043 on CachyOS, T084)
 
 - **Decision (maintainer, spec Clarifications 2026-12-14)**: CachyOS ran with a simulated capture
   device; the real ezcap's short check there is at the start of T076 (it needs the card on CachyOS
@@ -814,7 +831,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. US2 (T044 on). US1 and T043 are done; the real ezcap's live on CachyOS is checked at the start
+1. US2: T045 (the screen hub in the app; it captures the screen: warn the maintainer before its 1-minute check). US1 is done; the real ezcap's live on CachyOS is checked at the start
    of T076 (tasks.md), the next time the card is there.
 2. Before the next CachyOS build: `git checkout -- .` in its clone (it holds T084's two files,
    copied by scp before the commit), then the bundle and `git pull` as usual.
