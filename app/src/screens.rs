@@ -24,7 +24,6 @@ pub const SCREEN_POLL: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Consumer {
     Recording,
-    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
     Live,
 }
 
@@ -383,8 +382,16 @@ impl<B: Backend> Hub<B> {
             })
     }
 
-    /// Opens the session again at `size`, with its taps (the recording's source turned out to
-    /// be another size when it played). Returns the new number.
+    /// Whether `consumer` is the session's only consumer: only then may it [`resize`](Self::resize)
+    /// it (another consumer's pipeline was planned at the session's size).
+    pub fn alone(&self, key: &Key, consumer: Consumer) -> bool {
+        self.open
+            .get(key)
+            .is_some_and(|e| e.consumers.len() == 1 && e.consumers.contains(&consumer))
+    }
+
+    /// Opens the session again at `size`, with its taps (its only consumer's source turned out to
+    /// be another size when it played, see [`alone`](Self::alone)). Returns the new number.
     pub fn resize(&mut self, key: &Key, size: Size) -> Option<u64> {
         let entry = self.open.get_mut(key)?;
         log::info!(
@@ -916,6 +923,22 @@ mod tests {
         assert_eq!(hub.size(&Key::Window(77)), Some(P1080));
         assert_eq!(hub.seen(&Key::Window(77)).unwrap().playing, None);
         assert_eq!(hub.resize(&screen_key(), P1080), None);
+    }
+
+    #[test]
+    fn only_a_sessions_only_consumer_is_alone() {
+        let (mut hub, world) = hub();
+        let now = Instant::now();
+        set_window(&world, Some(Os::Normal));
+        assert!(!hub.alone(&Key::Window(77), Live), "not open");
+        hub.acquire(&window(true), P720, Live, now);
+        assert!(hub.alone(&Key::Window(77), Live));
+        assert!(!hub.alone(&Key::Window(77), Recording));
+        hub.acquire(&window(true), P720, Recording, now);
+        assert!(!hub.alone(&Key::Window(77), Live));
+        assert!(!hub.alone(&Key::Window(77), Recording));
+        hub.release(&Key::Window(77), Live);
+        assert!(hub.alone(&Key::Window(77), Recording));
     }
 
     #[test]

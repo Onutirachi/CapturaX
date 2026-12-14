@@ -140,6 +140,9 @@ and a missing screen reach every consumer. Linux portal casts stay per consumer 
 - Changes reaching the consumers: `Minimized`, `Restored`, `Gone` (window, polled every 250 ms,
   or its session's end), `Missing` (a screen's session lost: closed, the screen list read every
   1 s), `Reopened` (listed again, with its new `HMONITOR`), `Back` (its first frame).
-- `resize` opens the session again at another size with its taps (the recording's source that
-  plays at another size than listed). Session numbers come from the backend, shared with the
-  source hub's.
+- `resize` opens the session again at another size with its taps (the source that plays at
+  another size than listed), only by the consumer that opened it and while it holds it alone
+  (`alone`): another consumer planned its pipeline at the session's size, so a session two
+  consumers hold is never resized (a window with its title bar then stays at its listed size,
+  scaled with borders by the session; T046). A joiner never adopts the size or rate `Playing`
+  reports. Session numbers come from the backend, shared with the source hub's.

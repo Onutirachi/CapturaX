@@ -4,9 +4,9 @@
 //! server's input, the footer's status, the notices and the quit that ends the live first.
 //!
 //! The sources attach through [`App::live_source`] and [`App::attach_live_sources`], the live's
-//! source-attach hook: a device (T030, app/src/app/live_device.rs) and the `Input` sources of
-//! `live.sources` through the input hub (T030); screens and windows come with T046, System and
-//! the apps with T049. A screen chosen before T046 is refused with "No source to stream".
+//! source-attach hook: a device (T030, app/src/app/live_device.rs), a screen, window or portal
+//! cast (T046, app/src/app/screen_source.rs as the screen hub's `Live` consumer) and the `Input`
+//! sources of `live.sources` through the input hub (T030); System and the apps come with T049.
 
 use std::time::Instant;
 
@@ -16,11 +16,13 @@ use slint::Global;
 
 use super::device_source::Prepared;
 use super::live_device::LiveDevice;
+use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
 use crate::inputs::TapId;
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
 use crate::notices::EventNotice;
-use crate::recording::SourceVideo;
+use crate::recording::{self, SourceVideo, VideoChoice};
+use crate::screens::Consumer as ScreenConsumer;
 use crate::stats::{LiveClock, LiveSample, RecordPlan};
 use crate::ui::{Category, Prefs, Stream};
 
@@ -70,6 +72,13 @@ pub struct Lives {
     pub(super) lower: Option<live::Lower>,
     /// The device the live holds in the source hub.
     pub(super) device: Option<LiveDevice>,
+    /// The screen, window or portal cast the live holds (T046).
+    pub(super) screen: Option<HeldScreen>,
+    /// The window picked for the live in this run, never saved (FR-007, recording FR-014); set
+    /// by the Source category's Windows tab (T047).
+    pub(super) window: Option<u64>,
+    /// Where the last Go live was asked: a start that waits for its source comes back with it.
+    pub(super) from: GoFrom,
     /// The live's taps of the Audio list's inputs, with their index in the mix.
     inputs: Vec<(usize, TapId)>,
     /// The input ids the running pipeline mixes, in mix order: a volume reaches its source by
@@ -110,17 +119,19 @@ impl App {
 
     /// **Go live**, the Live key or a notice's **Try again** (FR-019, FR-033): the source is
     /// chosen now, with the saved choices; a start or a live under way takes the event as is (the
-    /// key cancels or stops it). A device that opens for the live comes back here once it plays;
-    /// meanwhile the Live key cancels and the other buttons are ignored.
+    /// key cancels or stops it). A source that opens for the live (a device, a screen, a window,
+    /// a cast) comes back here once it gives frames; meanwhile the Live key cancels and the
+    /// other buttons are ignored.
     pub(super) fn go_live(&mut self, from: GoFrom) {
-        if self.live_device_waiting() {
+        if self.live_source_waiting() {
             if from == GoFrom::Hotkey {
                 self.cancel_live_wait();
             }
             return;
         }
         let source = if self.lives.machine.is_idle() {
-            self.lives.video = match self.live_source(from) {
+            self.lives.from = from;
+            self.lives.video = match self.live_source() {
                 Prepared::Ready(video) => Some(video),
                 Prepared::Waiting => {
                     self.show_live();
@@ -136,15 +147,81 @@ impl App {
     }
 
     /// The source-attach hook's video: the chosen source's size, rate, format and range, held for
-    /// the live; `Waiting` while a device opens. Screens and windows come with T046.
-    fn live_source(&mut self, from: GoFrom) -> Prepared {
-        match self.store.get().live.source {
-            settings::RecordSource::Device => self.prepare_live_device(from),
-            settings::RecordSource::Screen => {
-                log::info!("live: screens come with T046");
+    /// the live (another kind held before released); `Waiting` while it opens. The window picked
+    /// in this run comes first, else the saved kind (`recording::video_choice`, FR-007).
+    fn live_source(&mut self) -> Prepared {
+        let settings = self.store.get();
+        let portal =
+            settings.live.source == settings::RecordSource::Screen && platform::screencast::ScreenCast::available();
+        let screens = platform::capture::screens();
+        let windows = match self.lives.window {
+            Some(_) => platform::capture::windows(),
+            None => Vec::new(),
+        };
+        match recording::video_choice(&settings.live, &screens, self.lives.window, &windows, portal) {
+            None => {
+                log::info!("live: the chosen window is gone");
                 self.release_live_device();
+                self.release_live_screen();
                 Prepared::None
             }
+            Some(VideoChoice::Device) => {
+                self.release_live_screen();
+                self.prepare_live_device()
+            }
+            Some(choice) => {
+                self.release_live_device();
+                self.prepare_live_screen(choice, &screens)
+            }
+        }
+    }
+
+    /// A screen, window or cast for the live, through the screen hub; once ready, the output
+    /// below the session's when the live's Resolution or FPS asks for one (FR-010, research R10,
+    /// R12): the session's size and rate are the live's Native.
+    fn prepare_live_screen(&mut self, choice: VideoChoice, screens: &[platform::capture::Screen]) -> Prepared {
+        let prepared = self.prepare_screen(ScreenConsumer::Live, choice, screens);
+        if let Prepared::Ready(video) = &prepared {
+            let settings = self.store.get();
+            self.lives.lower = live::lower_video(video, settings.live.resolution, settings.live.fps);
+            log::info!(
+                "live: {} in {}x{}@{}, out {:?}",
+                self.live_kind(),
+                video.width,
+                video.height,
+                video.fps,
+                self.lives.lower
+            );
+        }
+        prepared
+    }
+
+    /// A screen picked in the Source category's Screens tab (FR-007): saved as the live's
+    /// source, the picked window forgotten.
+    #[allow(dead_code)] // the Source tabs (T047)
+    pub(super) fn pick_live_screen(&mut self, path: &str) {
+        self.lives.window = None;
+        self.store.update(|s| {
+            s.live.source = settings::RecordSource::Screen;
+            s.live.screen = path.to_owned();
+        });
+    }
+
+    /// A window picked in the Windows tab: the live's source for this run, never saved (FR-007).
+    #[allow(dead_code)] // the Source tabs (T047)
+    pub(super) fn pick_live_window(&mut self, handle: u64) {
+        self.lives.window = Some(handle);
+    }
+
+    /// The `[live]` line's `src` (contracts/stats.md).
+    fn live_kind(&self) -> &'static str {
+        self.screen_kind(ScreenConsumer::Live).unwrap_or("device")
+    }
+
+    /// The pages show "Window minimized" over the last frame, or the live again (FR-007).
+    pub(super) fn live_set_minimized(&self, minimized: bool) {
+        if let Some((_, server)) = &self.lives.server {
+            server.set_minimized(minimized);
         }
     }
 
@@ -154,11 +231,12 @@ impl App {
     }
 
     /// The source-attach hook: the chosen video source and the Audio list's inputs feed the live
-    /// `Recorder` just built (`OpenSources`, and again after a restart): the device's tap, and
-    /// each input of [`live::live_inputs`] through the input hub, shared with the preview and the
-    /// recording (research R12). System and the apps come with T049.
+    /// `Recorder` just built (`OpenSources`, and again after a restart): the device's or the
+    /// screen's tap, and each input of [`live::live_inputs`] through the input hub, shared with
+    /// the preview and the recording (research R12). System and the apps come with T049.
     fn attach_live_sources(&mut self) {
         self.attach_live_device();
+        self.attach_live_screen();
         self.drop_live_inputs();
         let settings = self.store.get();
         let (Some(running), Some(sound)) = (&self.lives.running, &mut self.sound) else {
@@ -227,6 +305,7 @@ impl App {
     fn release_live_sources(&mut self) {
         self.drop_live_inputs();
         self.release_live_device();
+        self.release_live_screen();
     }
 
     /// Hands an event to the live's state machine and runs its commands; an event a command gives
@@ -246,7 +325,7 @@ impl App {
                 events.push_back(Event::Ended);
             }
         }
-        if self.lives.machine.is_idle() && self.lives.running.is_none() && !self.live_device_waiting() {
+        if self.lives.machine.is_idle() && self.lives.running.is_none() && !self.live_source_waiting() {
             self.release_live_sources();
             self.lives.video = None;
         }
@@ -364,7 +443,10 @@ impl App {
         self.lives.serial += 1;
         let serial = self.lives.serial;
         let proxy = self.proxy.clone();
-        let stats = self.options.stats.then(|| (RecordPlan::new("device", &plan), None));
+        let stats = self
+            .options
+            .stats
+            .then(|| (RecordPlan::new(self.live_kind(), &plan), None));
         match Recorder::start(plan, move |event| {
             let _ = proxy.send_event(UserEvent::LiveRecorder { serial, event });
         }) {
@@ -504,7 +586,7 @@ impl App {
         let stream = Stream::get(&self.ui.app);
         let machine = &self.lives.machine;
         stream.set_live(machine.is_live());
-        stream.set_starting(machine.is_starting() || self.live_device_waiting());
+        stream.set_starting(machine.is_starting() || self.live_source_waiting());
         let status = machine.status(Instant::now());
         if let Some(status) = status {
             stream.set_elapsed(crate::recording::elapsed_text(status.elapsed).into());
@@ -534,7 +616,7 @@ impl App {
     pub(super) fn tick_live(&mut self, now: Instant) {
         if self.live_device_wait_until().is_some_and(|at| now >= at) {
             log::warn!("live: the device did not play in time");
-            self.live_device_not_playing();
+            self.live_source_not_playing();
         }
         let machine = &self.lives.machine;
         let due = [machine.start_by(), machine.quit_by()].into_iter().flatten().min();

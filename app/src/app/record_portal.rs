@@ -137,7 +137,9 @@ impl App {
         self.portal.shown = shown;
         if shown {
             let token = self.store.get().recording.portal_token.clone();
-            let free = self.portal.open.is_none() && self.portal.asking.is_none() && self.screen_kind().is_none();
+            let free = self.portal.open.is_none()
+                && self.portal.asking.is_none()
+                && self.screen_kind(crate::screens::Consumer::Recording).is_none();
             if free && self.portal.card.is_none() && !token.is_empty() && !self.portal.restored {
                 self.portal.restored = true;
                 log::info!("record panel: restoring the saved screen sharing for its card");

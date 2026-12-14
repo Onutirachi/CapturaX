@@ -8,6 +8,12 @@
 //! the window and the missing screen and tells the recording what changed. A portal cast is the
 //! recording's own (R12: casts are not shared).
 //!
+//! The live's screen or window (direct link T046) is the same hook for the hub's `Live` consumer:
+//! held from Go live until the live ends, Go live waiting for it as Start does. A session the
+//! recording opened at another size is the live's source, scaled in the live's pipeline (R10);
+//! minimized and restored reach the pages, a closed window ends the live, a missing screen holds
+//! the last frame; on Linux the live has its own cast from its own token.
+//!
 //! Start waits for the source: the portal's answer (Linux), the session's `Playing` (at most
 //! [`OPEN_WAIT`]), then its first frame (at most [`FRAME_WAIT`]: a static window may give none
 //! for seconds, research R7), so the file does not begin with seconds of nothing. The plan's size
@@ -29,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::screencast::{Cast, CastEvent, CastKind, ScreenCast};
-use record::pipeline::{InputMemory, VideoInput};
+use record::pipeline::{InputMemory, Recorder, VideoInput};
 use winit::event_loop::EventLoopProxy;
 
 use super::device_source::{Prepared, TAP_DEPTH};
@@ -37,6 +43,7 @@ use super::record_portal::OpenCast;
 use super::screen_sessions::{OnBuffer, ScreenSessions};
 use super::view::{Shows, ViewSink, Viewed};
 use super::{App, UserEvent};
+use crate::live;
 use crate::recording::{self, Event, Refusal, ShownName, VideoChoice};
 use crate::screens::{self, Acquired, Change, Consumer, Slot, What, WindowState};
 
@@ -152,6 +159,8 @@ pub struct HeldScreen {
     choices: (Option<u32>, Option<u32>),
     /// The session already opened again at the size `Playing` gave.
     resized: bool,
+    /// The session is another consumer's: its size is this source's, never reopened.
+    joined: bool,
     /// The portal's open session.
     open: Option<Open>,
     /// The open session's number: its events and frames carry it.
@@ -190,6 +199,7 @@ impl HeldScreen {
             memory,
             choices,
             resized: false,
+            joined: false,
             open: None,
             number: 0,
             sink: Arc::new(Mutex::new(None)),
@@ -321,12 +331,53 @@ impl HeldScreen {
     }
 }
 
+/// A consumer's name in the log.
+fn who(consumer: Consumer) -> &'static str {
+    match consumer {
+        Consumer::Recording => "recording",
+        Consumer::Live => "live",
+    }
+}
+
 impl App {
-    /// The source-attach hook's video for a screen, window or portal cast: held for the
-    /// recording; `Ready` once it gives frames (or plays without one for [`FRAME_WAIT`]),
-    /// `Waiting` until then. `screens` is the list just read.
-    pub(super) fn prepare_screen(&mut self, choice: VideoChoice, screens: &[platform::capture::Screen]) -> Prepared {
+    /// Where the screen, window or cast `consumer` holds is kept.
+    fn held_slot(&mut self, consumer: Consumer) -> &mut Option<HeldScreen> {
+        match consumer {
+            Consumer::Recording => &mut self.recordings.screen,
+            Consumer::Live => &mut self.lives.screen,
+        }
+    }
+
+    /// The screen, window or cast `consumer` holds.
+    fn held(&self, consumer: Consumer) -> Option<&HeldScreen> {
+        match consumer {
+            Consumer::Recording => self.recordings.screen.as_ref(),
+            Consumer::Live => self.lives.screen.as_ref(),
+        }
+    }
+
+    /// The source-attach hook's video for a screen, window or portal cast: held for `consumer`
+    /// (the recording, or the live: direct link T046); `Ready` once it gives frames (or plays
+    /// without one for [`FRAME_WAIT`]), `Waiting` until then. `screens` is the list just read.
+    /// The live's portal cast comes from its own token (research R12); without one nothing is
+    /// picked for the live (the Stream panel's Choose, T047).
+    pub(super) fn prepare_screen(
+        &mut self,
+        consumer: Consumer,
+        choice: VideoChoice,
+        screens: &[platform::capture::Screen],
+    ) -> Prepared {
         let settings = self.store.get();
+        let (title_bar, choices, token) = match consumer {
+            Consumer::Recording => {
+                let r = &settings.recording;
+                (r.title_bar, (r.resolution, r.fps), r.portal_token.clone())
+            }
+            Consumer::Live => {
+                let l = &settings.live;
+                (l.title_bar, (l.resolution, l.fps), l.portal_token.clone())
+            }
+        };
         let (target, name, size, memory) = match &choice {
             VideoChoice::Device => return Prepared::None,
             VideoChoice::Screen(screen) => (
@@ -345,7 +396,7 @@ impl App {
             VideoChoice::Window(window) => (
                 Target::Screen(screens::Source::Window {
                     handle: window.handle,
-                    title_bar: settings.recording.title_bar,
+                    title_bar,
                 }),
                 recording::window_name(window),
                 (window.width, window.height, recording::window_fps(window, screens)),
@@ -358,20 +409,20 @@ impl App {
                 InputMemory::System,
             ),
         };
-        if let Some(held) = &self.recordings.screen {
+        if let Some(held) = self.held(consumer) {
             if held.target.same(&target) {
                 return match held.stage {
                     Stage::Ready => Prepared::Ready(held.video()),
                     _ => Prepared::Waiting,
                 };
             }
-            self.release_screen();
+            self.release_held_screen(consumer);
         }
-        let choices = (settings.recording.resolution, settings.recording.fps);
+        let who = who(consumer);
         let mut held = HeldScreen::new(target, name, size, memory, choices);
         let out = held.video();
         log::info!(
-            "recording: opening {:?} ({}x{}@{}) at {}x{}@{}",
+            "{who}: opening {:?} ({}x{}@{}) at {}x{}@{}",
             held.target,
             held.width,
             held.height,
@@ -384,7 +435,9 @@ impl App {
             Target::Screen(source) => source.clone(),
             Target::Portal => {
                 // The Screen or window tab's stream, when it shows the card: no second session.
-                if let Some(open) = self.take_panel_cast() {
+                if consumer == Consumer::Recording
+                    && let Some(open) = self.take_panel_cast()
+                {
                     let OpenCast { serial, cast, stream } = open;
                     held.cast_serial = serial;
                     held.cast = Some(cast);
@@ -392,12 +445,20 @@ impl App {
                     self.recordings.screen = Some(held);
                     return Prepared::Waiting;
                 }
-                let token = settings.recording.portal_token.clone();
                 if token.is_empty() {
-                    // The picker is the tab's: the panel shows it instead of starting (FR-035).
-                    log::info!("recording: no portal token; showing the Screen or window tab");
-                    self.show_cast_tab();
-                    return Prepared::Waiting;
+                    return match consumer {
+                        Consumer::Recording => {
+                            // The picker is the tab's: the panel shows it instead of starting
+                            // (FR-035).
+                            log::info!("recording: no portal token; showing the Screen or window tab");
+                            self.show_cast_tab();
+                            Prepared::Waiting
+                        }
+                        Consumer::Live => {
+                            log::info!("live: no portal token; nothing picked for the live");
+                            Prepared::None
+                        }
+                    };
                 }
                 held.cast_serial = self.sources.next_number();
                 let (serial, proxy) = (held.cast_serial, self.proxy.clone());
@@ -407,23 +468,24 @@ impl App {
                         event: Handed::new(event),
                     });
                 }));
-                self.recordings.screen = Some(held);
+                *self.held_slot(consumer) = Some(held);
                 return Prepared::Waiting;
             }
         };
         let key = source.key();
         let now = Instant::now();
-        let prepared = match self.screens.acquire(&source, held.size(), Consumer::Recording, now) {
+        let prepared = match self.screens.acquire(&source, held.size(), consumer, now) {
             Acquired::Opened { number } => {
                 held.number = number;
                 held.stage = Stage::Opening(now + OPEN_WAIT);
                 Prepared::Waiting
             }
             Acquired::Joined { number, size, seen } => {
-                // The live's session: its size is the recording's source, never reopened.
+                // The other consumer's session: its size is this one's source, never reopened
+                // (research R12).
                 held.number = number;
                 (held.width, held.height, held.fps) = (size.width, size.height, size.fps);
-                (held.choices, held.resized) = ((None, None), true);
+                (held.choices, held.resized, held.joined) = ((None, None), true, true);
                 if seen.first_frame {
                     held.stage = Stage::Ready;
                     Prepared::Ready(held.video())
@@ -437,33 +499,37 @@ impl App {
             }
         };
         self.screens
-            .tap(&key, Consumer::Recording, Slot::Feed, OnBuffer::Feed(held.on_buffer()));
-        self.recordings.screen = Some(held);
+            .tap(&key, consumer, Slot::Feed, OnBuffer::Feed(held.on_buffer()));
+        *self.held_slot(consumer) = Some(held);
         prepared
     }
 
     /// Whether Start waits for the screen, window or cast.
     pub(super) fn screen_waiting(&self) -> bool {
-        self.recordings
-            .screen
-            .as_ref()
+        self.held(Consumer::Recording)
             .is_some_and(|held| held.stage != Stage::Ready)
     }
 
-    /// The `[record]` line's `src` for a held screen, window or cast (contracts/stats.md).
-    pub(super) fn screen_kind(&self) -> Option<&'static str> {
-        Some(match self.recordings.screen.as_ref()?.target {
+    /// Whether Go live waits for the screen, window or cast.
+    pub(super) fn live_screen_waiting(&self) -> bool {
+        self.held(Consumer::Live).is_some_and(|held| held.stage != Stage::Ready)
+    }
+
+    /// The stats line's `src` for the screen, window or cast `consumer` holds (contracts/stats.md).
+    pub(super) fn screen_kind(&self, consumer: Consumer) -> Option<&'static str> {
+        Some(match self.held(consumer)?.target {
             Target::Screen(screens::Source::Monitor { .. }) => "screen",
             Target::Screen(screens::Source::Window { .. }) => "window",
             Target::Portal => "portal",
         })
     }
 
-    /// The `[record]` line's tap drops of the held session (a screen's across its reopens).
-    pub(super) fn screen_tap_dropped(&self) -> Option<u64> {
-        let held = self.recordings.screen.as_ref()?;
+    /// The stats line's tap drops of the session `consumer` holds (a screen's across its
+    /// reopens).
+    pub(super) fn screen_tap_dropped(&self, consumer: Consumer) -> Option<u64> {
+        let held = self.held(consumer)?;
         Some(match held.target.key() {
-            Some(key) => self.screens.tap_dropped(&key, Consumer::Recording, Slot::Feed),
+            Some(key) => self.screens.tap_dropped(&key, consumer, Slot::Feed),
             None => held.open.as_ref().map_or(0, |open| open.tap.dropped()),
         })
     }
@@ -479,20 +545,65 @@ impl App {
         }
     }
 
-    /// Feeds the recorder just built: the session's tap pushes into its video from now on. A
-    /// source that gave no frame yet (a window minimized at Start) begins with a black frame,
-    /// pushed first so a frame arriving meanwhile comes after it (FR-013).
-    pub(super) fn attach_screen(&mut self) {
-        let (Some(running), Some(held)) = (&self.recordings.running, &self.recordings.screen) else {
+    /// Feeds `recorder`, just built for `consumer`: the session's tap pushes into its video from
+    /// now on. A source that gave no frame yet (a window minimized at Start) begins with a black
+    /// frame, pushed first so a frame arriving meanwhile comes after it (FR-013).
+    fn feed_screen(&self, consumer: Consumer, recorder: &Recorder) {
+        let Some(held) = self.held(consumer) else {
             return;
         };
         if !Self::screen_framed(&self.screens, held) {
-            match running.recorder.push_blank() {
-                Ok(()) => log::info!("recording: no frame yet; starting black"),
-                Err(e) => log::warn!("recording: no black frame: {e}"),
+            match recorder.push_blank() {
+                Ok(()) => log::info!("{}: no frame yet; starting black", who(consumer)),
+                Err(e) => log::warn!("{}: no black frame: {e}", who(consumer)),
             }
         }
-        *held.sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(running.recorder.video());
+        *held.sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(recorder.video());
+    }
+
+    /// Feeds the recorder just built.
+    pub(super) fn attach_screen(&mut self) {
+        if let Some(running) = &self.recordings.running {
+            self.feed_screen(Consumer::Recording, &running.recorder);
+        }
+    }
+
+    /// Feeds the live `Recorder` just built (at Go live and after an Apply); a window minimized
+    /// already shows "Window minimized" on the pages (FR-007).
+    pub(super) fn attach_live_screen(&self) {
+        let Some(recorder) = self.live_recorder() else {
+            return;
+        };
+        let Some(held) = self.held(Consumer::Live) else {
+            return;
+        };
+        self.feed_screen(Consumer::Live, recorder);
+        let minimized = held
+            .target
+            .key()
+            .and_then(|key| self.screens.seen(&key))
+            .is_some_and(|seen| seen.window == WindowState::Minimized);
+        self.live_set_minimized(minimized);
+    }
+
+    /// Lets `consumer`'s session and cast go.
+    fn release_held_screen(&mut self, consumer: Consumer) {
+        match consumer {
+            Consumer::Recording => self.release_screen(),
+            Consumer::Live => self.release_live_screen(),
+        }
+    }
+
+    /// Takes `consumer`'s screen, window or cast out: its tap stops pushing, it leaves the hub,
+    /// and a portal session still alive is returned.
+    fn take_held_screen(&mut self, consumer: Consumer) -> Option<Option<OpenCast>> {
+        let held = self.held_slot(consumer).take()?;
+        log::info!("{}: {:?} released", who(consumer), held.target);
+        *held.sink.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(key) = held.target.key() {
+            self.screens.release(&key, consumer);
+        }
+        Some(held.close())
     }
 
     /// Lets the session and the cast go: before the end of stream (the tap pushes nothing after
@@ -502,36 +613,54 @@ impl App {
             return;
         }
         self.end_view();
-        let Some(held) = self.recordings.screen.take() else {
-            return;
-        };
-        log::info!("recording: {:?} released", held.target);
-        *held.sink.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if let Some(key) = held.target.key() {
-            self.screens.release(&key, Consumer::Recording);
-        }
-        if let Some(open) = held.close() {
+        if let Some(Some(open)) = self.take_held_screen(Consumer::Recording) {
             self.give_back_cast(open);
         }
     }
 
-    /// Start cannot have its source: refused with "No source to record".
-    fn screen_not_ready(&mut self) {
-        self.release_screen();
-        self.recording_event(Event::Start(Err(Refusal::NoSource)));
+    /// The live's screen, window or cast let go: at the end, and when a start does not go live.
+    pub(super) fn release_live_screen(&mut self) {
+        if let Some(open) = self.take_held_screen(Consumer::Live) {
+            // No panel keeps the live's portal session yet (the Stream panel's tab, T047).
+            if let Some(open) = open {
+                open.close();
+            }
+            self.lives.lower = None;
+        }
     }
 
-    /// The source went away while a recording starts or runs: a window closed, a screen left,
-    /// the portal's stream ended.
-    fn screen_gone(&mut self) {
-        let Some(held) = &self.recordings.screen else {
+    /// `consumer` cannot have its source: "No source to record" or "No source to stream".
+    fn screen_not_ready(&mut self, consumer: Consumer) {
+        match consumer {
+            Consumer::Recording => {
+                self.release_screen();
+                self.recording_event(Event::Start(Err(Refusal::NoSource)));
+            }
+            Consumer::Live => self.live_source_not_playing(),
+        }
+    }
+
+    /// The source went away while `consumer` starts or runs: a window closed, a screen left, the
+    /// portal's stream ended.
+    fn screen_gone(&mut self, consumer: Consumer) {
+        let Some(held) = self.held(consumer) else {
             return;
         };
         if held.stage != Stage::Ready {
-            log::warn!("recording: {:?} gone before it gave frames", held.target);
-            self.screen_not_ready();
+            log::warn!("{}: {:?} gone before it gave frames", who(consumer), held.target);
+            self.screen_not_ready(consumer);
             return;
         }
+        match consumer {
+            Consumer::Recording => self.recording_screen_gone(),
+            Consumer::Live => self.live_screen_gone(),
+        }
+    }
+
+    fn recording_screen_gone(&mut self) {
+        let Some(held) = &self.recordings.screen else {
+            return;
+        };
         if self.recordings.machine.is_idle() {
             self.release_screen();
             return;
@@ -553,7 +682,33 @@ impl App {
         }
     }
 
-    /// An event of screen session `number`: the hub's (a screen or window) or the portal's.
+    /// The live's source went away (FR-007): a closed window ends the live ("Window closed"), the
+    /// portal's stop too ("Sharing stopped"); a screen that leaves is missing: the feeder repeats
+    /// the last frame and the hub opens it again when it is listed.
+    fn live_screen_gone(&mut self) {
+        let Some(held) = &self.lives.screen else {
+            return;
+        };
+        if self.lives.machine.is_idle() {
+            self.release_live_screen();
+            return;
+        }
+        match held.target {
+            Target::Screen(screens::Source::Window { .. }) => {
+                log::info!("live: the window closed");
+                self.live_event(live::Event::WindowClosed);
+            }
+            Target::Portal => {
+                log::info!("live: the sharing stopped");
+                self.live_event(live::Event::SharingStopped);
+            }
+            Target::Screen(screens::Source::Monitor { .. }) => {
+                log::warn!("live: {:?} missing; the last frame holds", held.target);
+            }
+        }
+    }
+
+    /// An event of screen session `number`: the hub's (a screen or window) or a portal's.
     pub(super) fn screen_event(&mut self, number: u64, event: ScreenEvent) {
         if self.screens.key_of(number).is_some() {
             match &event {
@@ -576,76 +731,114 @@ impl App {
                 }
             }
         }
-        let Some(held) = self.recordings.screen.as_mut().filter(|held| held.number == number) else {
-            log::debug!("recording: {event:?} of a screen session it does not hold left out");
-            return;
-        };
-        match event {
-            ScreenEvent::Playing { width, height, fps } => {
-                log::info!("recording: session {number} plays {width}x{height}@{fps}");
-                let Stage::Opening(_) = held.stage else {
-                    return;
-                };
-                let own = recording::screen_video(width, height, fps, held.memory);
-                let key = held.target.key();
-                let seen = key.as_ref().and_then(|key| self.screens.seen(key));
-                // A minimized window's capture is only its caption: its restored size is kept.
-                let minimized = seen.is_some_and(|seen| seen.window == WindowState::Minimized);
-                if width > 0
-                    && height > 0
-                    && (own.width, own.height) != (held.width, held.height)
-                    && !held.resized
-                    && !minimized
-                {
-                    log::info!(
-                        "recording: the source is {}x{}, not {}x{}: opening it at its size",
-                        own.width,
-                        own.height,
-                        held.width,
-                        held.height
-                    );
-                    (held.width, held.height, held.resized) = (own.width, own.height, true);
-                    match &key {
-                        Some(key) => {
-                            if let Some(number) = self.screens.resize(key, held.size()) {
-                                held.number = number;
-                            }
-                        }
-                        None => {
-                            let number = self.sources.next_number();
-                            held.open_portal(number, &self.proxy);
-                        }
-                    }
-                    held.stage = Stage::Opening(Instant::now() + OPEN_WAIT);
-                    return;
+        let holders: Vec<Consumer> = [Consumer::Recording, Consumer::Live]
+            .into_iter()
+            .filter(|&consumer| self.held(consumer).is_some_and(|held| held.number == number))
+            .collect();
+        if holders.is_empty() {
+            log::debug!("screens: {event:?} of a session no one holds left out");
+        }
+        for consumer in holders {
+            match event.clone() {
+                ScreenEvent::Playing { width, height, fps } => {
+                    log::info!("{}: session {number} plays {width}x{height}@{fps}", who(consumer));
+                    self.screen_playing(consumer, (width, height, fps));
                 }
-                if fps > 0 {
-                    held.fps = fps;
+                ScreenEvent::Lost => self.screen_gone(consumer),
+                ScreenEvent::Error(text) => {
+                    log::warn!("{}: session {number}: {text}", who(consumer));
+                    self.screen_gone(consumer);
                 }
-                if Self::screen_framed(&self.screens, held) {
-                    self.screen_ready();
-                } else {
-                    held.stage = Stage::Framing(Instant::now() + FRAME_WAIT);
-                }
-            }
-            ScreenEvent::Lost => self.screen_gone(),
-            ScreenEvent::Error(text) => {
-                log::warn!("recording: session {number}: {text}");
-                self.screen_gone();
             }
         }
     }
 
-    /// The first frame of screen session `number`: Start goes on, or the missing screen is back.
+    /// The session `consumer` holds plays at the source's own size: Start (or Go live) goes on,
+    /// once the first frame came.
+    fn screen_playing(&mut self, consumer: Consumer, own: (u32, u32, u32)) {
+        let Some(mut held) = self.held_slot(consumer).take() else {
+            return;
+        };
+        let ready = self.held_playing(consumer, &mut held, own);
+        *self.held_slot(consumer) = Some(held);
+        if ready {
+            self.screen_ready(consumer);
+        }
+    }
+
+    /// [`Self::screen_playing`] on the held source taken out of its slot; whether it is ready.
+    /// The session opens again at the size `Playing` gave, once, when the consumer opened it
+    /// and holds it alone (another consumer planned its pipeline at the session's size): not
+    /// for a minimized window, whose capture is only its caption.
+    fn held_playing(
+        &mut self,
+        consumer: Consumer,
+        held: &mut HeldScreen,
+        (width, height, fps): (u32, u32, u32),
+    ) -> bool {
+        let Stage::Opening(_) = held.stage else {
+            return false;
+        };
+        if !held.joined {
+            let own = recording::screen_video(width, height, fps, held.memory);
+            let key = held.target.key();
+            let seen = key.as_ref().and_then(|key| self.screens.seen(key));
+            let minimized = seen.is_some_and(|seen| seen.window == WindowState::Minimized);
+            let alone = key.as_ref().is_none_or(|key| self.screens.alone(key, consumer));
+            if width > 0
+                && height > 0
+                && (own.width, own.height) != (held.width, held.height)
+                && !held.resized
+                && !minimized
+                && alone
+            {
+                log::info!(
+                    "{}: the source is {}x{}, not {}x{}: opening it at its size",
+                    who(consumer),
+                    own.width,
+                    own.height,
+                    held.width,
+                    held.height
+                );
+                (held.width, held.height, held.resized) = (own.width, own.height, true);
+                match &key {
+                    Some(key) => {
+                        if let Some(number) = self.screens.resize(key, held.size()) {
+                            held.number = number;
+                        }
+                    }
+                    None => {
+                        let number = self.sources.next_number();
+                        held.open_portal(number, &self.proxy);
+                    }
+                }
+                held.stage = Stage::Opening(Instant::now() + OPEN_WAIT);
+                return false;
+            }
+            // A joined session hands over at its own rate, kept.
+            if fps > 0 {
+                held.fps = fps;
+            }
+        }
+        if Self::screen_framed(&self.screens, held) {
+            true
+        } else {
+            held.stage = Stage::Framing(Instant::now() + FRAME_WAIT);
+            false
+        }
+    }
+
+    /// The first frame of screen session `number`: Start or Go live goes on, or the missing
+    /// screen is back.
     pub(super) fn screen_frame(&mut self, number: u64) {
         let back = self.screens.first_frame(number);
-        if self
-            .recordings
-            .screen
-            .as_ref()
-            .is_some_and(|held| held.number == number && matches!(held.stage, Stage::Framing(_)))
-        {
-            self.screen_ready();
+        for consumer in [Consumer::Recording, Consumer::Live] {
+            if self
+                .held(consumer)
+                .is_some_and(|held| held.number == number && matches!(held.stage, Stage::Framing(_)))
+            {
+                self.screen_ready(consumer);
+            }
         }
         if let Some(change) = back {
             self.screen_changed(change);
@@ -657,8 +850,7 @@ impl App {
         for consumer in &change.consumers {
             match consumer {
                 Consumer::Recording => self.recording_screen_changed(&change),
-                // The live's source (T046).
-                Consumer::Live => {}
+                Consumer::Live => self.live_screen_changed(&change),
             }
         }
     }
@@ -685,7 +877,7 @@ impl App {
                 );
                 self.view_changed();
             }
-            What::Gone | What::Missing => self.screen_gone(),
+            What::Gone | What::Missing => self.screen_gone(Consumer::Recording),
             What::Reopened { number } => {
                 held.number = number;
                 self.view_changed();
@@ -700,86 +892,133 @@ impl App {
         }
     }
 
-    /// The source gives frames (or played long enough without one): Start comes again.
-    fn screen_ready(&mut self) {
-        let Some(held) = &mut self.recordings.screen else {
+    /// A change of the live's screen or window (FR-007): minimized and restored reach the pages
+    /// ("Window minimized" over the last frame, the feeder repeating it); closed or missing as
+    /// [`Self::live_screen_gone`].
+    fn live_screen_changed(&mut self, change: &Change) {
+        let Some(held) = self
+            .lives
+            .screen
+            .as_mut()
+            .filter(|held| held.target.key().as_ref() == Some(&change.key))
+        else {
+            return;
+        };
+        match change.what {
+            What::Minimized | What::Restored => {
+                let minimized = change.what == What::Minimized;
+                log::info!(
+                    "live: the window is {}",
+                    if minimized { "minimized" } else { "restored" }
+                );
+                self.live_set_minimized(minimized);
+            }
+            What::Gone | What::Missing => self.screen_gone(Consumer::Live),
+            What::Reopened { number } => held.number = number,
+            What::Back => log::info!("live: {:?} back", held.target),
+        }
+    }
+
+    /// The source gives frames (or played long enough without one): Start or Go live comes
+    /// again.
+    fn screen_ready(&mut self, consumer: Consumer) {
+        let Some(held) = self.held_slot(consumer).as_mut() else {
             return;
         };
         held.stage = Stage::Ready;
         let out = held.video();
         log::info!(
-            "recording: {:?} ready at {}x{}@{}",
+            "{}: {:?} ready at {}x{}@{}",
+            who(consumer),
             held.target,
             out.width,
             out.height,
             out.fps
         );
-        self.start_recording();
+        match consumer {
+            Consumer::Recording => self.start_recording(),
+            Consumer::Live => self.go_live(self.lives.from),
+        }
     }
 
-    /// An event of the portal session `serial` (Linux).
+    /// An event of the portal session `serial` (Linux), the recording's or the live's.
     pub(super) fn cast_event(&mut self, serial: u64, event: CastEvent) {
-        let Some(held) = self
-            .recordings
-            .screen
-            .as_mut()
-            .filter(|held| held.cast.is_some() && held.cast_serial == serial)
-        else {
-            log::debug!("recording: {event:?} of an old portal session left out");
+        let Some(consumer) = [Consumer::Recording, Consumer::Live].into_iter().find(|&consumer| {
+            self.held(consumer)
+                .is_some_and(|held| held.cast.is_some() && held.cast_serial == serial)
+        }) else {
+            log::debug!("screens: {event:?} of an old portal session left out");
             return;
         };
+        let who = who(consumer);
         match event {
             CastEvent::Started { cast, token } => {
                 log::info!(
-                    "recording: the portal shares {:?} node {} ({}x{})",
+                    "{who}: the portal shares {:?} node {} ({}x{})",
                     cast.kind,
                     cast.node,
                     cast.width,
                     cast.height
                 );
                 if let Some(token) = token {
-                    self.store.update(|s| s.recording.portal_token = token);
+                    self.store.update(|s| match consumer {
+                        Consumer::Recording => s.recording.portal_token = token,
+                        Consumer::Live => s.live.portal_token = token,
+                    });
                 }
-                let number = self.sources.next_number();
-                held.stream_from(cast, number, &self.proxy);
+                let (number, proxy) = (self.sources.next_number(), self.proxy.clone());
+                if let Some(held) = self.held_slot(consumer).as_mut() {
+                    held.stream_from(cast, number, &proxy);
+                }
             }
             CastEvent::Cancelled => {
-                log::info!("recording: the portal's picker was closed; not recording");
-                self.release_screen();
+                log::info!("{who}: the portal's picker was closed");
+                match consumer {
+                    Consumer::Recording => self.release_screen(),
+                    Consumer::Live => self.cancel_live_wait(),
+                }
             }
             CastEvent::Closed => {
-                held.cast_ended = true;
-                self.screen_gone();
+                if let Some(held) = self.held_slot(consumer).as_mut() {
+                    held.cast_ended = true;
+                }
+                self.screen_gone(consumer);
             }
             CastEvent::Unavailable => {
-                log::warn!("recording: no screen sharing portal");
-                self.screen_not_ready();
+                log::warn!("{who}: no screen sharing portal");
+                self.screen_not_ready(consumer);
             }
             CastEvent::Failed(text) => {
-                log::warn!("recording: the portal failed: {text}");
-                self.screen_not_ready();
+                log::warn!("{who}: the portal failed: {text}");
+                self.screen_not_ready(consumer);
             }
         }
     }
 
-    /// The hub's window checks and missing screens, and Start's limits (from `about_to_wait`).
+    /// The hub's window checks and missing screens, and Start's and Go live's limits (from
+    /// `about_to_wait`).
     pub(super) fn tick_screen(&mut self, now: Instant) {
         for change in self.screens.tick(now) {
             self.screen_changed(change);
         }
-        let Some(held) = &self.recordings.screen else {
-            return;
-        };
-        match held.stage {
-            Stage::Opening(at) if now >= at => {
-                log::warn!("recording: {:?} did not play within {OPEN_WAIT:?}", held.target);
-                self.screen_not_ready();
+        for consumer in [Consumer::Recording, Consumer::Live] {
+            let Some(held) = self.held(consumer) else {
+                continue;
+            };
+            match held.stage {
+                Stage::Opening(at) if now >= at => {
+                    log::warn!("{}: {:?} did not play within {OPEN_WAIT:?}", who(consumer), held.target);
+                    self.screen_not_ready(consumer);
+                }
+                Stage::Framing(at) if now >= at => {
+                    log::info!(
+                        "{}: no frame within {FRAME_WAIT:?}; starting without one",
+                        who(consumer)
+                    );
+                    self.screen_ready(consumer);
+                }
+                _ => {}
             }
-            Stage::Framing(at) if now >= at => {
-                log::info!("recording: no frame within {FRAME_WAIT:?}; starting without one");
-                self.screen_ready();
-            }
-            _ => {}
         }
     }
 
@@ -826,11 +1065,16 @@ impl App {
 
     /// When [`Self::tick_screen`] has something to do.
     pub(super) fn screen_wake(&self) -> Option<Instant> {
-        let limit = self.recordings.screen.as_ref().and_then(|held| match held.stage {
-            Stage::Opening(at) | Stage::Framing(at) => Some(at),
-            Stage::Casting | Stage::Ready => None,
-        });
-        [limit, self.screens.wake()].into_iter().flatten().min()
+        let limit = |consumer| {
+            self.held(consumer).and_then(|held| match held.stage {
+                Stage::Opening(at) | Stage::Framing(at) => Some(at),
+                Stage::Casting | Stage::Ready => None,
+            })
+        };
+        [limit(Consumer::Recording), limit(Consumer::Live), self.screens.wake()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 }
 

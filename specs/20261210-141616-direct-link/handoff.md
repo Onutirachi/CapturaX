@@ -13,10 +13,51 @@ viewer commit after it; the two cover four tasks because several files mix them.
 (SC-001 on Windows, 2026-12-14) passed and is committed (2ff3250). T043's CachyOS part ran the same
 day with a simulated capture device (maintainer's choice: the ezcap stayed on Windows) and passed;
 it found T084 (the port refused for a minute after Stop on Linux), fixed. **T043 is done; US1 is
-complete.** US2 started: T044 (the screen hub's pure core) and T045 (the hub in the app) are
-done. Next: T046 (the live's screen and window source).
+complete.** US2 started: T044 (the screen hub's pure core), T045 (the hub in the app) and T046
+(the live's screen and window source) are done. Next: T047 (the Source tabs).
 
-## Done in this session (2026-12-14, US2: T045)
+## Done in this session (2026-12-14, US2: T046)
+
+- screen_source.rs is consumer-generic: `HeldScreen` serves `Consumer::Recording`
+  (`recordings.screen`) and `Consumer::Live` (`lives.screen`); `prepare_screen(consumer, …)`,
+  `screen_kind(consumer)`, `screen_tap_dropped(consumer)`; Playing, first frame, the hub's
+  changes, the portal's events and Start's/Go live's limits reach whichever consumer holds the
+  number. Consumer-specific ends: ready → `start_recording` / `go_live(lives.from)`; not ready →
+  "No source to record" / `live_source_not_playing` ("No source to stream"); gone → the
+  recording's events / the live's `WindowClosed`, `SharingStopped`, a missing screen only logged
+  (the feeder repeats the last frame); Minimized/Restored → `live_set_minimized` (also read at
+  every attach, so a window minimized at Go live shows it; a black first frame as the recording).
+- streamer.rs `live_source()` uses `recording::video_choice` (now generic over `SavedSource`,
+  from `settings::Recording` or `settings::Live`): `lives.window` (picked in this run) first,
+  else `live.source`/`live.screen`; the live's Native is the session's size: `live::lower_video`
+  (same rule as `lower_output`) gives `lives.lower`, so a session the recording opened bigger is
+  scaled in the live's pipeline (`input_size`, d3d12convert). `Lives.from` keeps the last Go
+  live's origin (LiveDevice's wait is now an instant); `live_source_waiting()` covers device and
+  screen (go_live, the footer's Starting…, the end's release); `cancel_live_wait` releases both.
+- Linux: the live's cast starts from `live.portal_token`; empty → "No source to stream" (the
+  Stream panel's Choose comes with T047); its token is saved on `Started`; a live portal session
+  is closed at release (no panel keeps it yet: T047 may give it to the Stream panel's card).
+- **For T047**: `pick_live_screen(path)` (saves `live.source = "screen"`, `live.screen`, forgets
+  the window) and `pick_live_window(handle)` (this run only) are ready, `allow(dead_code)` until
+  the tabs call them; `pick_stream_device` already clears `lives.window`.
+- The hub's resize (T045's open point): `Hub::alone(key, consumer)`; a session is reopened at
+  the size `Playing` gave only by its opener while alone; a joiner (`HeldScreen.joined`) never
+  adopts `Playing`'s size or rate (it used to take the source's rate: a recording joining a live's
+  60 fps session would have planned 144). data-model.md "Screen hub" updated.
+- Checked by the agent on Windows (maintainer's go, 2026-12-14; `target/t046/`, script
+  `live-screen.ps1`): live of the AOC at 720p60 alone (the live opened session 2 at 1280x720@60,
+  `[live] src=screen pushed=300/5 s tapdrop=0`); the Record key joined it ("Recording joined
+  session 2 … at 1280x720@60", the file 1280x720, 25 s) and left it ("kept for {Live}"), the live
+  went on; then the recording first at 1920x1080@144 and the live joined ("plan 1280x720@60 from
+  1920x1080", `tapdrop=0`, "Live left session 3 … kept for {Recording}"), the recording's file
+  1080p144, 57 s. The headless viewers got 403: the script's fault (PowerShell 5.1 drops the
+  empty `--data-binary ''`, so no key); fixed in the script, not rerun (the server path is US1's,
+  checked in T043). gst-discoverer reads the joined 720p60 recording as 60000/1001 (timestamps of
+  a 144 Hz screen decimated to 60; look at it in T051 if it matters). Windows (minimize, restore,
+  close) need the Windows tab: checked with T047 or in T051. 531 tests, clippy and fmt clean;
+  test config restored.
+
+## Done in the session before (2026-12-14, US2: T045)
 
 - sources.rs `Numbers` (a shared `Arc<AtomicU64>`): `sources.numbers()` hands it to the screen
   hub's backend, so hub sessions, device sessions and portal sessions never share a number.

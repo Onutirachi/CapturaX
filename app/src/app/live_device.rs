@@ -19,7 +19,7 @@ use record::pipeline::InputMemory;
 
 use super::App;
 use super::device_source::{Prepared, TAP_DEPTH};
-use crate::live::{self, Event, GoFrom};
+use crate::live::{self, Event};
 use crate::recording::SourceVideo;
 use crate::sources::{Consumer, OnBuffer};
 
@@ -29,8 +29,8 @@ const START_WAIT: Duration = Duration::from_secs(5);
 /// The device the live holds in the source hub.
 pub struct LiveDevice {
     pub id: String,
-    /// Go live waits for the session to play until then; asked from there.
-    waiting: Option<(Instant, GoFrom)>,
+    /// Go live waits for the session to play until then.
+    waiting: Option<Instant>,
     /// The session reported an error during the live; its next first frame is the device back.
     missing: bool,
 }
@@ -67,7 +67,7 @@ impl App {
     /// The source-attach hook's video for Go live: the device held for the live (a previous one
     /// released), its size, rate, format and range in use read from the hub, and the lower
     /// output when the live's Resolution or FPS asks for one (FR-010).
-    pub(super) fn prepare_live_device(&mut self, from: GoFrom) -> Prepared {
+    pub(super) fn prepare_live_device(&mut self) -> Prepared {
         let Some((device, mode, range)) = self.live_device() else {
             self.release_live_device();
             return Prepared::None;
@@ -103,7 +103,7 @@ impl App {
             }
             None => {
                 log::info!("live: waiting for {} to play", device.id);
-                held.waiting = Some((Instant::now() + START_WAIT, from));
+                held.waiting = Some(Instant::now() + START_WAIT);
                 Prepared::Waiting
             }
         }
@@ -114,33 +114,35 @@ impl App {
         self.lives.device.as_ref().is_some_and(|held| held.waiting.is_some())
     }
 
-    /// When the wait for the device to play gives up.
-    pub(super) fn live_device_wait_until(&self) -> Option<Instant> {
-        self.lives
-            .device
-            .as_ref()
-            .and_then(|held| held.waiting)
-            .map(|(at, _)| at)
+    /// Whether Go live waits for its source: a device to play, a screen, window or cast to give
+    /// frames.
+    pub(super) fn live_source_waiting(&self) -> bool {
+        self.live_device_waiting() || self.live_screen_waiting()
     }
 
-    /// The Live key while the device opens: the start is cancelled, without a notice (FR-032).
+    /// When the wait for the device to play gives up.
+    pub(super) fn live_device_wait_until(&self) -> Option<Instant> {
+        self.lives.device.as_ref().and_then(|held| held.waiting)
+    }
+
+    /// The Live key while the source opens, or the portal's picker closed: the start is
+    /// cancelled, without a notice (FR-032).
     pub(super) fn cancel_live_wait(&mut self) {
-        log::info!("live: start cancelled while the device opens");
+        log::info!("live: start cancelled while the source opens");
         self.release_live_device();
+        self.release_live_screen();
         self.show_live();
     }
 
-    /// The wait for the device to play ran out, or the device failed to open: Go live is refused
-    /// with "No source to stream" (FR-033).
-    pub(super) fn live_device_not_playing(&mut self) {
-        let from = self
-            .lives
-            .device
-            .as_ref()
-            .and_then(|held| held.waiting)
-            .map_or(GoFrom::Panel, |(_, from)| from);
+    /// The wait for the source ran out, or it failed to open: Go live is refused with "No source
+    /// to stream" (FR-033).
+    pub(super) fn live_source_not_playing(&mut self) {
         self.release_live_device();
-        self.live_event(Event::GoLive { from, source: false });
+        self.release_live_screen();
+        self.live_event(Event::GoLive {
+            from: self.lives.from,
+            source: false,
+        });
         self.show_live();
     }
 
@@ -156,10 +158,13 @@ impl App {
         }
     }
 
-    /// The frames the live's device tap dropped since it began (`[live]`'s `tapdrop`).
+    /// The frames the live's video tap dropped since it began (`[live]`'s `tapdrop`): the
+    /// device's, or the screen's across its reopens.
     pub(super) fn live_tap_dropped(&self) -> Option<u64> {
-        let held = self.lives.device.as_ref()?;
-        Some(self.sources.tap_dropped(&held.id, Consumer::Live))
+        match &self.lives.device {
+            Some(held) => Some(self.sources.tap_dropped(&held.id, Consumer::Live)),
+            None => self.screen_tap_dropped(crate::screens::Consumer::Live),
+        }
     }
 
     /// Drops the tap and releases the device: at the end, and when a start does not go live.
@@ -181,17 +186,17 @@ impl App {
         let Some(held) = self.lives.device.as_mut().filter(|held| held.id == device) else {
             return;
         };
-        if let Some((_, from)) = held.waiting {
+        if held.waiting.is_some() {
             match event {
                 SessionEvent::Playing { .. } | SessionEvent::Range(_) => {
                     if self.sources.playing(device).is_some() {
                         held.waiting = None;
-                        self.go_live(from);
+                        self.go_live(self.lives.from);
                     }
                 }
                 SessionEvent::Error(error) => {
                     log::warn!("live: {device} did not open: {error:?}");
-                    self.live_device_not_playing();
+                    self.live_source_not_playing();
                 }
                 SessionEvent::FirstFrame => {}
             }

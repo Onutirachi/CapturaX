@@ -31,8 +31,9 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
 pub const QUIET_AFTER_APPLY: Duration = Duration::from_secs(10);
 
 /// Where Go live was asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GoFrom {
+    #[default]
     Panel,
     #[cfg_attr(not(test), allow(dead_code))] // T069
     Popover,
@@ -129,10 +130,8 @@ pub enum Event {
     #[cfg_attr(not(test), allow(dead_code))] // T065
     Apply,
     /// The streamed window was closed.
-    #[cfg_attr(not(test), allow(dead_code))] // T046
     WindowClosed,
     /// The Linux portal's sharing was stopped.
-    #[cfg_attr(not(test), allow(dead_code))] // T046
     SharingStopped,
     /// The source failed (a device error), with its message.
     SourceError(String),
@@ -467,7 +466,15 @@ pub fn lower_output(running: &capture::Mode, resolution: Option<u32>, fps: Optio
         crate::stream_panel::whole_fps(running),
         record::pipeline::InputMemory::System,
     );
-    let out = crate::recording::narrowed(source, resolution, fps);
+    lower_video(&source, resolution, fps)
+}
+
+/// The live's output for a screen or window whose session hands over `source` (research R10,
+/// R12): the same rule as [`lower_output`]. A session the live opened is already at the chosen
+/// size (none then); one the recording opened at another size is scaled with borders in the
+/// live's pipeline, never up.
+pub fn lower_video(source: &SourceVideo, resolution: Option<u32>, fps: Option<u32>) -> Option<Lower> {
+    let out = crate::recording::narrowed(*source, resolution, fps);
     let lower = Lower {
         width: out.width,
         height: out.height,
@@ -1148,6 +1155,35 @@ mod tests {
         // A 59.94 device at its own rate: nothing to lower.
         let ntsc = mode(1920, 1080, (60000, 1001));
         assert_eq!(lower_output(&ntsc, None, Some(60)), None);
+    }
+
+    #[test]
+    fn a_screen_session_at_another_size_is_scaled_in_the_live_never_up() {
+        // The recording's session of a 1440p144 screen, opened at 1080p60 (research R12).
+        let session = crate::recording::screen_video(1920, 1080, 60, record::pipeline::InputMemory::D3d12);
+        // Native is the session's size and rate: nothing above it.
+        assert_eq!(lower_video(&session, None, None), None);
+        assert_eq!(lower_video(&session, Some(1440), Some(120)), None);
+        let lower = lower_video(&session, Some(720), Some(30)).unwrap();
+        assert_eq!(
+            lower,
+            Lower {
+                width: 1280,
+                height: 720,
+                fps: 30
+            }
+        );
+        // The plan takes the session's size as its input, scaled with borders (d3d12convert).
+        let encoder = Encoder {
+            codec: record::encoders::Codec::H264,
+            element: "nvh264enc",
+            vendor: record::encoders::Vendor::Nvidia,
+        };
+        let on_bytes: OnBytes = std::sync::Arc::new(|_: &[u8]| {});
+        let plan = plan(&session, Some(lower), encoder, None, Vec::new(), on_bytes);
+        assert_eq!((plan.width, plan.height, plan.fps), (1280, 720, 30));
+        assert_eq!(plan.input_size, Some((1920, 1080)));
+        assert_eq!(plan.input_memory, record::pipeline::InputMemory::D3d12);
     }
 
     #[test]

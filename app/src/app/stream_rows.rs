@@ -139,6 +139,7 @@ impl App {
             return;
         };
         let device = panel_common::device_choice(&id, self.previews_device());
+        self.lives.window = None;
         self.store.update(|s| {
             s.live.source = settings::RecordSource::Device;
             s.live.device = device;

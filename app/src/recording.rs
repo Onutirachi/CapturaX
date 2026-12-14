@@ -290,17 +290,44 @@ pub enum VideoChoice {
     Portal,
 }
 
-/// The video source at Start: the window picked in this run (`window`, never saved), else the
-/// saved kind. A saved screen that is not listed falls back to the device (FR-014); on Linux
-/// (`portal`) a saved screen is the portal's source. None when the picked window is gone
-/// ("No source to record").
-pub fn video_choice(
-    settings: &settings::Recording,
+/// A panel's saved video choice: the recording's (FR-014) or the live's (direct link FR-007).
+#[derive(Debug, Clone, Copy)]
+pub struct SavedSource<'a> {
+    pub source: settings::RecordSource,
+    /// A monitor device path.
+    pub screen: &'a str,
+}
+
+impl<'a> From<&'a settings::Recording> for SavedSource<'a> {
+    fn from(recording: &'a settings::Recording) -> Self {
+        Self {
+            source: recording.source,
+            screen: &recording.screen,
+        }
+    }
+}
+
+impl<'a> From<&'a settings::Live> for SavedSource<'a> {
+    fn from(live: &'a settings::Live) -> Self {
+        Self {
+            source: live.source,
+            screen: &live.screen,
+        }
+    }
+}
+
+/// The video source at Start (or Go live): the window picked in this run (`window`, never
+/// saved), else the saved kind. A saved screen that is not listed falls back to the device
+/// (FR-014); on Linux (`portal`) a saved screen is the portal's source. None when the picked
+/// window is gone ("No source to record").
+pub fn video_choice<'a>(
+    saved: impl Into<SavedSource<'a>>,
     screens: &[platform::capture::Screen],
     window: Option<u64>,
     windows: &[platform::capture::Window],
     portal: bool,
 ) -> Option<VideoChoice> {
+    let settings = saved.into();
     if let Some(handle) = window {
         return windows
             .iter()

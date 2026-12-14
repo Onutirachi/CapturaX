@@ -247,7 +247,7 @@ impl App {
             }
             Some(choice) => {
                 self.release_device();
-                self.prepare_screen(choice, &screens)
+                self.prepare_screen(crate::screens::Consumer::Recording, choice, &screens)
             }
         }
     }
@@ -270,7 +270,8 @@ impl App {
 
     /// The `[record]` line's `src` (contracts/stats.md).
     fn recording_kind(&self) -> &'static str {
-        self.screen_kind().unwrap_or("device")
+        self.screen_kind(crate::screens::Consumer::Recording)
+            .unwrap_or("device")
     }
 
     /// The source-attach hook's `[record]` numbers: the video tap's drops and each source's
@@ -284,7 +285,9 @@ impl App {
                 }
             }
         }
-        let dropped = self.device_tap_dropped().or_else(|| self.screen_tap_dropped());
+        let dropped = self
+            .device_tap_dropped()
+            .or_else(|| self.screen_tap_dropped(crate::screens::Consumer::Recording));
         (dropped.unwrap_or(0), ratios)
     }
 
