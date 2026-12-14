@@ -13,10 +13,19 @@ use crate::record_panel::{InputChoice, InputRow, SourceRow};
 /// The **Devices** tab's rows (FR-007): every listed device with the mode the live would open it
 /// in, the preview's stored mode (the preview's device runs in it, FR-008; another device opens
 /// in it for the live). The chosen device is `live.device`, or the preview's device when that is
-/// empty; none while a screen or window is the live's source or the chosen device is not listed.
-/// Nothing locks during a live (FR-006).
-pub fn device_rows(devices: &[Device], preview: Option<&str>, settings: &Settings) -> Vec<DeviceRow> {
-    let chosen = chosen_device(preview, settings);
+/// empty; none while a screen is the live's source, a window is picked in this run (`window_picked`)
+/// or the chosen device is not listed. Nothing locks during a live (FR-006).
+pub fn device_rows(
+    devices: &[Device],
+    preview: Option<&str>,
+    window_picked: bool,
+    settings: &Settings,
+) -> Vec<DeviceRow> {
+    let chosen = if window_picked {
+        None
+    } else {
+        chosen_device(preview, settings)
+    };
     panel_common::device_rows(devices, preview, chosen, |device, _| {
         settings.device(&device.id).map(|choices| choices.mode.as_str())
     })
@@ -335,10 +344,10 @@ mod tests {
     fn by_default_the_previews_device_is_chosen_and_tagged() {
         let (cam, card) = (c920(), ezcap());
         let list = [cam.clone(), card.clone()];
-        let shown = rows(&device_rows(&list, Some(&card.id), &Settings::default()));
+        let shown = rows(&device_rows(&list, Some(&card.id), false, &Settings::default()));
         assert_eq!(shown, [(cam.id.clone(), false, false), (card.id.clone(), true, true)]);
         // Without a preview device nothing is chosen.
-        let shown = rows(&device_rows(&list, None, &Settings::default()));
+        let shown = rows(&device_rows(&list, None, false, &Settings::default()));
         assert!(shown.iter().all(|(_, chosen, tag)| !chosen && !tag));
     }
 
@@ -348,15 +357,19 @@ mod tests {
         let list = [cam.clone(), card.clone()];
         let mut settings = Settings::default();
         settings.live.device = cam.id.clone();
-        let shown = rows(&device_rows(&list, Some(&card.id), &settings));
+        let shown = rows(&device_rows(&list, Some(&card.id), false, &settings));
         assert_eq!(shown, [(cam.id.clone(), true, false), (card.id.clone(), false, true)]);
         settings.live.source = RecordSource::Screen;
-        let shown = rows(&device_rows(&list, Some(&card.id), &settings));
+        let shown = rows(&device_rows(&list, Some(&card.id), false, &settings));
         assert!(shown.iter().all(|(_, chosen, _)| !chosen));
+        // A window picked in this run: none chosen, the Preview tag stays.
+        settings.live.source = RecordSource::Device;
+        let shown = rows(&device_rows(&list, Some(&card.id), true, &settings));
+        assert_eq!(shown, [(cam.id.clone(), false, false), (card.id.clone(), false, true)]);
         // A saved device not listed: none chosen.
         settings.live.source = RecordSource::Device;
         settings.live.device = "gone".into();
-        let shown = rows(&device_rows(&list, Some(&card.id), &settings));
+        let shown = rows(&device_rows(&list, Some(&card.id), false, &settings));
         assert!(shown.iter().all(|(_, chosen, _)| !chosen));
     }
 
@@ -364,13 +377,16 @@ mod tests {
     fn each_device_shows_the_previews_stored_mode() {
         let card = ezcap();
         let mut settings = Settings::default();
-        let default = device_rows(std::slice::from_ref(&card), None, &settings)[0].clone();
+        let default = device_rows(std::slice::from_ref(&card), None, false, &settings)[0].clone();
         let mode = card.modes.iter().find(|m| m.height == 720).expect("a 720p mode").text();
         // The recording's own mode is not the live's.
         settings.touch_device(&card.id, &card.name).record_mode = mode.clone();
-        assert_eq!(device_rows(std::slice::from_ref(&card), None, &settings)[0], default);
+        assert_eq!(
+            device_rows(std::slice::from_ref(&card), None, false, &settings)[0],
+            default
+        );
         settings.touch_device(&card.id, &card.name).mode = mode;
-        let row = &device_rows(std::slice::from_ref(&card), None, &settings)[0];
+        let row = &device_rows(std::slice::from_ref(&card), None, false, &settings)[0];
         assert!(
             row.item.detail.as_ref().is_some_and(|d| d.mode.contains("720")),
             "{row:?}"

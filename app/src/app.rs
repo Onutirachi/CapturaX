@@ -21,6 +21,7 @@ use crate::i18n;
 use crate::icon;
 use crate::latency;
 use crate::notices::{EventNotice, Kind, NoticeAction, Notices};
+use crate::panel_common::Panel;
 use crate::placement::{self, Rect};
 use crate::present_log::{self, Event as LogEvent, Stage};
 use crate::preview::{self, Command, Preview, PreviewState};
@@ -43,20 +44,20 @@ mod access;
 mod device_source;
 mod live_device;
 mod record_audio;
-mod record_cards;
-mod record_portal;
 mod record_quality;
 mod recorder;
 mod screen_sessions;
 mod screen_source;
+mod source_cards;
+mod source_portal;
 mod stream_rows;
 mod streamer;
 mod view;
 use record_audio::AudioUi;
-use record_cards::CardsUi;
-use record_portal::CastUi;
 use record_quality::QualityUi;
 use recorder::RecordUi;
+use source_cards::CardsUi;
+use source_portal::CastUi;
 use streamer::StreamUi;
 pub use view::Shows;
 
@@ -178,10 +179,11 @@ pub enum UserEvent {
     RecordQuality(QualityUi),
     /// The app watcher's list while the Record panel is open (recording FR-017, FR-020).
     RecordApps(Vec<platform::apps::App>),
-    /// The Record panel's Screens and Windows tabs (recording FR-008, FR-009).
-    RecordCards(record_cards::CardsEvent),
-    /// The Record panel's Linux Screen or window tab (recording FR-010).
-    RecordCast(CastUi),
+    /// The Record and Stream panels' Screens and Windows tabs (recording FR-008, FR-009; direct
+    /// link FR-007).
+    SourceCards(source_cards::CardsEvent),
+    /// A panel's Linux Screen or window tab (recording FR-010; direct link FR-007).
+    SourceCast(Panel, CastUi),
     /// The first frame of the Screen or window card's image session with this number (T042).
     CastImage {
         number: u64,
@@ -571,10 +573,10 @@ pub struct App {
     lives: streamer::Lives,
     /// The Stream panel's Access category (direct link T035).
     access: access::Access,
-    /// The Record panel's Screens and Windows tabs (recording T041).
-    cards: record_cards::Cards,
-    /// The Record panel's Screen or window tab (recording T042, Linux).
-    portal: record_portal::Portal,
+    /// The Record and Stream panels' Screens and Windows tabs (recording T041, direct link T047).
+    cards: source_cards::Cards,
+    /// The Record and Stream panels' Screen or window tabs (recording T042, direct link T047; Linux).
+    portals: source_portal::Portals,
     proxy: EventLoopProxy<UserEvent>,
     pub exit_code: i32,
 }
@@ -811,7 +813,7 @@ impl App {
             lives: Default::default(),
             access: Default::default(),
             cards: Default::default(),
-            portal: Default::default(),
+            portals: Default::default(),
             proxy: sender,
             exit_code: 0,
         }
@@ -1082,7 +1084,7 @@ impl App {
             s.recording.device = device;
         });
         self.show_record_devices();
-        self.show_record_cards();
+        self.show_source_cards();
     }
 
     /// Shows the color range of the toolbar's device.
@@ -2740,9 +2742,34 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
             on(UserEvent::StreamUi(StreamUi::Device(index)));
         }
     });
-    // Access (direct link T035): shown or hidden, a path picked, Copy and the card's button.
+    // Access (direct link T035): shown or hidden, a path picked, Copy and the card's button. The
+    // panel opening or closing also starts or stops the Source category's cards (T047).
+    let cards = |ui: CardsUi| UserEvent::SourceCards(source_cards::CardsEvent::Ui(ui));
     let on = send.clone();
-    stream.on_view_changed(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Shown))));
+    stream.on_view_changed(move || {
+        on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Shown)));
+        on(cards(CardsUi::ViewChanged));
+    });
+    let on = send.clone();
+    stream.on_source_view_changed(move || on(cards(CardsUi::ViewChanged)));
+    let on = send.clone();
+    stream.on_screen_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(cards(CardsUi::Screen(Panel::Stream, index)));
+        }
+    });
+    let on = send.clone();
+    stream.on_window_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(cards(CardsUi::Window(Panel::Stream, index)));
+        }
+    });
+    let on = send.clone();
+    stream.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(Panel::Stream, on_))));
+    let on = send.clone();
+    stream.on_cast_choose(move || on(UserEvent::SourceCast(Panel::Stream, CastUi::Choose)));
+    let on = send.clone();
+    stream.on_cast_picked(move || on(UserEvent::SourceCast(Panel::Stream, CastUi::Picked)));
     let on = send.clone();
     stream.on_link_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
@@ -2773,8 +2800,9 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
         };
         on(UserEvent::Setting(SettingChange::RecordCategory(category)));
     });
-    record_cards::init(&record, &store.get());
-    record_portal::init(&record, &store.get());
+    let stream = Stream::get(&ui.app);
+    source_cards::init(&record, &stream, &store.get());
+    source_portal::init(&record, &stream, &store.get());
     record_quality::init(&record, &send);
     let on = send.clone();
     record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
@@ -2840,26 +2868,26 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     let on = send.clone();
     record.on_app_excluded(move |text| on(UserEvent::RecordAudio(AudioUi::ExcludedApp(text.into()))));
-    let cards = |ui: CardsUi| UserEvent::RecordCards(record_cards::CardsEvent::Ui(ui));
+    let cards = |ui: CardsUi| UserEvent::SourceCards(source_cards::CardsEvent::Ui(ui));
     let on = send.clone();
     record.on_view_changed(move || on(cards(CardsUi::ViewChanged)));
     let on = send.clone();
     record.on_screen_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(cards(CardsUi::Screen(index)));
+            on(cards(CardsUi::Screen(Panel::Record, index)));
         }
     });
     let on = send.clone();
     record.on_window_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(cards(CardsUi::Window(index)));
+            on(cards(CardsUi::Window(Panel::Record, index)));
         }
     });
     let on = send.clone();
-    record.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(on_))));
+    record.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(Panel::Record, on_))));
     let on = send.clone();
-    record.on_cast_choose(move || on(UserEvent::RecordCast(CastUi::Choose)));
-    record.on_cast_picked(move || send(UserEvent::RecordCast(CastUi::Picked)));
+    record.on_cast_choose(move || on(UserEvent::SourceCast(Panel::Record, CastUi::Choose)));
+    record.on_cast_picked(move || send(UserEvent::SourceCast(Panel::Record, CastUi::Picked)));
 }
 
 /// The notification position's cell in the settings panel's grid (FR-032): top left, top right,
@@ -3245,8 +3273,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
             UserEvent::RecordQuality(ui) => self.record_quality_ui(ui),
             UserEvent::RecordApps(running) => self.record_apps(running),
-            UserEvent::RecordCards(event) => self.record_cards_event(event),
-            UserEvent::RecordCast(ui) => self.cast_ui(ui),
+            UserEvent::SourceCards(event) => self.source_cards_event(event),
+            UserEvent::SourceCast(panel, ui) => self.cast_ui(panel, ui),
             UserEvent::CastImage { number, still } => self.cast_image(number, still),
             UserEvent::Encoders(validated) => self.encoders_ready(validated),
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
@@ -3257,7 +3285,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Stun(address) => self.stun_answered(address),
             UserEvent::Screen { number, event } => {
                 if self.cast_shot(number) {
-                    self.cast_shot_event(event);
+                    self.cast_shot_event(number, event);
                 } else {
                     self.screen_event(number, event);
                 }

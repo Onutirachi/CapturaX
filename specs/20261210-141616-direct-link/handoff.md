@@ -14,9 +14,65 @@ viewer commit after it; the two cover four tasks because several files mix them.
 day with a simulated capture device (maintainer's choice: the ezcap stayed on Windows) and passed;
 it found T084 (the port refused for a minute after Stop on Linux), fixed. **T043 is done; US1 is
 complete.** US2 started: T044 (the screen hub's pure core), T045 (the hub in the app) and T046
-(the live's screen and window source) are done. Next: T047 (the Source tabs).
+(the live's screen and window source) are done. T047 (the Source tabs) is done: checked on
+CachyOS and Windows, validated by the maintainer and committed. Next: T048 (Quality for a screen or window).
 
-## Done in this session (2026-12-14, US2: T046)
+## Done in this session (2026-12-14, US2: T047)
+
+- **Shared pure layer**: the card models and helpers moved from app/src/record_panel.rs to
+  app/src/panel_common.rs with their tests (`SourceTab`, `shown_tab`, `ScreenCard`/`screen_cards`,
+  `WindowCard`/`window_cards`, `keep_places`, `by_place`, `thumbnail_items`, `initial_tab`,
+  `CAST_TAB`, `initial_cast_tab`, `cast_image_size`, `shrink_icon`, `image_radius`,
+  `round_corners`), and `Panel::{Record, Stream}`. `screen_cards`, `initial_tab` and
+  `initial_cast_tab` take a `recording::SavedSource` (from `settings.recording` or
+  `settings.live`). `stream_panel::device_rows` takes `window_picked` (a window picked in this
+  run unchecks the device, as Record's). Test `each_panel_reads_its_own_saved_screen`.
+- **Shared Slint**: app/ui/components/source-cards.slint (NEW) holds `RecordCard`, `RecordCast`,
+  `Cards`, `SourceCard`, `CardGrid` (its `image-width` is now an in-out property the panel binds
+  to its global's `card-image-width`), `CastCard` and `SourceCardTabs` (the Title bar switch,
+  the grids, "No windows", Linux's Choose/card/Change and the "not available" state with a
+  `unavailable-detail` text). record-panel.slint uses it (look and behavior unchanged; it
+  re-exports the two structs for main.slint). stream-panel.slint: `Stream.source-tab`,
+  `card-tabs`, `cast-tab`, `cast-available`, `screens`, `windows`, `card-image-width`,
+  `title-bar`, `cast`, `casting`, the pick callbacks and `source-view-changed` (category or
+  tab change; the panel's open/close `view-changed` now also reaches the cards). Never locked.
+  pt-BR: "Stream a device instead" → "Transmita um dispositivo".
+- **App**: app/src/app/record_cards.rs → **source_cards.rs** and record_portal.rs →
+  **source_portal.rs** (git renames). One list, one thumbnail worker and one image cache serve
+  both panels (only one is open); `Cards.shown` is `(Panel, SourceTab)`; `show_source_cards`
+  fills both panels' models, each with its own choice (`recordings.window` /
+  `lives.window`). Stream picks: `pick_live_screen`, `pick_live_window` (now also saves
+  `live.source = "device"`, as Record's) and `live.title_bar`; never refused. The window's app
+  as the live's only app source waits for T049. Linux: `Portals { record, stream }`, one
+  `Portal` per panel; Go live takes the Stream panel's open cast (`take_panel_cast(panel)`,
+  no second picker) and the end gives it back (`give_back_cast(panel, …)`), as Start/Stop
+  for the Record panel; the token is `live.portal_token`. `UserEvent::SourceCards`,
+  `UserEvent::SourceCast(Panel, CastUi)`; `cast_shot_event(number, event)`.
+- Checks: 532 tests, clippy and fmt clean on Windows and on CachyOS (release build). **CachyOS
+  run by the agent** (`~/capx/t047/`, screenshots s1–s12): the Stream panel's tabs read
+  "Dispositivos" and "Tela ou janela"; Escolher opened KDE's picker, the screen picked showed
+  the card with its image, the check and Alterar; Go live took "the panel's portal session 1"
+  (no second picker), `[live] src=portal 1920x1080@120 tapdrop=0`; Stop → "stream panel: keeps
+  portal session 1", the card stayed; after a restart the panel opened on Tela ou janela and
+  restored the card by `live.portal_token` without the picker; the Record panel's tab restored
+  its own token, unchecked (its source stayed the device). Config restored from
+  `~/capx/capturax.toml.bak-t047` (the run's in `~/capx/capturax.toml.after-t047`). The CachyOS
+  clone holds this session's files copied by tar (not committed); the T084 copies are in
+  `git stash` there (drop it: T084 is committed).
+- **Windows run by the agent** (maintainer's go, 2026-12-14; `target/t047/`, scripts
+  `phase1-3.ps1`, screenshots `p1-*`, `p2-*`, `p3-*`): the Stream panel's tabs Dispositivos, Telas,
+  Janelas; Telas showed the five screens with images, Hz and aspect tags; Janelas the windows with
+  icons and images and the Barra de título switch (on → `live.title_bar = true`, off → false);
+  the Notepad card picked, Go live streamed it at 1606x990@144 (the once-only resize from 1604,
+  as the recording), a headless viewer got HTTP 200 (640 KB, then 402 KB); minimized → "live:
+  the window is minimized", restored → "restored", closed → "the window closed", the live ended
+  and the card left the grid. T046's deferred window check is covered. Config unchanged after the
+  run. Phase 2's Notepad lookup by title failed (the new Notepad's `MainWindowTitle`); phase 3 used
+  the handle from the log.
+- The maintainer looked at the panel and validated it (2026-12-14); a screen still offers no
+  Resolution and FPS in the Stream panel's Quality: that is T048.
+
+## Done in the session before (2026-12-14, US2: T046)
 
 - screen_source.rs is consumer-generic: `HeldScreen` serves `Consumer::Recording`
   (`recordings.screen`) and `Consumer::Live` (`lives.screen`); `prepare_screen(consumer, …)`,
@@ -906,7 +962,10 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. US2: T045 (the screen hub in the app; it captures the screen: warn the maintainer before its 1-minute check). US1 is done; the real ezcap's live on CachyOS is checked at the start
-   of T076 (tasks.md), the next time the card is there.
-2. Before the next CachyOS build: `git checkout -- .` in its clone (it holds T084's two files,
-   copied by scp before the commit), then the bundle and `git pull` as usual.
+1. T048 (Quality for a screen or window). The maintainer's friend with the iPhone is available
+   for T052's delay measurements when US2 gets there. The real ezcap's live on CachyOS is checked at the start of
+   T076 (tasks.md), the next time the card is there.
+2. Before the next CachyOS build: in its clone `git checkout -- .`, delete the untracked
+   `app/src/app/source_cards.rs`, `app/src/app/source_portal.rs` and
+   `app/ui/components/source-cards.slint`, `git reset -q` (the staged deletions) and
+   `git stash drop` (T084's copies, committed since), then the bundle and `git pull` as usual.

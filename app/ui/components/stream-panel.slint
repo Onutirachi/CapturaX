@@ -22,6 +22,7 @@ import { Toggle } from "toggle.slint";
 import { Segmented } from "segmented.slint";
 import { ActionButton } from "action-button.slint";
 import { Tooltips, Side } from "tooltip.slint";
+import { RecordCard, RecordCast, SourceCardTabs } from "source-cards.slint";
 
 export enum StreamCategory { source, audio, quality, access }
 
@@ -50,6 +51,33 @@ export global Stream {
     // The devices lit by "No source to stream"'s **Choose source** (FR-033, as recording
     // FR-035b), until the pointer passes over one or the panel closes.
     in-out property <bool> devices-flag;
+    // The Source category's tab (FR-007, as the Record panel's): 0 Devices, 1 Screens, 2 Windows
+    // (Windows); 0 Devices, 1 Screen or window (Linux). Set by Rust at start from the live's saved
+    // choice and kept while the panel closes and opens; each change is reported by
+    // `source-view-changed`.
+    in-out property <int> source-tab;
+    // The Screens and Windows tabs exist (Windows), or the Screen or window tab (Linux) with
+    // `cast-available` when the desktop has a picker; set by Rust.
+    in-out property <bool> card-tabs;
+    in-out property <bool> cast-tab;
+    in-out property <bool> cast-available;
+    // The cards (app/src/app/source_cards.rs), the Linux card and the picker showing
+    // (app/src/app/source_portal.rs), the Windows tab's **Title bar** switch (`live.title_bar`):
+    // as the Record panel's, never locked during a live (FR-006). A pick is saved as the live's
+    // source; Rust sets these again.
+    in-out property <[RecordCard]> screens;
+    in-out property <[RecordCard]> windows;
+    in-out property <length> card-image-width;
+    in-out property <bool> title-bar;
+    in-out property <RecordCast> cast;
+    in-out property <bool> casting;
+    callback screen-picked(int);
+    callback window-picked(int);
+    callback title-bar-toggled(bool);
+    callback cast-choose();
+    callback cast-picked();
+    // The category or the Source tab changed: Rust starts or stops the cards' lists and images.
+    callback source-view-changed();
     // The Audio category (FR-009), set by Rust from `[live]` (app/src/stream_panel.rs): System's
     // switch and volume, the added sources, the **Add device** sheet's rows (every input), `no-inputs`
     // and `sources-full` (8 counting System). The controls only ask: Rust saves each change and
@@ -153,6 +181,7 @@ export component StreamPanel inherits PanelShell {
         if (root.category-at(index) != Stream.category) {
             Stream.category = root.category-at(index);
             Stream.category-changed(Stream.category);
+            Stream.source-view-changed();
         }
     }
 
@@ -163,8 +192,21 @@ export component StreamPanel inherits PanelShell {
             : StreamCategory.access
     }
 
-    // The Source tab: Devices only until US2 adds Screens and Windows (Screen or window on Linux).
-    property <int> source-tab: 0;
+    // The Source category's tab (Stream.source-tab), as the Record panel's: Rust sets it at start,
+    // also after a click on the tab row replaced the binding.
+    property <int> source-tab: Stream.source-tab;
+    property <int> wanted-tab: Stream.source-tab;
+    changed wanted-tab => {
+        if (self.source-tab != self.wanted-tab) {
+            self.source-tab = self.wanted-tab;
+        }
+    }
+    changed source-tab => {
+        if (Stream.source-tab != self.source-tab) {
+            Stream.source-tab = self.source-tab;
+            Stream.source-view-changed();
+        }
+    }
     // Copy's and Copy link's tooltips read "Link copied" for 1.5 s after a click (FR-012).
     property <bool> copied;
     property <bool> footer-copied;
@@ -198,9 +240,36 @@ export component StreamPanel inherits PanelShell {
             y: 0;
             width: parent.width;
             label: @tr("Source");
-            tabs: [@tr("Devices")];
+            tabs: Stream.card-tabs ? [@tr("Devices"), @tr("Screens"), @tr("Windows")]
+                : Stream.cast-tab ? [@tr("Devices"), @tr("Screen or window")] : [@tr("Devices")];
             focusable: Stream.category == StreamCategory.source;
             current <=> root.source-tab;
+        }
+
+        // The Screens and Windows tabs or Linux's Screen or window, as the Record panel's
+        // (FR-007); nothing locks during a live (FR-006).
+        SourceCardTabs {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            tab: root.source-tab;
+            top: source-tabs.height;
+            unavailable-detail: @tr("Stream a device instead");
+            card-tabs: Stream.card-tabs;
+            screens: Stream.screens;
+            windows: Stream.windows;
+            title-bar: Stream.title-bar;
+            image-width <=> Stream.card-image-width;
+            cast-tab: Stream.cast-tab;
+            cast-available: Stream.cast-available;
+            cast: Stream.cast;
+            casting: Stream.casting;
+            screen-picked(index) => { Stream.screen-picked(index); }
+            window-picked(index) => { Stream.window-picked(index); }
+            title-bar-toggled(on) => { Stream.title-bar-toggled(on); }
+            cast-choose => { Stream.cast-choose(); }
+            cast-picked => { Stream.cast-picked(); }
         }
 
         // The devices (FR-007), never an empty list: "No devices" with the preview's texts.

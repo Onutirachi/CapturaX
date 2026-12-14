@@ -148,7 +148,7 @@ impl App {
             if icons.contains_key(&app.key) {
                 continue;
             }
-            let image = super::record_cards::image(&record_panel::shrink_icon(icon, pixels));
+            let image = super::source_cards::image(&crate::panel_common::shrink_icon(icon, pixels));
             icons.insert(app.key.clone(), (icon.clone(), image));
             changed = true;
         }

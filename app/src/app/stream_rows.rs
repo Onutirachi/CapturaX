@@ -106,7 +106,12 @@ impl App {
     /// panel's rows, which change on the same events.
     pub(super) fn show_stream_devices(&mut self) {
         self.show_stream_quality();
-        let rows = crate::stream_panel::device_rows(self.preview.devices(), self.previews_device(), &self.store.get());
+        let rows = crate::stream_panel::device_rows(
+            self.preview.devices(),
+            self.previews_device(),
+            self.lives.window.is_some(),
+            &self.store.get(),
+        );
         if self.stream_rows.devices.as_ref() == Some(&rows) {
             return;
         }
@@ -145,6 +150,7 @@ impl App {
             s.live.device = device;
         });
         self.show_stream_devices();
+        self.show_source_cards();
     }
 
     /// Shows the Quality rows when they changed (FR-010): the device the live would stream and

@@ -605,6 +605,9 @@ msgstr "A captura de tela não está disponível neste ambiente"
 msgid "Record a device instead"
 msgstr "Grave um dispositivo"
 
+msgid "Stream a device instead"
+msgstr "Transmita um dispositivo"
+
 msgid "No windows"
 msgstr "Nenhuma janela"
 

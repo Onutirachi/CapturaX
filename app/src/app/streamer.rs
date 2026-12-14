@@ -75,7 +75,7 @@ pub struct Lives {
     /// The screen, window or portal cast the live holds (T046).
     pub(super) screen: Option<HeldScreen>,
     /// The window picked for the live in this run, never saved (FR-007, recording FR-014); set
-    /// by the Source category's Windows tab (T047).
+    /// by the Source category's Windows tab.
     pub(super) window: Option<u64>,
     /// Where the last Go live was asked: a start that waits for its source comes back with it.
     pub(super) from: GoFrom,
@@ -198,7 +198,6 @@ impl App {
 
     /// A screen picked in the Source category's Screens tab (FR-007): saved as the live's
     /// source, the picked window forgotten.
-    #[allow(dead_code)] // the Source tabs (T047)
     pub(super) fn pick_live_screen(&mut self, path: &str) {
         self.lives.window = None;
         self.store.update(|s| {
@@ -207,10 +206,12 @@ impl App {
         });
     }
 
-    /// A window picked in the Windows tab: the live's source for this run, never saved (FR-007).
-    #[allow(dead_code)] // the Source tabs (T047)
+    /// A window picked in the Windows tab: the live's source for this run, never saved; the saved
+    /// choice becomes the device, so the next run starts on it (FR-007, as recording FR-014). Its
+    /// app as the only app source comes with System's apps (T049).
     pub(super) fn pick_live_window(&mut self, handle: u64) {
         self.lives.window = Some(handle);
+        self.store.update(|s| s.live.source = settings::RecordSource::Device);
     }
 
     /// The `[live]` line's `src` (contracts/stats.md).

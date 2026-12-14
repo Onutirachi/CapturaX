@@ -39,11 +39,12 @@ use record::pipeline::{InputMemory, Recorder, VideoInput};
 use winit::event_loop::EventLoopProxy;
 
 use super::device_source::{Prepared, TAP_DEPTH};
-use super::record_portal::OpenCast;
 use super::screen_sessions::{OnBuffer, ScreenSessions};
+use super::source_portal::OpenCast;
 use super::view::{Shows, ViewSink, Viewed};
 use super::{App, UserEvent};
 use crate::live;
+use crate::panel_common::Panel;
 use crate::recording::{self, Event, Refusal, ShownName, VideoChoice};
 use crate::screens::{self, Acquired, Change, Consumer, Slot, What, WindowState};
 
@@ -339,6 +340,14 @@ fn who(consumer: Consumer) -> &'static str {
     }
 }
 
+/// The panel whose Source category chooses the consumer's source.
+fn panel(consumer: Consumer) -> Panel {
+    match consumer {
+        Consumer::Recording => Panel::Record,
+        Consumer::Live => Panel::Stream,
+    }
+}
+
 impl App {
     /// Where the screen, window or cast `consumer` holds is kept.
     fn held_slot(&mut self, consumer: Consumer) -> &mut Option<HeldScreen> {
@@ -359,8 +368,9 @@ impl App {
     /// The source-attach hook's video for a screen, window or portal cast: held for `consumer`
     /// (the recording, or the live: direct link T046); `Ready` once it gives frames (or plays
     /// without one for [`FRAME_WAIT`]), `Waiting` until then. `screens` is the list just read.
-    /// The live's portal cast comes from its own token (research R12); without one nothing is
-    /// picked for the live (the Stream panel's Choose, T047).
+    /// A portal cast is the panel's stream when its Screen or window tab shows the card, else
+    /// restored from the consumer's own token (research R12); the live without one has nothing
+    /// picked (the Stream panel's Choose).
     pub(super) fn prepare_screen(
         &mut self,
         consumer: Consumer,
@@ -434,15 +444,14 @@ impl App {
         let source = match &held.target {
             Target::Screen(source) => source.clone(),
             Target::Portal => {
-                // The Screen or window tab's stream, when it shows the card: no second session.
-                if consumer == Consumer::Recording
-                    && let Some(open) = self.take_panel_cast()
-                {
+                // The panel's Screen or window tab's stream, when it shows the card: no second
+                // session.
+                if let Some(open) = self.take_panel_cast(panel(consumer)) {
                     let OpenCast { serial, cast, stream } = open;
                     held.cast_serial = serial;
                     held.cast = Some(cast);
                     held.stream_from(stream, self.sources.next_number(), &self.proxy);
-                    self.recordings.screen = Some(held);
+                    *self.held_slot(consumer) = Some(held);
                     return Prepared::Waiting;
                 }
                 if token.is_empty() {
@@ -455,6 +464,7 @@ impl App {
                             Prepared::Waiting
                         }
                         Consumer::Live => {
+                            // Nothing chosen yet: the notice's Choose source opens the panel.
                             log::info!("live: no portal token; nothing picked for the live");
                             Prepared::None
                         }
@@ -614,16 +624,16 @@ impl App {
         }
         self.end_view();
         if let Some(Some(open)) = self.take_held_screen(Consumer::Recording) {
-            self.give_back_cast(open);
+            self.give_back_cast(Panel::Record, open);
         }
     }
 
     /// The live's screen, window or cast let go: at the end, and when a start does not go live.
     pub(super) fn release_live_screen(&mut self) {
         if let Some(open) = self.take_held_screen(Consumer::Live) {
-            // No panel keeps the live's portal session yet (the Stream panel's tab, T047).
+            // The Stream panel's tab keeps the portal session while it shows.
             if let Some(open) = open {
-                open.close();
+                self.give_back_cast(Panel::Stream, open);
             }
             self.lives.lower = None;
         }
