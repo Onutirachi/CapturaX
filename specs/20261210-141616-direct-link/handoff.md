@@ -13,9 +13,43 @@ viewer commit after it; the two cover four tasks because several files mix them.
 (SC-001 on Windows, 2026-12-14) passed and is committed (2ff3250). T043's CachyOS part ran the same
 day with a simulated capture device (maintainer's choice: the ezcap stayed on Windows) and passed;
 it found T084 (the port refused for a minute after Stop on Linux), fixed. **T043 is done; US1 is
-complete.** US2 started: T044 (the screen hub's pure core) is done. Next: T045.
+complete.** US2 started: T044 (the screen hub's pure core) and T045 (the hub in the app) are
+done. Next: T046 (the live's screen and window source).
 
-## Done in this session (2026-12-14, US2: T044)
+## Done in this session (2026-12-14, US2: T045)
+
+- sources.rs `Numbers` (a shared `Arc<AtomicU64>`): `sources.numbers()` hands it to the screen
+  hub's backend, so hub sessions, device sessions and portal sessions never share a number.
+- app/src/app/screen_sessions.rs (NEW): the hub's backend `ScreenSessions` (`ScreenSession`s,
+  events as `UserEvent::Screen`, the first frame of any **Feed** tap as `UserEvent::ScreenFrame`
+  once per session); `OnBuffer::{Feed(sources::OnBuffer), View(ViewSink)}` (Feed is a depth-2
+  tap, View is `ScreenSession::view`).
+- screen_source.rs: `Target::{Screen(screens::Source), Portal}`; a screen or window is
+  `acquire(…, Recording)` + a Feed tap; **View in preview** is the hub's View slot; the window
+  poll, the missing-screen poll and the reopen are the hub's (`tick_screen` runs `screens.tick`
+  and hands every `Change` to `screen_changed`, which dispatches per consumer: `Live` is a no-op
+  until T046). Start's stages, `OPEN_WAIT`, `FRAME_WAIT`, the once-only resize (now
+  `screens.resize`) and the black first frame are unchanged. The portal keeps its own session
+  (`open_portal`). `App.screens` (`ScreenHub`), closed at quit before the source hub.
+- Behavior notes: at `Playing` "minimized" is the hub's `seen.window` (read at acquire, then every
+  250 ms); "already framed" is `seen.first_frame` (the processed event, not the tap's atomic);
+  the `[record]` line's `tapdrop` now sums the drops across a screen's reopens.
+- **For T046**: a recording that joins a session the live opened takes the session's size as its
+  own (choices cleared, `resized = true`: never reopened). The other way round is open: the
+  recording's once-only `screens.resize` at `Playing` reopens the session with every consumer's
+  taps but sends no `Change` (a live that joined before the recording's `Playing` would see its
+  session number change silently): handle it in T046 (e.g. a `Reopened` change from `resize`, or
+  no resize when another consumer holds the session). The precise timers stay on `HeldScreen`;
+  the live's screen source needs its own guard (or move it into the backend's session).
+- Checked by the agent on Windows (maintainer's go, 2026-12-14; files in `target/t045/`): a
+  62 s screen recording by the Record key (AOC 27G2G4 at 1920x1080@144, HEVC, `tapdrop=0`, one
+  hub session, closed by the hub at Stop, the MP4 1:01.98 at 144 fps); a Notepad window from the
+  Record panel's Windows tab: the resize at `Playing` (1604→1606 wide) through the hub, minimized
+  and restored seen by the hub's poll, closed → "Window closed", the file saved. 529 tests,
+  clippy and fmt clean. Test config restored (`target/release/capturax.toml`, `source =
+  "device"`).
+
+## Done in the session before (2026-12-14, US2: T044)
 
 - app/src/screens.rs (NEW, not wired yet: `allow(dead_code)` outside tests until T045): `Hub`
   generic over `Backend` (`number`, `open(source, size, number)`, `close`, `tap`, `dropped`,

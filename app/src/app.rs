@@ -47,6 +47,7 @@ mod record_cards;
 mod record_portal;
 mod record_quality;
 mod recorder;
+mod screen_sessions;
 mod screen_source;
 mod stream_rows;
 mod streamer;
@@ -494,6 +495,8 @@ pub struct App {
     audio_access_at: Instant,
     /// The capture sessions, shared by the preview and the recording (recording research R1).
     sources: crate::sources::Hub<crate::sources::Sessions>,
+    /// The screen and window sessions, shared by the recording and the live (direct link T045).
+    screens: screen_source::ScreenHub,
     /// The preview's device in the hub, its session number and when it was asked for (SC-004).
     previewed: Option<Previewed>,
     /// The session the preview's video comes from, given to the video thread unless **View in
@@ -774,6 +777,7 @@ impl App {
             tick_wall: None,
             relist_at: Instant::now(),
             audio_access_at: Instant::now(),
+            screens: crate::screens::Hub::new(screen_sessions::ScreenSessions::new(sender.clone(), sources.numbers())),
             sources,
             previewed: None,
             preview_feed: None,
@@ -3695,6 +3699,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.drop_recordings();
         self.drop_lives();
         self.drop_panel_cast();
+        self.screens.close_all();
         self.sources.close_all();
         if let Some(sound) = &mut self.sound {
             sound.quit();

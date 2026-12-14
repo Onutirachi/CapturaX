@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
@@ -92,11 +93,21 @@ impl<B: Backend> Entry<B> {
     }
 }
 
+/// The app's session numbers, shared by the source hub, the screen hub (direct link T045) and
+/// the sessions outside them, so no two sessions share one. The test video is 0.
+#[derive(Debug, Clone, Default)]
+pub struct Numbers(Arc<AtomicU64>);
+
+impl Numbers {
+    pub fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed) + 1
+    }
+}
+
 pub struct Hub<B: Backend> {
     backend: B,
     open: HashMap<String, Entry<B>>,
-    /// The last session number given; the test video is 0.
-    numbers: u64,
+    numbers: Numbers,
 }
 
 impl<B: Backend> Hub<B> {
@@ -104,15 +115,19 @@ impl<B: Backend> Hub<B> {
         Self {
             backend,
             open: HashMap::new(),
-            numbers: 0,
+            numbers: Numbers::default(),
         }
     }
 
-    /// A new session number, also for sessions outside the hub (the recording's screen
-    /// sessions, T040), so no two sessions share one.
+    /// A new session number, also for sessions outside the hubs (the portal's screen sessions,
+    /// recording T040).
     pub fn next_number(&mut self) -> u64 {
-        self.numbers += 1;
-        self.numbers
+        self.numbers.next()
+    }
+
+    /// The counter [`Self::next_number`] reads, shared with the screen hub's backend.
+    pub fn numbers(&self) -> Numbers {
+        self.numbers.clone()
     }
 
     /// Adds `consumer` to the device's session, opening one if the device has none. Mode and

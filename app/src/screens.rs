@@ -12,8 +12,6 @@
 //! backend opens [`capture::ScreenSession`]s. Linux portal casts are not shared (R12): they stay
 //! outside the hub.
 
-#![cfg_attr(not(test), allow(dead_code))] // T045
-
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
@@ -26,6 +24,7 @@ pub const SCREEN_POLL: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Consumer {
     Recording,
+    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
     Live,
 }
 
@@ -126,6 +125,7 @@ pub enum Acquired {
 }
 
 impl Acquired {
+    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
     pub fn number(&self) -> u64 {
         match self {
             Self::Opened { number } | Self::Joined { number, .. } => *number,
@@ -399,11 +399,13 @@ impl<B: Backend> Hub<B> {
     }
 
     /// The session's number, if it is open.
+    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
     pub fn number(&self, key: &Key) -> Option<u64> {
         self.open.get(key).map(|e| e.number)
     }
 
     /// The size the session hands over.
+    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
     pub fn size(&self, key: &Key) -> Option<Size> {
         self.open.get(key).map(|e| e.size)
     }
@@ -414,6 +416,7 @@ impl<B: Backend> Hub<B> {
     }
 
     /// Whether `consumer` holds the source.
+    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
     pub fn holds(&self, key: &Key, consumer: Consumer) -> bool {
         self.open.get(key).is_some_and(|e| e.consumers.contains(&consumer))
     }
