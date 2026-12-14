@@ -1,35 +1,89 @@
-/* The viewer page (FR-026, FR-028, research R7). The tones are the app's (app/ui/theme.slint),
-   light or dark from the browser's theme. No inline style: the page's CSP allows only this file. */
+/* The viewer page (FR-026, FR-027, research R7): the app's look and measures (app/ui/theme.slint and
+   its components, the approved mockup page). The theme is the browser's, or the viewer's choice
+   (`data-theme` on the root). No inline style: the page's CSP allows only this file. */
 
+@font-face {
+  font-family: Inter;
+  src: url("/inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Light tones (the app's light theme). */
 :root {
+  color-scheme: light;
   --deep: #dfe1e7;
   --base: #eceef2;
   --raised: #f7f8fa;
   --top: #ffffff;
   --text: #1c1e25;
   --text-muted: #474b57;
+  --text-faint: #60646f;
   --accent: #f26a00;
   --accent-hover: #ff7304;
   --accent-ink: #16171c;
   --accent-text: #9e4500;
+  --accent-soft: #f26a0024;
+  --toggled-icon: #d65a00;
+  --hover: #0000000d;
+  --press: #00000017;
+  --dock: #f7f8fac4;
+  --scrim: #00000052;
+  --elevation: 0 2px 6px rgb(0 0 0 / 0.12), 0 10px 24px rgb(0 0 0 / 0.16);
+  --watermark: #000000;
+  --shadow: 0 0 48px 10px rgb(0 0 0 / 0.28);
   --info-bubble: #0000008c;
   --info-text: #ffffff;
   --font: Inter, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 }
 
+/* Dark tones: the browser's dark theme unless the viewer chose light, or the viewer's dark. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --deep: #0e0f13;
     --base: #16171c;
     --raised: #1e1f25;
     --top: #282a31;
     --text: #f2f3f6;
     --text-muted: #a8abb5;
+    --text-faint: #90939f;
     --accent: #ff7304;
     --accent-hover: #ff8a2e;
-    --accent-ink: #16171c;
     --accent-text: #ff7304;
+    --accent-soft: #ff73042e;
+    --toggled-icon: #ff7304;
+    --hover: #ffffff12;
+    --press: #ffffff1f;
+    --dock: #0e0f13b8;
+    --scrim: #00000080;
+    --elevation: 0 2px 6px rgb(0 0 0 / 0.35), 0 10px 24px rgb(0 0 0 / 0.45);
+    --watermark: #ffffff;
+    --shadow: 0 0 48px 10px rgb(0 0 0 / 0.55);
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --deep: #0e0f13;
+  --base: #16171c;
+  --raised: #1e1f25;
+  --top: #282a31;
+  --text: #f2f3f6;
+  --text-muted: #a8abb5;
+  --text-faint: #90939f;
+  --accent: #ff7304;
+  --accent-hover: #ff8a2e;
+  --accent-text: #ff7304;
+  --accent-soft: #ff73042e;
+  --toggled-icon: #ff7304;
+  --hover: #ffffff12;
+  --press: #ffffff1f;
+  --dock: #0e0f13b8;
+  --scrim: #00000080;
+  --elevation: 0 2px 6px rgb(0 0 0 / 0.35), 0 10px 24px rgb(0 0 0 / 0.45);
+  --watermark: #ffffff;
+  --shadow: 0 0 48px 10px rgb(0 0 0 / 0.55);
 }
 
 *,
@@ -53,18 +107,29 @@ body {
   color: var(--text);
   font: 15px/1.4 var(--font);
   overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
 }
 
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+/* One cell the size of the page: without the fixed track, the watermark (as wide as the stage is
+   tall) and the video widened the cell past a portrait phone's screen, pushing the controls off. */
 #stage {
   position: relative;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   width: 100%;
   height: 100%;
+  overflow: hidden;
 }
 
-/* Every layer of the stage takes the same cell: the look under the video, the screens and the
-   controls over it, in this order. */
+/* Every layer of the stage takes the same cell: the look under the video, the screens, the dock
+   and the settings over it, in this order. */
 #stage > * {
   grid-area: 1 / 1;
   z-index: 3;
@@ -80,6 +145,18 @@ body {
 
 #stage > #video {
   z-index: 2;
+}
+
+#stage > .dock {
+  z-index: 5;
+}
+
+#stage > .scrim {
+  z-index: 7;
+}
+
+#stage > .panel {
+  z-index: 8;
 }
 
 #video {
@@ -150,13 +227,21 @@ body {
 }
 
 @media (prefers-color-scheme: dark) {
-  .logo-for-light {
+  :root:not([data-theme="light"]) .logo-for-light {
     display: none;
   }
 
-  .logo-for-dark {
+  :root:not([data-theme="light"]) .logo-for-dark {
     display: block;
   }
+}
+
+:root[data-theme="dark"] .logo-for-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .logo-for-dark {
+  display: block;
 }
 
 .lock {
@@ -172,7 +257,6 @@ body {
   border-radius: 8px;
   background: var(--raised);
   color: var(--text);
-  font: inherit;
 }
 
 .password button {
@@ -182,7 +266,6 @@ body {
   border-radius: 8px;
   background: var(--accent);
   color: var(--accent-ink);
-  font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
@@ -196,8 +279,8 @@ body {
   outline-offset: 2px;
 }
 
-/* The app's look around the video (FR-026): the ground (F56), the watermark (F57), the ambient
-   light (F9) and the shadow (F58), under the video in that order. */
+/* The look around the video (FR-026): the ground (F56), the watermark (F57), the ambient light
+   (F9) and the shadow (F58), under the video in that order. */
 body[data-background="theme"] {
   background: var(--deep);
 }
@@ -205,32 +288,18 @@ body[data-background="theme"] {
 body[data-background="black"] {
   background: #000;
   --watermark: #ffffff;
-}
-
-:root {
-  --watermark: #000000;
-  --shadow: 0 0 48px 10px rgb(0 0 0 / 0.28);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --watermark: #ffffff;
-    --shadow: 0 0 48px 10px rgb(0 0 0 / 0.55);
-  }
-}
-
-body[data-background="black"] {
   --shadow: 0 0 48px 10px rgb(0 0 0 / 0.55);
 }
 
-/* The CapturaX X as tall as the stage, at its bottom right, a part cut off by the right edge;
-   soft over the ground, clearer over the ambient light. */
+/* The CapturaX X as tall as the stage, at its bottom right, 12 % of its width cut off by the right
+   edge as the app's (gpu.rs `WATERMARK_CUT`); soft over the ground, clearer over the ambient
+   light. */
 #watermark {
   justify-self: end;
   align-self: end;
   height: 100%;
   aspect-ratio: 1;
-  transform: translateX(22%);
+  transform: translateX(12%);
   background: var(--watermark);
   -webkit-mask: url("/x.svg") center / contain no-repeat;
   mask: url("/x.svg") center / contain no-repeat;
@@ -246,12 +315,12 @@ body[data-ambient="on"] #watermark {
   opacity: 0.12;
 }
 
-/* 32×18 pixels scaled to the stage and blurred, as the app's glow. */
+/* The app's glow (ambient.ts): the field drawn smooth by the page, stretched over the stage and
+   5 % past each side, at 0.9 × the intensity; it fades in and out in 250 ms. */
 #ambient {
   width: 100%;
   height: 100%;
-  filter: blur(48px) saturate(1.2);
-  transform: scale(1.15);
+  transform: scale(1.1);
   opacity: 0;
   transition: opacity 250ms ease-out;
   pointer-events: none;
@@ -259,7 +328,7 @@ body[data-ambient="on"] #watermark {
 
 body[data-ambient="on"][data-video="live"] #ambient,
 body[data-ambient="on"][data-video="last"] #ambient {
-  opacity: 0.9;
+  opacity: calc(0.9 * var(--intensity, 1));
 }
 
 body[data-shadow="always"] #video,
@@ -267,26 +336,29 @@ body[data-shadow="ambient"][data-ambient="on"] #video {
   box-shadow: var(--shadow);
 }
 
-/* The controls (FR-027): a bar at the bottom over the video, hidden with the pointer while it is
-   still. */
-.controls {
-  align-self: end;
-  justify-self: stretch;
+/* The dock (FR-027): the app's left dock, 12 px from the edge, centered; it hides with the pointer
+   while the pointer is still. */
+.dock {
+  justify-self: start;
+  align-self: center;
+  margin-left: 12px;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 24px 12px 10px;
-  background: linear-gradient(to top, rgb(0 0 0 / 0.55), transparent);
-  color: #ffffff;
-  transition: opacity 200ms ease-out;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 24px;
+  background: var(--dock);
+  box-shadow: var(--elevation);
+  /* The app's chrome: it slides 40 px past the edge, 300 ms ease-out both ways (main.slint). */
+  transition: transform 300ms ease-out;
 }
 
-body[data-video="hidden"] .controls {
+body[data-video="hidden"] .dock {
   display: none;
 }
 
-body[data-idle="yes"] .controls {
-  opacity: 0;
+body[data-idle="yes"] .dock {
+  transform: translateX(calc(-100% - 12px - 40px));
   pointer-events: none;
 }
 
@@ -294,48 +366,457 @@ body[data-idle="yes"] {
   cursor: none;
 }
 
-.controls button {
+.dock-button {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   padding: 0;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  color: inherit;
+  border: 0;
+  border-radius: 16px;
+  background-color: transparent;
+  color: var(--text);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: background-color 160ms ease-out;
 }
 
-.controls button:hover {
-  background: rgb(255 255 255 / 0.14);
+/* The app's hover and press tints over the button's own tone. */
+.dock-button:hover,
+.close:hover,
+.select:hover,
+.action:hover,
+.menu button:hover,
+.segmented button:hover {
+  background-image: linear-gradient(var(--hover), var(--hover));
 }
 
-.controls .icon {
+.dock-button:active,
+.close:active,
+.select:active,
+.action:active,
+.menu button:active,
+.segmented button:active {
+  background-image: linear-gradient(var(--press), var(--press));
+}
+
+/* Toggled: the accent's soft tone with the accent icon. */
+.dock-button[aria-pressed="true"] {
+  background-color: var(--accent-soft);
+  color: var(--toggled-icon);
+}
+
+.icon {
   width: 24px;
   height: 24px;
 }
 
-.controls .grow {
-  flex: 1;
-}
-
-#volume {
-  width: min(140px, 28vw);
-  accent-color: var(--accent);
-}
-
 body[data-sound="on"] .sound-off,
 body[data-sound="off"] .sound-on,
-body[data-ambient="on"] .light-off,
-body[data-ambient="off"] .light-on,
 body[data-full="on"] .full-enter,
-body[data-full="off"] .full-exit {
+body[data-full="off"] .full-exit,
+body[data-rays="off"] .rays {
   display: none;
 }
 
-body[data-ambient="on"] #light {
-  color: var(--accent);
+/* A dock button with its slider popover beside the dock, as tall as the button. */
+.slot {
+  position: relative;
+}
+
+.popover {
+  position: absolute;
+  z-index: 6;
+  left: 48px;
+  top: -2px;
+  padding-left: 16px;
+}
+
+.pop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 240px;
+  height: 52px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: var(--top);
+  box-shadow: var(--elevation);
+}
+
+.pop-value {
+  flex: none;
+  width: 48px;
+  text-align: right;
+  font: 400 14px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+/* The app's slider: a 4 px faint track filled with the accent up to the 16 px knob; muted while
+   off (muted, light off). */
+.range {
+  --fill: var(--accent);
+  --pct: 0%;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.range[data-off="true"] {
+  --fill: var(--text-muted);
+}
+
+.range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--fill) var(--pct), var(--text-faint) var(--pct));
+}
+
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 8px;
+  background: var(--fill);
+}
+
+.range:not([data-off="true"])::-webkit-slider-thumb:hover {
+  background: var(--accent-hover);
+}
+
+.range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-faint);
+}
+
+.range::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fill);
+}
+
+.range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+}
+
+/* The settings (FR-026, FR-027): the app's centered panel over a scrim; a click on the scrim or
+   Esc closes it. */
+.scrim {
+  justify-self: stretch;
+  align-self: stretch;
+  background: var(--scrim);
+}
+
+.panel {
+  --margin: 24px;
+  display: flex;
+  width: min(760px, 100% - 2 * var(--margin));
+  height: min(520px, 100% - 2 * var(--margin));
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: var(--elevation);
+  color: var(--text);
+}
+
+.panel-nav {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 210px;
+  padding: 10px;
+  border-radius: 16px 0 0 16px;
+  background: var(--base);
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 16px;
+  font: 600 18px/24px var(--font);
+}
+
+.title-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.category {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: 600 15px/1 var(--font);
+  cursor: pointer;
+}
+
+.category-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+/* Only the rows scroll, under the close control, with a thin bar kept off the panel's corners. */
+.panel-content {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 52px 4px 12px 0;
+  overflow: hidden;
+  border-radius: 0 16px 16px 0;
+}
+
+.close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.rows {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--text-muted) transparent;
+}
+
+/* A row: its label and its control; the app's hover gradient from the accent's soft tone. */
+.row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--hover);
+  transition: background-image 160ms ease-out;
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.row:hover {
+  background-image: linear-gradient(90deg, var(--accent-soft) 0%, transparent 75%);
+}
+
+.row-label {
+  font: 400 15px/20px var(--font);
+  white-space: nowrap;
+}
+
+/* The select: plain, on the top tone, no shadow. */
+.select-slot {
+  position: relative;
+}
+
+.select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 160px;
+  height: 40px;
+  padding: 0 12px 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background-color: var(--top);
+  font: 500 14px/1 var(--font);
+  cursor: pointer;
+}
+
+.select svg {
+  width: 16px;
+  height: 16px;
+}
+
+.menu {
+  position: absolute;
+  z-index: 9;
+  top: 46px;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 160px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: var(--elevation);
+}
+
+.menu button {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background-color: transparent;
+  text-align: left;
+  font: 400 14px/1 var(--font);
+  cursor: pointer;
+}
+
+.menu button[aria-selected="true"] {
+  background-color: var(--press);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+/* The segmented choice: the chosen segment in the accent with dark ink. */
+.segmented {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--base);
+}
+
+.segmented button {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background-color: transparent;
+  white-space: nowrap;
+  font: 500 14px/1 var(--font);
+  cursor: pointer;
+}
+
+.segmented button[aria-checked="true"] {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  --hover: #ffffff26;
+}
+
+/* The switch: 44 × 24, the accent while on. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--text-faint);
+  cursor: pointer;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--accent);
+}
+
+.knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--top);
+  transition: left 160ms ease-out;
+}
+
+.switch[aria-checked="true"] .knob {
+  left: 23px;
+  background: var(--accent-ink);
+}
+
+/* The action button: plain, on the top tone, no shadow. */
+.action {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background-color: var(--top);
+  font: 500 14px/1 var(--font);
+  cursor: pointer;
+}
+
+/* The compact panel under 640 px: 8 px from the edges, the category as an icon, each label above
+   its control. */
+@media (max-width: 639px) {
+  .panel {
+    --margin: 8px;
+  }
+
+  .panel-nav {
+    width: 64px;
+  }
+
+  .panel-title {
+    padding: 10px 11px 16px;
+  }
+
+  .wide-only {
+    display: none;
+  }
+
+  .category {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .row {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .segmented button {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+
+  .menu {
+    right: auto;
+    left: 0;
+  }
 }
 
 /* The delay measurement aid (`?debug`, research R18): large enough to read on a photo. */

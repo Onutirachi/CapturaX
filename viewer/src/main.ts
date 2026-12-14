@@ -1,15 +1,18 @@
 // The viewer page (research R7): the language, a viewer key (`POST /api/key`), then the server's
 // state over `/api/events` driving the screens and the player: `live` plays (again), `restarting`
-// stops the read over the last frame until the next `live`, `ended` stops it for good. The
-// controls and the app's look (FR-026, FR-027) around the video.
+// stops the read over the last frame until the next `live`, `ended` stops it and waits for a new
+// live on the same link (FR-020). The controls and the app's look (FR-026, FR-027) around the
+// video.
 
 import { Ambient } from "./ambient.js";
+import { COMEBACK_EVERY_MS, liveAgain, stillAsking } from "./comeback.js";
 import { startControls } from "./controls.js";
 import { startDebug } from "./debug.js";
 import { loadTexts, pickLanguage, text, type Texts } from "./lang.js";
-import { defaultLook, fitBox, readLook, type Look } from "./look.js";
+import { fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
 import { screen, start, step, view, type Input, type Model, type ServerState } from "./screens.js";
+import type { Settings } from "./settings.js";
 
 let texts: Texts = {};
 let model: Model = start;
@@ -17,6 +20,7 @@ let player: Player | null = null;
 let events: EventSource | null = null;
 /** The player was started for the current run (`live` or `minimized` seen since the last stop). */
 let playerRunning = false;
+let settings: Settings | null = null;
 
 /** A refused key is minted again after this long. */
 const KEY_RETRY_MS = 2000;
@@ -29,13 +33,17 @@ function element<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
-/** The texts into the page: `data-text` elements' content, `data-label` elements' label. */
+/** The texts into the page: `data-text` elements' content, `data-label` elements' label,
+    `data-title` elements' tooltip. */
 function translate(): void {
   for (const node of document.querySelectorAll<HTMLElement>("[data-text]")) {
     node.textContent = text(texts, node.dataset.text ?? "");
   }
   for (const node of document.querySelectorAll<HTMLElement>("[data-label]")) {
     node.setAttribute("aria-label", text(texts, node.dataset.label ?? ""));
+  }
+  for (const node of document.querySelectorAll<HTMLElement>("[data-title]")) {
+    node.title = text(texts, node.dataset.title ?? "");
   }
 }
 
@@ -53,21 +61,41 @@ function draw(): void {
   element("password").hidden = !shown.password;
 }
 
-/** The app's look on the page: the background, the watermark and the shadow (style.css). */
-function showLook(look: Look): void {
-  document.body.dataset.background = look.background;
-  document.body.dataset.watermark = look.watermark ? "on" : "off";
-  document.body.dataset.shadow = look.shadow;
-}
-
 /** The look the app used when the live (re)started, from `/api/status`. */
 async function loadLook(): Promise<void> {
   try {
     const response = await fetch("/api/status");
-    showLook(readLook(response.ok ? await response.json() : null));
+    settings?.setAppLook(readLook(response.ok ? await response.json() : null));
   } catch {
     // The server is gone: the page keeps what it shows.
   }
+}
+
+/** After "Live ended": asks `/api/status` now and then, and reloads when a new live answers
+    (FR-020). The old run's server may still answer `restarting` for a moment. */
+let awaiting = false;
+function awaitComeback(): void {
+  if (awaiting) {
+    return;
+  }
+  awaiting = true;
+  const since = Date.now();
+  const ask = async (): Promise<void> => {
+    if (!stillAsking(Date.now() - since)) {
+      return;
+    }
+    try {
+      const response = await fetch("/api/status", { cache: "no-store" });
+      if (response.ok && liveAgain(await response.json())) {
+        location.reload();
+        return;
+      }
+    } catch {
+      // No live yet: the PC does not answer.
+    }
+    window.setTimeout(() => void ask(), COMEBACK_EVERY_MS);
+  };
+  window.setTimeout(() => void ask(), COMEBACK_EVERY_MS);
 }
 
 /** The video's box is its picture fitted in the stage, so the shadow hugs the picture. */
@@ -111,6 +139,9 @@ function serverState(state: ServerState): void {
       player?.stop();
       events?.close();
       events = null;
+      if (state === "ended") {
+        awaitComeback();
+      }
       break;
   }
 }
@@ -186,14 +217,13 @@ async function main(): Promise<void> {
   document.documentElement.lang = language;
   texts = await loadTexts(language);
   translate();
-  showLook(defaultLook);
   draw();
   const video = element<HTMLVideoElement>("video");
   video.addEventListener("resize", fitVideo);
   video.addEventListener("loadedmetadata", fitVideo);
   window.addEventListener("resize", fitVideo);
   fitVideo();
-  startControls(texts, new Ambient(element<HTMLCanvasElement>("ambient"), video));
+  settings = startControls(texts, new Ambient(element<HTMLCanvasElement>("ambient"), video));
   void startDebug(video);
   await connect();
 }

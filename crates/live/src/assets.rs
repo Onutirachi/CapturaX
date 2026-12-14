@@ -15,6 +15,7 @@ const CSS: &str = "text/css";
 const JS_TYPE: &str = "text/javascript";
 const JSON: &str = "application/json";
 const SVG: &str = "image/svg+xml";
+const FONT: &str = "font/ttf";
 
 /// The routes not made at build time.
 const FIXED: &[(&str, &str, &[u8])] = &[
@@ -38,6 +39,12 @@ const FIXED: &[(&str, &str, &[u8])] = &[
     ),
     ("/x.svg", SVG, include_bytes!("../../../brand/X.svg")),
     ("/favicon.svg", SVG, include_bytes!("../../../brand/X.svg")),
+    // The app's font (FR-026).
+    (
+        "/inter.ttf",
+        FONT,
+        include_bytes!("../../../app/ui/assets/fonts/Inter.ttf"),
+    ),
 ];
 
 // `JS`: the compiled scripts, listed by build.rs.
@@ -90,6 +97,11 @@ mod tests {
             ),
             ("/x.svg", SVG, include_bytes!("../../../brand/X.svg")),
             ("/favicon.svg", SVG, include_bytes!("../../../brand/X.svg")),
+            (
+                "/inter.ttf",
+                FONT,
+                include_bytes!("../../../app/ui/assets/fonts/Inter.ttf"),
+            ),
         ];
         for (path, content_type, bytes) in cases {
             let asset = lookup(path).unwrap_or_else(|| panic!("{path} not embedded"));

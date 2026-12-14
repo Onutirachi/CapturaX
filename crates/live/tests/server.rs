@@ -23,7 +23,7 @@ const V6: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
 /// contracts/http.md "General rules": on every answer.
 const SECURITY_HEADERS: [&str; 5] = [
     "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; \
-     img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; \
+     img-src 'self' data:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; \
      base-uri 'none'; form-action 'none'",
     "X-Content-Type-Options: nosniff",
     "Referrer-Policy: no-referrer",

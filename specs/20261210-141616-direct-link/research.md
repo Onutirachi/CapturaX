@@ -171,7 +171,7 @@ asks for one, FR-024b).
   address (token bucket), refused with `429`/`503` and closed. The viewer limit (FR-017) is
   separate: it counts viewers, not connections.
 - **Headers** on every answer: `Content-Security-Policy: default-src 'none'; script-src 'self';
-  style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self';
+  style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self' blob:; connect-src 'self';
   frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `X-Content-Type-Options:
   nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`,
   `Cache-Control: no-store`, no `Server` header.
@@ -218,14 +218,25 @@ uses, small, no dependencies, fuzzed).
   ended one restarts the fetch (FR-029).
 - **State** comes over `/api/events` (Server-Sent Events, R8): `live`, `minimized`,
   `restarting`, `password`, `ended`. The page's screens (FR-028) follow it.
-- **Controls** (FR-027): volume, mute (the video starts muted; the crossed speaker turns the
-  sound on), fullscreen (button and double click), ambient light (a 32×18 canvas drawn from the
-  video 10 times a second, scaled up behind the video with a blur, as the app's F9), hidden
-  after 2.5 s without pointer movement. The ambient light's choice is kept in the browser's
-  `localStorage`.
+- **Dock** (FR-027, as of 2026-12-14): the app's left dock (`controls.ts`) with Fullscreen
+  (also a double click), Ambient light and Volume with the app's slider popovers (`popover.ts`:
+  the hover, touch and keyboard rules of slider-button.slint, with an injected clock so they are
+  tested), and Settings; hidden after 2.5 s without pointer movement unless a popover or the
+  settings are open. The video starts muted. An iPhone's volume belongs to the phone (the page
+  cannot set `volume`): there the button only mutes, without a popover.
+- **Ambient light** (FR-027): the app's glow (`glow.ts`, the math of app/src/render/glow.rs and
+  composite.wgsl): on each video frame (`requestVideoFrameCallback`, else animation frames) the
+  picture is reduced in 2× canvas steps to the 32 × 18 field, eased with τ 150 ms (at most every
+  15 ms, a fill after a 100 ms pause), blurred (σ 2), then drawn with a cubic B-spline onto a
+  128 × 72 canvas saturated (1.5) and lifted (power 0.5), stretched 5 % past the stage at
+  0.9 × the intensity. The earlier canvas drawn 10 times a second with a CSS blur looked like a
+  stretched video (T043).
 - **Look** (FR-026): `/api/status` gives the background (`theme` or `black`), the watermark
   (on/off) and the shadow (`always`, `ambient`, `off`) the app uses when the live (re)starts;
-  colors follow `prefers-color-scheme` with the app's theme tones copied into `style.css`.
+  the viewer's own choices (`prefs.ts`: theme, background, shadow, watermark; the light and its
+  intensity) are kept in `localStorage` and win until Reset. The app's theme tones are copied
+  into `style.css` (`data-theme` on the root overrides `prefers-color-scheme`), and Inter comes
+  from the PC (`/inter.ttf`, the app's font; `font-src 'self'`).
 - Pure parts (the live edge controller, the screen state machine, the language pick) are
   tested with Node's built-in test runner on the compiled modules.
 

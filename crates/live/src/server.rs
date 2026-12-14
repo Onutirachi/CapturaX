@@ -71,7 +71,7 @@ const SECURITY_HEADERS: &[(&str, &str)] = &[
     (
         "Content-Security-Policy",
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-         media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
+         font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
          form-action 'none'",
     ),
     ("X-Content-Type-Options", "nosniff"),
@@ -1900,7 +1900,7 @@ mod tests {
         assert_eq!(
             csp.1,
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-             media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; \
+             font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; \
              base-uri 'none'; form-action 'none'"
         );
     }

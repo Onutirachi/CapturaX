@@ -26,8 +26,9 @@ to show and copy; it never limits who can reach the live (maintainer, 2026-12-10
 server (specs #11 and #12) will be a fourth way, optional, since it spends a paid server's resources.
 
 The link exists only during a live: the server and the router's port open when the live starts and
-close when it ends. Viewers who were watching see "Live ended"; reloading or opening the link later
-gives the browser's own error. A page that waits "Offline" and starts by itself is the server's job
+close when it ends. Viewers who were watching see "Live ended" and their open page comes back by
+itself if a new live starts within 30 minutes; reloading or opening the link with no live gives
+the browser's own error. A page that waits "Offline" and starts by itself is the server's job
 (spec #12), not the PC's (product.md F28, maintainer, 2026-12-10).
 
 The Stream panel is the Record panel's twin (spec #9): the same skeleton, components and source and
@@ -97,7 +98,8 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   order by the grip) without the Track column and the Mix row: a live has one track, the mix. No
   note about it on screen (D6).
 - Q: Quality? → A: For a device, one **Resolution and FPS** select listing the device's own modes
-  up to the mode it runs in (**Native** first, then the lower ones); for a screen or window, which
+  up to the mode it runs in (that mode first, named as in the preview's Mode menu, then the lower
+  ones); for a screen or window, which
   have no such pairs, **Resolution** and **FPS** as separate selects, as in Record. Never above the
   source. No Codec field: a live is always H.264 (constitution). **Bitrate** automatic (about
   6 Mbps at 1080p60) or a Mbps field, with the line "≈ 6.1 Mbps/viewer" (D7).
@@ -118,7 +120,8 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   Viewers have volume, mute, fullscreen (double click) and ambient light. The live starts muted
   (no "click for sound" over the video): clicking the crossed speaker turns the sound on. The
   password screen shows only the full CapturaX logo, a lock under it, the field and **Watch**,
-  with no text. The ended screen says only "Live ended" (D13).
+  with no text. The ended screen says only "Live ended" (D13). Since 2026-12-14 the viewer may
+  change the look for themselves (FR-026, FR-027).
 - Q: Can the quality differ by path? → A: No. Every viewer, on every path (IPv4, IPv6, local network
   and, in spec #12, the server), gets the same encoded stream at the quality chosen in the panel. No
   path re-encodes it and nothing lowers its resolution or bitrate by itself; a slow viewer pauses
@@ -143,6 +146,48 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   A: No. They lock as during a recording (recording FR-024), with the tooltip "In use by the
   live": the device's one session (FR-008) keeps its mode until the live releases it. With a
   recording and a live on the device, the recording's tooltip shows (maintainer, 2026-12-11).
+
+### Session 2026-12-13
+
+- Q: A viewer's page shows "Live ended" and the streamer goes live again: does the page come
+  back? → A: Yes, only for a page that stayed open: it keeps "Live ended" and checks the link
+  every 5 s for 30 minutes, and reloads itself when a live answers. Opening or reloading the link
+  with no live still gives the browser's error; a page that waits for a live not yet started
+  remains the server's job (spec #12) (maintainer, 2026-12-13, T043).
+- Q: Is Quality a device mode? → A: No. It is the live's output, so every source has a
+  **Resolution** and an **FPS** select, never the device's mode pairs. The preview's device: its
+  size (`1920×1080`) and rate first with the **Preview** tag, then the lower ones; another device:
+  every size and rate up to its largest mode, no tag, the device opened in the smallest mode that
+  gives the choice; a screen or window: **Native (1080p)** and **Native (60)** first, as in Record
+  (a screen has a native size, a capture card does not). The live never scales up: a saved choice
+  above what the preview runs reads as the preview's until it runs higher again (maintainer,
+  2026-12-13, T043).
+- Q: The footer and the bubble's Time and viewers? → A: The time, a dot, the eye and the number
+  (`00:12:34 · <eye> 2`), in both places (maintainer, 2026-12-13, T043).
+
+### Session 2026-12-14
+
+- Q: How does the viewer page look and what can the viewer change? → A: As the app (the approved
+  mockup page): a left dock, 12 px from the edge, with **Fullscreen**, **Ambient light** (with its
+  intensity), **Volume** and **Settings**, 48 px buttons with the app's hover and toggled look,
+  the slider popovers opening on hover as the app's (300 ms in, 400 ms out; a click toggles; on
+  touch a tap opens, a tap outside closes, a 500 ms hold toggles); it replaces the bottom bar and
+  hides while the pointer is still. **Settings** opens the app's centered panel (at most 760 ×
+  520, a scrim behind) with one category, **Video** (the `device_tv` icon), and the rows **Theme**
+  (Automatic, Dark, Light), **Video background** (Theme, Black), **Video shadow** (Always, With
+  ambient light, Off), **Watermark** and **Live look** with **Reset**; the compact panel (icons
+  only, each label above its control) on a narrow screen. The app's look at the live's (re)start
+  stays the default; what the viewer changes is kept in their browser and wins over it until
+  **Reset** (maintainer, 2026-12-14; this replaces D13's "the streamer chooses nothing" for the
+  viewer's own choices).
+- Q: Fonts on the page? → A: Inter, as the app, served by the PC with the page (no outside
+  request, constitution V) (maintainer, 2026-12-14).
+- Q: The page's ambient light? → A: The app's: the 32 × 18 field eased toward each new frame with
+  the app's time constant (150 ms), the app's blur, saturation and lift, updated every frame, and
+  the intensity from the dock (maintainer, 2026-12-14: the page's light looked like a stretched
+  video).
+- Q: Screenshots and clips on the page? → A: Future ideas (docs/product.md), decided at the end of
+  the product (maintainer, 2026-12-14).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -346,8 +391,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
   Only one of the settings, Record and Stream panels is open at a time.
 - **FR-004**: The footer MUST hold, at the right, **Go live** (44 px, `player_play` on the accent,
   tooltip "Go live" with the key) when idle, grayed with the tooltip **Starting…** while starting.
-  During a live: on the left a red **LIVE** tag, the elapsed time (HH:MM:SS) and an eye with the
-  number of viewers; on the right **Apply** (text button with an icon, only with pending changes,
+  During a live: on the left a red **LIVE** tag, the elapsed time (HH:MM:SS), a dot and an eye
+  with the number of viewers (`00:12:34 · <eye> 2`, as the bubble's Time and viewers); on the right **Apply** (text button with an icon, only with pending changes,
   tooltip "Restarts the live; viewers reconnect by themselves"), **Copy link**, **View in preview**
   or **Back to preview** (hidden for the preview's device) and **Stop** (red, tooltip with the key).
 - **FR-005**: The panel MUST close by itself when a live begins (the server serves the first
@@ -385,11 +430,14 @@ shown, use the popover; give the live screenshot key the preview's key and press
 **Quality (F29, F31)**
 
 - **FR-010**: **Quality** MUST show, as setting rows: **Source** (its name; the **Preview** tag when
-  it is the preview's device); for a device one **Resolution and FPS** select: **Native** with the
-  mode it runs in, then under a "Lower" header the device's own modes whose resolution and frame
-  rate are not above it (each with its FPS tag, as the toolbar's Mode menu); for a screen or window
-  **Resolution** (Native (Np), then 1440p, 1080p, 720p below native) and **FPS** (Native (N), then
-  120, 60, 30 below native); then **Bitrate**: a Mbps field and an **Automatic** switch (on by
+  it is the preview's device); **Resolution** and **FPS**, the live's output, for every source:
+  the preview's device: its size (`1920×1080`) and its rate (`60`) first, each with the **Preview**
+  tag, then 1440p, 1080p, 720p, 480p and 120, 60, 30 below them; another device: its largest
+  mode's size and rate first with no tag, then the same lists below them, the live opening the
+  device in the smallest of its modes at least as tall and as fast as the choice (else its
+  largest); a screen or window: **Native (Np)** and **Native (N)** first, then the same lists
+  below them. A saved choice above the source reads as the first item; the live never scales up
+  and keeps the source's aspect; then **Bitrate**: a Mbps field and an **Automatic** switch (on by
   default; about 6 Mbps for 1080p60, the plan sets the table) with the line "≈ X Mbps/viewer" (video
   plus audio), updated at once. The live never scales above its source.
 - **FR-011**: The live's video MUST be H.264 and its audio AAC, playable in current Chrome, Edge,
@@ -460,7 +508,9 @@ shown, use the popover; give the live screenshot key the preview's key and press
   the crash cleanup as soon as it is made. The server and the openings exist only during a live
   (F28).
 - **FR-020**: When a live ends, viewers watching MUST see "Live ended" within 3 s; a request after
-  the end gets no answer from the PC (the browser's own error).
+  the end gets no answer from the PC (the browser's own error). A page showing "Live ended" MUST
+  ask `/api/status` every 5 s for 30 minutes and reload itself when it answers `live` or
+  `minimized` (a new live on the same link); after 30 minutes it stops asking.
 - **FR-021**: The server MUST be read-only toward the PC (F33, constitution V): only fixed routes
   (the viewer page, its assets, the stream, its status and the password check), no file access
   derived from a URL, no route that changes anything in the app, limits on connections per address
@@ -492,11 +542,31 @@ shown, use the popover; give the live screenshot key the preview's key and press
 **Viewer page (F38)**
 
 - **FR-026**: The viewer page MUST show the video with the app's look around it at the moment the
-  live (re)starts: the video background (F56), the watermark (F57) and the shadow (F58), in the
-  viewer's browser theme (light or dark) and language (Portuguese or English, else English). The
-  streamer chooses nothing for the page.
-- **FR-027**: The page MUST offer volume, mute, fullscreen (button and double click) and ambient
-  light, on controls that hide while the pointer is still. The live MUST start muted; clicking the
+  live (re)starts as its default: the video background (F56), the watermark (F57) and the shadow
+  (F58), in the viewer's browser theme (light or dark) and language (Portuguese or English, else
+  English), in Inter served with the page. The viewer MAY change the theme (Automatic, Dark,
+  Light), the video background, the shadow and the watermark in the page's **Settings**; their
+  choices are kept in their browser (`localStorage`) and win over the default until **Reset**. The
+  streamer chooses nothing for the viewer.
+- **FR-027**: The page MUST look and behave as the app (the approved mockup page): a left dock
+  (12 px from the edge, centered, 48 px buttons with the app's hover, press and toggled looks)
+  holding **Fullscreen** (also by double click), **Ambient light** with its intensity, **Volume**
+  with mute (where the browser cannot set the volume, as on an iPhone, the button only mutes, with
+  no popover), and **Settings**; the two sliders in the app's popover beside the dock (as tall as the
+  button, opening after 300 ms of hover and closing 400 ms after the pointer leaves the button and
+  the popover; a click toggles the light or the sound; on touch a tap opens it, a tap outside
+  closes it, a 500 ms hold toggles); the dock hides while the pointer is still (a touch shows it),
+  after 2 s, sliding off the left edge and back as the app's dock (300 ms, ease-out, no fade).
+  **Settings** opens the app's centered panel (at most 760 × 520, 24 px from the edges, a scrim
+  behind, a click on it or Esc closes) with its title, one category **Video** (`device_tv`) and the
+  rows **Theme** (a select), **Video background** and **Video shadow** (segmented), **Watermark** (a
+  switch) and **Live look** (**Reset**), with the app's row hover; on a screen narrower than 640 px
+  the compact panel (8 px from the edges, the category as an icon, each label above its control).
+  The ambient light MUST be the app's (F9; preview extras FR-002): the 32 × 18 field eased toward
+  each frame (τ 150 ms), blurred, saturated and lifted as the app's, with the dock's intensity;
+  its choice and intensity are kept in the browser, on at full intensity until the viewer chooses
+  otherwise. A popover's value shows the slider's value also while off (the light's intensity) and
+  **Muted** while the sound is muted, as the app's. The live MUST start muted; clicking the
   crossed speaker (or the volume) turns the sound on. No "click for sound" message over the video.
 - **FR-028**: The page's screens MUST be: the password screen (the full CapturaX logo, a lock under
   it, the password field and **Watch**, no text); playing; "Window minimized" over the last frame
@@ -538,7 +608,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
   overlay icon; on Linux where the desktop supports it) (F51).
 - **FR-038**: An info bubble for the live (F42) MUST join the bubbles during a live: a red **LIVE**
   tag and its display chosen from its menu like the recording's (recording FR-034): **Time**,
-  **Viewers** (an eye and the number), **Time and viewers** (the default) or **LIVE only**; with the
+  **Viewers** (an eye and the number), **Time and viewers** (the default; the time, a dot, the
+  eye and the number) or **LIVE only**; with the
   bubbles' pin, corner, drag and order, default bottom right after the others, pinned.
 
 **General**

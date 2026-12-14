@@ -1,52 +1,111 @@
-// The ambient light (FR-027, research R7, the app's F9): a 32×18 canvas drawn from the video 10
-// times a second, scaled up behind the video with a blur (style.css). The viewer's choice is kept
-// in the browser's `localStorage`; off at first, as in the app.
-const KEY = "capturax.ambient";
-const PERIOD_MS = 100;
+// The ambient light (FR-027; the app's F9, preview extras FR-002): on each video frame the picture
+// is reduced to the 32 × 18 field (2× steps, as the app's box chain), eased toward it with the
+// app's time constant, blurred, then drawn smooth (glow.ts) on the 128 × 72 canvas stretched behind
+// the video. The viewer's choice and intensity are kept in the browser (prefs.ts); on at first.
+import { FIELD_HEIGHT, FIELD_WIDTH, blur, draw, due, ease, fieldFrom, } from "./glow.js";
+import { AMBIENT_KEY, INTENSITY_KEY, readAmbient, readIntensity } from "./prefs.js";
+import { keep, stored } from "./store.js";
+/** The reduction's sizes: the first from the video, each next one half the last. */
+const CHAIN = [
+    [512, 288],
+    [256, 144],
+    [128, 72],
+    [64, 36],
+    [FIELD_WIDTH, FIELD_HEIGHT],
+];
 export class Ambient {
     constructor(canvas, video) {
-        this.timer = null;
+        this.steps = [];
+        this.history = null;
+        this.last = null;
+        this.running = false;
         this.canvas = canvas;
         this.video = video;
-        this.context = canvas.getContext("2d");
-        this.on = stored();
+        this.shown = canvas.getContext("2d");
+        this.image = this.shown?.createImageData(canvas.width, canvas.height) ?? null;
+        CHAIN.forEach(([width, height], i) => {
+            const step = document.createElement("canvas");
+            step.width = width;
+            step.height = height;
+            // The last step is read back every frame.
+            const context = step.getContext("2d", { willReadFrequently: i === CHAIN.length - 1 });
+            if (context !== null) {
+                context.imageSmoothingEnabled = true;
+                context.imageSmoothingQuality = "high";
+                this.steps.push({ canvas: step, context });
+            }
+        });
+        this.on = readAmbient(stored(AMBIENT_KEY));
+        this.intensity = readIntensity(stored(INTENSITY_KEY));
         this.apply();
     }
     /** Turns it on or off, and keeps the choice. */
     set(on) {
         this.on = on;
-        try {
-            localStorage.setItem(KEY, on ? "1" : "0");
-        }
-        catch {
-            // Private browsing may refuse it: the choice lasts the page.
-        }
+        keep(AMBIENT_KEY, on ? "1" : "0");
         this.apply();
+    }
+    /** Sets the intensity (which turns it on), and keeps it. */
+    setIntensity(percent) {
+        this.intensity = Math.min(100, Math.max(0, Math.round(percent)));
+        keep(INTENSITY_KEY, String(this.intensity));
+        if (!this.on) {
+            this.set(true);
+        }
+        else {
+            this.apply();
+        }
     }
     apply() {
         document.body.dataset.ambient = this.on ? "on" : "off";
-        if (this.on && this.timer === null) {
-            this.timer = window.setInterval(() => this.draw(), PERIOD_MS);
-            this.draw();
-        }
-        else if (!this.on && this.timer !== null) {
-            window.clearInterval(this.timer);
-            this.timer = null;
+        document.body.style.setProperty("--intensity", String(this.intensity / 100));
+        if (this.on && !this.running) {
+            this.running = true;
+            this.last = null;
+            this.next();
         }
     }
-    draw() {
-        // A frame is there to draw (HAVE_CURRENT_DATA).
-        if (this.context === null || this.video.readyState < 2) {
+    /** Waits for the next video frame (or animation frame where frames cannot be awaited). */
+    next() {
+        if (!this.on) {
+            this.running = false;
             return;
         }
-        this.context.drawImage(this.video, 0, 0, this.canvas.width, this.canvas.height);
+        // Older Safari has no video frame callback.
+        if (typeof this.video.requestVideoFrameCallback === "function") {
+            this.video.requestVideoFrameCallback((now) => this.frame(now));
+        }
+        else {
+            window.requestAnimationFrame((now) => this.frame(now));
+        }
     }
-}
-function stored() {
-    try {
-        return localStorage.getItem(KEY) === "1";
+    frame(now) {
+        // A frame is there to draw (HAVE_CURRENT_DATA).
+        if (this.video.readyState >= 2 && this.steps.length === CHAIN.length && this.image !== null) {
+            const when = due(this.last, now);
+            if (when.kind !== "wait") {
+                this.update(when.kind === "fill" ? 1 : when.factor);
+                this.last = now;
+            }
+        }
+        this.next();
     }
-    catch {
-        return false;
+    update(factor) {
+        let from = this.video;
+        for (const { canvas, context } of this.steps) {
+            context.drawImage(from, 0, 0, canvas.width, canvas.height);
+            from = canvas;
+        }
+        const last = this.steps[this.steps.length - 1].context;
+        const field = fieldFrom(last.getImageData(0, 0, FIELD_WIDTH, FIELD_HEIGHT).data);
+        if (this.history === null || factor >= 1) {
+            this.history = field;
+        }
+        else {
+            ease(this.history, field, factor);
+        }
+        const image = this.image;
+        draw(blur(this.history, FIELD_WIDTH, FIELD_HEIGHT), FIELD_WIDTH, FIELD_HEIGHT, image.width, image.height, image.data);
+        this.shown?.putImageData(image, 0, 0);
     }
 }

@@ -64,3 +64,15 @@ test("texts that cannot be loaded are empty", async () => {
     assert.deepEqual(await loadTexts("en", get), {});
   }
 });
+
+test("every text the page and its scripts use is in the files", () => {
+  const en = JSON.parse(readFileSync(new URL("../lang/en.json", import.meta.url), "utf8"));
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const used = [...html.matchAll(/data-(?:text|label|title)="([^"]+)"/g)].map((m) => m[1]);
+  // The scripts' own: the dock's labels and the theme's names.
+  used.push("mute", "unmute", "muted", "ambient", "fullscreen", "exit-fullscreen", "settings");
+  used.push("theme-auto", "theme-dark", "theme-light");
+  for (const key of used) {
+    assert.ok(key in en, key);
+  }
+});

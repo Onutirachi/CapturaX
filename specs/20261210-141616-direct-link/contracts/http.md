@@ -18,7 +18,7 @@ the page does not know which one it talks to.
 - Every answer carries:
 
   ```text
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Cross-Origin-Resource-Policy: same-origin
@@ -37,6 +37,7 @@ the page does not know which one it talks to.
 | `/js/<name>.js` for each file of `viewer/dist/` (a fixed list made at build) | `text/javascript` |
 | `/lang/en.json`, `/lang/pt-BR.json` | `application/json` |
 | `/logo-light.svg`, `/logo-dark.svg`, `/x.svg` (watermark), `/favicon.svg` | `image/svg+xml` |
+| `/inter.ttf` (the app's Inter, app/ui/assets/fonts) | `font/ttf` |
 
 ## API
 

@@ -1,19 +1,62 @@
 # Handoff: Direct Link Live
 
-**Updated**: 2026-12-11 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
+**Updated**: 2026-12-14 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
 
 ## State
 
-Phase 1 done (every probe recorded). Phase 2 done: T011–T026 are built and committed. US1:
-T027–T042 and T079 built and committed locally (the unattended batch of 2026-12-11: T079,
-T039, T041, T034, T031, T032, T033, T035, T040, T037, T038, T042, one commit per task after
-fmt, clippy and tests). fmt, clippy (`-D warnings`), `cargo test --workspace` and the 30 Node
-tests pass on Windows and on CachyOS (fast-forwarded there from a bundle to d9a0ba5). Nothing
-is pushed. **Nothing of the batch has been seen running in the app yet**: the GUI was not
-started on Windows (a foreground test); the viewer page was checked in headless Edge against the
-real server. T043 (maintainer) is next.
+US1 is built and committed through T042, T079 and T080–T083 (local only, nothing pushed).
+T043 part 1 (the maintainer with the ezcap, the PS5 and the iPhone, 2026-12-13) found the issues
+fixed by T080–T083; the maintainer checked them running on 2026-12-14 (Stream panel Quality,
+bubble and footer, Record FPS tag, the page's dock, popovers, settings and ambient light on the PC
+and the iPhone, the comeback after Stop and Go live): all work. Committed as a25f374 (app) and the
+viewer commit after it; the two cover four tasks because several files mix them. Next: T043 part 2
+(SC-001), then CachyOS over SSH.
 
-## Done in this session (2026-12-11, unattended US1 batch)
+## Done in this session (2026-12-13/14, T043 part 1 and its findings: T080–T083)
+
+- **T043 part 1 (maintainer)**: the ezcap live works; the iPhone plays (sound, fullscreen,
+  ambient light) on Wi-Fi and on mobile data through the hand-forwarded port 8787; viewer sounds
+  heard as a friend joined and left; Stop drops the page as expected; the bubble works. Findings:
+  Quality offered "Native" for a capture card; the eye was missing with time + viewers; the page
+  was broken on the iPhone (controls off screen); "Live ended" did not come back by itself; the
+  footer lacked the dot between time and viewers; the page did not look like the app and its
+  ambient light looked like a stretched video. "Sem UPnP" with the port open by hand is expected
+  until US3 (UPnP). The paired audio input was a misunderstanding: nothing changed.
+- **Decisions (maintainer, recorded in spec.md sessions 2026-12-13 and 2026-12-14)**: Quality is
+  the live's **output**, not the device's mode: separate **Resolution** and **FPS** selects for
+  every source; the preview's device lists its size and rate first with the amber **Preview**
+  tag, another device its largest mode first with no tag, then 1440/1080/720/480 and 120/60/30
+  below the source; never scaled up (the recording's `narrowed` rule). "Native" stays only for
+  screens (US2). "Live ended" pages come back by themselves (only pages left open). The page looks
+  and behaves as the app (approved mockup canvas, slug 4ec59741-ff7c-4fa9-9413-1483167c65f1):
+  left dock, slider popovers with the app's timing, the centered Settings panel (Video category:
+  Theme, Video background, Video shadow, Watermark, Live look Reset), Inter, the app's glow.
+  Screenshot and clips in a right dock are a future idea (docs/product.md), decided at the end.
+- **T080**: crates/settings `LIVE_HEIGHTS` [1440, 1080, 720, 480], `LIVE_FPS`; `live.mode`
+  removed (an old key kept as unknown). stream_panel.rs `QualitySource`, `quality_rows`,
+  `live_heights`, `live_rates`, `largest_mode`. live.rs `lower_output` (replaces
+  `lower_mode`) and `open_mode` (a device outside the preview opens in the smallest mode at
+  least as tall and as fast). stream_rows.rs `QualityUi::{Resolution, Fps, Auto, Mbps}`;
+  live_device.rs uses `preview::mode_to_open` for the preview's device, else `open_mode`.
+  stream-panel.slint: Resolution and FPS selects; texts.slint `preview-tag`.
+- **T083**: style.css `#stage` one fixed grid cell (the iPhone layout); bubble and footer
+  `00:12:34 · <eye> 2` (info-bubbles.slint `live-viewers`, `streamer::set_info_live_viewers`);
+  viewer/src/comeback.ts (asks `/api/status` every 5 s for 30 min after "Live ended", reloads
+  when live); select.slint shows the FPS tag also on an item with a detail line.
+- **T081**: viewer/index.html, style.css (the app's tokens and measures, `data-theme` override,
+  `@font-face` Inter), controls.ts (the dock), popover.ts (the timing, fake-clock tests),
+  settings.ts (the panel), prefs.ts (`capturax.look`, `capturax.ambient`,
+  `capturax.ambient.intensity`), store.ts; lang files + a test that every key the page uses
+  exists. crates/live: `/inter.ttf` (font/ttf, the app's Inter, 857 KB; `Cache-Control:
+  no-store` like every answer, so each page load fetches it) and `font-src 'self'` in the CSP
+  (contracts/http.md, research R7). An iPhone cannot set `video.volume`: there the volume button
+  only mutes (FR-027 updated).
+- **T082**: viewer/src/glow.ts (glow.rs's math: `easeFactor`, `due`, `blur`, `shade`, cubic
+  B-spline `draw`; tests against glow.rs's values) and ambient.ts (2× canvas steps to 32 × 18,
+  `requestVideoFrameCallback`, 128 × 72 canvas scaled 110 %, opacity 0.9 × intensity).
+- The SC-001 script for part 2 is ready: `target/t043/sc001.ps1` (not run yet).
+
+## Done the session before (2026-12-11, unattended US1 batch)
 
 - T079: viewer-in.wav and viewer-out.wav moved to app/sounds/; `Sound::ViewerIn`, `ViewerOut`
   (crates/audio) embedded in app/src/sounds.rs. `live.rs`: `Run.quiet_until` (set when an
@@ -716,11 +759,8 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T043 with the maintainer (one sitting; the list given in the chat of 2026-12-11 follows
-   tasks.md's T043): Stream panel (Source, Audio with the paired input added once, Quality,
-   Access's link, tags, card and Copy, Streaming settings rows lit), Go live, the LIVE bubble and
-   its menu, the viewer page on the iPhone (mobile data, the hand-forwarded port) and on the
-   CachyOS PC's browser (local network), viewer sounds, Stop and "Live ended", `?hls`, a quick
-   double reload (the 30 requests/s limit, T038's finding). Fold every finding into the task's
-   commit; then the same on CachyOS by the agent over SSH before the ezcap moves.
-2. Then US2 (T044 on).
+1. T043 part 2: SC-001 with `target/t043/sc001.ps1` (about 21 min unattended, beeps; it holds
+   the PC), record in measurements/latency.md and measurements/acceptance.md.
+2. Then the same on CachyOS by the agent over SSH (the maintainer only looks at the preview and
+   the phone), before the ezcap moves. Fold findings into T043's commit.
+3. Then US2 (T044 on).
