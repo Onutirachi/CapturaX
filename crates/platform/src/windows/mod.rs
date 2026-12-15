@@ -33,6 +33,7 @@ pub mod hotkeys;
 pub mod instance;
 pub mod net;
 pub mod notify;
+pub mod power;
 pub mod privacy;
 mod registry;
 pub mod snap;

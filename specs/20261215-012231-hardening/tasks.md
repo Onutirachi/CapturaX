@@ -35,7 +35,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 
 ## Phase 4: User Story 3 — the screens stay on (P2)
 
-- [ ] T010 [US3] `platform::power::DisplayHold` (Windows power request, Linux screen saver
+- [X] T010 [US3] `platform::power::DisplayHold` (Windows power request, Linux screen saver
   inhibit) in `crates/platform/src/power.rs` and its OS halves (R9)
 - [ ] T011 [US3] The app holds it while wanted (`app/src/app.rs`), with a pure `wanted` rule and
   its tests

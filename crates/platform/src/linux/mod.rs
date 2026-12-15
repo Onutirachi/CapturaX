@@ -27,6 +27,7 @@ pub mod notify;
 mod nvml;
 mod pipewire;
 mod portal;
+pub mod power;
 pub mod privacy;
 pub mod screencast;
 pub mod snap;
