@@ -522,7 +522,7 @@ impl Preview {
             }
             // A device waited for now is opened once more when listed; its error then shows.
             Event::WakeOver => self.woke = false,
-            Event::Session { session, event } => self.session_event(session, event, &mut out),
+            Event::Session { session, event } => self.session_event(session, event, settings, &mut out),
             Event::ChooseDevice(id) if self.preview_hidden => {
                 // Hidden or not, the choice is the same (preview extras FR-010a): it becomes the
                 // device showing opens, and the one remembered at once (no frame comes to wait
@@ -895,6 +895,26 @@ impl Preview {
         self.open_again(&again, settings, out);
     }
 
+    /// **No signal** of a listed device, the preview not closed: the device opens again at once in
+    /// its mode, and **No signal** stays shown until a first frame (hardening FR-002, research
+    /// R2). Each attempt lasts the session's own first-frame wait, so they come every 5 s.
+    fn retry_signal(&mut self, settings: &Settings, out: &mut Vec<Command>) {
+        let Some(PreviewState::NoSignal(id)) = self.state.clone() else {
+            return;
+        };
+        if self.closed() || capture::device::find(&id, &self.devices).is_none() {
+            return;
+        }
+        let Some(again) = self.again.clone().filter(|a| a.device == id) else {
+            return;
+        };
+        log::info!("preview: no signal from {id}; opening it again");
+        self.open_again(&again, settings, out);
+        if self.open.is_some() {
+            self.state = Some(PreviewState::NoSignal(id));
+        }
+    }
+
     /// Opens `again`'s device in its mode when still offered.
     fn open_again(&mut self, again: &Again, settings: &Settings, out: &mut Vec<Command>) {
         let mode = self.offered(again);
@@ -931,6 +951,12 @@ impl Preview {
         if capture::device::find(&id, &self.devices).is_none() {
             self.state = Some(self.lost(&id));
             return;
+        }
+        // A reopen after No signal is in flight: its mode.
+        if self.again.is_none()
+            && let Some(open) = self.open.as_ref().filter(|o| o.device == id)
+        {
+            self.again = Some(Again::of(open));
         }
         if self.again.as_ref().is_none_or(|a| a.device != id) {
             self.again = Some(Again {
@@ -1053,7 +1079,7 @@ impl Preview {
         });
     }
 
-    fn session_event(&mut self, session: u64, event: SessionEvent, out: &mut Vec<Command>) {
+    fn session_event(&mut self, session: u64, event: SessionEvent, settings: &Settings, out: &mut Vec<Command>) {
         let Some(open) = self.open.as_mut().filter(|o| o.session == session) else {
             log::debug!("preview: event of stale session {session} ignored: {event:?}");
             return;
@@ -1089,6 +1115,7 @@ impl Preview {
                     DeviceError::NoSignal => PreviewState::NoSignal(id),
                     DeviceError::Failed(_) => PreviewState::Failed(id),
                 });
+                self.retry_signal(settings, out);
             }
             SessionEvent::Range(range) => {
                 open.in_use = Some(range);
@@ -1747,7 +1774,13 @@ mod tests {
             assert!(closes(&out), "{err:?}");
             assert!(has(&out, |c| matches!(c, Command::Relist)), "{err:?}");
             assert!(has(&out, |c| matches!(c, Command::ShowState)), "{err:?}");
-            assert_eq!(p.session(), None);
+            if err == DeviceError::NoSignal {
+                // Opened again at once (hardening FR-002).
+                let (_, _, new) = opened(&out).unwrap();
+                assert_eq!(p.session(), Some(new));
+            } else {
+                assert_eq!(p.session(), None);
+            }
         }
     }
 
@@ -1768,6 +1801,47 @@ mod tests {
             assert!(new > session);
             assert_eq!(p.state(), PreviewState::Opening("card".into()));
         }
+    }
+
+    #[test]
+    fn no_signal_opens_the_device_again_until_frames_come() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        let session = playing_720(&mut p, &settings, vec![card()]);
+        let out = p.handle(error(session, DeviceError::NoSignal), &settings);
+        let (id, mode, retry) = opened(&out).unwrap();
+        assert_eq!((id.as_str(), mode), ("card", self::mode(1280, 720, 60)));
+        assert!(retry > session);
+        assert_eq!(
+            p.state(),
+            PreviewState::NoSignal("card".into()),
+            "no flicker to Opening"
+        );
+        // Its own No signal: again, in the same mode.
+        let out = p.handle(error(retry, DeviceError::NoSignal), &settings);
+        let (_, mode, next) = opened(&out).unwrap();
+        assert_eq!(mode, self::mode(1280, 720, 60));
+        assert!(next > retry);
+        assert_eq!(p.state(), PreviewState::NoSignal("card".into()));
+        // Frames: the picture is back.
+        p.handle(first_frame(next), &settings);
+        assert_eq!(p.state(), PreviewState::Playing);
+    }
+
+    #[test]
+    fn no_signal_of_a_device_that_left_or_of_a_hidden_preview_opens_nothing() {
+        let settings = Settings::default();
+        // Not listed any more: nothing to open; the list read then says Disconnected.
+        let mut p = Preview::new();
+        let session = playing_720(&mut p, &settings, vec![card()]);
+        p.handle(removed("card"), &settings);
+        let out = p.handle(error(session, DeviceError::NoSignal), &settings);
+        assert!(opened(&out).is_none());
+        // In the tray: nothing opens until shown.
+        let mut p = Preview::new();
+        let session = playing_720(&mut p, &settings, vec![card()]);
+        p.handle(Event::Hidden, &settings);
+        assert!(opened(&p.handle(error(session, DeviceError::NoSignal), &settings)).is_none());
     }
 
     #[test]
@@ -2934,7 +3008,7 @@ mod tests {
         p.handle(error(session, DeviceError::NoSignal), &settings);
         assert_eq!(p.state(), PreviewState::NoSignal("card".into()));
         let out = p.handle(Event::HidePreview, &settings);
-        assert!(!closes(&out), "nothing is open");
+        assert!(closes(&out), "the reopen after No signal closes");
         assert_eq!(p.state(), PreviewState::Hidden);
         // While hidden: Try again, a wake and the access check open nothing.
         assert!(opened(&p.handle(Event::TryAgain, &settings)).is_none());
