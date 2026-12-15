@@ -1,7 +1,7 @@
 //! The Stream panel's Access category (direct link T035, FR-012 to FR-014): what is found about
 //! the PC gathered when Access shows, at Go live and every 30 s during a live, the **Link** row
 //! built from it (app/src/stream_panel.rs), the choice saved as `live.link`, Copy and the card's
-//! **Settings**; the **Password** (FR-018).
+//! **Settings**; the **Viewer limit** (FR-017) and the **Password** (FR-018).
 //!
 //! The router is asked first (UPnP, T056): when Access shows before a live, by a check that opens
 //! nothing; during a live, by the thread that keeps its openings (app/src/router.rs). The STUN
@@ -35,6 +35,8 @@ pub enum AccessUi {
     Copy,
     /// The card's **Settings**.
     Settings,
+    /// A **Viewer limit** picked, by its index in [`settings::LIVE_VIEWER_LIMITS`].
+    ViewerLimit(usize),
     /// The **Password** field's text, at each edit.
     Password(String),
 }
@@ -80,6 +82,13 @@ impl App {
                 self.show_access();
             }
             AccessUi::Copy => self.copy_link(),
+            AccessUi::ViewerLimit(index) => {
+                if let Some(&limit) = settings::LIVE_VIEWER_LIMITS.get(index) {
+                    self.store.update(|s| s.live.viewer_limit = limit);
+                    // It changes no stream, so it never waits for Apply (FR-017).
+                    self.live_set_viewer_limit(limit);
+                }
+            }
             AccessUi::Password(text) => {
                 // Saved as typed, so Go live never misses it; a running live keeps the one it
                 // started with (FR-006).

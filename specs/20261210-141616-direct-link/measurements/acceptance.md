@@ -228,3 +228,21 @@ an SSH tunnel (that PC's firewall is closed), looked at in screenshots: dark, li
 
 The maintainer (2026-12-15, Windows): works, the remembered password included. Not run: the Wireshark
 capture (T062), a password changed by an Apply (US4).
+
+## Viewer limit (T059, CachyOS and headless Edge, 2026-12-15, by the agent)
+
+Set up as the password's run; each page in a browser context of its own, opened 8 s apart.
+
+| Case | Result |
+|---|---|
+| The select in Access | Unlimited, 1, 2, 3, 5, 10; each pick saved at once |
+| Limit 1, a second page | "Live full" in 0.07 s, no media; asks again every 5 s |
+| Raised to 2 during the live | the waiting page plays by itself in 3.0 s; a third gets "Live full" |
+| Lowered to 1 with two watching | both go on; the third still waits |
+| Unlimited again | the third plays in 1.9 s |
+| Limit 1, the viewer leaves | a waiting page takes the place (3.2 s) |
+| `?hls` at the limit, then a place | "Live full", then plays (2.1 s) |
+
+**Found, not from this task**: with no other page open for 20 s, a second page opened right after the
+first (about 0.3 s) got `429` on its scripts and stayed on the spinner; so did most pages opened
+and closed every 2 s.

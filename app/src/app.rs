@@ -2797,6 +2797,17 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     let on = send.clone();
     stream.on_copy_link(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Copy))));
     let on = send.clone();
+    stream.on_viewer_limit_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::ViewerLimit(
+                index,
+            ))));
+        }
+    });
+    let limit = store.get().live.viewer_limit;
+    let chosen = settings::LIVE_VIEWER_LIMITS.iter().position(|&l| l == limit);
+    stream.set_viewer_limit(chosen.unwrap_or(0) as i32);
+    let on = send.clone();
     stream.on_password_edited(move |text| {
         on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Password(
             text.into(),

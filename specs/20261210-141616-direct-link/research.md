@@ -360,7 +360,9 @@ and when its media stops (connection closed, or 4 s without an HLS request); the
 and bubble get it within 2 s (FR-025). The **limit** (FR-017) is checked when a key that is not
 counted asks for media: at the limit, `403` with `full` and the page shows "Live full". A key
 that reconnects after an Apply keeps its place for 10 s, so a full live stays full for the same
-viewers. The PC's own addresses count like any other (FR-017).
+viewers. The PC's own addresses count like any other (FR-017). The page on "Live full" asks for the
+media again every 5 s; there is no queue, the first to ask takes a freed place. The HLS fallback
+asks for the playlist with `fetch` first, since a `<video>` does not say why it was refused.
 
 ## R12. Sources shared between the preview, the recording and the live — probed (P6)
 

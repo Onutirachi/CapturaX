@@ -13,7 +13,7 @@ export interface PlayerEvents {
   playing(): void;
   /** The video stopped getting frames. */
   stalled(): void;
-  /** The live is at its viewer limit (`403 {"full":true}`). */
+  /** The live is at its viewer limit (`403 {"full":true}`); the player keeps asking for a place. */
   full(): void;
   /** No way to play the live in this browser. */
   unsupported(): void;
@@ -25,6 +25,8 @@ export interface PlayerEvents {
 const STALL_MS = 3000;
 /** A failed fetch is tried again after this long. */
 const RETRY_MS = 1000;
+/** A full live is asked for a place again after this long (FR-017). */
+const FULL_RETRY_MS = 5000;
 
 type MediaSourceClass = typeof MediaSource;
 
@@ -84,7 +86,7 @@ export class Player {
     this.stop();
     this.running = true;
     if (this.hls) {
-      this.startHls();
+      void this.startHls();
     } else {
       void this.startMse();
     }
@@ -103,13 +105,29 @@ export class Player {
   }
 
   /** The native HLS fallback, or `unsupported` when the browser has none. */
-  private startHls(): void {
+  private async startHls(): Promise<void> {
     if (this.video.canPlayType("application/vnd.apple.mpegurl") === "") {
       this.running = false;
       this.events.unsupported();
       return;
     }
-    this.video.src = `/hls/live.m3u8?k=${encodeURIComponent(this.key)}`;
+    const url = `/hls/live.m3u8?k=${encodeURIComponent(this.key)}`;
+    // The video element does not say why it was refused: the playlist is asked for first.
+    const abort = new AbortController();
+    this.abort = abort;
+    try {
+      const response = await fetch(url, { signal: abort.signal });
+      if (response.status === 403) {
+        await this.refused(response, abort);
+        return;
+      }
+    } catch {
+      // Nobody answered: the video's own error tries again.
+    }
+    if (abort.signal.aborted) {
+      return;
+    }
+    this.video.src = url;
     void this.video.play().catch(() => undefined);
     this.video.onerror = () => {
       if (this.running) {
@@ -117,6 +135,21 @@ export class Player {
         this.later(() => this.start(), RETRY_MS);
       }
     };
+  }
+
+  /** A `403` to the read of `abort`: a full live is asked again later; a refused key is the page's. */
+  private async refused(response: Response, abort: AbortController): Promise<void> {
+    const body = await response.json().catch(() => null);
+    if (abort.signal.aborted) {
+      return;
+    }
+    if (body !== null && body.full === true) {
+      this.events.full();
+      this.later(() => this.start(), FULL_RETRY_MS);
+    } else {
+      this.running = false;
+      this.events.refused();
+    }
   }
 
   /** The continuous path: the fetch, then the MediaSource fed from it. */
@@ -134,13 +167,7 @@ export class Player {
       return;
     }
     if (response.status === 403) {
-      const body = await response.json().catch(() => null);
-      this.running = false;
-      if (body !== null && body.full === true) {
-        this.events.full();
-      } else {
-        this.events.refused();
-      }
+      await this.refused(response, abort);
       return;
     }
     if (response.status === 503) {

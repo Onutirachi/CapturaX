@@ -512,6 +512,9 @@ shown, use the popover; give the live screenshot key the preview's key and press
   made with a lease so the router drops it by itself after a crash.
 - **FR-017**: The viewer limit MUST be enforced at connection: a viewer over the limit gets the page
   saying "Live full" and no media. Viewers on the PC's own local network count like the others.
+  A change during a live applies at once: a raised limit lets new viewers in, a lowered one removes
+  nobody already watching. The page saying "Live full" tries again every 5 s and plays by itself
+  when there is a place.
 - **FR-018**: With a password set (the field not empty), the viewer page MUST ask for it before playing (F53) and the
   server MUST NOT send any media before it is accepted. A wrong password clears the field and shakes
   it; repeated wrong tries from one address are answered more and more slowly. Changing or setting

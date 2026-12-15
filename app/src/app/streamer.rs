@@ -265,6 +265,13 @@ impl App {
         }
     }
 
+    /// The running live takes a new viewer limit (FR-017); 0 is unlimited.
+    pub(super) fn live_set_viewer_limit(&self, limit: u32) {
+        if let Some((_, server)) = &self.lives.server {
+            server.set_viewer_limit(limit);
+        }
+    }
+
     /// The live `Recorder` that runs.
     pub(super) fn live_recorder(&self) -> Option<&Recorder> {
         self.lives.running.as_ref().map(|running| &running.recorder)

@@ -256,10 +256,7 @@ function watch(key: string): void {
   player = new Player(element<HTMLVideoElement>("video"), key, forceHls, {
     playing: () => feed({ kind: "playing" }),
     stalled: () => feed({ kind: "stalled" }),
-    full: () => {
-      playerRunning = false;
-      feed({ kind: "full" });
-    },
+    full: () => feed({ kind: "full" }),
     unsupported: () => {
       playerRunning = false;
       feed({ kind: "unsupported" });

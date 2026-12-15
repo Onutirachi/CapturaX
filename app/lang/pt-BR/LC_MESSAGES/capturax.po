@@ -919,6 +919,12 @@ msgstr "Porta {} aberta no roteador via UPnP"
 msgid "IPv6 inbound opened on the router through UPnP"
 msgstr "Entrada IPv6 aberta no roteador via UPnP"
 
+msgid "Viewer limit"
+msgstr "Limite de espectadores"
+
+msgid "Unlimited"
+msgstr "Sem limite"
+
 msgid "Password"
 msgstr "Senha"
 

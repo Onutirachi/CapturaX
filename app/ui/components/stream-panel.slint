@@ -155,6 +155,9 @@ export global Stream {
     callback copy-link();
     // The card's **Settings**: the settings on Streaming with its row lit.
     callback link-settings();
+    // Access's **Viewer limit** (FR-017), by its index in the settings' LIVE_VIEWER_LIMITS.
+    in-out property <int> viewer-limit;
+    callback viewer-limit-picked(int);
     // Access's **Password** (FR-018): empty for none.
     in-out property <string> password;
     callback password-edited(string);
@@ -568,7 +571,7 @@ export component StreamPanel inherits PanelShell {
         }
     }
 
-    // Access (FR-012 to FR-014): the **Link** row and the **Password**; Viewer limit comes with T059.
+    // Access (FR-012 to FR-014): the **Link** row, the **Viewer limit** and the **Password**.
     access-area := Rectangle {
         x: 0;
         y: root.content-y;
@@ -735,6 +738,29 @@ export component StreamPanel inherits PanelShell {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                QualityRow {
+                    text: @tr("Viewer limit");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: min(240px, access-area.width / 2);
+                            label: @tr("Viewer limit");
+                            // The order of the settings' LIVE_VIEWER_LIMITS.
+                            items: [
+                                { text: @tr("Unlimited") },
+                                { text: "1" },
+                                { text: "2" },
+                                { text: "3" },
+                                { text: "5" },
+                                { text: "10" },
+                            ];
+                            current <=> Stream.viewer-limit;
+                            selected(index) => { Stream.viewer-limit-picked(index); }
                         }
                     }
                 }
