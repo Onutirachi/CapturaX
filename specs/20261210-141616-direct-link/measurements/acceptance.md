@@ -199,3 +199,32 @@ looked at in screenshots (pt-BR).
 
 Not run: a viewer from the internet over IPv6 (neither PC has a global address), and the app on
 Windows.
+
+## Password (T058, CachyOS and headless Edge, 2026-12-15, by the agent)
+
+The app (release) with the simulated capture device; the page in headless Edge on Windows through
+an SSH tunnel (that PC's firewall is closed), looked at in screenshots: dark, light, phone.
+
+| Case | Result |
+|---|---|
+| Typed in Access, then **Go live** at once | saved whole, asked by that live; not in the log |
+| The page opened | the password screen with the field focused; no key, event or media request |
+| Empty field, **Watch** | nothing asked |
+| Wrong, 4 times | cleared and shaken each time |
+| Right, during the 1 s wait | **Watch** off with the text kept, then on; no media request until then |
+| Right | plays in about 0.3 s (20 of 20, fresh browsers 8 s apart) |
+| Changed in the panel during the live | the live keeps the old one (`200`), refuses the new (`401`) |
+| Accepted once, then F5, or the live back with the same password | plays by itself |
+| The live back with another password | refused once, forgotten, the password screen; the new one typed is kept |
+| The live back without a password, then with the same one again | plays by itself both times |
+| The live stopped with the page on the password screen, **Watch** | "Live ended"; the next live brings the password screen back by itself |
+
+- **Seen once, not explained**: in the very first run the page stayed on the spinner for at least
+  4.5 s after the right password, with media flowing (4.2 Mbps). Not seen again in 6 repeats of
+  the same script on fresh lives nor in the runs above.
+- **Found, not from this task**: an address is refused past 12 connections (R6), and a closed
+  page's event stream may count until its next 15 s keep-alive. Pages opened and closed 7 times in
+  a row (about 4 s each) got `429` on a script and stayed on the spinner.
+
+The maintainer (2026-12-15, Windows): works, the remembered password included. Not run: the Wireshark
+capture (T062), a password changed by an Apply (US4).

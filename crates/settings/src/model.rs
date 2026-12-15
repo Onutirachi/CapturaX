@@ -1287,7 +1287,7 @@ fn read_live(table: Option<&Table>) -> Live {
 }
 
 /// The password as written, cut to [`LIVE_PASSWORD_MAX`] bytes at a character boundary (rule 3).
-fn cut_password(text: &str) -> String {
+pub fn cut_password(text: &str) -> String {
     let mut end = text.len().min(LIVE_PASSWORD_MAX);
     while !text.is_char_boundary(end) {
         end -= 1;

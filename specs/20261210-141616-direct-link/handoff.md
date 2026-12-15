@@ -28,10 +28,26 @@ which also fixes video stamped one frame late when the source is faster than the
 (the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
-T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states) and T057 (the IPv6 link) are done. T052 waits for the iPhone (not available on
-2026-12-15). Next here: T058 (password).
+T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link) and T058 (the password) are done. T052 waits for the iPhone (not available on
+2026-12-15). Next here: T059 (viewer limit).
 
-## Done in this session (2026-12-15, US3: T057)
+## Done in this session (2026-12-15, US3: T058)
+
+- stream-panel.slint `PasswordRow`: dots, each edit saved (`AccessUi::Password`,
+  `settings::cut_password`). The running live keeps the one it started with; `restart_live` already
+  passes the saved one (US4's Apply).
+- viewer/src/key.ts (NEW): `askKey(password)`, `needsPassword(status)`, tested. main.ts: `connect`
+  reads `/api/status` first, then a key or `lock()`; `unlock` is **Watch**; the `password` event
+  disconnects and connects again. The accepted password stays in the browser
+  (`capturax.password`) and is tried first; a refused one is erased. The password screen has its own ground and no watermark; the
+  logos load lazily (two requests fewer in a page load).
+- Checks: workspace tests, 60 Node tests, clippy and fmt clean on Windows; CachyOS and headless Edge
+  (measurements/acceptance.md "Password"; `target/t058/`: fresh.sh, page.mjs, many.mjs).
+- **Open**: the 12 connections an address may have are reached by quick reloads (a closed page's
+  events count up to 15 s) and maybe by 4 or more viewers behind one router: the page then
+  stays on the spinner. Decide with T061, or in the hardening spec.
+
+## Done in the session before (2026-12-15, US3: T057)
 
 - access.rs: `gather_access` reads `platform::net::global_ipv6()` (Access shown, Go live, every 30 s
   during a live); without an address a chosen `ipv6` is saved as `ipv4`.
@@ -1219,7 +1235,8 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T057 (IPv6 link) on.
+1. T059 (viewer limit) on. T089 (the page remembers the viewer's sound) is an idea the maintainer
+   asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
 3. The hardening spec (its own branch, from this one) holds the rest of reference-comparison.md;

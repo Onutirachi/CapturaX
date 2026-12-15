@@ -259,6 +259,11 @@ input {
   color: var(--text);
 }
 
+.password input::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+
 .password button {
   width: 100%;
   padding: 10px 12px;
@@ -272,6 +277,13 @@ input {
 
 .password button:hover {
   background: var(--accent-hover);
+}
+
+/* While the server checks the password or makes the page wait (FR-018). */
+.password button:disabled {
+  background: var(--accent);
+  opacity: 0.55;
+  cursor: default;
 }
 
 :focus-visible {
@@ -289,6 +301,16 @@ body[data-background="black"] {
   background: #000;
   --watermark: #ffffff;
   --shadow: 0 0 48px 10px rgb(0 0 0 / 0.55);
+}
+
+/* The password screen stands on the theme's own ground: the logo reads on it whatever the app's
+   background, and nothing but the form shows. */
+body[data-screen="password"] {
+  background: var(--base);
+}
+
+body[data-screen="password"] #watermark {
+  display: none;
 }
 
 /* The CapturaX X as tall as the stage, at its bottom right, 12 % of its width cut off by the right

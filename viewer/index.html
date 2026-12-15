@@ -17,8 +17,8 @@
   <div id="spinner" class="spinner" role="status" data-label="connecting"></div>
   <p id="message" class="message" role="status" hidden></p>
   <form id="password" class="password" hidden>
-    <img class="logo logo-for-light" src="/logo-dark.svg" alt="CapturaX">
-    <img class="logo logo-for-dark" src="/logo-light.svg" alt="CapturaX">
+    <img class="logo logo-for-light" src="/logo-dark.svg" loading="lazy" alt="CapturaX">
+    <img class="logo logo-for-dark" src="/logo-light.svg" loading="lazy" alt="CapturaX">
     <svg class="lock" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
          stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6z"/>
@@ -26,8 +26,8 @@
       <path d="M8 11v-4a4 4 0 1 1 8 0v4"/>
     </svg>
     <input id="password-field" type="password" autocomplete="current-password" maxlength="256"
-           data-label="password">
-    <button type="submit" data-text="watch"></button>
+           data-label="password" data-placeholder="password">
+    <button id="password-watch" type="submit" data-text="watch"></button>
   </form>
   <pre id="debug" class="debug" hidden></pre>
 

@@ -17,7 +17,7 @@ pub use model::{
     NotificationPosition, Opening, OpeningKind, Overlay, Presentation, Preview, RECENT_LIMIT, RECORD_BITRATE_MBPS,
     RECORD_FPS, RECORD_HEIGHTS, RECORD_SOURCES_LIMIT, RecordCategory, RecordCodec, RecordSource, Recording,
     RecordingDisplay, STREAMING_PORTS, Settings, Shadow, Streaming, ThemeSetting, VERSION, WindowSettings,
-    is_public_address,
+    cut_password, is_public_address,
 };
 pub use store::Store;
 

@@ -1,18 +1,20 @@
-// The viewer page (research R7): the language, a viewer key (`POST /api/key`), then the server's
-// state over `/api/events` driving the screens and the player: `live` plays (again), `restarting`
-// stops the read over the last frame until the next `live`, `ended` stops it and waits for a new
-// live on the same link (FR-020). The controls and the app's look (FR-026, FR-027) around the
-// video.
+// The viewer page (research R7): the language, a viewer key (`POST /api/key`, after the
+// password screen when the live has one, FR-018), then the server's state over `/api/events`
+// driving the screens and the player: `live` plays (again), `restarting` stops the read over the
+// last frame until the next `live`, `ended` stops it and waits for a new live on the same link
+// (FR-020). The controls and the app's look (FR-026, FR-027) around the video.
 
 import { Ambient } from "./ambient.js";
 import { COMEBACK_EVERY_MS, liveAgain, stillAsking } from "./comeback.js";
 import { startControls } from "./controls.js";
 import { startDebug } from "./debug.js";
+import { askKey, needsPassword } from "./key.js";
 import { loadTexts, pickLanguage, text, type Texts } from "./lang.js";
 import { fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
 import { screen, start, step, view, type Input, type Model, type ServerState } from "./screens.js";
 import type { Settings } from "./settings.js";
+import { keep, stored } from "./store.js";
 
 let texts: Texts = {};
 let model: Model = start;
@@ -25,6 +27,12 @@ let settings: Settings | null = null;
 /** A refused key is minted again after this long. */
 const KEY_RETRY_MS = 2000;
 
+/** Where the browser keeps the password this address accepted (FR-018). */
+const PASSWORD_KEY = "capturax.password";
+
+/** How long the field shakes at a wrong password. */
+const SHAKE_MS = 360;
+
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
   if (found === null) {
@@ -34,7 +42,7 @@ function element<T extends HTMLElement>(id: string): T {
 }
 
 /** The texts into the page: `data-text` elements' content, `data-label` elements' label,
-    `data-title` elements' tooltip. */
+    `data-title` elements' tooltip, `data-placeholder` fields' placeholder. */
 function translate(): void {
   for (const node of document.querySelectorAll<HTMLElement>("[data-text]")) {
     node.textContent = text(texts, node.dataset.text ?? "");
@@ -44,6 +52,9 @@ function translate(): void {
   }
   for (const node of document.querySelectorAll<HTMLElement>("[data-title]")) {
     node.title = text(texts, node.dataset.title ?? "");
+  }
+  for (const node of document.querySelectorAll<HTMLInputElement>("[data-placeholder]")) {
+    node.placeholder = text(texts, node.dataset.placeholder ?? "");
   }
 }
 
@@ -61,13 +72,17 @@ function draw(): void {
   element("password").hidden = !shown.password;
 }
 
-/** The look the app used when the live (re)started, from `/api/status`. */
-async function loadLook(): Promise<void> {
+/** `/api/status`: the look the app used when the live (re)started goes to the page. The answer, or
+    null without one. */
+async function loadStatus(): Promise<unknown> {
   try {
     const response = await fetch("/api/status");
-    settings?.setAppLook(readLook(response.ok ? await response.json() : null));
+    const status: unknown = response.ok ? await response.json() : null;
+    settings?.setAppLook(readLook(status));
+    return status;
   } catch {
     // The server is gone: the page keeps what it shows.
+    return null;
   }
 }
 
@@ -117,10 +132,16 @@ const STATES: readonly string[] = ["live", "minimized", "restarting", "password"
 
 /** An `event: state` from the server. */
 function serverState(state: ServerState): void {
+  if (state === "password") {
+    // The password changed and the key is gone: the status says whether there is still one to ask.
+    disconnect();
+    void connect();
+    return;
+  }
   feed({ kind: "state", state });
   switch (state) {
     case "live":
-      void loadLook();
+      void loadStatus();
     // falls through
     case "minimized":
       // Minimized keeps the stream (its last frame repeated): the read goes on.
@@ -133,55 +154,104 @@ function serverState(state: ServerState): void {
       playerRunning = false;
       player?.stop();
       break;
-    case "password":
     case "ended":
-      playerRunning = false;
-      player?.stop();
-      events?.close();
-      events = null;
-      if (state === "ended") {
-        awaitComeback();
-      }
+      disconnect();
+      awaitComeback();
       break;
   }
 }
 
+/** Lets go of the player and the event stream. */
+function disconnect(): void {
+  playerRunning = false;
+  player?.stop();
+  player = null;
+  events?.close();
+  events = null;
+}
 
-/**
- * Mints a key: the empty password until US3's password screen. Null when the page cannot go on
- * now (the live asks for a password, or the server is gone).
- */
-async function mintKey(): Promise<string | null> {
+/** A key, then the live. When the live has a password, the one kept from before is tried; without
+    one, or once it is refused, the password screen asks. */
+async function connect(): Promise<void> {
+  const password = needsPassword(await loadStatus()) ? stored(PASSWORD_KEY) : "";
+  if (password === null) {
+    lock();
+    return;
+  }
   for (;;) {
-    let response: Response;
-    try {
-      response = await fetch("/api/key", {
-        method: "POST",
-        headers: { "Content-Type": "text/plain; charset=utf-8" },
-        body: "",
-      });
-    } catch {
-      return null;
+    const answer = await askKey(password);
+    switch (answer.kind) {
+      case "key":
+        watch(answer.key);
+        return;
+      case "wrong":
+        if (password !== "") {
+          keep(PASSWORD_KEY, null);
+        }
+        lock();
+        return;
+      case "gone":
+        return;
+      case "wait":
+        await sleep(answer.ms);
     }
-    if (response.ok) {
-      const body = await response.json().catch(() => null);
-      return typeof body?.key === "string" ? body.key : null;
-    }
-    if (response.status === 401) {
-      feed({ kind: "state", state: "password" });
-      return null;
-    }
-    const wait = Number(response.headers.get("Retry-After") ?? "") * 1000;
-    await new Promise((resolve) => window.setTimeout(resolve, wait > 0 ? wait : KEY_RETRY_MS));
   }
 }
 
-/** The key, then the player and the event stream on it. */
-async function connect(): Promise<void> {
-  const key = await mintKey();
-  if (key === null) {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/** Shows the password screen, ready to type. */
+function lock(): void {
+  feed({ kind: "state", state: "password" });
+  element("password-field").focus();
+}
+
+/** **Watch**: the typed password for a key. A wrong one clears and shakes the field; while the
+    server makes this address wait, **Watch** waits too and what was typed stays. */
+async function unlock(): Promise<void> {
+  const field = element<HTMLInputElement>("password-field");
+  const button = element<HTMLButtonElement>("password-watch");
+  if (button.disabled || field.value === "") {
+    field.focus();
     return;
   }
+  button.disabled = true;
+  const password = field.value;
+  const answer = await askKey(password);
+  switch (answer.kind) {
+    case "key":
+      keep(PASSWORD_KEY, password);
+      field.value = "";
+      field.blur();
+      feed({ kind: "unlocked" });
+      watch(answer.key);
+      break;
+    case "wrong":
+      field.value = "";
+      field.focus();
+      shake(field);
+      break;
+    case "wait":
+      await sleep(answer.ms);
+      break;
+    case "gone":
+      serverState("ended");
+      break;
+  }
+  button.disabled = false;
+}
+
+function shake(field: HTMLElement): void {
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const steps = [0, -8, 8, -6, 6, -3, 0].map((x) => ({ transform: `translateX(${x}px)` }));
+    field.animate(steps, { duration: SHAKE_MS, easing: "ease-out" });
+  }
+}
+
+/** The player and the event stream on `key`. */
+function watch(key: string): void {
   const forceHls = new URLSearchParams(location.search).has("hls");
   player = new Player(element<HTMLVideoElement>("video"), key, forceHls, {
     playing: () => feed({ kind: "playing" }),
@@ -196,10 +266,7 @@ async function connect(): Promise<void> {
     },
     refused: () => {
       // The key was revoked: a new key and a new stream.
-      playerRunning = false;
-      events?.close();
-      events = null;
-      player = null;
+      disconnect();
       window.setTimeout(() => void connect(), KEY_RETRY_MS);
     },
   });
@@ -224,6 +291,10 @@ async function main(): Promise<void> {
   window.addEventListener("resize", fitVideo);
   fitVideo();
   settings = startControls(texts, new Ambient(element<HTMLCanvasElement>("ambient"), video));
+  element("password").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void unlock();
+  });
   void startDebug(video);
   await connect();
 }

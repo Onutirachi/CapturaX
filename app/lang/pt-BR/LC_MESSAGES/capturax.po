@@ -919,6 +919,9 @@ msgstr "Porta {} aberta no roteador via UPnP"
 msgid "IPv6 inbound opened on the router through UPnP"
 msgstr "Entrada IPv6 aberta no roteador via UPnP"
 
+msgid "Password"
+msgstr "Senha"
+
 msgid "May not work: viewers need IPv6."
 msgstr "Pode não funcionar: os espectadores precisam de IPv6."
 

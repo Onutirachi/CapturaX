@@ -2797,6 +2797,13 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     let on = send.clone();
     stream.on_copy_link(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Copy))));
     let on = send.clone();
+    stream.on_password_edited(move |text| {
+        on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Password(
+            text.into(),
+        ))));
+    });
+    stream.set_password(store.get().live.password.into());
+    let on = send.clone();
     stream.on_link_settings(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Settings))));
     stream_rows::bind_audio(&stream, ui, send);
 }

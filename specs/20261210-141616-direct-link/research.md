@@ -297,8 +297,14 @@ the media stream (not visible to the HLS fallback).
   time.
 - **Apply** with a changed password revokes every key and sends `password` over the events;
   the page shows the password screen again (FR-018). A key also dies with the live.
-- The password is kept in `capturax.toml` as written (the user sees it in the field; it guards a
-  live, not an account).
+- The password is kept in `capturax.toml` as written (it guards a live, not an account); the
+  panel's field shows dots and saves at each edit, so **Go live** right after typing has all of it.
+- The page keeps the accepted password as text in `localStorage` (`capturax.password`, so per
+  address and port) and tries it before showing the password screen; `401` erases it. Nothing on
+  the server, nothing to carry it to another address (maintainer, 2026-12-15).
+- On `password` the page reads `/api/status` again: an Apply that took the password out goes on
+  without asking. **Watch** with nobody answering shows "Live ended", which returns by itself with
+  the next live (FR-020).
 
 **Why POST** (FR-021 asks the plan to justify it): a GET would put the password in the URL, so
 in the browser's history and in any log or proxy on the way. `POST /api/key` changes nothing in

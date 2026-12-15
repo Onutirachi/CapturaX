@@ -120,7 +120,8 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   Viewers have volume, mute, fullscreen (double click) and ambient light. The live starts muted
   (no "click for sound" over the video): clicking the crossed speaker turns the sound on. The
   password screen shows only the full CapturaX logo, a lock under it, the field and **Watch**,
-  with no text. The ended screen says only "Live ended" (D13). Since 2026-12-14 the viewer may
+  with no text (since 2026-12-15 the field has the placeholder "Password"). The ended screen says
+  only "Live ended" (D13). Since 2026-12-14 the viewer may
   change the look for themselves (FR-026, FR-027).
 - Q: Can the quality differ by path? → A: No. Every viewer, on every path (IPv4, IPv6, local network
   and, in spec #12, the server), gets the same encoded stream at the quality chosen in the panel. No
@@ -515,7 +516,9 @@ shown, use the popover; give the live screenshot key the preview's key and press
   server MUST NOT send any media before it is accepted. A wrong password clears the field and shakes
   it; repeated wrong tries from one address are answered more and more slowly. Changing or setting
   the password during a live applies at **Apply**; viewers then watching are asked for it again.
-  The password is saved with the settings.
+  The password is saved with the settings. The viewer's browser keeps the accepted password for
+  that link's address and the page uses it by itself the next time; once it is refused, the page
+  forgets it and asks (maintainer, 2026-12-15).
 
 **Live and server (F28, F33)**
 
@@ -586,7 +589,7 @@ shown, use the popover; give the live screenshot key the preview's key and press
   **Muted** while the sound is muted, as the app's. The live MUST start muted; clicking the
   crossed speaker (or the volume) turns the sound on. No "click for sound" message over the video.
 - **FR-028**: The page's screens MUST be: the password screen (the full CapturaX logo, a lock under
-  it, the password field and **Watch**, no text); playing; "Window minimized" over the last frame
+  it, the password field with the placeholder "Password" and **Watch**, no other text); playing; "Window minimized" over the last frame
   (FR-007); "Live full" (FR-017); reconnecting during an Apply (a spinner over the last frame); and
   "Live ended" (FR-020).
 - **FR-029**: The page MUST resume by itself after an Apply or a short network loss, without reload.
