@@ -319,8 +319,16 @@ fn set(element: &gst::Element, name: &str, value: &str) {
 
 /// Variable bitrate with `bitrate_kbps` as the target and a 1.5× maximum, a key frame every `fps`
 /// frames (1 s), no B-frames, and each encoder's quality preset (research R4 "Common settings").
+/// NVENC also spends its bits where the eye sees them: spatial and temporal adaptive
+/// quantization, as OBS's default tuning (hardening FR-016, research R14; at 2160p60 still far
+/// above real time, the size within 4% of the target).
 pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
     configure_with_gop(encoder, bitrate_kbps, fps.max(1));
+    let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
+    if name.starts_with("nv") {
+        set(encoder, "spatial-aq", "true");
+        set(encoder, "temporal-aq", "true");
+    }
 }
 
 /// Each live encoder's low-delay switch (live research R3), set over [`configure`]'s settings.
@@ -641,6 +649,26 @@ mod tests {
         let recording = gst::ElementFactory::make("nvh264enc").build().unwrap();
         configure(&recording, 8000, 60);
         assert_eq!(recording.property::<u32>("vbv-buffer-size"), 0);
+    }
+
+    #[test]
+    fn nvenc_recordings_use_adaptive_quantization_and_the_live_does_not() {
+        if gst::init().is_err() {
+            return;
+        }
+        for element in ["nvh264enc", "nvh265enc", "nvav1enc"] {
+            if gst::ElementFactory::find(element).is_none() {
+                continue;
+            }
+            let recording = gst::ElementFactory::make(element).build().unwrap();
+            configure(&recording, 8000, 60);
+            assert!(recording.property::<bool>("spatial-aq"), "{element}");
+            assert!(recording.property::<bool>("temporal-aq"), "{element}");
+            let live = gst::ElementFactory::make(element).build().unwrap();
+            configure_live(&live, 8000, 60);
+            assert!(!live.property::<bool>("spatial-aq"), "{element}");
+            assert!(!live.property::<bool>("temporal-aq"), "{element}");
+        }
     }
 
     #[test]

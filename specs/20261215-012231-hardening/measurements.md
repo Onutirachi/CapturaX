@@ -12,6 +12,7 @@ Runs of the unattended batch (2026-12-15). Probes are under `target/h-*/` (Windo
 | Driver restart (T009, FR-006) | Win + Ctrl + Shift + B: the desktop stalls about 4 s, our device survives, the recording plays through (30.05 s); no real device loss could be forced (research R4) |
 | Border request (FR-009) | `AppCapabilityAccessStatus(4)`, Allowed |
 | Display hold (T011, FR-011) | `display: kept on (preview)` with the ezcap playing, no power request error |
+| AQ on NVENC (T016, FR-016) | 2160p 40 Mb/s: 92–148 frames/s with AQ on H.264, HEVC and AV1, no slower than without; sizes +2.5% to +3.7% of the target (research R14) |
 
 ## CachyOS (KDE Wayland, simulated card: v4l2loopback fed by ffmpeg testsrc2 1080p60)
 

@@ -215,3 +215,16 @@ highest mode (2160p60) with and without AQ and compares encode speed and size.
 **Rationale**: OBS's NVENC defaults to psycho-visual tuning (spatial AQ on) and lookahead off;
 temporal AQ is on in OBS's "max quality" presets. Size stays within the bitrate (CBR/VBR keep
 their rate).
+
+**Result (T016, 2026-12-15)**: 1800 frames of a real 1080p recording decoded and scaled to 2160p
+on the GPU (`d3d12h264dec ! d3d12scale`), encoded at 40 Mb/s VBR p5 (`target/h-aq/`):
+
+| Encoder | AQ off | AQ on | Size vs target (150.2 MB) |
+|---|---|---|---|
+| nvh265enc | 18.1 s, 123.1 MB | 15.2 s, 154.0 MB | +2.5% |
+| nvh264enc | 19.7 s, 143.8 MB | 19.4 s, 155.8 MB | +3.7% |
+| nvav1enc | 12.7 s, 153.2 MB | 12.2 s, 154.7 MB | +3.0% |
+
+Every run is 92–148 frames a second, well above 60 (the decode and scale bound it), and AQ costs
+nothing measurable. Without AQ, VBR undershoots on this content; with it the encoder spends the
+budget, within 5% of the target (SC-007).

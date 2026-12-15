@@ -55,7 +55,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 
 ## Phase 7: User Story 6 — AQ on NVENC recordings (P3)
 
-- [ ] T016 [US6] Probe AQ's cost at 2160p60 (`target/h-aq/`), then `spatial-aq` and `temporal-aq`
+- [X] T016 [US6] Probe AQ's cost at 2160p60 (`target/h-aq/`), then `spatial-aq` and `temporal-aq`
   for NVENC recordings in `crates/record/src/encoders.rs` (R14); tests
 
 ## Phase 8: Polish
