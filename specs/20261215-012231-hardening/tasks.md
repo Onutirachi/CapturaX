@@ -22,7 +22,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 
 ## Phase 3: User Story 2 — screen and window capture survive Windows (P1)
 
-- [ ] T005 [US2] Probe torn frames (R3) in `target/h-torn/`; fix only if frames mix
+- [X] T005 [US2] Probe torn frames (R3) in `target/h-torn/`; fix only if frames mix
 - [ ] T006 [US2] Probe a window minimized at start (R8) in `target/h-min/`; fix only if needed
 - [ ] T007 [US2] The capture's watcher in `crates/platform/src/windows/gpu_capture.rs`: device
   removed → the feed's error (R4); the window's cursor follows the foreground app (R6); the

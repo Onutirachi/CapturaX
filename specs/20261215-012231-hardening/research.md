@@ -65,6 +65,12 @@ well be safe already; only a probe tells.
 **Alternatives considered**: adding the fence blind (Sunshine's model); it costs a fence wait per
 frame and may be redundant.
 
+**Result (T005, 2026-12-15)**: no mixed frame. Two gray levels alternating each refresh full
+screen on the AOC at 144 Hz (`videotestsrc pattern=blink`, contrast 0.3), a 60 s screen recording
+at 1920x1080@144 (nvh265enc): 8631 frames decoded, each checked on the 1140 of 2304 sampled
+points that alternate (the app's window and the taskbar covered the rest): 4321 light, 4310 dark,
+0 with both. Nothing changes; the probe is in `target/h-torn/`.
+
 ## R4. A lost graphics device (FR-006)
 
 **Decision**: the full-rate capture (`gpu_capture.rs`) starts a watcher thread that every 250 ms
