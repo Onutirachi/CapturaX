@@ -21,6 +21,7 @@ use super::App;
 use super::device_source::{Prepared, TAP_DEPTH};
 use crate::live::{self, Event};
 use crate::recording::SourceVideo;
+use crate::screens::Consumer as Who;
 use crate::sources::{Consumer, OnBuffer};
 
 /// How long Go live waits for a device opened for the live to play.
@@ -32,7 +33,7 @@ pub struct LiveDevice {
     /// Go live waits for the session to play until then.
     waiting: Option<Instant>,
     /// The session reported an error during the live; its next first frame is the device back.
-    missing: bool,
+    pub(super) missing: bool,
 }
 
 impl App {
@@ -169,6 +170,8 @@ impl App {
 
     /// Drops the tap and releases the device: at the end, and when a start does not go live.
     pub(super) fn release_live_device(&mut self) {
+        // The live's end returns to the preview (FR-004).
+        self.end_view(Who::Live);
         let Some(held) = self.lives.device.take() else {
             return;
         };
@@ -213,10 +216,12 @@ impl App {
             SessionEvent::Error(error) if !held.missing => {
                 log::warn!("live: {device} missing: {error:?}; the last frame holds");
                 held.missing = true;
+                self.view_changed(Who::Live);
             }
             SessionEvent::FirstFrame if held.missing => {
                 log::info!("live: {device} back");
                 held.missing = false;
+                self.view_changed(Who::Live);
             }
             _ => {}
         }

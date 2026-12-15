@@ -502,8 +502,11 @@ pub struct App {
     /// The preview's device in the hub, its session number and when it was asked for (SC-004).
     previewed: Option<Previewed>,
     /// The session the preview's video comes from, given to the video thread unless **View in
-    /// preview** shows the recording's source (recording FR-015).
+    /// preview** shows the recording's or the live's source (recording FR-015).
     preview_feed: Option<crate::render::Feed>,
+    /// Whose source **View in preview** shows instead of the preview's: the recording's or the
+    /// live's, the last pressed (recording FR-015, direct link FR-004; app/src/app/view.rs).
+    viewing: Option<crate::screens::Consumer>,
     /// The open device, for the `[source]` line of `--stats` (contracts/stats.md).
     source: Option<crate::stats::Source>,
     /// The video thread's summary of the last second, for the bubbles.
@@ -783,6 +786,7 @@ impl App {
             sources,
             previewed: None,
             preview_feed: None,
+            viewing: None,
             source: None,
             second: crate::stats::Summary::EMPTY,
             scene: None,
@@ -981,7 +985,7 @@ impl App {
             .set_device_missing(self.preview.missing_name().unwrap_or_default().into());
         self.show_locks();
         self.show_record_devices();
-        // View in preview hides for the preview's device (recording FR-015).
+        // View in preview hides for the preview's device (recording FR-015, direct link FR-004).
         self.show_view();
         if self.menus.as_ref() == Some(&menus) {
             return;
@@ -1743,14 +1747,14 @@ impl App {
         };
         let (id, title, detail) =
             crate::ui::state_message(&state, &name, platform::IS_WINDOWS, &Texts::get(&self.ui.app));
-        // View in preview: the recording's source and its states (recording FR-015).
+        // View in preview: the recording's or the live's source and its states (recording FR-015).
         let (id, title, detail) = match self.viewed() {
             Some(viewed) => crate::ui::viewed_message(viewed.shows, &viewed.name, &Texts::get(&self.ui.app)),
             None => (id, title, detail),
         };
         // Before the monitor's first list the video area waits as when opening (no message),
         // unless the user hid the preview: that state shows at once (preview extras FR-011).
-        let id = if !self.recordings.viewing
+        let id = if self.viewing.is_none()
             && !self.preview.listed()
             && self.monitor_devices.is_some()
             && !self.preview.preview_hidden()
@@ -1863,8 +1867,8 @@ impl App {
     /// opens again at once, where the next open hands the sound on).
     fn close_video(&mut self, audio: bool) {
         self.set_preview_feed(None);
-        // While viewing the recording's source, its frames stay (recording FR-015).
-        if !self.recordings.viewing {
+        // While viewing the recording's or the live's source, its frames stay (recording FR-015).
+        if self.viewing.is_none() {
             self.inbox.clear_video();
             self.new_source_info();
         }
@@ -2736,6 +2740,8 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     stream.on_go_live(move || on(UserEvent::StreamUi(StreamUi::GoLive)));
     let on = send.clone();
     stream.on_stop(move || on(UserEvent::StreamUi(StreamUi::Stop)));
+    let on = send.clone();
+    stream.on_view(move || on(UserEvent::StreamUi(StreamUi::View)));
     let on = send.clone();
     stream.on_device_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {

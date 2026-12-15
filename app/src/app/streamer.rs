@@ -41,6 +41,8 @@ pub enum StreamingRow {
 pub enum StreamUi {
     GoLive,
     Stop,
+    /// The footer's **View in preview** / **Back to preview** (FR-004).
+    View,
     /// A device picked in the Source category's Devices tab (FR-007).
     Device(usize),
     /// A change in the Audio category (FR-009).
@@ -117,6 +119,7 @@ impl App {
         match ui {
             StreamUi::GoLive => self.go_live(GoFrom::Panel),
             StreamUi::Stop => self.live_event(Event::Stop(StopFrom::Button)),
+            StreamUi::View => self.toggle_view(crate::screens::Consumer::Live),
             StreamUi::Device(index) => self.pick_stream_device(index),
             StreamUi::Audio(ui) => self.stream_audio_ui(ui),
             StreamUi::Quality(ui) => self.stream_quality_ui(ui),
@@ -642,6 +645,8 @@ impl App {
         self.ui.app.set_info_live(bubble.into());
         let viewers = status.map(|status| status.viewers.to_string()).unwrap_or_default();
         self.ui.app.set_info_live_viewers(viewers.into());
+        // **View in preview** shows during a live (FR-004).
+        self.show_view();
         self.request_redraw();
     }
 

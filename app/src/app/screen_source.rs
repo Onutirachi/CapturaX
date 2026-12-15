@@ -358,7 +358,7 @@ impl App {
     }
 
     /// The screen, window or cast `consumer` holds.
-    fn held(&self, consumer: Consumer) -> Option<&HeldScreen> {
+    pub(super) fn held(&self, consumer: Consumer) -> Option<&HeldScreen> {
         match consumer {
             Consumer::Recording => self.recordings.screen.as_ref(),
             Consumer::Live => self.lives.screen.as_ref(),
@@ -622,7 +622,7 @@ impl App {
         if self.recordings.screen.is_none() {
             return;
         }
-        self.end_view();
+        self.end_view(Consumer::Recording);
         if let Some(Some(open)) = self.take_held_screen(Consumer::Recording) {
             self.give_back_cast(Panel::Record, open);
         }
@@ -630,6 +630,8 @@ impl App {
 
     /// The live's screen, window or cast let go: at the end, and when a start does not go live.
     pub(super) fn release_live_screen(&mut self) {
+        // The live's end returns to the preview (FR-004).
+        self.end_view(Consumer::Live);
         if let Some(open) = self.take_held_screen(Consumer::Live) {
             // The Stream panel's tab keeps the portal session while it shows.
             if let Some(open) = open {
@@ -687,7 +689,7 @@ impl App {
             Target::Screen(screens::Source::Monitor { .. }) => {
                 log::warn!("recording: {:?} missing", held.target);
                 self.recording_event(Event::SourceMissing);
-                self.view_changed();
+                self.view_changed(Consumer::Recording);
             }
         }
     }
@@ -714,6 +716,7 @@ impl App {
             }
             Target::Screen(screens::Source::Monitor { .. }) => {
                 log::warn!("live: {:?} missing; the last frame holds", held.target);
+                self.view_changed(Consumer::Live);
             }
         }
     }
@@ -885,19 +888,19 @@ impl App {
                         "restored"
                     }
                 );
-                self.view_changed();
+                self.view_changed(Consumer::Recording);
             }
             What::Gone | What::Missing => self.screen_gone(Consumer::Recording),
             What::Reopened { number } => {
                 held.number = number;
-                self.view_changed();
+                self.view_changed(Consumer::Recording);
             }
             What::Back => {
                 log::info!("recording: {:?} back", held.target);
                 if self.recordings.machine.is_recording() {
                     self.recording_event(Event::SourceBack);
                 }
-                self.view_changed();
+                self.view_changed(Consumer::Recording);
             }
         }
     }
@@ -922,10 +925,17 @@ impl App {
                     if minimized { "minimized" } else { "restored" }
                 );
                 self.live_set_minimized(minimized);
+                self.view_changed(Consumer::Live);
             }
             What::Gone | What::Missing => self.screen_gone(Consumer::Live),
-            What::Reopened { number } => held.number = number,
-            What::Back => log::info!("live: {:?} back", held.target),
+            What::Reopened { number } => {
+                held.number = number;
+                self.view_changed(Consumer::Live);
+            }
+            What::Back => {
+                log::info!("live: {:?} back", held.target);
+                self.view_changed(Consumer::Live);
+            }
         }
     }
 
@@ -1032,25 +1042,30 @@ impl App {
         }
     }
 
-    /// Starts or stops **View in preview** on the held screen, window or cast.
-    pub(super) fn view_screen(&mut self, sink: Option<ViewSink>) {
-        let Some(held) = &mut self.recordings.screen else {
+    /// Starts or stops **View in preview** on the screen, window or cast `consumer` holds.
+    pub(super) fn view_screen(&mut self, consumer: Consumer, sink: Option<ViewSink>) {
+        // The field itself, not `held_slot`: the hub is borrowed beside it.
+        let held = match consumer {
+            Consumer::Recording => &mut self.recordings.screen,
+            Consumer::Live => &mut self.lives.screen,
+        };
+        let Some(held) = held else {
             return;
         };
         match (held.target.key(), sink) {
             (Some(key), Some(sink)) => {
-                self.screens
-                    .tap(&key, Consumer::Recording, Slot::View, OnBuffer::View(sink));
+                self.screens.tap(&key, consumer, Slot::View, OnBuffer::View(sink));
             }
-            (Some(key), None) => self.screens.untap(&key, Consumer::Recording, Slot::View),
+            (Some(key), None) => self.screens.untap(&key, consumer, Slot::View),
             (None, sink) => held.set_view(sink),
         }
     }
 
-    /// What **View in preview** shows of the held screen, window or cast (FR-015): its session's
-    /// frames, or its minimized or missing state (FR-013, FR-013a), and its shown name.
-    pub(super) fn screen_viewed(&self) -> Option<(Viewed, ShownName)> {
-        let held = self.recordings.screen.as_ref()?;
+    /// What **View in preview** shows of the screen, window or cast `consumer` holds (recording
+    /// FR-015, direct link FR-004): its session's frames, or its minimized or missing state
+    /// (FR-013, FR-013a), and its shown name.
+    pub(super) fn screen_viewed(&self, consumer: Consumer) -> Option<(Viewed, ShownName)> {
+        let held = self.held(consumer)?;
         let shows = match held.target.key() {
             Some(key) => match self.screens.seen(&key) {
                 None => Shows::Missing,

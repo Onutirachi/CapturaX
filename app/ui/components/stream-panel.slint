@@ -43,6 +43,12 @@ export global Stream {
     in-out property <int> viewers;
     callback go-live();
     callback stop();
+    // **View in preview** (FR-004, recording FR-015): set by Rust. `can-view` while the live's
+    // source is not the preview's device; `viewing` while the video area shows it (Back to
+    // preview). The recording's button may take its place: the last pressed wins.
+    in-out property <bool> can-view;
+    in-out property <bool> viewing;
+    callback view();
     // The Source category's Devices tab (FR-007), set by Rust (app/src/stream_panel.rs): every
     // listed device with the mode the live opens it in, the chosen one checked, the preview's
     // with the Preview tag; a pick is saved as `live.device`. Nothing locks during a live.
@@ -713,8 +719,9 @@ export component StreamPanel inherits PanelShell {
     }
 
     // The footer (FR-004): Go live at the right when idle; during a live the red LIVE tag, the
-    // time and an eye with the viewers at the left, Stop at the right. Under a sheet it hides,
-    // so its buttons leave the focus order.
+    // time and an eye with the viewers at the left; Copy link, View in preview (not for the
+    // preview's device) and Stop at the right. Under a sheet it hides, so its buttons leave the
+    // focus order.
     HorizontalLayout {
         visible: Stream.sheet == RecordSheet.none || Stream.category != StreamCategory.audio;
         x: 0;
@@ -799,6 +806,15 @@ export component StreamPanel inherits PanelShell {
                     root.footer-copied = true;
                     Stream.copy-link();
                 }
+            }
+
+            // **View in preview** / **Back to preview** (FR-004): hidden for the preview's device.
+            if Stream.live && Stream.can-view: IconButton {
+                icon: Stream.viewing ? @image-url("../assets/icons/eye_off.svg") : @image-url("../assets/icons/eye.svg");
+                tooltip: Stream.viewing ? @tr("Back to preview") : @tr("View in preview");
+                active: Stream.viewing;
+                filled: true;
+                clicked => { Stream.view(); }
             }
 
             if Stream.live: IconButton {

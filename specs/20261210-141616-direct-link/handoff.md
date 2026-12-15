@@ -19,7 +19,33 @@ CachyOS and Windows, validated by the maintainer and committed. T048 (Quality fo
 done: checked with the maintainer on the AOC at 144 Hz (measurements/acceptance.md), validated and
 committed. T049 (per-app sound for the live) is done: checked on CachyOS by the agent and on
 Windows by the maintainer (two apps, volumes, the ezcap's input, Discord off), validated and
-committed. Next: T050.
+committed. T050 (View in preview for the live) is done: checked by the maintainer on Windows
+(device, screen and window, the preview's device, recording and live together, a minimized
+window, Stop), validated and committed. Next: T051.
+
+## Done in this session (2026-12-14, US2: T050)
+
+- view.rs: `App.viewing: Option<screens::Consumer>` replaces `Recordings.viewing` (whose source
+  shows: the recording's or the live's; the last pressed wins: `start_view` stops the other's
+  view first). `can_view(consumer)`, `toggle_view(consumer)`, `end_view(consumer)` (no-op unless
+  that consumer is viewed), `view_changed(consumer)` (same), `show_view` sets `Record` and
+  `Stream` `can-view`/`viewing`. device_source.rs: `held_device(consumer)`,
+  `device_viewable(consumer)`, `device_viewed(consumer)` (the live's `LiveDevice.missing` is now
+  `pub(super)`). screen_source.rs: `view_screen(consumer, sink)` and `screen_viewed(consumer)`
+  through the hub's `Slot::View` per consumer (or the portal's `set_view`); `held` is
+  `pub(super)`.
+- The live: `release_live_device` / `release_live_screen` end its view (the live's end returns to
+  the preview); the live's window minimized/restored, reopened, back, a missing screen and a
+  missing/back device call `view_changed(Live)`. `show_live` calls `show_view`.
+- UI: `Stream.can-view`, `Stream.viewing`, `Stream.view()`; the footer's eye / eye_off button
+  between Copy link and Stop, hidden for the preview's device (`StreamUi::View`). Texts reuse the
+  Record button's "View in preview" / "Back to preview" (already in pt-BR).
+- app/tests/i18n.rs: a literal with no letters (the live bubble's `·`, from the "fixes before
+  T050") is not user-facing text; the test failed on the clean tree. Folded into the stream
+  quality commit that brought the `·`.
+- Checks: 536 app tests, i18n, clippy `-D warnings`, fmt clean on Windows; release built. The
+  maintainer (2026-12-14): all scenarios work. The portal (Linux) view was not run.
+- Not done: Apply (US4) will have to keep or end the view across the restart.
 
 ## Fixes before T050 (2026-12-14, folded into their commits)
 
@@ -30,7 +56,7 @@ the sound, and only the settings rows scroll, under a fixed close control (viewe
 live bubble's separator is the recording bubble's `·`, time, dot, eye and number 4 px apart
 (stream quality commit). Roadmap #17 notes the drawn 4 px dot for every bubble later.
 
-## Done in this session (2026-12-14, US2: T049)
+## Done in the session before (2026-12-14, US2: T049)
 
 - **Pure**: `stream_panel::audio_view(settings, window)` reads the live's list as a
   `settings::Recording` (System, volume, sources and `exclude` from `[live]`, or the picked
@@ -1093,9 +1119,13 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T050 (View in preview for the live). The maintainer's friend with the iPhone is available for
+1. T051 (US2's scenarios on Windows with the maintainer; it captures the screen and plays
+   sound: warn first).
+   The maintainer's friend with the iPhone is available for
    T052's delay measurements when US2 gets there. The real ezcap's live on CachyOS is checked at
    the start of T076 (tasks.md), the next time the card is there.
 2. Before the next CachyOS build: in its clone `git checkout -- .` (T049's copies), then the
    bundle, `git fetch /tmp/capturax.bundle feat/20261210-141616-direct-link` and
-   `git merge --ff-only FETCH_HEAD` (the clone has no upstream, `git pull` fails).
+   `git reset --hard FETCH_HEAD` (the clone has no upstream, `git pull` fails; T050's fold into
+   the stream quality commit rewrote the history from it on, so `merge --ff-only` no longer works
+   this once).

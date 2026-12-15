@@ -130,6 +130,14 @@ export component StreamPanelPreview inherits Window {
             clicked => { Stream.viewers = Math.mod(Stream.viewers + 1, 12); }
         }
         Switch {
+            label: Stream.can-view ? "Hide View in preview" : "Show View in preview";
+            clicked => { Stream.can-view = !Stream.can-view; }
+        }
+        Switch {
+            label: Stream.viewing ? "Back to preview" : "View in preview";
+            clicked => { Stream.viewing = !Stream.viewing; }
+        }
+        Switch {
             label: Stream.devices.length > 0 ? "No devices" : "Devices";
             clicked => { Stream.devices = Stream.devices.length > 0 ? [] : root.sample; }
         }
