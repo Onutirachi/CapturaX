@@ -130,6 +130,14 @@ minimized size, or none; on restore the content size changes and our handler rec
 If the probe shows frames after the restore within 2 s, nothing changes; if not, the hub's window
 poll reopens the session on the Minimized → Restored change when the session never gave a frame.
 
+**Result (T006, 2026-12-15)**: the capture itself is fine: a `d3d11videosink` window minimized
+before `full_rate` started gave 0 pictures, then 15 in the second of the restore and 60 a second
+after it (`target/h-min/`). The fault is the app's: a fed session sets its caps on its first
+picture, so a minimized window never reports `Playing`, and Start gave up after its 5 s
+(`OPEN_WAIT`) with "no source". Fix: while Start waits for `Playing`, a window the hub reads as
+minimized is ready at once, at its restored size, beginning with the black frame the feeder
+repeats until the restore (recording FR-013).
+
 ## R9. The display hold (FR-011)
 
 **Decision**: `platform::power::DisplayHold`, held while wanted and released on drop.

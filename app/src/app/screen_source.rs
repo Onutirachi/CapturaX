@@ -21,7 +21,8 @@
 //! (a window with its title bar, a portal window, which the portal gives no size for), opens again
 //! at that size once; not for a minimized window, whose capture is only its minimized caption: it
 //! keeps its restored size and, with no frame at Start, the recording begins with a black frame
-//! the feeder repeats until the window is restored (FR-013). A session the live opened first is
+//! the feeder repeats until the window is restored (FR-013). The full-rate capture gives a
+//! minimized window nothing, not even `Playing`: it is ready at once (hardening FR-010). A session the live opened first is
 //! joined at its size (research R12).
 //!
 //! While recording: a minimized window makes the feeder repeat the last frame (FR-013); a closed
@@ -1149,7 +1150,22 @@ impl App {
             let Some(held) = self.held(consumer) else {
                 continue;
             };
+            let minimized = held
+                .target
+                .key()
+                .and_then(|key| self.screens.seen(&key))
+                .is_some_and(|seen| seen.window == WindowState::Minimized);
             match held.stage {
+                // The full-rate capture gives a minimized window no picture, so no `Playing`:
+                // it starts at its restored size without one (hardening FR-010).
+                Stage::Opening(_) if minimized => {
+                    log::info!(
+                        "{}: {:?} minimized; starting without its picture",
+                        who(consumer),
+                        held.target
+                    );
+                    self.screen_ready(consumer);
+                }
                 Stage::Opening(at) if now >= at => {
                     log::warn!("{}: {:?} did not play within {OPEN_WAIT:?}", who(consumer), held.target);
                     self.screen_not_ready(consumer);
