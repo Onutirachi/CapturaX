@@ -35,6 +35,8 @@ const SILENCE_LAG: Duration = Duration::from_millis(200);
 const SILENCE_BLOCK: u64 = OUTPUT_RATE as u64 / 10;
 /// A block this close to the track's end (in frames) continues it: the follower's times round.
 const CONTINUOUS: u64 = 2;
+/// The longest a track's cuts wait for their log line (hardening FR-014).
+const CUT_LOG_EVERY: Duration = Duration::from_secs(1);
 /// The follower's times count from this long before the recording's zero, so packets captured
 /// just before it stay positive.
 const BEFORE_ZERO: Duration = Duration::from_secs(10);
@@ -59,12 +61,18 @@ fn time_of(frame: u64) -> u64 {
 
 /// One track, continuous from the recording's zero: blocks before what it has are cut, a gap is
 /// filled with silence. `push` gets interleaved stereo frames and the first one's time since
-/// zero, ns.
+/// zero, ns. Sound cut so (it came after silence filled its place) is logged (hardening FR-014).
 pub struct Track<P: FnMut(&[f32], u64)> {
     push: P,
     /// Frames the track has.
     end: u64,
     silence: Vec<f32>,
+    /// The track's name in the log.
+    what: String,
+    /// Frames of sound cut since the last log line, the cuts, and when that line was.
+    cut: (u64, u64, Option<Instant>),
+    /// Frames of sound cut in all.
+    cut_total: u64,
 }
 
 impl<P: FnMut(&[f32], u64)> Track<P> {
@@ -78,6 +86,38 @@ impl<P: FnMut(&[f32], u64)> Track<P> {
             push,
             end: frame,
             silence: Vec::new(),
+            what: String::new(),
+            cut: (0, 0, None),
+            cut_total: 0,
+        }
+    }
+
+    /// Names the track in the log.
+    pub fn named(mut self, what: impl Into<String>) -> Self {
+        self.what = what.into();
+        self
+    }
+
+    /// `samples`, starting at frame `start`, were cut: logged when they hold sound, at most every
+    /// [`CUT_LOG_EVERY`] with what was cut since.
+    fn cut(&mut self, start: i128, samples: &[f32]) {
+        if samples.iter().all(|s| s.abs() < 1e-6) {
+            return;
+        }
+        let frames = (samples.len() / CHANNELS) as u64;
+        self.cut_total += frames;
+        self.cut.0 += frames;
+        self.cut.1 += 1;
+        let now = Instant::now();
+        if self.cut.2.is_none_or(|at| now.duration_since(at) >= CUT_LOG_EVERY) {
+            log::warn!(
+                "audio {}: {:.1} ms of sound cut near {:.3} s ({} cuts): it came after silence filled its place",
+                self.what,
+                self.cut.0 as f64 * 1e3 / f64::from(OUTPUT_RATE),
+                start.max(0) as f64 / f64::from(OUTPUT_RATE),
+                self.cut.1
+            );
+            self.cut = (0, 0, Some(now));
         }
     }
 
@@ -86,7 +126,12 @@ impl<P: FnMut(&[f32], u64)> Track<P> {
         let frames = (samples.len() / CHANNELS) as i128;
         let start = frame_at(ns);
         let end = i128::from(self.end);
+        // Before zero is not a cut of the recording's sound.
+        let zero = usize::try_from(-start).unwrap_or(0).min(frames as usize);
         if start + frames <= end {
+            if end - start > i128::from(CONTINUOUS) {
+                self.cut(start, &samples[zero * CHANNELS..]);
+            }
             return;
         }
         let skip = if start > end + i128::from(CONTINUOUS) {
@@ -96,6 +141,9 @@ impl<P: FnMut(&[f32], u64)> Track<P> {
             // Within the rounding: continues the track; earlier: its head is cut.
             usize::try_from(end - start).unwrap_or(0)
         };
+        if end - start > i128::from(CONTINUOUS) && skip > zero {
+            self.cut(start, &samples[zero * CHANNELS..skip.min(frames as usize) * CHANNELS]);
+        }
         let rest = &samples[skip.min(frames as usize) * CHANNELS..];
         (self.push)(rest, time_of(self.end));
         self.end += (rest.len() / CHANNELS) as u64;
@@ -115,6 +163,12 @@ impl<P: FnMut(&[f32], u64)> Track<P> {
     #[cfg(test)]
     fn end(&self) -> u64 {
         self.end
+    }
+
+    /// Frames of sound cut in all.
+    #[cfg(test)]
+    fn cut_total(&self) -> u64 {
+        self.cut_total
     }
 }
 
@@ -271,9 +325,11 @@ impl RecordTap {
         let ratio = Arc::new(AtomicU64::new(1.0f64.to_bits()));
         let thread = std::thread::Builder::new().name(format!("record-tap {name}")).spawn({
             let stop = Arc::clone(&stop);
+            let name = name.to_string();
             let ratio = Arc::clone(&ratio);
             move || {
                 Lanes {
+                    name,
                     out,
                     parts,
                     zero,
@@ -327,6 +383,8 @@ struct Lane {
 
 /// The tap's thread: its lanes and where they push.
 struct Lanes<O: Out> {
+    /// The source's name in the log.
+    name: String,
     out: O,
     parts: bool,
     zero: Instant,
@@ -352,7 +410,7 @@ impl<O: Out> Lanes<O> {
                 0,
                 Lane {
                     follower: None,
-                    track: Some(Track::new(push)),
+                    track: Some(Track::new(push).named(self.name.clone())),
                 },
             );
         }
@@ -401,9 +459,12 @@ impl<O: Out> Lanes<O> {
             ) {
                 let ns = i128::from(pts) - offset;
                 let out = &mut self.out;
-                let track = lane
-                    .track
-                    .get_or_insert_with(|| Track::starting(u64::try_from(frame_at(ns)).unwrap_or(0), out.lane(part)));
+                let track = lane.track.get_or_insert_with(|| {
+                    Track::starting(u64::try_from(frame_at(ns)).unwrap_or(0), out.lane(part)).named(match self.parts {
+                        true => format!("{} part {part}", self.name),
+                        false => self.name.clone(),
+                    })
+                });
                 track.samples(ns, &self.out_buffer);
             }
             ratio.store(follower.ratio().to_bits(), Ordering::Relaxed);
@@ -473,6 +534,29 @@ mod tests {
         // A restart 5 ms back: its first 240 frames are already there.
         track.samples(15 * MS, &sound(480));
         assert_eq!(*lock(&pushes), [(0, 480, false), (480, 480, false), (960, 240, false)]);
+    }
+
+    #[test]
+    fn sound_cut_behind_silence_is_counted_and_silence_or_rounding_is_not() {
+        let (mut track, _) = track();
+        track.samples(0, &sound(480));
+        // Rounding: no cut.
+        track.samples(10 * MS - 20_834, &sound(480));
+        assert_eq!(track.cut_total(), 0);
+        // Silence filled the track to 100 ms; sound captured at 50 ms comes now: 50 ms cut.
+        track.fill(4800);
+        track.samples(50 * MS, &sound(4800));
+        assert_eq!(track.cut_total(), 2400);
+        // All of it behind: all cut.
+        track.samples(10 * MS, &sound(480));
+        assert_eq!(track.cut_total(), 2880);
+        // Silent samples cut are not sound.
+        track.samples(20 * MS, &vec![0.0; 480 * CHANNELS]);
+        assert_eq!(track.cut_total(), 2880);
+        // Before the recording's zero is not a cut.
+        let (mut track, _) = self::track();
+        track.samples(-5 * MS, &sound(480));
+        assert_eq!(track.cut_total(), 0);
     }
 
     #[test]

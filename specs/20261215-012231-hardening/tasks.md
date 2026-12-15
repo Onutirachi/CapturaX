@@ -46,7 +46,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
   the time rule pure and tested
 - [X] T013 [US4] Per-app retries every 3 s, up to 5, in `loopback.rs` (R11), the schedule pure and
   tested
-- [ ] T014 [US4] The cut log in `app/src/sound/tap.rs` (R12); test
+- [X] T014 [US4] The cut log in `app/src/sound/tap.rs` (R12); test
 
 ## Phase 6: User Story 5 — a stale Linux choice asks again (P3)
 
