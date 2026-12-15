@@ -129,3 +129,23 @@ the log and the files. Chrome playing a video, the AOC 27G2G4 at 1920x1080 144 H
   10.4–13.9 ms), its own slot is two after the last and the one between stays empty. testufo
   (T085) changes every refresh, so it showed none; a video at 30 or 60 fps on a 144 Hz screen
   does.
+
+## Windows (RTX 5070 Ti, Windows 11 26300), 2026-12-15: the feeder on grid deadlines (T086, the agent)
+
+The AOC 27G2G4 at 1920x1080 144 Hz showing GStreamer's moving ball at 60 fps full screen
+(`videotestsrc pattern=ball` into `d3d11videosink`), screen recordings by the Record key
+(`target/t086/run.ps1`; the maintainer away, their go). Samples counted in the files (`stts`).
+
+| Run | Frames, seconds | Per second | Slot lengths | gst-discoverer | `[record]` |
+|---|---|---|---|---|---|
+| T051 (before), 1080p144 | 4096, 31.78 | 128.9 | 481 two-slot frames | 129000/1001 | 125–133 a second |
+| A: 1080p144 | 4313, 29.95 | 144.00 | all one slot | 144/1 | 720 every 5 s (≈200 repeats) |
+| B: 1080p60 from the 144 Hz screen | 1797, 29.95 | 60.00 | all one slot | 60/1 | 300 every 5 s (11–28 repeats) |
+
+- B's repeats are the 60 fps ball's pictures landing on a 144 Hz screen 2 or 3 refreshes apart:
+  some 16.7 ms windows get none (a repeat), others two (one dropped); the video's own judder.
+- The stamp's distance from the capture (the R21 rule's +22 ms at 144→60) is checked by the
+  pure tests (mean within a third of an interval for 120→60, 144→60, 60→30, 240→144); not
+  measurable from the files.
+- Not run: a live (the same feeder; a frame at the output's rate still goes out on arrival, so
+  the live's delay is unchanged by design).
