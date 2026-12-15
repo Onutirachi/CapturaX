@@ -57,12 +57,15 @@ export global Prefs {
     // The Streaming row a notice's or an Access card's **Settings** lit (0 Port, 1 Public address,
     // -1 none), until the pointer passes over it or the panel closes (direct link FR-013, FR-033).
     in-out property <int> streaming-flag: -1;
-    // The Streaming category (direct link FR-030): the port and the Public address saved.
+    // The Streaming category (direct link FR-030): the port, the UPnP switch and the Public address
+    // saved.
     in property <int> streaming-port: 8787;
+    in-out property <bool> streaming-upnp: true;
     in property <string> public-address;
     // Whether a typed Public address is an IPv4 address or a host name (empty is: no address).
     pure callback public-address-valid(string) -> bool;
     callback streaming-port-changed(int);
+    callback streaming-upnp-changed(bool);
     callback public-address-changed(string);
     in-out property <bool> start-fullscreen;
     in-out property <bool> keep-in-tray;
@@ -1004,7 +1007,7 @@ export component SettingsPanel inherits PanelShell {
                 }
             }
 
-            // Port 1024–65535 (the UPnP switch comes in US3, the lock in US4).
+            // Port 1024–65535 (the lock comes in US4).
             if root.category == Category.streaming: FieldRow {
                 text: @tr("Port");
                 flag-index: 0;
@@ -1016,6 +1019,12 @@ export component SettingsPanel inherits PanelShell {
                         && text.to-float() >= 1024 && text.to-float() <= 65535
                 }
                 accepted(text) => { Prefs.streaming-port-changed(text.to-float()); }
+            }
+
+            if root.category == Category.streaming: ToggleRow {
+                text: @tr("Open the port on the router (UPnP)");
+                checked <=> Prefs.streaming-upnp;
+                toggled(on) => { Prefs.streaming-upnp-changed(on); }
             }
 
             if root.category == Category.streaming: FieldRow {

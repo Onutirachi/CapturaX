@@ -876,6 +876,9 @@ msgstr "Transmissão"
 msgid "Port"
 msgstr "Porta"
 
+msgid "Open the port on the router (UPnP)"
+msgstr "Abrir a porta no roteador (UPnP)"
+
 msgid "Public address"
 msgstr "Endereço público"
 

@@ -596,7 +596,7 @@ shown, use the popover; give the live screenshot key the preview's key and press
 - **FR-030**: The settings MUST gain a **Streaming** category with **Port** (a number field,
   1024 to 65535, default 8787; locked with a lock icon and the tooltip "Locked during a live" while a
   live runs), **Open the port on the router (UPnP)** (a switch, on by default; off, the app makes
-  no UPnP request) and **Public address** (a text field, empty by default, placeholder "IP or name,
+  no UPnP request; a change during a live applies from the next one) and **Public address** (a text field, empty by default, placeholder "IP or name,
   e.g. me.duckdns.org"): an IPv4 address or a host name the user's router answers on, such as a
   DuckDNS name; when set, the IPv4 link uses it (FR-013). Typing a value that is neither an IPv4
   address nor a host name shows the field in red and keeps the last valid value.

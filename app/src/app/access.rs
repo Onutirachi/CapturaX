@@ -3,19 +3,21 @@
 //! built from it (app/src/stream_panel.rs), the choice saved as `live.link`, Copy and the card's
 //! **Settings**.
 //!
-//! The STUN lookup (constitution V) runs on a thread of its own, only when Access shows or a
-//! live starts and only when the settings give no Public address; the router (UPnP) comes with
-//! US3 (T056): until then no router answers.
+//! The router is asked first (UPnP, T056): when Access shows before a live, by a check that opens
+//! nothing; during a live, by the thread that keeps its openings (app/src/router.rs). The STUN
+//! lookup (constitution V) runs on a thread of its own, only when Access shows or a live starts and
+//! only when neither the settings nor the router give the address.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use ::live::links::{Card, CardAction, Found};
+use ::live::links::{Card, CardAction, Found, Mapping, RouterFound};
 use settings::LiveLink;
 use slint::{Global, ModelRc, SharedString, VecModel};
 
 use super::streamer::StreamingRow;
 use super::{App, UserEvent};
+use crate::router;
 use crate::stream_panel::{LinkRow, link_row, picked_link};
 use crate::ui::{Stream, StreamCategory};
 
@@ -41,6 +43,12 @@ pub struct Access {
     found: Found,
     /// A STUN lookup runs.
     looking: bool,
+    /// The router is being asked, before a live.
+    checking: bool,
+    /// The live's router has not answered yet.
+    live_waits: bool,
+    /// The UPnP switch as the live started with it: a change waits for the next live.
+    live_upnp: Option<bool>,
     /// The next gathering during a live.
     next: Option<Instant>,
     /// The row shown, for a pick and Copy.
@@ -89,7 +97,8 @@ impl App {
     }
 
     /// Gathers what Access shows (FR-013): the settings, the PC's addresses, the port, and with
-    /// `lookup` the STUN lookup when the settings give no Public address.
+    /// `lookup` (Access shown) the router before a live and the STUN lookup, when the settings give
+    /// no Public address.
     pub(super) fn gather_access(&mut self, lookup: bool) {
         let settings = self.store.get();
         let public = settings.streaming.public_address.trim().to_owned();
@@ -98,22 +107,98 @@ impl App {
         let held = !self.live_server_bound() && !platform::net::port_free(port);
         let found = &mut self.access.found;
         found.public_address = (!public.is_empty()).then_some(public);
-        found.upnp_enabled = settings.streaming.upnp;
+        found.upnp_enabled = self.access.live_upnp.unwrap_or(settings.streaming.upnp);
         found.port = port;
         found.port_held_elsewhere = held;
         found.local_ipv4 = platform::net::local_ipv4();
-        // The IPv6 path and the router come with US3 (T053, T056).
+        // The IPv6 path comes with T057.
         found.global_ipv6 = None;
-        found.router = None;
-        if lookup && found.public_address.is_none() && !self.access.looking {
-            self.look_up_ipv4();
+        let looked_up = found.stun.is_some();
+        let local = found.local_ipv4.filter(|_| found.upnp_enabled);
+        if lookup && found.public_address.is_none() {
+            match local {
+                // The live's own thread asks the router, and the lookup's answer is not asked again.
+                _ if self.live_server_bound() => {
+                    if !looked_up {
+                        self.look_up_unknown();
+                    }
+                }
+                Some(pc) => self.check_router(port, pc),
+                None => self.look_up_ipv4(),
+            }
         }
         self.show_access();
     }
 
-    /// The port or the Public address changed: what Access shows follows, with the lookup only
-    /// while it shows.
+    /// Asks the router what a live on `port` would find; the lookup follows when it gives no
+    /// address.
+    fn check_router(&mut self, port: u16, pc: Ipv4Addr) {
+        if self.access.checking {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        self.access.checking = router::check(port, pc, move |router| {
+            let _ = proxy.send_event(UserEvent::RouterChecked { port, router });
+        });
+        if !self.access.checking {
+            self.look_up_ipv4();
+        }
+    }
+
+    /// The check's answer. One for another port, or that a live or the UPnP switch overtook, is left
+    /// out.
+    pub(super) fn router_checked(&mut self, port: u16, router: Option<RouterFound>) {
+        self.access.checking = false;
+        if self.live_server_bound() {
+            self.show_access();
+        } else if port != self.access.found.port || !self.access.found.upnp_enabled {
+            if self.access_shown() {
+                self.gather_access(true);
+            }
+        } else {
+            self.access.found.router = router;
+            self.look_up_unknown();
+            self.show_access();
+        }
+    }
+
+    /// The live opens its router (`asked`), or has none to ask: then the lookup is made now.
+    pub(super) fn access_live_router(&mut self, asked: bool) {
+        self.access.live_waits = asked;
+        if !asked {
+            self.access.found.router = None;
+            self.look_up_unknown();
+        }
+        self.show_access();
+    }
+
+    /// What the live's router says: its first answer brings the lookup when it gives no address;
+    /// the later ones do not (FR-013).
+    pub(super) fn access_router_state(&mut self, state: router::State) {
+        self.access.found.router = state.router;
+        self.access.found.pinhole_open = state.pinhole;
+        if std::mem::take(&mut self.access.live_waits) {
+            self.look_up_unknown();
+        }
+        self.show_access();
+    }
+
+    /// The lookup, unless the settings or the router already give the address.
+    fn look_up_unknown(&mut self) {
+        let found = &self.access.found;
+        let from_router = found.router.filter(|_| found.upnp_enabled).and_then(|r| r.external);
+        let known = found.public_address.is_some() || from_router.is_some_and(|a| !a.is_unspecified());
+        if !known && !self.access.live_waits {
+            self.look_up_ipv4();
+        }
+    }
+
+    /// The port, the UPnP switch or the Public address changed: what Access shows follows, with the
+    /// lookup only while it shows. Before a live, what the router said is asked again.
     pub(super) fn access_settings_changed(&mut self) {
+        if !self.live_server_bound() {
+            self.access.found.router = None;
+        }
         if self.access_shown() || self.access.next.is_some() {
             let lookup = self.access_shown();
             self.gather_access(lookup);
@@ -122,6 +207,9 @@ impl App {
 
     /// The STUN lookup on its own thread; the answer comes back as [`UserEvent::Stun`].
     fn look_up_ipv4(&mut self) {
+        if self.access.looking {
+            return;
+        }
         let proxy = self.proxy.clone();
         let spawned = std::thread::Builder::new().name("stun".into()).spawn(move || {
             let address = ::live::stun::public_ipv4();
@@ -147,7 +235,8 @@ impl App {
     /// The **Link** row on the panel.
     pub(super) fn show_access(&mut self) {
         let settings = self.store.get();
-        let row = link_row(&self.access.found, settings.live.link, self.access.looking);
+        let checking = self.access.looking || self.access.checking || self.access.live_waits;
+        let row = link_row(&self.access.found, settings.live.link, checking);
         let stream = Stream::get(&self.ui.app);
         let paths: Vec<i32> = row
             .paths
@@ -191,15 +280,26 @@ impl App {
         }
     }
 
-    /// A live started (its port bound): gather with the lookup, then every 30 s.
+    /// A live started (its port bound): gather now, then every 30 s; the lookup follows the router
+    /// ([`Self::access_live_router`]).
     pub(super) fn access_live_started(&mut self, now: Instant) {
         self.access.next = Some(now + REGATHER);
-        self.gather_access(true);
+        self.access.live_upnp = Some(self.store.get().streaming.upnp);
+        self.gather_access(false);
     }
 
-    /// The live ended: no more gathering, and the port is checked again.
+    /// The live ended: no more gathering, and the port is checked again. The port it had open can be
+    /// opened again.
     pub(super) fn access_live_ended(&mut self) {
         self.access.next = None;
+        self.access.live_upnp = None;
+        self.access.live_waits = false;
+        self.access.found.pinhole_open = false;
+        if let Some(router) = &mut self.access.found.router
+            && router.mapping == Mapping::Made
+        {
+            router.mapping = Mapping::Possible;
+        }
         self.gather_access(false);
     }
 

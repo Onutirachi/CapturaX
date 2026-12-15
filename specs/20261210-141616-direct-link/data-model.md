@@ -116,6 +116,10 @@ Read in T029: the router rows take its external address, else STUN's (a router t
 default route its address is unknown and Copy is off. `valid_public_address("")` is false: an empty
 field means no Public address, which the settings take apart.
 
+Read in T056: before a live only another PC's mapping is a conflict (a router that does not tell
+shows `Upnp`, and Go live finds out); a mapping the router does not make for any other reason is
+`Refused`. A renewal that gets no answer changes nothing (the lease outlives two more tries).
+
 ## Server side (`crates/live`)
 
 | Entity | Fields | Rules |

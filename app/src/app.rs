@@ -233,6 +233,11 @@ pub enum UserEvent {
     LiveStopped,
     /// A router opening made or closed (direct link FR-016).
     Router(crate::router::Event),
+    /// What the router says before a live on `port`; none without a router (direct link FR-013).
+    RouterChecked {
+        port: u16,
+        router: Option<::live::links::RouterFound>,
+    },
     /// The STUN lookup's answer (direct link FR-013).
     Stun(Option<std::net::Ipv4Addr>),
 }
@@ -412,6 +417,8 @@ pub enum SettingChange {
     LiveCategory(settings::LiveCategory),
     /// The Streaming category's Port, 1024–65535 (direct link FR-030).
     StreamingPort(u16),
+    /// The Streaming category's UPnP switch (direct link FR-030).
+    StreamingUpnp(bool),
     /// The Streaming category's Public address: empty or valid ([`public_address_valid`]).
     PublicAddress(String),
 }
@@ -2702,6 +2709,7 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     // Streaming (direct link FR-030): the field checks the address as it is typed.
     let streaming = store.get().streaming;
     prefs.set_streaming_port(i32::from(streaming.port));
+    prefs.set_streaming_upnp(streaming.upnp);
     prefs.set_public_address(streaming.public_address.into());
     prefs.on_public_address_valid(|text| public_address_valid(&text));
     let on = send.clone();
@@ -2710,6 +2718,8 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
             on(UserEvent::Setting(SettingChange::StreamingPort(port)));
         }
     });
+    let on = send.clone();
+    prefs.on_streaming_upnp_changed(move |upnp| on(UserEvent::Setting(SettingChange::StreamingUpnp(upnp))));
     prefs.on_public_address_changed(move |text| {
         let text = text.trim().to_owned();
         if public_address_valid(&text) {
@@ -3184,6 +3194,10 @@ impl ApplicationHandler<UserEvent> for App {
                     self.ui.app.global::<Prefs>().set_streaming_port(i32::from(port));
                     self.access_settings_changed();
                 }
+                SettingChange::StreamingUpnp(upnp) => {
+                    self.store.update(|s| s.streaming.upnp = upnp);
+                    self.access_settings_changed();
+                }
                 SettingChange::PublicAddress(address) => {
                     self.ui
                         .app
@@ -3291,6 +3305,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::LiveRecorder { serial, event } => self.live_recorder_event(serial, event),
             UserEvent::LiveStopped => self.live_stopped(),
             UserEvent::Router(event) => self.router_event(event),
+            UserEvent::RouterChecked { port, router } => self.router_checked(port, router),
             UserEvent::Stun(address) => self.stun_answered(address),
             UserEvent::Screen { number, event } => {
                 if self.cast_shot(number) {

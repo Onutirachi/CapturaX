@@ -28,10 +28,26 @@ which also fixes video stamped one frame late when the source is faster than the
 (the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
-T054 (the client and the fake router) and T055 (the live's router openings) are done. T052 waits for the iPhone (not available on
-2026-12-15). Next here: T056.
+T054 (the client and the fake router), T055 (the live's router openings) and T056 (the IPv4 states) are done. T052 waits for the iPhone (not available on
+2026-12-15). Next here: T057.
 
-## Done in this session (2026-12-15, US3: T055)
+## Done in this session (2026-12-15, US3: T056)
+
+- router.rs: the live's thread tells `Event::Found(State { router, pinhole })` after the search and
+  when it changes; it reads the external address every 60 s. A refused renewal is told; a port
+  another PC took is dropped without unmapping it. `check(port, pc, send)` asks the router before a
+  live and opens nothing (`UserEvent::RouterChecked`).
+- access.rs: before a live, Access shown → the router, then STUN only when it gives no address.
+  During a live the live's thread answers; its first answer brings STUN when needed, never again.
+  `live_upnp` keeps the switch as the live started: a change waits for the next live (spec FR-030).
+- Settings, Streaming: **Open the port on the router (UPnP)** (`Prefs.streaming-upnp`).
+- **For T057**: `found.pinhole_open` is already filled; `gather_access` still sets
+  `found.global_ipv6 = None`.
+- Checks: 10 tests in router.rs, workspace tests, clippy and fmt clean on Windows; CachyOS against
+  the fake router (measurements/acceptance.md "IPv4 states"; `target/t055/t056.sh`, screenshots in
+  `target/t056/`). Built there in `~/capx/t055src` (a copy, not a clone; kept for the next tasks).
+
+## Done in the session before (2026-12-15, US3: T055)
 
 - app/src/router.rs (NEW): a thread per live. `Keeper::start(pc, after, send)` finds the router, maps
   the port, opens the pinhole, renews every 20 min (a pinhole the router lost is made again) and
@@ -42,8 +58,6 @@ T054 (the client and the fake router) and T055 (the live's router openings) are 
 - A start's thread waits for the one before (`Lives.router_before`), so a cleanup or the live before
   never unmaps the new live's port. `Ended` waits for the server and the openings
   (`Lives.stopping`): Ending lasts up to about 2 s with a router that stopped answering.
-- **For T056**: the thread discovers once and tells the app only the openings. T056 needs more from
-  it: the external address, a refusal or conflict, no router, a renewal refused (today only logged).
 - IPv6 on miniupnpd routers: accepted as it is, in docs/product.md "Future ideas" (maintainer).
 - Checks: 8 tests in router.rs; workspace tests, clippy and fmt clean on Windows. CachyOS end to end
   against a fake router (measurements/acceptance.md "Router openings"); scripts in `target/t055/`
@@ -1195,7 +1209,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T056 (IPv4 states) on.
+1. T057 (IPv6 link) on.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
 3. The hardening spec (its own branch, from this one) holds the rest of reference-comparison.md;

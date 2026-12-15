@@ -444,6 +444,8 @@ impl App {
             Ok(listener) => listener,
             Err(e) => {
                 log::warn!("live: port {port} not bound: {e}");
+                // Access shows the port closed (FR-013).
+                self.gather_access(false);
                 return Event::Bound(Err(BindError::from(e)));
             }
         };
@@ -462,7 +464,7 @@ impl App {
         });
         log::info!("live: serving on port {port}");
         self.lives.server = Some((serial, server));
-        // Access gathers at Go live, with the lookup (FR-013).
+        // Access gathers at Go live; the lookup waits for the router (`open_router`, FR-013).
         self.access_live_started(Instant::now());
         Event::Bound(Ok(()))
     }
@@ -577,8 +579,14 @@ impl App {
     }
 
     /// `OpenRouter` (FR-016): the port and the IPv6 inbound opened on the router, when the settings
-    /// let the app use UPnP; nothing waits for it (FR-019).
+    /// let the app use UPnP; nothing waits for it (FR-019) but Access, which looks the address up
+    /// only when no router gives it.
     fn open_router(&mut self) {
+        self.start_keeper();
+        self.access_live_router(self.lives.router.is_some());
+    }
+
+    fn start_keeper(&mut self) {
         if !self.store.get().streaming.upnp {
             return;
         }
@@ -608,14 +616,22 @@ impl App {
     }
 
     /// An opening made or closed: the settings' list is saved at once, for the cleanup after a
-    /// crash.
+    /// crash. What the router says goes to Access, while the live runs.
     pub(super) fn router_event(&mut self, event: router::Event) {
-        if event == router::Event::Ended {
-            log::info!("live: router openings closed");
-            self.live_part_stopped();
-        } else {
-            self.store.update(|s| router::record(&mut s.live.openings, &event));
-            self.store.flush();
+        match event {
+            router::Event::Ended => {
+                log::info!("live: router openings closed");
+                self.live_part_stopped();
+            }
+            router::Event::Found(state) => {
+                if self.lives.router.is_some() {
+                    self.access_router_state(state);
+                }
+            }
+            router::Event::Opened(_) | router::Event::Closed(_) => {
+                self.store.update(|s| router::record(&mut s.live.openings, &event));
+                self.store.flush();
+            }
         }
     }
 

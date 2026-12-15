@@ -165,3 +165,18 @@ pinhole is covered by the automated tests only.
 | The same, stopped 2 s after Go live | mapped, then unmapped 1.5 s after Stop |
 | No router | first key chunk 0.26 s after the bind; the search gives up in 2 s; Stop at once |
 | UPnP off | no search, no request |
+
+## IPv4 states (T056, CachyOS, 2026-12-15, by the agent)
+
+The same fake router, the Access category looked at in screenshots (pt-BR).
+
+| Router | Access before a live | During a live |
+|---|---|---|
+| Answers, port free | its address, green **UPnP**, no STUN | the same |
+| Its address changes during the live | | the new address within 60 s |
+| `100.70.1.2` | red **CGNAT**, its card, Copy off | not run |
+| Port mapped to another PC | red **Port closed**, its card; **Settings** opens Streaming with Port lit | not run |
+| Refuses the mapping (606) | green **UPnP** (it cannot be known) | red **Port closed**, its card, Copy off |
+| `0.0.0.0` | STUN's address, green **UPnP** | not run |
+| None | STUN's address within 3 s, amber **No UPnP** | the same; opening Access does not repeat STUN |
+| UPnP off | STUN's address, no tag, no search | not run |
