@@ -94,6 +94,14 @@ appsrc(source) ! volume ─┐                                                  
   muxer's requests (R2), and without `ultra-low-latency` it does not keep 1080p60 in real time on
   the iGPU (3.5 s and growing), so the switch is required, not a preference. QSV and VA were not
   available to test and keep the settings above.
+- **A bounded frame size for the live** (T087, reference-comparison.md §5): with no VBV set,
+  NVENC let a single frame of real screen content reach 263 KB at 8 Mb/s (a 100 ms chunk 349 KB,
+  3.5 times its share; `target/t087`'s probe on T051's window recording), which an upload at
+  the live's rate sends in a third of a second. The live sets a VBV of an eighth of a second of
+  the maximum rate (NVENC `vbv-buffer-size`, x264 `vbv-bufsize`): the largest frame 143 KB, the
+  largest chunk 240 KB. Not one frame as Sunshine (its stream has no periodic key frame; ours has
+  one a second, which a one-frame buffer would starve). AMF's element has no buffer size here
+  (GStreamer 1.28.8); QSV and VA not available to test. The recording keeps no VBV of its own.
 - **The key frame every second comes from the muxer**: `isofmp4mux` asks for one at each
   fragment start (R2), and every encoder tried honors it (P2b: NVENC, AMF, x264, D3D12,
   OpenH264). The encoder's own GOP is only a fallback, at 2 s so it never meets a request: with
@@ -185,6 +193,13 @@ asks for one, FR-024b).
   of chunks); a viewer thread writes from its queue with a 10 s write timeout. When a queue is
   full, that viewer skips everything up to the next key chunk (its page then jumps to the live
   edge, R7); the encoder and the other viewers never wait. A write timeout closes the viewer.
+- **The kernel's share of a slow viewer's lag** (T088, reference-comparison.md §5): the 2 s
+  count only our queue; the system's send buffer grows by itself (Windows' auto-tuning, Linux's
+  window: about a megabyte on loopback, half a minute of a test stream) and holds unmeasured lag
+  before the queue fills. Each stream viewer's socket gets a fixed send buffer of half a second of
+  the live's rate, measured on the key window's chunks when it connects (bytes over duration),
+  at least 64 KiB and at most 4 MiB, so a slow viewer skips within about 2.5 s of lag (OBS sizes
+  its socket buffer from the system's ideal backlog for the same reason, `rtmp-windows.c`).
 
 **Rationale**: a few viewers and fixed routes need no async runtime; blocking threads are the
 simplest readable design and match the app's style. The spec's limits keep the thread count

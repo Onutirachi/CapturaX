@@ -345,6 +345,24 @@ pub fn configure_live(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
     for (property, value) in switches.map_or(&[][..], |(_, list)| list) {
         set(encoder, property, value);
     }
+    // A bounded frame size (live research R3, T087): a VBV of an eighth of a second of the
+    // maximum rate, so a key frame does not hold a chunk back on an upload at the live's rate.
+    let maximum = bitrate_kbps.max(1).saturating_mul(3) / 2;
+    let vbv = live_vbv_kbits(bitrate_kbps);
+    if name.starts_with("nv") {
+        set(encoder, "vbv-buffer-size", &vbv.to_string());
+    } else if name == "x264enc" {
+        set(
+            encoder,
+            "option-string",
+            &format!("vbv-maxrate={maximum}:vbv-bufsize={vbv}"),
+        );
+    }
+}
+
+/// The live's VBV in kbits: an eighth of a second of the maximum rate (1.5× the target).
+fn live_vbv_kbits(bitrate_kbps: u32) -> u32 {
+    (bitrate_kbps.max(1).saturating_mul(3) / 2 / 8).max(1)
 }
 
 /// The live's encoder: [`order`]'s H.264 entry (live FR-011, H.264 only).
@@ -605,10 +623,31 @@ mod tests {
         assert_eq!(x264.property::<u32>("key-int-max"), 60);
         assert_eq!(x264.property::<u32>("bframes"), 0);
         assert!(x264.property::<bool>("sliced-threads"));
+        // The live's VBV: an eighth of a second of the 9000 kb/s maximum.
         assert_eq!(
             x264.property::<String>("option-string"),
-            "vbv-maxrate=9000:vbv-bufsize=9000"
+            "vbv-maxrate=9000:vbv-bufsize=1125"
         );
+    }
+
+    #[test]
+    fn the_live_bounds_nvencs_frame_size_and_the_recording_does_not() {
+        if gst::init().is_err() || gst::ElementFactory::find("nvh264enc").is_none() {
+            return;
+        }
+        let live = gst::ElementFactory::make("nvh264enc").build().unwrap();
+        configure_live(&live, 8000, 60);
+        assert_eq!(live.property::<u32>("vbv-buffer-size"), 1500);
+        let recording = gst::ElementFactory::make("nvh264enc").build().unwrap();
+        configure(&recording, 8000, 60);
+        assert_eq!(recording.property::<u32>("vbv-buffer-size"), 0);
+    }
+
+    #[test]
+    fn the_live_vbv_is_an_eighth_of_a_second_of_the_maximum() {
+        assert_eq!(live_vbv_kbits(8000), 1500);
+        assert_eq!(live_vbv_kbits(6000), 1125);
+        assert_eq!(live_vbv_kbits(0), 1);
     }
 
     #[test]
