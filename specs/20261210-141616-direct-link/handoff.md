@@ -21,6 +21,15 @@ committed. T049 (per-app sound for the live) is done: checked on CachyOS by the 
 Windows by the maintainer (two apps, volumes, the ezcap's input, Discord off), validated and
 committed. Next: T050.
 
+## Fixes before T050 (2026-12-14, folded into their commits)
+
+Found by the maintainer, checked running and validated; folded into the commits that brought them:
+the Stream footer's **Copy link** is a filled chip (Access link commit); on the page the ambient
+light is on at first (FR-027 updated), a popover keeps its value while off and reads **Muted** for
+the sound, and only the settings rows scroll, under a fixed close control (viewer dock commit); the
+live bubble's separator is the recording bubble's `·`, time, dot, eye and number 4 px apart
+(stream quality commit). Roadmap #17 notes the drawn 4 px dot for every bubble later.
+
 ## Done in this session (2026-12-14, US2: T049)
 
 - **Pure**: `stream_panel::audio_view(settings, window)` reads the live's list as a

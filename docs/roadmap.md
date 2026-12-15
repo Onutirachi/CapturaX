@@ -346,6 +346,11 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   settings panel and the Record panel's Quality (for example the toolbar Mode select's
   `aspect_ratio` icon next to **Mode**, and one for each other setting), instead of icons inside
   the controls; kept only if it reads well (maintainer, 2026-12-07).
+- Info bubbles: the separator between two values (the recording bubble's `00:12:34 · 1.4 GB`, the
+  live bubble's time and viewers) becomes a drawn round dot, 4 × 4 px in the bubble's text color
+  and centered on the line, instead of the `·` character, in every bubble at once. The live
+  bubble drew it so before the direct link spec matched it to the recording bubble's character
+  (maintainer, 2026-12-14).
 - Every UI text (labels, tooltips, notices, cards, empty states) in both languages reviewed to be
   less colloquial and more direct: short, impersonal statements in place of conversational
   sentences, for example "Manual forwarding of port 8787 required" rather than "Port 8787 must be
