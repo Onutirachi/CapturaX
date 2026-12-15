@@ -30,7 +30,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 - [X] T008 [US2] The screen hub reopens a window whose session failed while it exists (R4), and a
   monitor that failed before its first frame opens with desktop duplication (R5), in
   `app/src/screens.rs` and `app/src/app/screen_sessions.rs`; tests
-- [ ] T009 [US2] Check a driver restart (Win + Ctrl + Shift + B) during a screen and a window
+- [X] T009 [US2] Check a driver restart (Win + Ctrl + Shift + B) during a screen and a window
   recording (SC-002)
 
 ## Phase 4: User Story 3 — the screens stay on (P2)

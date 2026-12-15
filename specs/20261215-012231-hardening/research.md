@@ -91,6 +91,16 @@ left; a window was wrongly ended for good on any error.
 change, not of a removed device); a reopen inside the platform (the hub owns the reopen and its
 taps).
 
+**Result (T009, 2026-12-15)**: Win + Ctrl + Shift + B (sent by script) 10 s into a 30 s screen
+recording at 1920x1080@144 stalled the whole desktop for about 4 s (the preview's loop shows a
+2.8 s gap), but did not remove our Direct3D 11 device: no "device was lost" line, the capture went
+on by itself, the feeder repeated the last frame through the stall, and the file is 30.05 s and
+plays through (`target/h-lost/`). So that key is not a device loss on this driver; a real one (a
+driver update, a TDR) could not be forced here (no `dxcap -forcetdr`, no admin shell). The lost
+path is covered by the hub's tests (a window that still exists opens again every second, a screen
+by its path) and the watcher's `GetDeviceRemovedReason` check. The yellow border request answered
+`Allowed` (status 4).
+
 ## R5. Desktop duplication when the full-rate capture fails to start (FR-007)
 
 **Decision**: the screen hub's monitor entry gets a `duplication` flag. A monitor session that
