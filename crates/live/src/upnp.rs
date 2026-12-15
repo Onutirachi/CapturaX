@@ -1,8 +1,14 @@
-//! UPnP IGD messages (research R14, contracts/live.md "upnp"): the SSDP search and its answer, the
-//! services in a router's description, and the SOAP requests, answers and faults of the few actions
-//! the live needs. Everything here is pure; nothing is sent.
+//! A small UPnP IGD client (research R14, contracts/live.md "upnp"): first the exchanges with the
+//! router, then the pure messages (the SSDP search and its answer, the services in a router's
+//! description, and the SOAP requests, answers and faults of the few actions the live needs).
+//!
+//! Every exchange is logged with its action, HTTP status and UPnP error code, never more.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::time::{Duration, Instant};
+
+use socket2::SockRef;
 
 /// Where the SSDP search goes.
 pub const SSDP: (Ipv4Addr, u16) = (Ipv4Addr::new(239, 255, 255, 250), 1900);
@@ -20,6 +26,8 @@ pub const LEASE: u32 = 3600;
 pub const NO_SUCH_ENTRY: u16 = 714;
 /// `OnlyPermanentLeasesSupported`: the mapping is asked again with lease 0.
 pub const ONLY_PERMANENT_LEASES: u16 = 725;
+/// `NoSuchEntry`: the router does not have the pinhole.
+const NO_SUCH_PINHOLE: u16 = 704;
 /// `ConflictInMappingEntry`: the port is mapped to another host.
 const CONFLICT: u16 = 718;
 
@@ -45,6 +53,8 @@ pub enum UpnpError {
     Refused(u16),
     /// The port is mapped to another host.
     Conflict,
+    /// The router has no service for it; most have none for the IPv6 firewall.
+    Unsupported,
     /// The exchange failed, or its answer could not be read.
     Network(String),
 }
@@ -56,6 +66,307 @@ impl UpnpError {
             code => Self::Refused(code),
         }
     }
+}
+
+impl From<io::Error> for UpnpError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            // A socket's timeout is WouldBlock on Linux.
+            ErrorKind::TimedOut | ErrorKind::WouldBlock => Self::NoAnswer,
+            _ => Self::Network(error.to_string()),
+        }
+    }
+}
+
+/// How long one HTTP exchange may take.
+const EXCHANGE: Duration = Duration::from_secs(2);
+/// The longest answer read; the saved descriptions are far smaller.
+const MAX_ANSWER: usize = 256 * 1024;
+const MAX_HEADERS: usize = 64;
+
+/// A router that answers UPnP. Its calls block, at most 2 s for each request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Router(Services);
+
+/// What the router opened for the live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    /// An IPv4 mapping of `port` to the same port of `client`.
+    Port { port: u16, client: Ipv4Addr },
+    /// An IPv6 pinhole to `client`, with the id the router gave it.
+    Pinhole { id: u16, client: Ipv6Addr },
+}
+
+/// The first router on the network of `local` (the default route's IPv4) that answers and can map
+/// ports, within `wait`.
+pub fn discover(local: Ipv4Addr, wait: Duration) -> Result<Router, UpnpError> {
+    discover_at(SocketAddrV4::new(SSDP.0, SSDP.1), local, wait)
+}
+
+/// [`discover`] with the search sent to `ssdp`: the tests' fake router.
+pub fn discover_at(ssdp: SocketAddrV4, local: Ipv4Addr, wait: Duration) -> Result<Router, UpnpError> {
+    let found = search_router(ssdp, local, Instant::now() + wait);
+    match &found {
+        Ok(Router(services)) => {
+            let kind = |service: &Option<Service>| service.as_ref().map_or("none", |s| s.kind);
+            log::info!(
+                "upnp: router found: {}, IPv6 firewall {}",
+                kind(&services.connection),
+                kind(&services.firewall)
+            );
+        }
+        Err(e) => log::info!("upnp: no router: {e:?}"),
+    }
+    found
+}
+
+fn search_router(ssdp: SocketAddrV4, local: Ipv4Addr, deadline: Instant) -> Result<Router, UpnpError> {
+    let socket = UdpSocket::bind((local, 0))?;
+    // The bound address alone does not choose the interface of a multicast on Windows.
+    SockRef::from(&socket).set_multicast_if_v4(&local)?;
+    for target in GATEWAYS {
+        socket.send_to(search(target).as_bytes(), ssdp)?;
+    }
+    // A router answers each search, often with the same description.
+    let mut read: Vec<String> = Vec::new();
+    // Any datagram fits: Windows makes one that does not an error.
+    let mut datagram = vec![0; 65536];
+    loop {
+        socket.set_read_timeout(Some(left(deadline)?))?;
+        let length = match socket.recv_from(&mut datagram) {
+            Ok((length, _)) => length,
+            // Windows reports here that no one listens where the search went.
+            Err(e) if e.kind() == ErrorKind::ConnectionReset => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let Some(url) = location(&datagram[..length]).filter(|url| !read.contains(url)) else {
+            continue;
+        };
+        let request =
+            |host: &str, path: &str| format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        match exchange(&url, request, deadline.min(Instant::now() + EXCHANGE)) {
+            Ok((status, description)) => {
+                log::info!("upnp: description: HTTP {status}");
+                let services = services(&description, &url);
+                if services.connection.is_some() {
+                    return Ok(Router(services));
+                }
+            }
+            Err(e) => log::info!("upnp: description: {e:?}"),
+        }
+        read.push(url);
+    }
+}
+
+/// The router of an opening saved by an earlier run (FR-016), from the service that made it: it
+/// serves only openings of that kind. None for a service type the live does not use.
+pub fn router_at(service: &str, control_url: &str) -> Option<Router> {
+    let known = |kinds: &[&'static str]| {
+        let kind = kinds.iter().copied().find(|kind| *kind == service)?;
+        let control_url = http_url(control_url)?;
+        Some(Service { kind, control_url })
+    };
+    let services = Services {
+        connection: CONNECTIONS.iter().find_map(|kinds| known(kinds)),
+        firewall: known(FIREWALLS),
+    };
+    (services != Services::default()).then_some(Router(services))
+}
+
+impl Router {
+    /// The router's internet address; `0.0.0.0` from some while that side is down.
+    pub fn external_ipv4(&self) -> Result<Ipv4Addr, UpnpError> {
+        let answer = call(&self.0.connection, Action::GetExternalIpAddress)?;
+        external_address(&answer).ok_or_else(unreadable)
+    }
+
+    /// The PC that `port` (TCP) is mapped to, if any.
+    pub fn mapping(&self, port: u16) -> Result<Option<Ipv4Addr>, UpnpError> {
+        match call(&self.0.connection, Action::GetSpecificPortMappingEntry { port }) {
+            Ok(answer) => mapped_client(&answer).map(Some).ok_or_else(unreadable),
+            Err(UpnpError::Refused(NO_SUCH_ENTRY)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Maps `port` (TCP) to the same port of `client` for [`LEASE`], or until removed on a router
+    /// that has no leases.
+    pub fn add_mapping(&self, port: u16, client: Ipv4Addr) -> Result<Opening, UpnpError> {
+        let add = |lease| call(&self.0.connection, Action::AddPortMapping { port, client, lease });
+        match add(LEASE) {
+            Err(UpnpError::Refused(ONLY_PERMANENT_LEASES)) => add(0),
+            result => result,
+        }?;
+        Ok(Opening::Port { port, client })
+    }
+
+    /// Lets any host on the internet reach `port` (TCP) of `client` for [`LEASE`].
+    pub fn add_pinhole(&self, client: Ipv6Addr, port: u16) -> Result<Opening, UpnpError> {
+        let lease = LEASE;
+        let answer = call(&self.0.firewall, Action::AddPinhole { client, port, lease })?;
+        let id = pinhole_id(&answer).ok_or_else(unreadable)?;
+        Ok(Opening::Pinhole { id, client })
+    }
+
+    /// Starts the lease of `opening` again. A mapping is made again, which also brings it back on a
+    /// router that restarted.
+    pub fn renew(&self, opening: &Opening) -> Result<(), UpnpError> {
+        match *opening {
+            Opening::Port { port, client } => self.add_mapping(port, client).map(drop),
+            Opening::Pinhole { id, .. } => call(&self.0.firewall, Action::UpdatePinhole { id, lease: LEASE }).map(drop),
+        }
+    }
+
+    /// Closes `opening`; one that the router no longer has counts as closed.
+    pub fn remove(&self, opening: &Opening) -> Result<(), UpnpError> {
+        let result = match *opening {
+            Opening::Port { port, .. } => call(&self.0.connection, Action::DeletePortMapping { port }),
+            Opening::Pinhole { id, .. } => call(&self.0.firewall, Action::DeletePinhole { id }),
+        };
+        match result {
+            Err(UpnpError::Refused(NO_SUCH_ENTRY | NO_SUCH_PINHOLE)) => Ok(()),
+            result => result.map(drop),
+        }
+    }
+
+    /// The service that made `opening`, to be saved with it for [`router_at`].
+    pub fn service(&self, opening: &Opening) -> Option<&Service> {
+        match opening {
+            Opening::Port { .. } => self.0.connection.as_ref(),
+            Opening::Pinhole { .. } => self.0.firewall.as_ref(),
+        }
+    }
+}
+
+fn unreadable() -> UpnpError {
+    UpnpError::Network("the answer lacks its value".to_owned())
+}
+
+/// One SOAP exchange: the answer's body when the router did what was asked.
+fn call(service: &Option<Service>, action: Action) -> Result<String, UpnpError> {
+    let Service { kind, control_url } = service.as_ref().ok_or(UpnpError::Unsupported)?;
+    let (name, header, body) = (action.name(), action.header(kind), action.body(kind));
+    let request = |host: &str, path: &str| {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: text/xml; charset=\"utf-8\"\r\n\
+             SOAPAction: {header}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let (status, answer) =
+        exchange(control_url, request, Instant::now() + EXCHANGE).inspect_err(|e| log::info!("upnp: {name}: {e:?}"))?;
+    match fault(&answer) {
+        Some(code) => log::info!("upnp: {name}: HTTP {status}, error {code}"),
+        None => log::info!("upnp: {name}: HTTP {status}"),
+    }
+    accepted(status, &answer).map(|()| answer)
+}
+
+/// Sends the request built from the URL's host and path, and reads the answer's status and body.
+fn exchange(url: &str, request: impl Fn(&str, &str) -> String, deadline: Instant) -> Result<(u16, String), UpnpError> {
+    let (address, host, path) =
+        target(url).ok_or_else(|| UpnpError::Network("not an address of the local network".to_owned()))?;
+    let mut stream = TcpStream::connect_timeout(&address, left(deadline)?)?;
+    stream.set_write_timeout(Some(left(deadline)?))?;
+    // In one write: some routers do not wait for a second segment.
+    stream.write_all(request(host, &path).as_bytes())?;
+
+    let mut answer = Vec::new();
+    let mut part = [0; 8192];
+    loop {
+        stream.set_read_timeout(Some(left(deadline)?))?;
+        let ended = match stream.read(&mut part) {
+            Ok(length) => {
+                answer.extend_from_slice(&part[..length]);
+                length == 0
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => false,
+            // Some routers close with a reset after the whole answer.
+            Err(e) if e.kind() == ErrorKind::ConnectionReset && !answer.is_empty() => true,
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(answer) = read_answer(&answer, ended)? {
+            return Ok(answer);
+        }
+        if answer.len() > MAX_ANSWER {
+            return Err(UpnpError::Network("the answer is too long".to_owned()));
+        }
+    }
+}
+
+/// The time left until `deadline`, never zero (a socket takes no zero timeout).
+fn left(deadline: Instant) -> Result<Duration, UpnpError> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    (!left.is_zero()).then_some(left).ok_or(UpnpError::NoAnswer)
+}
+
+/// Where a request for `url` goes: the address, the `Host` and the path. None unless it is an IPv4
+/// address of the local network: no answer or saved URL can send a request to the internet
+/// (constitution V).
+fn target(url: &str) -> Option<(SocketAddr, &str, String)> {
+    let url = url.split('#').next()?.get(7..)?;
+    let (host, path) = url.split_at(url.find(['/', '?']).unwrap_or(url.len()));
+    let (ip, port) = match host.split_once(':') {
+        Some((ip, port)) => (ip, port.parse().ok()?),
+        None => (host, 80),
+    };
+    let ip: Ipv4Addr = ip.parse().ok()?;
+    let local = ip.is_private() || ip.is_link_local() || ip.is_loopback();
+    let path = if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        format!("/{path}")
+    };
+    local.then_some((SocketAddr::from((ip, port)), host, path))
+}
+
+/// The status and body of the HTTP answer in `bytes`; None while more is to come. Once the
+/// connection `ended`, a body shorter than announced is taken as it is.
+fn read_answer(bytes: &[u8], ended: bool) -> Result<Option<(u16, String)>, UpnpError> {
+    let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut head = httparse::Response::new(&mut headers);
+    let parsed = httparse::ParserConfig::default()
+        .allow_spaces_after_header_name_in_responses(true)
+        .ignore_invalid_headers_in_responses(true)
+        .parse_response(&mut head, bytes);
+    let length = match parsed {
+        Ok(httparse::Status::Complete(length)) => length,
+        Ok(httparse::Status::Partial) if !ended => return Ok(None),
+        _ => return Err(UpnpError::Network("the answer is not HTTP".to_owned())),
+    };
+    let header = |name: &str| {
+        let header = head.headers.iter().find(|h| h.name.eq_ignore_ascii_case(name))?;
+        std::str::from_utf8(header.value).ok().map(str::trim)
+    };
+    let body = &bytes[length..];
+    let (body, complete) = if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
+        unchunk(body)
+    } else {
+        let length = header("content-length").and_then(|v| v.parse::<usize>().ok());
+        let end = length.map_or(body.len(), |length| length.min(body.len()));
+        (body[..end].to_vec(), length == Some(end))
+    };
+    let status = head.code.unwrap_or_default();
+    Ok((complete || ended).then(|| (status, String::from_utf8_lossy(&body).into_owned())))
+}
+
+/// A chunked body's content so far, and whether its last chunk came.
+fn unchunk(mut body: &[u8]) -> (Vec<u8>, bool) {
+    let mut content = Vec::new();
+    while let Ok(httparse::Status::Complete((start, size))) = httparse::parse_chunk_size(body) {
+        if size == 0 {
+            return (content, true);
+        }
+        let rest = &body[start..];
+        let size = usize::try_from(size).unwrap_or(usize::MAX);
+        content.extend_from_slice(&rest[..size.min(rest.len())]);
+        // The line end after the chunk.
+        let Some(next) = size.checked_add(2).and_then(|next| rest.get(next..)) else {
+            break;
+        };
+        body = next;
+    }
+    (content, false)
 }
 
 /// The SSDP search for `target` (one of [`GATEWAYS`]); devices answer within 1 s.
@@ -427,6 +738,73 @@ mod tests {
     const PPP1: &str = "urn:schemas-upnp-org:service:WANPPPConnection:1";
     const PPP2: &str = "urn:schemas-upnp-org:service:WANPPPConnection:2";
     const FIREWALL: &str = "urn:schemas-upnp-org:service:WANIPv6FirewallControl:1";
+
+    #[test]
+    fn requests_go_only_to_the_local_network() {
+        for (url, expected) in [
+            (
+                "http://192.168.1.1:5000/ctl?a=1#b",
+                Some(("192.168.1.1:5000", "/ctl?a=1")),
+            ),
+            ("http://10.0.0.1", Some(("10.0.0.1:80", "/"))),
+            ("http://127.0.0.1?a", Some(("127.0.0.1:80", "/?a"))),
+            ("http://203.0.113.7/ctl", None),
+            ("http://router.lan/ctl", None),
+            ("http://user@192.168.1.1/ctl", None),
+            ("http://192.168.1.1:99999/ctl", None),
+            ("http://[fe80::1]:5000/ctl", None),
+        ] {
+            let found = target(url).map(|(address, _, path)| (address.to_string(), path));
+            let expected = expected.map(|(address, path)| (address.to_owned(), path.to_owned()));
+            assert_eq!(found, expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn an_answer_is_read_as_soon_as_it_is_whole() {
+        let body = |text: &str| Ok(Some((200, text.to_owned())));
+        let sized = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd";
+        assert_eq!(read_answer(sized, false), body("abcd"));
+        assert_eq!(read_answer(&sized[..sized.len() - 1], false), Ok(None));
+        assert_eq!(read_answer(&sized[..sized.len() - 1], true), body("abc"));
+        assert_eq!(read_answer(&sized[..20], false), Ok(None));
+        assert!(read_answer(&sized[..20], true).is_err());
+        assert!(read_answer(b"SSH-2.0-dropbear\r\n", false).is_err());
+        assert!(read_answer(b"", true).is_err());
+
+        let without_length = b"HTTP/1.0 200 OK\r\n\r\nabcd";
+        assert_eq!(read_answer(without_length, false), Ok(None));
+        assert_eq!(read_answer(without_length, true), body("abcd"));
+
+        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n1;x\r\nd\r\n0\r\n\r\n";
+        assert_eq!(read_answer(chunked, false), body("abcd"));
+        for end in 0..chunked.len() - 4 {
+            assert_eq!(read_answer(&chunked[..end], false), Ok(None), "{end}");
+        }
+        let huge = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nabc";
+        assert_eq!(read_answer(huge, false), Ok(None));
+    }
+
+    #[test]
+    fn a_saved_opening_gives_its_router_back() {
+        let url = "http://192.168.1.1:5000/ctl";
+        let port = Opening::Port {
+            port: 8787,
+            client: Ipv4Addr::new(192, 168, 1, 10),
+        };
+        let pinhole = Opening::Pinhole {
+            id: 7,
+            client: "2001:db8::10".parse().unwrap(),
+        };
+        for (kind, opening, other) in [(IP1, port, pinhole), (PPP2, port, pinhole), (FIREWALL, pinhole, port)] {
+            let router = router_at(kind, url).unwrap();
+            let service = router.service(&opening).unwrap();
+            assert_eq!((service.kind, service.control_url.as_str()), (kind, url));
+            assert_eq!(router.service(&other), None);
+        }
+        assert_eq!(router_at("urn:schemas-upnp-org:service:Layer3Forwarding:1", url), None);
+        assert_eq!(router_at(IP1, "ftp://192.168.1.1/ctl"), None);
+    }
 
     #[test]
     fn the_search_names_the_gateway() {

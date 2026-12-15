@@ -28,8 +28,9 @@ rules (recording data-model.md "Settings").
 `native` is the preview's size and rate for the preview's device, the largest mode for another
 device, the screen's or window's own for those; a choice above the source reads as `native` (the
 live never scales up). A `mode` key from an earlier build is kept as an unknown key and ignored.
-`Opening { kind: Port | Pinhole, router: String (control URL), id: String (port number or
-pinhole UniqueID), client: String (the PC's address it points to) }`.
+`Opening { kind: Port | Pinhole, router: String (control URL), service: String (the
+type of the router's service there, named in every request), id: String (port number or pinhole
+UniqueID), client: String (the PC's address it points to) }`.
 
 ### Streaming settings (`[streaming]`, FR-030)
 

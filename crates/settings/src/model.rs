@@ -336,6 +336,8 @@ pub struct Opening {
     pub kind: OpeningKind,
     /// The router's control URL.
     pub router: String,
+    /// The type of the router's service at that URL; every request names it.
+    pub service: String,
     /// The port number, or the pinhole's UniqueID.
     pub id: String,
     /// The PC's address the opening points to.
@@ -1169,6 +1171,7 @@ impl Settings {
                 let mut entry = Table::new();
                 entry.insert("kind".into(), text(opening.kind.as_str()));
                 entry.insert("router".into(), text(&opening.router));
+                entry.insert("service".into(), text(&opening.service));
                 entry.insert("id".into(), text(&opening.id));
                 entry.insert("client".into(), text(&opening.client));
                 Value::Table(entry)
@@ -1293,7 +1296,7 @@ fn cut_password(text: &str) -> String {
 }
 
 /// `[[live.openings]]` (rule 4): entries that are not tables, with an unknown `kind` or an empty
-/// `router` or `id` dropped (logged).
+/// `router`, `service` or `id` dropped (logged).
 fn read_openings(value: Option<&Value>) -> Vec<Opening> {
     let Some(values) = value.and_then(Value::as_array) else {
         return Vec::new();
@@ -1305,14 +1308,16 @@ fn read_openings(value: Option<&Value>) -> Vec<Opening> {
             continue;
         };
         let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default();
-        let (router, id) = (text("router"), text("id"));
-        let Some(kind) = OpeningKind::parse(text("kind")).filter(|_| !router.is_empty() && !id.is_empty()) else {
-            log::warn!("live.openings: unknown kind or empty router or id in {entry}; dropped");
+        let (router, service, id) = (text("router"), text("service"), text("id"));
+        let complete = ![router, service, id].contains(&"");
+        let Some(kind) = OpeningKind::parse(text("kind")).filter(|_| complete) else {
+            log::warn!("live.openings: unknown kind or empty router, service or id in {entry}; dropped");
             continue;
         };
         openings.push(Opening {
             kind,
             router: router.to_string(),
+            service: service.to_string(),
             id: id.to_string(),
             client: text("client").to_string(),
         });
@@ -3113,23 +3118,32 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
             [[live.openings]]
             kind = "port"
             router = "http://192.168.0.1:5000/ctl/IPConn"
+            service = "urn:x:WANIPConnection:1"
             id = "8787"
             client = "192.168.0.10"
             [[live.openings]]
             kind = "mapping"
             router = "http://r"
+            service = "urn:x:WANIPConnection:1"
             id = "1"
             [[live.openings]]
             kind = "pinhole"
             router = ""
+            service = "urn:x:WANIPv6FirewallControl:1"
             id = "5"
             [[live.openings]]
             kind = "pinhole"
             router = "http://[fe80::1]:5000/ctl/v6"
+            service = "urn:x:WANIPv6FirewallControl:1"
             id = ""
             [[live.openings]]
             kind = "pinhole"
             router = "http://[fe80::1]:5000/ctl/v6"
+            id = "6"
+            [[live.openings]]
+            kind = "pinhole"
+            router = "http://[fe80::1]:5000/ctl/v6"
+            service = "urn:x:WANIPv6FirewallControl:1"
             id = "17"
             "#,
         );
@@ -3139,12 +3153,14 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
                 Opening {
                     kind: OpeningKind::Port,
                     router: "http://192.168.0.1:5000/ctl/IPConn".into(),
+                    service: "urn:x:WANIPConnection:1".into(),
                     id: "8787".into(),
                     client: "192.168.0.10".into()
                 },
                 Opening {
                     kind: OpeningKind::Pinhole,
                     router: "http://[fe80::1]:5000/ctl/v6".into(),
+                    service: "urn:x:WANIPv6FirewallControl:1".into(),
                     id: "17".into(),
                     client: String::new()
                 },
@@ -3252,12 +3268,14 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
             Opening {
                 kind: OpeningKind::Port,
                 router: "http://192.168.0.1:5000/ctl/IPConn".into(),
+                service: "urn:x:WANIPConnection:1".into(),
                 id: "8787".into(),
                 client: "192.168.0.10".into(),
             },
             Opening {
                 kind: OpeningKind::Pinhole,
                 router: "http://[fe80::1]:5000/ctl/v6".into(),
+                service: "urn:x:WANIPv6FirewallControl:1".into(),
                 id: "17".into(),
                 client: "2001:db8::10".into(),
             },

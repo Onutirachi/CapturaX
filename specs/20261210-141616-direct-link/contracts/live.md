@@ -151,26 +151,45 @@ chunker's codec string (`avc1.64001f,mp4a.40.2`).
 ### `upnp` (research R14)
 
 ```rust
-pub struct Router { /* the control URLs found */ }
-pub enum UpnpError { NoAnswer, Refused(u16 /* UPnP error code */), Conflict, Network(String) }
+pub struct Router { /* the services found */ }
+pub struct Service { pub kind: &'static str /* the service type */, pub control_url: String }
+pub enum Opening {
+    Port { port: u16, client: Ipv4Addr },
+    Pinhole { id: u16, client: Ipv6Addr },
+}
+pub enum UpnpError {
+    NoAnswer,
+    Refused(u16 /* UPnP error code */),
+    Conflict,
+    Unsupported,       // the router has no service for it (most have none for the IPv6 firewall)
+    Network(String),
+}
 
 /// SSDP from `local` (the default route's IPv4), at most `wait`.
 pub fn discover(local: Ipv4Addr, wait: Duration) -> Result<Router, UpnpError>;
+/// The same, the search sent to `ssdp` (the tests' fake router).
+pub fn discover_at(ssdp: SocketAddrV4, local: Ipv4Addr, wait: Duration) -> Result<Router, UpnpError>;
 impl Router {
     pub fn external_ipv4(&self) -> Result<Ipv4Addr, UpnpError>;
     /// The current mapping of `port` (TCP), if any: its internal client.
     pub fn mapping(&self, port: u16) -> Result<Option<Ipv4Addr>, UpnpError>;
-    /// Lease 3600 s; `725` retried with lease 0 (`Opening` records it either way).
+    /// Lease 3600 s; `725` retried with lease 0.
     pub fn add_mapping(&self, port: u16, client: Ipv4Addr) -> Result<Opening, UpnpError>;
     pub fn add_pinhole(&self, client: Ipv6Addr, port: u16) -> Result<Opening, UpnpError>;
-    /// Renews a lease (every 20 minutes during a live).
+    /// Renews a lease (every 20 minutes during a live); a mapping is made again.
     pub fn renew(&self, opening: &Opening) -> Result<(), UpnpError>;
+    /// An opening the router no longer has counts as removed.
     pub fn remove(&self, opening: &Opening) -> Result<(), UpnpError>;
-    pub fn control_url(&self) -> &str;
+    /// The service that made `opening`, saved with it (settings-file.md "openings").
+    pub fn service(&self, opening: &Opening) -> Option<&Service>;
 }
-/// For the crash cleanup at the next start (FR-016): rebuilt from the saved control URL.
-pub fn router_at(control_url: &str, pinhole_url: Option<&str>) -> Router;
+/// For the crash cleanup at the next start (FR-016): rebuilt from a saved opening's `service` and
+/// `router`; it serves only openings of that kind. None for a service type the live does not use.
+pub fn router_at(service: &str, control_url: &str) -> Option<Router>;
 ```
+
+Every call blocks, at most 2 s for each request: the app runs them on a thread. Requests go only to
+a private, link-local or loopback IPv4 address, whatever an answer or the settings file says.
 
 The description scanner and the SOAP bodies are pure functions, tested with saved router
 descriptions in `tests/data/`.

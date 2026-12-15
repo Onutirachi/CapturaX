@@ -28,9 +28,33 @@ which also fixes video stamped one frame late when the source is faster than the
 (the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
-is done. T052 waits for the iPhone (not available on 2026-12-15). Next here: T054.
+and T054 (the client and the fake router) are done. T052 waits for the iPhone (not available on
+2026-12-15). Next here: T055.
 
-## Done in this session (2026-12-15, US3: T053)
+## Done in this session (2026-12-15, US3: T054)
+
+- crates/live/src/upnp.rs: `discover(local, wait)`, `Router::{external_ipv4, mapping, add_mapping,
+  add_pinhole, renew, remove, service}`, `router_at(service, control_url)`; wired to nothing yet.
+  `Opening` is `Port { port, client }` or `Pinhole { id, client }`. New `UpnpError::Unsupported`
+  (no IPv6 firewall service). contracts/live.md is updated.
+- Settled: a saved opening also keeps the service's type (`service` in `[[live.openings]]`,
+  `settings::Opening.service`; an entry without it is dropped).
+- Requests go only to local IPv4 addresses (research R14).
+- **For T055**: every call blocks up to 2 s for each request (`add_mapping` makes two on `725`):
+  run them on a thread. `remove` is `Ok` when the router no longer has the opening; `renew` of a
+  lost pinhole is `Refused(704)` (add it again). Save `router.service(&opening)`'s `kind` and
+  `control_url`.
+- **For the maintainer, before T055/T057**: miniupnpd routers refuse a pinhole asked over IPv4
+  (research R14 "Known gap"). Either accept it (the IPv6 link without a tag there) or add SSDP and
+  SOAP over IPv6.
+- Checks: crates/live/tests/upnp.rs (12 tests against the fake router) 10 of 10 on Windows and on
+  CachyOS; workspace tests, clippy and fmt clean on Windows. A real search on the maintainer's
+  network gives `NoAnswer` in 2.0 s, as expected.
+- The CachyOS clone is on `feat/20261215-012231-hardening` (96c25a4), used by that spec's
+  session; its direct-link branch is old (628ff9b). Check its branch before any `reset --hard`.
+  /tmp/capturax.bundle there (its `origin`) now holds only this branch from b1568df to f0f4cd9.
+
+## Done in the session before (2026-12-15, US3: T053)
 
 - crates/live/src/upnp.rs, pure, wired to nothing yet: `search`, `location` (only a gateway's
   answer, only plain HTTP), `services(description, location)` (`Service { kind, control_url }`),
@@ -39,7 +63,7 @@ is done. T052 waits for the iPhone (not available on 2026-12-15). Next here: T05
 - `WANPPPConnection:2` is accepted too (the Livebox; research R14 updated).
 - For T054: `714` (`NO_SUCH_ENTRY`) from `GetSpecificPortMappingEntry` means no mapping
   (`Ok(None)`). A pinhole's id is a `u16`, `Opening.id` is text.
-- **To settle in T054**: a SOAP request names the service's type (`WANIPConnection:1`, `:2`, PPP),
+- Settled in T054 (above): a SOAP request names the service's type (`WANIPConnection:1`, `:2`, PPP),
   but `router_at` and the saved `Opening.router` hold only the control URL. Either try the types
   in turn or save the type (contracts/live.md and settings-file.md change first).
 
@@ -58,7 +82,6 @@ is done. T052 waits for the iPhone (not available on 2026-12-15). Next here: T05
 - T088: each stream viewer's send buffer half a second of the live's rate. Test
   `a_reader_that_stops_reading_skips_with_the_systems_own_buffers`: Windows 4.4 s with or
   without the fix (loopback holds little), CachyOS 5.1 s, and no skip within 8 s without it.
-- The CachyOS clone is on b1568df (bundle, `fetch` + `reset --hard`; T049's copies dropped).
 
 ## Done in this session (2026-12-14, US2: T050)
 
@@ -1156,10 +1179,10 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T054 (UPnP client and the fake router), then T055 on.
+1. The IPv6 pinhole decision (T054 above), then T055 (router openings) on.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
 3. The hardening spec (its own branch, from this one) holds the rest of reference-comparison.md;
    it merges after this spec.
-4. Before the next CachyOS build: the bundle, `git fetch /tmp/capturax.bundle
+4. Before the next CachyOS build: check out this branch there (the clone may be on hardening), then the bundle, `git fetch /tmp/capturax.bundle
    feat/20261210-141616-direct-link` and `git reset --hard FETCH_HEAD` (no upstream there).

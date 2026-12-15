@@ -420,6 +420,14 @@ during a live.
   live deletes them (within 2 s, in parallel with the server's shutdown) and clears the list;
   the next start deletes any left (only a mapping whose internal client is still this PC's
   address, checked with `GetSpecificPortMappingEntry`).
+  Each entry keeps the service's type with its control URL: every request names the type, and
+  trying the types in turn would depend on how each router refuses a wrong one (T054).
+- **Only the local network** (T054, constitution V): requests go only to a private, link-local or
+  loopback IPv4 address, whatever an SSDP answer, a description or the settings file says.
+- **Known gap** (T054): miniupnpd (OpenWrt, ASUS and others) accepts `AddPinhole` only from the
+  IPv6 address the pinhole is for (`PinholeVerification` in its `upnpsoap.c`, else `606`). This
+  client talks to the router over IPv4, so those routers refuse the pinhole and the IPv6 link shows
+  without a tag. Opening it there needs the control URL over IPv6 (SSDP on `ff02::c`).
 - **States** (FR-013): the router's external address in `100.64.0.0/10` or a private range is
   **CGNAT**; a mapping refused or the local bind failed is **Port closed**; no answer in 2 s is
   **No UPnP**. Before a live, a router that answers and a port that is free (or already mapped

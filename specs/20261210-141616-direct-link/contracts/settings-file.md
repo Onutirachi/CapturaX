@@ -32,6 +32,7 @@ volume = 100
 [[live.openings]]                  # written by the app during a live; cleaned at the next start (FR-016)
 kind = "port"                      # port | pinhole
 router = "http://192.168.0.1:5000/ctl/IPConn"
+service = "urn:schemas-upnp-org:service:WANIPConnection:1"   # its type, named in every request
 id = "8787"                        # the port, or the pinhole's UniqueID
 client = "192.168.0.10"
 
@@ -59,7 +60,8 @@ Rules:
    list reads as 0.
 3. `password` is kept as written (any text, at most 256 bytes; longer is cut at a character
    boundary).
-4. `openings`: entries with an unknown `kind` or an empty `router` or `id` are dropped.
+4. `openings`: entries with an unknown `kind` or an empty `router`, `service` or
+   `id` are dropped.
 5. `port` outside 1024–65535 or not a number reads as 8787. `public_address` that is neither an
    IPv4 address nor a host name (data-model.md) reads as `""` (logged).
 6. A file without `[live]` (from spec #9) reads every default: the live's device is the
