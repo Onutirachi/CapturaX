@@ -99,6 +99,9 @@ moving picture at 144 fps and look for frames that mix two pictures.
    shows.
 5. **Given** a recording of a fast moving picture at 144 fps for 60 s, **When** its frames are
    checked, **Then** no frame mixes two pictures.
+6. **Given** a window (or screen) whose picture does not change, **When** the user starts recording
+   or streaming it, **Then** it starts at once with the picture it shows, without waiting for the
+   picture to change.
 
 ---
 
@@ -236,6 +239,13 @@ measure against the source.
 - **FR-009**: The app MUST ask Windows once for capture without the yellow border, and log when
   Windows refuses or the border cannot be turned off.
 - **FR-010**: A window minimized when its capture starts MUST be captured once restored, within 2 s.
+- **FR-010a**: A recording or a live of a source whose picture does not change MUST begin with the
+  last picture the source gave, not wait for its next one, and **View in preview** MUST show that
+  picture at once (both found in the maintainer's validation, 2026-12-15: a recording of Chrome
+  began only when the pointer passed over it, and its view stayed empty).
+- **FR-010b**: A window minimized at Start MUST be recorded at the size it restores to, its maximized
+  size when it restores maximized; and a window minimized while captured MUST keep its last picture
+  (recording FR-013), never its minimized caption (both found in the same validation).
 
 **The display**
 
@@ -291,8 +301,10 @@ measure against the source.
 
 ## Assumptions
 
-- The ezcap and the PS5 are on the Windows PC; the CachyOS checks of US1 use the simulated capture
-  device (as the direct link's T043) unless the card moves there.
+- The ezcap and the PS5 are on the Windows PC. The ezcap never stops sending frames: without a
+  signal it sends its own "no signal" picture as video (the maintainer, 2026-12-15), so US1 cannot
+  be triggered with it. US1 and SC-001 are checked with the simulated capture device on CachyOS
+  (as the direct link's T043); the rule matters for cards that do stop.
 - Win + Ctrl + Shift + B restarts the graphics driver on Windows and counts as a device loss.
 - The Linux desktop's idle inhibition is asked through the system's standard interface (the
   freedesktop screen saver inhibit or the portal's).

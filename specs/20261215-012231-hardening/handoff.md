@@ -4,10 +4,12 @@
 
 ## State
 
-All tasks T001–T018 are done and committed locally (unattended batch, not pushed). Checks are
-green on Windows and CachyOS at `bd6ba4c`. What is left is the maintainer's acceptance: the
-checks below need a person, a real card or a real window. Results of the batch are in
-[measurements.md](measurements.md).
+T001–T020 are done and committed locally (not pushed). The maintainer's validation
+([measurements.md](measurements.md)) accepted US2, US4 and US6, and US1 by the simulated card. It
+found faults in window capture, fixed in T019 (a still window started recording late and left
+**View in preview** empty, research R15) and T020 (a minimized window got the wrong size or a
+blown-up corner, research R16), both checked in the app on Windows. US3 and US5 are left, and the
+build and tests of T019 and T020 on CachyOS.
 
 ## Done in the last session
 
@@ -31,6 +33,8 @@ checks below need a person, a real card or a real window. Results of the batch a
 
 - The maintainer: "faz tudo que eles fazem pra ter algo robusto, confiável e funcional … separar
   pra outras specs se achar que faz sentido" (2026-12-15). The split is the spec's Out of Scope.
+- US1 is accepted by the simulated card on CachyOS: the ezcap sends its own "no signal" picture as
+  video, so its frames never stop (the maintainer, 2026-12-15).
 - This branch starts from `feat/20261210-141616-direct-link` and merges after it.
 - No GPU sync fence was added: the probe showed no torn frames (R3). Revisit only if a tear is seen.
 - A real GPU device loss could not be forced without admin tools. The recovery path is covered by
@@ -44,22 +48,12 @@ checks below need a person, a real card or a real window. Results of the batch a
 
 The maintainer's acceptance, in this order (one sitting on Windows with the ezcap, then CachyOS):
 
-1. **US1, card loses signal**: with the preview open, pull the ezcap's HDMI for 10 s and plug it
-   back in. The preview shows No signal and comes back by itself. Do the same during a
-   recording: the file plays through, with the gap filled. Turning the console off and on
-   behaves the same way.
-2. **US2, window capture**:
-   - Record a window: the cursor appears only while that app is in front.
-   - Minimize a window, start recording it, then restore it: the recording picks up.
-3. **US3, display awake**: set the screen-off timer to 1 min, then leave a preview, a recording
-   and a live running untouched for 2 min each. The screen stays on, and the timer works again
-   once they end.
-4. **US4, sound**: in a normal 5 min recording with System and per-app tracks, the log has no
-   `cut` lines.
-5. **US5 (CachyOS)**: pick a window in the portal, close that window, and record again. The
+1. Run the build and tests on CachyOS with T019 and T020.
+2. **US3, display awake**: set the screen-off timer to 1 min (it was 15 min on the maintainer's
+   PC; put it back), then leave a preview, a recording and a live running untouched for 2 min
+   each. The screen stays on, and the timer works again once they end.
+3. **US5 (CachyOS)**: pick a window in the portal, close that window, and record again. The
    picker opens once instead of failing.
-6. **US6, recording quality**: a 2160p NVENC recording of fast motion looks at least as good as
-   before.
 
 Then merge direct-link first and this branch after it. Direct-link's T052 and US3–US5 are still
 pending.

@@ -33,6 +33,13 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 - [X] T009 [US2] Check a driver restart (Win + Ctrl + Shift + B) during a screen and a window
   recording (SC-002)
 
+- [X] T019 [US2] A source that does not change starts at once with its last picture (FR-010a,
+  research R15), also in **View in preview**, in `crates/capture/src/tap.rs`,
+  `crates/capture/src/screen.rs`, `app/src/app/screen_source.rs` and `app/src/app/view.rs`; tests
+- [X] T020 [US2] A maximized window minimized at Start records at its maximized size, and a window's
+  minimized caption is never captured (FR-010b, research R16) in
+  `crates/platform/src/windows/capture.rs` and `gpu_capture.rs`
+
 ## Phase 4: User Story 3 — the screens stay on (P2)
 
 - [X] T010 [US3] `platform::power::DisplayHold` (Windows power request, Linux screen saver

@@ -228,3 +228,45 @@ on the GPU (`d3d12h264dec ! d3d12scale`), encoded at 40 Mb/s VBR p5 (`target/h-a
 Every run is 92–148 frames a second, well above 60 (the decode and scale bound it), and AQ costs
 nothing measurable. Without AQ, VBR undershoots on this content; with it the encoder spends the
 budget, within 5% of the target (SC-007).
+
+## R15. A source that does not change starts late (FR-010a)
+
+**Found** (maintainer's validation, 2026-12-15): two recordings of a Chrome window began 2.1 s and
+3.0 s after their first frame, when the pointer passed over the window.
+
+**Cause**: Start waits for the source's first frame, and only then builds the recorder. The feed tap
+dropped every frame while there was no recorder, that first one included. A capture gives a picture
+only when its source changes, so a still window gave the recorder nothing until something in it
+changed. The feeder then filled the file from zero with that late picture.
+
+**View in preview** stayed empty for the same reason: its tap, added while recording, waited for the
+next picture. The video area was also cleared after the tap was added, which would drop a picture
+that came at once.
+
+**Decision**: a screen or window session keeps the last frame that reached its tee, and a tap added
+later begins with it, stamped now: the view, and a live that joins a recording's still window (or
+the reverse). The view's tap is added after the clear, and again when what the view shows changes.
+The held source also keeps the last frame its feed tap gave, and hands it to each recorder before
+any newer frame. The same path serves the live's Apply and the Linux portal. A device's session
+keeps nothing: the preview's path is unchanged. A source with no frame yet still begins
+black (recording FR-013). The cost is a reference to one frame, which the feeder holds anyway.
+
+## R16. A minimized window's size and caption (FR-010b)
+
+**Found** (maintainer's validation, 2026-12-15), with a maximized Chrome:
+
+- Minimized at Start, it was recorded at 968x812, its size when not maximized, with bars once it
+  came back at 1920x1032. `rcNormalPosition` is never the maximized size. **Fix**: when the
+  placement restores maximized (`WPF_RESTORETOMAXIMIZED`), the size is its screen's work area.
+- Minimized while recording, the file showed a blown-up corner of the window. Chrome draws its own
+  caption, so its client area while minimized is 144x20, not empty, and that picture replaced the
+  last one. **Fix**: no picture of a window is taken while it is minimized (`IsIconic`),
+  nor after its restore while the picture still holds only the caption.
+
+**Left as it is**: a Chrome restored while recording gives about 50 ms of black pictures at its full
+size before its content. Keeping the capture's buffers at their size while it was minimized did not
+change it. The likely source is Chrome not having drawn yet, which is not proven. Holding the last
+picture longer would delay every restore, and the maintainer did not notice it.
+
+**Limit**: the client area of a minimized window cannot be read, so both sizes are of the whole
+window. One with the system's title bar, recorded without it, can still get narrow bars.

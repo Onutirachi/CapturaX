@@ -14,6 +14,21 @@ Runs of the unattended batch (2026-12-15). Probes are under `target/h-*/` (Windo
 | Display hold (T011, FR-011) | `display: kept on (preview)` with the ezcap playing, no power request error |
 | AQ on NVENC (T016, FR-016) | 2160p 40 Mb/s: 92–148 frames/s with AQ on H.264, HEVC and AV1, no slower than without; sizes +2.5% to +3.7% of the target (research R14) |
 
+## Windows, the maintainer's validation (2026-12-15, build of `bd6ba4c`)
+
+| Check | Result |
+|---|---|
+| Card signal (US1) | not possible with the ezcap: without a signal it sends its own picture as video, so its frames never stop; covered by the simulated card on CachyOS below |
+| Window's pointer (US2, FR-008) | the pointer shows only while the window has the focus |
+| Window's start (US2) | Chrome began recording only when the pointer passed over it: 2.1 s and 3.0 s from the first frame to the start sound (the ezcap: 0.05 s); cause and fix in research R15 (T019) |
+| Still window, with T019 | 0.05 s from the recorder to the start sound; the maintainer: "it started at once" |
+| Window minimized at Start (FR-010) | a maximized Chrome: its picture within 0.1 s of the restore, but with bars (968x812 for 1920x1032): T020 |
+| Window minimized while recording | a blown-up corner of the window instead of the last picture: T020 |
+| The same two, with T020 | no bars (1920x1032), the last picture held; black frames at a restore while recording: 4 at 144 fps (28 ms), then 3 at 60 fps (50 ms) with the capture's buffers kept at their size (research R16) |
+| **View in preview** of a still window | empty until the window changed (research R15); fixed: the picture 2–3 ms after the press, "Window minimized" and the picture again after the restore |
+| Sound (US4, SC-005) | Chrome window, 5 min 19 s, System (without Discord) and Spotify on tracks of their own: no `cut` line; "perfect" |
+| Quality (US6) | the same recording, 1920x1032@144 HEVC: "incredible"; not at 2160p |
+
 ## CachyOS (KDE Wayland, simulated card: v4l2loopback fed by ffmpeg testsrc2 1080p60)
 
 | Check | Result |
