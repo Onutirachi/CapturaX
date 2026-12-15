@@ -99,3 +99,33 @@ level measured per second (`~/capx/t049.sh`, `t049-tones.py`; copies in `target/
 - `[live]` lines: `tapdrop=0`, `skips=0`, `audio=mix,"System":1.0`.
 - A first run with `exclude = ["paplay"]` let the tone through: the key is the binary's name
   (`pacat`), which Choose apps lists; a mistake of the test, not of the app.
+
+## Windows (RTX 5070 Ti, Windows 11 26300), 2026-12-14: US2's scenarios (T051)
+
+The maintainer drove the release build (`--stats`), watching on another device; the agent read
+the log and the files. Chrome playing a video, the AOC 27G2G4 at 1920x1080 144 Hz.
+
+| Scenario | Result |
+|---|---|
+| 1. Source shows Devices, Screens and Windows as in the Record panel | as expected (maintainer) |
+| 2. The Chrome window as the source (1920x1032@60): minimize, restore | "Window minimized" over the last frame on the viewer's device, back on restore; log `the window is minimized` / `restored` |
+| 2. The window closed | `LiveEnded(WindowClosed)`, the live's notice; the window recording running with it saved with `reason: WindowClosed` |
+| 3. System on, `exclude: ["discord"]`, the microphone (Voicemeeter Out B1) | the video and the microphone heard, Discord never (maintainer); the live's mix `"System"`, the microphone |
+| View in preview during the window live | `viewing session 3`, back to preview, again; minimize and restore while viewed follow |
+| Two window recordings during the window live | `Recording joined session 3`, `left … kept for {Live}`: one session; 31.7 s and 36.4 s, 1920x1032 HEVC, plain MP4 copies work |
+| A screen live and a screen recording of the AOC together | `Recording joined session 4`, `left … kept for {Live}`: one session; both 1920x1080@144 (P6's different sizes were run in T048: live 720p60, recording 1080p144) |
+
+- No `WARN` or `ERROR` in the run; `tapdrop=0`, `queue=0`, `skips=0` in every `[live]` and
+  `[record]` line.
+- **Finding: output slots left empty.** Counting the files' samples (`stts`): the screen
+  recording has 4096 frames in 31.78 s (128.9 a second, not 144), 481 of them two slots long;
+  the window recordings 59.2 and 59.6 a second (24 and 15 two-slot frames). The `[live]` lines
+  agree: the screen live alone sent 141 frames a second, 125–133 once the recording joined; the
+  window live 59.6 of 60. Nothing is lost (a frame lasts two slots: the picture is the same as a
+  repeat), but research R8 wants a steady stream (a gap in a VFR file works in some players
+  only), and gst-discoverer reads 237/4 and 129000/1001. Likely cause (crates/record/src/feeder.rs
+  `Pacer`): a repeat waits 1.5 frame intervals after the last frame's arrival, so when the next
+  picture comes between 1 and 1.5 intervals later, or the timer wakes late (at 144 the window is
+  10.4–13.9 ms), its own slot is two after the last and the one between stays empty. testufo
+  (T085) changes every refresh, so it showed none; a video at 30 or 60 fps on a 144 Hz screen
+  does.

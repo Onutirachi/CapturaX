@@ -554,6 +554,35 @@ Decided with the maintainer: our own WGC capture (spec Clarifications 2026-12-14
   exactly (`slot × 10⁹ / fps`, so the live's 100 ms chunks fall on slots) (a 144 Hz picture's own
   time is off the output's grid: a frame late in its slot and the next slot's repeat got the same time in the
   MP4, and the plain copy failed with "Buffer has no PTS"; found in T085's window recording).
+  **Superseded by the feeder on grid deadlines below (T086).**
+- **The feeder on grid deadlines** (T086, after T051 and the comparison with OBS and Sunshine in
+  [reference-comparison.md](reference-comparison.md) §1): the push rules above raced a timer for
+  the same slots. T051 found slots left empty (a 144 fps screen recording at 129 frames a second)
+  and the comparison found the "next slot" rule stamping the video one output frame late whenever
+  the source is faster than the output (+22 ms at 144→60, +40 ms at 60→30: over SC-003). OBS and
+  Sunshine both give one frame per output slot by construction, from the output's own deadlines.
+  The feeder now does the same, without OBS's wait for a source at the output's rate:
+  - Each output slot k has a **window** of one interval centred on `time_of(k) + phase` and a
+    **deadline** at the window's end plus the source's arrival delay (the largest
+    `arrival − pts` seen lately, decaying, plus 1 ms; at most 100 ms).
+  - A frame goes to the slot whose window holds its pts. The first frame of a window goes out
+    **at once** (no added delay for a source at the output's rate), after the last frame is sent
+    again in every earlier slot still empty. A later frame in a window already sent is dropped
+    (a source faster than the output: the earliest frame of each window wins, so the stamp is
+    never more than one window from the capture).
+  - At a slot's deadline with nothing sent, the last frame goes out again (a repeat). A frame
+    that arrives after its slot was repeated is **held** for the next slot: that slot's own frame
+    replaces it, else it goes out at that slot's deadline. No shift lasts.
+  - **Phase**: when frames come one interval apart (within a quarter), the windows centre on
+    them (a circular mean of `pts − time_of(nearest)`), so a source at the output's rate never
+    sits on a window's edge where jitter would swap a frame and a repeat; when its rate differs a
+    little (59.94 into 60, a 143.98 Hz screen into 144) the phase wraps once per beat and exactly
+    one repeat or one drop happens then. Otherwise the phase stays where it was.
+  - A timer sleeps to the next deadline (no fixed polling) and sends every slot whose deadline
+    passed, so a late wake fills the slots it missed (OBS's `count`). Each frame's duration is
+    `time_of(k + 1) − time_of(k)`.
+  - Before the first frame nothing goes out; the first frame also fills every slot from zero
+    (R4 of the recording).
 - **Fallback**: without `MinUpdateInterval` (before Windows 11 24H2,
   `ApiInformation::IsPropertyPresent`), a screen opens `d3d12screencapturesrc capture-api=dxgi`
   (desktop duplication, the full rate) and a window keeps `capture-api=wgc` (about 60 a second).
