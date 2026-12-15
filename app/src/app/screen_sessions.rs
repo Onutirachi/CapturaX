@@ -1,11 +1,17 @@
 //! The screen hub's backend (direct link T045, research R12): [`capture::ScreenSession`]s for
 //! screens and windows (Windows), numbered from the app's shared counter, their events and first
 //! frame sent to the event loop as [`UserEvent::Screen`] and [`UserEvent::ScreenFrame`].
+//!
+//! On Windows 11 24H2 and later a session is fed by the platform's own Windows Graphics Capture at
+//! the screen's full rate (direct link FR-043, research R21); before, a screen goes through DXGI
+//! desktop duplication and a window through GStreamer's Windows Graphics Capture (about 60 a
+//! second).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use capture::{ScreenSession, ScreenSource, Tap};
+use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
+use platform::capture::{GpuCapture, GpuTarget};
 use winit::event_loop::EventLoopProxy;
 
 use super::UserEvent;
@@ -51,14 +57,33 @@ impl Backend for ScreenSessions {
     }
 
     fn open(&mut self, source: &Source, size: Size, number: u64) -> Opened {
-        let source = match *source {
-            Source::Monitor { handle, .. } => ScreenSource::Monitor { handle },
-            Source::Window { handle, title_bar } => ScreenSource::Window { handle, title_bar },
-        };
         let events = self.proxy.clone();
-        let session = ScreenSession::open(source, size.width, size.height, size.fps, number, move |event| {
+        let on_event = move |event: ScreenEvent| {
             let _ = events.send_event(UserEvent::Screen { number, event });
-        });
+        };
+        let session = if GpuCapture::full_rate() {
+            let target = match *source {
+                Source::Monitor { handle, .. } => GpuTarget::Monitor { handle },
+                Source::Window { handle, title_bar } => GpuTarget::Window { handle, title_bar },
+            };
+            let fps = size.fps;
+            ScreenSession::open_fed(size.width, size.height, fps, number, on_event, move |feed| {
+                let ended = feed.clone();
+                let capture = GpuCapture::start(
+                    target,
+                    fps,
+                    move |buffer, size, arrived| feed.push(buffer, size, arrived),
+                    move || ended.end(),
+                )?;
+                Ok(Box::new(capture) as Box<dyn Send>)
+            })
+        } else {
+            let source = match *source {
+                Source::Monitor { handle, .. } => ScreenSource::Duplication { handle },
+                Source::Window { handle, title_bar } => ScreenSource::Window { handle, title_bar },
+            };
+            ScreenSession::open(source, size.width, size.height, size.fps, number, on_event)
+        };
         Opened {
             session,
             number,

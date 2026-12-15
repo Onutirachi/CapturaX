@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The full-rate capture hands its Direct3D 11 pictures over as GStreamer buffers through
+# GStreamer's Direct3D 11 library (spec 20261210-141616-direct-link FR-043, research R21)
+gst.workspace = true
 winit.workspace = true
 log.workspace = true
 dirs.workspace = true
@@ -28,6 +31,7 @@ windows-sys = { workspace = true, features = [
 # for the per-app audio of the recording (spec 20261126-171330-recording, research R7, R10, R20,
 # R21)
 windows = { workspace = true, features = [
+    "Foundation_Metadata",
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",
     "Win32_Devices_Display",
@@ -36,6 +40,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
     "Win32_System_WinRT_Direct3D11",

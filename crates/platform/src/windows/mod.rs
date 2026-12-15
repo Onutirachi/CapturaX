@@ -25,6 +25,7 @@ pub mod autostart;
 pub mod capture;
 mod dpi_rect;
 pub mod files;
+pub mod gpu_capture;
 pub mod hotkeys;
 pub mod instance;
 pub mod net;

@@ -22,7 +22,7 @@ pub use device::Device;
 pub use frame::{Frame, Matrix, PixelFormat, Plane, Range};
 pub use mode::{Mode, ModeChoice};
 pub use monitor::{Monitor, MonitorEvent};
-pub use screen::{ScreenEvent, ScreenSession, ScreenSource};
+pub use screen::{Feed, ScreenEvent, ScreenSession, ScreenSource};
 pub use session::{Access, DeviceError, ErrorContext, Session, SessionEvent};
 pub use still::{Still, conversion, still};
 pub use tap::Tap;

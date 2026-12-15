@@ -15,10 +15,46 @@ day with a simulated capture device (maintainer's choice: the ezcap stayed on Wi
 it found T084 (the port refused for a minute after Stop on Linux), fixed. **T043 is done; US1 is
 complete.** US2 started: T044 (the screen hub's pure core), T045 (the hub in the app) and T046
 (the live's screen and window source) are done. T047 (the Source tabs) is done: checked on
-CachyOS and Windows, validated by the maintainer and committed. T048 (Quality for a screen or window) is done and committed. Next: T085 (full-rate Windows capture), then T049; the 144 fps
-finding below.
+CachyOS and Windows, validated by the maintainer and committed. T048 (Quality for a screen or window) is done and committed. T085 (full-rate Windows capture) is
+done: checked with the maintainer on the AOC at 144 Hz (measurements/acceptance.md), validated and
+committed. Next: T049.
 
-## Done in this session (2026-12-14, US2: T048)
+## Done in this session (2026-12-14, US2: T085)
+
+- **Design**: research R21. crates/platform/src/windows/gpu_capture.rs is our own Windows
+  Graphics Capture (`platform::capture::GpuCapture`, `GpuTarget`): a D3D11 device of the default
+  adapter (multithread protected), a free-threaded frame pool, `MinUpdateInterval` half the frame
+  period (at least 1 ms, `min_update_interval_100ns`), the cursor on, no border, the client area
+  cropped (`client_box`, `client_in_frame`), pictures copied into reused NT-shareable textures and
+  wrapped as `D3D11Memory` through GStreamer's D3D11 library (FFI to `gstd3d11-1.0` in the
+  platform crate: the platform boundary test forbids `cfg(windows)` in crates/capture, so
+  crates/platform now depends on `gst`). `CoIncrementMTAUsage` once, so any thread may create and
+  drop the WinRT objects.
+- crates/capture/src/screen.rs: `ScreenSource::Fed` (`appsrc` leaky 2 ! `d3d12upload`, whose
+  11-to-12 copy stays on the GPU), `ScreenSession::open_fed(…, start)` (the starter runs once the
+  pipeline plays; what it returns is dropped first at close), `Feed::{push, end}` (pictures
+  stamped with their composition time on the pipeline clock; `end` is EOS → `Lost`);
+  `ScreenSource::Duplication` (`capture-api=dxgi`). No framerate capsfilter on the fed path.
+- app/src/app/screen_sessions.rs: `GpuCapture::full_rate()` → fed sessions for screens and
+  windows; else a screen through DXGI and a window through GStreamer's WGC.
+- crates/record/src/feeder.rs (`Pacer`): a frame goes out at its slot's exact time (`time_of`,
+  `slot × 10⁹ / fps`; the nearest slot to its pts), and a frame whose slot already went out
+  takes the next one (at most one late) instead of being dropped. Both found in the checks: the
+  first made a window recording's plain copy fail ("Buffer has no PTS"), the second lost up to 20
+  new pictures a second as the screen's refresh drifts across the slots. With integer intervals
+  the live's 100 ms chunks broke (`a_live_stream_of_a_4_3_input_at_1080p`): hence the exact times.
+- Probes: crates/platform/examples/full_rate.rs (the capture alone) and
+  crates/capture/examples/new_pictures.rs (new pictures a second in a file). Results in
+  measurements/acceptance.md: 140–142 new pictures a second for the screen and the window, in the
+  live and the recording (48 before). What is missing is Chrome's own: do not play the live in
+  the Chrome that shows testufo, nothing over the page.
+- Not checked: HDR (Windows converts to SDR in the BGRA pool; `tonemap` remains on the fallback
+  only), the fallback before 24H2 (no such Windows here), a window recording (T051).
+- UI automation note: the AOC is the primary display, the CapturaX window lives on another
+  monitor, and target/t047/lib.ps1's `Get-Window` picked a 16×16 window: its clicks landed on the
+  testufo page. Do not reuse it without finding the main window first.
+
+## Done in the session before (2026-12-14, US2: T048)
 
 - stream_panel.rs: `QualitySource::Screen`; `quality_rows(QualityFrom, &Live)` with
   `QualityFrom::{None, Device(device, mode, kind), Screen { name, width, height, fps }}`;
@@ -1006,7 +1042,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T085 (our own WGC capture with MinUpdateInterval, decided 2026-12-14: spec Clarifications, FR-043), then T049 (per-app sound for the live). The maintainer's friend with the iPhone is available
+1. T049 (per-app sound for the live). The maintainer's friend with the iPhone is available
    for T052's delay measurements when US2 gets there. The real ezcap's live on CachyOS is checked at the start of
    T076 (tasks.md), the next time the card is there.
 2. Before the next CachyOS build: in its clone `git checkout -- .`, delete the untracked

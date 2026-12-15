@@ -512,6 +512,62 @@ MPL-2.0, compatible; Arch `gst-plugin-isobmff`, in the Windows installer) for th
 used. The viewer page's build uses `typescript` (Apache-2.0) as a development
 dependency only (`viewer/package.json`), never shipped.
 
+## R21. Full-rate Windows screen and window capture
+
+**Context**: T048's finding 3 (handoff.md): a 144 fps screen live carried 48 new pictures a
+second. `d3d12screencapturesrc capture-api=wgc` leaves Windows Graphics Capture at its default
+pacing (at most about 60 a second, every third refresh of a 144 Hz screen) and has no property
+for `GraphicsCaptureSession.MinUpdateInterval` (GStreamer 1.28.8); `capture-api=dxgi` gave 142.6.
+Decided with the maintainer: our own WGC capture (spec Clarifications 2026-12-14, FR-043).
+
+**Decision**:
+
+- **Capture** (`crates/platform/src/windows/gpu_capture.rs`, public `platform::capture::GpuCapture`):
+  a Direct3D 11 device of the default adapter (BGRA support, `ID3D11Multithread` protected), a
+  free-threaded `Direct3D11CaptureFramePool` (B8G8R8A8, 2 buffers) and its session with the
+  cursor, without the border, and `MinUpdateInterval` = half the output's frame period, at least
+  1 ms (OBS PR #12759 and Apollo PR #785 do the same; Win32CaptureSample #82: below 1 ms falls
+  back to the default pacing). `FrameArrived` copies the picture (`CopySubresourceRegion`) into a
+  texture of our own (reused when GStreamer frees it), cropped to the client area for a window
+  without **Title bar** (`GetClientRect` + `ClientToScreen` against `DWMWA_EXTENDED_FRAME_BOUNDS`,
+  what GStreamer's `window-capture-mode=client` does); a new content size recreates the pool.
+  Each picture is stamped with `SystemRelativeTime` (when Windows composed it). The item's
+  `Closed` (a closed window, a screen that left) ends the stream.
+- **Into GStreamer on the GPU**: the texture is created shareable by NT handle
+  (`D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`) and wrapped without a copy as `D3D11Memory`
+  through GStreamer's Direct3D 11 library (`gst_d3d11_device_new_wrapped`,
+  `gst_d3d11_allocator_alloc_wrapped`, linked from `crates/platform`: a Windows-only API, so
+  constitution IV and the platform boundary test put it there; `crates/platform` gains `gst`).
+  `crates/capture` pushes the buffers into an `appsrc` (`ScreenSource::Fed`,
+  `ScreenSession::open_fed`, `Feed`) followed by `d3d12upload`, whose "11-to-12" copy stays on the
+  GPU (checked: `GST_DEBUG=d3d12memorycopy:7` logs it for `D3D11Memory` from the same adapter),
+  then the existing `d3d12convert` and tee. Two buffers at most wait in the `appsrc` (leaky
+  downstream).
+- **Rate**: the fed path has no `framerate` capsfilter; the pictures keep their own times and
+  the feeders downstream (`record::Feeder`, for the recording and the live) drop them by output
+  slot and repeat the last one when the screen is still, as for the portal's stream. A frame whose
+  slot already went out (two frames across a slot's edge, or a frame a little late after a
+  repeat) takes the next slot, at most one after its own, instead of being dropped: the screen's
+  refresh is not exactly the output's rate, its frames drift across the slots' edges, and the
+  live lost up to 20 new pictures a second in T085's checks. The feeders
+  stamp every frame with its output slot's time, the nearest point of the output's grid, computed
+  exactly (`slot × 10⁹ / fps`, so the live's 100 ms chunks fall on slots) (a 144 Hz picture's own
+  time is off the output's grid: a frame late in its slot and the next slot's repeat got the same time in the
+  MP4, and the plain copy failed with "Buffer has no PTS"; found in T085's window recording).
+- **Fallback**: without `MinUpdateInterval` (before Windows 11 24H2,
+  `ApiInformation::IsPropertyPresent`), a screen opens `d3d12screencapturesrc capture-api=dxgi`
+  (desktop duplication, the full rate) and a window keeps `capture-api=wgc` (about 60 a second).
+- **HDR**: the pool asks for B8G8R8A8, so Windows converts an HDR screen to SDR itself;
+  `tonemap=reinhard` stays only on the fallback. Not checked: no HDR screen here.
+
+**Alternatives rejected**: DXGI for every screen (windows would stay at 48 on 144 Hz); a patched
+GStreamer element (a fork to keep on both installers); copying the pictures through system
+memory (a 1080p144 copy each way costs the latency the live avoids).
+
+**Probes**: `cargo run -p capturax-platform --example full_rate` (the capture alone: pictures a
+second); `cargo run -p capturax-capture --example new_pictures -- <file>` (new pictures a second
+in a recording or a headless viewer's file; T048's file reads 47.8).
+
 ## Probes (first tasks)
 
 | Probe | Checks | Blocks |

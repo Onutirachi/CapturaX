@@ -52,3 +52,31 @@ headless `curl` viewers (on the PC itself, then from the Windows PC with ufw ope
   Spectacle's `-f` (all screens) saves nothing on this KDE; `-m` works.
 
 SC-001 preliminary on CachyOS: pass ([latency.md](latency.md)).
+
+## Windows (RTX 5070 Ti, Windows 11 26300), 2026-12-14: full-rate screen and window capture (T085)
+
+testufo.com (3 UFOs, 960 px/s) in Chrome on the AOC 27G2G4 at 1920x1080 144 Hz; new pictures a
+second counted with `crates/capture/examples/new_pictures.rs` (decode, compare to the picture
+before) or, for the capture alone, `crates/platform/examples/full_rate.rs`. Target: 140 or more.
+
+| Check | Before (T048) | T085 |
+|---|---|---|
+| Capture alone, the screen | 48.1 (`capture-api=wgc`) | 138.7, 140.4 |
+| Capture alone, the window (client area / with title bar) | — | 140.7 / 139.0 |
+| Live, the screen, a headless viewer's 30 s | 47.8 | 142.7 (build before the feeder fixes), 141.4 with the window below |
+| Live, the Chrome window, 30 s | — | 141.4 (143.9 frames/s) |
+| Recording, the screen, 30 s | — | 141.0, 141.7 (144.0 frames/s); plain MP4 copy works |
+
+- The new pictures the stream misses are Chrome's: a temporary probe in the feeder measured each
+  picture 0.3 ms (at most 1 ms) after Windows composed it, yet gaps of 14–21 ms between pictures,
+  so Windows composed no new Chrome picture then. The same run gave 121–134 when a Chrome tab on
+  this PC played the live (two 144 fps pages in one browser on two monitors) and 129 in a
+  recording while UI automation disturbed the page. To look at the result, watch on another
+  device or in another browser, with only the testufo tab open; a window covered by another one
+  stops being painted by Chrome (36 s of no new picture in a window recording with CapturaX over
+  it).
+- Two feeder faults found and fixed on the way (research R21): a frame and the next slot's
+  repeat with the same time (the plain MP4 copy failed with "Buffer has no PTS"), and frames
+  dropped when the screen's refresh drifts across the output's slots (up to 20 a second).
+- Not measured: a window recording (the window's capture path is the live's, measured above);
+  left to T051's window scenarios.

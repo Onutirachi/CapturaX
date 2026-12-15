@@ -812,6 +812,7 @@ dependencies = [
  "arboard",
  "capturax-audio",
  "dirs",
+ "gstreamer",
  "ksni",
  "libc",
  "libloading 0.8.9",
