@@ -44,10 +44,10 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsIconic};
 use windows::core::{HSTRING, IInspectable, Interface, factory};
 
-use crate::capture::{CropBox, GpuTarget, client_box, min_update_interval_100ns};
+use crate::capture::{CropBox, GpuTarget, client_box, min_update_interval_100ns, only_caption};
 
 /// The pool's buffers: one being copied, one arriving.
 const POOL_BUFFERS: i32 = 2;
@@ -271,6 +271,9 @@ struct Frames {
     wrapper: Wrapper,
     /// The pool's current size, recreated when the content's size changes.
     size: Mutex<SizeInt32>,
+    /// The window was minimized at the last picture: the first ones after its restore may still
+    /// hold only its caption.
+    restoring: AtomicBool,
     stopped: AtomicBool,
 }
 
@@ -345,6 +348,8 @@ impl Capture {
             spares: Arc::default(),
             wrapper,
             size: Mutex::new(size),
+            // SAFETY: any handle is accepted.
+            restoring: AtomicBool::new(window.is_some_and(|(hwnd, _)| unsafe { IsIconic(hwnd) }.as_bool())),
             stopped: AtomicBool::new(false),
         });
         let handler = Arc::clone(&frames);
@@ -455,6 +460,16 @@ impl Frames {
         let composed = frame.SystemRelativeTime()?;
         let arrived = super::instant_at_qpc_100ns(u64::try_from(composed.Duration).unwrap_or(0));
         let content = frame.ContentSize()?;
+        // SAFETY: any handle is accepted.
+        let minimized = || self.window.is_some_and(|(hwnd, _)| unsafe { IsIconic(hwnd) }.as_bool());
+        // A minimized window gives empty frames, or its caption (a window that draws its own, as
+        // Chrome): the last picture stays (recording FR-013), and the pool keeps its size for the
+        // restore.
+        if minimized() {
+            self.restoring.store(true, Ordering::SeqCst);
+            let _ = frame.Close();
+            return Ok(());
+        }
         {
             let mut size = self.size.lock().unwrap_or_else(|e| e.into_inner());
             if content.Width > 0 && content.Height > 0 && (content.Width, content.Height) != (size.Width, size.Height) {
@@ -485,8 +500,23 @@ impl Frames {
                 bottom: height,
             }),
         };
-        // A minimized window gives empty frames.
-        let Some(crop) = crop.filter(|c| c.right > c.left && c.bottom > c.top) else {
+        // Read again after its area: it can be minimized between.
+        let shown = if minimized() {
+            self.restoring.store(true, Ordering::SeqCst);
+            false
+        } else {
+            let caption = self.restoring.load(Ordering::SeqCst)
+                && self
+                    .window
+                    .and_then(|(hwnd, _)| super::capture::client_in_frame(hwnd))
+                    .zip(crop)
+                    .is_some_and(|(client, crop)| only_caption(client, crop));
+            if !caption {
+                self.restoring.store(false, Ordering::SeqCst);
+            }
+            !caption
+        };
+        let Some(crop) = crop.filter(|c| shown && c.right > c.left && c.bottom > c.top) else {
             let _ = frame.Close();
             return Ok(());
         };

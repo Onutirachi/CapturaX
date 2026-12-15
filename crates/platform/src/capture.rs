@@ -226,6 +226,17 @@ pub(crate) fn client_box(client: Option<ClientArea>, width: u32, height: u32) ->
     })
 }
 
+/// Whether a picture of a window just restored still holds only its minimized caption: less than
+/// half of its client area in either direction (hardening FR-010b).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn only_caption(client: ClientArea, crop: CropBox) -> bool {
+    let (width, height) = (
+        crop.right.saturating_sub(crop.left),
+        crop.bottom.saturating_sub(crop.top),
+    );
+    width < client.width / 2 || height < client.height / 2
+}
+
 /// How often each item's preview image is taken again (FR-009).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const THUMBNAIL_PERIOD: std::time::Duration = std::time::Duration::from_secs(2);
@@ -588,5 +599,9 @@ mod tests {
         // Minimized: nothing.
         assert_eq!(client_box(Some(area(0, 0, 0, 0)), 160, 28), None);
         assert_eq!(client_box(Some(area(200, 31, 100, 100)), 160, 28), None);
+        // Chrome restored: its first picture is still the caption's.
+        assert!(only_caption(area(0, 0, 1920, 1032), crop(0, 0, 144, 20)));
+        assert!(!only_caption(area(0, 0, 1920, 1032), crop(0, 0, 1920, 1032)));
+        assert!(!only_caption(area(-2, 31, 1300, 700), crop(0, 31, 1280, 720)));
     }
 }
