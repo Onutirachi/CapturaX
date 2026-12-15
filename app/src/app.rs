@@ -493,6 +493,8 @@ pub struct App {
     tick_at: Instant,
     /// When a new source's bubbles may show: after the video's fade-in (preview extras FR-017).
     info_at: Option<Instant>,
+    /// Keeps the screens on, and why (hardening FR-011).
+    display_hold: Option<(platform::DisplayHold, &'static str)>,
     /// The source's first second with frames came: its bubbles show, all four together.
     info_ready: bool,
     tick_wall: Option<SystemTime>,
@@ -797,6 +799,7 @@ impl App {
             relist_queued: None,
             tick_at: Instant::now(),
             info_at: None,
+            display_hold: None,
             info_ready: false,
             screenshots: Default::default(),
             screenshot_at,
@@ -964,6 +967,7 @@ impl App {
         self.recording_event(crate::recording::Event::Tick);
         // The live's footer time (direct link T026).
         self.live_event(crate::live::Event::Tick);
+        self.hold_display();
         if since > WAKE_GAP {
             log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
             self.wake_over_at = Some(now + WAKE_TRIES);
@@ -1001,6 +1005,36 @@ impl App {
             self.audio_access_at = now + RELIST_EVERY;
             sound.handle(crate::audio::Event::AccessCheck, &self.store.get());
             self.show_audio();
+        }
+    }
+
+    /// Keeps the screens on while a device plays in a visible preview, a recording runs or a live
+    /// runs, and gives the system its idle rules back when none is left (hardening FR-011).
+    fn hold_display(&mut self) {
+        let shown = self
+            .window
+            .as_ref()
+            .is_some_and(|w| w.is_visible() != Some(false) && w.is_minimized() != Some(true));
+        let previewing = shown
+            && !self.preview.hidden()
+            && !self.preview.preview_hidden()
+            && self.preview.state() == PreviewState::Playing;
+        let why = display_reason(
+            previewing,
+            self.recordings.machine.is_recording(),
+            self.lives.machine.is_live(),
+        );
+        match (why, &self.display_hold) {
+            (Some(why), Some((_, held))) if *held == why => {}
+            (Some(why), _) => {
+                log::info!("display: kept on ({why})");
+                self.display_hold = Some((platform::DisplayHold::new(&format!("CapturaX: {why}")), why));
+            }
+            (None, Some(_)) => {
+                log::info!("display: idle rules back");
+                self.display_hold = None;
+            }
+            (None, None) => {}
         }
     }
 
@@ -3940,6 +3974,20 @@ fn show_arrangement(app: &crate::ui::AppWindow, arrangement: &settings::Arrangem
     app.set_bubble_pinned(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.pinned)));
 }
 
+/// Why the screens are kept on, if they are (hardening FR-011): a recording or a live runs, or a
+/// device plays in a visible preview.
+fn display_reason(previewing: bool, recording: bool, live: bool) -> Option<&'static str> {
+    if recording {
+        Some("recording")
+    } else if live {
+        Some("live")
+    } else if previewing {
+        Some("preview")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3961,5 +4009,14 @@ mod tests {
         ] {
             assert!(!public_address_valid(text), "{text}");
         }
+    }
+
+    #[test]
+    fn the_screens_stay_on_while_anything_shows_or_runs() {
+        assert_eq!(display_reason(false, false, false), None);
+        assert_eq!(display_reason(true, false, false), Some("preview"));
+        assert_eq!(display_reason(true, true, false), Some("recording"));
+        assert_eq!(display_reason(false, false, true), Some("live"));
+        assert_eq!(display_reason(false, true, true), Some("recording"));
     }
 }
