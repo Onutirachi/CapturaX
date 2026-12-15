@@ -106,7 +106,8 @@ IPv4's state from what was found (FR-013's table, first match wins):
 | UPnP on, no answer, STUN answered | STUN's | `NoUpnp{known}` | none | on |
 | no answer and no STUN | "IPv4 unknown" | `NoUpnp{!known}` | `NoUpnp` | off |
 
-IPv6: present only with a global address (R13); `Upnp` tag when the pinhole is open, else none;
+IPv6: present only with a global address (R13); `Upnp` tag when the pinhole is open for the
+address shown (not for one the PC had before), else none;
 its line "May not work: viewers need IPv6." always. Local: the default route's IPv4, no tag.
 When IPv6 disappears while chosen, `link` becomes `ipv4` (FR-015).
 

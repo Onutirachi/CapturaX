@@ -598,7 +598,9 @@ export component StreamPanel inherits PanelShell {
                                                 : Stream.link-tag == 3 ? @tr("Port closed")
                                                 : @tr("No UPnP");
                                             kind: Stream.link-tag == 1 ? "good" : Stream.link-tag == 4 ? "warn" : "bad";
-                                            tip: Stream.link-tag == 1 ? @tr("Port {} opened on the router through UPnP", Stream.link-port)
+                                            tip: Stream.link-tag == 1 && Stream.link-paths[Stream.link-path] == 1
+                                                ? @tr("IPv6 inbound opened on the router through UPnP")
+                                                : Stream.link-tag == 1 ? @tr("Port {} opened on the router through UPnP", Stream.link-port)
                                                 : Stream.link-tag == 4 ? @tr("Manual forwarding of port {} required", Stream.link-port)
                                                 : "";
                                         }
@@ -621,6 +623,14 @@ export component StreamPanel inherits PanelShell {
                                     Stream.copy-link();
                                 }
                             }
+                        }
+
+                        // Always under the IPv6 link (FR-015).
+                        if Stream.link-paths[Stream.link-path] == 1: Text {
+                            text: @tr("May not work: viewers need IPv6.");
+                            color: Theme.c.text-muted;
+                            font-size: Theme.text-s;
+                            wrap: word-wrap;
                         }
 
                         // The problem's card (FR-013): only while Copy is off, its one button then

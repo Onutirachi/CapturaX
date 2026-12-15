@@ -47,8 +47,8 @@ pub enum Event {
 pub struct State {
     /// None: no router answered.
     pub router: Option<RouterFound>,
-    /// It lets inbound IPv6 to the port in.
-    pub pinhole: bool,
+    /// The PC's address it lets inbound IPv6 to the port in for; None: for none.
+    pub pinhole: Option<Ipv6Addr>,
 }
 
 /// Where the openings lead.
@@ -83,7 +83,7 @@ impl Keeper {
                 Err(_) => {
                     send(Event::Found(State {
                         router: None,
-                        pinhole: false,
+                        pinhole: None,
                     }));
                     // Only the stop is left to wait for.
                     let _ = stopped.recv();
@@ -221,13 +221,13 @@ fn keep(router: &impl Gateway, pc: Pc, stopped: &Receiver<()>, every: Every, sen
     let external = router.external_ipv4().ok();
     let mut state = State {
         router: Some(RouterFound { external, mapping }),
-        pinhole: false,
+        pinhole: None,
     };
     send(Event::Found(state));
     if let Some(ipv6) = pc.ipv6.filter(|_| !is_stopped(stopped))
         && opened(router.add_pinhole(ipv6, pc.port), "IPv6 inbound").is_ok()
     {
-        state.pinhole = true;
+        state.pinhole = Some(ipv6);
         send(Event::Found(state));
     }
 
@@ -297,7 +297,7 @@ fn renew_one(
                 found.mapping = answer;
             }
         }
-        Opening::Pinhole { .. } => state.pinhole = answer == Mapping::Made,
+        Opening::Pinhole { client, .. } => state.pinhole = (answer == Mapping::Made).then_some(*client),
     }
     let ours = answer != Mapping::Conflict;
     if !ours {
@@ -513,7 +513,7 @@ mod tests {
     /// The mapping and the pinhole of each state told.
     fn states(events: &[Event]) -> Vec<(Mapping, bool)> {
         let state = |event: &Event| match event {
-            Event::Found(state) => Some((state.router?.mapping, state.pinhole)),
+            Event::Found(state) => Some((state.router?.mapping, state.pinhole == Some(PC6))),
             _ => None,
         };
         events.iter().filter_map(state).collect()

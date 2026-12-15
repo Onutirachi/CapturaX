@@ -28,10 +28,22 @@ which also fixes video stamped one frame late when the source is faster than the
 (the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
-T054 (the client and the fake router), T055 (the live's router openings) and T056 (the IPv4 states) are done. T052 waits for the iPhone (not available on
-2026-12-15). Next here: T057.
+T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states) and T057 (the IPv6 link) are done. T052 waits for the iPhone (not available on
+2026-12-15). Next here: T058 (password).
 
-## Done in this session (2026-12-15, US3: T056)
+## Done in this session (2026-12-15, US3: T057)
+
+- access.rs: `gather_access` reads `platform::net::global_ipv6()` (Access shown, Go live, every 30 s
+  during a live); without an address a chosen `ipv6` is saved as `ipv4`.
+- `Found.pinhole` and `router::State.pinhole` are the address the router lets in (was a bool): the
+  tag shows only while it is the address shown. A live whose address changes does not open the new
+  one on the router: its link shows without a tag.
+- stream-panel.slint: the IPv6 tag's tooltip and the line under the field; pt-BR texts.
+- Checks: workspace tests, clippy and fmt clean on Windows; CachyOS against the fake router with a
+  made-up address (measurements/acceptance.md "IPv6 link"; `target/t057/b.sh`, fakeigd.py there
+  now answers pinholes, `all.png`). Not run: the app on Windows, a real IPv6 viewer.
+
+## Done in the session before (2026-12-15, US3: T056)
 
 - router.rs: the live's thread tells `Event::Found(State { router, pinhole })` after the search and
   when it changes; it reads the external address every 60 s. A refused renewal is told; a port
@@ -41,8 +53,6 @@ T054 (the client and the fake router), T055 (the live's router openings) and T05
   During a live the live's thread answers; its first answer brings STUN when needed, never again.
   `live_upnp` keeps the switch as the live started: a change waits for the next live (spec FR-030).
 - Settings, Streaming: **Open the port on the router (UPnP)** (`Prefs.streaming-upnp`).
-- **For T057**: `found.pinhole_open` is already filled; `gather_access` still sets
-  `found.global_ipv6 = None`.
 - Checks: 10 tests in router.rs, workspace tests, clippy and fmt clean on Windows; CachyOS against
   the fake router (measurements/acceptance.md "IPv4 states"; `target/t055/t056.sh`, screenshots in
   `target/t056/`). Built there in `~/capx/t055src` (a copy, not a clone; kept for the next tasks).

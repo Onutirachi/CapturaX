@@ -111,8 +111,8 @@ impl App {
         found.port = port;
         found.port_held_elsewhere = held;
         found.local_ipv4 = platform::net::local_ipv4();
-        // The IPv6 path comes with T057.
-        found.global_ipv6 = None;
+        found.global_ipv6 = platform::net::global_ipv6();
+        let no_ipv6 = found.global_ipv6.is_none();
         let looked_up = found.stun.is_some();
         let local = found.local_ipv4.filter(|_| found.upnp_enabled);
         if lookup && found.public_address.is_none() {
@@ -126,6 +126,11 @@ impl App {
                 Some(pc) => self.check_router(port, pc),
                 None => self.look_up_ipv4(),
             }
+        }
+        // The choice disappears while chosen (FR-015).
+        if no_ipv6 && settings.live.link == LiveLink::Ipv6 {
+            log::info!("access: no global IPv6 address: IPv4 chosen");
+            self.store.update(|s| s.live.link = LiveLink::Ipv4);
         }
         self.show_access();
     }
@@ -176,7 +181,7 @@ impl App {
     /// the later ones do not (FR-013).
     pub(super) fn access_router_state(&mut self, state: router::State) {
         self.access.found.router = state.router;
-        self.access.found.pinhole_open = state.pinhole;
+        self.access.found.pinhole = state.pinhole;
         if std::mem::take(&mut self.access.live_waits) {
             self.look_up_unknown();
         }
@@ -294,7 +299,7 @@ impl App {
         self.access.next = None;
         self.access.live_upnp = None;
         self.access.live_waits = false;
-        self.access.found.pinhole_open = false;
+        self.access.found.pinhole = None;
         if let Some(router) = &mut self.access.found.router
             && router.mapping == Mapping::Made
         {

@@ -23,8 +23,9 @@ pub struct Found {
     pub local_ipv4: Option<Ipv4Addr>,
     /// A global IPv6 address of the PC (`platform::net::global_ipv6`).
     pub global_ipv6: Option<Ipv6Addr>,
-    /// The router let inbound IPv6 to the port in (during a live).
-    pub pinhole_open: bool,
+    /// The PC's address the router let inbound IPv6 to the port in for (during a live). It no
+    /// longer counts when `global_ipv6` has changed since.
+    pub pinhole: Option<Ipv6Addr>,
 }
 
 /// A router that answered UPnP.
@@ -128,7 +129,7 @@ pub fn links(found: &Found) -> [Option<Link>; 3] {
         path: Path::Ipv6,
         address: Some(address.to_string()),
         port: found.port,
-        tag: found.pinhole_open.then_some(Tag::Upnp),
+        tag: (found.pinhole == Some(address)).then_some(Tag::Upnp),
         card: None,
         copy: true,
     });
@@ -431,10 +432,16 @@ mod tests {
         );
         assert_eq!(ipv6.url(), some("http://[2a02:8070::5]:8787"));
         let open = Found {
-            pinhole_open: true,
+            pinhole: Some(address),
             ..found
         };
         assert_eq!(links(&open)[1].as_ref().unwrap().tag, Some(Tag::Upnp));
+        // The PC's address changed during the live: the router lets only the old one in.
+        let moved = Found {
+            global_ipv6: Some("2a02:8070::6".parse().unwrap()),
+            ..open
+        };
+        assert_eq!(links(&moved)[1].as_ref().unwrap().tag, None);
     }
 
     #[test]

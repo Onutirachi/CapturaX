@@ -216,7 +216,7 @@ pub struct Found {
     pub stun: Option<Ipv4Addr>,
     pub local_ipv4: Option<Ipv4Addr>,
     pub global_ipv6: Option<Ipv6Addr>,
-    pub pinhole_open: bool,
+    pub pinhole: Option<Ipv6Addr>,        // the address the router lets inbound IPv6 in for
 }
 /// FR-013–FR-015: the three links, IPv6 None when there is no global address.
 pub fn links(found: &Found) -> [Option<Link>; 3];

@@ -916,6 +916,12 @@ msgstr "Sem UPnP"
 msgid "Port {} opened on the router through UPnP"
 msgstr "Porta {} aberta no roteador via UPnP"
 
+msgid "IPv6 inbound opened on the router through UPnP"
+msgstr "Entrada IPv6 aberta no roteador via UPnP"
+
+msgid "May not work: viewers need IPv6."
+msgstr "Pode não funcionar: os espectadores precisam de IPv6."
+
 msgid "Manual forwarding of port {} required"
 msgstr "Encaminhamento manual da porta {} necessário"
 

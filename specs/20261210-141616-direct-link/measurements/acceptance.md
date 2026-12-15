@@ -180,3 +180,22 @@ The same fake router, the Access category looked at in screenshots (pt-BR).
 | `0.0.0.0` | STUN's address, green **UPnP** | not run |
 | None | STUN's address within 3 s, amber **No UPnP** | the same; opening Access does not repeat STUN |
 | UPnP off | STUN's address, no tag, no search | not run |
+
+## IPv6 link (T057, CachyOS, 2026-12-15, by the agent)
+
+The fake router with an IPv6 firewall service, and a made-up global address
+(`2001:db8:1234:5678:…`) added to the network card: that PC has none of its own. The Access category
+looked at in screenshots (pt-BR).
+
+| Case | Result |
+|---|---|
+| The PC has an address, before a live | **IPv4 · IPv6 · Local network**; IPv6 picked: the link in brackets, no tag, "May not work: viewers need IPv6."; `link = "ipv6"` saved |
+| During a live | green **UPnP** with its tooltip; the whole link fits beside it; the viewer page answers 200 at that address (from the same PC) |
+| The address changes during the live | the new link within 32 s, no tag (the router lets the old one in) |
+| The address goes during the live | IPv4 chosen within 32 s, IPv6 not offered, `link = "ipv4"` saved |
+| The live ends | the pinhole and the port deleted, `openings = []` |
+| A router without the IPv6 firewall service, during a live | the link without a tag |
+| `ipv6` saved, no address at the app's start | IPv4 chosen when Access shows, saved |
+
+Not run: a viewer from the internet over IPv6 (neither PC has a global address), and the app on
+Windows.
