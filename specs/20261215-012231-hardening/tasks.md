@@ -50,7 +50,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 
 ## Phase 6: User Story 5 — a stale Linux choice asks again (P3)
 
-- [ ] T015 [US5] A token that gives no stream: forget it and open the picker once
+- [X] T015 [US5] A token that gives no stream: forget it and open the picker once
   (`crates/platform/src/linux/screencast.rs`, the app's token handling) (R13); check on CachyOS
 
 ## Phase 7: User Story 6 — AQ on NVENC recordings (P3)
