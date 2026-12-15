@@ -28,10 +28,28 @@ which also fixes video stamped one frame late when the source is faster than the
 (the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
-and T054 (the client and the fake router) are done. T052 waits for the iPhone (not available on
-2026-12-15). Next here: T055.
+T054 (the client and the fake router) and T055 (the live's router openings) are done. T052 waits for the iPhone (not available on
+2026-12-15). Next here: T056.
 
-## Done in this session (2026-12-15, US3: T054)
+## Done in this session (2026-12-15, US3: T055)
+
+- app/src/router.rs (NEW): a thread per live. `Keeper::start(pc, after, send)` finds the router, maps
+  the port, opens the pinhole, renews every 20 min (a pinhole the router lost is made again) and
+  closes both side by side after `stop()`; `clean(left, pc, send)` at the app's start. It sends
+  `Event::{Opened, Closed, Ended}` (`UserEvent::Router`); `record` keeps `live.openings`, saved at
+  once (`store.flush`). streamer.rs: `open_router`, `clean_router` (called from main.rs),
+  `router_event`.
+- A start's thread waits for the one before (`Lives.router_before`), so a cleanup or the live before
+  never unmaps the new live's port. `Ended` waits for the server and the openings
+  (`Lives.stopping`): Ending lasts up to about 2 s with a router that stopped answering.
+- **For T056**: the thread discovers once and tells the app only the openings. T056 needs more from
+  it: the external address, a refusal or conflict, no router, a renewal refused (today only logged).
+- IPv6 on miniupnpd routers: accepted as it is, in docs/product.md "Future ideas" (maintainer).
+- Checks: 8 tests in router.rs; workspace tests, clippy and fmt clean on Windows. CachyOS end to end
+  against a fake router (measurements/acceptance.md "Router openings"); scripts in `target/t055/`
+  (fakeigd.py, run.sh, all.sh, crash.sh) and on that PC in `~/capx/`. Not run in the app on Windows.
+
+## Done in the session before (2026-12-15, US3: T054)
 
 - crates/live/src/upnp.rs: `discover(local, wait)`, `Router::{external_ipv4, mapping, add_mapping,
   add_pinhole, renew, remove, service}`, `router_at(service, control_url)`; wired to nothing yet.
@@ -44,9 +62,7 @@ and T054 (the client and the fake router) are done. T052 waits for the iPhone (n
   run them on a thread. `remove` is `Ok` when the router no longer has the opening; `renew` of a
   lost pinhole is `Refused(704)` (add it again). Save `router.service(&opening)`'s `kind` and
   `control_url`.
-- **For the maintainer, before T055/T057**: miniupnpd routers refuse a pinhole asked over IPv4
-  (research R14 "Known gap"). Either accept it (the IPv6 link without a tag there) or add SSDP and
-  SOAP over IPv6.
+- miniupnpd routers refuse a pinhole asked over IPv4 (research R14 "Known gap"): accepted.
 - Checks: crates/live/tests/upnp.rs (12 tests against the fake router) 10 of 10 on Windows and on
   CachyOS; workspace tests, clippy and fmt clean on Windows. A real search on the maintainer's
   network gives `NoAnswer` in 2.0 s, as expected.
@@ -1179,7 +1195,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. The IPv6 pinhole decision (T054 above), then T055 (router openings) on.
+1. T056 (IPv4 states) on.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
 3. The hardening spec (its own branch, from this one) holds the rest of reference-comparison.md;

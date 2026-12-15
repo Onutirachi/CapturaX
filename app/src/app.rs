@@ -231,6 +231,8 @@ pub enum UserEvent {
     },
     /// A live's server finished stopping (direct link FR-020).
     LiveStopped,
+    /// A router opening made or closed (direct link FR-016).
+    Router(crate::router::Event),
     /// The STUN lookup's answer (direct link FR-013).
     Stun(Option<std::net::Ipv4Addr>),
 }
@@ -3288,6 +3290,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::LiveServer { serial, event } => self.live_server_event(serial, event),
             UserEvent::LiveRecorder { serial, event } => self.live_recorder_event(serial, event),
             UserEvent::LiveStopped => self.live_stopped(),
+            UserEvent::Router(event) => self.router_event(event),
             UserEvent::Stun(address) => self.stun_answered(address),
             UserEvent::Screen { number, event } => {
                 if self.cast_shot(number) {

@@ -183,6 +183,11 @@ Not planned; listed so they are not lost.
 - A DuckDNS updater: the app, which stays in the tray, keeps a DuckDNS name pointed at the home
   IPv4 and fills the Streaming settings' Public address with it, so the direct link's IPv4 option (F30) uses a fixed name instead of an address that
   changes (maintainer, 2026-12-10).
+- The direct link's IPv6 opened on routers that run miniupnpd (OpenWrt, ASUS and others): they
+  accept the request only when it comes over IPv6, and the app asks over IPv4, so there the IPv6
+  link has no **UPnP** tag and may not work from outside. Needs the router found and asked over IPv6
+  (SSDP on `ff02::c`), and such a router to test with (maintainer, 2026-12-15; direct link research
+  R14 "Known gap").
 - Server mode where the server distributes the stream (upload once, any number of viewers).
 - macOS.
 - Contributor License Agreement, when the first external contributor appears.

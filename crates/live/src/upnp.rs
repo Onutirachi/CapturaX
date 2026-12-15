@@ -27,7 +27,7 @@ pub const NO_SUCH_ENTRY: u16 = 714;
 /// `OnlyPermanentLeasesSupported`: the mapping is asked again with lease 0.
 pub const ONLY_PERMANENT_LEASES: u16 = 725;
 /// `NoSuchEntry`: the router does not have the pinhole.
-const NO_SUCH_PINHOLE: u16 = 704;
+pub const NO_SUCH_PINHOLE: u16 = 704;
 /// `ConflictInMappingEntry`: the port is mapped to another host.
 const CONFLICT: u16 = 718;
 

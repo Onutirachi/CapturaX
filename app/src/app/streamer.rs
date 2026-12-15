@@ -25,6 +25,7 @@ use crate::inputs::TapId;
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
 use crate::notices::EventNotice;
 use crate::recording::{self, Recorded, SourceVideo, VideoChoice};
+use crate::router;
 use crate::screens::Consumer as ScreenConsumer;
 use crate::stats::{LiveClock, LiveSample, RecordPlan};
 use crate::ui::{Category, Prefs, Stream};
@@ -95,8 +96,14 @@ pub struct Lives {
     pub(super) mixed: Vec<live::Mixed>,
     /// The port of the last start, for "Port <n> unavailable." (FR-033).
     port: u16,
-    /// Servers stopping on their own thread: the live has ended when none is left.
+    /// Servers and router openings closing on their own threads: the live has ended when none is
+    /// left.
     stopping: usize,
+    /// The live's router openings, from Go live to its end (FR-016).
+    router: Option<router::Keeper>,
+    /// The thread that last talked to the router (an earlier run's openings, or the live before):
+    /// the next live's openings wait for it.
+    router_before: Option<std::thread::JoinHandle<()>>,
     serial: u64,
     /// Set by `Command::Quit`: the live allows the quit.
     pub quit: bool,
@@ -379,7 +386,7 @@ impl App {
         }
     }
 
-    /// The end is done: ending, and no server left stopping.
+    /// The end is done: ending, and no server or router opening left closing.
     fn live_settled(&self) -> bool {
         matches!(self.lives.machine.state(), live::State::Ending) && self.lives.stopping == 0
     }
@@ -400,8 +407,13 @@ impl App {
                 }
             }
             Command::BuildPipeline => return self.build_live_pipeline(),
-            // The router openings come with UPnP (T055).
-            Command::OpenRouter | Command::RemoveOpenings => {}
+            Command::OpenRouter => self.open_router(),
+            Command::RemoveOpenings => {
+                if let Some(keeper) = self.lives.router.take() {
+                    self.lives.stopping += 1;
+                    self.lives.router_before = Some(keeper.stop());
+                }
+            }
             Command::Restart => return self.restart_live(),
             Command::StopServer => self.stop_server(),
             Command::Release => self.release_live(),
@@ -564,13 +576,61 @@ impl App {
         }
     }
 
-    /// A server finished stopping.
-    pub(super) fn live_stopped(&mut self) {
+    /// `OpenRouter` (FR-016): the port and the IPv6 inbound opened on the router, when the settings
+    /// let the app use UPnP; nothing waits for it (FR-019).
+    fn open_router(&mut self) {
+        if !self.store.get().streaming.upnp {
+            return;
+        }
+        let Some(ipv4) = platform::net::local_ipv4() else {
+            log::info!("live: no local IPv4: no router to open");
+            return;
+        };
+        let pc = router::Pc {
+            port: self.lives.port,
+            ipv4,
+            ipv6: platform::net::global_ipv6(),
+        };
+        let proxy = self.proxy.clone();
+        self.lives.router = router::Keeper::start(pc, self.lives.router_before.take(), move |event| {
+            let _ = proxy.send_event(UserEvent::Router(event));
+        });
+    }
+
+    /// At the app's start: the openings an earlier run left (a crash during a live) are closed
+    /// (FR-016), even with UPnP now off in the settings: the app made them.
+    pub fn clean_router(&mut self) {
+        let proxy = self.proxy.clone();
+        let left = self.store.get().live.openings;
+        self.lives.router_before = router::clean(left, platform::net::local_ipv4(), move |event| {
+            let _ = proxy.send_event(UserEvent::Router(event));
+        });
+    }
+
+    /// An opening made or closed: the settings' list is saved at once, for the cleanup after a
+    /// crash.
+    pub(super) fn router_event(&mut self, event: router::Event) {
+        if event == router::Event::Ended {
+            log::info!("live: router openings closed");
+            self.live_part_stopped();
+        } else {
+            self.store.update(|s| router::record(&mut s.live.openings, &event));
+            self.store.flush();
+        }
+    }
+
+    /// The server or the router openings finished closing; the live ends with the last.
+    fn live_part_stopped(&mut self) {
         self.lives.stopping = self.lives.stopping.saturating_sub(1);
-        log::info!("live: server stopped");
         if self.live_settled() {
             self.live_event(Event::Ended);
         }
+    }
+
+    /// A server finished stopping.
+    pub(super) fn live_stopped(&mut self) {
+        log::info!("live: server stopped");
+        self.live_part_stopped();
         if self.lives.server.is_none() {
             self.access_live_ended();
         }
@@ -673,12 +733,16 @@ impl App {
         }
     }
 
-    /// At quit: whatever still runs is stopped in place (the server within 1 s).
+    /// At quit: whatever still runs is stopped in place (the server within 1 s, the router openings
+    /// within 2 s).
     pub(super) fn drop_lives(&mut self) {
         if !self.lives.machine.is_idle() {
             log::warn!("live: quit before the live had ended");
         }
         self.release_live();
         self.lives.server = None;
+        if let Some(keeper) = self.lives.router.take() {
+            keeper.quit();
+        }
     }
 }

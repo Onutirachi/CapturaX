@@ -21,6 +21,7 @@ mod preview;
 mod record_panel;
 mod recording;
 mod render;
+mod router;
 mod screens;
 mod screenshot;
 mod shadows;
@@ -269,6 +270,7 @@ fn start(
         app.notify(notice);
     }
     ::log::debug!("options: {:?}", app.options());
+    app.clean_router();
     if !app.options().audio() {
         ::log::info!("preview audio off for this start");
     }

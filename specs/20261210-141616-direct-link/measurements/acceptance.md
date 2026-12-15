@@ -149,3 +149,19 @@ The AOC 27G2G4 at 1920x1080 144 Hz showing GStreamer's moving ball at 60 fps ful
   measurable from the files.
 - Not run: a live (the same feeder; a frame at the output's rate still goes out on arrival, so
   the live's delay is unchanged by design).
+
+## Router openings (T055, CachyOS, 2026-12-15, by the agent)
+
+The app (release) with the simulated capture device against a fake router on the same PC (SSDP on
+239.255.255.250:1900, description and SOAP on its own address). No IPv6 on this network: the
+pinhole is covered by the automated tests only.
+
+| Case | Result |
+|---|---|
+| Go live, Stop | port mapped 0.13 s after the bind, in `live.openings`; unmapped at Stop, list empty |
+| Killed while live (`kill -9`), started again | the opening still in the file; the next start asks whose it is and unmaps it, list empty |
+| Window closed while live | unmapped, then the app exits; list empty |
+| Router that takes 1.5 s for each request | first key chunk 0.25 s after the bind, the port 1.4 s later; unmapped 1.5 s after Stop |
+| The same, stopped 2 s after Go live | mapped, then unmapped 1.5 s after Stop |
+| No router | first key chunk 0.26 s after the bind; the search gives up in 2 s; Stop at once |
+| UPnP off | no search, no request |
