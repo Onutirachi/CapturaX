@@ -312,3 +312,31 @@ fn no_frame_within_five_seconds_is_no_signal() {
     assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "one error only");
     session.close();
 }
+
+#[test]
+fn frames_that_stop_are_no_signal_after_three_seconds() {
+    if !gstreamer_available() {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let session = Session::test_that_stops(15, 4, move |event| {
+        let _ = tx.lock().unwrap().send((Instant::now(), event));
+    });
+    let mut first = None;
+    let (at, error) = loop {
+        match rx.recv_timeout(Duration::from_secs(10)).expect("an error within 10 s") {
+            (at, SessionEvent::FirstFrame) => first = Some(at),
+            (at, SessionEvent::Error(error)) => break (at, error),
+            _ => {}
+        }
+    };
+    let first = first.expect("frames before the stall");
+    assert_eq!(error, DeviceError::NoSignal);
+    // 15 frames at 30 fps end about 0.5 s after the first; the stall is 3 s later.
+    let waited = at - first;
+    assert!(waited >= Duration::from_secs(3), "after {waited:?}");
+    assert!(waited < Duration::from_secs(5), "after {waited:?}");
+    assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "one error only");
+    session.close();
+}

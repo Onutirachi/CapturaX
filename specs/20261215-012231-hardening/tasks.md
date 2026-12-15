@@ -12,7 +12,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 
 ## Phase 2: User Story 1 — a card that loses its signal comes back (P1)
 
-- [ ] T002 [US1] Watchdog after the first frame in `crates/capture/src/session.rs` (R1): the last
+- [X] T002 [US1] Watchdog after the first frame in `crates/capture/src/session.rs` (R1): the last
   frame's time per frame, 3 s → `NoSignal`; test with the test video stopped mid-stream if the
   session tests allow it, else a unit test of the stall rule
 - [ ] T003 [US1] The preview reopens a device in No signal in `app/src/preview.rs` (R2): state

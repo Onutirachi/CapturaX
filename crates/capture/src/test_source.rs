@@ -44,4 +44,18 @@ impl Session {
     pub fn test_without_frames(session: u64, on_event: impl Fn(SessionEvent) + Send + Sync + 'static) -> Self {
         Self::open_test(640, 360, 30, Some(0), session, Box::new(|_| {}), Box::new(on_event))
     }
+
+    /// A test video that stops after `frames` frames, for the watchdog check (hardening FR-001).
+    #[doc(hidden)]
+    pub fn test_that_stops(frames: u32, session: u64, on_event: impl Fn(SessionEvent) + Send + Sync + 'static) -> Self {
+        Self::open_test(
+            640,
+            360,
+            30,
+            Some(frames),
+            session,
+            Box::new(|_| {}),
+            Box::new(on_event),
+        )
+    }
 }
