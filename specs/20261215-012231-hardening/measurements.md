@@ -21,7 +21,8 @@ Runs of the unattended batch (2026-12-15). Probes are under `target/h-*/` (Windo
 | Watchdog, preview (T002–T003, SC-001) | the writer stopped at :24.78; `no frame for 3.2 s after frames flowed` at :28.15, **No signal**, reopened at once; the writer back at :34.79, Playing at :36.10 (1.3 s) |
 | Watchdog, recording (T004, SC-001) | recording running; writer stopped at :17.82, `recording: … missing: NoSignal` at :21.32; writer back at :27.83, `recording: … back` at :29.02; the file is 26.55 s at 60/1 and plays through |
 | Display hold (T010–T011, SC-004) | `HasInhibit` true while the preview plays (`power: the screen saver holds the screens on`), false after the app quits; released while the preview shows no picture (`display: idle rules back`) |
-| Build and tests (T017) | clippy `-D warnings` clean, `cargo test --workspace` green (545 app tests) |
+| Build and tests (T017) | at `bd6ba4c` (all of T002–T016): fmt clean, clippy `-D warnings` clean, `cargo test --workspace` green (545 app tests, the AQ encoder test included) |
+| Portal token (T015, FR-015) | not forced: the stale-token retry is covered by the build and review only; the maintainer's check is in the handoff |
 
 Note: with no writer, v4l2loopback refuses the open (`Gone`), so after the first reopen the
 preview goes **Disconnected** and its 3 s list read opens it again; a real card that loses its

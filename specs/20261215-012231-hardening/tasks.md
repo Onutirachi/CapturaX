@@ -60,5 +60,5 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 
 ## Phase 8: Polish
 
-- [ ] T017 CachyOS: build, tests, and the Linux checks (display hold, portal)
-- [ ] T018 Handoff, acceptance notes and the maintainer's validation list
+- [X] T017 CachyOS: build, tests, and the Linux checks (display hold, portal)
+- [X] T018 Handoff, acceptance notes and the maintainer's validation list
