@@ -1,5 +1,8 @@
 //! The video feeder (research R8): a steady stream into the encoder. Each source frame is pushed
-//! with its `pts`, the first one also in every slot before its own, from zero; frames faster than the recording's rate are dropped by output slot; when the
+//! in its output slot, the nearest point of the output's grid to its `pts` (so a frame and the
+//! next slot's repeat never share a time: direct link research R21), the first one also in every
+//! slot before its own, from zero; a frame whose slot already went out takes the next one, at
+//! most one after its own, else it is dropped (a source faster than the recording's rate); when the
 //! source gives nothing for 1.5 frame intervals, the last frame is pushed again at the
 //! recording's rate until frames return.
 
@@ -22,6 +25,9 @@ pub struct Counts {
 pub struct Pacer {
     /// One output frame's length in ns.
     interval: u64,
+    /// The output's rate: a slot's time is exact (`slot × 10⁹ / fps`), so whole tenths of a second
+    /// fall on slots (the live's 100 ms chunks).
+    fps: u64,
     /// The output slot of the last frame sent (pushed or repeated).
     slot: Option<u64>,
     /// When the last frame was sent: a source frame's arrival, or a repeat's time.
@@ -35,6 +41,7 @@ impl Pacer {
     pub fn new(fps: u32) -> Self {
         Self {
             interval: 1_000_000_000 / u64::from(fps.max(1)),
+            fps: u64::from(fps.max(1)),
             slot: None,
             sent_at: 0,
             repeating: false,
@@ -54,24 +61,42 @@ impl Pacer {
         if self.slot.is_some() {
             return 0;
         }
-        let slots = pts / self.interval;
+        let slots = self.slot_of(pts);
         self.counts.repeated += slots;
         slots
     }
 
-    /// A source frame stamped `pts` arrived at `now`: true to push it, false to drop it (a frame
-    /// already went out in its slot).
-    pub fn frame(&mut self, pts: u64, now: u64) -> bool {
-        let slot = pts / self.interval;
-        if self.slot.is_some_and(|last| slot <= last) {
+    /// The output slot of a frame stamped `pts`: the nearest point of the output's grid.
+    fn slot_of(&self, pts: u64) -> u64 {
+        (pts * self.fps + 500_000_000) / 1_000_000_000
+    }
+
+    /// The time of output slot `slot`.
+    pub fn time_of(&self, slot: u64) -> u64 {
+        slot * 1_000_000_000 / self.fps
+    }
+
+    /// A source frame stamped `pts` arrived at `now`: the time to push it with, or None to drop
+    /// it. Its slot is the nearest point of the output's grid; when a frame or a repeat already
+    /// went out there, the next slot, at most one slot after its own (a source at the output's
+    /// rate whose frames jitter across a slot's edge, or come a little late after a repeat, loses
+    /// none: direct link research R21); else it is dropped (a source faster than the output).
+    pub fn frame(&mut self, pts: u64, now: u64) -> Option<u64> {
+        let own = self.slot_of(pts);
+        let slot = match self.slot {
+            Some(last) if own < last => None,
+            Some(last) if own == last => Some(own + 1),
+            _ => Some(own),
+        };
+        let Some(slot) = slot else {
             self.counts.dropped += 1;
-            return false;
-        }
+            return None;
+        };
         self.slot = Some(slot);
         self.sent_at = now;
         self.repeating = false;
         self.counts.pushed += 1;
-        true
+        Some(self.time_of(slot))
     }
 
     /// The timer at `now`: the `pts` to repeat the last frame with, when the source has been
@@ -96,7 +121,7 @@ impl Pacer {
         };
         self.repeating = true;
         self.counts.repeated += 1;
-        Some(slot * self.interval)
+        Some(self.time_of(slot))
     }
 
     pub fn counts(&self) -> Counts {
@@ -173,14 +198,14 @@ impl Feeder {
         }
         let interval = state.pacer.interval();
         for slot in 0..state.pacer.lead(pts) {
-            send(&self.source, buffer.clone(), slot * interval, interval);
+            send(&self.source, buffer.clone(), state.pacer.time_of(slot), interval);
         }
-        if !state.pacer.frame(pts, elapsed_ns(self.start, now)) {
+        let Some(out) = state.pacer.frame(pts, elapsed_ns(self.start, now)) else {
             return;
-        }
+        };
         state.last = Some(buffer.clone());
         // Pushed under the lock so the timer's repeats keep their order.
-        send(&self.source, buffer, pts, interval);
+        send(&self.source, buffer, out, interval);
     }
 
     /// Stops pushing: frames and repeats after this are ignored (before the end of the stream).
@@ -242,8 +267,8 @@ mod tests {
                 if (gap.0..gap.1).contains(&pts) {
                     continue;
                 }
-                if pacer.frame(pts, now) {
-                    sent.push(pts);
+                if let Some(out) = pacer.frame(pts, now) {
+                    sent.push(out);
                 }
             }
             if let Some(pts) = pacer.tick(now) {
@@ -281,8 +306,10 @@ mod tests {
         let mut pacer = Pacer::new(60);
         let sent = run(&mut pacer, 120, 2.0, 0, (0, 0));
         let counts = pacer.counts();
-        assert_eq!((counts.pushed, counts.repeated), (120, 0));
-        assert_eq!(counts.dropped, 120);
+        // Every slot of the two seconds gets one frame, and the last frame takes the slot after
+        // them (one slot late at most).
+        assert_eq!((counts.pushed, counts.repeated), (121, 0));
+        assert_eq!(counts.dropped, 119);
         assert!(increasing(&sent));
     }
 
@@ -300,23 +327,55 @@ mod tests {
     }
 
     #[test]
-    fn resume_continues_from_the_repeats() {
+    fn a_screen_at_the_outputs_rate_loses_no_picture() {
+        // A 144 Hz screen captured as it is composed: its refresh is not exactly the output's
+        // rate, so its frames drift across the slots' edges, with a little jitter.
+        let mut pacer = Pacer::new(144);
+        let period = 1e9 / 143.98;
+        let mut seed = 7u64;
+        let mut sent = Vec::new();
+        for index in 0..1440u64 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let jitter = (seed >> 33) % 600_000;
+            let pts = (index as f64 * period) as u64 + 1_000_000 + jitter - 300_000;
+            let now = pts + 2 * MS;
+            if let Some(tick) = pacer.tick(now) {
+                sent.push(tick);
+            }
+            if let Some(out) = pacer.frame(pts, now) {
+                sent.push(out);
+            }
+        }
+        let counts = pacer.counts();
+        assert_eq!((counts.pushed, counts.dropped, counts.repeated), (1440, 0, 0));
+        assert!(increasing(&sent));
+        assert!(sent.iter().all(|&out| out == pacer.time_of(pacer.slot_of(out))));
+    }
+
+    #[test]
+    fn a_frame_late_after_a_repeat_takes_the_next_slot() {
         let mut pacer = Pacer::new(30);
         let interval = pacer.interval();
-        assert!(pacer.frame(0, 0));
+        assert_eq!(pacer.frame(0, 0), Some(0));
         assert_eq!(pacer.tick(interval), None);
         // 1.5 intervals of silence: a repeat in the next slot.
-        assert_eq!(pacer.tick(interval * 3 / 2), Some(interval));
+        assert_eq!(pacer.tick(interval * 3 / 2), Some(pacer.time_of(1)));
         assert_eq!(pacer.tick(interval * 2), None);
-        assert_eq!(pacer.tick(interval * 5 / 2), Some(2 * interval));
-        // A frame in a slot already repeated is dropped; the next slot's goes out.
-        assert!(!pacer.frame(2 * interval + 5, interval * 5 / 2 + 5));
-        assert!(pacer.frame(3 * interval + 5, interval * 3 + 5));
+        assert_eq!(pacer.tick(interval * 5 / 2), Some(pacer.time_of(2)));
+        // The frame of a slot already repeated goes out in the next one; the next slot's frame
+        // follows it, one slot late.
+        assert_eq!(
+            pacer.frame(2 * interval + 5, interval * 5 / 2 + 5),
+            Some(pacer.time_of(3))
+        );
+        assert_eq!(pacer.frame(3 * interval + 5, interval * 3 + 5), Some(pacer.time_of(4)));
+        // A frame older than the last slot is dropped.
+        assert_eq!(pacer.frame(3 * interval + 9, interval * 3 + 9), None);
         assert_eq!(pacer.tick(interval * 4), None);
         assert_eq!(
             pacer.counts(),
             Counts {
-                pushed: 2,
+                pushed: 3,
                 repeated: 2,
                 dropped: 1
             }
@@ -327,9 +386,9 @@ mod tests {
     fn the_first_frame_fills_the_slots_from_zero() {
         let mut pacer = Pacer::new(60);
         let interval = pacer.interval();
-        // The ezcap's first frame on Linux: 75 ms after the recording's zero.
-        assert_eq!(pacer.lead(75 * MS), 4);
-        assert!(pacer.frame(75 * MS, 85 * MS));
+        // The ezcap's first frame on Linux: 70 ms after the recording's zero, nearest to slot 4.
+        assert_eq!(pacer.lead(70 * MS), 4);
+        assert_eq!(pacer.frame(70 * MS, 80 * MS), Some(pacer.time_of(4)));
         assert_eq!(pacer.lead(10 * interval), 0);
         assert_eq!(
             pacer.counts(),
@@ -340,7 +399,7 @@ mod tests {
             }
         );
         // A first frame in slot 0 has nothing before it.
-        assert_eq!(Pacer::new(60).lead(interval - 1), 0);
+        assert_eq!(Pacer::new(60).lead(interval / 2 - 1), 0);
     }
 
     #[test]
