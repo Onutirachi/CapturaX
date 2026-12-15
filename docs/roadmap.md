@@ -19,6 +19,7 @@ another spec), or blank (not started).
 | 8 | [Output audio](#8-output-audio) | merged into 9 | | merged |
 | 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
 | 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | done |
+| 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | in progress |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
@@ -226,6 +227,15 @@ F38 from docs/product.md, the Stream panel (F25, F27), the F50 global hotkey (op
 panel, stops a live) and the live screenshot key, the tray's Live entry (F48), the streaming status of F51 and the optional
 live password (F53). The PC serves the stream; automatic network setup; hardened server.
 ```
+
+### 10a. Hardening
+
+In progress: [spec](../specs/20261215-012231-hardening/spec.md), from the read-only comparison with
+OBS Studio and Sunshine ([reference-comparison.md](../specs/20261210-141616-direct-link/reference-comparison.md)):
+faults both survive and CapturaX did not (a card's signal stopping, a graphics driver reset, a
+screen capture not starting, screens turning off, per-app sound failing to attach, a stale Linux
+choice), and AQ on NVENC recordings. Built on its own branch from the direct link branch and
+merged after it (maintainer, 2026-12-15).
 
 ### 11. Server
 
