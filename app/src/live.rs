@@ -19,7 +19,7 @@ use audio::sound::Sound;
 use record::encoders::Encoder;
 use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, Track, Tracks};
 
-use crate::recording::SourceVideo;
+use crate::recording::{Recorded, SourceVideo};
 
 /// A start without the first key chunk served fails at this limit with **Try again** (FR-033).
 pub const START_LIMIT: Duration = Duration::from_secs(5);
@@ -503,23 +503,57 @@ pub fn open_mode(modes: &[capture::Mode], resolution: Option<u32>, fps: Option<u
         .cloned()
 }
 
-/// The live's audio inputs (FR-009): the `Input` sources of `live.sources`, in order, each one
-/// track of the mix. System and the apps join with their captures (T049).
-pub fn live_inputs(live: &settings::Live) -> impl Iterator<Item = &settings::AudioSource> {
-    live.sources
-        .iter()
-        .filter(|source| source.kind == settings::AudioSourceKind::Input)
+/// The live's audio sources (FR-009), in mix order: System when on (every app but the excluded
+/// ones and those with a source of their own), then the list: inputs and apps. `live` is the
+/// settings in effect (`stream_panel::live_in_effect`: a picked window's list).
+pub fn live_sources(live: &settings::Live) -> impl Iterator<Item = Recorded<'_>> {
+    live.system
+        .then_some(Recorded::System)
+        .into_iter()
+        .chain(live.sources.iter().map(Recorded::Source))
 }
 
-/// The mix's tracks of [`live_inputs`], at their volumes.
-pub fn live_tracks(live: &settings::Live) -> Vec<Track> {
-    live_inputs(live)
-        .map(|source| Track {
-            title: source.name.clone(),
-            volume: f32::from(source.volume.min(100)) / 100.0,
-            parts: false,
+/// A source of the running mix, as a volume change finds it (FR-009): System, or a list entry by
+/// kind and id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mixed {
+    System,
+    Source(settings::AudioSourceKind, String),
+}
+
+/// The sources of [`live_sources`], kept while the pipeline runs: the list may change before
+/// Apply, a volume still reaches its source.
+pub fn mixed(live: &settings::Live) -> Vec<Mixed> {
+    live_sources(live)
+        .map(|recorded| match recorded {
+            Recorded::System => Mixed::System,
+            Recorded::Source(source) => Mixed::Source(source.kind, source.id.clone()),
         })
         .collect()
+}
+
+/// The mix's tracks of [`live_sources`], at their volumes; System and the apps summed from parts
+/// as the recording's (`Recorded::parts`).
+pub fn live_tracks(live: &settings::Live) -> Vec<Track> {
+    live_sources(live)
+        .map(|recorded| {
+            let (title, volume) = match recorded {
+                Recorded::System => (crate::recording::SYSTEM_TITLE.to_string(), live.system_volume),
+                Recorded::Source(source) => (source.name.clone(), source.volume),
+            };
+            Track {
+                title,
+                volume: f32::from(volume.min(100)) / 100.0,
+                parts: recorded.parts(),
+            }
+        })
+        .collect()
+}
+
+/// The apps the live's System leaves out (FR-009): `live.exclude`, then the apps with a source of
+/// their own in the live, each once (the recording's rule, its FR-019).
+pub fn live_exclude(live: &settings::Live) -> Vec<String> {
+    crate::recording::exclude_keys(&live.exclude, &live.sources)
 }
 
 /// The live pipeline's plan (contracts/live.md "crates/record additions"): the source's size and
@@ -1239,7 +1273,7 @@ mod tests {
     }
 
     #[test]
-    fn the_live_mixes_its_inputs_at_their_volumes() {
+    fn the_live_mixes_system_its_inputs_and_apps_at_their_volumes() {
         use settings::{AudioSource, AudioSourceKind};
         let source = |kind, id: &str, volume| AudioSource {
             kind,
@@ -1247,23 +1281,48 @@ mod tests {
             name: id.to_uppercase(),
             volume,
         };
-        let live = settings::Live {
+        let mut live = settings::Live {
+            system: true,
+            system_volume: 70,
+            exclude: vec!["discord".into(), "game".into()],
             sources: vec![
                 source(AudioSourceKind::Input, "card", 100),
-                source(AudioSourceKind::App, "discord.exe", 80),
+                source(AudioSourceKind::App, "game", 80),
                 source(AudioSourceKind::Input, "mic", 50),
             ],
             ..settings::Live::default()
         };
-        let ids: Vec<_> = live_inputs(&live).map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["card", "mic"]);
-        let tracks = live_tracks(&live);
-        assert_eq!(tracks.len(), 2);
         assert_eq!(
-            (tracks[1].title.as_str(), tracks[1].volume, tracks[1].parts),
-            ("MIC", 0.5, false)
+            mixed(&live),
+            [
+                Mixed::System,
+                Mixed::Source(AudioSourceKind::Input, "card".into()),
+                Mixed::Source(AudioSourceKind::App, "game".into()),
+                Mixed::Source(AudioSourceKind::Input, "mic".into()),
+            ]
         );
-        assert!(live_tracks(&settings::Live::default()).is_empty());
+        let tracks = live_tracks(&live);
+        let summary: Vec<_> = tracks.iter().map(|t| (t.title.as_str(), t.volume, t.parts)).collect();
+        assert_eq!(
+            summary,
+            [
+                (crate::recording::SYSTEM_TITLE, 0.7, platform::audio::SYSTEM_IN_PARTS),
+                ("CARD", 1.0, false),
+                ("GAME", 0.8, true),
+                ("MIC", 0.5, false),
+            ]
+        );
+        // System leaves out the excluded apps and those with a source of their own, each once.
+        assert_eq!(live_exclude(&live), ["discord", "game"]);
+        // System off: the list alone.
+        live.system = false;
+        assert_eq!(live_tracks(&live).len(), 3);
+        assert_eq!(mixed(&live)[0], Mixed::Source(AudioSourceKind::Input, "card".into()));
+        let silent = settings::Live {
+            system: false,
+            ..settings::Live::default()
+        };
+        assert!(live_tracks(&silent).is_empty());
     }
 
     #[test]

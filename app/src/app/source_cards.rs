@@ -435,10 +435,10 @@ impl App {
     /// A window picked in the Stream panel: the live's source until another choice or the app's
     /// end, never saved (FR-007, as recording FR-014).
     fn pick_stream_window(&mut self, index: usize) {
-        let Some(handle) = self.cards.windows.get(index).map(|w| w.handle) else {
+        let Some((handle, key)) = self.cards.windows.get(index).map(|w| (w.handle, w.app.clone())) else {
             return;
         };
-        self.pick_live_window(handle);
+        self.pick_live_window(handle, &key);
         self.show_source_cards();
         self.show_stream_devices();
     }

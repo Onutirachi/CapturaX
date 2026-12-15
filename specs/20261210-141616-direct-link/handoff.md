@@ -17,9 +17,51 @@ complete.** US2 started: T044 (the screen hub's pure core), T045 (the hub in the
 (the live's screen and window source) are done. T047 (the Source tabs) is done: checked on
 CachyOS and Windows, validated by the maintainer and committed. T048 (Quality for a screen or window) is done and committed. T085 (full-rate Windows capture) is
 done: checked with the maintainer on the AOC at 144 Hz (measurements/acceptance.md), validated and
-committed. Next: T049.
+committed. T049 (per-app sound for the live) is done: checked on CachyOS by the agent and on
+Windows by the maintainer (two apps, volumes, the ezcap's input, Discord off), validated and
+committed. Next: T050.
 
-## Done in this session (2026-12-14, US2: T085)
+## Done in this session (2026-12-14, US2: T049)
+
+- **Pure**: `stream_panel::audio_view(settings, window)` reads the live's list as a
+  `settings::Recording` (System, volume, sources and `exclude` from `[live]`, or the picked
+  window's list; the known apps from `[[recording.apps]]`), so the Record panel's helpers serve it;
+  `stream_panel::edit_audio` writes an edit back (System, volume and sources to `[live]` or to the
+  window's list, `exclude` to `live.exclude`, the known apps to `recording.apps`);
+  `live_in_effect`; `audio_rows(inputs, known, settings, window)` is
+  `record_panel::list_rows` (new, `audio_rows` calls it). `stream_panel::AudioRows` is gone (the
+  Record panel's is used). live.rs: `live_sources` (System when on, then the list),
+  `Mixed::{System, Source(kind, id)}`, `mixed`, `live_tracks` (System and apps from parts),
+  `live_exclude`; `live_inputs` removed. recording.rs: `exclude_keys(exclude, sources)`.
+  Tests: `the_live_keeps_its_own_list_and_exclusions_and_shares_the_known_apps`,
+  `a_window_makes_its_app_the_lives_only_app_source_unsaved`,
+  `the_live_mixes_system_its_inputs_and_apps_at_their_volumes`, the mix-index test with `Mixed`.
+- **App**: streamer.rs attaches System (`CaptureTarget::System { exclude: live_exclude }`) and
+  apps (`CaptureTarget::App`) through `Sound::record_apps`, inputs as before; `Lives.window_audio`
+  (set by `pick_live_window(handle, app_key)`, dropped by `drop_live_window`, used by
+  `live_settings()`); `Lives.mixed: Vec<Mixed>`; System's volume reaches a running live too.
+  stream_rows.rs: `AudioUi` gains AddApp, TypedApp, InSystem, ExcludedApp, Browse, Picked;
+  `edit_live_audio(listed, edit)`. record_audio.rs: the app watcher runs while the Record or the
+  Stream panel is open; `known_app_lists()` keeps both panels' icons; `audio_source_row`,
+  `app_sheet_row`; `browse_app(panel)` sends the dialog's answer to the panel that asked.
+- **Slint**: `RecordSheet` moved to audio-sheets.slint (record-panel.slint re-exports it);
+  `Stream.sheet` is a `RecordSheet`; `Stream.excluded`, `app-rows`, `app-*` callbacks; the Stream
+  panel's AudioList has Choose apps and **+ Add app**, and its sheet shows Add device, Add app and
+  Choose apps; AudioList's `apps` switch removed (no one turned it off any more). pt-BR: "Apps
+  switched off stay out of the live", "The app's sound joins the live's mix and leaves System.".
+- Checks: 536 app tests, workspace tests, clippy and fmt clean on Windows; build and app tests on
+  CachyOS. **CachyOS run by the agent** (measurements/acceptance.md "per-app sound in the live"):
+  the excluded app is silent (−140 dBFS) and the other heard, an App source joins as its own part.
+  The CachyOS clone holds this session's files copied by tar (not committed): after the commit,
+  `git checkout -- .` there before the next bundle. Config restored from
+  `~/capx/capturax.toml.bak-t049`.
+- **Windows, the maintainer (2026-12-14)**: two apps as their own sources at different volumes,
+  the ezcap's input with them, System with Discord switched off: all as expected; validated.
+  (The release binary must be built with `cargo build --release`: a plain `cargo build` left
+  the old release.) The window's app as the only source was not reported separately; T051's
+  window scenarios cover it again.
+
+## Done in the session before (2026-12-14, US2: T085)
 
 - **Design**: research R21. crates/platform/src/windows/gpu_capture.rs is our own Windows
   Graphics Capture (`platform::capture::GpuCapture`, `GpuTarget`): a D3D11 device of the default
@@ -1042,10 +1084,9 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T049 (per-app sound for the live). The maintainer's friend with the iPhone is available
-   for T052's delay measurements when US2 gets there. The real ezcap's live on CachyOS is checked at the start of
-   T076 (tasks.md), the next time the card is there.
-2. Before the next CachyOS build: in its clone `git checkout -- .`, delete the untracked
-   `app/src/app/source_cards.rs`, `app/src/app/source_portal.rs` and
-   `app/ui/components/source-cards.slint`, `git reset -q` (the staged deletions) and
-   `git stash drop` (T084's copies, committed since), then the bundle and `git pull` as usual.
+1. T050 (View in preview for the live). The maintainer's friend with the iPhone is available for
+   T052's delay measurements when US2 gets there. The real ezcap's live on CachyOS is checked at
+   the start of T076 (tasks.md), the next time the card is there.
+2. Before the next CachyOS build: in its clone `git checkout -- .` (T049's copies), then the
+   bundle, `git fetch /tmp/capturax.bundle feat/20261210-141616-direct-link` and
+   `git merge --ff-only FETCH_HEAD` (the clone has no upstream, `git pull` fails).

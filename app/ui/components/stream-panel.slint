@@ -14,7 +14,7 @@ import { Tag } from "tag.slint";
 import { Rows, Row, Tabs } from "panel-rows.slint";
 import { RecordDevice, DeviceRow } from "device-rows.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
-import { AudioSheet, AudioSheetRow } from "audio-sheets.slint";
+import { AudioSheet, AudioSheetRow, RecordSheet } from "audio-sheets.slint";
 import { QualityRow, MbpsField } from "quality-rows.slint";
 import { MenuItem } from "menu.slint";
 import { Select } from "select.slint";
@@ -78,24 +78,36 @@ export global Stream {
     callback cast-picked();
     // The category or the Source tab changed: Rust starts or stops the cards' lists and images.
     callback source-view-changed();
-    // The Audio category (FR-009), set by Rust from `[live]` (app/src/stream_panel.rs): System's
-    // switch and volume, the added sources, the **Add device** sheet's rows (every input), `no-inputs`
-    // and `sources-full` (8 counting System). The controls only ask: Rust saves each change and
-    // sets these again. Volumes reach a live at once; the rest waits for Apply (US4).
+    // The Audio category (FR-009), the Record panel's list, set by Rust from `[live]` (app/src/
+    // stream_panel.rs): System's switch, volume and excluded apps' names ("Discord", empty for
+    // none), the added sources, the rows of the **Add device** sheet (every input) and of the
+    // **Add app** and Choose apps sheets (the known apps), `no-inputs` and `sources-full` (8
+    // counting System). The controls only ask: Rust saves each change and sets these again.
+    // Volumes reach a live at once; the rest waits for Apply (US4).
     in-out property <bool> system: true;
     in-out property <int> system-volume: 100;
+    in-out property <string> excluded;
     in-out property <[RecordAudioSource]> audio-sources;
     in-out property <[AudioSheetRow]> input-rows;
+    in-out property <[AudioSheetRow]> app-rows;
     in-out property <bool> no-inputs;
     in-out property <bool> sources-full;
-    // The **Add device** sheet shows over the Audio category; Rust closes it when the panel closes.
-    in-out property <bool> sheet;
+    // The sheet shown over the Audio category; closed when the panel closes and on Escape.
+    in-out property <RecordSheet> sheet: RecordSheet.none;
     callback system-toggled(bool);
     callback system-volume-changed(int);
     callback source-volume-changed(int, int);
     callback source-removed(int);
     callback source-moved(int, int);
+    // A row of the Add device or Add app sheet was clicked: added, or removed when in the list.
     callback input-added(int);
+    callback app-added(int);
+    // Add app's field: an executable name or path; Browse… opens the system's file dialog.
+    callback app-typed(string);
+    callback app-browse();
+    // Choose apps' switch on a row of `app-rows`, and its field's app (joins switched off).
+    callback app-switched(int, bool);
+    callback app-excluded(string);
     // The Quality category (FR-010), set by Rust (app/src/stream_panel.rs): the source's name (a
     // device's, a screen's model or a window's title; with `quality-number` above 0 "Screen N";
     // `quality-kind` 1 "Screen", 2 "Window" when it has no name, -1 "No source to stream"), the
@@ -329,12 +341,13 @@ export component StreamPanel inherits PanelShell {
         y: root.content-y;
         width: root.content-width;
         height: root.area-height;
-        // Hidden under the sheet, so its controls leave the focus order.
-        visible: Stream.category == StreamCategory.audio && !Stream.sheet;
+        // Hidden under a sheet, so its controls leave the focus order.
+        visible: Stream.category == StreamCategory.audio && Stream.sheet == RecordSheet.none;
 
         property <length> slider: self.width < AudioRow.narrow-below ? AudioRow.narrow-slider : AudioRow.slider;
 
-        // System, the added sources, **+ Add device** (FR-009); the list scrolls when taller.
+        // System with Choose apps, the added sources, **+ Add device** and **+ Add app** (FR-009);
+        // the list scrolls when taller.
         Flickable {
             width: parent.width;
             height: parent.height;
@@ -345,18 +358,20 @@ export component StreamPanel inherits PanelShell {
             audio-list := AudioList {
                 slider: audio-area.slider;
                 tracks: false;
-                apps: false;
                 system: Stream.system;
                 system-volume: Stream.system-volume;
+                excluded: Stream.excluded;
                 sources: Stream.audio-sources;
                 sources-full: Stream.sources-full;
                 no-inputs: Stream.no-inputs;
                 system-toggled(on) => { Stream.system-toggled(on); }
                 system-volume-changed(value) => { Stream.system-volume-changed(value); }
+                choose-apps => { Stream.sheet = RecordSheet.choose; }
                 source-volume-changed(index, value) => { Stream.source-volume-changed(index, value); }
                 source-removed(index) => { Stream.source-removed(index); }
                 source-moved(from, to) => { Stream.source-moved(from, to); }
-                add-device => { Stream.sheet = true; }
+                add-device => { Stream.sheet = RecordSheet.devices; }
+                add-app => { Stream.sheet = RecordSheet.apps; }
             }
         }
     }
@@ -657,30 +672,51 @@ export component StreamPanel inherits PanelShell {
         }
     }
 
-    // **Add device** over the Audio category (FR-009): every input of the computer, a click adds
-    // or takes it out.
-    if Stream.category == StreamCategory.audio && Stream.sheet: AudioSheet {
+    // The sheets over the Audio category (FR-009, as the Record panel's): **Add device** (every
+    // input of the computer), **Add app** and Choose apps (the known apps); a click adds or takes
+    // a source out, a switch puts an app in or out of System. Never locked (FR-006).
+    if Stream.category == StreamCategory.audio && Stream.sheet != RecordSheet.none: AudioSheet {
         x: 0;
         y: 0;
         width: root.content-width;
         height: root.height;
         top: root.content-y;
         footer-height: root.footer-height;
-        heading: @tr("Add device");
-        line: @tr("The computer's audio inputs, in the live's mix.");
-        rows: Stream.input-rows;
+        heading: Stream.sheet == RecordSheet.devices ? @tr("Add device")
+            : Stream.sheet == RecordSheet.choose ? @tr("Apps in system audio") : @tr("Add app");
+        line: Stream.sheet == RecordSheet.devices ? @tr("The computer's audio inputs, in the live's mix.")
+            : Stream.sheet == RecordSheet.choose ? @tr("Apps switched off stay out of the live")
+            : @tr("The app's sound joins the live's mix and leaves System.");
+        rows: Stream.sheet == RecordSheet.devices ? Stream.input-rows : Stream.app-rows;
         corner: root.radius;
         full: Stream.sources-full;
+        field: Stream.sheet != RecordSheet.devices;
+        switches: Stream.sheet == RecordSheet.choose;
         init => { self.focus(); }
-        picked(index) => { Stream.input-added(index); }
-        done => { Stream.sheet = false; }
+        picked(index) => {
+            if (Stream.sheet == RecordSheet.devices) {
+                Stream.input-added(index);
+            } else {
+                Stream.app-added(index);
+            }
+        }
+        switched(index, on) => { Stream.app-switched(index, on); }
+        typed(text) => {
+            if (Stream.sheet == RecordSheet.choose) {
+                Stream.app-excluded(text);
+            } else {
+                Stream.app-typed(text);
+            }
+        }
+        browse => { Stream.app-browse(); }
+        done => { Stream.sheet = RecordSheet.none; }
     }
 
     // The footer (FR-004): Go live at the right when idle; during a live the red LIVE tag, the
-    // time and an eye with the viewers at the left, Stop at the right. Under the sheet it hides,
+    // time and an eye with the viewers at the left, Stop at the right. Under a sheet it hides,
     // so its buttons leave the focus order.
     HorizontalLayout {
-        visible: !Stream.sheet || Stream.category != StreamCategory.audio;
+        visible: Stream.sheet == RecordSheet.none || Stream.category != StreamCategory.audio;
         x: 0;
         y: root.height - root.footer-height;
         width: root.content-width;

@@ -420,13 +420,18 @@ pub fn system_index(settings: &settings::Recording) -> Option<usize> {
 /// The apps System leaves out (FR-019): the excluded keys, then the keys of the apps with a
 /// source of their own, each once.
 pub fn system_exclude(settings: &settings::Recording) -> Vec<String> {
-    let own = settings
-        .sources
+    exclude_keys(&settings.exclude, &settings.sources)
+}
+
+/// The keys System leaves out of a list: `exclude`, then the keys of the `App` entries of
+/// `sources`, each once (the recording's System, and the live's, direct link FR-009).
+pub fn exclude_keys(exclude: &[String], sources: &[settings::AudioSource]) -> Vec<String> {
+    let own = sources
         .iter()
         .filter(|source| source.kind == settings::AudioSourceKind::App)
         .map(|source| &source.id);
     let mut keys: Vec<String> = Vec::new();
-    for key in settings.exclude.iter().chain(own) {
+    for key in exclude.iter().chain(own) {
         if !keys.contains(key) {
             keys.push(key.clone());
         }

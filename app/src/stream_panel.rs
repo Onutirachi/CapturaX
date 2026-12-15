@@ -5,10 +5,11 @@
 
 use capture::Device;
 use live::links::{Card, Found, Path, Tag, links};
-use settings::{AudioSourceKind, Live, LiveLink, RECORD_SOURCES_LIMIT, RecordSource, Settings};
+use settings::{Live, LiveLink, RecordSource, Recording, Settings};
 
+use crate::live::Mixed;
 use crate::panel_common::{self, DeviceRow};
-use crate::record_panel::{InputChoice, InputRow, SourceRow};
+use crate::record_panel::{self, AudioRows, InputChoice, KnownApp, WindowAudio};
 use crate::recording::ShownName;
 
 /// The **Devices** tab's rows (FR-007): every listed device with the mode the live would open it
@@ -32,47 +33,67 @@ pub fn device_rows(
     })
 }
 
-/// The Audio category (FR-009): the Record panel's list without the Track column and the Mix
-/// (the live has one track, the mix of every source). System's apps and **+ Add app** come with
-/// US2 (T049).
-#[derive(Debug, Clone, PartialEq)]
-pub struct AudioRows {
-    pub system: bool,
-    pub system_volume: u8,
-    /// The added sources in list order (their `track` unused).
-    pub sources: Vec<SourceRow>,
-    /// The **Add device** sheet: every input of the computer, those in the list marked.
-    pub inputs: Vec<InputRow>,
-    /// 8 sources counting System: **+ Add device** is disabled ("Up to 8 sources").
-    pub full: bool,
+/// The live's Audio list read as recording settings, so the Record panel's helpers serve it
+/// (FR-009: the Record panel's list, the live's own): System, its volume and the sources the
+/// live's, or the picked window's while one is (recording FR-018a); Choose apps' exclusions
+/// `live.exclude`; the known apps `[[recording.apps]]`, one list for both panels.
+pub fn audio_view(settings: &Settings, window: Option<&WindowAudio>) -> Recording {
+    let live = &settings.live;
+    let view = Recording {
+        system: live.system,
+        system_volume: live.system_volume,
+        exclude: live.exclude.clone(),
+        sources: live.sources.clone(),
+        apps: settings.recording.apps.clone(),
+        ..Recording::default()
+    };
+    record_panel::audio_in_effect(&view, window)
 }
 
-/// The Audio category's rows from `[live]` and the inputs present now. A source shows the name it
-/// was added with, also while its input is absent.
-pub fn audio_rows(inputs: &[InputChoice], live: &Live) -> AudioRows {
-    AudioRows {
-        system: live.system,
-        system_volume: live.system_volume.min(100),
-        sources: live
-            .sources
-            .iter()
-            .map(|s| SourceRow {
-                id: s.id.clone(),
-                name: s.name.clone(),
-                kind: s.kind,
-                volume: s.volume.min(100),
-                track: 0,
-            })
-            .collect(),
-        inputs: inputs
-            .iter()
-            .map(|input| InputRow {
-                input: input.clone(),
-                listed: panel_common::listed(&live.sources, AudioSourceKind::Input, &input.id),
-            })
-            .collect(),
-        full: live.sources.len() >= RECORD_SOURCES_LIMIT,
+/// Applies an Audio change made on [`audio_view`]: System, its volume and the sources go to
+/// `[live]`, or to the window's list while one is picked (never saved); the exclusions to
+/// `live.exclude`; the known apps to `recording.apps`.
+pub fn edit_audio(settings: &mut Settings, window: Option<&mut WindowAudio>, edit: impl FnOnce(&mut Recording)) {
+    let mut view = audio_view(settings, window.as_deref());
+    edit(&mut view);
+    match window {
+        Some(window) => {
+            window.system = view.system;
+            window.system_volume = view.system_volume;
+            window.sources = view.sources;
+        }
+        None => {
+            settings.live.system = view.system;
+            settings.live.system_volume = view.system_volume;
+            settings.live.sources = view.sources;
+        }
     }
+    settings.live.exclude = view.exclude;
+    settings.recording.apps = view.apps;
+}
+
+/// The live settings in effect: the saved ones, with the window's list in place of System and
+/// the sources while a window is picked (FR-009, recording FR-018a).
+pub fn live_in_effect(live: &Live, window: Option<&WindowAudio>) -> Live {
+    let mut live = live.clone();
+    if let Some(window) = window {
+        live.system = window.system;
+        live.system_volume = window.system_volume;
+        live.sources.clone_from(&window.sources);
+    }
+    live
+}
+
+/// The Audio category's rows (FR-009): the Record panel's ([`record_panel::list_rows`]) from
+/// [`audio_view`]; the panel shows no Track column and no Mix (the live has one track, the mix of
+/// every source), so the rows' tracks go unused.
+pub fn audio_rows(
+    inputs: &[InputChoice],
+    known: &[KnownApp],
+    settings: &Settings,
+    window: Option<&WindowAudio>,
+) -> AudioRows {
+    record_panel::list_rows(inputs, known, &audio_view(settings, window))
 }
 
 /// The first time (US1 #1): the input the preview plays with its device (`paired`, its name
@@ -90,10 +111,10 @@ pub fn add_paired(live: &mut Live, paired: Option<&str>, inputs: &[InputChoice])
     true
 }
 
-/// The index in the live's mix of the source `id` (an input), from the inputs the running
-/// pipeline was built with; None when it is not in it (added since: it waits for Apply).
-pub fn mix_index(mixed: &[String], id: &str) -> Option<usize> {
-    mixed.iter().position(|mixed| mixed == id)
+/// The index in the live's mix of `source`, from the sources the running pipeline was built with;
+/// None when it is not in it (added since: it waits for Apply).
+pub fn mix_index(mixed: &[Mixed], source: &Mixed) -> Option<usize> {
+    mixed.iter().position(|mixed| mixed == source)
 }
 
 /// The source the live's Resolution and FPS start from (FR-010).
@@ -460,6 +481,14 @@ mod tests {
         }
     }
 
+    /// `[live]` as the only settings changed.
+    fn with_live(live: Live) -> Settings {
+        Settings {
+            live,
+            ..Settings::default()
+        }
+    }
+
     #[test]
     fn the_paired_input_joins_the_list_once() {
         let inputs = [input("mic", "Microphone"), input("card", "HDMI (ezcap)")];
@@ -470,7 +499,7 @@ mod tests {
         assert!(!live.paired_added && live.sources.is_empty());
         assert!(add_paired(&mut live, Some("card"), &inputs));
         assert!(live.paired_added);
-        let rows = audio_rows(&inputs, &live);
+        let rows = audio_rows(&inputs, &[], &with_live(live.clone()), None);
         assert_eq!(rows.sources.len(), 1);
         assert_eq!(
             (rows.sources[0].id.as_str(), rows.sources[0].name.as_str()),
@@ -487,22 +516,108 @@ mod tests {
     #[test]
     fn the_list_is_full_at_eight_sources_counting_system() {
         let mut live = Live::default();
-        for n in 0..RECORD_SOURCES_LIMIT {
+        for n in 0..settings::RECORD_SOURCES_LIMIT {
             assert!(panel_common::add_input(&mut live.sources, &format!("in{n}"), "In"));
         }
-        assert!(audio_rows(&[], &live).full);
+        assert!(audio_rows(&[], &[], &with_live(live.clone()), None).full);
         assert!(!panel_common::add_input(&mut live.sources, "more", "In"));
         live.system = false;
         live.system_volume = 140;
-        let rows = audio_rows(&[], &live);
+        let rows = audio_rows(&[], &[], &with_live(live), None);
         assert!(!rows.system && rows.system_volume == 100);
     }
 
     #[test]
     fn a_source_added_since_the_start_has_no_mix_index() {
-        let mixed = ["card".to_string(), "mic".to_string()];
-        assert_eq!(mix_index(&mixed, "mic"), Some(1));
-        assert_eq!(mix_index(&mixed, "new"), None);
+        use settings::AudioSourceKind::{App, Input};
+        let mixed = [
+            Mixed::System,
+            Mixed::Source(Input, "card".into()),
+            Mixed::Source(App, "spotify".into()),
+        ];
+        assert_eq!(mix_index(&mixed, &Mixed::System), Some(0));
+        assert_eq!(mix_index(&mixed, &Mixed::Source(App, "spotify".into())), Some(2));
+        // The same id as another kind is another source.
+        assert_eq!(mix_index(&mixed, &Mixed::Source(Input, "spotify".into())), None);
+        assert_eq!(mix_index(&mixed, &Mixed::Source(Input, "new".into())), None);
+    }
+
+    #[test]
+    fn the_live_keeps_its_own_list_and_exclusions_and_shares_the_known_apps() {
+        use crate::record_panel::{AppChoice, add_app, exclude_app, set_in_system};
+        let app = |key: &str, name: &str| AppChoice {
+            key: key.into(),
+            name: name.into(),
+        };
+        let mut settings = Settings::default();
+        settings.recording.exclude = vec!["spotify".into()];
+        edit_audio(&mut settings, None, |r| {
+            exclude_app(r, &app("discord", "Discord"));
+            add_app(r, &app("game", "Game"));
+        });
+        // The live's own: Discord out of its System, Game a source of its own.
+        assert_eq!(settings.live.exclude, ["discord"]);
+        assert_eq!(settings.live.sources.len(), 1);
+        assert_eq!(settings.live.sources[0].id, "game");
+        // The recording's stays as it was; the known apps are one list.
+        assert_eq!(settings.recording.exclude, ["spotify"]);
+        assert!(settings.recording.sources.is_empty());
+        assert_eq!(settings.recording.apps.len(), 1);
+        assert_eq!(settings.recording.apps[0].key, "discord");
+        let rows = audio_rows(&[], &[], &settings, None);
+        assert_eq!(rows.excluded, "Discord");
+        // Switched back on in Choose apps.
+        edit_audio(&mut settings, None, |r| {
+            set_in_system(r, "discord", true);
+        });
+        assert!(settings.live.exclude.is_empty());
+        assert_eq!(settings.recording.apps.len(), 1);
+    }
+
+    #[test]
+    fn a_window_makes_its_app_the_lives_only_app_source_unsaved() {
+        use crate::record_panel::{InputChoice, add_input, exclude_app, window_audio};
+        let mut settings = Settings::default();
+        settings.live.system_volume = 70;
+        panel_common::add_input(&mut settings.live.sources, "mic", "Microphone");
+        let mut window = window_audio(&audio_view(&settings, None), "game", Some("Game")).expect("a list");
+        let live = live_in_effect(&settings.live, Some(&window));
+        assert!(!live.system);
+        assert_eq!(live.system_volume, 70);
+        assert_eq!(live.sources.len(), 1);
+        assert_eq!(
+            (live.sources[0].kind, live.sources[0].id.as_str()),
+            (settings::AudioSourceKind::App, "game")
+        );
+        // Edits go to the window's list; the exclusions are still the saved ones.
+        edit_audio(&mut settings, Some(&mut window), |r| {
+            add_input(
+                r,
+                &InputChoice {
+                    id: "card".into(),
+                    name: "HDMI".into(),
+                },
+            );
+            exclude_app(
+                r,
+                &crate::record_panel::AppChoice {
+                    key: "discord".into(),
+                    name: "Discord".into(),
+                },
+            );
+        });
+        assert_eq!(window.sources.len(), 2);
+        assert_eq!(settings.live.sources.len(), 1);
+        assert_eq!(settings.live.sources[0].id, "mic");
+        assert!(settings.live.system);
+        assert_eq!(settings.live.exclude, ["discord"]);
+        let rows = audio_rows(&[], &[], &settings, Some(&window));
+        assert_eq!(
+            rows.sources.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["game", "card"]
+        );
+        // Without the window, the saved list again.
+        assert_eq!(live_in_effect(&settings.live, None).sources.len(), 1);
     }
 
     #[test]

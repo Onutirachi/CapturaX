@@ -80,3 +80,22 @@ before) or, for the capture alone, `crates/platform/examples/full_rate.rs`. Targ
   dropped when the screen's refresh drifts across the output's slots (up to 20 a second).
 - Not measured: a window recording (the window's capture path is the live's, measured above);
   left to T051's window scenarios.
+
+## CachyOS (RTX 3050, KDE Plasma Wayland), 2026-12-14: per-app sound in the live (T049, the agent over SSH)
+
+Simulated capture device (as T043), two apps playing into a test null sink: `paplay` (binary
+`pacat`, so its key is `pacat`) a 1 kHz tone and `gst-launch-1.0` a 3 kHz tone. Go live by
+clicks, a headless viewer on the PC itself for 20 s, the stream's audio decoded and each tone's
+level measured per second (`~/capx/t049.sh`, `t049-tones.py`; copies in `target/t049/`).
+
+| Run | `[live]` Audio | 1 kHz (pacat) | 3 kHz (gst) |
+|---|---|---|---|
+| A | System on, `exclude = ["pacat"]` | −140 dBFS (silence) every second | −10 dBFS |
+| B | System on, `exclude = ["gst-launch-1.0"]`; `pacat` an App source | −21 dBFS | −115 dBFS (silence) |
+| C | System off, no sources | no audio track (as before T049) | — |
+
+- B's log: System's capture leaves out `["gst-launch-1.0", "pacat"]` (the excluded app and the
+  one with its own source), the App source joins as a part (`record tap 2: part 1 joined`).
+- `[live]` lines: `tapdrop=0`, `skips=0`, `audio=mix,"System":1.0`.
+- A first run with `exclude = ["paplay"]` let the tone through: the key is the binary's name
+  (`pacat`), which Choose apps lists; a mistake of the test, not of the app.

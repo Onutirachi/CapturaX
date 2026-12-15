@@ -885,6 +885,12 @@ msgstr "IP ou nome, ex.: eu.duckdns.org"
 msgid "The computer's audio inputs, in the live's mix."
 msgstr "Entradas de áudio do computador, na mixagem da transmissão."
 
+msgid "Apps switched off stay out of the live"
+msgstr "Os desligados ficam fora da transmissão"
+
+msgid "The app's sound joins the live's mix and leaves System."
+msgstr "O som do app entra na mixagem da transmissão e sai do Sistema."
+
 msgid "≈ {} Mbps/viewer"
 msgstr "≈ {} Mbps/espectador"
 

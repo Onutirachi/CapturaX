@@ -6,12 +6,13 @@
 use slint::{ComponentHandle, Global};
 
 use super::{App, UserEvent, streamer::StreamUi};
+use crate::live::Mixed;
 use crate::panel_common::Panel;
 use crate::panel_common::{self, DeviceRow};
-use crate::record_panel::InputChoice;
+use crate::record_panel::{self, AudioRows, InputChoice};
 use crate::recording::{self, ShownName, VideoChoice};
-use crate::stream_panel::{self, AudioRows, QualityFrom, QualityRows, QualitySource};
-use crate::ui::{AudioSheetRow, MenuItem, RecordAudioSource, RecordDevice, Stream, Texts, Ui};
+use crate::stream_panel::{self, QualityFrom, QualityRows, QualitySource};
+use crate::ui::{AudioSheetRow, MenuItem, RecordDevice, RecordSheet, Stream, Texts, Ui};
 
 /// The rows last shown, whose picks index them.
 #[derive(Default)]
@@ -19,6 +20,13 @@ pub struct StreamRows {
     devices: Option<Vec<DeviceRow>>,
     audio: Option<AudioRows>,
     quality: Option<QualityRows>,
+}
+
+impl StreamRows {
+    /// The Audio rows are shown again at the next show (an app's icon changed).
+    pub(super) fn forget_audio(&mut self) {
+        self.audio = None;
+    }
 }
 
 /// A choice in the Quality category (FR-010).
@@ -33,8 +41,9 @@ pub enum QualityUi {
     Mbps(String),
 }
 
-/// A change asked in the Audio category (FR-009).
-#[derive(Debug, Clone, Copy)]
+/// A change asked in the Audio category (FR-009), as the Record panel's (recording FR-016 to
+/// FR-020).
+#[derive(Debug, Clone)]
 pub enum AudioUi {
     System(bool),
     SystemVolume(u8),
@@ -44,6 +53,18 @@ pub enum AudioUi {
     Move(usize, usize),
     /// A row of the Add device sheet: added, or taken out when in the list.
     AddInput(usize),
+    /// A row of the Add app sheet, as `AddInput`.
+    AddApp(usize),
+    /// Add app's field: an executable name or path.
+    TypedApp(String),
+    /// Choose apps' switch on a row of the apps: on = in System.
+    InSystem(usize, bool),
+    /// Choose apps' field: the app joins switched off.
+    ExcludedApp(String),
+    /// Browse… in Add app or Choose apps: the dialog opens.
+    Browse,
+    /// The dialog's answer: the executable picked, None when cancelled.
+    Picked(Option<std::path::PathBuf>),
 }
 
 /// The Audio category's callbacks; a moved row moves in the shown list at once, so the dropped
@@ -84,6 +105,24 @@ pub(super) fn bind_audio(stream: &Stream<'_>, ui: &Ui, send: impl Fn(UserEvent) 
             audio(&on, AudioUi::AddInput(index));
         }
     });
+    let on = send.clone();
+    stream.on_app_added(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            audio(&on, AudioUi::AddApp(index));
+        }
+    });
+    let on = send.clone();
+    stream.on_app_typed(move |text| audio(&on, AudioUi::TypedApp(text.into())));
+    let on = send.clone();
+    stream.on_app_browse(move || audio(&on, AudioUi::Browse));
+    let on = send.clone();
+    stream.on_app_switched(move |index, on_| {
+        if let Ok(index) = usize::try_from(index) {
+            audio(&on, AudioUi::InSystem(index, on_));
+        }
+    });
+    let on = send.clone();
+    stream.on_app_excluded(move |text| audio(&on, AudioUi::ExcludedApp(text.into())));
     let quality = move |send: &dyn Fn(UserEvent), ui: QualityUi| send(UserEvent::StreamUi(StreamUi::Quality(ui)));
     let on = send.clone();
     stream.on_quality_resolution_picked(move |index| {
@@ -146,7 +185,7 @@ impl App {
             return;
         };
         let device = panel_common::device_choice(&id, self.previews_device());
-        self.lives.window = None;
+        self.drop_live_window();
         self.store.update(|s| {
             s.live.source = settings::RecordSource::Device;
             s.live.device = device;
@@ -355,26 +394,27 @@ impl App {
                 self.store.update(|s| s.live = live);
             }
         }
-        let rows = stream_panel::audio_rows(&inputs, &self.store.get().live);
+        let (_, known) = self.known_app_lists();
+        let settings = self.store.get();
+        let rows = stream_panel::audio_rows(&inputs, &known, &settings, self.lives.window_audio.as_ref());
         if self.stream_rows.audio.as_ref() == Some(&rows) {
             return;
         }
         let stream = Stream::get(&self.ui.app);
         stream.set_system(rows.system);
         stream.set_system_volume(i32::from(rows.system_volume));
+        stream.set_excluded(rows.excluded.as_str().into());
         stream.set_sources_full(rows.full);
         stream.set_no_inputs(rows.inputs.is_empty());
         crate::ui::sync_rows(
             &stream.get_audio_sources(),
-            rows.sources
-                .iter()
-                .map(|s| RecordAudioSource {
-                    name: s.name.as_str().into(),
-                    volume: i32::from(s.volume),
-                    ..Default::default()
-                })
-                .collect(),
+            rows.sources.iter().map(|s| self.audio_source_row(s)).collect(),
             |m| stream.set_audio_sources(m),
+        );
+        crate::ui::sync_rows(
+            &stream.get_app_rows(),
+            rows.apps.iter().map(|r| self.app_sheet_row(r)).collect(),
+            |m| stream.set_app_rows(m),
         );
         crate::ui::sync_rows(
             &stream.get_input_rows(),
@@ -397,59 +437,133 @@ impl App {
     /// (FR-006). A volume also reaches a running live at once (FR-009); the rest waits for Apply.
     /// Any edit of the list counts as the user's: the paired input is not added by itself after.
     pub(super) fn stream_audio_ui(&mut self, ui: AudioUi) {
+        use record_panel as list;
         match ui {
-            AudioUi::System(on) => self.edit_live_audio(|l| l.system = on),
-            AudioUi::SystemVolume(volume) => self.edit_live_audio(|l| l.system_volume = volume.min(100)),
+            AudioUi::System(on) => self.edit_live_audio(false, |r| r.system = on),
+            AudioUi::SystemVolume(volume) => {
+                let volume = volume.min(100);
+                self.edit_live_audio(false, |r| r.system_volume = volume);
+                self.live_volume(&Mixed::System, volume);
+            }
             AudioUi::Volume(index, volume) => {
                 let volume = volume.min(100);
-                let mut id = None;
-                self.edit_live_audio(|l| {
-                    if let Some(source) = l.sources.get_mut(index) {
-                        source.volume = volume;
-                        id = Some(source.id.clone());
+                let mut source = None;
+                self.edit_live_audio(false, |r| {
+                    if let Some(s) = r.sources.get_mut(index) {
+                        s.volume = volume;
+                        source = Some(Mixed::Source(s.kind, s.id.clone()));
                     }
                 });
-                let mixed = id.and_then(|id| stream_panel::mix_index(&self.lives.mixed, &id));
-                if let (Some(mixed), Some(recorder)) = (mixed, self.live_recorder()) {
-                    recorder.set_volume(mixed, f32::from(volume) / 100.0);
+                if let Some(source) = source {
+                    self.live_volume(&source, volume);
                 }
             }
-            AudioUi::Remove(index) => self.edit_live_audio(|l| {
-                panel_common::remove_source(&mut l.sources, index);
-                l.paired_added = true;
+            AudioUi::Remove(index) => self.edit_live_audio(true, |r| {
+                list::remove_source(r, index);
             }),
-            AudioUi::Move(from, to) => self.edit_live_audio(|l| {
-                panel_common::move_source(&mut l.sources, from, to);
+            AudioUi::Move(from, to) => self.edit_live_audio(false, |r| {
+                list::move_source(r, from, to);
             }),
             AudioUi::AddInput(index) => {
                 let Some(row) = self.stream_rows.audio.as_ref().and_then(|rows| rows.inputs.get(index)) else {
                     return;
                 };
                 let (input, listed) = (row.input.clone(), row.listed);
-                self.edit_live_audio(|l| {
+                self.edit_live_audio(true, |r| {
                     if listed {
-                        panel_common::remove_listed(&mut l.sources, settings::AudioSourceKind::Input, &input.id);
+                        list::remove_listed(r, settings::AudioSourceKind::Input, &input.id);
                     } else {
-                        panel_common::add_input(&mut l.sources, &input.id, &input.name);
+                        list::add_input(r, &input);
                     }
-                    l.paired_added = true;
                 });
+            }
+            AudioUi::AddApp(index) => {
+                let Some(row) = self.stream_rows.audio.as_ref().and_then(|rows| rows.apps.get(index)) else {
+                    return;
+                };
+                let (app, listed) = (row.app.clone(), row.own_track);
+                self.edit_live_audio(true, |r| {
+                    if listed {
+                        list::remove_listed(r, settings::AudioSourceKind::App, &app.key);
+                    } else {
+                        list::add_app(r, &app);
+                    }
+                });
+            }
+            AudioUi::TypedApp(text) => {
+                if let Some(app) = super::record_audio::typed_app(&text) {
+                    self.edit_live_audio(true, |r| {
+                        list::add_app(r, &app);
+                    });
+                }
+            }
+            AudioUi::InSystem(index, on) => {
+                let Some(row) = self.stream_rows.audio.as_ref().and_then(|rows| rows.apps.get(index)) else {
+                    return;
+                };
+                let key = row.app.key.clone();
+                self.edit_live_audio(false, |r| {
+                    list::set_in_system(r, &key, on);
+                });
+            }
+            AudioUi::ExcludedApp(text) => {
+                if let Some(app) = super::record_audio::typed_app(&text) {
+                    self.edit_live_audio(false, |r| {
+                        list::exclude_app(r, &app);
+                    });
+                }
+            }
+            AudioUi::Browse => self.browse_app(Panel::Stream),
+            AudioUi::Picked(picked) => {
+                self.app_dialog_closed();
+                let Some(app) = picked.and_then(|path| super::record_audio::typed_app(&path.to_string_lossy())) else {
+                    return;
+                };
+                // The sheet that opened the dialog: Choose apps excludes, Add app adds.
+                if Stream::get(&self.ui.app).get_sheet() == RecordSheet::Choose {
+                    self.edit_live_audio(false, |r| {
+                        list::exclude_app(r, &app);
+                    });
+                } else {
+                    self.edit_live_audio(true, |r| {
+                        list::add_app(r, &app);
+                    });
+                }
             }
         }
     }
 
-    fn edit_live_audio(&mut self, edit: impl FnOnce(&mut settings::Live)) {
-        self.store.update(|s| edit(&mut s.live));
+    /// An Audio change made on the live's list (`stream_panel::edit_audio`): saved in `[live]`,
+    /// or while a window is picked made to its own list (FR-009, recording FR-018a). `listed`:
+    /// the user edited the list, so the paired input is not added by itself after (US1 #1).
+    fn edit_live_audio(&mut self, listed: bool, edit: impl FnOnce(&mut settings::Recording)) {
+        let window = self.lives.window_audio.as_mut();
+        let saved_list = window.is_none();
+        self.store.update(|s| {
+            stream_panel::edit_audio(s, window, edit);
+            if listed && saved_list {
+                s.live.paired_added = true;
+            }
+        });
         self.show_stream_audio();
     }
 
-    /// Escape over the Add device sheet closes the sheet, not the panel. True when it did.
+    /// A volume reaches the running live at once (FR-009, D8), when the source is in its mix.
+    fn live_volume(&self, source: &Mixed, volume: u8) {
+        let index = stream_panel::mix_index(&self.lives.mixed, source);
+        if let (Some(index), Some(recorder)) = (index, self.live_recorder()) {
+            recorder.set_volume(index, f32::from(volume) / 100.0);
+        }
+    }
+
+    /// Escape over a sheet of the Audio category closes the sheet, not the panel. True when it
+    /// did.
     pub(super) fn close_stream_sheet(&mut self) -> bool {
         let stream = Stream::get(&self.ui.app);
-        if !self.ui.app.get_stream_open() || !stream.get_sheet() {
+        if !self.ui.app.get_stream_open() || stream.get_sheet() == RecordSheet::None {
             return false;
         }
-        stream.set_sheet(false);
+        stream.set_sheet(RecordSheet::None);
         self.request_redraw();
         true
     }

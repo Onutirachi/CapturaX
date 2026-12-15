@@ -179,7 +179,7 @@ component VolumeControl inherits HorizontalLayout {
 }
 
 // System, the Audio list's first row (FR-016): its icon, its name and the line "Except <apps>"
-// or "Off", the apps button (Choose apps, when `apps`), its volume (disabled while off) and its
+// or "Off", the apps button (Choose apps), its volume (disabled while off) and its
 // switch (locked while `locked`).
 component SystemRow inherits Row {
     in property <length> slider: AudioRow.slider;
@@ -189,7 +189,6 @@ component SystemRow inherits Row {
     in property <int> volume;
     in property <string> excluded;
     in property <bool> locked;
-    in property <bool> apps: true;
     callback toggled(bool);
     callback volume-changed(int);
     callback choose-apps();
@@ -242,7 +241,7 @@ component SystemRow inherits Row {
             }
         }
 
-        if root.apps: VerticalLayout {
+        VerticalLayout {
             alignment: center;
 
             IconButton {
@@ -730,12 +729,11 @@ component AddButton inherits Rectangle {
     }
 }
 
-// The Add buttons under the last source (**+ Add app** when `apps`).
+// The Add buttons under the last source: **+ Add device** and **+ Add app**.
 component AddRow inherits HorizontalLayout {
     in property <bool> locked;
     in property <bool> full;
     in property <bool> no-inputs;
-    in property <bool> apps: true;
     callback add-device();
     callback add-app();
 
@@ -756,7 +754,7 @@ component AddRow inherits HorizontalLayout {
         }
     }
 
-    if root.apps: VerticalLayout {
+    VerticalLayout {
         alignment: center;
 
         AddButton {
@@ -786,8 +784,6 @@ export component AudioList inherits VerticalLayout {
     in property <int> system-volume;
     in property <int> system-track;
     in property <string> excluded;
-    // System's Choose apps button and **+ Add app** (the live gets them in its US2).
-    in property <bool> apps: true;
     in property <[RecordAudioSource]> sources;
     in property <bool> sources-full;
     in property <bool> no-inputs;
@@ -818,7 +814,6 @@ export component AudioList inherits VerticalLayout {
         volume: root.system-volume;
         excluded: root.excluded;
         locked: root.locked;
-        apps: root.apps;
         toggled(on) => { root.system-toggled(on); }
         volume-changed(value) => { root.system-volume-changed(value); }
         choose-apps => { root.choose-apps(); }
@@ -838,7 +833,6 @@ export component AudioList inherits VerticalLayout {
         locked: root.locked;
         full: root.sources-full;
         no-inputs: root.no-inputs;
-        apps: root.apps;
         add-device => { root.add-device(); }
         add-app => { root.add-app(); }
     }

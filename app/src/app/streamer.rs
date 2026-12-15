@@ -6,12 +6,15 @@
 //! The sources attach through [`App::live_source`] and [`App::attach_live_sources`], the live's
 //! source-attach hook: a device (T030, app/src/app/live_device.rs), a screen, window or portal
 //! cast (T046, app/src/app/screen_source.rs as the screen hub's `Live` consumer) and the `Input`
-//! sources of `live.sources` through the input hub (T030); System and the apps come with T049.
+//! sources of `live.sources` through the input hub (T030), System and the apps through captures of
+//! their own (T049), as the recording's.
 
 use std::time::Instant;
 
 use ::live::server::{BindError, Config, Server, ServerEvent};
+use platform::audio::CaptureTarget;
 use record::pipeline::{RecordError, RecordEvent, Recorder};
+use settings::AudioSourceKind;
 use slint::Global;
 
 use super::device_source::Prepared;
@@ -21,7 +24,7 @@ use super::{App, UserEvent};
 use crate::inputs::TapId;
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
 use crate::notices::EventNotice;
-use crate::recording::{self, SourceVideo, VideoChoice};
+use crate::recording::{self, Recorded, SourceVideo, VideoChoice};
 use crate::screens::Consumer as ScreenConsumer;
 use crate::stats::{LiveClock, LiveSample, RecordPlan};
 use crate::ui::{Category, Prefs, Stream};
@@ -77,13 +80,17 @@ pub struct Lives {
     /// The window picked for the live in this run, never saved (FR-007, recording FR-014); set
     /// by the Source category's Windows tab.
     pub(super) window: Option<u64>,
+    /// The Audio list while that window is picked (FR-009, recording FR-018a): its app alone at
+    /// first; never saved.
+    pub(super) window_audio: Option<crate::record_panel::WindowAudio>,
     /// Where the last Go live was asked: a start that waits for its source comes back with it.
     pub(super) from: GoFrom,
-    /// The live's taps of the Audio list's inputs, with their index in the mix.
+    /// The live's taps of the Audio list's sources (inputs, System, apps), with their index in
+    /// the mix.
     inputs: Vec<(usize, TapId)>,
-    /// The input ids the running pipeline mixes, in mix order: a volume reaches its source by
-    /// id (FR-009); a source added since waits for Apply.
-    pub(super) mixed: Vec<String>,
+    /// The sources the running pipeline mixes, in mix order: a volume reaches its source through
+    /// it (FR-009); a source added since waits for Apply.
+    pub(super) mixed: Vec<live::Mixed>,
     /// The port of the last start, for "Port <n> unavailable." (FR-033).
     port: u16,
     /// Servers stopping on their own thread: the live has ended when none is left.
@@ -199,7 +206,7 @@ impl App {
     /// A screen picked in the Source category's Screens tab (FR-007): saved as the live's
     /// source, the picked window forgotten.
     pub(super) fn pick_live_screen(&mut self, path: &str) {
-        self.lives.window = None;
+        self.drop_live_window();
         self.store.update(|s| {
             s.live.source = settings::RecordSource::Screen;
             s.live.screen = path.to_owned();
@@ -207,11 +214,33 @@ impl App {
     }
 
     /// A window picked in the Windows tab: the live's source for this run, never saved; the saved
-    /// choice becomes the device, so the next run starts on it (FR-007, as recording FR-014). Its
-    /// app as the only app source comes with System's apps (T049).
-    pub(super) fn pick_live_window(&mut self, handle: u64) {
+    /// choice becomes the device, so the next run starts on it (FR-007, as recording FR-014). The
+    /// Audio list becomes the window's app alone, unsaved; another window starts again from its
+    /// own app (FR-009, recording FR-018a).
+    pub(super) fn pick_live_window(&mut self, handle: u64, app_key: &str) {
+        let same = self.lives.window == Some(handle);
         self.lives.window = Some(handle);
         self.store.update(|s| s.live.source = settings::RecordSource::Device);
+        if !same {
+            let name = self.running_app_name(app_key);
+            let view = crate::stream_panel::audio_view(&self.store.get(), None);
+            self.lives.window_audio = crate::record_panel::window_audio(&view, app_key, name.as_deref());
+            self.show_stream_audio();
+        }
+    }
+
+    /// A screen, a device or the portal's cast chosen: the window picked before is dropped, and
+    /// the saved Audio list shows again (FR-009, recording FR-018a).
+    pub(super) fn drop_live_window(&mut self) {
+        self.lives.window = None;
+        if self.lives.window_audio.take().is_some() {
+            self.show_stream_audio();
+        }
+    }
+
+    /// The live settings with the Audio list in effect: while a window is picked, its own list.
+    pub(super) fn live_settings(&self) -> settings::Live {
+        crate::stream_panel::live_in_effect(&self.store.get().live, self.lives.window_audio.as_ref())
     }
 
     /// The `[live]` line's `src` (contracts/stats.md).
@@ -231,30 +260,45 @@ impl App {
         self.lives.running.as_ref().map(|running| &running.recorder)
     }
 
-    /// The source-attach hook: the chosen video source and the Audio list's inputs feed the live
+    /// The source-attach hook: the chosen video source and the Audio list feed the live
     /// `Recorder` just built (`OpenSources`, and again after a restart): the device's or the
-    /// screen's tap, and each input of [`live::live_inputs`] through the input hub, shared with
-    /// the preview and the recording (research R12). System and the apps come with T049.
+    /// screen's tap, and each source of [`live::live_sources`]: an input through the input hub,
+    /// shared with the preview and the recording (research R12); System and the apps through
+    /// captures of their own, per output as the recording's (process loopback per app on Windows,
+    /// CapturaX's own sink on Linux), System leaving out `live.exclude` and the live's app sources.
     fn attach_live_sources(&mut self) {
         self.attach_live_device();
         self.attach_live_screen();
         self.drop_live_inputs();
-        let settings = self.store.get();
+        let in_effect = self.live_settings();
         let (Some(running), Some(sound)) = (&self.lives.running, &mut self.sound) else {
             return;
         };
         let recorder = &running.recorder;
-        for (index, source) in live::live_inputs(&settings.live).enumerate() {
+        for (index, recorded) in live::live_sources(&in_effect).enumerate() {
             let Some(input) = recorder.audio(index) else {
                 continue;
             };
-            if let Some(tap) = sound.record_input(&source.id, input, recorder.zero()) {
+            let zero = recorder.zero();
+            let tap = match recorded {
+                Recorded::System => {
+                    let exclude = live::live_exclude(&in_effect);
+                    sound.record_apps(CaptureTarget::System { exclude }, input, zero, recorded.parts())
+                }
+                Recorded::Source(source) => match source.kind {
+                    AudioSourceKind::Input => sound.record_input(&source.id, input, zero),
+                    AudioSourceKind::App => {
+                        sound.record_apps(CaptureTarget::App(source.id.clone()), input, zero, recorded.parts())
+                    }
+                },
+            };
+            if let Some(tap) = tap {
                 self.lives.inputs.push((index, tap));
             }
         }
     }
 
-    /// Drops the live's input taps; a capture stream no tap reads any more closes.
+    /// Drops the live's audio taps; a capture stream no tap reads any more closes.
     fn drop_live_inputs(&mut self) {
         let inputs = std::mem::take(&mut self.lives.inputs);
         if let Some(sound) = &mut self.sound {
@@ -418,16 +462,14 @@ impl App {
             log::warn!("live: no H.264 encoder");
             return Some(Event::EncoderFailed);
         };
-        let settings = self.store.get();
-        self.lives.mixed = live::live_inputs(&settings.live)
-            .map(|source| source.id.clone())
-            .collect();
+        let in_effect = self.live_settings();
+        self.lives.mixed = live::mixed(&in_effect);
         let plan = live::plan(
             &video,
             self.lives.lower,
             encoder,
-            settings.live.bitrate,
-            live::live_tracks(&settings.live),
+            in_effect.bitrate,
+            live::live_tracks(&in_effect),
             server.input(),
         );
         log::info!(

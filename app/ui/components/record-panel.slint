@@ -14,7 +14,7 @@ import { PanelShell } from "panel-shell.slint";
 import { ActionButton } from "action-button.slint";
 import { Rows, Row, Tabs } from "panel-rows.slint";
 import { MenuItem } from "menu.slint";
-import { AudioSheet, AudioSheetRow, SourceIcon } from "audio-sheets.slint";
+import { AudioSheet, AudioSheetRow, SourceIcon, RecordSheet } from "audio-sheets.slint";
 import { Tag } from "tag.slint";
 import { FocusRing } from "focus-ring.slint";
 import { Toggle } from "toggle.slint";
@@ -27,12 +27,9 @@ import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
 import { QualityRow, MbpsField } from "quality-rows.slint";
 import { RecordCard, RecordCast, SourceCardTabs } from "source-cards.slint";
 
-export { RecordDevice, RecordAudioSource, RecordCard, RecordCast }
+export { RecordDevice, RecordAudioSource, RecordCard, RecordCast, RecordSheet }
 
 export enum RecordCategory { source, audio, quality }
-
-// The sheet over the Audio category (FR-017, FR-020): none, Add device, Add app or Choose apps.
-export enum RecordSheet { none, devices, apps, choose }
 
 // The Quality category (FR-023–FR-026), set by Rust (app/src/app/record_quality.rs). The source:
 // its name (`source-name`, or with `source-number` above 0 "Screen N"; `source-kind` 1 "Screen",

@@ -135,7 +135,12 @@ pub fn source_track(r: &Recording, index: usize) -> u32 {
 /// ([`known_apps`]). A source shows the name it was added with, also while its input is absent or
 /// its app closed.
 pub fn audio_rows(inputs: &[InputChoice], known: &[KnownApp], settings: &Settings) -> AudioRows {
-    let r = &settings.recording;
+    list_rows(inputs, known, &settings.recording)
+}
+
+/// [`audio_rows`] of a list read as recording settings: the Record panel's, or the live's
+/// (direct link FR-009, `stream_panel::audio_view`).
+pub fn list_rows(inputs: &[InputChoice], known: &[KnownApp], r: &Recording) -> AudioRows {
     AudioRows {
         system: r.system,
         system_volume: r.system_volume.min(100),

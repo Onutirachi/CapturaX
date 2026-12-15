@@ -183,7 +183,7 @@ impl App {
                 self.show_record_devices();
             }
             Panel::Stream => {
-                self.lives.window = None;
+                self.drop_live_window();
                 self.store.update(|s| s.live.source = settings::RecordSource::Screen);
                 self.show_stream_devices();
             }
