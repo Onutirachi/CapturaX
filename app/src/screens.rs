@@ -6,7 +6,10 @@
 //! The hub also watches what every consumer needs to know: a window is checked every
 //! [`WINDOW_POLL`] (minimized, restored, gone), and a screen whose session was lost is missing
 //! until the screen list shows its path again; it then opens again, with the same size and taps,
-//! and its first frame is the screen back.
+//! and its first frame is the screen back. A window whose session was lost while the window
+//! still exists (the graphics device was lost) is missing the same way and opens again every
+//! [`SCREEN_POLL`] (hardening FR-006); a screen whose session failed before its first frame opens
+//! again at once the backend's other way, desktop duplication (hardening FR-007).
 //!
 //! The core is generic over [`Backend`], so it is tested without GStreamer or Windows; the app's
 //! backend opens [`capture::ScreenSession`]s. Linux portal casts are not shared (R12): they stay
@@ -100,6 +103,17 @@ pub trait Backend {
     fn window_state(&self, handle: u64) -> Option<platform::capture::WindowState>;
     /// The current handle of the screen at `path`, if the screen list shows it.
     fn monitor(&self, path: &str) -> Option<u64>;
+    /// Whether [`Self::open_fallback`] has another way for `source`.
+    fn has_fallback(&self, source: &Source) -> bool {
+        let _ = source;
+        false
+    }
+    /// Opens `source` another way after the usual way failed to start; `None` when there is no
+    /// other way.
+    fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<Self::Session> {
+        let _ = (source, size, number);
+        None
+    }
 }
 
 /// What a session reported so far, handed to a consumer that joins it.
@@ -177,6 +191,12 @@ struct Entry<B: Backend> {
     seen: Seen,
     /// When the window is checked, or the screen list read while the screen is missing.
     poll_at: Instant,
+    /// When a missing window opens again.
+    retry_at: Instant,
+    /// Opened the backend's other way (a screen's full-rate capture failed to start).
+    fallback: bool,
+    /// A session of the entry gave a frame once: a later failure is not a start failure.
+    framed: bool,
 }
 
 impl<B: Backend> Entry<B> {
@@ -200,11 +220,22 @@ impl<B: Backend> Entry<B> {
         }
     }
 
-    /// Opens the session again with a new number, its size and its taps.
+    /// Opens the session again with a new number, its size and its taps, the way it was opened.
     fn reopen(&mut self, backend: &mut B) -> u64 {
         self.close_session(backend);
         let number = backend.number();
-        let session = backend.open(&self.source, self.size, number);
+        let session = match self.fallback {
+            true => backend
+                .open_fallback(&self.source, self.size, number)
+                .unwrap_or_else(|| backend.open(&self.source, self.size, number)),
+            false => backend.open(&self.source, self.size, number),
+        };
+        self.install(backend, session, number);
+        number
+    }
+
+    /// Makes `session`, numbered `number`, the entry's, with its taps.
+    fn install(&mut self, backend: &mut B, session: B::Session, number: u64) {
         for t in &mut self.taps {
             t.tap = Some(backend.tap(&session, t.on_buffer.clone()));
         }
@@ -212,7 +243,6 @@ impl<B: Backend> Entry<B> {
         self.number = number;
         self.seen.playing = None;
         self.seen.first_frame = false;
-        number
     }
 
     /// Whether [`Hub::tick`] has something to do for it.
@@ -291,6 +321,9 @@ impl<B: Backend> Hub<B> {
                     missing: false,
                 },
                 poll_at: now + WINDOW_POLL,
+                retry_at: now,
+                fallback: false,
+                framed: false,
             },
         );
         Acquired::Opened { number }
@@ -444,6 +477,7 @@ impl<B: Backend> Hub<B> {
     pub fn first_frame(&mut self, number: u64) -> Option<Change> {
         let entry = self.open.values_mut().find(|e| e.number == number)?;
         entry.seen.first_frame = true;
+        entry.framed = true;
         if !entry.seen.missing {
             return None;
         }
@@ -452,33 +486,53 @@ impl<B: Backend> Hub<B> {
         Some(entry.change(What::Back))
     }
 
-    /// The session was lost or failed (`ScreenEvent::Lost`, `Error`): a window is gone; a screen
-    /// is missing, its session closed and the screen list read every [`SCREEN_POLL`]. A screen
-    /// already missing whose reopen failed (listed before it can be captured) tries again at the
-    /// next read, with no change.
+    /// The session was lost or failed (`ScreenEvent::Lost`, `Error`). A window that no longer
+    /// exists is gone; one that still does (the graphics device was lost) is missing, its session
+    /// closed and opened again every [`SCREEN_POLL`]. A screen whose session failed before its
+    /// first frame opens again the backend's other way, once; else it is missing, its session
+    /// closed and the screen list read every [`SCREEN_POLL`]. A source already missing whose
+    /// reopen failed (listed before it can be captured) tries again later, with no change.
     pub fn lost(&mut self, number: u64, now: Instant) -> Option<Change> {
-        let entry = self.open.values_mut().find(|e| e.number == number)?;
-        match entry.source {
-            Source::Window { .. } => {
-                if entry.seen.window == WindowState::Gone {
-                    return None;
-                }
-                entry.seen.window = WindowState::Gone;
-                log::info!("screens: window {:?} gone", entry.source.key());
-                Some(entry.change(What::Gone))
+        let (key, entry) = self.open.iter().find(|(_, e)| e.number == number)?;
+        let key = key.clone();
+        let exists = match entry.source {
+            Source::Window { handle, .. } => self.backend.window_state(handle).is_some(),
+            Source::Monitor { .. } => true,
+        };
+        let entry = self.open.get_mut(&key)?;
+        if let Source::Window { .. } = entry.source
+            && (entry.seen.window == WindowState::Gone || !exists)
+        {
+            if entry.seen.window == WindowState::Gone {
+                return None;
             }
-            Source::Monitor { .. } => {
-                entry.close_session(&mut self.backend);
-                entry.poll_at = now + SCREEN_POLL;
-                if entry.seen.missing {
-                    log::info!("screens: {:?} not ready yet; trying again", entry.source.key());
-                    return None;
-                }
-                entry.seen.missing = true;
-                log::warn!("screens: {:?} missing", entry.source.key());
-                Some(entry.change(What::Missing))
+            entry.seen.window = WindowState::Gone;
+            log::info!("screens: window {key:?} gone");
+            return Some(entry.change(What::Gone));
+        }
+        entry.close_session(&mut self.backend);
+        if matches!(entry.source, Source::Monitor { .. })
+            && !entry.fallback
+            && !entry.framed
+            && self.backend.has_fallback(&entry.source)
+        {
+            let number = self.backend.number();
+            if let Some(session) = self.backend.open_fallback(&entry.source, entry.size, number) {
+                log::warn!("screens: {key:?} did not start at full rate; desktop duplication as session {number}");
+                entry.fallback = true;
+                entry.install(&mut self.backend, session, number);
+                return Some(entry.change(What::Reopened { number }));
             }
         }
+        entry.poll_at = now + SCREEN_POLL;
+        entry.retry_at = now + SCREEN_POLL;
+        if entry.seen.missing {
+            log::info!("screens: {key:?} not ready yet; trying again");
+            return None;
+        }
+        entry.seen.missing = true;
+        log::warn!("screens: {key:?} missing");
+        Some(entry.change(What::Missing))
     }
 
     /// The window checks and the missing screens' return, when due.
@@ -505,6 +559,16 @@ impl<B: Backend> Hub<B> {
             match (&mut entry.source, window) {
                 (Source::Window { .. }, Some(state)) => {
                     entry.poll_at = now + WINDOW_POLL;
+                    if entry.seen.missing
+                        && entry.session.is_none()
+                        && state != WindowState::Gone
+                        && now >= entry.retry_at
+                    {
+                        log::info!("screens: window {key:?} opening again");
+                        entry.retry_at = now + SCREEN_POLL;
+                        let number = entry.reopen(&mut self.backend);
+                        changes.push(entry.change(What::Reopened { number }));
+                    }
                     if state != entry.seen.window {
                         log::info!("screens: window {key:?} {state:?}");
                         entry.seen.window = state;
@@ -546,6 +610,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq)]
     enum Call {
         Open { source: Source, size: Size, number: u64 },
+        Fallback { source: Source, size: Size, number: u64 },
         Close(u64),
         Tap(u64, u8),
         Untap(u64, u8),
@@ -557,6 +622,8 @@ mod tests {
         numbers: u64,
         windows: HashMap<u64, platform::capture::WindowState>,
         monitors: HashMap<String, u64>,
+        /// The backend has another way to open a screen.
+        fallback: bool,
     }
 
     type Shared = Rc<RefCell<World>>;
@@ -612,6 +679,17 @@ mod tests {
         }
         fn monitor(&self, path: &str) -> Option<u64> {
             self.0.borrow().monitors.get(path).copied()
+        }
+        fn has_fallback(&self, source: &Source) -> bool {
+            self.0.borrow().fallback && matches!(source, Source::Monitor { .. })
+        }
+        fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<u64> {
+            self.0.borrow_mut().log.push(Call::Fallback {
+                source: source.clone(),
+                size,
+                number,
+            });
+            Some(number)
         }
     }
 
@@ -829,10 +907,58 @@ mod tests {
         let now = Instant::now();
         set_window(&world, Some(Os::Normal));
         hub.acquire(&window(true), P1080, Live, now);
+        set_window(&world, None);
         let change = hub.lost(1, now).unwrap();
         assert_eq!((change.what, change.consumers), (What::Gone, vec![Live]));
         assert_eq!(hub.seen(&Key::Window(77)).unwrap().window, WindowState::Gone);
         assert_eq!(hub.wake(), None);
+    }
+
+    #[test]
+    fn a_window_whose_session_fails_while_it_exists_opens_again() {
+        let (mut hub, world) = hub();
+        let now = Instant::now();
+        set_window(&world, Some(Os::Normal));
+        hub.acquire(&window(true), P1080, Recording, now);
+        hub.tap(&Key::Window(77), Recording, Slot::Feed, 1);
+        hub.first_frame(1);
+        take(&world);
+        // The graphics device was lost: missing, closed, the last frame held.
+        let change = hub.lost(1, now).unwrap();
+        assert_eq!((change.what, change.consumers), (What::Missing, vec![Recording]));
+        assert_eq!(take(&world), [Call::Untap(1, 1), Call::Close(1)]);
+        // The window check before the second: nothing yet.
+        assert!(hub.tick(now + WINDOW_POLL).is_empty());
+        // A second later: opened again with its tap.
+        let at = now + SCREEN_POLL;
+        assert_eq!(hub.tick(at)[0].what, What::Reopened { number: 2 });
+        assert_eq!(
+            take(&world),
+            [
+                Call::Open {
+                    source: window(true),
+                    size: P1080,
+                    number: 2
+                },
+                Call::Tap(2, 1),
+            ]
+        );
+        // That reopen fails too (the driver is not back): tried again a second later, no change.
+        assert_eq!(hub.lost(2, at), None);
+        assert!(
+            hub.tick(at + WINDOW_POLL)
+                .iter()
+                .all(|c| c.what != What::Reopened { number: 3 })
+        );
+        assert_eq!(hub.tick(at + SCREEN_POLL)[0].what, What::Reopened { number: 3 });
+        // Its first frame: back.
+        let back = hub.first_frame(3).unwrap();
+        assert_eq!(back.what, What::Back);
+        // Closed meanwhile: gone, not reopened.
+        hub.lost(3, at);
+        set_window(&world, None);
+        let changes = hub.tick(at + SCREEN_POLL * 3);
+        assert_eq!(changes.iter().map(|c| c.what.clone()).collect::<Vec<_>>(), [What::Gone]);
     }
 
     #[test]
@@ -895,6 +1021,54 @@ mod tests {
         assert_eq!(hub.first_frame(3), None, "back once");
         // The drops of the closed taps are kept.
         assert_eq!(hub.tap_dropped(&screen_key(), Live, Slot::Feed), 6);
+    }
+
+    #[test]
+    fn a_screen_that_fails_to_start_opens_the_other_way_once() {
+        let (mut hub, world) = hub();
+        world.borrow_mut().fallback = true;
+        let now = Instant::now();
+        hub.acquire(&screen(5), P1080, Recording, now);
+        hub.tap(&screen_key(), Recording, Slot::Feed, 1);
+        take(&world);
+        // Failed before a frame: the other way at once, with the tap.
+        let change = hub.lost(1, now).unwrap();
+        assert_eq!(change.what, What::Reopened { number: 2 });
+        assert_eq!(
+            take(&world),
+            [
+                Call::Untap(1, 1),
+                Call::Close(1),
+                Call::Fallback {
+                    source: screen(5),
+                    size: P1080,
+                    number: 2
+                },
+                Call::Tap(2, 1),
+            ]
+        );
+        assert!(!hub.seen(&screen_key()).unwrap().missing);
+        // It plays; later the screen leaves and comes back: opened the other way again.
+        hub.first_frame(2);
+        assert_eq!(hub.lost(2, now).unwrap().what, What::Missing);
+        world.borrow_mut().monitors.insert("DISPLAY3".into(), 6);
+        take(&world);
+        assert_eq!(hub.tick(now + SCREEN_POLL)[0].what, What::Reopened { number: 3 });
+        assert!(matches!(
+            take(&world)[..],
+            [Call::Fallback { number: 3, .. }, Call::Tap(3, 1)]
+        ));
+    }
+
+    #[test]
+    fn a_screen_that_played_and_fails_is_missing_not_the_other_way() {
+        let (mut hub, world) = hub();
+        world.borrow_mut().fallback = true;
+        let now = Instant::now();
+        hub.acquire(&screen(5), P1080, Recording, now);
+        hub.first_frame(1);
+        assert_eq!(hub.lost(1, now).unwrap().what, What::Missing);
+        assert!(!take(&world).iter().any(|c| matches!(c, Call::Fallback { .. })));
     }
 
     #[test]
