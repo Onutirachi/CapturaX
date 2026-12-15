@@ -17,7 +17,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
   session tests allow it, else a unit test of the stall rule
 - [X] T003 [US1] The preview reopens a device in No signal in `app/src/preview.rs` (R2): state
   kept `NoSignal` while the reopen opens; tests
-- [ ] T004 [US1] The source hub reopens an entry lost to No signal in `app/src/sources.rs`
+- [X] T004 [US1] The source hub reopens an entry lost to No signal in `app/src/sources.rs`
   (`retry_signal`, `acquire` on a lost entry) and its call in `app/src/app.rs`; tests
 
 ## Phase 3: User Story 2 — screen and window capture survive Windows (P1)

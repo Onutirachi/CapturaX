@@ -1991,12 +1991,23 @@ impl App {
     /// A session event: the hub keeps what it reports; for the preview's session, the time from
     /// the choice to the first frame is logged (SC-004), then the preview gets it with its own
     /// session number. Events of other sessions (a closed one, one only the recording holds) do
-    /// not reach the preview.
+    /// not reach the preview. A session lost to No signal that no preview opened again opens
+    /// again for the recording or the live (hardening FR-002).
     fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
-        if let Some(device) = self.sources.event(number, &event).map(str::to_string) {
-            self.recorded_session_event(&device, &event);
-            self.streamed_session_event(&device, &event);
+        let signal = event == capture::SessionEvent::Error(capture::DeviceError::NoSignal);
+        let device = self.sources.event(number, &event).map(str::to_string);
+        if let Some(device) = &device {
+            self.recorded_session_event(device, &event);
+            self.streamed_session_event(device, &event);
         }
+        self.previewed_session_event(number, event);
+        if signal && let Some(device) = device {
+            self.sources.retry_signal(&device);
+        }
+    }
+
+    /// [`Self::session_event`] for the preview's session.
+    fn previewed_session_event(&mut self, number: u64, event: capture::SessionEvent) {
         let Some(previewed) = &self.previewed else {
             return;
         };
