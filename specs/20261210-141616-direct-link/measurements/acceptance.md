@@ -286,3 +286,19 @@ The real server on 127.0.0.1 fed the recorded stream; the tab acted on is in fro
   accepted the build, with no slider on the friend's iPhone.
 - **Seen once, not explained**: in one run the tab that held the live still showed the spinner about
   half a second after coming to the front. Not seen again in 34 hand-overs watched for it.
+
+## Port held by another program (T060, CachyOS, 2026-12-15, by the agent)
+
+The app (release) with the simulated capture device and no UPnP router; `hold_port` on 8787. Looked
+at in screenshots (pt-BR).
+
+| Case | Result |
+|---|---|
+| Access shown | STUN's address, red **Port closed**, "Port 8787 unavailable." with **Settings**, Copy off |
+| **Go live** | refused at once: the notice "Port 8787 unavailable." with **Settings**; the panel stays open, the source is released |
+| The notice's **Settings** | Streaming with the Port row lit |
+| The port changed to 8790 there, `hold_port` still running | Access without the red tag; the live starts and answers 200 on 8790 |
+| Back on 8787, `hold_port` killed with **Port closed** on screen, **Go live** | the live starts and answers 200; the tag and the card go |
+
+On Windows: the bind's refusal by a real holder is covered by the tests; the app itself was not run
+there (T062).

@@ -29,10 +29,22 @@ which also fixes video stamped one frame late when the source is faster than the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
-viewers behind one router) and T091 (one tab per browser) are done. T052 waits for the iPhone (not available on
-2026-12-15). Next here: T060 (port held by another program).
+viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
+2026-12-15). Next here: T061 (the server probe).
 
-## Done in this session (2026-12-15, US3: T090, T091)
+## Done in this session (2026-12-15, US3: T060)
+
+- crates/live/examples/hold_port.rs (NEW): holds 127.0.0.1:8787 (or the given port) until killed;
+  the loopback is enough to hold the port (P3) and brings no firewall question. The states and the
+  refusal were already built (T035, T056): no app code changed. A test in app/src/live.rs takes a
+  port really held through `platform::net::listen` to the refusal.
+- **Port closed** is checked when Access shows, at Go live and when the settings change: freeing the
+  port with Access open does not clear the tag by itself, but Go live works.
+- Checks: workspace tests, clippy and fmt on Windows; the app on CachyOS
+  (measurements/acceptance.md "Port held by another program"; `target/t060/`). Not run in the app on
+  Windows: T062 has it.
+
+## Done in the session before (2026-12-15, US3: T090, T091)
 
 - T091, approved by the maintainer: viewer/src/tabs.ts (NEW), the `elsewhere` screen (screens.ts,
   index.html, style.css, lang/), main.ts: `opened` claims the live, `taken` lets go, `watchHere` takes
@@ -1272,7 +1284,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T060 (port held by another program) on. T089 (the page remembers the viewer's sound) is an idea the maintainer
+1. T061 (the server probe) on. T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.

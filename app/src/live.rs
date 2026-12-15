@@ -781,6 +781,25 @@ mod tests {
         }
     }
 
+    /// US3 #3: a port another program really holds, through the bind the app makes. The holder is on
+    /// the loopback and the bind fails, so nothing opens to the network.
+    #[test]
+    fn a_port_another_program_holds_refuses_go_live() {
+        let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = holder.local_addr().unwrap().port();
+        let at = Instant::now();
+        let mut machine = Live::new();
+        assert_eq!(machine.handle(go(GoFrom::Panel), at), [C::StartServer, C::ShowStatus]);
+        let error = platform::net::listen(port).unwrap_err();
+        let commands = machine.handle(Event::Bound(Err(error.into())), at);
+        // No sound, the panel left open and nothing to release; the notice leads to the Port row.
+        assert_eq!(commands, [C::Refuse(Refusal::PortInUse), C::ShowStatus]);
+        assert_eq!(Refusal::PortInUse.action(), Some(Action::Settings));
+        // The next Go live asks for the port again.
+        assert!(machine.is_idle());
+        assert_eq!(machine.handle(go(GoFrom::Panel), at), [C::StartServer, C::ShowStatus]);
+    }
+
     #[test]
     fn the_first_key_chunk_begins_the_live() {
         let at = Instant::now();
