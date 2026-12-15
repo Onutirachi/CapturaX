@@ -10,7 +10,5 @@ publish.workspace = true
 httparse.workspace = true
 getrandom.workspace = true
 log.workspace = true
-
-[dev-dependencies]
-# Bind before connect: connections from several loopback addresses (the 64-connection total).
+# Each stream viewer's send buffer (research R6, T088): a portable socket option.
 socket2.workspace = true

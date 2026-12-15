@@ -60,6 +60,11 @@ const STOP_GRACE: Duration = Duration::from_millis(300);
 /// A stream viewer's queue holds this much media (research R6); past it the viewer skips to the
 /// next key chunk.
 const QUEUE_SECONDS: u64 = 2;
+/// A stream viewer's send buffer holds about this much of the live, in seconds (T088)...
+const SEND_BUFFER_SECONDS: f64 = 0.5;
+/// ...within these bounds, in bytes.
+const SEND_BUFFER_MIN: usize = 64 * 1024;
+const SEND_BUFFER_MAX: usize = 4 * 1024 * 1024;
 /// The most chunks in a viewer's queue whatever their durations (an audio-only chunk lasts 0).
 const QUEUE_CHUNKS: usize = 64;
 /// How often the viewers' times are checked (an HLS viewer gone, a restart's hold over), well
@@ -592,6 +597,18 @@ impl Queue {
         self.span = self.span.saturating_sub(chunk.duration);
         Some(chunk)
     }
+}
+
+/// A stream viewer's send buffer: [`SEND_BUFFER_SECONDS`] of the live's rate measured on
+/// `chunks` (bytes over their duration in `timescale`), within the bounds.
+fn send_buffer_size(chunks: &[Chunk], timescale: u32) -> usize {
+    let bytes: u64 = chunks.iter().map(|c| c.bytes.len() as u64).sum();
+    let duration: u64 = chunks.iter().map(|c| c.duration).sum();
+    if duration == 0 {
+        return SEND_BUFFER_MIN;
+    }
+    let rate = bytes as f64 * f64::from(timescale.max(1)) / duration as f64;
+    ((rate * SEND_BUFFER_SECONDS) as usize).clamp(SEND_BUFFER_MIN, SEND_BUFFER_MAX)
 }
 
 /// A stream viewer's queue, shared by the pipeline's thread (which offers) and the viewer's
@@ -1402,6 +1419,14 @@ impl Connection<'_> {
         let Some((init, codecs, window)) = start else {
             return self.refuse(Status::Unavailable, &[]);
         };
+        // The kernel's share of a slow viewer's lag (research R6, T088): half a second of the
+        // live's rate, so the 2 s queue fills, and the viewer skips, before the system's own
+        // buffer holds more.
+        let timescale = lock(&self.shared.runs).run.as_ref().map_or(1000, |run| run.timescale);
+        let size = send_buffer_size(&window, timescale);
+        if let Err(e) = socket2::SockRef::from(&self.stream).set_send_buffer_size(size) {
+            log::debug!("[live] send buffer not set: {e}");
+        }
         let text = self::head(
             Status::Ok,
             &[("Content-Type", "video/mp4"), ("X-Codecs", &codecs)],
@@ -2144,6 +2169,23 @@ mod tests {
 
     fn taken(queue: &mut Queue) -> Vec<u8> {
         std::iter::from_fn(|| queue.take()).map(|c| c.bytes[0]).collect()
+    }
+
+    #[test]
+    fn the_send_buffer_is_half_a_second_of_the_lives_rate() {
+        // Ten chunks of 100 ms, 125 000 bytes each: 1.25 MB/s (10 Mb/s), half a second 625 000.
+        let sized = |bytes: usize, duration: u64| Chunk {
+            bytes: Bytes::from(vec![0u8; bytes]),
+            key: false,
+            time: 0,
+            duration,
+        };
+        let window: Vec<Chunk> = (0..10).map(|_| sized(125_000, 9000)).collect();
+        assert_eq!(send_buffer_size(&window, 90_000), 625_000);
+        // A slow live keeps the minimum; a huge one the maximum; no chunk at all the minimum.
+        assert_eq!(send_buffer_size(&[sized(1000, 9000)], 90_000), SEND_BUFFER_MIN);
+        assert_eq!(send_buffer_size(&[sized(2_000_000, 9000)], 90_000), SEND_BUFFER_MAX);
+        assert_eq!(send_buffer_size(&[], 90_000), SEND_BUFFER_MIN);
     }
 
     #[test]

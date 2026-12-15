@@ -720,6 +720,25 @@ fn a_reader_that_stops_reading_skips_without_slowing_another() {
     live.server.stop();
 }
 
+#[test]
+fn a_reader_that_stops_reading_skips_with_the_systems_own_buffers() {
+    // T088: no send buffer set on the listener: the server bounds each stream viewer's own, so
+    // the kernel does not hold tens of seconds before the 2 s queue fills.
+    let (live, _feeder) = Live::serving(V4, Config::default());
+    let key = live.key("");
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    socket.connect(&SockAddr::from(live.address)).unwrap();
+    let mut stalled: TcpStream = socket.into();
+    stalled
+        .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+        .unwrap();
+    let started = Instant::now();
+    live.wait_until("a skip", Duration::from_secs(8), |l| l.server.stats().skips >= 1);
+    eprintln!("first skip after {:?}", started.elapsed());
+    live.server.stop();
+}
+
 // --- Restart, stop and the viewer count
 
 #[test]
