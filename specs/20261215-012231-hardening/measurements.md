@@ -26,6 +26,7 @@ Runs of the unattended batch (2026-12-15). Probes are under `target/h-*/` (Windo
 | Window minimized while recording | a blown-up corner of the window instead of the last picture: T020 |
 | The same two, with T020 | no bars (1920x1032), the last picture held; black frames at a restore while recording: 4 at 144 fps (28 ms), then 3 at 60 fps (50 ms) with the capture's buffers kept at their size (research R16) |
 | **View in preview** of a still window | empty until the window changed (research R15); fixed: the picture 2–3 ms after the press, "Window minimized" and the picture again after the restore |
+| Screens on (US3, SC-004), screen-off at 1 min, unattended | preview: on through 78 s without input; recording of a screen, preview hidden: on through 122 s; nothing running: off at 62 s; live of a screen, started by the maintainer, preview hidden: on through 122 s |
 | Sound (US4, SC-005) | Chrome window, 5 min 19 s, System (without Discord) and Spotify on tracks of their own: no `cut` line; "perfect" |
 | Quality (US6) | the same recording, 1920x1032@144 HEVC: "incredible"; not at 2160p |
 
@@ -37,7 +38,10 @@ Runs of the unattended batch (2026-12-15). Probes are under `target/h-*/` (Windo
 | Watchdog, recording (T004, SC-001) | recording running; writer stopped at :17.82, `recording: … missing: NoSignal` at :21.32; writer back at :27.83, `recording: … back` at :29.02; the file is 26.55 s at 60/1 and plays through |
 | Display hold (T010–T011, SC-004) | `HasInhibit` true while the preview plays (`power: the screen saver holds the screens on`), false after the app quits; released while the preview shows no picture (`display: idle rules back`) |
 | Build and tests (T017) | at `bd6ba4c` (all of T002–T016): fmt clean, clippy `-D warnings` clean, `cargo test --workspace` green (545 app tests, the AQ encoder test included) |
-| Portal token (T015, FR-015) | not forced: the stale-token retry is covered by the build and review only; the maintainer's check is in the handoff |
+| T019 and T020 build and tests | at `96c25a4`: fmt and clippy clean, `cargo test --workspace` green (546 app tests) |
+| Portal token (US5, SC-006) | KCalc picked and recorded, then closed: Record opened the picker once; the screen picked there recorded at once, and the next Record used the new choice with no picker. Closing the picker ended the start quietly, as a first pick's cancel. KDE opened this picker itself on the stale token, so our own retry (R13) was not exercised |
+| Display hold, live (US3) | preview hidden: `HasInhibit` false; live started: `display: kept on (live)`, `HasInhibit` true; false again after the app quits |
+| Still window (T019) | KCalc, not touched: the start sound 0.2 s after the key |
 
 Note: with no writer, v4l2loopback refuses the open (`Gone`), so after the first reopen the
 preview goes **Disconnected** and its 3 s list read opens it again; a real card that loses its

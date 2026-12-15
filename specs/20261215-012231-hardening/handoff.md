@@ -1,15 +1,15 @@
 # Handoff: Hardening
 
-**Updated**: 2026-12-15 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261215-012231-hardening`
+**Updated**: 2026-12-21 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261215-012231-hardening`
 
 ## State
 
-T001–T020 are done and committed locally (not pushed). The maintainer's validation
+T001–T020 are done. The branch was rebased on `main` after direct-link (#14) and the working rules (#15) merged; its pull request is open. The maintainer's validation
 ([measurements.md](measurements.md)) accepted US2, US4 and US6, and US1 by the simulated card. It
 found faults in window capture, fixed in T019 (a still window started recording late and left
 **View in preview** empty, research R15) and T020 (a minimized window got the wrong size or a
-blown-up corner, research R16), both checked in the app on Windows. US3 and US5 are left, and the
-build and tests of T019 and T020 on CachyOS.
+blown-up corner, research R16), both checked in the app on Windows. On CachyOS the build and tests
+are green with them, and US5 passed. US3 passed on Windows. The validation is complete.
 
 ## Done in the last session
 
@@ -35,7 +35,7 @@ build and tests of T019 and T020 on CachyOS.
   pra outras specs se achar que faz sentido" (2026-12-15). The split is the spec's Out of Scope.
 - US1 is accepted by the simulated card on CachyOS: the ezcap sends its own "no signal" picture as
   video, so its frames never stop (the maintainer, 2026-12-15).
-- This branch starts from `feat/20261210-141616-direct-link` and merges after it.
+- Rebased on `main` (2026-12-21). Direct-link had brought its own fix for a still source (a tap begins with the last frame), so T019's code was dropped for the one in `main`; its unit test passes; the maintainer's T019 check in the app was on the dropped code. T020 applied as is.
 - No GPU sync fence was added: the probe showed no torn frames (R3). Revisit only if a tear is seen.
 - A real GPU device loss could not be forced without admin tools. The recovery path is covered by
   code review and the driver-restart run (R4).
@@ -46,14 +46,4 @@ build and tests of T019 and T020 on CachyOS.
 
 ## Next step
 
-The maintainer's acceptance, in this order (one sitting on Windows with the ezcap, then CachyOS):
-
-1. Run the build and tests on CachyOS with T019 and T020.
-2. **US3, display awake**: set the screen-off timer to 1 min (it was 15 min on the maintainer's
-   PC; put it back), then leave a preview, a recording and a live running untouched for 2 min
-   each. The screen stays on, and the timer works again once they end.
-3. **US5 (CachyOS)**: pick a window in the portal, close that window, and record again. The
-   picker opens once instead of failing.
-
-Then merge direct-link first and this branch after it. Direct-link's T052 and US3–US5 are still
-pending.
+Merge the pull request when CI is green. Then spec 10b, Code structure (`docs/roadmap.md`).
