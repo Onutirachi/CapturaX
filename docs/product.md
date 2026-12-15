@@ -188,6 +188,19 @@ Not planned; listed so they are not lost.
   link has no **UPnP** tag and may not work from outside. Needs the router found and asked over IPv6
   (SSDP on `ff02::c`), and such a router to test with (maintainer, 2026-12-15; direct link research
   R14 "Known gap").
+- A smooth cursor and interface with Lowest latency (F52) on a variable refresh monitor: with the
+  app focused and a 60 fps source the monitor runs at 60 Hz, so the cursor, the controls'
+  animations and the dropdowns stutter (without focus they are smooth). First way to try: stay in
+  Lowest latency and present the last frame again, with the interface redrawn, in the gap before
+  the next frame is expected (device preview research R16 does it for UI changes): 60 fps becomes
+  120 Hz on a 144 Hz monitor, and a new frame waits only if it comes early (up to one refresh).
+  It comes as a third Presentation mode, always repeating while chosen, with Lowest latency left as
+  it is; three modes are fine for the maintainer, and the final user guide explains them. The
+  measurements may still show that it can replace one of the other two. Other ways, if it falls
+  short: repeat only while the pointer moves over the app or a panel or menu is open, and about
+  1 s after, or switch to Follow the monitor in those moments (the surface is reconfigured each
+  time: look for a hitch). Look for brightness flicker as the refresh changes. Its own spec, latency and dropped frames measured first
+  (constitution I; maintainer, 2026-12-15).
 - Server mode where the server distributes the stream (upload once, any number of viewers).
 - macOS.
 - Contributor License Agreement, when the first external contributor appears.
