@@ -42,7 +42,7 @@ green, then its own commit (unattended batch, the maintainer validates at the en
 
 ## Phase 5: User Story 4 — sound survives faults (P2)
 
-- [ ] T012 [US4] Timestamp-error and discontinuity flags in `stream.rs` and `loopback.rs` (R10),
+- [X] T012 [US4] Timestamp-error and discontinuity flags in `stream.rs` and `loopback.rs` (R10),
   the time rule pure and tested
 - [ ] T013 [US4] Per-app retries every 3 s, up to 5, in `loopback.rs` (R11), the schedule pure and
   tested
