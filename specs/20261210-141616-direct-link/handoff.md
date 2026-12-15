@@ -1,6 +1,6 @@
 # Handoff: Direct Link Live
 
-**Updated**: 2026-12-14 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
+**Updated**: 2026-12-15 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
 
 ## State
 
@@ -21,7 +21,30 @@ committed. T049 (per-app sound for the live) is done: checked on CachyOS by the 
 Windows by the maintainer (two apps, volumes, the ezcap's input, Discord off), validated and
 committed. T050 (View in preview for the live) is done: checked by the maintainer on Windows
 (device, screen and window, the preview's device, recording and live together, a minimized
-window, Stop), validated and committed. Next: T051.
+window, Stop), validated and committed. T051 (US2's scenarios on Windows with the maintainer)
+passed; its finding (empty output slots) and a code comparison with OBS and Sunshine
+([reference-comparison.md](reference-comparison.md)) led to T086 (the feeder on grid deadlines,
+which also fixes video stamped one frame late when the source is faster than the output), T087
+(the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
+maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
+branch stacked on this one). Next here: T052.
+
+## Done in this session (2026-12-15, T051, T086–T088, unattended)
+
+- T051 with the maintainer: all scenarios work (measurements/acceptance.md). Finding: a 144 fps
+  screen recording at 129 frames a second (two-slot frames, a VBR file).
+- reference-comparison.md: OBS and Sunshine read in five areas (five subagents, read only).
+- T086: crates/record/src/feeder.rs rewritten (research R21 "The feeder on grid deadlines");
+  15 pure tests; checked by the agent on the AOC with a 60 fps ball (target/t086/run.ps1): 144.00
+  and 60.00 frames a second, every slot once, gst-discoverer 144/1 and 60/1. Not run: a live
+  (same feeder; a frame at the output's rate still goes out on arrival).
+- T087: NVENC and x264 live VBV of an eighth of a second of the maximum rate (probe
+  target/t087/probe.sh). AMF has no such property in GStreamer 1.28.8. Not checked by eye: the
+  key frames' quality on a live (look at it in T052).
+- T088: each stream viewer's send buffer half a second of the live's rate. Test
+  `a_reader_that_stops_reading_skips_with_the_systems_own_buffers`: Windows 4.4 s with or
+  without the fix (loopback holds little), CachyOS 5.1 s, and no skip within 8 s without it.
+- The CachyOS clone is on b1568df (bundle, `fetch` + `reset --hard`; T049's copies dropped).
 
 ## Done in this session (2026-12-14, US2: T050)
 
@@ -1119,13 +1142,9 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T051 (US2's scenarios on Windows with the maintainer; it captures the screen and plays
-   sound: warn first).
-   The maintainer's friend with the iPhone is available for
-   T052's delay measurements when US2 gets there. The real ezcap's live on CachyOS is checked at
-   the start of T076 (tasks.md), the next time the card is there.
-2. Before the next CachyOS build: in its clone `git checkout -- .` (T049's copies), then the
-   bundle, `git fetch /tmp/capturax.bundle feat/20261210-141616-direct-link` and
-   `git reset --hard FETCH_HEAD` (the clone has no upstream, `git pull` fails; T050's fold into
-   the stream quality commit rewrote the history from it on, so `merge --ff-only` no longer works
-   this once).
+1. T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
+   iPhone): also look at the key frames' quality with T087's VBV.
+2. The hardening spec (its own branch, from this one) holds the rest of reference-comparison.md;
+   it merges after this spec.
+3. Before the next CachyOS build: the bundle, `git fetch /tmp/capturax.bundle
+   feat/20261210-141616-direct-link` and `git reset --hard FETCH_HEAD` (no upstream there).
