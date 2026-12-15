@@ -11,8 +11,9 @@ the page does not know which one it talks to.
   (`Allow` given). `HEAD` is answered as `GET` without a body for static routes only.
 - A request head over 8 KiB, a body over 256 bytes, a head not complete in 5 s, or a malformed
   request: `400` (or `431`, `413`, `408`) and the connection closes.
-- Limits: 64 connections in total, 12 per address, 30 requests a second per address. Over a
-  limit: `503` (total) or `429` (per address), `Retry-After: 2`, then close.
+- Limits: 128 connections in total, 64 per address, 30 requests a second per address after a burst
+  of 400 (ten viewers behind one router opening the page at once, research R6). Over a limit: `503`
+  (total) or `429` (per address), `Retry-After: 2`, then close.
 - Query strings are ignored except `k` (the viewer key) where a route names it. Paths are
   compared exactly (no decoding, no `..` handling: nothing maps to a file).
 - Every answer carries:

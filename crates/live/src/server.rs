@@ -29,11 +29,15 @@ const MAX_HEADERS: usize = 64;
 /// The longest request body (`413`): a password.
 const MAX_BODY: usize = 256;
 /// Connections open at once, all addresses (`503` past it).
-const MAX_CONNECTIONS: usize = 64;
-/// Connections open at once from one address (`429` past it).
-const MAX_PER_ADDRESS: u32 = 12;
-/// Requests a second from one address, and the burst it may spend at once (`429` past it).
+const MAX_CONNECTIONS: usize = 128;
+/// Connections open at once from one address (`429` past it): ten viewers behind one router opening
+/// the page at once, 6 connections each (research R6).
+const MAX_PER_ADDRESS: u32 = 64;
+/// Requests a second from one address, once its burst is spent (`429` past it).
 const REQUESTS_PER_SECOND: f64 = 30.0;
+/// The requests an address may make at once: the same ten pages, each asking for every file. A
+/// browser does not ask again for a refused script, so a page over the limit would never start.
+const REQUEST_BURST: f64 = 400.0;
 /// An address's record is forgotten this long after its last connection or request.
 const ADDRESS_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
 /// The most addresses remembered at once; a new address past it is refused (`503`) until older
@@ -711,7 +715,7 @@ struct Connections {
 
 // --- Limits -------------------------------------------------------------------------------------
 
-/// A token bucket: `REQUESTS_PER_SECOND` tokens a second, holding at most as many.
+/// A token bucket: `REQUESTS_PER_SECOND` tokens a second, holding at most `REQUEST_BURST`.
 #[derive(Debug, Clone, Copy)]
 struct TokenBucket {
     tokens: f64,
@@ -721,7 +725,7 @@ struct TokenBucket {
 impl TokenBucket {
     fn full(now: Instant) -> Self {
         Self {
-            tokens: REQUESTS_PER_SECOND,
+            tokens: REQUEST_BURST,
             last: now,
         }
     }
@@ -729,7 +733,7 @@ impl TokenBucket {
     /// Takes a token; false when none is left.
     fn take(&mut self, now: Instant) -> bool {
         let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
-        self.tokens = (self.tokens + elapsed * REQUESTS_PER_SECOND).min(REQUESTS_PER_SECOND);
+        self.tokens = (self.tokens + elapsed * REQUESTS_PER_SECOND).min(REQUEST_BURST);
         self.last = now;
         if self.tokens >= 1.0 {
             self.tokens -= 1.0;
@@ -1747,10 +1751,10 @@ mod tests {
     // --- The token bucket and the limits
 
     #[test]
-    fn the_bucket_allows_a_burst_of_30_then_30_a_second() {
+    fn the_bucket_allows_a_burst_of_400_then_30_a_second() {
         let start = Instant::now();
         let mut bucket = TokenBucket::full(start);
-        for i in 0..30 {
+        for i in 0..400 {
             assert!(bucket.take(start), "request {i}");
         }
         assert!(!bucket.take(start));
@@ -1758,9 +1762,9 @@ mod tests {
         let later = start + Duration::from_millis(34);
         assert!(bucket.take(later));
         assert!(!bucket.take(later));
-        // A second refills it, no further.
-        let much_later = later + Duration::from_secs(10);
-        for i in 0..30 {
+        // It refills to the burst, no further.
+        let much_later = later + Duration::from_secs(60);
+        for i in 0..400 {
             assert!(bucket.take(much_later), "request {i}");
         }
         assert!(!bucket.take(much_later));
@@ -1779,43 +1783,59 @@ mod tests {
         }
         assert_eq!(refused, 0);
 
-        // 10 s at 60 a second: the burst, then 30 a second.
+        // 20 s at 60 a second: the burst, then 30 a second.
         let mut bucket = TokenBucket::full(start);
-        let passed = (0..600)
+        let passed = (0..1200)
             .filter(|&i| {
                 let at = start + Duration::from_secs_f64(f64::from(i) / 60.0);
                 bucket.take(at)
             })
             .count();
-        assert!((329..=331).contains(&passed), "{passed}");
+        assert!((999..=1001).contains(&passed), "{passed}");
     }
 
     #[test]
-    fn twelve_connections_per_address() {
+    fn ten_pages_from_one_address_open_at_once() {
         let now = Instant::now();
         let mut limits = Limits::default();
-        for _ in 0..12 {
+        // Every file, and the page's calls: the status twice, the key, the events, the stream.
+        let requests = assets::paths().count() + 5;
+        for page in 0..10 {
+            for _ in 0..6 {
+                assert_eq!(limits.connect(ip(1), now), Ok(()), "page {page}");
+            }
+            for _ in 0..requests {
+                assert!(limits.request(ip(1), now), "page {page}");
+            }
+        }
+    }
+
+    #[test]
+    fn sixty_four_connections_per_address() {
+        let now = Instant::now();
+        let mut limits = Limits::default();
+        for _ in 0..64 {
             assert_eq!(limits.connect(ip(1), now), Ok(()));
         }
         assert_eq!(limits.connect(ip(1), now), Err(Refusal::Address));
         assert_eq!(limits.connect(ip(2), now), Ok(()));
         limits.disconnect(ip(1));
         assert_eq!(limits.connect(ip(1), now), Ok(()));
-        assert_eq!(limits.total, 13);
+        assert_eq!(limits.total, 65);
     }
 
     #[test]
-    fn sixty_four_connections_in_total() {
+    fn a_hundred_and_twenty_eight_connections_in_total() {
         let now = Instant::now();
         let mut limits = Limits::default();
-        for i in 0..64u8 {
+        for i in 0..128u8 {
             assert_eq!(limits.connect(ip(i / 8), now), Ok(()), "{i}");
         }
         assert_eq!(limits.connect(ip(200), now), Err(Refusal::Full));
         assert_eq!(limits.connect(ip(0), now), Err(Refusal::Full));
         limits.disconnect(ip(3));
         assert_eq!(limits.connect(ip(200), now), Ok(()));
-        assert_eq!(limits.total, 64);
+        assert_eq!(limits.total, 128);
     }
 
     #[test]
@@ -1835,7 +1855,7 @@ mod tests {
         let mut limits = Limits::default();
         limits.connect(ip(1), now).unwrap();
         limits.connect(ip(2), now).unwrap();
-        for _ in 0..30 {
+        for _ in 0..400 {
             assert!(limits.request(ip(1), now));
         }
         assert!(!limits.request(ip(1), now));
@@ -2113,12 +2133,12 @@ mod tests {
     }
 
     #[test]
-    fn the_thirteenth_connection_of_an_address_is_told_to_wait() {
+    fn a_connection_past_an_address_s_share_is_told_to_wait() {
         let (server, port) = start();
-        let held: Vec<TcpStream> = (0..12)
+        let held: Vec<TcpStream> = (0..MAX_PER_ADDRESS)
             .map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap())
             .collect();
-        while server.shared.lock_connections().open.len() < 12 {
+        while server.shared.lock_connections().open.len() < held.len() {
             thread::sleep(Duration::from_millis(5));
         }
         let mut extra = TcpStream::connect(("127.0.0.1", port)).unwrap();

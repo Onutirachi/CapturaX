@@ -174,14 +174,17 @@ asks for one, FR-024b).
   `crates/live`), so it lives in `crates/platform` (`net::listen`, `net::port_free`, socket2
   there); the app hands the bound listener to `Server::start`, and `BindError::from` reads the
   `io::Error` (decided in T018, 2026-12-11).
-- An **acceptor thread**; a thread per connection (the limits keep it at most 64). Reads have a
+- An **acceptor thread**; a thread per connection (the limits keep it at most 128). Reads have a
   5 s timeout for the request head, heads over 8 KiB are refused, bodies over 256 bytes are
   refused, one request per connection for media (keep-alive only for small routes).
 - Requests parsed by **`httparse`**; only the routes of [contracts/http.md](contracts/http.md);
   anything else `404`, other methods `405`, malformed `400`, then close.
-- **Limits** (FR-021): 64 connections in total, 12 per address, 30 requests a second per
-  address (token bucket), refused with `429`/`503` and closed. The viewer limit (FR-017) is
-  separate: it counts viewers, not connections.
+- **Limits** (FR-021): 128 connections in total, 64 per address, 30 requests a second per
+  address after a burst of 400 (token bucket), refused with `429`/`503` and closed. The viewer
+  limit (FR-017) is separate: it counts viewers, not connections. Friends behind one router are one
+  address, and a browser never asks again for a script that was refused, so the numbers hold ten
+  pages opening at once: a page opens up to 6 connections and makes 26 requests (measured in Edge,
+  2026-12-15). The first numbers (64, 12, 30 with no larger burst) left a second page on the spinner.
 - **Headers** on every answer: `Content-Security-Policy: default-src 'none'; script-src 'self';
   style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self' blob:; connect-src 'self';
   frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `X-Content-Type-Options:

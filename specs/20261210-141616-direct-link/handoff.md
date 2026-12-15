@@ -28,10 +28,23 @@ which also fixes video stamped one frame late when the source is faster than the
 (the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
-T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password) and T059 (the viewer limit) are done. T052 waits for the iPhone (not available on
+T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit) and T090 (the limits for
+viewers behind one router) are done. T052 waits for the iPhone (not available on
 2026-12-15). Next here: T060 (port held by another program).
 
-## Done in this session (2026-12-15, US3: T059)
+## Done in this session (2026-12-15, US3: T090)
+
+- The `429` that left a second page on the spinner: both limits were too low for the page, which
+  makes 26 requests and opens up to 6 connections. Two pages within half a second passed the 30
+  requests; four pages passed the 12 connections. crates/live/src/server.rs: 128 connections in
+  total, 64 per address, a burst of 400 requests, then 30 a second as before (contracts/http.md,
+  R6). Past ten pages at once from one address a page can still stay on the spinner.
+- A unit test fails if the page grows past what ten viewers may ask.
+- Checks: workspace tests, clippy and fmt on Windows; headless Edge against the real server fed the
+  recorded stream (measurements/acceptance.md "Viewers behind one router"; `target/t429/`). Not
+  run on CachyOS nor in the app.
+
+## Done in the session before (2026-12-15, US3: T059)
 
 - stream-panel.slint: the **Viewer limit** select in Access, above Password; `AccessUi::ViewerLimit`
   saves `live.viewer_limit` and calls `live_set_viewer_limit` (streamer.rs) on a running live.
@@ -41,10 +54,8 @@ T054 (the client and the fake router), T055 (the live's router openings), T056 (
 - Checks: workspace tests, 60 Node tests, clippy and fmt clean on Windows; CachyOS and headless Edge
   (measurements/acceptance.md "Viewer limit"; `target/t059/`: run.mjs, raise3.mjs). Not run in the
   app on Windows.
-- **Open, easier to reach than T058 noted**: two pages opened within half a second from one address,
-  with no other page open, are enough for the server's per-address limits (12 connections, 30
-  requests a second; which of the two was not checked) to answer `429` to the second page's scripts;
-  it stays on the spinner until a reload. Friends behind one router can meet it. Decide before T062.
+- Found two pages opened within half a second from one address leaving the second on the spinner
+  (`429` on its scripts): fixed by T090.
 
 ## Done in the session before (2026-12-15, US3: T058)
 
@@ -58,9 +69,8 @@ T054 (the client and the fake router), T055 (the live's router openings), T056 (
   logos load lazily (two requests fewer in a page load).
 - Checks: workspace tests, 60 Node tests, clippy and fmt clean on Windows; CachyOS and headless Edge
   (measurements/acceptance.md "Password"; `target/t058/`: fresh.sh, page.mjs, many.mjs).
-- **Open**: the 12 connections an address may have are reached by quick reloads (a closed page's
-  events count up to 15 s) and maybe by 4 or more viewers behind one router: the page then
-  stays on the spinner. Decide with T061, or in the hardening spec.
+- Found the 12 connections an address may have reached by quick reloads (a closed page's events
+  count up to 15 s): the page then stays on the spinner. Fixed by T090.
 
 ## Done in the session before (2026-12-15, US3: T057)
 
@@ -1250,7 +1260,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T060 (port held by another program) on; the `429` above is to be decided before T062. T089 (the page remembers the viewer's sound) is an idea the maintainer
+1. T060 (port held by another program) on. T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.

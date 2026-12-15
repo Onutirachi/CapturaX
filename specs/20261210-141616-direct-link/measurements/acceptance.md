@@ -245,4 +245,17 @@ Set up as the password's run; each page in a browser context of its own, opened 
 
 **Found, not from this task**: with no other page open for 20 s, a second page opened right after the
 first (about 0.3 s) got `429` on its scripts and stayed on the spinner; so did most pages opened
-and closed every 2 s.
+and closed every 2 s. Fixed by T090, below.
+
+## Viewers behind one router (T090, Windows and headless Edge, 2026-12-15, by the agent)
+
+The real server on 127.0.0.1 fed the recorded stream, a fresh one for each case; each page in a
+browser context of its own, all from one address. A page makes 26 requests.
+
+| Case | Before (12 connections, 30 requests) | After (64, burst of 400) |
+|---|---|---|
+| 2 pages at once | 1 plays, 1 on the spinner; 11 requests refused | both play, 0.45 s |
+| 2 pages 0.3 s apart | 1 plays, 1 on the spinner; 5 requests refused | both play |
+| 4 pages | 2 connections refused (opened 2 s apart) | all play (opened at once), 0.65 s |
+| 10 pages at once | not run | all play, 0.84 s; 45 connections at most |
+| 10 reloads, 0.3 s apart | on the spinner; 61 requests refused | plays, 0.3 s; 16 connections at most |

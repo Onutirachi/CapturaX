@@ -335,11 +335,7 @@ fn every_static_route_has_its_type_on_both_families() {
     for ip in [V4, V6] {
         let live = Live::start(ip, Config::default());
         let mut stream = live.connect();
-        for (i, path) in assets::paths().enumerate() {
-            // Two requests a path: a pause every 7 paths keeps under 30 a second per address.
-            if i % 7 == 6 {
-                thread::sleep(Duration::from_secs(1));
-            }
+        for path in assets::paths() {
             let asset = assets::lookup(path).unwrap();
             stream
                 .write_all(format!("GET {path}?v=2 HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
@@ -432,22 +428,23 @@ fn a_head_not_complete_in_5_s_gets_408() {
 }
 
 #[test]
-fn requests_past_30_a_second_are_told_to_wait() {
+fn requests_past_the_burst_are_told_to_wait() {
     for ip in [V4, V6] {
         let live = Live::start(ip, Config::default());
         let mut stream = live.connect();
-        let requests = "GET /favicon.svg HTTP/1.1\r\n\r\n".repeat(40);
-        stream.write_all(requests.as_bytes()).unwrap();
+        let started = Instant::now();
         let mut served = 0;
         let head = loop {
+            stream.write_all(b"GET /favicon.svg HTTP/1.1\r\n\r\n").unwrap();
             let (head, _) = read_answer(&mut stream);
             if status(&head) != "200" {
                 break head;
             }
             served += 1;
         };
-        // The burst of 30, plus what refilled while they were answered.
-        assert!((30..34).contains(&served), "{served}");
+        // The burst of 400, plus what refilled while they were answered.
+        let most = 401 + (started.elapsed().as_secs_f64() * 30.0) as u32;
+        assert!((400..=most).contains(&served), "{served} of {most}");
         assert_eq!(status(&head), "429", "{head}");
         assert_eq!(header(&head, "Retry-After"), Some("2"));
         assert_closed(&mut stream);
@@ -456,11 +453,11 @@ fn requests_past_30_a_second_are_told_to_wait() {
 }
 
 #[test]
-fn connections_past_12_from_one_address_are_told_to_wait() {
+fn connections_past_64_from_one_address_are_told_to_wait() {
     for ip in [V4, V6] {
         let live = Live::start(ip, Config::default());
         // Each held connection answered once: the server counts it.
-        let held: Vec<TcpStream> = (0..12)
+        let held: Vec<TcpStream> = (0..64)
             .map(|_| {
                 let mut stream = live.connect();
                 stream.write_all(b"GET /x.svg HTTP/1.1\r\n\r\n").unwrap();
@@ -481,10 +478,10 @@ fn connections_past_12_from_one_address_are_told_to_wait() {
 }
 
 #[test]
-fn connections_past_64_in_total_get_503() {
+fn connections_past_128_in_total_get_503() {
     let live = Live::start(V4, Config::default());
-    // 64 connections from six loopback addresses, 11 or 10 each (12 is one address's limit).
-    let held: Vec<TcpStream> = (0..64u8)
+    // 128 connections from six loopback addresses, 22 or 21 each (64 is one address's limit).
+    let held: Vec<TcpStream> = (0..128u8)
         .map(|n| {
             let source = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2 + n % 6));
             let mut stream = connect_from(source, live.address);
