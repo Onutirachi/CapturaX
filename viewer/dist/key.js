@@ -8,14 +8,15 @@ const WAIT_MS = 2000;
 export function needsPassword(status) {
     return status?.password === true;
 }
-/** Asks for a key with `password`. */
-export async function askKey(password, post = (url, init) => fetch(url, init)) {
+/** Asks for a key with `password`. `known`, the key this browser has, comes back while the live
+    still has it: the browser's tabs are one viewer (FR-028a). */
+export async function askKey(password, known, post = (url, init) => fetch(url, init)) {
     if (new TextEncoder().encode(password).length > MAX_BYTES) {
         return { kind: "wrong" };
     }
     let response;
     try {
-        response = await post("/api/key", {
+        response = await post(known === null ? "/api/key" : `/api/key?k=${encodeURIComponent(known)}`, {
             method: "POST",
             headers: { "Content-Type": "text/plain; charset=utf-8" },
             body: password,

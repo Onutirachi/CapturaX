@@ -240,6 +240,13 @@ uses, small, no dependencies, fuzzed).
   ended one restarts the fetch (FR-029).
 - **State** comes over `/api/events` (Server-Sent Events, R8): `live`, `minimized`,
   `restarting`, `password`, `ended`. The page's screens (FR-028) follow it.
+- **One tab per browser** (FR-028a, `tabs.ts`): a tab whose stream opened tells the others over a
+  `BroadcastChannel` when it did; the tab that started earlier lets go (the same instant is
+  settled by a random name, so exactly one stays). Web Locks need HTTPS, which the direct link does
+  not have. The tabs share one viewer key (R9) and the new stream opens before the old one
+  closes, so the server's count never moves: no viewer sound, no "Live full" at the limit.
+- **Volume on an iPhone** (FR-027): iOS 27 reads a volume set by the page back, then undoes it in a
+  later task, so the page looks again 300 ms after setting it before it offers the slider.
 - **Dock** (FR-027, as of 2026-12-14): the app's left dock (`controls.ts`) with Fullscreen
   (also a double click), Ambient light and Volume with the app's slider popovers (`popover.ts`:
   the hover, touch and keyboard rules of slider-button.slint, with an injected clock so they are
@@ -294,6 +301,9 @@ the media stream (not visible to the HLS fallback).
   (`getrandom`), base64url. Every media and event route requires `?k=<key>`; without a valid
   key, `403` and no media byte (FR-018, SC-006). The key also identifies the viewer for the
   count and the limit (R11).
+- The browser keeps its key (`localStorage`, `capturax.key`) and sends it with the request
+  (`?k=`): while it lives, the answer is the same key, so a browser's tabs are one viewer (FR-028a).
+  The password is checked first all the same.
 - A wrong password answers `401`; the page clears and shakes the field. Repeated failures from
   one address wait before answering: none for the first 3, then 1 s, 2 s, 4 s, up to 30 s,
   reset after 10 minutes without failure (FR-018, edge case). The comparison takes constant

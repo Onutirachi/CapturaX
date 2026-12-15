@@ -259,3 +259,30 @@ browser context of its own, all from one address. A page makes 26 requests.
 | 4 pages | 2 connections refused (opened 2 s apart) | all play (opened at once), 0.65 s |
 | 10 pages at once | not run | all play, 0.84 s; 45 connections at most |
 | 10 reloads, 0.3 s apart | on the spinner; 61 requests refused | plays, 0.3 s; 16 connections at most |
+
+## One tab per browser (T091, Windows and headless Edge, 2026-12-15, by the agent)
+
+The real server on 127.0.0.1 fed the recorded stream; the tab acted on is in front.
+
+| Case | Result |
+|---|---|
+| A second tab of the same browser | plays in 0.1 to 0.3 s; the first shows "Open in another tab" at once |
+| **Watch here** | plays in 0.25 s; the other tab gives way |
+| The viewer count in 10 hand-overs, without a limit and with a limit of 1 | never moves, so no viewer sound |
+| Another browser (a context of its own) | untouched |
+| A reload of the stopped tab | takes the live over |
+| The live stopped, **Watch here** | "Live ended" |
+| A new live with both tabs open | one plays, the other stays stopped |
+| Two tabs opened at the same instant, 24 times | one holds the live each time, and plays |
+| Viewer limit 1 | the hand-over takes 0.03 to 0.25 s; another browser gets "Live full" |
+| A browser holding the key of an earlier live | plays |
+| Volume where a set value is undone 5 ms later (an iPhone, imitated) | the button only mutes, no slider; on the PC the slider still sets it |
+| Password kept by the browser | the new tab and **Watch here** are not asked |
+| Password not kept | the first tab plays on until the right password is typed in the new one |
+
+- The maintainer and a friend (2026-12-15, the app on Windows): the hand-over works both ways. They
+  found the viewer sounds at each hand-over (each tab had a key of its own) and, on the iPhone, a
+  volume slider that stays at 100%. Both fixed after that and checked as above; the maintainer then
+  accepted the build, with no slider on the friend's iPhone.
+- **Seen once, not explained**: in one run the tab that held the live still showed the spinner about
+  half a second after coming to the front. Not seen again in 34 hand-overs watched for it.

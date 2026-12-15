@@ -68,18 +68,32 @@ test("unsupported is final, even at the end", () => {
   assert.equal(after(...unsupported, state("ended")), "unsupported");
 });
 
+test("another tab takes the live until Watch here", () => {
+  const before = [[], [state("live"), { kind: "playing" }], [{ kind: "full" }], [state("ended")], [{ kind: "unsupported" }]];
+  for (const inputs of before) {
+    const taken = [...inputs, { kind: "elsewhere" }];
+    assert.equal(after(...taken), "elsewhere");
+    for (const input of [state("live"), state("ended"), { kind: "playing" }, { kind: "unlocked" }]) {
+      assert.equal(after(...taken, input), "elsewhere");
+    }
+    assert.deepEqual([...taken, { kind: "here" }].reduce(step, start), start);
+  }
+  assert.equal(after(state("live"), { kind: "playing" }, { kind: "here" }), "playing");
+});
+
 test("each screen's view", () => {
   const cases = [
-    ["connecting", false, { message: null, spinner: true, video: "hidden", password: false }],
-    ["connecting", true, { message: null, spinner: true, video: "last", password: false }],
-    ["playing", true, { message: null, spinner: false, video: "live", password: false }],
-    ["minimized", true, { message: "minimized", spinner: false, video: "last", password: false }],
-    ["minimized", false, { message: "minimized", spinner: false, video: "hidden", password: false }],
-    ["restarting", true, { message: null, spinner: true, video: "last", password: false }],
-    ["full", true, { message: "full", spinner: false, video: "hidden", password: false }],
-    ["password", true, { message: null, spinner: false, video: "hidden", password: true }],
-    ["ended", true, { message: "ended", spinner: false, video: "hidden", password: false }],
-    ["unsupported", false, { message: "unsupported", spinner: false, video: "hidden", password: false }],
+    ["connecting", false, { message: null, spinner: true, video: "hidden", password: false, elsewhere: false }],
+    ["connecting", true, { message: null, spinner: true, video: "last", password: false, elsewhere: false }],
+    ["playing", true, { message: null, spinner: false, video: "live", password: false, elsewhere: false }],
+    ["minimized", true, { message: "minimized", spinner: false, video: "last", password: false, elsewhere: false }],
+    ["minimized", false, { message: "minimized", spinner: false, video: "hidden", password: false, elsewhere: false }],
+    ["restarting", true, { message: null, spinner: true, video: "last", password: false, elsewhere: false }],
+    ["full", true, { message: "full", spinner: false, video: "hidden", password: false, elsewhere: false }],
+    ["password", true, { message: null, spinner: false, video: "hidden", password: true, elsewhere: false }],
+    ["ended", true, { message: "ended", spinner: false, video: "hidden", password: false, elsewhere: false }],
+    ["elsewhere", true, { message: null, spinner: false, video: "hidden", password: false, elsewhere: true }],
+    ["unsupported", false, { message: "unsupported", spinner: false, video: "hidden", password: false, elsewhere: false }],
   ];
   for (const [name, frame, expected] of cases) {
     assert.deepEqual(view(name, frame), expected, `${name} ${frame}`);

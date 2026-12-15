@@ -144,6 +144,12 @@ impl Viewers {
     /// `POST /api/key` from `address`: a new key when `given` is the password (empty only when
     /// none is set), after the address's wait if it failed too often.
     pub fn mint(&mut self, given: &str, address: IpAddr, now: Instant) -> Mint {
+        self.mint_or_keep(given, None, address, now)
+    }
+
+    /// [`Self::mint`] for a browser that has the key `known`: the same key while it is one of the
+    /// live's, so the browser's tabs are one viewer (FR-028a).
+    pub fn mint_or_keep(&mut self, given: &str, known: Option<Key>, address: IpAddr, now: Instant) -> Mint {
         self.failures
             .retain(|_, f| now.saturating_duration_since(f.last) < FAILURES_FORGOTTEN);
         if let Some(f) = self.failures.get(&address)
@@ -161,6 +167,12 @@ impl Viewers {
             f.last = now;
             f.next_try = now + wait_after(f.count);
             return Mint::Wrong;
+        }
+        if let Some(known) = known
+            && let Some(viewer) = self.keys.get_mut(&known)
+        {
+            viewer.last_used = now;
+            return Mint::Key(known);
         }
         if self.keys.len() >= MAX_KEYS {
             self.drop_idle_key(now);
@@ -701,5 +713,33 @@ mod tests {
         v.restart(start);
         assert_eq!(v.admit(&other, Media::Stream, start), Admit::Ok);
         assert_eq!(v.admit(&idle, Media::Stream, start), Admit::Full);
+    }
+
+    #[test]
+    fn a_browser_keeps_its_key_while_the_live_has_it() {
+        let now = Instant::now();
+        let mut v = Viewers::new("sesame", 1);
+        let Mint::Key(key) = v.mint("sesame", A, now) else {
+            panic!()
+        };
+        let again = v.mint_or_keep("sesame", Some(key.clone()), A, now);
+        assert_eq!(again, Mint::Key(key.clone()));
+        // The key is no way around the password.
+        assert_eq!(v.mint_or_keep("nope", Some(key.clone()), A, now), Mint::Wrong);
+
+        // Two tabs: one viewer, one place, through the hand-over.
+        assert_eq!(v.admit(&key, Media::Stream, now), Admit::Ok);
+        v.media_written(&key);
+        assert_eq!(v.admit(&key, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.count(), 1);
+        v.stream_closed(&key, now);
+        assert_eq!(v.count(), 1);
+
+        v.set_password("new");
+        let Mint::Key(other) = v.mint_or_keep("new", Some(key.clone()), A, now) else {
+            panic!()
+        };
+        assert_ne!(other, key, "a revoked key does not come back");
+        assert!(!v.is_valid(&key));
     }
 }

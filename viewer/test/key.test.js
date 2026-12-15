@@ -14,7 +14,7 @@ test("only a status that says so needs a password", () => {
 
 test("the password goes in the body, never in the address", async () => {
   let sent;
-  const answer = await askKey("çé 1", async (url, init) => {
+  const answer = await askKey("çé 1", null, async (url, init) => {
     sent = { url, ...init };
     return new Response('{"key":"abc"}');
   });
@@ -24,16 +24,25 @@ test("the password goes in the body, never in the address", async () => {
   assert.equal(sent.body, "çé 1");
 });
 
+test("the key the browser has goes along", async () => {
+  let sent;
+  await askKey("", "a-b_c", async (url) => {
+    sent = url;
+    return new Response('{"key":"a-b_c"}');
+  });
+  assert.equal(sent, "/api/key?k=a-b_c");
+});
+
 test("each refusal has its meaning", async () => {
-  assert.deepEqual(await askKey("x", answers(null, { status: 401 })), { kind: "wrong" });
+  assert.deepEqual(await askKey("x", null, answers(null, { status: 401 })), { kind: "wrong" });
   const wait = { status: 429, headers: { "Retry-After": "4" } };
-  assert.deepEqual(await askKey("x", answers(null, wait)), { kind: "wait", ms: 4000 });
-  assert.deepEqual(await askKey("x", answers(null, { status: 503 })), { kind: "wait", ms: 2000 });
-  assert.deepEqual(await askKey("x", answers("no key")), { kind: "gone" });
+  assert.deepEqual(await askKey("x", null, answers(null, wait)), { kind: "wait", ms: 4000 });
+  assert.deepEqual(await askKey("x", null, answers(null, { status: 503 })), { kind: "wait", ms: 2000 });
+  assert.deepEqual(await askKey("x", null, answers("no key")), { kind: "gone" });
   const down = async () => {
     throw new TypeError("network");
   };
-  assert.deepEqual(await askKey("x", down), { kind: "gone" });
+  assert.deepEqual(await askKey("x", null, down), { kind: "gone" });
 });
 
 test("a password longer than the server takes is wrong without asking", async () => {
@@ -42,8 +51,8 @@ test("a password longer than the server takes is wrong without asking", async ()
     asked += 1;
     return new Response(null, { status: 401 });
   };
-  await askKey("a".repeat(256), post);
+  await askKey("a".repeat(256), null, post);
   assert.equal(asked, 1);
-  assert.deepEqual(await askKey("é".repeat(129), post), { kind: "wrong" });
+  assert.deepEqual(await askKey("é".repeat(129), null, post), { kind: "wrong" });
   assert.equal(asked, 1);
 });

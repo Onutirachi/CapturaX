@@ -28,11 +28,23 @@ which also fixes video stamped one frame late when the source is faster than the
 (the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
-T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit) and T090 (the limits for
-viewers behind one router) are done. T052 waits for the iPhone (not available on
+T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
+viewers behind one router) and T091 (one tab per browser) are done. T052 waits for the iPhone (not available on
 2026-12-15). Next here: T060 (port held by another program).
 
-## Done in this session (2026-12-15, US3: T090)
+## Done in this session (2026-12-15, US3: T090, T091)
+
+- T091, approved by the maintainer: viewer/src/tabs.ts (NEW), the `elsewhere` screen (screens.ts,
+  index.html, style.css, lang/), main.ts: `opened` claims the live, `taken` lets go, `watchHere` takes
+  it back, `turn` makes what was waiting give up. A browser's tabs share one viewer key
+  (`capturax.key`, `mint_or_keep`), so the count, the sounds and the limit do not move. A reload
+  still plays leave and join: its stream closes before the new one opens.
+- The iPhone's volume slider (found by the maintainer: it stayed at 100%): iOS undoes a set volume a
+  moment later, so controls.ts looks again after 300 ms; there the button only mutes (FR-027).
+- Checks: 67 Node tests, workspace tests, clippy and
+  fmt on Windows, headless Edge (measurements/acceptance.md "One tab per browser"; `target/t429/`:
+  tabs.mjs, shared.mjs, tmp_tabs.rs). Accepted by the maintainer in the app on Windows,
+  with a friend's iPhone. Not run on Firefox nor on CachyOS.
 
 - The `429` that left a second page on the spinner: both limits were too low for the page, which
   makes 26 requests and opens up to 6 connections. Two pages within half a second passed the 30

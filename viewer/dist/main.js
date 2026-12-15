@@ -13,6 +13,7 @@ import { fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
 import { screen, start, step, view } from "./screens.js";
 import { keep, stored } from "./store.js";
+import { startTabs, yields } from "./tabs.js";
 let texts = {};
 let model = start;
 let player = null;
@@ -20,10 +21,17 @@ let events = null;
 /** The player was started for the current run (`live` or `minimized` seen since the last stop). */
 let playerRunning = false;
 let settings = null;
+/** This tab's hold on the live (FR-028a); null before it watches, at the password and once taken. */
+let claim = null;
+let claimLive = () => ({ at: 0, tab: "" });
+/** Grows when another tab takes the live: what was waiting for an answer then gives up. */
+let turn = 0;
 /** A refused key is minted again after this long. */
 const KEY_RETRY_MS = 2000;
 /** Where the browser keeps the password this address accepted (FR-018). */
 const PASSWORD_KEY = "capturax.password";
+/** Where the browser keeps its viewer key: its tabs are one viewer (FR-028a). */
+const VIEWER_KEY = "capturax.key";
 /** How long the field shakes at a wrong password. */
 const SHAKE_MS = 360;
 function element(id) {
@@ -61,6 +69,7 @@ function draw() {
     message.hidden = shown.message === null;
     message.textContent = shown.message === null ? "" : text(texts, shown.message);
     element("password").hidden = !shown.password;
+    element("elsewhere").hidden = !shown.elsewhere;
 }
 /** `/api/status`: the look the app used when the live (re)started goes to the page. The answer, or
     null without one. */
@@ -85,13 +94,14 @@ function awaitComeback() {
     }
     awaiting = true;
     const since = Date.now();
+    const mine = turn;
     const ask = async () => {
-        if (!stillAsking(Date.now() - since)) {
+        if (mine !== turn || !stillAsking(Date.now() - since)) {
             return;
         }
         try {
             const response = await fetch("/api/status", { cache: "no-store" });
-            if (response.ok && liveAgain(await response.json())) {
+            if (response.ok && liveAgain(await response.json()) && mine === turn) {
                 location.reload();
                 return;
             }
@@ -155,30 +165,60 @@ function disconnect() {
     events?.close();
     events = null;
 }
-/** A key, then the live. When the live has a password, the one kept from before is tried; without
-    one, or once it is refused, the password screen asks. */
-async function connect() {
-    const password = needsPassword(await loadStatus()) ? stored(PASSWORD_KEY) : "";
-    if (password === null) {
-        lock();
+/** Another tab of this browser started to watch: this one lets go of the live (FR-028a), unless it
+    started later, or is still on its way to the live or at the password. */
+function taken(theirs) {
+    if ((claim === null && !awaiting) || !yields(claim, theirs)) {
         return;
     }
+    claim = null;
+    turn += 1;
+    awaiting = false;
+    disconnect();
+    feed({ kind: "elsewhere" });
+}
+/** **Watch here**: this tab takes the live back. */
+async function watchHere() {
+    feed({ kind: "here" });
+    if (!(await connect())) {
+        // Nobody answers: the live ended while another tab had it.
+        serverState("ended");
+    }
+}
+/** A key, then the live. When the live has a password, the one kept from before is tried; without
+    one, or once it is refused, the password screen asks. False when nobody answers. */
+async function connect() {
+    const mine = turn;
+    const password = needsPassword(await loadStatus()) ? stored(PASSWORD_KEY) : "";
+    if (mine !== turn) {
+        return true;
+    }
+    if (password === null) {
+        lock();
+        return true;
+    }
     for (;;) {
-        const answer = await askKey(password);
+        const answer = await askKey(password, stored(VIEWER_KEY));
+        if (mine !== turn) {
+            return true;
+        }
         switch (answer.kind) {
             case "key":
                 watch(answer.key);
-                return;
+                return true;
             case "wrong":
                 if (password !== "") {
                     keep(PASSWORD_KEY, null);
                 }
                 lock();
-                return;
+                return true;
             case "gone":
-                return;
+                return false;
             case "wait":
                 await sleep(answer.ms);
+                if (mine !== turn) {
+                    return true;
+                }
         }
     }
 }
@@ -187,6 +227,7 @@ function sleep(ms) {
 }
 /** Shows the password screen, ready to type. */
 function lock() {
+    claim = null;
     feed({ kind: "state", state: "password" });
     element("password-field").focus();
 }
@@ -201,7 +242,7 @@ async function unlock() {
     }
     button.disabled = true;
     const password = field.value;
-    const answer = await askKey(password);
+    const answer = await askKey(password, stored(VIEWER_KEY));
     switch (answer.kind) {
         case "key":
             keep(PASSWORD_KEY, password);
@@ -232,8 +273,13 @@ function shake(field) {
 }
 /** The player and the event stream on `key`. */
 function watch(key) {
+    keep(VIEWER_KEY, key);
     const forceHls = new URLSearchParams(location.search).has("hls");
     player = new Player(element("video"), key, forceHls, {
+        opened: () => {
+            // Only now does the tab that was playing let go: the count never drops between the two.
+            claim ?? (claim = claimLive());
+        },
         playing: () => feed({ kind: "playing" }),
         stalled: () => feed({ kind: "stalled" }),
         full: () => feed({ kind: "full" }),
@@ -244,7 +290,12 @@ function watch(key) {
         refused: () => {
             // The key was revoked: a new key and a new stream.
             disconnect();
-            window.setTimeout(() => void connect(), KEY_RETRY_MS);
+            const mine = turn;
+            window.setTimeout(() => {
+                if (mine === turn) {
+                    void connect();
+                }
+            }, KEY_RETRY_MS);
         },
     });
     events = new EventSource(`/api/events?k=${encodeURIComponent(key)}`);
@@ -271,6 +322,8 @@ async function main() {
         event.preventDefault();
         void unlock();
     });
+    element("watch-here").addEventListener("click", () => void watchHere());
+    claimLive = startTabs(taken);
     void startDebug(video);
     await connect();
 }

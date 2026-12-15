@@ -21,9 +21,11 @@ export function needsPassword(status: unknown): boolean {
   return (status as { password?: unknown } | null)?.password === true;
 }
 
-/** Asks for a key with `password`. */
+/** Asks for a key with `password`. `known`, the key this browser has, comes back while the live
+    still has it: the browser's tabs are one viewer (FR-028a). */
 export async function askKey(
   password: string,
+  known: string | null,
   post: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
 ): Promise<Answer> {
   if (new TextEncoder().encode(password).length > MAX_BYTES) {
@@ -31,7 +33,7 @@ export async function askKey(
   }
   let response: Response;
   try {
-    response = await post("/api/key", {
+    response = await post(known === null ? "/api/key" : `/api/key?k=${encodeURIComponent(known)}`, {
       method: "POST",
       headers: { "Content-Type": "text/plain; charset=utf-8" },
       body: password,

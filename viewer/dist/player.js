@@ -93,6 +93,9 @@ export class Player {
                 await this.refused(response, abort);
                 return;
             }
+            if (response.ok && !abort.signal.aborted) {
+                this.events.opened();
+            }
         }
         catch {
             // Nobody answered: the video's own error tries again.
@@ -152,6 +155,7 @@ export class Player {
             this.retry(abort);
             return;
         }
+        this.events.opened();
         const type = mimeType(response.headers.get("X-Codecs") ?? "");
         const Source = mediaSourceClass();
         if (Source === null || !Source.isTypeSupported(type)) {

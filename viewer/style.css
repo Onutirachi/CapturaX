@@ -209,7 +209,8 @@ input {
   }
 }
 
-.password {
+.password,
+.elsewhere {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -264,7 +265,8 @@ input {
   opacity: 1;
 }
 
-.password button {
+.password button,
+.elsewhere button {
   width: 100%;
   padding: 10px 12px;
   border: none;
@@ -275,7 +277,8 @@ input {
   cursor: pointer;
 }
 
-.password button:hover {
+.password button:hover,
+.elsewhere button:hover {
   background: var(--accent-hover);
 }
 

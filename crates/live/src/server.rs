@@ -1316,7 +1316,7 @@ impl Connection<'_> {
                 let text = self.status_json();
                 self.reply(head, JSON, text.len(), text.as_bytes())
             }
-            Ok(Route::Key) => self.mint(head, body),
+            Ok(Route::Key) => self.mint(head, key, body),
             Ok(Route::Time) => {
                 let ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -1341,12 +1341,12 @@ impl Connection<'_> {
         status_json(state, password, look)
     }
 
-    /// `POST /api/key`.
-    fn mint(&mut self, head: &Head, body: &[u8]) -> bool {
+    /// `POST /api/key`; `known`: the key the browser already has.
+    fn mint(&mut self, head: &Head, known: Option<Key>, body: &[u8]) -> bool {
         let Ok(given) = std::str::from_utf8(body) else {
             return self.refuse(Status::BadRequest, &[]);
         };
-        let minted = lock(&self.shared.viewers).mint(given, self.ip, Instant::now());
+        let minted = lock(&self.shared.viewers).mint_or_keep(given, known, self.ip, Instant::now());
         match minted {
             Mint::Key(key) => {
                 let text = format!("{{\"key\":\"{}\"}}", key.as_str());

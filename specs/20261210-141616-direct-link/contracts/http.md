@@ -53,10 +53,11 @@ the page does not know which one it talks to.
 (FR-026): `background` `theme` | `black`, `watermark` bool, `shadow` `always` | `ambient` |
 `off`. No viewer count, no names, nothing about the PC (FR-021, F32).
 
-### `POST /api/key`
+### `POST /api/key`, `POST /api/key?k=<key>`
 
 Body: `text/plain; charset=utf-8`, the password (empty when the live has none), at most 256
-bytes. The only non-GET route (research R9).
+bytes. The only non-GET route (research R9). `k`: the key this browser already has; with the password
+right it is answered back when it is still one of the live's, else a new one is.
 
 | Answer | When |
 |---|---|

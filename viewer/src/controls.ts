@@ -16,6 +16,9 @@ const IDLE_MS = 2000;
 /** A click that follows a touch within this long is the touch's own (already handled). */
 const TOUCH_CLICK_MS = 600;
 
+/** How long a volume set by the page must hold to be one the page can set. */
+const VOLUME_LOOK_MS = 300;
+
 interface WebkitVideo extends HTMLVideoElement {
   webkitEnterFullscreen?: () => void;
 }
@@ -168,14 +171,19 @@ export function startControls(texts: Texts, ambient: Ambient): Settings {
   };
   label(settingsButton, "settings");
 
-  // An iPhone's volume is the phone's: the page cannot set it, so the button only mutes.
-  const volumeWorks = ((): boolean => {
-    const before = video.volume;
-    video.volume = before === 0.5 ? 0.25 : 0.5;
-    const works = video.volume !== before;
-    video.volume = before;
-    return works;
-  })();
+  // An iPhone's volume is the phone's: the page cannot set it, so the button only mutes. iOS reads
+  // the set value back and undoes it a moment later, so the slider waits for the second look. The
+  // live starts muted: nothing is heard of it.
+  let volumeWorks = false;
+  const volume = video.volume;
+  const tried = volume === 0.5 ? 0.25 : 0.5;
+  video.volume = tried;
+  window.setTimeout(() => {
+    volumeWorks = video.volume === tried;
+    if (volumeWorks) {
+      video.volume = volume;
+    }
+  }, VOLUME_LOOK_MS);
 
   // The idle timer: the dock and the pointer hide while the pointer is still.
   let timer: number | null = null;

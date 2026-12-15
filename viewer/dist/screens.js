@@ -6,10 +6,18 @@ export const start = {
     frame: false,
     full: false,
     locked: false,
+    elsewhere: false,
     unsupported: false,
 };
-/** The model after `input`. `ended` and `unsupported` are final: nothing leaves them. */
+/** The model after `input`. `ended` and `unsupported` are final, but for another tab taking the live:
+    then only **Watch here** goes on, from the start. */
 export function step(model, input) {
+    if (input.kind === "elsewhere") {
+        return { ...model, elsewhere: true, playing: false };
+    }
+    if (model.elsewhere) {
+        return input.kind === "here" ? start : model;
+    }
     if (screen(model) === "ended" || model.unsupported) {
         return model;
     }
@@ -33,10 +41,15 @@ export function step(model, input) {
             return { ...model, locked: false };
         case "unsupported":
             return { ...model, unsupported: true, playing: false };
+        case "here":
+            return model;
     }
 }
 /** The screen a model shows, the first that applies. */
 export function screen(model) {
+    if (model.elsewhere) {
+        return "elsewhere";
+    }
     if (model.server === "ended") {
         return "ended";
     }
@@ -65,20 +78,22 @@ export function view(screen, frame) {
     const last = frame ? "last" : "hidden";
     switch (screen) {
         case "connecting":
-            return { message: null, spinner: true, video: last, password: false };
+            return { message: null, spinner: true, video: last, password: false, elsewhere: false };
         case "playing":
-            return { message: null, spinner: false, video: "live", password: false };
+            return { message: null, spinner: false, video: "live", password: false, elsewhere: false };
         case "minimized":
-            return { message: "minimized", spinner: false, video: last, password: false };
+            return { message: "minimized", spinner: false, video: last, password: false, elsewhere: false };
         case "restarting":
-            return { message: null, spinner: true, video: last, password: false };
+            return { message: null, spinner: true, video: last, password: false, elsewhere: false };
         case "full":
-            return { message: "full", spinner: false, video: "hidden", password: false };
+            return { message: "full", spinner: false, video: "hidden", password: false, elsewhere: false };
         case "password":
-            return { message: null, spinner: false, video: "hidden", password: true };
+            return { message: null, spinner: false, video: "hidden", password: true, elsewhere: false };
         case "ended":
-            return { message: "ended", spinner: false, video: "hidden", password: false };
+            return { message: "ended", spinner: false, video: "hidden", password: false, elsewhere: false };
+        case "elsewhere":
+            return { message: null, spinner: false, video: "hidden", password: false, elsewhere: true };
         case "unsupported":
-            return { message: "unsupported", spinner: false, video: "hidden", password: false };
+            return { message: "unsupported", spinner: false, video: "hidden", password: false, elsewhere: false };
     }
 }

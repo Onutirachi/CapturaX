@@ -6,6 +6,8 @@
   "unsupported": "This browser cannot play the live.",
   "password": "Password",
   "watch": "Watch",
+  "elsewhere": "Open in another tab",
+  "watch-here": "Watch here",
   "mute": "Mute",
   "unmute": "Turn sound on",
   "muted": "Muted",

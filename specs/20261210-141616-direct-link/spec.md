@@ -593,8 +593,17 @@ shown, use the popover; give the live screenshot key the preview's key and press
   crossed speaker (or the volume) turns the sound on. No "click for sound" message over the video.
 - **FR-028**: The page's screens MUST be: the password screen (the full CapturaX logo, a lock under
   it, the password field with the placeholder "Password" and **Watch**, no other text); playing; "Window minimized" over the last frame
-  (FR-007); "Live full" (FR-017); reconnecting during an Apply (a spinner over the last frame); and
+  (FR-007); "Live full" (FR-017); "Open in another tab" (FR-028a); reconnecting during an Apply (a spinner over the last frame); and
   "Live ended" (FR-020).
+- **FR-028a**: One tab per browser plays a live (maintainer, 2026-12-15). A tab that starts watching
+  takes over: the tab that was playing the same link in that browser stops, lets go of its media, and
+  shows "Open in another tab" with the button **Watch here**,
+  which takes the live back the same way. A tab waiting at the password screen takes nothing over
+  until its password is accepted; the password the browser kept (FR-018) is used without asking.
+  A browser's tabs are one viewer: the hand-over changes neither the count nor the viewer limit's
+  places, and plays no viewer sound (FR-025a). A stopped tab never starts again by itself, not even
+  when a new live begins (FR-020). Other browsers, private windows, other devices and the live's
+  other links (IPv4, IPv6, local network) are apart: the page cannot see them.
 - **FR-029**: The page MUST resume by itself after an Apply or a short network loss, without reload.
 
 **Settings, keys and status (F48, F50, F51)**
