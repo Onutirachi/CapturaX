@@ -404,7 +404,8 @@ during a live.
 - **Discovery**: SSDP `M-SEARCH` to `239.255.255.250:1900` from the local IPv4 interface for
   `urn:schemas-upnp-org:device:InternetGatewayDevice:1` and `:2`, 2 s timeout; the first
   answer's `LOCATION`. One HTTP GET of the description; a small tag scanner finds the
-  `WANIPConnection:1/2` (or `WANPPPConnection:1`) and `WANIPv6FirewallControl:1` services'
+  `WANIPConnection:1/2` (or `WANPPPConnection:1`; `:2` too, which the standard
+  does not have but the Livebox announces, T053) and `WANIPv6FirewallControl:1` services'
   `controlURL`. Tested against saved descriptions of miniupnpd, a Fritz!Box and a TP-Link.
 - **SOAP** (HTTP POST to the router, `Connection: close`): `GetExternalIPAddress`,
   `GetSpecificPortMappingEntry`, `AddPortMapping` (TCP, the port to the same port on the local

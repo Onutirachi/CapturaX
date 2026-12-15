@@ -27,7 +27,21 @@ passed; its finding (empty output slots) and a code comparison with OBS and Suns
 which also fixes video stamped one frame late when the source is faster than the output), T087
 (the live's VBV) and T088 (each viewer's send buffer), done unattended on 2026-12-15 with the
 maintainer's go and committed. The rest of the comparison went to a new spec (hardening, its own
-branch stacked on this one). Next here: T052.
+branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
+is done. T052 waits for the iPhone (not available on 2026-12-15). Next here: T054.
+
+## Done in this session (2026-12-15, US3: T053)
+
+- crates/live/src/upnp.rs, pure, wired to nothing yet: `search`, `location` (only a gateway's
+  answer, only plain HTTP), `services(description, location)` (`Service { kind, control_url }`),
+  `Action` (`name`, `header`, `body`), `accepted(status, body)`, `external_address`,
+  `mapped_client`, `pinhole_id`, `UpnpError`. Tested with every file of tests/data/upnp.
+- `WANPPPConnection:2` is accepted too (the Livebox; research R14 updated).
+- For T054: `714` (`NO_SUCH_ENTRY`) from `GetSpecificPortMappingEntry` means no mapping
+  (`Ok(None)`). A pinhole's id is a `u16`, `Opening.id` is text.
+- **To settle in T054**: a SOAP request names the service's type (`WANIPConnection:1`, `:2`, PPP),
+  but `router_at` and the saved `Opening.router` hold only the control URL. Either try the types
+  in turn or save the type (contracts/live.md and settings-file.md change first).
 
 ## Done in this session (2026-12-15, T051, T086–T088, unattended)
 
@@ -1142,9 +1156,10 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
+1. T054 (UPnP client and the fake router), then T055 on.
+2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
-2. The hardening spec (its own branch, from this one) holds the rest of reference-comparison.md;
+3. The hardening spec (its own branch, from this one) holds the rest of reference-comparison.md;
    it merges after this spec.
-3. Before the next CachyOS build: the bundle, `git fetch /tmp/capturax.bundle
+4. Before the next CachyOS build: the bundle, `git fetch /tmp/capturax.bundle
    feat/20261210-141616-direct-link` and `git reset --hard FETCH_HEAD` (no upstream there).
