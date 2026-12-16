@@ -537,7 +537,8 @@ them with a game focused.
   12 Mbps for 1080p60 H.264). The row's line shows "≈ X GB per hour" for the video and audio,
   updated at once.
 - **FR-027**: The recording MUST show the same colors as the preview: the color range in use
-  (inferred when Auto) is applied, so a full-range card records without crushed blacks (F23).
+  (inferred when Auto) is applied, so a full-range card records without crushed blacks (F23), and so is the color matrix
+  the device declares (BT.601 or BT.709), so the hues do not shift.
 
 **Recording (F20, F22, F24)**
 

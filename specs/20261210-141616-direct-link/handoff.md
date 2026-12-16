@@ -46,10 +46,11 @@ viewers behind one router), T091 (one tab per browser) and T060 (port held by an
 - **Open, KDE**: one key on two screenshots runs only the first. The app expects the desktop to report
   each action (hotkeys.rs `actions_on`, `by_desktop`); KDE reports one. The recording screenshot has
   the same limit. US5's scenario 4 cannot pass there as written.
-- **Open, colors (also on `main`)**: the recording and the live take the source's matrix from its height
-  (record pipeline.rs `system_input`) and not from what the device declares, as the preview does. The C920
-  declares BT.601 at 1080p, so its recordings and lives have shifted colors (a pure green comes out as
-  0, 211, 0 with the simulated device); the live screenshot shows what viewers get.
+- Found while checking it, a commit of its own (the defect is also on `main`, Record): the recording and
+  the live read a device's colors by its height and not in the matrix it declares, so the C920 (BT.601 at
+  1080p) came out with shifted hues. `Plan::input_matrix` (from `SessionEvent::Playing`), None for a
+  screen or window; the output stays BT.709 from 720p up (recording FR-027, research R6). Measured on
+  CachyOS (measurements/acceptance.md "The device's color matrix").
 
 ## Done in the session before (2026-12-16, US5: T070, T071)
 
@@ -1475,7 +1476,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then US5, from T073, and the two open points of T072 (above). T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then US5, from T073, and the open point of T072 (KDE, above). T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.

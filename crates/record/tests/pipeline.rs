@@ -40,6 +40,7 @@ fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
         input_format: capture::PixelFormat::Nv12,
         input_memory: InputMemory::System,
         input_range: capture::Range::Full,
+        input_matrix: None,
         encoder: software("x264enc"),
         bitrate_kbps: 4000,
         sources: sources
@@ -1129,6 +1130,36 @@ fn a_still_is_the_frame_going_into_the_encoder_in_srgb() {
     assert_eq!(still.rgb.len(), 640 * 360 * 3);
     assert!(near(pixel(&still, 10, 10), 0), "{:?}", pixel(&still, 10, 10));
     assert!(near(pixel(&still, 10, 350), 255), "{:?}", pixel(&still, 10, 350));
+}
+
+/// A pure green picture as a device that declares `matrix` sends it, 1080p NV12 in limited range;
+/// its color in the still of `plan`.
+fn green_through(mut plan: Plan, matrix: capture::Matrix) -> [u8; 3] {
+    gst::init().unwrap();
+    plan.input_size = Some((1920, 1080));
+    plan.input_range = capture::Range::Limited;
+    plan.input_matrix = Some(matrix);
+    let [y, u, v] = match matrix {
+        capture::Matrix::Bt601 => [145, 54, 34],
+        capture::Matrix::Bt709 => [173, 42, 26],
+    };
+    let mut frame = vec![y; 1920 * 1080];
+    frame.extend([u, v].repeat(1920 * 1080 / 4));
+    let still = still_of(plan, &|| gst::Buffer::from_slice(frame.clone())).expect("a still");
+    pixel(&still, still.width / 2, still.height / 2)
+}
+
+#[test]
+fn the_input_is_read_in_the_matrix_its_device_declares() {
+    // FR-027: the C920 declares BT.601 at 1080p; the output is BT.709 from 720p up, BT.601 below.
+    // 8-bit rounding twice: within 6 (read in the wrong matrix, the green is 211).
+    for height in [720, 360] {
+        for matrix in [capture::Matrix::Bt601, capture::Matrix::Bt709] {
+            let (plan, _received) = stream_plan(height, 30, &[]);
+            let [r, g, b] = green_through(plan, matrix);
+            assert!(r <= 6 && g >= 249 && b <= 6, "{matrix:?} to {height}p: {r} {g} {b}");
+        }
+    }
 }
 
 #[test]

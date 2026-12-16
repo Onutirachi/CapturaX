@@ -161,6 +161,9 @@ pub struct Plan {
     pub input_memory: InputMemory,
     /// The range of the input's values; the file is always limited range (research R6).
     pub input_range: capture::Range,
+    /// The matrix a device declares for a YUV input in system memory; None: the input height's
+    /// (research R6). The output is always in its own height's.
+    pub input_matrix: Option<capture::Matrix>,
     pub encoder: Encoder,
     pub bitrate_kbps: u32,
     /// The live's low-delay encoder settings ([`encoders::configure_live`], live research R3).
@@ -891,6 +894,11 @@ fn input_size(plan: &Plan) -> (u32, u32) {
     plan.input_size.unwrap_or((plan.width, plan.height))
 }
 
+/// The matrix of the input's values: [`Plan::input_matrix`], else its height's.
+fn input_matrix(plan: &Plan) -> capture::Matrix {
+    capture::frame::matrix_for(plan.input_matrix, input_size(plan).1)
+}
+
 /// Whether the input is scaled to the output's size (live research R10).
 fn scales(plan: &Plan) -> bool {
     input_size(plan) != (plan.width, plan.height)
@@ -916,7 +924,12 @@ fn output_sized<T>(caps: gst::caps::Builder<T>, plan: &Plan) -> gst::caps::Build
 /// `videoconvert [! videoscale] ! capsfilter` into the encoder's raw format in limited range, at
 /// the output's size.
 fn into_encoder_format(plan: &Plan) -> Result<Vec<gst::Element>, RecordError> {
-    let mut chain = vec![make("videoconvert")?];
+    let convert = make("videoconvert")?;
+    if is_yuv(plan.input_format) && input_matrix(plan) != capture::frame::matrix_for(None, plan.height) {
+        // 0: one thread per core; a change of matrix computes every pixel (research R6).
+        convert.set_property("n-threads", 0u32);
+    }
+    let mut chain = vec![convert];
     let mut limited = gst::Caps::builder("video/x-raw")
         .field("format", encoder_format(&plan.encoder))
         .field(
@@ -945,13 +958,14 @@ fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, gst::Element, Vec<gst::
     } else {
         plan.input_range
     };
+    let matrix = input_matrix(plan);
     let caps = sized(
         gst::Caps::builder("video/x-raw").field("format", plan.input_format.name()),
         plan,
     )
     .field(
         "colorimetry",
-        capture::frame::colorimetry(input_size(plan).1, declared).to_string(),
+        capture::frame::colorimetry_in(matrix, declared).to_string(),
     )
     .build();
     let balance = make("videobalance")?;

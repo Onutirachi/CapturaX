@@ -284,6 +284,13 @@ recording (`Recorder::set_input_range`, the balance changed in place): Auto's in
 comes about 0.5 s after the session plays, and a reopened session infers it again. RGB inputs
 need no balance (`videoconvert` makes limited YUV from RGB).
 
+The **input's matrix** is the one the device declares, as the preview reads it (`Plan::input_matrix`);
+without one, the height's (found 2026-12-16 on the direct link's branch: the input was always taken by its
+height, so the C920, which declares BT.601 at 1080p, recorded with shifted hues). `videoconvert` then
+converts it to the output's matrix, with one thread per core: 1.5 ms per 1080p frame and 4.2 ms per
+2160p one on the CachyOS PC (4.2 ms at 1080p with one thread). Nothing changes for a source already in the
+output's matrix.
+
 **Rationale**: players and editors widely ignore the full-range flag in H.264 and HEVC, which is
 exactly how full-range cards record with crushed or washed-out levels. Limited range everywhere
 shows the same levels as the preview everywhere (SC-009).

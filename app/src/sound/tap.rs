@@ -763,6 +763,7 @@ mod tests {
             input_format: capture::PixelFormat::Nv12,
             input_memory: record::pipeline::InputMemory::System,
             input_range: capture::Range::Limited,
+            input_matrix: None,
             encoder: Encoder {
                 codec: Codec::H264,
                 element: "x264enc",
@@ -900,6 +901,7 @@ mod tests {
             input_format: capture::PixelFormat::Nv12,
             input_memory: record::pipeline::InputMemory::System,
             input_range: capture::Range::Limited,
+            input_matrix: None,
             encoder: Encoder {
                 codec: Codec::H264,
                 element: "x264enc",

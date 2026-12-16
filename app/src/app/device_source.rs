@@ -95,12 +95,13 @@ impl App {
         });
         held.waiting = None;
         match self.sources.playing(&device.id) {
-            Some((mode, (format, _), range)) => Prepared::Ready(SourceVideo {
+            Some((mode, (format, matrix), range)) => Prepared::Ready(SourceVideo {
                 width: mode.width,
                 height: mode.height,
                 fps: mode.fps_f64().round().max(1.0) as u32,
                 format,
                 range,
+                matrix: Some(matrix),
                 memory: InputMemory::System,
             }),
             None => {

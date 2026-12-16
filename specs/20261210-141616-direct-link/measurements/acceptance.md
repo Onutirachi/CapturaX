@@ -597,3 +597,19 @@ KDE refuses notifications in quick succession, so the second to fifth had none.
 Not run: the key during an Apply; the clipboard read back (no tool there).
 On Windows the maintainer checked the key shared with the preview's, without a live, during one and from the
 tray: all work.
+
+## The device's color matrix (recording FR-027, 2026-12-16)
+
+By the agent on CachyOS: the simulated 1080p60 YUY2 device, which declares BT.601, the live with NVENC; the
+pixels of the live screenshot and of a frame of the recording beside the preview's screenshot.
+
+| Picture | Green | Yellow | Cyan |
+|---|---|---|---|
+| The preview | 0, 255, 1 | 255, 255, 0 | 1, 255, 255 |
+| The live at 720p, before | 0, 211, 0 | 255, 236, 0 | 0, 227, 255 |
+| The live at 1080p and 720p, after | 0, 250, 0 | 250, 252, 0 | 0, 251, 251 |
+| The live at 480p, after | 0, 250, 0 | 251, 251, 0 | 0, 252, 253 |
+| The recording (tagged BT.709), after | 0, 253, 0 | 252, 254, 0 | 0, 254, 252 |
+
+The live dropped no frame at its tap with the conversion (1080p60, about 1.5 ms per frame).
+Accepted by the maintainer, the added delay included.

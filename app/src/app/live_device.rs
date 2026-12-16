@@ -103,7 +103,7 @@ impl App {
         held.waiting = None;
         held.missing = false;
         match self.sources.playing(&device.id) {
-            Some((running, (format, _), range)) => {
+            Some((running, (format, matrix), range)) => {
                 let settings = self.store.get();
                 held.native = live::Native {
                     height: running.height,
@@ -117,6 +117,7 @@ impl App {
                     fps: running.fps_f64().round().max(1.0) as u32,
                     format,
                     range,
+                    matrix: Some(matrix),
                     memory: InputMemory::System,
                 })
             }

@@ -52,6 +52,8 @@ pub struct SourceVideo {
     pub fps: u32,
     pub format: capture::PixelFormat,
     pub range: capture::Range,
+    /// The matrix a device's session reads its frames in; None: the height's (a screen or window).
+    pub matrix: Option<capture::Matrix>,
     /// System memory for a device; D3D12 for a screen or window (T040).
     pub memory: InputMemory,
 }
@@ -118,6 +120,7 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
         input_memory: source.memory,
         // The file is always limited range; this is what the input holds (research R6).
         input_range: source.range,
+        input_matrix: source.matrix,
         encoder,
         bitrate_kbps,
         sources: tracks(settings),
@@ -175,6 +178,7 @@ pub fn screen_video(width: u32, height: u32, fps: u32, memory: InputMemory) -> S
         fps: if fps == 0 { FALLBACK_FPS } else { fps },
         format: capture::PixelFormat::Nv12,
         range: capture::Range::Limited,
+        matrix: None,
         memory,
     }
 }
@@ -945,6 +949,7 @@ mod tests {
         fps: 60,
         format: capture::PixelFormat::Nv12,
         range: capture::Range::Full,
+        matrix: Some(capture::Matrix::Bt601),
         memory: InputMemory::System,
     };
 
@@ -1017,6 +1022,7 @@ mod tests {
         assert_eq!(plan.input_format, capture::PixelFormat::Nv12);
         // The input's range; the pipeline always writes limited range.
         assert_eq!(plan.input_range, capture::Range::Full);
+        assert_eq!(plan.input_matrix, Some(capture::Matrix::Bt601));
         assert_eq!(plan.encoder.element, "nvh264enc");
         // Research R5: 1080p60 H.264.
         assert_eq!(plan.bitrate_kbps, 12_000);

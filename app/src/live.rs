@@ -773,6 +773,7 @@ pub fn plan(
         input_format: source.format,
         input_memory: source.memory,
         input_range: source.range,
+        input_matrix: source.matrix,
         encoder,
         bitrate_kbps,
         live: true,
@@ -1585,6 +1586,7 @@ mod tests {
             fps: 60,
             format: capture::PixelFormat::Nv12,
             range: capture::Range::Limited,
+            matrix: Some(capture::Matrix::Bt601),
             memory: record::pipeline::InputMemory::System,
         };
         let encoder = Encoder {
@@ -1600,6 +1602,7 @@ mod tests {
         assert!(auto.live);
         assert_eq!((auto.width, auto.height, auto.fps), (1920, 1080, 60));
         assert_eq!(auto.input_size, None);
+        assert_eq!(auto.input_matrix, Some(capture::Matrix::Bt601));
         // Automatic: research R10's table, 1080p60 = 6 Mbps.
         assert_eq!(auto.bitrate_kbps, 6000);
         let set = plan(&source, None, encoder, Some(12), Vec::new(), on_bytes.clone());

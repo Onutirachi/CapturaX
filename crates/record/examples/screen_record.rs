@@ -238,6 +238,7 @@ fn run() {
         input_format: capture::PixelFormat::Nv12,
         input_memory: memory,
         input_range: capture::Range::Limited,
+        input_matrix: None,
         encoder: Encoder {
             codec,
             element,
