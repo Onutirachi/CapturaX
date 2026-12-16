@@ -4,7 +4,8 @@
 // is open at a time (main.slint). The broadcast icon and "Stream" top its column, then Source,
 // Audio, Quality and Access; it opens on the last category used (`live.category`). The
 // categories' contents come with the stories; the footer holds Go live, or during a live the red
-// LIVE tag, the time and the viewers, and Stop, as 44 px icon buttons. Opening it opens no device
+// LIVE tag, the time and the viewers, and Stop, as 44 px icon buttons. A choice changed during a
+// live puts an orange dot on its category and Apply in the footer (FR-006). Opening it opens no device
 // or capture (FR-003). Its state lives in the global `Stream`, set by Rust.
 import { Theme } from "../theme.slint";
 import { Texts } from "../texts.slint";
@@ -50,6 +51,11 @@ export global Stream {
     in-out property <bool> can-view;
     in-out property <bool> viewing;
     callback view();
+    // The changes that wait for **Apply** during a live (FR-006), set by Rust: whether each
+    // category (Source, Audio, Quality, Access) has one, its orange dot, and whether any has.
+    in-out property <[bool]> pending: [false, false, false, false];
+    in-out property <bool> can-apply;
+    callback apply();
     // The Source category's Devices tab (FR-007), set by Rust (app/src/stream_panel.rs): every
     // listed device with the mode the live opens it in, the chosen one checked, the preview's
     // with the Preview tag; a pick is saved as `live.device`. Nothing locks during a live.
@@ -258,6 +264,7 @@ export component StreamPanel inherits PanelShell {
         index == 0 ? @tr("Source") : index == 1 ? @tr("Audio") : index == 2 ? @tr("Quality") : @tr("Access")
     }
     category-selected(index) => { root.category-at(index) == Stream.category }
+    category-marked(index) => { Stream.pending[index] }
     category-chosen(index) => {
         if (root.category-at(index) != Stream.category) {
             Stream.category = root.category-at(index);
@@ -811,7 +818,7 @@ export component StreamPanel inherits PanelShell {
     }
 
     // The footer (FR-004): Go live at the right when idle; during a live the red LIVE tag, the
-    // time and an eye with the viewers at the left; Copy link, View in preview (not for the
+    // time and an eye with the viewers at the left; Apply while changes wait for it, Copy link, View in preview (not for the
     // preview's device) and Stop at the right. Under a sheet it hides, so its buttons leave the
     // focus order.
     HorizontalLayout {
@@ -885,6 +892,18 @@ export component StreamPanel inherits PanelShell {
         HorizontalLayout {
             spacing: 6px;
             alignment: end;
+
+            // **Apply** (FR-006): first in the row, so the other buttons stay where they are.
+            if Stream.live && Stream.can-apply: IconButton {
+                icon: @image-url("../assets/icons/refresh.svg");
+                icon-size: 18px;
+                text: @tr("Apply");
+                tooltip: @tr("Restarts the live; viewers reconnect by themselves");
+                active: true;
+                primary: true;
+                filled: true;
+                clicked => { Stream.apply(); }
+            }
 
             // **Copy link** (FR-012): the link chosen in Access.
             if Stream.live: IconButton {

@@ -944,9 +944,7 @@ impl App {
                 return false;
             }
             // A joined session hands over at its own rate, kept.
-            if fps > 0 {
-                held.fps = fps;
-            }
+            held.fps = own_fps(held.fps, held.video().fps, fps);
         }
         if Self::screen_framed(&self.screens, held) {
             true
@@ -1221,9 +1219,32 @@ impl App {
     }
 }
 
+/// The source's own rate once its session, opened at `asked`, plays at `plays` (0: not told). A
+/// session opened below the source's rate tells the rate it was asked for, which says nothing of
+/// the source: Resolution and FPS still start from `own` (FR-010).
+fn own_fps(own: u32, asked: u32, plays: u32) -> u32 {
+    if plays == 0 || (plays == asked && asked < own) {
+        own
+    } else {
+        plays
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_opened_at_a_lower_rate_keeps_the_sources_own() {
+        // A 144 Hz screen at the 60 FPS chosen: 120 and Native are still above it.
+        assert_eq!(own_fps(144, 60, 60), 144);
+        assert_eq!(own_fps(144, 144, 144), 144);
+        // The portal tells the rate only once it plays.
+        assert_eq!(own_fps(60, 60, 144), 144);
+        assert_eq!(own_fps(60, 30, 144), 144);
+        assert_eq!(own_fps(144, 144, 60), 60);
+        assert_eq!(own_fps(144, 60, 0), 144);
+    }
 
     #[test]
     fn a_handed_value_comes_out_once() {

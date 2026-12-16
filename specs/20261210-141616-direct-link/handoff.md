@@ -30,12 +30,23 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done. Next here: T065.
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done. Next here: T066.
 
-## Done in this session (2026-12-16, US4: T064)
+## Done in this session (2026-12-16, US4: T065)
 
-- streamer.rs: `apply_live` (no caller until T065, `allow(dead_code)`: remove it then),
-  `live_pending() -> live::Pending` for T065's dots, `swap_sources`, `live_source_ready` (a source that
+- stream-panel.slint: `Stream.pending` (four bools, the categories' order), `can-apply`, `apply()`.
+  panel-shell.slint: `category-marked(index)` draws the dot (the other panels leave it unset).
+  icon-button.slint: `text` makes it a text button with its icon. The mockup's look.
+- streamer.rs `show_pending`: after each Stream panel choice, when the device rows are shown again, and
+  each second during a live. `live::Live::pending` is empty while an Apply runs.
+- screen_source.rs `own_fps`: a screen opened at a lower FPS keeps its own rate, so a higher FPS is
+  pending (found by the maintainer, checked by them on Windows; validated).
+- Checks: fmt, clippy and `cargo test --workspace` on Windows; the app on CachyOS
+  (measurements/acceptance.md "The panel's dots and Apply"; `target/t065/`).
+
+## Done in the session before (2026-12-16, US4: T064)
+
+- streamer.rs: `apply_live`, `live_pending() -> live::Pending`, `swap_sources`, `live_source_ready` (a source that
   opened: Go live or the Apply goes on). The rules are in data-model.md "Live" ("The swap").
 - live_device.rs: a device only the live holds opens again in the mode its Resolution and FPS ask
   for, and the Quality rows start from its largest mode. screen_source.rs: `reopen_live_screen`, the

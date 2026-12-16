@@ -42,6 +42,8 @@ pub enum StreamingRow {
 pub enum StreamUi {
     GoLive,
     Stop,
+    /// The footer's **Apply** (FR-006).
+    Apply,
     /// The footer's **View in preview** / **Back to preview** (FR-004).
     View,
     /// A device picked in the Source category's Devices tab (FR-007).
@@ -79,6 +81,8 @@ pub struct Lives {
     /// The password the server has: the applied one, whatever the settings hold when the pipeline
     /// is built.
     password: String,
+    /// The pending changes the panel shows.
+    shown_pending: live::Pending,
     /// **View in preview** showed the live when an Apply began: it shows the new source.
     viewed: bool,
     /// The device the live holds in the source hub.
@@ -131,12 +135,14 @@ impl App {
         match ui {
             StreamUi::GoLive => self.go_live(GoFrom::Panel),
             StreamUi::Stop => self.live_event(Event::Stop(StopFrom::Button)),
+            StreamUi::Apply => self.apply_live(),
             StreamUi::View => self.toggle_view(crate::screens::Consumer::Live),
             StreamUi::Device(index) => self.pick_stream_device(index),
             StreamUi::Audio(ui) => self.stream_audio_ui(ui),
             StreamUi::Quality(ui) => self.stream_quality_ui(ui),
             StreamUi::Access(ui) => self.access_ui(ui),
         }
+        self.show_pending();
     }
 
     /// **Go live**, the Live key or a notice's **Try again** (FR-019, FR-033): the source is
@@ -171,7 +177,6 @@ impl App {
     /// **Apply** (FR-006): the live restarts with the saved choices, its server, its router openings
     /// and its time kept. Nothing pending: nothing happens; the chosen source not available: a
     /// notice, the live goes on.
-    #[allow(dead_code)] // T065
     pub(super) fn apply_live(&mut self) {
         let changed = self.live_pending().contains(&true);
         let source = self.live_source_available();
@@ -182,6 +187,25 @@ impl App {
     /// The categories whose saved choices wait for Apply; none without a live.
     pub(super) fn live_pending(&self) -> live::Pending {
         self.lives.machine.pending(&self.live_choices())
+    }
+
+    /// The panel's orange dots and the footer's **Apply** (FR-006), set when they changed. Called
+    /// after each choice, and each second during a live for what changes by itself (the preview's
+    /// input joining the Audio list, a portal pick's new token).
+    pub(super) fn show_pending(&mut self) {
+        let pending = if self.lives.machine.is_live() {
+            self.live_pending()
+        } else {
+            live::Pending::default()
+        };
+        if self.lives.shown_pending == pending {
+            return;
+        }
+        self.lives.shown_pending = pending;
+        let stream = Stream::get(&self.ui.app);
+        stream.set_pending(slint::ModelRc::new(slint::VecModel::from(pending.to_vec())));
+        stream.set_can_apply(pending.contains(&true));
+        self.request_redraw();
     }
 
     /// The choices a live would run with now.
@@ -847,6 +871,7 @@ impl App {
         self.ui.app.set_info_live_viewers(viewers.into());
         // **View in preview** shows during a live (FR-004).
         self.show_view();
+        self.show_pending();
         self.request_redraw();
     }
 

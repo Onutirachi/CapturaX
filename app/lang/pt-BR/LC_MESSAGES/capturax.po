@@ -950,6 +950,12 @@ msgstr "Link copiado"
 msgid "Copy link"
 msgstr "Copiar link"
 
+msgid "Apply"
+msgstr "Aplicar"
+
+msgid "Restarts the live; viewers reconnect by themselves"
+msgstr "Reinicia a transmissão; os espectadores reconectam sozinhos"
+
 msgid "IPv4"
 msgstr "IPv4"
 

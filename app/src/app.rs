@@ -2753,6 +2753,8 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     let on = send.clone();
     stream.on_stop(move || on(UserEvent::StreamUi(StreamUi::Stop)));
     let on = send.clone();
+    stream.on_apply(move || on(UserEvent::StreamUi(StreamUi::Apply)));
+    let on = send.clone();
     stream.on_view(move || on(UserEvent::StreamUi(StreamUi::View)));
     let on = send.clone();
     stream.on_device_picked(move |index| {

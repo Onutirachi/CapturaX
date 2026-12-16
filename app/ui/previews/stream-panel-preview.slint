@@ -1,6 +1,7 @@
 // The Stream panel for `slint-viewer` (not built into the app), at its full size and in the compact
 // layout, over a video stand-in, with the dock's Live button beside them (toggled red while live).
-// The buttons switch the live on and off, the start under way, the viewer count and the theme.
+// The buttons switch the live on and off, the start under way, the viewer count,
+// the pending changes and the theme.
 // Sample texts are plain strings: previews are left out of the translation check.
 import { Theme } from "../theme.slint";
 import { StreamPanel, Stream } from "../components/stream-panel.slint";
@@ -12,7 +13,7 @@ import "../assets/fonts/Inter.ttf";
 component Switch inherits Rectangle {
     in property <string> label;
     callback clicked();
-    width: 170px;
+    width: 150px;
     height: 32px;
     border-radius: 8px;
     background: area.has-hover ? #3060c0 : #2050a0;
@@ -136,6 +137,13 @@ export component StreamPanelPreview inherits Window {
         Switch {
             label: Stream.viewing ? "Back to preview" : "View in preview";
             clicked => { Stream.viewing = !Stream.viewing; }
+        }
+        Switch {
+            label: Stream.can-apply ? "Nothing pending" : "Pending changes";
+            clicked => {
+                Stream.can-apply = !Stream.can-apply;
+                Stream.pending = Stream.can-apply ? [false, true, true, false] : [false, false, false, false];
+            }
         }
         Switch {
             label: Stream.devices.length > 0 ? "No devices" : "Devices";

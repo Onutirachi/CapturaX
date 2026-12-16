@@ -410,6 +410,28 @@ once a minute does not happen in a page in front; a viewer over the internet at 
 run. Before it, with the limit still at 1 and the place taken, the page said "Live full" for 5 min
 and asked again every 5 s.
 
+## The panel's dots and Apply (T065, 2026-12-16)
+
+By the agent on CachyOS, with real clicks in the app in Portuguese (simulated device, NVENC) and one
+page in headless Edge through an SSH tunnel, never reloaded (`target/t065/run.mjs`):
+
+| Step | Seen |
+|---|---|
+| System off; on again | a dot on Audio and **Apply**; both gone |
+| System's volume alone | no dot |
+| System off and 3 Mbps | dots on Audio and Quality |
+| The panel closed and opened | the dots and **Apply** still there; the tooltip shows |
+| **Apply** | the dots and the button gone at the click; the page's pause 0.13 s, the footer's time kept |
+| A password typed, **Apply** | a dot on Access, then gone; the page asks for the password |
+| The password taken out, then **Stop** | the dot gone; the saved password is empty |
+
+Found by the maintainer on Windows: after a lower FPS was applied to a 144 Hz screen, a higher one gave
+no **Apply**. The session, opened at the chosen rate, told that rate back and it was kept as the screen's
+own. Fixed in `screen_source.rs` (`own_fps`, with a unit test); the maintainer checked it on Windows.
+
+The look in both themes, full and compact, was checked with `slint-viewer --screenshot`. Not checked in
+the app: a dot on Source (the same code; its rules are unit tests), the window at 640 × 360 (T077).
+
 ## Apply in the streamer (T064, 2026-12-16)
 
 By the agent on CachyOS: simulated devices (1080p60, the preview's, and 720p30), the screen through

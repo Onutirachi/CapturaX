@@ -95,6 +95,7 @@ impl App {
             CardsEvent::Ui(CardsUi::TitleBar(Panel::Stream, on)) => {
                 self.store.update(|s| s.live.title_bar = on);
                 Stream::get(&self.ui.app).set_title_bar(self.store.get().live.title_bar);
+                self.show_pending();
             }
             CardsEvent::Screens(screens) => {
                 self.cards.listing = false;

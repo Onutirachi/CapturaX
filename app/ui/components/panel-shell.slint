@@ -21,6 +21,8 @@ component CategoryItem inherits Rectangle {
     in property <image> icon;
     in property <bool> selected;
     in property <bool> compact;
+    // An orange dot: at the right, compact at the icon's corner.
+    in property <bool> marked;
     callback chosen();
 
     // Created with the panel or when the layout switches: the chosen category takes the focus, so
@@ -82,13 +84,22 @@ component CategoryItem inherits Rectangle {
 
     if !root.compact: Text {
         x: Theme.gap-m + 20px + Theme.gap-m;
-        width: parent.width - self.x - Theme.gap-m;
+        width: parent.width - self.x - Theme.gap-m - (root.marked ? 8px + Theme.gap-s : 0px);
         text: root.text;
         color: root.ink;
         font-size: 15px;
         font-weight: root.selected ? 600 : 500;
         vertical-alignment: center;
         overflow: elide;
+    }
+
+    if root.marked: Rectangle {
+        x: root.compact ? parent.width - self.width - 8px : parent.width - self.width - Theme.gap-m;
+        y: root.compact ? 8px : (parent.height - self.height) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.c.accent;
     }
 
     area := TouchArea {
@@ -156,6 +167,8 @@ export component PanelShell inherits Raised {
     pure callback category-icon(int) -> image;
     pure callback category-name(int) -> string;
     pure callback category-selected(int) -> bool;
+    // The category shows the orange dot (the Stream panel's pending changes); none by default.
+    pure callback category-marked(int) -> bool;
     callback category-chosen(int);
     callback close();
 
@@ -225,6 +238,7 @@ export component PanelShell inherits Raised {
                 icon: root.category-icon(index);
                 compact: root.compact;
                 selected: root.category-selected(index);
+                marked: root.category-marked(index);
                 chosen => { root.category-chosen(index); }
             }
         }

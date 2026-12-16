@@ -88,6 +88,9 @@ the title bar only for a window; a portal pick by its token); the preview's devi
 not a change. Audio leaves out the order of the sources (the live has one mix) and, with System
 off, its exclusions.
 
+While an Apply runs no category is pending, so the dots and **Apply** leave at the click; a choice
+changed meanwhile that the new pipeline did not take shows once the live is back.
+
 Apply's steps: the server restarts and the old pipeline is dropped, the sources are swapped
 (`SwapSources`, answered by `SourcesReady`), the new pipeline is built, `Serving` resumes the live.
 Apply with nothing pending does nothing; with its chosen source not available (a window that

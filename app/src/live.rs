@@ -397,10 +397,11 @@ impl Live {
         self.applied = Some(choices);
     }
 
-    /// The categories whose `saved` choices wait for Apply; none without a live.
+    /// The categories whose `saved` choices wait for Apply; none without a live, nor while an Apply
+    /// runs: what changes meanwhile shows once the live is back, when it can be applied.
     pub fn pending(&self, saved: &Choices) -> Pending {
         match &self.applied {
-            Some(applied) if self.is_live() => pending(saved, applied),
+            Some(applied) if matches!(self.state, State::Live(_)) => pending(saved, applied),
             _ => Pending::default(),
         }
     }
@@ -1334,9 +1335,11 @@ mod tests {
         assert_eq!(machine.pending(&saved), both);
 
         machine.handle(APPLY, at);
+        assert_eq!(machine.pending(&saved), NONE);
         machine.handle(Event::SourcesReady, at);
         machine.set_applied(saved.clone());
-        assert_eq!(machine.pending(&saved), NONE);
+        // Changed again before the live is back: shown once it is.
+        assert_eq!(machine.pending(&choices()), NONE);
         machine.handle(Event::Serving, at);
         assert_eq!(machine.pending(&saved), NONE);
         // Back to the first choices: pending again.

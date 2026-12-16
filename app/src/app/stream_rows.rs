@@ -147,6 +147,7 @@ impl App {
     /// panel's rows, which change on the same events.
     pub(super) fn show_stream_devices(&mut self) {
         self.show_stream_quality();
+        self.show_pending();
         let rows = crate::stream_panel::device_rows(
             self.preview.devices(),
             self.previews_device(),
