@@ -30,9 +30,17 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done: US4 is built. Next here: T067 (maintainer: two viewers on Windows, SC-005).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. Next here: US5, T068 (the Live keys).
 
-## Done in this session (2026-12-16, US4: T066)
+## Done in this session (2026-12-16, US4: T067)
+
+- SC-005 10 of 10 and US4's scenarios 1 to 4, all passed (measurements/acceptance.md "Changing the live
+  with two viewers"). No code changed.
+- For later measurements with a phone: `target/t067/proxy.mjs` (port 8790, in front of 8787) adds a
+  timing script to the page, so any browser reports by itself; `run.mjs` drives the app through the
+  hook (`target/t064/hook.rs`, built from a copy in `target/t067/src`).
+
+## Done in the session before (2026-12-16, US4: T066)
 
 - settings-panel.slint: `FieldRow.locked-tip` (as the select's): the field grayed, the lock beside it,
   what was being typed dropped when the lock comes. `Prefs.streaming-port-locked`, set in

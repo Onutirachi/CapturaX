@@ -410,6 +410,36 @@ once a minute does not happen in a page in front; a viewer over the internet at 
 run. Before it, with the limit still at 1 and the place taken, the page said "Live full" for 5 min
 and asked again every 5 s.
 
+## Changing the live with two viewers (T067, US4, SC-005, Windows, 2026-12-16)
+
+**By the agent**, the app (release) on Windows; the viewers: Chrome on an Android phone on Wi-Fi and
+headless Firefox 162 on the CachyOS PC. A test hook, not in the repository, gave the app its commands
+(the same functions as the buttons). The pages were opened through a proxy on the same PC that added a
+timing script to them, in place of `?debug`, which shows no such times; the times are from the app's
+log to the page's event, on the PC's clock (`target/t067/`: run.mjs, proxy.mjs, apply.txt, run.txt).
+
+| | Limit | Firefox | Phone | Passed |
+|---|---|---|---|---|
+| **Apply**: the first picture of the new run, no reload | 5 s | 0.20 to 0.38 s | 0.43 to 0.74 s | 10 of 10 |
+| **Stop**: "Live ended" on the page | 3 s | up to 0.01 s | up to 0.06 s | 10 of 10 |
+
+- The ten Applies: 720p at 5 Mbps; System off; the screen to the ezcap; System on at 8 Mbps; the ezcap
+  to the screen; 30 fps; 720p at the native rate; back to the ezcap at 60 fps; 15 Mbps; the screen again.
+- After each Stop, a new live: the pages came back by themselves 1.2 to 1.8 s after Go live.
+- The Stops ran apart from the Applies, in a second start of the app: the script missed the first
+  Stop in the log (its own error, fixed; the pages had ended at once).
+- No warning or error in the app's log. First run of the page on Firefox.
+
+**The maintainer**, the app without the hook, the phone on the normal link: all work.
+
+| Scenario | Result |
+|---|---|
+| 1. The source changed | the dot on Source and **Apply**; the live keeps the old source |
+| 2. **Apply** | the dot and the button go; the phone plays again by itself |
+| 3. System's volume | heard on the phone within 1 s, no **Apply** |
+| 4. Settings, Streaming | the port locked, with the lock and its tooltip |
+| A password set during the live, **Apply** | the phone asks for it, then plays |
+
 ## The port locked during a live (T066, 2026-12-16)
 
 By the agent on CachyOS, by real clicks and keys (simulated 1080p60 device, in Portuguese):
