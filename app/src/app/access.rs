@@ -5,8 +5,9 @@
 //!
 //! The router is asked first (UPnP, T056): when Access shows before a live, by a check that opens
 //! nothing; during a live, by the thread that keeps its openings (app/src/router.rs). The STUN
-//! lookup (constitution V) runs on a thread of its own, only when Access shows or a live starts and
-//! only when neither the settings nor the router give the address.
+//! lookup (constitution V) runs on a thread of its own, only when Access shows, the dock popover's
+//! Copy link needs the address (FR-002) or a live starts, and only when neither the settings nor the
+//! router give it.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -31,7 +32,9 @@ pub enum AccessUi {
     Shown,
     /// A path picked in the **Link** control, by its index.
     Path(usize),
-    /// **Copy**, or the footer's **Copy link**.
+    /// The dock's Live popover opened.
+    Popover,
+    /// **Copy**, or the footer's or the popover's **Copy link**.
     Copy,
     /// The card's **Settings**.
     Settings,
@@ -47,6 +50,10 @@ pub struct Access {
     found: Found,
     /// A STUN lookup runs.
     looking: bool,
+    /// The last lookup gave no address; before one is made the address is only not known yet.
+    lookup_failed: bool,
+    /// **Copy link** was asked before the address was known: copied when the check ends (FR-002).
+    copy_waits: bool,
     /// The router is being asked, before a live.
     checking: bool,
     /// The live's router has not answered yet.
@@ -81,6 +88,9 @@ impl App {
                 }
                 self.show_access();
             }
+            // The port, the settings and the PC's addresses may have changed since; nothing is
+            // asked outside the PC until Copy link is.
+            AccessUi::Popover => self.gather_access(false),
             AccessUi::Copy => self.copy_link(),
             AccessUi::ViewerLimit(index) => {
                 if let Some(&limit) = settings::LIVE_VIEWER_LIMITS.get(index) {
@@ -135,7 +145,7 @@ impl App {
         let no_ipv6 = found.global_ipv6.is_none();
         let looked_up = found.stun.is_some();
         let local = found.local_ipv4.filter(|_| found.upnp_enabled);
-        if lookup && found.public_address.is_none() {
+        if (lookup || self.access.copy_waits) && found.public_address.is_none() {
             match local {
                 // The live's own thread asks the router, and the lookup's answer is not asked again.
                 _ if self.live_server_bound() => {
@@ -177,7 +187,7 @@ impl App {
         if self.live_server_bound() {
             self.show_access();
         } else if port != self.access.found.port || !self.access.found.upnp_enabled {
-            if self.access_shown() {
+            if self.access_shown() || self.access.copy_waits {
                 self.gather_access(true);
             }
         } else {
@@ -224,6 +234,7 @@ impl App {
         if !self.live_server_bound() {
             self.access.found.router = None;
         }
+        self.access.lookup_failed = false;
         if self.access_shown() || self.access.next.is_some() {
             let lookup = self.access_shown();
             self.gather_access(lookup);
@@ -242,13 +253,17 @@ impl App {
         });
         match spawned {
             Ok(_) => self.access.looking = true,
-            Err(e) => log::warn!("access: no thread for the lookup: {e}"),
+            Err(e) => {
+                log::warn!("access: no thread for the lookup: {e}");
+                self.access.lookup_failed = true;
+            }
         }
     }
 
     /// The lookup's answer.
     pub(super) fn stun_answered(&mut self, address: Option<Ipv4Addr>) {
         self.access.looking = false;
+        self.access.lookup_failed = address.is_none();
         match address {
             Some(address) => log::info!("access: lookup gave {address}"),
             None => log::info!("access: lookup gave no address"),
@@ -261,7 +276,11 @@ impl App {
     pub(super) fn show_access(&mut self) {
         let settings = self.store.get();
         let checking = self.access.looking || self.access.checking || self.access.live_waits;
-        let row = link_row(&self.access.found, settings.live.link, checking);
+        let row = link_row(
+            &self.access.found,
+            settings.live.link,
+            checking || !self.access.lookup_failed,
+        );
         let stream = Stream::get(&self.ui.app);
         let paths: Vec<i32> = row
             .paths
@@ -283,13 +302,29 @@ impl App {
             Some(Card::NoUpnp) => 3,
         });
         stream.set_link_copy(row.copy);
+        stream.set_link_unknown(row.unknown);
         stream.set_link_port(i32::from(self.access.found.port));
+        let ready = row.copy || !checking;
         self.access.row = Some(row);
         self.request_redraw();
+        if ready && std::mem::take(&mut self.access.copy_waits) {
+            self.put_link();
+        }
     }
 
-    /// Copy and **Copy link** (FR-012): the chosen link on the clipboard, when it can be copied.
+    /// Copy and **Copy link** (FR-012): the chosen link on the clipboard, when it can be copied;
+    /// with its address not known yet, after the check (FR-002).
     fn copy_link(&mut self) {
+        if self.access.row.as_ref().is_some_and(|row| row.unknown) {
+            self.access.copy_waits = true;
+            self.gather_access(true);
+        } else {
+            self.put_link();
+        }
+    }
+
+    /// The chosen link on the clipboard, when it can be copied.
+    fn put_link(&mut self) {
         let Some(url) = self
             .access
             .row
@@ -302,7 +337,11 @@ impl App {
         let clipboard = self.access.clipboard.get_or_insert_with(platform::Clipboard::start);
         if let Err(e) = clipboard.set_text(url) {
             log::warn!("access: link not copied: {e}");
+            return;
         }
+        let stream = Stream::get(&self.ui.app);
+        stream.set_link_copies(stream.get_link_copies().wrapping_add(1));
+        self.request_redraw();
     }
 
     /// A live started (its port bound): gather now, then every 30 s; the lookup follows the router

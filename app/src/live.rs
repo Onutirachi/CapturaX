@@ -43,7 +43,6 @@ pub const QUIET_AFTER_APPLY: Duration = Duration::from_secs(10);
 pub enum GoFrom {
     #[default]
     Panel,
-    #[cfg_attr(not(test), allow(dead_code))] // T069
     Popover,
     /// The Live key: also cancels a start and stops a live (FR-032).
     Hotkey,
@@ -53,7 +52,6 @@ pub enum GoFrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopFrom {
     Button,
-    #[cfg_attr(not(test), allow(dead_code))] // T069
     Popover,
     /// The tray's **Stop live**; when nothing is live its **Live** opens the panel (FR-037).
     #[cfg_attr(not(test), allow(dead_code))] // T070

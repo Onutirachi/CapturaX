@@ -334,6 +334,8 @@ pub struct LinkRow {
     pub tag: LinkTag,
     pub card: Option<Card>,
     pub copy: bool,
+    /// The address is not known yet: a check may still find it.
+    pub unknown: bool,
 }
 
 /// The tag beside the field, as the panel shows it (FR-013).
@@ -350,9 +352,10 @@ pub enum LinkTag {
 }
 
 /// The **Link** row from what was found and `live.link`. A saved path that is not offered (IPv6
-/// without a global address) shows IPv4. While a lookup is under way and the address is still
-/// unknown, the field shows no tag and no card yet: the answer decides them.
-pub fn link_row(found: &Found, chosen: LiveLink, checking: bool) -> LinkRow {
+/// without a global address) shows IPv4. While the IPv4 address is still unknown and its lookup has
+/// not answered (`unanswered`: under way, or not made yet), the field shows no tag and no card: the
+/// answer decides them.
+pub fn link_row(found: &Found, chosen: LiveLink, unanswered: bool) -> LinkRow {
     let links = links(found);
     let paths: Vec<LiveLink> = links
         .iter()
@@ -372,10 +375,11 @@ pub fn link_row(found: &Found, chosen: LiveLink, checking: bool) -> LinkRow {
             tag: LinkTag::None,
             card: None,
             copy: false,
+            unknown: false,
         };
     };
     let url = link.url().unwrap_or_default();
-    let pending = checking && url.is_empty();
+    let pending = unanswered && url.is_empty() && link.path == Path::Ipv4;
     let tag = match link.tag {
         _ if pending => LinkTag::None,
         None => LinkTag::None,
@@ -392,6 +396,7 @@ pub fn link_row(found: &Found, chosen: LiveLink, checking: bool) -> LinkRow {
         tag,
         card: link.card.filter(|_| !pending),
         copy: link.copy,
+        unknown: pending,
     }
 }
 
@@ -778,7 +783,7 @@ mod tests {
         assert_eq!(row.url, "");
         assert_eq!(row.tag, LinkTag::NoUpnp);
         assert_eq!(row.card, Some(Card::NoUpnp));
-        assert!(!row.copy);
+        assert!(!row.copy && !row.unknown);
     }
 
     #[test]
@@ -787,7 +792,7 @@ mod tests {
         assert_eq!(row.url, "");
         assert_eq!(row.tag, LinkTag::None);
         assert_eq!(row.card, None);
-        assert!(!row.copy);
+        assert!(!row.copy && row.unknown);
         // A known address keeps its state while a new lookup runs.
         let held = Found {
             port_held_elsewhere: true,
@@ -797,6 +802,14 @@ mod tests {
         let row = link_row(&held, LiveLink::Ipv4, true);
         assert_eq!(row.tag, LinkTag::PortClosed);
         assert_eq!(row.card, Some(Card::PortClosed));
+        assert!(!row.unknown);
+        // Only the IPv4 address is looked up.
+        let offline = Found {
+            local_ipv4: None,
+            ..Found::default()
+        };
+        let row = link_row(&offline, LiveLink::Local, true);
+        assert!(!row.copy && !row.unknown);
     }
 
     #[test]

@@ -1,13 +1,14 @@
 // The Stream panel for `slint-viewer` (not built into the app), at its full size and in the compact
-// layout, over a video stand-in, with the dock's Live button beside them (toggled red while live).
+// layout, over a video stand-in, with the dock's Live button beside them (its popover opens to
+// its left; red while live). Copy link there goes through its states with "Link:".
 // The buttons switch the live on and off, the start under way, the viewer count,
 // the pending changes and the theme.
 // Sample texts are plain strings: previews are left out of the translation check.
 import { Theme } from "../theme.slint";
 import { StreamPanel, Stream } from "../components/stream-panel.slint";
 import { RecordDevice } from "../components/device-rows.slint";
-import { IconButton } from "../components/icon-button.slint";
-import { TooltipLayer, Side } from "../components/tooltip.slint";
+import { LiveButton } from "../components/live-button.slint";
+import { TooltipLayer } from "../components/tooltip.slint";
 import "../assets/fonts/Inter.ttf";
 
 component Switch inherits Rectangle {
@@ -54,7 +55,10 @@ export component StreamPanelPreview inherits Window {
             },
         },
     ];
-    init => { Stream.devices = root.sample; }
+    init => {
+        Stream.devices = root.sample;
+        Stream.link-unknown = true;
+    }
 
     default-font-family: Theme.font;
     preferred-width: 1460px;
@@ -98,13 +102,12 @@ export component StreamPanelPreview inherits Window {
         x: 1368px;
         y: 56px;
         alignment: start;
-        IconButton {
+        LiveButton {
             size: 48px;
-            icon: @image-url("../assets/icons/broadcast.svg");
-            tooltip: "Live";
-            tooltip-side: Side.left;
-            active: root.open || Stream.live;
-            danger: Stream.live;
+            live-key: "Ctrl+Shift+F9";
+            panel-open: root.open;
+            window-width: root.width;
+            window-height: root.height;
             clicked => { root.open = !root.open; }
         }
     }
@@ -152,6 +155,35 @@ export component StreamPanelPreview inherits Window {
         Switch {
             label: "Theme";
             clicked => { Theme.dark = !Theme.dark; }
+        }
+    }
+
+    HorizontalLayout {
+        x: 832px;
+        y: 480px;
+        spacing: 8px;
+        alignment: start;
+        Switch {
+            label: Stream.link-unknown ? "Link: unknown" : Stream.link-copy ? "Link: known" : "Link: " + Stream.link-card-text;
+            clicked => {
+                if (Stream.link-unknown) {
+                    Stream.link-unknown = false;
+                    Stream.link-copy = true;
+                } else if (Stream.link-copy) {
+                    Stream.link-copy = false;
+                    Stream.link-card = 1;
+                } else if (Stream.link-card < 3) {
+                    Stream.link-card += 1;
+                } else {
+                    Stream.link-card = 0;
+                    Stream.link-unknown = true;
+                }
+            }
+        }
+        // What Rust says once the link is on the clipboard.
+        Switch {
+            label: "Link on the clipboard";
+            clicked => { Stream.link-copies += 1; }
         }
     }
 

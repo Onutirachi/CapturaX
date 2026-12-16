@@ -532,3 +532,26 @@ dock tooltip and the last row: all work.
 | A port being typed in the settings when the key is pressed | the typed text dropped, the field locked, 8787 kept |
 | A screen through the portal, nothing picked, from the tray | the window shows with the Stream panel on Screen or window, no live |
 | The pointer over Go live or Stop when the key, or Esc, takes the button away | its tooltip hides (it stayed on screen before the fix) |
+
+## The dock's Live popover (US5, T069, 2026-12-16)
+
+By the agent on CachyOS (KDE Wayland; a simulated 1080p60 device as the preview; the clipboard read from
+KDE's; `target/t069/`).
+
+| Case | Result |
+|---|---|
+| From the Record button to the Live one | the first popover closes as the second opens |
+| Copy link, the address not known yet | the lookup is made, the link copied, "Link copied" |
+| The same, the pointer gone before the answer | copied |
+| Opening the popover, UPnP on | asks the router nothing; Copy link does |
+| The lookup blocked | "Copy link" while it waits, nothing copied; then disabled, "UPnP unavailable." |
+| The port held by another program | after the check disabled, "Port 8787 unavailable."; freed, the next opening enables it |
+| A router with a shared address (fake) | after the check disabled, "CGNAT detected: IPv4 unavailable." |
+| Local network chosen | copied at once, no lookup |
+| Go live, Copy link and Stop on the preview's device | work; no View in preview |
+| Go live with the port held | the notice, no panel opened |
+| A screen through the portal | live; View in preview and Back to preview work |
+| The portal with nothing picked | the Stream panel on Screen or window, no live |
+| A right press; a click on the button | the popover at once; the panel |
+
+Not run: touch (the same component as the Record button's).

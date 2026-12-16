@@ -37,11 +37,11 @@ pub enum StreamingRow {
     PublicAddress = 1,
 }
 
-/// The Stream panel's footer buttons (FR-004).
+/// The Stream panel's footer buttons (FR-004), also in the dock's popover (FR-002).
 #[derive(Debug, Clone)]
 pub enum StreamUi {
-    GoLive,
-    Stop,
+    GoLive(GoFrom),
+    Stop(StopFrom),
     /// The footer's **Apply** (FR-006).
     Apply,
     /// The footer's **View in preview** / **Back to preview** (FR-004).
@@ -133,8 +133,8 @@ impl App {
 
     pub(super) fn stream_ui(&mut self, ui: StreamUi) {
         match ui {
-            StreamUi::GoLive => self.go_live(GoFrom::Panel),
-            StreamUi::Stop => self.live_event(Event::Stop(StopFrom::Button)),
+            StreamUi::GoLive(from) => self.go_live(from),
+            StreamUi::Stop(from) => self.live_event(Event::Stop(from)),
             StreamUi::Apply => self.apply_live(),
             StreamUi::View => self.toggle_view(crate::screens::Consumer::Live),
             StreamUi::Device(index) => self.pick_stream_device(index),

@@ -156,7 +156,7 @@ crates/live: Chunker ─▶ init + key chunks ─┬─▶ /live.mp4 per viewer 
   pending dots on categories.
 - `components/settings-panel.slint`: the **Streaming** category (Port with its lock, UPnP
   switch, Public address with its validation); Hotkeys → **Live**, **Live screenshot**.
-- `components/dock.slint`: the Live button and its popover (the Record button's popover
+- `components/live-button.slint`: the Live button and its popover, on `popover-button.slint` (the Record button's popover
   component, R17). `components/info-bubbles.slint`: the LIVE bubble.
 - Icons (Tabler, MIT): `broadcast`, `world`, `link`, `copy` if the field's Copy needs its own.
 - `app/lang/pt-BR/LC_MESSAGES/capturax.po`: every new app text. `viewer/lang/*.json`: the page's.

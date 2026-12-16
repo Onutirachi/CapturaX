@@ -2753,9 +2753,17 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
         on(UserEvent::Setting(SettingChange::LiveCategory(category)));
     });
     let on = send.clone();
-    stream.on_go_live(move || on(UserEvent::StreamUi(StreamUi::GoLive)));
+    stream.on_go_live(move |popover| {
+        use crate::live::GoFrom;
+        let from = if popover { GoFrom::Popover } else { GoFrom::Panel };
+        on(UserEvent::StreamUi(StreamUi::GoLive(from)));
+    });
     let on = send.clone();
-    stream.on_stop(move || on(UserEvent::StreamUi(StreamUi::Stop)));
+    stream.on_stop(move |popover| {
+        use crate::live::StopFrom;
+        let from = if popover { StopFrom::Popover } else { StopFrom::Button };
+        on(UserEvent::StreamUi(StreamUi::Stop(from)));
+    });
     let on = send.clone();
     stream.on_apply(move || on(UserEvent::StreamUi(StreamUi::Apply)));
     let on = send.clone();
@@ -2802,6 +2810,8 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     let on = send.clone();
     stream.on_copy_link(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Copy))));
+    let on = send.clone();
+    stream.on_popover_opened(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Popover))));
     let on = send.clone();
     stream.on_viewer_limit_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {

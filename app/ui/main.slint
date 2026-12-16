@@ -22,6 +22,7 @@ import { Grips } from "components/audio-list.slint";
 import { StreamPanel, Stream, StreamCategory } from "components/stream-panel.slint";
 import { Toolbar } from "components/toolbar.slint";
 import { RecordButton } from "components/record-button.slint";
+import { LiveButton } from "components/live-button.slint";
 import { ProgressRing } from "components/progress-ring.slint";
 import { InfoBubbles, BubbleControls, BubbleControlsLayer } from "components/info-bubbles.slint";
 
@@ -370,7 +371,7 @@ export component AppWindow inherits Window {
     out property <int> pointer-cursor: max(info.cursor, Grips.cursor);
     property <bool> engaged: top-zone.has-hover || toolbar-area.has-hover || left-area.has-hover
         || right-area.has-hover || Menus.open || info.engaged || volume-button.open || ambient-button.open
-        || record-button.open
+        || record-button.open || live-button.open
         || ((fullscreen-button.has-focus || ambient-button.has-focus || volume-button.has-focus || settings-button.has-focus
             || preview-button.has-focus || screenshot-button.has-focus || record-button.has-focus || live-button.has-focus
             || toolbar.has-focus)
@@ -611,19 +612,27 @@ export component AppWindow inherits Window {
                     window-width: root.width;
                     window-height: root.height;
                     clicked => { root.record-open = !root.record-open; }
+                    // The two popovers would overlap when the pointer goes from one button to the
+                    // other.
+                    opened => { live-button.close(); }
                 }
 
                 // Toggled while the panel is open, red while live; a click opens or closes the
-                // panel, also while live (direct link FR-001).
-                live-button := IconButton {
+                // panel, also while live; resting on it opens the popover with the live's buttons
+                // (direct link FR-001, FR-002).
+                live-button := LiveButton {
                     size: chrome.dock-button;
-                    icon: @image-url("assets/icons/broadcast.svg");
-                    tooltip: root.live-key == "" ? @tr("Live") : @tr("Live ({})", root.live-key);
-                    tooltip-side: Side.left;
-                    active: root.stream-open || Stream.live;
-                    danger: Stream.live;
+                    live-key: root.live-key;
+                    panel-open: root.stream-open;
                     focusable: !root.panel-open;
+                    active: root.chrome-shown && !root.panel-open;
+                    window-width: root.width;
+                    window-height: root.height;
                     clicked => { root.stream-open = !root.stream-open; }
+                    opened => {
+                        record-button.close();
+                        Stream.popover-opened();
+                    }
                 }
             }
         }
