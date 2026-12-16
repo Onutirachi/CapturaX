@@ -628,6 +628,8 @@ tap (R1's tap, `max-size-buffers=1`) that downloads to system memory (`d3d12down
 for screens and windows) and converts to NV12, producing `capture::Frame`s with the recording's
 session number. The preview's device session is untouched (its frames are just not presented);
 **Back to preview** removes the tap. The toolbar names the source with its selects disabled.
+A screen, window or cast gives a frame only when it changes, so its session keeps the last one and
+the view's tap begins with it (2026-12-16: a still screen took seconds to show).
 
 **Rationale**: it reuses the whole present path; a viewed screen is not a latency path (the
 constitution's budget is for the device preview), so the download cost is acceptable.

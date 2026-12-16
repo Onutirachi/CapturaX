@@ -324,7 +324,8 @@ impl ScreenSession {
     /// Frames for **View in preview** (recording FR-015, research R17): a depth-1 tap whose
     /// buffers, downloaded to system memory on Windows (`d3d12download`), are copied into NV12
     /// [`Frame`](crate::Frame)s in limited range carrying the session number, on the tap's own
-    /// thread, so a slow view loses its own frames and never slows the recording's tap. Removed
+    /// thread, so a slow view loses its own frames and never slows the recording's tap. It
+    /// begins with the last frame, the only one while the screen or window does not change. Removed
     /// by dropping the [`Tap`].
     pub fn view(&self, on_frame: impl Fn(frame::Frame) + Send + Sync + 'static) -> Tap {
         const DOWNLOAD: &[&str] = &["d3d12download"];
@@ -338,6 +339,7 @@ impl ScreenSession {
         self.shared.taps.add_through(
             1,
             through,
+            true,
             self.shared.closed.load(Ordering::SeqCst),
             move |buffer, captured| {
                 if let Some(frame) = viewed_frame(&buffer, width, height, &pool, captured, session) {
@@ -804,7 +806,8 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                     return gst::PadProbeReturn::Remove;
                 };
                 match &info.data {
-                    Some(gst::PadProbeData::Buffer(_)) => {
+                    Some(gst::PadProbeData::Buffer(buffer)) => {
+                        shared.taps.keep(buffer);
                         if !shared.framed.swap(true, Ordering::SeqCst) {
                             log::info!("session {}: first frame", shared.session);
                         }
@@ -1326,6 +1329,42 @@ mod tests {
         // Closing drops what the starter gave: the pictures stop.
         assert!(stopped.load(Ordering::SeqCst));
         assert!(events.recv_timeout(Duration::from_millis(500)).is_err());
+    }
+
+    #[test]
+    fn a_view_of_a_picture_that_does_not_change_begins_with_it() {
+        let Some(pictures) = d3d11_pictures(640, 480, "white") else {
+            return;
+        };
+        let (on_event, _events) = events();
+        let (started, ready) = mpsc::sync_channel(1);
+        let session = ScreenSession::open_fed(1280, 720, 30, 5, on_event, move |feed| {
+            let _ = started.send(feed);
+            Ok(Box::new(()))
+        });
+        let (sender, buffers) = mpsc::sync_channel(4);
+        let _tap = session.tap(2, move |buffer, _| {
+            let _ = sender.try_send(buffer);
+        });
+        let feed = ready.recv_timeout(WAIT).unwrap();
+        let picture = pictures.pull_sample().unwrap().buffer_owned().unwrap();
+        feed.push(picture, (640, 480), Instant::now());
+        buffers.recv_timeout(WAIT).unwrap();
+        // Twice: View in preview, back, and again.
+        for _ in 0..2 {
+            let (sender, frames) = mpsc::sync_channel(4);
+            let view = session.view(move |frame| {
+                let _ = sender.try_send(frame);
+            });
+            let frame = frames.recv_timeout(WAIT).unwrap();
+            let white = frame.planes()[0].bytes.as_slice()[360 * 1280 + 640];
+            assert!((234..=236).contains(&white), "{white}");
+            assert!(frames.recv_timeout(Duration::from_millis(200)).is_err());
+            drop(view);
+        }
+        // The recording's tap got the picture once.
+        assert!(buffers.try_recv().is_err());
+        session.close();
     }
 
     #[test]

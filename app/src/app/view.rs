@@ -117,10 +117,6 @@ impl App {
         self.viewing = Some(consumer);
         if let Some(id) = self.device_viewable(consumer).map(str::to_string) {
             self.sources.set_viewed(&id, true);
-        } else {
-            let inbox = Arc::clone(&self.inbox);
-            let sink: ViewSink = Arc::new(move |frame| inbox.send_frame(frame));
-            self.view_screen(consumer, Some(sink));
         }
         self.view_changed(consumer);
     }
@@ -180,6 +176,11 @@ impl App {
         );
         self.inbox.set_session(viewed.feed());
         self.inbox.clear_video();
+        // A screen, window or cast: its view tap begins with the last frame, so it is made (again)
+        // once the video thread takes the session's frames and the old picture is gone.
+        let inbox = Arc::clone(&self.inbox);
+        let sink: ViewSink = Arc::new(move |frame| inbox.send_frame(frame));
+        self.view_screen(consumer, Some(sink));
         self.new_source_info();
         self.show_view();
         self.show_preview_state();

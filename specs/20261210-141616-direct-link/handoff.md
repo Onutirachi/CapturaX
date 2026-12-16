@@ -49,6 +49,14 @@ viewers behind one router), T091 (one tab per browser) and T060 (port held by an
   CachyOS (measurements/acceptance.md "The dock's Live popover"; files copied to `~/capx/t055src`);
   accepted by the maintainer on Windows.
 
+- Found by the maintainer, a commit of its own (the defect is also on `main`, Record): **View in
+  preview** of a screen or window that does not change stayed empty until it changed (1.7 to 5.6 s in
+  their log). A screen session keeps its last frame (tap.rs `Taps::keep`) and the view's tap begins
+  with it; view.rs `view_changed` makes that tap, after the video thread takes the session. Two new
+  tests in crates/capture; on CachyOS the picture comes 2 ms after the click (a portal screen);
+  accepted by the maintainer on Windows. Not run by the agent:
+  an Apply with the view on.
+
 ## Done in the session before (2026-12-16, US5: T068)
 
 - hotkeys.rs: `live_screenshot` and `live` in the table; app.rs: the Live key is
