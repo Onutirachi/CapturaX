@@ -94,6 +94,15 @@ Apply with nothing pending does nothing; with its chosen source not available (a
 closed) it is refused with `NoSource` (**Choose source**) and the live goes on as it was. A new
 pipeline that serves no key chunk within 5 s ends the live with `EncoderFailed`.
 
+The swap (T064): a source that did not change stays open. One whose Resolution or FPS changed opens
+again in the mode or size that gives them, when the live alone holds it; shared with the preview or
+the recording, it keeps its size and the live's pipeline scales it down. A screen or window that
+does not change gives no new frame, so the new pipeline begins with the last one. A device or screen
+that is unplugged counts as not available. A source that does not open within 5 s ends the live with
+`SourceError`; the portal's picker, shown for a stale token, waits for the user, and closing it ends
+the live with `SharingStopped`. **View in preview** follows to the new source. `applied` is what
+really runs: the password given to the server and the pick of the cast held.
+
 ## Link (`crates/live::links`, pure)
 
 `Link { path: Ipv4 | Ipv6 | Local, address: Option<String>, port: u16, tag: Option<Tag>, card:

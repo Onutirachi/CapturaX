@@ -409,3 +409,46 @@ about 10 s kept in the buffer all along, 69 of 43726 frames dropped (0.2%). The 
 once a minute does not happen in a page in front; a viewer over the internet at that rate was not
 run. Before it, with the limit still at 1 and the place taken, the page said "Live full" for 5 min
 and asked again every 5 s.
+
+## Apply in the streamer (T064, 2026-12-16)
+
+By the agent on CachyOS: simulated devices (1080p60, the preview's, and 720p30), the screen through
+the portal, NVENC; one or two pages in headless Edge on the Windows PC through an SSH tunnel. The
+panel has no Apply yet (T065): a test hook, not in the repository, changed the saved settings and
+called `apply_live` (`target/t064/`). The pause is the longest time without a new frame in the page;
+no page was reloaded.
+
+| Apply | Pause in the page |
+|---|---|
+| Nothing pending, or changed and changed back | none, no restart |
+| 720p and 3 Mbps; then 30 fps | 0.12 s; 0.36 s |
+| Native again and System off; System on | 0.39 s; 0.17 s |
+| The preview's device → the second device | 0.13 to 0.18 s |
+| The second device at 480p, viewed in the preview | 0.68 to 0.69 s, the view kept |
+| A device → the portal's screen | 0.56 to 0.61 s, the view follows |
+| The portal's screen at 720p; another pick | 0.26 to 0.33 s; 0.42 s |
+| The portal → the preview's device | 0.20 to 0.21 s |
+| A password set | the page asks for it |
+| The chosen device not listed | refused, the live goes on |
+| A stale portal token | the picker shows; Stop, or closing it, ends the live |
+| The device stops giving frames without an error | the live ends 5 s after the Apply |
+
+- After a password is removed by an Apply, a page already on the password screen stays there.
+- A screen or window that does not change gives no new frame, and the new pipeline would wait for one:
+  it now begins with the last one. Found by reading the code; the screen on CachyOS gave about one
+  frame a second, so it did not show there. The minimized window below checks it.
+
+By the agent on Windows, with the maintainer's go (`target/t064/w.mjs`; the ezcap is the preview's
+device; one page in headless Edge on the same PC, no reload):
+
+| Apply | Pause in the page |
+|---|---|
+| A window that does not change: System off; then 480p, viewed in the preview | 0.10 s; 0.25 s, the view kept |
+| The same window minimized, another bitrate | 0.15 s; its last picture with "Window minimized" |
+| The minimized window → the ezcap | 0.09 s, the message gone |
+| The ezcap → a 1080p screen at 144 Hz | 0.24 s |
+| The screen at 720p30; native again | 0.34 s; 0.26 s |
+| The C920 at 480p; then its largest mode | 1.4 s; 2.7 s, opened again in the new mode |
+
+The C920 ran at 640×480 at 5 fps, then at 2304×1536 at 2 fps: FR-010 takes a device's largest mode, and
+its rate, as the choice when none is made. The page reads `connecting` between such sparse frames.

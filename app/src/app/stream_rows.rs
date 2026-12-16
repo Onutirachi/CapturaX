@@ -212,12 +212,15 @@ impl App {
             .flatten();
         let preview = self.previews_device().map(str::to_owned);
         // The first items (FR-010): the preview's device as it runs, with the Preview tag; another
-        // device as a session runs it, else its largest mode.
+        // device as a session runs it, else its largest mode (also while only the live holds it:
+        // Apply opens it again, FR-006).
         let source = device.as_ref().map(|(device, mode, _)| {
             let previews = settings.live.device.is_empty() || preview.as_deref() == Some(device.id.as_str());
             if previews {
                 (device, mode.clone(), QualitySource::Preview)
-            } else if self.sources.opened_in(&device.id).is_some() {
+            } else if self.sources.opened_in(&device.id).is_some()
+                && !self.sources.alone(&device.id, crate::sources::Consumer::Live)
+            {
                 (device, mode.clone(), QualitySource::Device)
             } else {
                 let largest = stream_panel::largest_mode(&device.modes)
@@ -549,10 +552,11 @@ impl App {
     }
 
     /// A volume reaches the running live at once (FR-009, D8), when the source is in its mix.
-    fn live_volume(&self, source: &Mixed, volume: u8) {
+    fn live_volume(&mut self, source: &Mixed, volume: u8) {
         let index = stream_panel::mix_index(&self.lives.mixed, source);
         if let (Some(index), Some(recorder)) = (index, self.live_recorder()) {
             recorder.set_volume(index, f32::from(volume) / 100.0);
+            self.lives.machine.volume_applied(source, volume);
         }
     }
 

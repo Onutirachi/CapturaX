@@ -246,7 +246,6 @@ pub struct Status {
 
 /// The video a live streams, as chosen (FR-006, FR-007).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // T064
 pub enum Streamed {
     /// A device's id, the preview's when the live follows it; None while there is no such device.
     Device(Option<String>),
@@ -260,7 +259,6 @@ pub enum Streamed {
     Portal(String),
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // T064
 impl Streamed {
     /// The choice of `live`: the window picked in this run first, then the saved kind (as
     /// `recording::video_choice`, without its fallback: a screen unplugged during the live is
@@ -289,7 +287,6 @@ impl Streamed {
 
 /// A source's own height and rate, what Resolution and FPS start from (FR-010); 0 when not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // T064
 pub struct Native {
     pub height: u32,
     pub fps: u32,
@@ -297,7 +294,6 @@ pub struct Native {
 
 /// What a live runs with, or would after Apply (data-model.md "Live", `applied`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // T064
 pub struct Choices {
     /// The settings in effect (`stream_panel::live_in_effect`: a picked window's Audio list).
     pub live: settings::Live,
@@ -306,7 +302,6 @@ pub struct Choices {
 }
 
 /// The categories with pending changes: Source, Audio, Quality, Access (the panel's order).
-#[cfg_attr(not(test), allow(dead_code))] // T064
 pub type Pending = [bool; 4];
 
 /// The categories of `saved` that differ from the running live's `applied` (FR-006). Only what
@@ -317,7 +312,6 @@ pub type Pending = [bool; 4];
 /// - Quality: the output's height, rate or bitrate, both seen from the running source: 1080p and
 ///   the native size of a 1080p source are the same, and a new source alone lights only Source.
 /// - Access: the password; the viewer limit and the link apply at once.
-#[cfg_attr(not(test), allow(dead_code))] // T064
 pub fn pending(saved: &Choices, applied: &Choices) -> Pending {
     [
         saved.streamed.differs(&applied.streamed),
@@ -329,7 +323,6 @@ pub fn pending(saved: &Choices, applied: &Choices) -> Pending {
 
 /// What the Audio list puts in the mix, order left out: System's excluded apps (None when off),
 /// and the sources.
-#[cfg_attr(not(test), allow(dead_code))] // T064
 fn audio(live: &settings::Live) -> (Option<BTreeSet<String>>, BTreeSet<(&'static str, &str)>) {
     (
         live.system.then(|| live_exclude(live).into_iter().collect()),
@@ -339,7 +332,6 @@ fn audio(live: &settings::Live) -> (Option<BTreeSet<String>>, BTreeSet<(&'static
 
 /// The output of `live` from a source of `native` size and rate: the height and the rate chosen
 /// below it (None is the source's own), and the bitrate in kbit/s.
-#[cfg_attr(not(test), allow(dead_code))] // T064
 fn quality(live: &settings::Live, native: Native) -> (Option<u32>, Option<u32>, u32) {
     let below = |choice: Option<u32>, native: u32| choice.filter(|&c| native == 0 || c < native);
     let known = |value: u32, fallback: u32| if value == 0 { fallback } else { value };
@@ -401,13 +393,11 @@ impl Live {
     }
 
     /// The pipeline is built with `choices` (Go live and each Apply): no category is pending.
-    #[cfg_attr(not(test), allow(dead_code))] // T064
     pub fn set_applied(&mut self, choices: Choices) {
         self.applied = Some(choices);
     }
 
     /// The categories whose `saved` choices wait for Apply; none without a live.
-    #[cfg_attr(not(test), allow(dead_code))] // T064
     pub fn pending(&self, saved: &Choices) -> Pending {
         match &self.applied {
             Some(applied) if self.is_live() => pending(saved, applied),
@@ -415,8 +405,14 @@ impl Live {
         }
     }
 
+    /// Whether the running live streams the screen at `path`, listed or not.
+    pub fn streams_screen(&self, path: &str) -> bool {
+        self.applied
+            .as_ref()
+            .is_some_and(|applied| matches!(&applied.streamed, Streamed::Screen(screen) if screen == path))
+    }
+
     /// A volume reached the running mix (FR-009): it is applied. A source not in it waits.
-    #[cfg_attr(not(test), allow(dead_code))] // T064
     pub fn volume_applied(&mut self, mixed: &Mixed, volume: u8) {
         let Some(applied) = &mut self.applied else {
             return;
@@ -1349,6 +1345,20 @@ mod tests {
         machine.handle(Event::Stop(StopFrom::Button), at);
         assert_eq!(machine.pending(&choices()), NONE);
         assert_eq!(machine.applied, None);
+    }
+
+    #[test]
+    fn the_streamed_screen_is_known_by_its_path_until_the_end() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        assert!(!machine.streams_screen("a"));
+        let mut screen = choices();
+        screen.streamed = Streamed::Screen("a".into());
+        machine.set_applied(screen);
+        assert!(machine.streams_screen("a"));
+        assert!(!machine.streams_screen("b"));
+        machine.handle(Event::Stop(StopFrom::Button), at);
+        assert!(!machine.streams_screen("a"));
     }
 
     #[test]

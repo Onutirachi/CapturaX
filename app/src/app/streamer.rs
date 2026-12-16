@@ -76,6 +76,11 @@ pub struct Lives {
     video: Option<SourceVideo>,
     /// The output below the source's, when the Quality asks for one (FR-010).
     pub(super) lower: Option<live::Lower>,
+    /// The password the server has: the applied one, whatever the settings hold when the pipeline
+    /// is built.
+    password: String,
+    /// **View in preview** showed the live when an Apply began: it shows the new source.
+    viewed: bool,
     /// The device the live holds in the source hub.
     pub(super) device: Option<LiveDevice>,
     /// The screen, window or portal cast the live holds (T046).
@@ -140,7 +145,7 @@ impl App {
     /// a cast) comes back here once it gives frames; meanwhile the Live key cancels and the
     /// other buttons are ignored.
     pub(super) fn go_live(&mut self, from: GoFrom) {
-        if self.live_source_waiting() {
+        if self.lives.machine.is_idle() && self.live_source_waiting() {
             if from == GoFrom::Hotkey {
                 self.cancel_live_wait();
             }
@@ -163,19 +168,103 @@ impl App {
         self.live_event(Event::GoLive { from, source });
     }
 
+    /// **Apply** (FR-006): the live restarts with the saved choices, its server, its router openings
+    /// and its time kept. Nothing pending: nothing happens; the chosen source not available: a
+    /// notice, the live goes on.
+    #[allow(dead_code)] // T065
+    pub(super) fn apply_live(&mut self) {
+        let changed = self.live_pending().contains(&true);
+        let source = self.live_source_available();
+        log::info!("live: apply (changed {changed}, source available {source})");
+        self.live_event(Event::Apply { changed, source });
+    }
+
+    /// The categories whose saved choices wait for Apply; none without a live.
+    pub(super) fn live_pending(&self) -> live::Pending {
+        self.lives.machine.pending(&self.live_choices())
+    }
+
+    /// The choices a live would run with now.
+    fn live_choices(&self) -> live::Choices {
+        let live = self.live_settings();
+        let portal = live.source == settings::RecordSource::Screen && platform::screencast::ScreenCast::available();
+        let preview = self
+            .preview
+            .device()
+            .or_else(|| self.preview.resting_device())
+            .map(|device| device.id.as_str());
+        let native = self
+            .held(ScreenConsumer::Live)
+            .map(|held| held.native())
+            .or_else(|| self.live_device_native())
+            .unwrap_or(live::Native { height: 0, fps: 0 });
+        live::Choices {
+            streamed: live::Streamed::chosen(&live, self.lives.window, preview, portal),
+            native,
+            live,
+        }
+    }
+
+    /// Whether the chosen source can be opened for an Apply: not a closed window, nor a device or
+    /// a screen that is unplugged (its last frame went with the old pipeline).
+    fn live_source_available(&self) -> bool {
+        let settings = self.store.get();
+        if self.lives.window.is_none()
+            && settings.live.source == settings::RecordSource::Screen
+            && self.live_screen_missing()
+            && self.lives.machine.streams_screen(&settings.live.screen)
+        {
+            return false;
+        }
+        match self.live_choice(&platform::capture::screens()) {
+            None => false,
+            Some(VideoChoice::Device) => self.live_device().is_some_and(|(device, _, _)| {
+                let held = self.lives.device.as_ref();
+                !held.is_some_and(|held| held.missing && held.id == device.id)
+            }),
+            Some(VideoChoice::Portal) => {
+                !settings.live.portal_token.is_empty() || self.panel_cast_open(crate::panel_common::Panel::Stream)
+            }
+            Some(VideoChoice::Screen(_) | VideoChoice::Window(_)) => true,
+        }
+    }
+
+    /// `SwapSources` (Apply): the sources not used any more released and the chosen one opened;
+    /// None while it opens, [`Self::live_source_ready`] comes back here.
+    fn swap_sources(&mut self) -> Option<Event> {
+        match self.live_source() {
+            Prepared::Ready(video) => {
+                self.lives.video = Some(video);
+                // The view follows: the new source, or the session opened again.
+                if std::mem::take(&mut self.lives.viewed) && self.viewing.is_none() {
+                    self.start_view(ScreenConsumer::Live);
+                } else {
+                    self.view_changed(ScreenConsumer::Live);
+                }
+                Some(Event::SourcesReady)
+            }
+            Prepared::Waiting => None,
+            Prepared::None => Some(Event::SourceError("the chosen source is gone".into())),
+        }
+    }
+
+    /// The source that opened for the live gives frames: Go live goes on, or the Apply.
+    pub(super) fn live_source_ready(&mut self) {
+        if !self.lives.machine.is_live() {
+            self.go_live(self.lives.from);
+            return;
+        }
+        if let Some(event) = self.swap_sources() {
+            self.live_event(event);
+        }
+    }
+
     /// The source-attach hook's video: the chosen source's size, rate, format and range, held for
     /// the live (another kind held before released); `Waiting` while it opens. The window picked
     /// in this run comes first, else the saved kind (`recording::video_choice`, FR-007).
     fn live_source(&mut self) -> Prepared {
-        let settings = self.store.get();
-        let portal =
-            settings.live.source == settings::RecordSource::Screen && platform::screencast::ScreenCast::available();
         let screens = platform::capture::screens();
-        let windows = match self.lives.window {
-            Some(_) => platform::capture::windows(),
-            None => Vec::new(),
-        };
-        match recording::video_choice(&settings.live, &screens, self.lives.window, &windows, portal) {
+        match self.live_choice(&screens) {
             None => {
                 log::info!("live: the chosen window is gone");
                 self.release_live_device();
@@ -191,6 +280,18 @@ impl App {
                 self.prepare_live_screen(choice, &screens)
             }
         }
+    }
+
+    /// The live's video source as chosen now, among `screens` and the open windows.
+    fn live_choice(&self, screens: &[platform::capture::Screen]) -> Option<VideoChoice> {
+        let settings = self.store.get();
+        let portal =
+            settings.live.source == settings::RecordSource::Screen && platform::screencast::ScreenCast::available();
+        let windows = match self.lives.window {
+            Some(_) => platform::capture::windows(),
+            None => Vec::new(),
+        };
+        recording::video_choice(&settings.live, screens, self.lives.window, &windows, portal)
     }
 
     /// A screen, window or cast for the live, through the screen hub; once ready, the output
@@ -422,9 +523,17 @@ impl App {
                 }
             }
             Command::RestartServer => self.restart_server(),
-            Command::DropPipeline => self.drop_pipeline(),
-            // The sources stay as they are until T064 swaps the changed ones.
-            Command::SwapSources => return Some(Event::SourcesReady),
+            Command::DropPipeline => {
+                // The taps push nothing after the end of stream.
+                self.drop_live_inputs();
+                self.detach_live_device();
+                self.detach_live_screen();
+                self.drop_pipeline();
+            }
+            Command::SwapSources => {
+                self.lives.viewed = self.viewing == Some(ScreenConsumer::Live);
+                return self.swap_sources();
+            }
             Command::StopServer => self.stop_server(),
             Command::Release => self.release_live(),
             Command::ShowStatus => self.show_live(),
@@ -462,6 +571,7 @@ impl App {
         self.lives.serial += 1;
         let serial = self.lives.serial;
         let proxy = self.proxy.clone();
+        self.lives.password.clone_from(&settings.live.password);
         let config = Config {
             password: settings.live.password.clone(),
             viewer_limit: settings.live.viewer_limit,
@@ -489,7 +599,14 @@ impl App {
             log::warn!("live: no H.264 encoder");
             return Some(Event::EncoderFailed);
         };
-        let in_effect = self.live_settings();
+        let mut applied = self.live_choices();
+        // What really runs: the server's password and the held cast's pick.
+        applied.live.password.clone_from(&self.lives.password);
+        if let Some(token) = self.held(ScreenConsumer::Live).and_then(|held| held.portal_token()) {
+            applied.streamed = live::Streamed::Portal(token.to_owned());
+        }
+        let in_effect = applied.live.clone();
+        self.lives.machine.set_applied(applied);
         self.lives.mixed = live::mixed(&in_effect);
         let plan = live::plan(
             &video,
@@ -557,6 +674,7 @@ impl App {
         let settings = self.store.get();
         if let Some((_, server)) = &self.lives.server {
             server.restart(settings.live.password.clone(), live::look(&settings.preview));
+            self.lives.password.clone_from(&settings.live.password);
         }
     }
 
@@ -714,7 +832,7 @@ impl App {
         let stream = Stream::get(&self.ui.app);
         let machine = &self.lives.machine;
         stream.set_live(machine.is_live());
-        stream.set_starting(machine.is_starting() || self.live_source_waiting());
+        stream.set_starting(machine.is_starting() || (machine.is_idle() && self.live_source_waiting()));
         let status = machine.status(Instant::now());
         if let Some(status) = status {
             stream.set_elapsed(crate::recording::elapsed_text(status.elapsed).into());

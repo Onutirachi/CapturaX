@@ -510,6 +510,11 @@ impl App {
         self.show_cast_card(panel);
     }
 
+    /// Whether the panel's tab holds an open stream to take.
+    pub(super) fn panel_cast_open(&self, panel: Panel) -> bool {
+        self.portals.get(panel).open.is_some()
+    }
+
     /// Start or Go live takes the panel's stream: no second portal session, no picker.
     pub(super) fn take_panel_cast(&mut self, panel: Panel) -> Option<OpenCast> {
         let portal = self.portals.get_mut(panel);

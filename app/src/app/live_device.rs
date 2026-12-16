@@ -34,6 +34,8 @@ pub struct LiveDevice {
     waiting: Option<Instant>,
     /// The session reported an error during the live; its next first frame is the device back.
     pub(super) missing: bool,
+    /// The height and rate of the mode it runs in.
+    native: live::Native,
 }
 
 impl App {
@@ -41,7 +43,8 @@ impl App {
     /// it: the preview's device (`live.device` empty, FR-007) or the chosen one, when listed. A
     /// session the hub has open is joined as it runs (FR-008); otherwise the preview's device
     /// opens in the mode and range the preview would open it in, another device in the smallest of
-    /// its modes that gives the live's Resolution and FPS (FR-010).
+    /// its modes that gives the live's Resolution and FPS (FR-010), also while only the live holds
+    /// it: an Apply may open it in another mode (FR-006).
     pub(super) fn live_device(&self) -> Option<(Device, Mode, RangeChoice)> {
         let settings = self.store.get();
         let device = if settings.live.device.is_empty() {
@@ -52,11 +55,14 @@ impl App {
         } else {
             capture::device::find(&settings.live.device, self.preview.devices())?.clone()
         };
-        if let Some((mode, range)) = self.sources.opened_in(&device.id) {
+        let previews = settings.live.device.is_empty() || self.previews_device() == Some(device.id.as_str());
+        if let Some((mode, range)) = self.sources.opened_in(&device.id)
+            && (previews || !self.sources.alone(&device.id, Consumer::Live))
+        {
             return Some((device, mode, range));
         }
         let stored = settings.device(&device.id);
-        let mode = if settings.live.device.is_empty() || self.previews_device() == Some(device.id.as_str()) {
+        let mode = if previews {
             crate::preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?
         } else {
             live::open_mode(&device.modes, settings.live.resolution, settings.live.fps)?
@@ -76,6 +82,13 @@ impl App {
         if self.lives.device.as_ref().is_some_and(|held| held.id != device.id) {
             self.release_live_device();
         }
+        // Held by the live alone in another mode: an Apply changed the Resolution or the FPS.
+        if self.sources.alone(&device.id, Consumer::Live)
+            && self.sources.opened_in(&device.id).is_some_and(|(open, _)| open != mode)
+        {
+            log::info!("live: {} opens again in {}", device.id, mode.text());
+            self.release_live_device();
+        }
         if !self.sources.holds(&device.id, Consumer::Live) {
             self.sources.acquire(&device, &mode, range, Consumer::Live);
         }
@@ -85,12 +98,17 @@ impl App {
             id: device.id.clone(),
             waiting: None,
             missing: false,
+            native: live::Native { height: 0, fps: 0 },
         });
         held.waiting = None;
         held.missing = false;
         match self.sources.playing(&device.id) {
             Some((running, (format, _), range)) => {
                 let settings = self.store.get();
+                held.native = live::Native {
+                    height: running.height,
+                    fps: crate::stream_panel::whole_fps(running),
+                };
                 self.lives.lower = live::lower_output(running, settings.live.resolution, settings.live.fps);
                 log::info!("live: {} in {}, out {:?}", device.id, running.text(), self.lives.lower);
                 Prepared::Ready(SourceVideo {
@@ -127,17 +145,43 @@ impl App {
     }
 
     /// The Live key while the source opens, or the portal's picker closed: the start is
-    /// cancelled, without a notice (FR-032).
+    /// cancelled, without a notice (FR-032). During an Apply only the picker comes here: nothing
+    /// is shared any more, the live ends.
     pub(super) fn cancel_live_wait(&mut self) {
+        if self.lives.machine.is_live() {
+            self.live_event(Event::SharingStopped);
+            return;
+        }
         log::info!("live: start cancelled while the source opens");
         self.release_live_device();
         self.release_live_screen();
         self.show_live();
     }
 
+    /// What Resolution and FPS start from for the device the live holds (FR-010): the mode it runs
+    /// in, or its largest when the live alone holds it and opened it in a lower one.
+    pub(super) fn live_device_native(&self) -> Option<live::Native> {
+        let held = self.lives.device.as_ref()?;
+        let resting = self.preview.resting_device().map(|device| device.id.as_str());
+        let previews = [self.previews_device(), resting].contains(&Some(held.id.as_str()));
+        if previews || !self.sources.alone(&held.id, Consumer::Live) {
+            return Some(held.native);
+        }
+        let largest = capture::device::find(&held.id, self.preview.devices())
+            .and_then(|device| crate::stream_panel::largest_mode(&device.modes));
+        Some(largest.map_or(held.native, |mode| live::Native {
+            height: mode.height,
+            fps: crate::stream_panel::whole_fps(mode),
+        }))
+    }
+
     /// The wait for the source ran out, or it failed to open: Go live is refused with "No source
-    /// to stream" (FR-033).
+    /// to stream" (FR-033); an Apply ends the live (FR-006).
     pub(super) fn live_source_not_playing(&mut self) {
+        if self.lives.machine.is_live() {
+            self.live_event(Event::SourceError("the chosen source did not open".into()));
+            return;
+        }
         self.release_live_device();
         self.release_live_screen();
         self.live_event(Event::GoLive {
@@ -159,6 +203,13 @@ impl App {
         }
     }
 
+    /// The device's tap stops pushing; the device stays held (Apply).
+    pub(super) fn detach_live_device(&mut self) {
+        if let Some(held) = &self.lives.device {
+            self.sources.untap(&held.id, Consumer::Live);
+        }
+    }
+
     /// The frames the live's video tap dropped since it began (`[live]`'s `tapdrop`): the
     /// device's, or the screen's across its reopens.
     pub(super) fn live_tap_dropped(&self) -> Option<u64> {
@@ -170,6 +221,9 @@ impl App {
 
     /// Drops the tap and releases the device: at the end, and when a start does not go live.
     pub(super) fn release_live_device(&mut self) {
+        if self.lives.device.is_none() {
+            return;
+        }
         // The live's end returns to the preview (FR-004).
         self.end_view(Who::Live);
         let Some(held) = self.lives.device.take() else {
@@ -194,7 +248,7 @@ impl App {
                 SessionEvent::Playing { .. } | SessionEvent::Range(_) => {
                     if self.sources.playing(device).is_some() {
                         held.waiting = None;
-                        self.go_live(self.lives.from);
+                        self.live_source_ready();
                     }
                 }
                 SessionEvent::Error(error) => {

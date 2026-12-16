@@ -30,9 +30,26 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done. Next here: T064.
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done. Next here: T065.
 
-## Done in this session (2026-12-16, US4: T063)
+## Done in this session (2026-12-16, US4: T064)
+
+- streamer.rs: `apply_live` (no caller until T065, `allow(dead_code)`: remove it then),
+  `live_pending() -> live::Pending` for T065's dots, `swap_sources`, `live_source_ready` (a source that
+  opened: Go live or the Apply goes on). The rules are in data-model.md "Live" ("The swap").
+- live_device.rs: a device only the live holds opens again in the mode its Resolution and FPS ask
+  for, and the Quality rows start from its largest mode. screen_source.rs: `reopen_live_screen`, the
+  portal's pick known by its token (`HeldScreen.token`), the live's last frame kept (`Sink.last`).
+- Checks: fmt, clippy and `cargo test --workspace` on Windows; CachyOS with two pages
+  and Windows with a window, a screen, the ezcap and the C920 (measurements/acceptance.md "Apply in
+  the streamer"). The hook and scripts are in `target/t064/`.
+- **To decide with the maintainer** (from before T064): a webcam with no Resolution or FPS chosen
+  streams in its largest mode even when that is 2 fps (the C920: 2304×1536), and at 480p in 5 fps
+  (`live::open_mode`, `stream_panel::largest_mode`, FR-010).
+- Found, not changed: after an Apply that removes the password, a page already on the password
+  screen stays there until the viewer acts.
+
+## Done in the session before (2026-12-16, US4: T063)
 
 - app/src/live.rs, pure, not wired (`allow(dead_code)` with T064 on what T064 calls; remove it
   then): `Choices { live, streamed, native }`, `Streamed::chosen`, `pending(saved, applied)` →
@@ -1352,7 +1369,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then US4 (change the live while it runs), from T064. T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then US4 (change the live while it runs), from T065. T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.

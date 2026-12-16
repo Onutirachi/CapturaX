@@ -141,6 +141,16 @@ impl Open {
     }
 }
 
+/// Where a held source's frames go.
+#[derive(Default)]
+struct Sink {
+    /// The recorder's video, once attached.
+    video: Option<VideoInput>,
+    /// The live's: the last frame. A screen or window that does not change gives no other, and the
+    /// pipeline an Apply builds begins with it (direct link FR-006).
+    last: Option<gst::Buffer>,
+}
+
 /// The screen, window or portal cast the recording holds.
 pub struct HeldScreen {
     target: Target,
@@ -155,6 +165,8 @@ pub struct HeldScreen {
     height: u32,
     fps: u32,
     memory: InputMemory,
+    /// Linux: the restore token of the portal's pick, what tells one pick from another.
+    token: String,
     /// The Resolution and FPS choices at Start (FR-023): the session's output and the plan are
     /// the source's own narrowed by them (`recording::narrowed`).
     choices: (Option<u32>, Option<u32>),
@@ -166,8 +178,10 @@ pub struct HeldScreen {
     open: Option<Open>,
     /// The open session's number: its events and frames carry it.
     number: u64,
-    /// Where the tap pushes: the recorder's video, once attached.
-    sink: Arc<Mutex<Option<VideoInput>>>,
+    /// Where the tap pushes.
+    sink: Arc<Mutex<Sink>>,
+    /// The sink keeps the last frame: the live's.
+    keeps_last: bool,
     /// Linux: the portal's stream (its descriptor stays open as long as the session) and the
     /// portal session, closed after the screen session.
     stream: Option<Cast>,
@@ -198,12 +212,14 @@ impl HeldScreen {
             height: video.height,
             fps: video.fps,
             memory,
+            token: String::new(),
             choices,
             resized: false,
             joined: false,
             open: None,
             number: 0,
-            sink: Arc::new(Mutex::new(None)),
+            sink: Arc::default(),
+            keeps_last: false,
             stream: None,
             cast: None,
             cast_serial: 0,
@@ -218,6 +234,19 @@ impl HeldScreen {
         recording::narrowed(own, self.choices.0, self.choices.1)
     }
 
+    /// The source's own height and rate, what Resolution and FPS start from (a joined session's).
+    pub(super) fn native(&self) -> live::Native {
+        live::Native {
+            height: self.height,
+            fps: self.fps,
+        }
+    }
+
+    /// The portal's pick, by its token.
+    pub(super) fn portal_token(&self) -> Option<&str> {
+        (self.target == Target::Portal).then_some(self.token.as_str())
+    }
+
     /// [`Self::video`] as the hub's size.
     fn size(&self) -> screens::Size {
         let out = self.video();
@@ -230,13 +259,23 @@ impl HeldScreen {
 
     /// What the recording's feed tap does: push into the recorder's video once attached.
     fn on_buffer(&self) -> crate::sources::OnBuffer {
-        let sink = Arc::clone(&self.sink);
+        let (sink, keeps_last) = (Arc::clone(&self.sink), self.keeps_last);
         Arc::new(move |buffer, captured| {
-            let video = sink.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let video = {
+                let mut sink = sink.lock().unwrap_or_else(|e| e.into_inner());
+                if keeps_last {
+                    sink.last = Some(buffer.clone());
+                }
+                sink.video.clone()
+            };
             if let Some(video) = video {
                 video.push(buffer, captured);
             }
         })
+    }
+
+    fn sink(&self) -> std::sync::MutexGuard<'_, Sink> {
+        self.sink.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Opens the portal's session (closing the one open) at the held size and rate, numbered
@@ -309,7 +348,7 @@ impl HeldScreen {
     /// keep it), else closed after the stream's descriptor. A screen or window leaves the hub
     /// before this.
     fn close(mut self) -> Option<OpenCast> {
-        *self.sink.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.sink() = Sink::default();
         if let Some(open) = self.open.take() {
             open.close();
         }
@@ -420,16 +459,33 @@ impl App {
             ),
         };
         if let Some(held) = self.held(consumer) {
-            if held.target.same(&target) {
-                return match held.stage {
-                    Stage::Ready => Prepared::Ready(held.video()),
-                    _ => Prepared::Waiting,
-                };
+            // Another pick in the live's picker since (Apply, FR-006); the recording's panel locks.
+            let repicked = consumer == Consumer::Live && target == Target::Portal && held.token != token;
+            if held.target.same(&target) && !repicked {
+                if held.stage != Stage::Ready {
+                    return Prepared::Waiting;
+                }
+                if consumer == Consumer::Live && self.reopen_live_screen(size, choices) {
+                    return Prepared::Waiting;
+                }
+                return self
+                    .held(consumer)
+                    .map_or(Prepared::None, |held| Prepared::Ready(held.video()));
             }
-            self.release_held_screen(consumer);
+            if repicked {
+                // Closed, not handed back to the tab: the tab's stream is the new pick's.
+                self.end_view(consumer);
+                if let Some(Some(old)) = self.take_held_screen(consumer) {
+                    old.close();
+                }
+            } else {
+                self.release_held_screen(consumer);
+            }
         }
         let who = who(consumer);
         let mut held = HeldScreen::new(target, name, size, memory, choices);
+        held.token.clone_from(&token);
+        held.keeps_last = consumer == Consumer::Live;
         let out = held.video();
         log::info!(
             "{who}: opening {:?} ({}x{}@{}) at {}x{}@{}",
@@ -514,6 +570,65 @@ impl App {
         prepared
     }
 
+    /// The live's screen, window or cast with another Resolution or FPS (Apply, FR-006): opened
+    /// again at its own `size` narrowed by `choices`, when the live alone holds it; a session the
+    /// recording shares keeps its size and the live's pipeline scales it down (research R12).
+    /// Whether it opens again.
+    fn reopen_live_screen(&mut self, size: (u32, u32, u32), choices: (Option<u32>, Option<u32>)) -> bool {
+        let Some(mut held) = self.lives.screen.take() else {
+            return false;
+        };
+        let alone = held
+            .target
+            .key()
+            .is_none_or(|key| self.screens.alone(&key, Consumer::Live));
+        let reopens = alone && (held.joined || held.choices != choices);
+        if reopens {
+            if held.target != Target::Portal {
+                let own = recording::screen_video(size.0, size.1, size.2, held.memory);
+                (held.width, held.height, held.fps) = (own.width, own.height, own.fps);
+                held.resized = false;
+            }
+            (held.choices, held.joined) = (choices, false);
+            self.reopen_held(&mut held);
+        }
+        self.lives.screen = Some(held);
+        reopens
+    }
+
+    /// Opens the held source's session again at [`HeldScreen::size`], with its taps.
+    fn reopen_held(&mut self, held: &mut HeldScreen) {
+        match held.target.key() {
+            Some(key) => {
+                if let Some(number) = self.screens.resize(&key, held.size()) {
+                    held.number = number;
+                }
+            }
+            None => {
+                let number = self.sources.next_number();
+                held.open_portal(number, &self.proxy);
+            }
+        }
+        // The session closed was at another size.
+        held.sink().last = None;
+        held.stage = Stage::Opening(Instant::now() + OPEN_WAIT);
+    }
+
+    /// The live's screen session stops feeding the live's `Recorder`; it stays held (Apply).
+    pub(super) fn detach_live_screen(&self) {
+        if let Some(held) = &self.lives.screen {
+            held.sink().video = None;
+        }
+    }
+
+    /// Whether the screen the live holds left and is not back.
+    pub(super) fn live_screen_missing(&self) -> bool {
+        self.held(Consumer::Live)
+            .and_then(|held| held.target.key())
+            .and_then(|key| self.screens.seen(&key))
+            .is_some_and(|seen| seen.missing)
+    }
+
     /// Whether Start waits for the screen, window or cast.
     pub(super) fn screen_waiting(&self) -> bool {
         self.held(Consumer::Recording)
@@ -557,7 +672,8 @@ impl App {
 
     /// Feeds `recorder`, just built for `consumer`: the session's tap pushes into its video from
     /// now on. A source that gave no frame yet (a window minimized at Start) begins with a black
-    /// frame, pushed first so a frame arriving meanwhile comes after it (FR-013).
+    /// frame, pushed first so a frame arriving meanwhile comes after it (FR-013); the live begins
+    /// with the last frame the source gave, the only one while it does not change.
     fn feed_screen(&self, consumer: Consumer, recorder: &Recorder) {
         let Some(held) = self.held(consumer) else {
             return;
@@ -568,7 +684,12 @@ impl App {
                 Err(e) => log::warn!("{}: no black frame: {e}", who(consumer)),
             }
         }
-        *held.sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(recorder.video());
+        let video = recorder.video();
+        let mut sink = held.sink();
+        if let Some(last) = sink.last.clone() {
+            video.push(last, Instant::now());
+        }
+        sink.video = Some(video);
     }
 
     /// Feeds the recorder just built.
@@ -585,6 +706,8 @@ impl App {
             return;
         };
         let Some(held) = self.held(Consumer::Live) else {
+            // A device after a minimized window (Apply).
+            self.live_set_minimized(false);
             return;
         };
         self.feed_screen(Consumer::Live, recorder);
@@ -609,7 +732,7 @@ impl App {
     fn take_held_screen(&mut self, consumer: Consumer) -> Option<Option<OpenCast>> {
         let held = self.held_slot(consumer).take()?;
         log::info!("{}: {:?} released", who(consumer), held.target);
-        *held.sink.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *held.sink() = Sink::default();
         if let Some(key) = held.target.key() {
             self.screens.release(&key, consumer);
         }
@@ -630,6 +753,9 @@ impl App {
 
     /// The live's screen, window or cast let go: at the end, and when a start does not go live.
     pub(super) fn release_live_screen(&mut self) {
+        if self.lives.screen.is_none() {
+            return;
+        }
         // The live's end returns to the preview (FR-004).
         self.end_view(Consumer::Live);
         if let Some(open) = self.take_held_screen(Consumer::Live) {
@@ -814,18 +940,7 @@ impl App {
                     held.height
                 );
                 (held.width, held.height, held.resized) = (own.width, own.height, true);
-                match &key {
-                    Some(key) => {
-                        if let Some(number) = self.screens.resize(key, held.size()) {
-                            held.number = number;
-                        }
-                    }
-                    None => {
-                        let number = self.sources.next_number();
-                        held.open_portal(number, &self.proxy);
-                    }
-                }
-                held.stage = Stage::Opening(Instant::now() + OPEN_WAIT);
+                self.reopen_held(held);
                 return false;
             }
             // A joined session hands over at its own rate, kept.
@@ -957,7 +1072,7 @@ impl App {
         );
         match consumer {
             Consumer::Recording => self.start_recording(),
-            Consumer::Live => self.go_live(self.lives.from),
+            Consumer::Live => self.live_source_ready(),
         }
     }
 
@@ -980,6 +1095,9 @@ impl App {
                     cast.width,
                     cast.height
                 );
+                if let (Some(token), Some(held)) = (&token, self.held_slot(consumer).as_mut()) {
+                    held.token.clone_from(token);
+                }
                 if let Some(token) = token {
                     self.store.update(|s| match consumer {
                         Consumer::Recording => s.recording.portal_token = token,

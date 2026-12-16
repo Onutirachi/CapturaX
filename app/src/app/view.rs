@@ -106,7 +106,7 @@ impl App {
         }
     }
 
-    fn start_view(&mut self, consumer: Consumer) {
+    pub(super) fn start_view(&mut self, consumer: Consumer) {
         if self.viewing == Some(consumer) || !self.can_view(consumer) {
             return;
         }

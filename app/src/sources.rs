@@ -302,6 +302,21 @@ impl<B: Backend> Hub<B> {
         self.open.get(device).is_some_and(|e| e.consumers.contains(&consumer))
     }
 
+    /// Whether `consumer` is the device's only consumer: only then may it open the device in
+    /// another mode (direct link FR-006).
+    pub fn alone(&self, device: &str, consumer: Consumer) -> bool {
+        self.open
+            .get(device)
+            .is_some_and(|e| e.consumers.len() == 1 && e.consumers.contains(&consumer))
+    }
+
+    /// Removes the consumer's tap; it keeps the device.
+    pub fn untap(&mut self, device: &str, consumer: Consumer) {
+        if let Some(entry) = self.open.get_mut(device) {
+            entry.taps.retain(|t| t.consumer != consumer);
+        }
+    }
+
     /// The device's session while it plays: its mode, what it plays and the range in use; none
     /// before its `Playing` and range, or once it reported an error.
     pub fn playing(&self, device: &str) -> Option<(&Mode, (PixelFormat, Matrix), Range)> {
@@ -742,6 +757,23 @@ mod tests {
         assert!(hub.holds("card", Live));
         hub.release("card", Live);
         assert_eq!(take(&log), [Call::Untap(2, 2), Call::Close(2)]);
+    }
+
+    #[test]
+    fn the_live_alone_is_known_and_its_tap_goes_without_the_device() {
+        let (mut hub, _log) = hub();
+        assert!(!hub.alone("card", Consumer::Live));
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Consumer::Live);
+        assert!(hub.alone("card", Consumer::Live));
+        assert!(hub.tap("card", Consumer::Live, 2, 1));
+        hub.untap("card", Consumer::Live);
+        assert!(hub.holds("card", Consumer::Live));
+        assert_eq!(hub.tap_dropped("card", Consumer::Live), 0);
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Consumer::Preview);
+        assert!(!hub.alone("card", Consumer::Live));
+        hub.release("card", Consumer::Live);
+        assert!(!hub.alone("card", Consumer::Live));
+        assert!(hub.alone("card", Consumer::Preview));
     }
 
     #[test]
