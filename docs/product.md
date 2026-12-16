@@ -130,6 +130,7 @@ do not change (maintainer, 2026-11-06).
 | ID | Feature | Spec |
 |---|---|---|
 | F38 | Plays in any browser, with volume and mute, fullscreen (double click), ambient light and "click for sound". Uses the viewer's browser language. The page has the app's look around the video: the video background (F56), the watermark (F57), the shadow (F58) and the theme; the app's look is the default and the viewer may change the theme, background, shadow and watermark for themselves, in a page that looks as the app (a left dock and the app's settings panel) (maintainer, 2026-12-14). | [direct link](../specs/20261210-141616-direct-link/spec.md) |
+| F60 | The viewer picks the live's quality on the page: the original, or a lighter one for a slow connection. Later, not planned yet (maintainer, 2026-12-16). | |
 
 ### K. General
 

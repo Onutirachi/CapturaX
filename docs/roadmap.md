@@ -26,6 +26,7 @@ another spec), or blank (not started).
 | 15 | [Accelerate GPU](#15-accelerate-gpu) | F55 | 10 | |
 | 16 | [Getting started guide](#16-getting-started-guide) | F54 | 15 | |
 | 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10 | |
+| 18 | [Viewer quality](#18-viewer-quality) | F60 | 10 | later, no date |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
@@ -355,9 +356,33 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   less colloquial and more direct: short, impersonal statements in place of conversational
   sentences, for example "Manual forwarding of port 8787 required" rather than "Port 8787 must be
   forwarded on the router by hand" (maintainer, 2026-12-10).
+- Stream panel, Quality: the Bitrate row repeats itself ("≈ X Mbps/viewer" under the name, then the
+  field and **Mbps**). Only **Bitrate** as the name, the unit after the field as "Mbps/viewer", and
+  **Automatic** shortened to **Auto**, so the row takes less space. To settle then: today's line also
+  counts the sound, the field only the video (maintainer, 2026-12-16).
+- Minimizing and restoring the window shows, for some milliseconds, a piece of the title bar (the
+  logo and what follows it) blurred and stretched over the whole window; nothing else is affected
+  (maintainer's screenshot, maximized on Windows, 2026-12-15). Not investigated; it looks like a
+  frame drawn at the minimized window's tiny size and stretched until the next one.
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the
 small layout and look fixes listed in the roadmap's #17 section. Both themes, both languages,
 all window layouts down to 640 × 360.
+```
+
+### 18. Viewer quality
+
+An idea for later, not the next spec (maintainer, 2026-12-16): someone with a slow connection
+watches a 1080p 144 Hz, 35 Mbps live in a quality that fits it. Today every viewer gets a copy of
+one encoding (direct link spec FR-016, research R1), which this spec changes.
+
+Starting point, not decided: two qualities in the page's settings, the original and a light one
+(for example 480p30 at about 1 Mbps; the maintainer's 5G measured 1.6 to 7.0 Mbps and stuttered at
+1.5 Mbps plus the sound), the second encoding running only while someone watches it. To measure:
+its cost on the preview (constitution I), with hardware and software encoders. An automatic choice
+by the page may come after. The peer-to-peer live (#12) should be considered with it.
+
+```text
+/speckit-specify Viewer quality (see docs/roadmap.md #18): covers F60 from docs/product.md.
 ```
