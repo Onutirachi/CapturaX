@@ -6,17 +6,16 @@ use std::io;
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{MenuItem, StandardItem};
 
-use crate::tray::{Handler, IconImage, Labels, TrayEvent, argb};
+use crate::tray::{Activity, Handler, IconImage, Labels, TrayEvent, argb};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 
 /// The item `ksni` serves; read on its thread.
 struct Item {
     labels: Labels,
-    pixmaps: Vec<ksni::Icon>,
-    /// The icon with the recording dot (recording FR-038).
-    recording_pixmaps: Vec<ksni::Icon>,
-    recording: bool,
+    /// The icon's sizes for each activity, in the order of `Activity::ALL`.
+    pixmaps: [Vec<ksni::Icon>; 4],
+    activity: Activity,
     handler: Handler,
 }
 
@@ -35,11 +34,7 @@ impl ksni::Tray for Item {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        if self.recording {
-            self.recording_pixmaps.clone()
-        } else {
-            self.pixmaps.clone()
-        }
+        self.pixmaps[self.activity as usize].clone()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -62,12 +57,14 @@ impl ksni::Tray for Item {
             }
             .into(),
             StandardItem {
-                label: menu_text(if self.recording {
-                    &self.labels.stop_recording
-                } else {
-                    &self.labels.record
-                }),
-                activate: Box::new(|item: &mut Self| (item.handler)(TrayEvent::Record)),
+                label: menu_text(self.labels.record_item(self.activity)),
+                activate: Box::new(|item: &mut Self| show(item, TrayEvent::Record)),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: menu_text(self.labels.live_item(self.activity)),
+                activate: Box::new(|item: &mut Self| show(item, TrayEvent::Live)),
                 ..Default::default()
             }
             .into(),
@@ -82,26 +79,26 @@ impl ksni::Tray for Item {
     }
 }
 
-/// Open, with the host's activation token kept for the window (research R15, T077); KDE Plasma
-/// sends it before the click, so it is there when the click arrives (else none, logged).
 fn open(item: &mut Item) {
+    show(item, TrayEvent::Open);
+}
+
+/// Sends an event that can show the window, with the host's activation token kept for it (research
+/// R15, T077); KDE Plasma sends it before the click, so it is there when the click arrives (else
+/// none, logged).
+fn show(item: &mut Item, event: TrayEvent) {
     match ksni::current_xdg_activation_token() {
         Some(token) => crate::activation::offer(token),
         None => log::info!("tray: no activation token with the click"),
     }
-    (item.handler)(TrayEvent::Open);
+    (item.handler)(event);
 }
 
 pub struct Tray(Handle<Item>);
 
 impl Tray {
-    pub fn create(
-        icons: &[IconImage<'_>],
-        recording: &[IconImage<'_>],
-        labels: &Labels,
-        handler: Handler,
-    ) -> io::Result<Self> {
-        let pixmaps = |icons: &[IconImage<'_>]| {
+    pub fn create(icons: &[Vec<IconImage<'_>>; 4], labels: &Labels, handler: Handler) -> io::Result<Self> {
+        let pixmaps = icons.each_ref().map(|icons| {
             icons
                 .iter()
                 .map(|i| ksni::Icon {
@@ -110,12 +107,11 @@ impl Tray {
                     data: argb(i.rgba),
                 })
                 .collect()
-        };
+        });
         let item = Item {
             labels: labels.clone(),
-            pixmaps: pixmaps(icons),
-            recording_pixmaps: pixmaps(recording),
-            recording: false,
+            pixmaps,
+            activity: Activity::Idle,
             handler,
         };
         item.spawn().map(Tray).map_err(|e| io::Error::other(e.to_string()))
@@ -126,8 +122,8 @@ impl Tray {
         self.0.update(move |item| item.labels = labels);
     }
 
-    pub fn set_recording(&self, recording: bool) {
-        self.0.update(move |item| item.recording = recording);
+    pub fn set_activity(&self, activity: Activity) {
+        self.0.update(move |item| item.activity = activity);
     }
 }
 

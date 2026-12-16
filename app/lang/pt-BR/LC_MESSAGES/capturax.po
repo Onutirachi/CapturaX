@@ -851,12 +851,11 @@ msgstr "Não está gravando"
 msgid "Stop recording"
 msgstr "Parar gravação"
 
-msgctxt "taskbar"
-msgid "Recording"
-msgstr "Gravando"
-
 msgid "Live"
 msgstr "Ao vivo"
+
+msgid "Stop live"
+msgstr "Parar transmissão"
 
 msgid "Live ({})"
 msgstr "Ao vivo ({})"

@@ -555,3 +555,25 @@ KDE's; `target/t069/`).
 | A right press; a click on the button | the popover at once; the panel |
 
 Not run: touch (the same component as the Record button's).
+
+## The tray (US5, T070, 2026-12-16)
+
+By the agent on CachyOS (KDE Wayland; a simulated 1080p60 device; the menu read and picked over D-Bus,
+once with the mouse; `target/t070/`).
+
+| Case | Result |
+|---|---|
+| Nothing runs | Open, Record, Live, Quit; the plain icon |
+| Closed to the tray, Live | the window shows with the Stream panel, no live |
+| The window minimized, Live with the mouse | the window comes back, active, no live |
+| A live; a recording too | Stop live, the live's dot; Stop recording as well, both dots |
+| Stop recording, the live on | the live goes on, its dot alone |
+| Stop live, a recording on | the recording goes on, the red dot alone; the port free |
+| Keep in tray off and on again during a live | the icon comes back with the live's dot and Stop live |
+
+Live picked while a live starts is checked by the unit tests only: on CachyOS the start was too fast.
+
+The same day, after the maintainer chose the blue dot and the overlapping layout (T070, T071), run again on
+CachyOS: a live, a recording too, then the recording alone each show their icon and menu items. The taskbar
+button changes on Windows only.
+On Windows the maintainer checked the tray and the taskbar button: all work.

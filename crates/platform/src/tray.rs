@@ -1,6 +1,7 @@
 //! Tray icon and menu (FR-014a, research R11): the icon, a menu with Open, Record (recording
-//! FR-037) and Quit, and a click that opens the window. While recording the icon has a red dot and
-//! Record reads Stop recording (FR-038, research R15). Windows uses `tray-icon`, Linux `ksni`
+//! FR-037), Live (direct link FR-037) and Quit, and a click that opens the window. While recording
+//! the icon has a red dot and Record reads Stop recording (recording FR-038); during a live it has
+//! an orange dot and Live reads Stop live. Windows uses `tray-icon`, Linux `ksni`
 //! (StatusNotifierItem over D-Bus).
 //!
 //! On Windows the tray must be created on the thread that runs the event loop (the main thread),
@@ -20,6 +21,40 @@ pub enum TrayEvent {
     Quit,
     /// The menu's Record, or Stop recording while recording (recording FR-037).
     Record,
+    /// The menu's Live, or Stop live during a live (direct link FR-037).
+    Live,
+}
+
+/// What runs, for the tray's icon and menu (direct link FR-037).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activity {
+    #[default]
+    Idle,
+    Recording,
+    Streaming,
+    Both,
+}
+
+impl Activity {
+    /// Every activity, in the order of [`create`]'s icons.
+    pub const ALL: [Self; 4] = [Self::Idle, Self::Recording, Self::Streaming, Self::Both];
+
+    pub fn new(recording: bool, streaming: bool) -> Self {
+        match (recording, streaming) {
+            (false, false) => Self::Idle,
+            (true, false) => Self::Recording,
+            (false, true) => Self::Streaming,
+            (true, true) => Self::Both,
+        }
+    }
+
+    pub fn recording(self) -> bool {
+        matches!(self, Self::Recording | Self::Both)
+    }
+
+    pub fn streaming(self) -> bool {
+        matches!(self, Self::Streaming | Self::Both)
+    }
 }
 
 /// The tray's texts, read from `Texts` in the current language.
@@ -32,6 +67,29 @@ pub struct Labels {
     /// The Record item while idle, and while recording (recording FR-037).
     pub record: String,
     pub stop_recording: String,
+    /// The Live item without a live, and during one (direct link FR-037).
+    pub live: String,
+    pub stop_live: String,
+}
+
+impl Labels {
+    /// The Record item's text.
+    pub(crate) fn record_item(&self, activity: Activity) -> &str {
+        if activity.recording() {
+            &self.stop_recording
+        } else {
+            &self.record
+        }
+    }
+
+    /// The Live item's text.
+    pub(crate) fn live_item(&self, activity: Activity) -> &str {
+        if activity.streaming() {
+            &self.stop_live
+        } else {
+            &self.live
+        }
+    }
 }
 
 /// One size of the icon: straight (not premultiplied) RGBA, rows packed.
@@ -48,15 +106,14 @@ pub fn available() -> bool {
     os::available()
 }
 
-/// Shows the tray icon until the returned [`Tray`] drops. `icons` are the sizes the app has, and
-/// `recording` the same with the recording dot; each platform takes the ones it needs.
+/// Shows the tray icon, idle, until the returned [`Tray`] drops. `icons` are the sizes the app has
+/// for each activity, in the order of [`Activity::ALL`]; each platform takes the sizes it needs.
 pub fn create(
-    icons: &[IconImage<'_>],
-    recording: &[IconImage<'_>],
+    icons: &[Vec<IconImage<'_>>; 4],
     labels: &Labels,
     on_event: impl Fn(TrayEvent) + Send + Sync + 'static,
 ) -> io::Result<Tray> {
-    os::Tray::create(icons, recording, labels, Box::new(on_event)).map(Tray)
+    os::Tray::create(icons, labels, Box::new(on_event)).map(Tray)
 }
 
 /// The tray icon; dropping it removes the icon (quit sequence).
@@ -68,10 +125,10 @@ impl Tray {
         self.0.set_labels(labels);
     }
 
-    /// Shows the recording state: the icon with the red dot and **Stop recording**, or the plain
-    /// icon and **Record** (recording FR-037, FR-038).
-    pub fn set_recording(&self, recording: bool) {
-        self.0.set_recording(recording);
+    /// Shows what runs: the icon with its dots, **Record** or **Stop recording**, **Live** or
+    /// **Stop live** (recording FR-037, FR-038; direct link FR-037).
+    pub fn set_activity(&self, activity: Activity) {
+        self.0.set_activity(activity);
     }
 }
 
@@ -118,6 +175,29 @@ mod tests {
         assert_eq!(pick(&icons, 32).unwrap().size, 32);
         assert_eq!(pick(&icons, 64).unwrap().size, 48);
         assert!(pick(&[], 16).is_none());
+    }
+
+    #[test]
+    fn the_items_follow_the_activity() {
+        let labels = Labels {
+            record: "Record".into(),
+            stop_recording: "Stop recording".into(),
+            live: "Live".into(),
+            stop_live: "Stop live".into(),
+            ..Labels::default()
+        };
+        let items = |recording, streaming| {
+            let activity = Activity::new(recording, streaming);
+            (labels.record_item(activity), labels.live_item(activity))
+        };
+        assert_eq!(items(false, false), ("Record", "Live"));
+        assert_eq!(items(true, false), ("Stop recording", "Live"));
+        assert_eq!(items(false, true), ("Record", "Stop live"));
+        assert_eq!(items(true, true), ("Stop recording", "Stop live"));
+        // `create`'s icons are indexed by the activity.
+        for (index, activity) in Activity::ALL.into_iter().enumerate() {
+            assert_eq!(activity as usize, index);
+        }
     }
 
     #[test]

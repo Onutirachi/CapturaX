@@ -37,9 +37,9 @@ are unit tested on every system. No network traffic.
 pub enum Activity { Idle, Recording, Streaming, Both }
 /// Replaces the recording's two-state icon (FR-037).
 pub fn set_activity(tray: &Tray, activity: Activity);
-/// Windows: the overlay badge and its description ("Recording", "Live", "Recording and live");
+/// Windows: the icon of the window's taskbar button, the tray's variant given by the app;
 /// Linux: no-op (no badge on KDE, recording research R15).
-pub fn set_taskbar_activity(window: &Window, activity: Activity);
+pub fn set_taskbar_icon(window: &Window, icon: IconImage<'_>);
 ```
 
 The tray menu's items are given by the app as today; the live adds **Live** / **Stop live**.

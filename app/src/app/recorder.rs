@@ -548,14 +548,7 @@ impl App {
             self.show_preview_state();
             // The recorded device's check.
             self.show_record_devices();
-            // The tray's icon and Record item (FR-037, FR-038).
-            if let Some(tray) = &self.tray {
-                tray.set_recording(recording);
-            }
-            if let Some(window) = &self.window {
-                let description = crate::ui::Texts::get(&self.ui.app).get_taskbar_recording();
-                platform::taskbar::set_taskbar_recording(window, recording, &description);
-            }
+            self.show_activity();
         }
         self.request_redraw();
     }

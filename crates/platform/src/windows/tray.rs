@@ -9,11 +9,12 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSMICON;
 
-use crate::tray::{Handler, IconImage, Labels, TrayEvent, pick};
+use crate::tray::{Activity, Handler, IconImage, Labels, TrayEvent, pick};
 
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
 const RECORD: &str = "record";
+const LIVE: &str = "live";
 
 /// Where the library's handlers forward to. `tray-icon` and `muda` keep their handlers in
 /// set-once cells, so they are installed once and this slot follows the current tray.
@@ -43,6 +44,7 @@ fn install_handlers() {
             OPEN => send(TrayEvent::Open),
             QUIT => send(TrayEvent::Quit),
             RECORD => send(TrayEvent::Record),
+            LIVE => send(TrayEvent::Live),
             _ => {}
         }));
     });
@@ -61,20 +63,16 @@ pub struct Tray {
     icon: TrayIcon,
     open: MenuItem,
     record: MenuItem,
+    live: MenuItem,
     quit: MenuItem,
-    /// The plain icon and the one with the recording dot.
-    images: [tray_icon::Icon; 2],
+    /// One per activity, in the order of `Activity::ALL`.
+    images: [tray_icon::Icon; 4],
     labels: Mutex<Labels>,
-    recording: Mutex<bool>,
+    activity: Mutex<Activity>,
 }
 
 impl Tray {
-    pub fn create(
-        icons: &[IconImage<'_>],
-        recording: &[IconImage<'_>],
-        labels: &Labels,
-        handler: Handler,
-    ) -> io::Result<Self> {
+    pub fn create(icons: &[Vec<IconImage<'_>>; 4], labels: &Labels, handler: Handler) -> io::Result<Self> {
         // The notification area's icon size at the system's scale.
         // SAFETY: plain queries with no pointers.
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
@@ -83,19 +81,20 @@ impl Tray {
             let image = pick(icons, size).ok_or_else(|| other("no icon"))?;
             tray_icon::Icon::from_rgba(image.rgba.to_vec(), image.size, image.size).map_err(other)
         };
-        let icon = image(icons)?;
-        let dotted = image(recording).unwrap_or_else(|_| icon.clone());
+        let [idle, recording, streaming, both] = icons;
+        let images = [image(idle)?, image(recording)?, image(streaming)?, image(both)?];
 
         let open = MenuItem::with_id(OPEN, menu_text(&labels.open), true, None);
         let record = MenuItem::with_id(RECORD, menu_text(&labels.record), true, None);
+        let live = MenuItem::with_id(LIVE, menu_text(&labels.live), true, None);
         let quit = MenuItem::with_id(QUIT, menu_text(&labels.quit), true, None);
-        let menu = tray_icon::menu::Menu::with_items(&[&open, &record, &PredefinedMenuItem::separator(), &quit])
-            .map_err(other)?;
+        let separator = PredefinedMenuItem::separator();
+        let menu = tray_icon::menu::Menu::with_items(&[&open, &record, &live, &separator, &quit]).map_err(other)?;
 
         install_handlers();
         *HANDLER.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(handler));
         let tray = TrayIconBuilder::new()
-            .with_icon(icon.clone())
+            .with_icon(images[Activity::Idle as usize].clone())
             .with_tooltip(&labels.title)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
@@ -105,10 +104,11 @@ impl Tray {
             icon: tray,
             open,
             record,
+            live,
             quit,
-            images: [icon, dotted],
+            images,
             labels: Mutex::new(labels.clone()),
-            recording: Mutex::new(false),
+            activity: Mutex::new(Activity::Idle),
         })
     }
 
@@ -116,31 +116,27 @@ impl Tray {
         *self.labels.lock().unwrap_or_else(PoisonError::into_inner) = labels.clone();
         self.open.set_text(menu_text(&labels.open));
         self.quit.set_text(menu_text(&labels.quit));
-        self.show_record();
+        self.show_items();
         if let Err(e) = self.icon.set_tooltip(Some(&labels.title)) {
             log::warn!("tray tooltip: {e}");
         }
     }
 
-    pub fn set_recording(&self, recording: bool) {
-        *self.recording.lock().unwrap_or_else(PoisonError::into_inner) = recording;
-        let image = self.images[usize::from(recording)].clone();
+    pub fn set_activity(&self, activity: Activity) {
+        *self.activity.lock().unwrap_or_else(PoisonError::into_inner) = activity;
+        let image = self.images[activity as usize].clone();
         if let Err(e) = self.icon.set_icon(Some(image)) {
             log::warn!("tray icon: {e}");
         }
-        self.show_record();
+        self.show_items();
     }
 
-    /// The Record item's text for the recording state.
-    fn show_record(&self) {
-        let recording = *self.recording.lock().unwrap_or_else(PoisonError::into_inner);
+    /// The Record and Live items' texts for what runs.
+    fn show_items(&self) {
+        let activity = *self.activity.lock().unwrap_or_else(PoisonError::into_inner);
         let labels = self.labels.lock().unwrap_or_else(PoisonError::into_inner);
-        let text = if recording {
-            &labels.stop_recording
-        } else {
-            &labels.record
-        };
-        self.record.set_text(menu_text(text));
+        self.record.set_text(menu_text(labels.record_item(activity)));
+        self.live.set_text(menu_text(labels.live_item(activity)));
     }
 }
 

@@ -36,7 +36,7 @@ use crate::ui::{
 };
 use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
-use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
+use platform::tray::{self, Activity, Labels, Tray, TrayEvent};
 
 use streamer::StreamingRow;
 
@@ -553,6 +553,8 @@ pub struct App {
     /// The tray icon, while Keep in tray is on and the desktop has a tray (FR-014a): closing the
     /// window then hides it instead of quitting.
     tray: Option<Tray>,
+    /// What the tray shows running (direct link FR-037).
+    activity: Activity,
     tray_available: bool,
     /// The snap layouts flyout's hold on the window (FR-011, Windows 11) and the maximize button's
     /// rectangle it was last given.
@@ -813,6 +815,7 @@ impl App {
             snapped_rect: None,
             instance,
             tray: None,
+            activity: Activity::Idle,
             tray_available,
             snap: None,
             snap_button: None,
@@ -843,24 +846,34 @@ impl App {
             self.tray = None;
             return;
         }
-        let icons: Vec<IconImage<'_>> = icon::ICONS
-            .iter()
-            .map(|i| IconImage {
-                size: i.size,
-                rgba: i.rgba,
-            })
-            .collect();
-        let recording: Vec<IconImage<'_>> = icon::recording_icons()
-            .iter()
-            .map(|(size, rgba)| IconImage { size: *size, rgba })
-            .collect();
+        let icons = Activity::ALL.map(icon::tray_icons);
         let proxy = self.proxy.clone();
-        match tray::create(&icons, &recording, &self.tray_labels(), move |event| {
+        match tray::create(&icons, &self.tray_labels(), move |event| {
             let _ = proxy.send_event(UserEvent::Tray(event));
         }) {
-            Ok(tray) => self.tray = Some(tray),
+            Ok(tray) => {
+                // Keep in tray turned on during a recording or a live.
+                tray.set_activity(self.activity);
+                self.tray = Some(tray);
+            }
             // Without the icon, closing quits: nothing would bring the window back.
             Err(err) => log::warn!("tray: {err}"),
+        }
+    }
+
+    /// The tray's icon and its Record and Live items, and the taskbar button's icon, when what runs
+    /// changed (recording FR-037, FR-038; direct link FR-037).
+    fn show_activity(&mut self) {
+        let activity = Activity::new(self.recordings.machine.is_recording(), self.lives.machine.is_live());
+        if activity == self.activity {
+            return;
+        }
+        self.activity = activity;
+        if let Some(tray) = &self.tray {
+            tray.set_activity(activity);
+        }
+        if let (Some(window), Some(icon)) = (&self.window, icon::taskbar_icon(activity)) {
+            platform::taskbar::set_taskbar_icon(window, icon);
         }
     }
 
@@ -1967,6 +1980,8 @@ impl App {
             quit: texts.get_tray_quit().into(),
             record: texts.get_tray_record().into(),
             stop_recording: texts.get_tray_stop_recording().into(),
+            live: texts.get_tray_live().into(),
+            stop_live: texts.get_tray_stop_live().into(),
         }
     }
 
@@ -3326,6 +3341,10 @@ impl ApplicationHandler<UserEvent> for App {
             // Idle: the window with the Record panel; recording: stop (FR-037).
             UserEvent::Tray(TrayEvent::Record) => {
                 self.recording_event(crate::recording::Event::Stop(crate::recording::StopFrom::Tray));
+            }
+            // Not live: the window with the Stream panel; live: stop (direct link FR-037).
+            UserEvent::Tray(TrayEvent::Live) => {
+                self.live_event(crate::live::Event::Stop(crate::live::StopFrom::Tray));
             }
             UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),

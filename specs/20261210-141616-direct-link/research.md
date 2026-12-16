@@ -525,13 +525,16 @@ encoder failed, source lost or closed, bind failed, sleep, hotkey, Apply, Stop.
 
 - Hotkeys `live` (`Ctrl+Shift+F9`) and `live_screenshot` (none) join the table and its shared
   keys (recording R14).
-- Tray: four icon variants (idle, recording, streaming, both); the streaming dot is the accent
-  orange, the recording dot red, both dots side by side. Menu item **Live** / **Stop live**.
-- Taskbar (Windows `SetOverlayIcon`): a streaming badge and a "both" badge, as recording R15.
-  Linux: the tray only, as the recording (no badge on KDE).
+- Tray: four icon variants (idle, recording, streaming, both); the streaming dot is blue
+  (`#2f8fff`; the accent orange is the X's own color), the recording dot red; with both, the
+  streaming one behind it, half a dot to its left. Menu item **Live** / **Stop live**.
+- Taskbar (Windows): the window's own icon changes to the tray's variant (`WM_SETICON`, small and
+  big). `SetOverlayIcon` (recording R15) was dropped: Windows chooses where the badge goes and it
+  cannot be cut out of the icon; its animation and its screen reader description go with it. Linux:
+  the tray only, as the recording (no badge on KDE).
 - Bubble kind `live` with `LiveDisplay` (`time`, `viewers`, `time+viewers`, `live`), default
   bottom right after the others, pinned (FR-038).
-- Icons (Tabler, MIT): `broadcast` (dock, panel, tray menu), `world` (Access), `link` (Copy
+- Icons (Tabler, MIT): `broadcast` (dock, panel; the tray menu's items have no icons), `world` (Access), `link` (Copy
   link), `copy` (Access's Copy), `eye` (present).
 
 ## R18. Measuring SC-001 and the live's stats

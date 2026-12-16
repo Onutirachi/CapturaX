@@ -53,8 +53,7 @@ pub enum GoFrom {
 pub enum StopFrom {
     Button,
     Popover,
-    /// The tray's **Stop live**; when nothing is live its **Live** opens the panel (FR-037).
-    #[cfg_attr(not(test), allow(dead_code))] // T070
+    /// The tray's **Stop live**; until the live runs its **Live** opens the panel (FR-037).
     Tray,
 }
 
@@ -509,6 +508,8 @@ impl Live {
             (State::Starting { bound, .. }, Event::SourceError(message)) => {
                 (State::Idle, refused(bound, Some(Refusal::Other(message))))
             }
+            // The tray still reads Live: it shows the panel, where the start can be cancelled.
+            (state @ State::Starting { .. }, Event::Stop(StopFrom::Tray)) => (state, vec![C::OpenPanel]),
             // The user's own acts: cancelled without a notice.
             (
                 State::Starting { bound, .. },
@@ -1044,7 +1045,6 @@ mod tests {
         let events = [
             go(GoFrom::Hotkey),
             Event::Stop(StopFrom::Button),
-            Event::Stop(StopFrom::Tray),
             Event::SharingStopped,
             Event::Sleep,
         ];
@@ -1493,7 +1493,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tray_opens_the_panel_when_idle() {
+    fn the_tray_opens_the_panel_until_the_live_runs() {
         let mut machine = Live::new();
         assert_eq!(
             machine.handle(Event::Stop(StopFrom::Tray), Instant::now()),
@@ -1501,6 +1501,10 @@ mod tests {
         );
         assert_eq!(machine.handle(Event::Stop(StopFrom::Button), Instant::now()), []);
         assert!(machine.is_idle());
+        let at = Instant::now();
+        let mut machine = starting(at);
+        assert_eq!(machine.handle(Event::Stop(StopFrom::Tray), at), [C::OpenPanel]);
+        assert!(machine.is_starting());
     }
 
     #[test]

@@ -30,9 +30,26 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) and T069 (the dock's popover) are done. Next here: T070 (the tray).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray) and T071 (the taskbar) are done. Next here: T072 (the live screenshot).
 
-## Done in this session (2026-12-16, US5: T069)
+## Done in this session (2026-12-16, US5: T070, T071)
+
+- platform tray.rs: `Activity` and `set_activity` replace `set_recording`; `create` takes the icons of
+  the four activities; the menu has **Live** / **Stop live** (pt-BR "Ao vivo" / "Parar transmissão").
+- icon.rs `tray_icons(activity)`: the dots drawn once; the live's is blue (maintainer; the accent
+  orange is the X's own color); with both, the live's behind the recording's, half a dot to its
+  left (maintainer, from `target/t070/layouts.png`).
+- T071, changed by the maintainer: the taskbar button shows the tray's icon instead of Windows' overlay
+  badge (platform `set_taskbar_icon`; spec FR-037, research R17). The badge's animation goes with it.
+- app.rs `show_activity`, called by the recording's and the live's status, sets the tray and the taskbar.
+- While a live starts the tray still reads Live and shows the panel (live.rs): it does not cancel.
+- Fixed on the way: the tray turned on during a recording showed the plain icon and Record; on Linux
+  Record did not hand the click's activation token to the window.
+- Checks: fmt, clippy and `cargo test --workspace` on Windows; clippy, the app's and the platform's
+  tests and the app on CachyOS (measurements/acceptance.md "The tray").
+- Accepted by the maintainer on Windows, the lost badge animation included.
+
+## Done in the session before (2026-12-16, US5: T069)
 
 - popover-button.slint (NEW): the Record button's popover taken out of record-button.slint, its
   buttons the children; record-button.slint and live-button.slint (NEW) are built on it. Opening one
@@ -1439,7 +1456,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then US5, from T070. T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then US5, from T072. T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.

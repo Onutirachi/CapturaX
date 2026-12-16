@@ -645,8 +645,10 @@ shown, use the popover; give the live screenshot key the preview's key and press
   refused with the notice "Not live" when no live runs.
 - **FR-037**: The tray menu MUST gain **Live**, which shows the main window with the Stream panel
   open; during a live it reads **Stop live** and stops it. The tray icon MUST show idle, recording,
-  streaming or both, and the taskbar button a badge for streaming and for both (Windows taskbar
-  overlay icon; on Linux where the desktop supports it) (F51).
+  streaming or both, and on Windows the taskbar button MUST show the same icon: a red dot for a
+  recording and a blue one for a live at the bottom right; when both run, the live's behind the
+  recording's, half a dot to its left; each cut out of what is under it by a thin gap (F51; maintainer, 2026-12-16: it replaces the
+  recording's overlay badge, and blue reads better than the accent orange on the orange X).
 - **FR-038**: An info bubble for the live (F42) MUST join the bubbles during a live: a red **LIVE**
   tag and its display chosen from its menu like the recording's (recording FR-034): **Time**,
   **Viewers** (an eye and the number), **Time and viewers** (the default; the time, a dot, the
