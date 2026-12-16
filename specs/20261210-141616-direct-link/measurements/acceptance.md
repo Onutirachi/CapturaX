@@ -370,3 +370,42 @@ On `/live.mp4` also: with the sound on it still receives 35 s later, and stops o
 Apply while stopped leaves it stopped and counted, and in front it plays the new run; Stop while
 stopped gives "Live ended" at once, and a new live plays. Not run: Firefox, Safari, a phone,
 picture-in-picture. The maintainer (2026-12-15, the app on Windows): works, accepted.
+
+## The maintainer's network (T062, SC-006 and SC-007, Windows, 2026-12-15)
+
+**By the agent.** The fake-router tests (crates/live/tests/upnp.rs, 12 tests): 10 of 10 runs.
+
+SC-006: the real server fed the recorded stream, on 127.0.0.1, started again for each try; a fresh
+headless Edge each time. Wireshark is not installed: a TCP relay between the two recorded every byte
+both ways instead, and MP4 boxes were looked for in what the server sent.
+
+| | `/live.mp4` | `?hls` |
+|---|---|---|
+| Tries that passed | 10 of 10 | 10 of 10 |
+| Before the right password (2 s waiting, then 3 wrong ones) | no MP4 box, no media request | the same |
+| Each wrong password | `401`; the page stays on the password screen | the same |
+| After the right one | MP4 boxes; plays in 0.30 to 0.32 s | plays in 0.12 to 0.23 s |
+
+In a first run one server was kept for all the tries: failures add up per address (R9), so from the
+second try on the right password got `429` during the wait. As designed; no media byte either.
+
+**With the maintainer**, the app (release) on Windows:
+
+| Case | Result |
+|---|---|
+| Access shown; UPnP off; the Public address set | as expected (steps 1 to 3, reported together) |
+| `hold_port` on 8787: Access, then **Go live** | **Port closed**; refused with "Port 8787 unavailable."; **Settings** opens the Port row |
+| The phone on mobile data, through the STUN address and the port forwarded by hand | reaches the live and passes the password; stutters even at 480p30, 1.5 Mbps |
+| The same phone on Wi-Fi, the local address, 1080p at 144 fps, 8 Mbps | smooth |
+| Viewer limit 1, the phone watching, then leaving | the PC's browser says "Live full", then plays by itself |
+
+The stutter is put down to the mobile connection: it measured 1.6 to 7.0 Mbps, varying a lot, and the
+live with its sound needs about 1.6. A local page on the same 480p live played 1 min with one media
+request and no pause (headless Edge; 156 of 1853 frames counted as dropped, not explained).
+
+A page in front at 35 Mbps (T061's finding): a live of the screen with a game at 1080p and 144 fps,
+headless Edge on the same PC, 305 s. One media request, no second without movement, 35 to 39 Mbps,
+about 10 s kept in the buffer all along, 69 of 43726 frames dropped (0.2%). The reconnection about
+once a minute does not happen in a page in front; a viewer over the internet at that rate was not
+run. Before it, with the limit still at 1 and the place taken, the page said "Live full" for 5 min
+and asked again every 5 s.

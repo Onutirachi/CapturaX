@@ -30,9 +30,24 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. Next here: T062 (the maintainer's network).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). Next here: US4, T063.
 
-## Done in this session (2026-12-15, US3: T092)
+## Done in this session (2026-12-15, US3: T062)
+
+- The maintainer's network, all of it passed (measurements/acceptance.md "The maintainer's network").
+  SC-006 used a TCP relay in place of Wireshark (not installed).
+- The maintainer's 5G is poor (1.6 to 7.0 Mbps): the live opens there but stutters even at 1.5 Mbps.
+  It proves the link from the internet, not smoothness.
+- T061's reconnection once a minute does not happen in a page in front at 35 Mbps (5 min, local).
+- The Bitrate field (Stream and Record panels) saves each edit, as FR-010 says: before, a value typed
+  without Enter was lost on **Go live**. Checked by the maintainer in the app on Windows; not run on
+  CachyOS. A commit of its own: the defect is also on `main` (Record).
+- For later, in docs/roadmap.md: the viewer quality (#18), the Bitrate row and the stretched frame on
+  restoring the window (#17).
+- Scripts in `target/t062/`: wire.mjs (SC-006), front.mjs (`PW=<password> node front.mjs <seconds>`:
+  pauses, media requests, Mbps and dropped frames of the app's running live).
+
+## Done in the session before (2026-12-15, US3: T092)
 
 - viewer/src/background.ts (NEW): `Background` (pure) and `startBackground`; main.ts stops the
   player (`Player.release`) and keeps the event stream. viewers.rs: `events_opened`,
@@ -1310,8 +1325,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then T062 (the maintainer's network); in it, see that a page in front at 35 Mbps plays some minutes
-   without reconnecting (T061's finding). T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then US4 (change the live while it runs), from T063. T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
