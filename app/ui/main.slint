@@ -270,6 +270,7 @@ export component AppWindow inherits Window {
     // button.
     in-out property <bool> settings-open;
     changed settings-open => {
+        Tooltips.dismiss();
         if (self.settings-open) {
             volume-button.close();
             ambient-button.close();
@@ -296,6 +297,7 @@ export component AppWindow inherits Window {
     // (FR-005). Closed from the keyboard, the focus goes back to its button.
     in-out property <bool> record-open;
     changed record-open => {
+        Tooltips.dismiss();
         if (self.record-open) {
             volume-button.close();
             ambient-button.close();
@@ -318,6 +320,7 @@ export component AppWindow inherits Window {
     // Closed from the keyboard, the focus goes back to its button.
     in-out property <bool> stream-open;
     changed stream-open => {
+        Tooltips.dismiss();
         if (self.stream-open) {
             volume-button.close();
             ambient-button.close();
@@ -334,6 +337,14 @@ export component AppWindow inherits Window {
             live-button.focus();
         }
     }
+    // A control that goes away under the pointer cannot hide its tooltip: a panel opening or
+    // closing hides it (above), and so does a start or an end, which swaps the panels' buttons (by
+    // the Record key, say, the pointer still over one).
+    property <bool> recording: Record.recording;
+    property <bool> live: Stream.live;
+    changed recording => { Tooltips.dismiss(); }
+    changed live => { Tooltips.dismiss(); }
+
     // A panel is open: the chrome under it leaves the focus order.
     property <bool> panel-open: root.settings-open || root.record-open || root.stream-open;
 
