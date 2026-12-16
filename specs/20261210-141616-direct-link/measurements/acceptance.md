@@ -613,3 +613,15 @@ pixels of the live screenshot and of a frame of the recording beside the preview
 
 The live dropped no frame at its tap with the conversion (1080p60, about 1.5 ms per frame).
 Accepted by the maintainer, the added delay included.
+
+## One key per action on KDE (T072's finding, 2026-12-16)
+
+By the agent on CachyOS; the PC's keys and settings put back after it.
+
+| Case | Result |
+|---|---|
+| A settings file with Ctrl+Shift+F8 on the preview's and the live's screenshots, the live's new to KDE | KDE's question shows the live's with no key |
+| Ctrl+Shift+F8 chosen there for the live's | "Conflict": the key belongs to CapturaX's screenshot, reassign? |
+| Reassigned | the preview's has no key, the key runs the live's alone |
+
+Not run: the same after a language change (the unit tests cover what is proposed).

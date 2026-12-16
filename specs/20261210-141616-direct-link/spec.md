@@ -348,7 +348,7 @@ shown, use the popover; give the live screenshot key the preview's key and press
    button, **Then** both show the "recording and streaming" state.
 4. **Given** the live screenshot key shares Ctrl+Shift+F8 with the preview's, **When** the user
    presses it during a live, **Then** two PNGs are saved: the preview's and the live's at the live's
-   resolution.
+   resolution (not under Wayland, where the desktop gives each hotkey its own key: FR-031).
 
 ---
 
@@ -625,7 +625,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
   DuckDNS name; when set, the IPv4 link uses it (FR-013). Typing a value that is neither an IPv4
   address nor a host name shows the field in red and keeps the last valid value.
 - **FR-031**: The Hotkeys category MUST gain **Live** (default Ctrl+Shift+F9) and **Live
-  screenshot** (no key by default), sharing keys as spec #9 allows (recording FR-036).
+  screenshot** (no key by default), sharing keys as spec #9 allows (recording FR-036: not where the
+  desktop owns the keys).
 - **FR-032**: The Live key MUST, when not live, start a live as **Go live** does with the saved
   choices, leaving the window as it is (on Linux with a screen source needing the portal, it shows
   the panel instead); while starting it cancels; during a live it stops it.

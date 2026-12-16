@@ -279,17 +279,17 @@ fn check(key: Hotkey) -> Result<(), Refusal> {
 }
 
 /// What the platform registers (recording research R14): each distinct key once, on the first
-/// action that has it in the table's order, the others sharing it with none. Where the desktop
-/// owns the keys (`by_desktop`) every action goes as it is: the desktop decides.
-fn registered(bindings: &[(&'static str, Option<Hotkey>)], by_desktop: bool) -> Vec<(&'static str, Option<Hotkey>)> {
+/// action that has it in the table's order, the others sharing it with none. Also where the desktop
+/// owns the keys: KDE runs one action per key, so a key proposed twice would show on an action it
+/// does not run.
+fn registered(bindings: &[(&'static str, Option<Hotkey>)]) -> Vec<(&'static str, Option<Hotkey>)> {
     bindings
         .iter()
         .enumerate()
         .map(|(index, &(action, key))| {
-            let shared = !by_desktop
-                && bindings[..index]
-                    .iter()
-                    .any(|(_, earlier)| key.is_some() && *earlier == key);
+            let shared = bindings[..index]
+                .iter()
+                .any(|(_, earlier)| key.is_some() && *earlier == key);
             (action, if shared { None } else { key })
         })
         .collect()
@@ -407,7 +407,7 @@ impl AppHotkeys {
     /// Gives the platform the bindings with the descriptions last registered, each shared key once
     /// ([`registered`]).
     fn send(&self) {
-        let bindings = registered(&self.bindings, self.by_desktop())
+        let bindings = registered(&self.bindings)
             .into_iter()
             .zip(&self.descriptions)
             .map(|((action, key), description)| (action.to_string(), key, description.clone()))
@@ -685,9 +685,10 @@ mod tests {
             (RECORD, key("Ctrl+Shift+F10")),
             ("live", None),
         ];
-        // The platform takes each distinct key once, on its first action.
+        // The platform, the desktop (Wayland portal) included, takes each distinct key once, on its
+        // first action.
         assert_eq!(
-            registered(&bindings, false),
+            registered(&bindings),
             vec![
                 (SCREENSHOT, key("Ctrl+Shift+F8")),
                 (RECORDING_SCREENSHOT, None),
@@ -695,8 +696,6 @@ mod tests {
                 ("live", None)
             ]
         );
-        // The desktop (Wayland portal) gets every action as it is.
-        assert_eq!(registered(&bindings, true), bindings);
         // A press of the shared key runs both screenshots, in the table's order.
         assert_eq!(
             actions_on(&bindings, SCREENSHOT, false),
@@ -713,7 +712,7 @@ mod tests {
             (RECORDING_SCREENSHOT, key("F9")),
             (RECORD, key("F9")),
         ];
-        assert_eq!(registered(&one, false).iter().filter(|(_, k)| k.is_some()).count(), 1);
+        assert_eq!(registered(&one).iter().filter(|(_, k)| k.is_some()).count(), 1);
         assert_eq!(
             actions_on(&one, SCREENSHOT, false),
             [SCREENSHOT, RECORDING_SCREENSHOT, RECORD]
@@ -734,10 +733,7 @@ mod tests {
             actions_on(&bindings, SCREENSHOT, false),
             [SCREENSHOT, RECORDING_SCREENSHOT, LIVE_SCREENSHOT, RECORD, LIVE]
         );
-        assert_eq!(
-            registered(&bindings, false).iter().filter(|(_, k)| k.is_some()).count(),
-            1
-        );
+        assert_eq!(registered(&bindings).iter().filter(|(_, k)| k.is_some()).count(), 1);
         // The live screenshot on the preview's key (direct link US5 scenario 4).
         let shared = settings::Hotkeys {
             live_screenshot: "Ctrl+Shift+F8".into(),

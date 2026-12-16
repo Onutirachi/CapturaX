@@ -607,7 +607,10 @@ them with a game focused.
   it ends (leaving `Recording` for any reason), whatever started or stopped it, through spec #5's
   sound player (the preview audio's output); the sounds are the maintainer's (maintainer,
   2026-12-03). CapturaX is never in System (FR-019), so they are not recorded.
-- **FR-036**: The same key MUST be allowed on several hotkeys; pressing it does all of them. The
+- **FR-036**: The same key MUST be allowed on several hotkeys; pressing it does all of them. Where the
+  desktop owns the keys (Wayland), each hotkey has its own: KDE runs one action per key and asks to
+  reassign a taken one, and CapturaX proposes a shared key for its first hotkey only (maintainer,
+  2026-12-16). The
   recording screenshot saves a PNG of the next recorded frame at the recording's resolution, to
   the screenshots folder and the clipboard, with spec #5's notice, flash and sound; refused with a
   notice when not recording. When one key does both screenshots, each has its notice and the
