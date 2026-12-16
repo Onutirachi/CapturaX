@@ -4,6 +4,7 @@
 // last frame until the next `live`, `ended` stops it and waits for a new live on the same link
 // (FR-020). The controls and the app's look (FR-026, FR-027) around the video.
 import { Ambient } from "./ambient.js";
+import { startBackground } from "./background.js";
 import { COMEBACK_EVERY_MS, liveAgain, stillAsking } from "./comeback.js";
 import { startControls } from "./controls.js";
 import { startDebug } from "./debug.js";
@@ -20,6 +21,9 @@ let player = null;
 let events = null;
 /** The player was started for the current run (`live` or `minimized` seen since the last stop). */
 let playerRunning = false;
+/** Stops the player while nobody sees or hears the page (FR-024c); the event stream stays, so the page
+    is still a viewer. */
+let background = null;
 let settings = null;
 /** This tab's hold on the live (FR-028a); null before it watches, at the password and once taken. */
 let claim = null;
@@ -144,7 +148,9 @@ function serverState(state) {
             // Minimized keeps the stream (its last frame repeated): the read goes on.
             if (player !== null && !playerRunning) {
                 playerRunning = true;
-                player.start();
+                if (background?.stopped !== true) {
+                    player.start();
+                }
             }
             break;
         case "restarting":
@@ -318,6 +324,16 @@ async function main() {
     window.addEventListener("resize", fitVideo);
     fitVideo();
     settings = startControls(texts, new Ambient(element("ambient"), video));
+    background = startBackground(video, () => {
+        if (playerRunning) {
+            player?.release();
+            feed({ kind: "stalled" });
+        }
+    }, () => {
+        if (playerRunning) {
+            player?.start();
+        }
+    });
     element("password").addEventListener("submit", (event) => {
         event.preventDefault();
         void unlock();

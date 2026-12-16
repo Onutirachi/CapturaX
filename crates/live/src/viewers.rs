@@ -4,7 +4,9 @@
 //!
 //! A page asks for a key once ([`Viewers::mint`]); every media and event route needs it. A key is
 //! a viewer while media flows to it: counted from its first chunk written
-//! ([`Viewers::media_written`]) until its stream closes or 4 s pass without an HLS request. The
+//! ([`Viewers::media_written`]) until its stream closes or 4 s pass without an HLS request, and its
+//! event stream closed too: a page in the background stops its media and is still a viewer
+//! (FR-024c). The
 //! limit is checked when a key that holds no place asks for media ([`Viewers::admit`]).
 
 use std::collections::HashMap;
@@ -81,6 +83,8 @@ pub enum Admit {
 struct Viewer {
     /// `/live.mp4` connections open with this key.
     streams: u32,
+    /// `/api/events` connections open with this key.
+    events: u32,
     /// The last `/hls/…` request.
     last_hls: Option<Instant>,
     /// Counted in [`Viewers::count`]: media was written to it and has not stopped.
@@ -102,7 +106,7 @@ impl Viewer {
 
     /// It takes one of the limit's places.
     fn holds_place(&self, now: Instant) -> bool {
-        self.active(now) || self.held_until.is_some_and(|t| now < t)
+        self.active(now) || self.held_until.is_some_and(|t| now < t) || (self.counted && self.events > 0)
     }
 
     /// Nothing is lost by dropping it: no place held, not counted.
@@ -182,6 +186,7 @@ impl Viewers {
             key.clone(),
             Viewer {
                 streams: 0,
+                events: 0,
                 last_hls: None,
                 counted: false,
                 held_until: None,
@@ -229,6 +234,22 @@ impl Viewers {
     pub fn stream_closed(&mut self, key: &Key, now: Instant) {
         if let Some(viewer) = self.keys.get_mut(key) {
             viewer.streams = viewer.streams.saturating_sub(1);
+            drop_stopped(viewer, now);
+        }
+    }
+
+    /// An event stream opened with `key`: once the key is counted, it stays a viewer while one is open,
+    /// with or without media (FR-024c). Call [`Self::events_closed`] when the connection ends.
+    pub fn events_opened(&mut self, key: &Key) {
+        if let Some(viewer) = self.keys.get_mut(key) {
+            viewer.events += 1;
+        }
+    }
+
+    /// An event stream opened with `key` ended.
+    pub fn events_closed(&mut self, key: &Key, now: Instant) {
+        if let Some(viewer) = self.keys.get_mut(key) {
+            viewer.events = viewer.events.saturating_sub(1);
             drop_stopped(viewer, now);
         }
     }
@@ -297,7 +318,7 @@ impl Viewers {
     }
 }
 
-/// Uncounts a viewer whose media stopped: no stream open, no recent HLS request, no hold.
+/// Uncounts a viewer that left: no stream open, no recent HLS request, no hold, no event stream.
 fn drop_stopped(viewer: &mut Viewer, now: Instant) {
     if !viewer.holds_place(now) {
         viewer.counted = false;
@@ -541,6 +562,48 @@ mod tests {
         v.stream_closed(&k, now + secs(60));
         assert_eq!(v.count(), 0);
         assert!(v.is_valid(&k), "the key lives on");
+    }
+
+    #[test]
+    fn a_viewer_without_media_stays_one_while_its_events_are_open() {
+        let now = Instant::now();
+        let mut v = Viewers::new("", 1);
+        let k = key(&mut v, now);
+        let other = key(&mut v, now);
+        // Events alone make no viewer and take no place.
+        v.events_opened(&k);
+        assert_eq!(v.count(), 0);
+        assert_eq!(v.admit(&other, Media::Stream, now), Admit::Ok);
+        v.stream_closed(&other, now);
+
+        assert_eq!(v.admit(&k, Media::Stream, now), Admit::Ok);
+        v.media_written(&k);
+        v.stream_closed(&k, now);
+        v.tick(now + secs(3600));
+        assert_eq!(v.count(), 1, "stopped in the background");
+        assert_eq!(v.admit(&other, Media::Stream, now + secs(3600)), Admit::Full);
+        assert_eq!(v.admit(&k, Media::Stream, now + secs(3600)), Admit::Ok);
+        v.stream_closed(&k, now + secs(3601));
+
+        // An Apply meanwhile.
+        v.restart(now + secs(3602));
+        v.tick(now + secs(3700));
+        assert_eq!(v.count(), 1);
+        v.events_closed(&k, now + secs(3700));
+        assert_eq!(v.count(), 0);
+        assert_eq!(v.admit(&other, Media::Stream, now + secs(3700)), Admit::Ok);
+    }
+
+    #[test]
+    fn closing_the_events_first_leaves_the_media_counted() {
+        let now = Instant::now();
+        let mut v = Viewers::new("", 0);
+        let k = watcher(&mut v, now);
+        v.events_opened(&k);
+        v.events_closed(&k, now);
+        assert_eq!(v.count(), 1);
+        v.stream_closed(&k, now);
+        assert_eq!(v.count(), 0);
     }
 
     #[test]

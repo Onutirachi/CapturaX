@@ -823,3 +823,36 @@ fn the_viewer_count_follows_viewers_coming_and_going() {
     assert_eq!(live.server.stats().viewers, 0);
     live.server.stop();
 }
+
+#[test]
+fn a_page_stopped_in_the_background_is_still_a_viewer_until_it_closes() {
+    let (live, _feeder) = Live::serving(
+        V4,
+        Config {
+            viewer_limit: 1,
+            ..Config::default()
+        },
+    );
+    let key = live.key("");
+    let mut events = live.listen_events(&key);
+    read_until_state(&mut events, "live");
+    let mut bytes = [0u8; 8];
+    let mut media = live.watch(&key);
+    media.read_exact(&mut bytes).unwrap();
+    live.wait_for(ServerEvent::Viewers(1));
+    drop(media);
+    thread::sleep(Duration::from_secs(5));
+    assert_eq!(live.viewer_counts(), [1], "the media stopped, the page did not leave");
+    let (head, _) = live.get(&format!("/live.mp4?k={}", live.key("")));
+    assert_eq!(status(&head), "403", "its place is kept: {head}");
+
+    // Back in front.
+    let mut media = live.watch(&key);
+    media.read_exact(&mut bytes).unwrap();
+    drop(media);
+    assert_eq!(live.viewer_counts(), [1]);
+
+    drop(events);
+    live.wait_until("Viewers(0)", VIEWERS_WITHIN, |l| l.viewer_counts() == [1, 0]);
+    live.server.stop();
+}

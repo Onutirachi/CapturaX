@@ -76,6 +76,15 @@ export class Player {
         }
         this.timers = [];
     }
+    /** Stops receiving in the background (FR-024c). The browser's own HLS goes on reading until its source
+        is gone, and its last frame with it. */
+    release() {
+        this.stop();
+        if (this.hls) {
+            this.video.removeAttribute("src");
+            this.video.load();
+        }
+    }
     /** The native HLS fallback, or `unsupported` when the browser has none. */
     async startHls() {
         if (this.video.canPlayType("application/vnd.apple.mpegurl") === "") {

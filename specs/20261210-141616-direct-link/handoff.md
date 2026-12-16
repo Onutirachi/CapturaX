@@ -32,6 +32,19 @@ T054 (the client and the fake router), T055 (the live's router openings), T056 (
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
 2026-12-15). T061 (the server probe) is done on both systems. Next here: T062 (the maintainer's network).
 
+## Done in this session (2026-12-15, US3: T092)
+
+- viewer/src/background.ts (NEW): `Background` (pure) and `startBackground`; main.ts stops the
+  player (`Player.release`) and keeps the event stream. viewers.rs: `events_opened`,
+  `events_closed`; a counted key keeps its place while its events are open, so a short reconnection
+  of the media no longer plays the viewer sounds. events.rs: a quiet event stream looks every 0.5 s
+  whether its page is still there (it took up to 15 s).
+- Checks: workspace tests, 71 Node tests, clippy and fmt on Windows; headless Edge
+  (measurements/acceptance.md "Stopped in the background"; `target/t061/`: bg-make.mjs,
+  bg2-make.mjs). The test feed of `target/t429/tmp_tabs.rs` freezes the picture about 10 s in, where
+  its 10 s clip repeats, with or without this change. Accepted by the maintainer in the app on
+  Windows. Not run on Firefox, Safari or a phone (look at it in T062 and T052).
+
 ## Done in this session (2026-12-15, US3: T061)
 
 - crates/live/examples/probe.rs (NEW): about 16 s; exits with 1 on anything but the refusal of
@@ -1296,9 +1309,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T092 (a page in the background without sound stops receiving, still counted: spec FR-024c,
-   research R11), specified and approved on 2026-12-15 (30 s kept by the maintainer).
-   Kicking a viewer out stays out for now (maintainer: always used with no limit).
+1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
    Then T062 (the maintainer's network); in it, see that a page in front at 35 Mbps plays some minutes
    without reconnecting (T061's finding). T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.

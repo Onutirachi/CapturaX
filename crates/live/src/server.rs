@@ -704,6 +704,20 @@ impl Drop for Watching<'_> {
     }
 }
 
+/// Tells the viewers when a page's event stream ends, however it ends: one whose media stopped in the
+/// background leaves then (FR-024c).
+struct Following<'a> {
+    shared: &'a Shared,
+    key: Key,
+}
+
+impl Drop for Following<'_> {
+    fn drop(&mut self) {
+        lock(&self.shared.viewers).events_closed(&self.key, Instant::now());
+        self.shared.report_viewers();
+    }
+}
+
 /// The open connections and the per-address limits.
 #[derive(Default)]
 struct Connections {
@@ -1363,15 +1377,20 @@ impl Connection<'_> {
 
     /// `/api/events`: the state on connect and on each change until `ended` or `password`.
     fn events(&mut self, key: Option<Key>) -> bool {
-        if !key.is_some_and(|k| lock(&self.shared.viewers).is_valid(&k)) {
+        let Some(key) = key.filter(|k| lock(&self.shared.viewers).is_valid(k)) else {
             return self.refuse(Status::Forbidden, &[]);
-        }
+        };
+        lock(&self.shared.viewers).events_opened(&key);
+        let _following = Following {
+            shared: self.shared,
+            key,
+        };
         let mut subscription = self.shared.events.subscribe();
         let text = self::head(Status::Ok, &[("Content-Type", "text/event-stream")], None, true);
         if !self.send(&text, &[]) {
             return false;
         }
-        while let Some(text) = subscription.next(events::KEEP_ALIVE) {
+        while let Some(text) = subscription.next(events::KEEP_ALIVE, || peer_open(&self.stream)) {
             if !self.send("", text.as_bytes()) {
                 break;
             }

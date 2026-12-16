@@ -558,7 +558,9 @@ shown, use the popover; give the live screenshot key the preview's key and press
   picture-in-picture. It plays again by itself, at the live edge and without a reload, as soon as the
   tab is back in front. With the sound on, a tab in the background goes on as it is. A page stopped this way is
   still a viewer: the count, its place in the viewer limit (FR-017) and the viewer sounds (FR-025a)
-  do not change when it stops or comes back.
+  do not change when it stops or comes back. A page waiting at "Live full" stops asking for a place
+  the same way. Firefox does not tell a page about its picture-in-picture: there, a muted one stops
+  after the 30 s.
 - **FR-025**: Each viewer counts from the moment media flows to them until they leave (close the page,
   lose the connection, or the live ends); a page stopped in the
   background (FR-024c) has not left. The number in the footer and the bubble updates within 2 s.

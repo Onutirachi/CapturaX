@@ -351,3 +351,22 @@ CachyOS, all five times.
   server refused nothing), and its retry is 1 s. Likely the page's buffer filling up at 35 Mbps in
   a background tab, whose timers the browser slows down (edge.ts removes old media on a timer);
   not checked.
+
+## Stopped in the background (T092, Windows and headless Edge, 2026-12-15, by the agent)
+
+The real server on 127.0.0.1 fed the recorded stream (about 280 kb/s); another tab brought to the
+front; what the server sends is read from its own counter.
+
+| Case | `/live.mp4` | `?hls` |
+|---|---|---|
+| Muted, 23 s behind | still receives | still receives |
+| Muted, 38 s behind | 0 kb/s | 0 kb/s |
+| Viewer limit 1, another browser meanwhile | "Live full": the place is kept | the same |
+| Back in front | the picture moves in about 0.2 s | plays |
+| The count through all of it | never moves, so no viewer sound | the same |
+| Closed while stopped | leaves the count in 0.4 s | 1.1 s |
+
+On `/live.mp4` also: with the sound on it still receives 35 s later, and stops once muted there; an
+Apply while stopped leaves it stopped and counted, and in front it plays the new run; Stop while
+stopped gives "Live ended" at once, and a new live plays. Not run: Firefox, Safari, a phone,
+picture-in-picture. The maintainer (2026-12-15, the app on Windows): works, accepted.

@@ -5,10 +5,14 @@
 
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long an event stream stays quiet before a comment.
 pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+/// How often a quiet stream looks whether its page is still there: a page that closes must leave the
+/// count within 2 s (FR-025).
+const LOOK: Duration = Duration::from_millis(500);
 
 /// The comment that keeps a quiet stream open.
 pub const KEEP_ALIVE_TEXT: &str = ":\n\n";
@@ -128,21 +132,29 @@ pub struct Subscription {
 impl Subscription {
     /// The text to write next: the state on connect, then each change, or the keep-alive
     /// comment after `keep_alive` without one. `None` once the stream must close: after a final
-    /// state, or when the [`Events`] are gone.
-    pub fn next(&mut self, keep_alive: Duration) -> Option<String> {
+    /// state, when the [`Events`] are gone, or when `open` (asked while it is quiet) says the page
+    /// left.
+    pub fn next(&mut self, keep_alive: Duration, mut open: impl FnMut() -> bool) -> Option<String> {
         if self.closed {
             return None;
         }
         let state = match self.first.take() {
             Some(state) => state,
-            None => match self.receiver.recv_timeout(keep_alive) {
-                Ok(state) => state,
-                Err(RecvTimeoutError::Timeout) => return Some(KEEP_ALIVE_TEXT.to_owned()),
-                Err(RecvTimeoutError::Disconnected) => {
-                    self.closed = true;
-                    return None;
+            None => {
+                let deadline = Instant::now() + keep_alive;
+                loop {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    match self.receiver.recv_timeout(left.min(LOOK)) {
+                        Ok(state) => break state,
+                        Err(RecvTimeoutError::Timeout) if left <= LOOK => return Some(KEEP_ALIVE_TEXT.to_owned()),
+                        Err(RecvTimeoutError::Timeout) if open() => {}
+                        Err(_) => {
+                            self.closed = true;
+                            return None;
+                        }
+                    }
                 }
-            },
+            }
         };
         self.closed = state.is_final();
         Some(encode(state))
@@ -156,6 +168,17 @@ mod tests {
     use std::thread;
 
     const NOW: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn a_quiet_stream_ends_soon_after_its_page_left() {
+        let events = Events::new(State::Live);
+        let mut s = events.subscribe();
+        assert!(s.next(NOW, || true).is_some());
+        let started = Instant::now();
+        assert_eq!(s.next(KEEP_ALIVE, || false), None);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(s.next(NOW, || true), None);
+    }
 
     #[test]
     fn encoding() {
@@ -172,18 +195,21 @@ mod tests {
     fn the_state_on_connect_then_each_change() {
         let events = Events::new(State::Restarting);
         let mut s = events.subscribe();
-        assert_eq!(s.next(NOW).as_deref(), Some("event: state\ndata: restarting\n\n"));
-        assert_eq!(s.next(NOW).as_deref(), Some(KEEP_ALIVE_TEXT));
+        assert_eq!(
+            s.next(NOW, || true).as_deref(),
+            Some("event: state\ndata: restarting\n\n")
+        );
+        assert_eq!(s.next(NOW, || true).as_deref(), Some(KEEP_ALIVE_TEXT));
         events.set(State::Live);
         events.set(State::Minimized);
         events.set(State::Live);
-        assert_eq!(s.next(NOW), Some(encode(State::Live)));
-        assert_eq!(s.next(NOW), Some(encode(State::Minimized)));
-        assert_eq!(s.next(NOW), Some(encode(State::Live)));
-        assert_eq!(s.next(NOW).as_deref(), Some(KEEP_ALIVE_TEXT));
+        assert_eq!(s.next(NOW, || true), Some(encode(State::Live)));
+        assert_eq!(s.next(NOW, || true), Some(encode(State::Minimized)));
+        assert_eq!(s.next(NOW, || true), Some(encode(State::Live)));
+        assert_eq!(s.next(NOW, || true).as_deref(), Some(KEEP_ALIVE_TEXT));
         // A later stream starts with the state now.
         let mut later = events.subscribe();
-        assert_eq!(later.next(NOW), Some(encode(State::Live)));
+        assert_eq!(later.next(NOW, || true), Some(encode(State::Live)));
     }
 
     #[test]
@@ -193,9 +219,9 @@ mod tests {
         events.set(State::Restarting);
         events.set(State::Live);
         for s in &mut streams {
-            assert_eq!(s.next(NOW), Some(encode(State::Live)));
-            assert_eq!(s.next(NOW), Some(encode(State::Restarting)));
-            assert_eq!(s.next(NOW), Some(encode(State::Live)));
+            assert_eq!(s.next(NOW, || true), Some(encode(State::Live)));
+            assert_eq!(s.next(NOW, || true), Some(encode(State::Restarting)));
+            assert_eq!(s.next(NOW, || true), Some(encode(State::Live)));
         }
     }
 
@@ -203,21 +229,21 @@ mod tests {
     fn password_closes_the_open_streams_only() {
         let events = Events::new(State::Live);
         let mut old = events.subscribe();
-        assert_eq!(old.next(NOW), Some(encode(State::Live)));
+        assert_eq!(old.next(NOW, || true), Some(encode(State::Live)));
         // An Apply with a new password: restarting, password, then the new run.
         events.set(State::Restarting);
         events.set(State::Password);
         assert_eq!(events.open(), 0);
         assert_eq!(events.current(), State::Restarting);
         events.set(State::Live);
-        assert_eq!(old.next(NOW), Some(encode(State::Restarting)));
-        assert_eq!(old.next(NOW), Some(encode(State::Password)));
+        assert_eq!(old.next(NOW, || true), Some(encode(State::Restarting)));
+        assert_eq!(old.next(NOW, || true), Some(encode(State::Password)));
         // Closed: the `live` after it never reaches the revoked page.
-        assert_eq!(old.next(NOW), None);
-        assert_eq!(old.next(NOW), None);
+        assert_eq!(old.next(NOW, || true), None);
+        assert_eq!(old.next(NOW, || true), None);
         // A page with a new key follows the live.
         let mut new = events.subscribe();
-        assert_eq!(new.next(NOW), Some(encode(State::Live)));
+        assert_eq!(new.next(NOW, || true), Some(encode(State::Live)));
         assert_eq!(events.open(), 1);
     }
 
@@ -225,16 +251,16 @@ mod tests {
     fn ended_closes_every_stream_and_stays() {
         let events = Events::new(State::Live);
         let mut s = events.subscribe();
-        assert_eq!(s.next(NOW), Some(encode(State::Live)));
+        assert_eq!(s.next(NOW, || true), Some(encode(State::Live)));
         events.set(State::Ended);
-        assert_eq!(s.next(NOW), Some(encode(State::Ended)));
-        assert_eq!(s.next(NOW), None);
+        assert_eq!(s.next(NOW, || true), Some(encode(State::Ended)));
+        assert_eq!(s.next(NOW, || true), None);
         assert_eq!(events.open(), 0);
         // A stream opened after the end gets `ended` and closes; it is not kept.
         let mut late = events.subscribe();
         assert_eq!(events.open(), 0);
-        assert_eq!(late.next(NOW), Some(encode(State::Ended)));
-        assert_eq!(late.next(NOW), None);
+        assert_eq!(late.next(NOW, || true), Some(encode(State::Ended)));
+        assert_eq!(late.next(NOW, || true), None);
     }
 
     #[test]
@@ -253,15 +279,15 @@ mod tests {
         let events = Events::new(State::Live);
         let mut s = events.subscribe();
         drop(events);
-        assert_eq!(s.next(NOW), Some(encode(State::Live)));
-        assert_eq!(s.next(NOW), None);
+        assert_eq!(s.next(NOW, || true), Some(encode(State::Live)));
+        assert_eq!(s.next(NOW, || true), None);
     }
 
     #[test]
     fn a_waiting_stream_wakes_on_a_change() {
         let events = Arc::new(Events::new(State::Live));
         let mut s = events.subscribe();
-        assert_eq!(s.next(NOW), Some(encode(State::Live)));
+        assert_eq!(s.next(NOW, || true), Some(encode(State::Live)));
         let setter = {
             let events = events.clone();
             thread::spawn(move || {
@@ -270,7 +296,7 @@ mod tests {
             })
         };
         // Long keep-alive: the change, not the timeout, ends the wait.
-        assert_eq!(s.next(Duration::from_secs(10)), Some(encode(State::Ended)));
+        assert_eq!(s.next(Duration::from_secs(10), || true), Some(encode(State::Ended)));
         setter.join().unwrap();
     }
 }
