@@ -302,3 +302,52 @@ at in screenshots (pt-BR).
 
 On Windows: the bind's refusal by a real holder is covered by the tests; the app itself was not run
 there (T062).
+
+## Server probe (T061, SC-008, CachyOS and Windows, 2026-12-15, by the agent)
+
+On CachyOS: the app (release, `--stats`) with the simulated capture device at 1080p60, a live of it and one
+viewer (curl, from 127.0.0.1); `probe` on the same PC, so from another address (the PC's own LAN
+address three times, then `::1`).
+
+| Asked | Answer |
+|---|---|
+| 7 other methods on the page, the status and the stream; `GET /api/key`, `HEAD /live.mp4` | 405 |
+| `OPTIONS *`, `CONNECT`, 24 unknown and traversal paths (plain, encoded, backslashes, drive and UNC paths) | 404 |
+| The stream, the events and the HLS files without a key or with a made-up one | 403 |
+| 7 malformed requests (a TLS hello among them) | 400 |
+| A 1 GB body announced; a 1 MB head | 413; 431 at once |
+| A head left unfinished; one sent a byte at a time | 408 after 5.0 s, both |
+| 200 connections at once | 136 × 429 at once, 64 × 408 after 5 s |
+
+- `/api/status` is the same before and after; `capturax.toml` unchanged; the app's open files the same.
+- `strace -e trace=file` on the app during a whole probe: only `/proc/net/route` and
+  `/proc/net/if_inet6`, the app's own address check every 30 s, also there without the probe.
+
+| `--stats` | Before (60 s) | During 4 probes (67 s) | After (30 s) |
+|---|---|---|---|
+| `[loop]` ready_ms, median / p95 | 1.1 / 1.5 | 1.1 / 1.5 | 1.1 / 1.5 |
+| `[loop]` lat_ms, median / p95 | 2.6 / 3.6 | 2.5 / 3.6 | 2.5 / 3.6 |
+| Frames replaced before shown | 3, in the first second (right after the agent's screenshot) | 0 of 4020 | 0 of 1801 |
+| `[live]` | 300 pushed, tapdrop, queue and skips 0 | the same | the same |
+
+On Windows: the app (release, `--stats`), a live of the ezcap (PS5, 1080p60, 35 Mbps), a local
+viewer (curl, from 127.0.0.1) and one more that joined by itself through the router; `probe` four
+times (the PC's LAN address, then `::1`) and once more under Process Monitor. The same answers as on
+CachyOS, all five times.
+
+| `--stats` | Before (59 s) | During 4 probes (68 s) | After (30 s) |
+|---|---|---|---|
+| `[loop]` ready_ms, median / p95 | 4.0 / 7.4 | 4.0 / 7.4 | 4.0 / 7.4 |
+| `[loop]` lat_ms, median / p95 | 5.1 / 8.5 | 5.2 / 8.5 | 5.1 / 8.5 |
+| Frames received / presented | 3546 / 3545 | 4083 / 4083 | 1802 / 1802 |
+| `[live]` | about 300 pushed, tapdrop, queue and skips 0 | the same | the same |
+
+- `capturax.toml` unchanged; the local viewer kept one connection all along.
+- Process Monitor: no file the probe asked for was opened. During that probe the app listed the
+  cameras twice (pages of their DLLs read, NVIDIA Broadcast's own log written, OBS's settings file
+  looked for). NVIDIA Broadcast's log has none of it during the other four probes: not the probe's.
+- **Found, not from this task**: the viewer through the router left and came back 1 s later three
+  times, 50 and 60 s apart. Its page closed the connection itself while data was flowing (the
+  server refused nothing), and its retry is 1 s. Likely the page's buffer filling up at 35 Mbps in
+  a background tab, whose timers the browser slows down (edge.ts removes old media on a timer);
+  not checked.

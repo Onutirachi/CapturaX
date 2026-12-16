@@ -30,9 +30,21 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). Next here: T061 (the server probe).
+2026-12-15). T061 (the server probe) is done on both systems. Next here: T062 (the maintainer's network).
 
-## Done in this session (2026-12-15, US3: T060)
+## Done in this session (2026-12-15, US3: T061)
+
+- crates/live/examples/probe.rs (NEW): about 16 s; exits with 1 on anything but the refusal of
+  contracts/http.md. No server code changed. A 1 MB head may also end in a reset without the 431
+  (the server closes with the rest unread): the probe accepts both.
+- Checks: workspace tests, clippy and fmt on Windows; the app on CachyOS with `strace` (installed
+  there) and `--stats`, and on Windows with Process Monitor (measurements/acceptance.md "Server
+  probe"; `target/t061/`: t061.sh, win.ps1, elevated.ps1, win.mjs; Process Monitor in procmon/).
+- **Found, left as it is unless it shows in a tab in front** (the maintainer: links are open on many
+  PCs, tabs left behind are expected): a viewer's page that reconnects about once a minute at 35 Mbps, likely a
+  background tab whose buffer fills (acceptance.md, the same section). Not reproduced on purpose.
+
+## Done in the session before (2026-12-15, US3: T060)
 
 - crates/live/examples/hold_port.rs (NEW): holds 127.0.0.1:8787 (or the given port) until killed;
   the loopback is enough to hold the port (P3) and brings no firewall question. The states and the
@@ -1284,7 +1296,8 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T061 (the server probe) on. T089 (the page remembers the viewer's sound) is an idea the maintainer
+1. T062 (the maintainer's network); in it, see that a page in front at 35 Mbps plays some minutes
+   without reconnecting (T061's finding). T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
