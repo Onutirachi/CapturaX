@@ -660,3 +660,55 @@ The others:
 | Apply with nothing different, or changed and changed back | "Apply in the streamer" (T064) |
 | Go live with a chosen window that closed: **Choose source** | unit tests; in the app on Windows: T077 |
 | The PC's sleep on Windows | T077 |
+
+## The long run on Windows (T076: SC-002, SC-003, SC-010, 2026-12-16)
+
+The app (release), one live of the ezcap at 1920x1080@60, `nvh264enc`, automatic bitrate (6 000 kbps), the card's
+input alone in the mix, 18:31:21 to 19:01:22. Source: the CachyOS PC's HDMI, mpv playing GTA V
+footage with a patch that flashes and a beep each second (`target/t076/`: make.sh, run-b.ps1).
+Viewers: Chrome, Edge (the same PC) and Firefox 162 (the CachyOS PC), all headless, measured
+inside the page (viewer.mjs, pages.mjs). A recording of the ezcap ran in the first 10 minutes.
+
+**SC-002: pass.**
+
+| Viewer, 1800 s | Frames shown, of 60 a second | Longest gap | Seconds without movement |
+|---|---|---|---|
+| Chrome | 107998 (100.00%) | 35 ms | 0 |
+| Edge | 107998 (100.00%) | 35 ms | 0 |
+| Firefox | 108003 (100.00%) | 76 ms | 0 |
+
+The live's lines: `tapdrop=0`, `queue=0`, `skips=0`, 2 repeated frames. The preview: every received frame
+presented, `ready_ms` 0.80 median.
+
+**SC-010: pass.** The device was opened once (one "opening ezcap" line in the log). The recording, HEVC
+8 500 kbps: 36222 frames in 603.7 s, 3 repeated, `tapdrop=0`.
+
+**SC-003: accepted by the maintainer (2026-12-16): inside the limit, by little; the page after 30 min is an estimate.** Beep minus flash (negative: the sound first; limit ±45 ms):
+
+| Where | Start | After 30 min |
+|---|---|---|
+| The stream as the PC sends it (45 s saved with curl) | −15 ms | −38 ms |
+| Chrome's page | about −20 to −30 ms | about −53 to −67 ms |
+| Edge's page | about −17 to −25 ms | about −47 to −56 ms |
+
+- The pages' figures above are not good enough to decide: the method's own delay, taken off, read 67 and
+  59 ms before the run and 53 and 49 ms after it, and each browser moved its picture by about 20 ms once on its own.
+- The stream's change is in the picture, in steps of a frame; the sound kept its rhythm. At 18:33:29
+  and 18:50:57 the live repeated a frame. This fits a source slightly slower than the live's
+  60 a second: the stamp trails by up to one frame (16.7 ms), then catches up; between the steps the
+  saved pieces do drift back (1.0 and 2.4 ms a minute). The step at 18:42:12 has no repeated frame in the live:
+  it came before it (the player or the card).
+- The card's sound itself lands about −19 ms on this path (recording spec, SC-003).
+
+The page filmed instead (19:40, a new live, 4 min in; Chrome fullscreen on the Samsung; the phone at 30 fps
+with sound, 21 flashes a clip; `film.py`). The same screen and speakers playing a file in step (0.2 ms) give
+what the phone, the speakers and Chrome add:
+
+| Filmed | Beep − flash, mean | Less the file's |
+|---|---|---|
+| The file, two clips | +137.3 and +145.7 ms | — |
+| The live's page | +102.4 ms | **−35 to −43 ms** |
+
+- The stream sent at that moment, saved with curl: −33 ms. So the page adds −2 to −10 ms, within the method's error.
+- After 30 min the page was not filmed: the −38 ms of the stream then puts it at about −40 to −48 ms.
+- The start changes with each live: −15 ms in the long run, −35 ms in this one.

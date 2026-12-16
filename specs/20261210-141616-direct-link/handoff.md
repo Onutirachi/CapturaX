@@ -30,9 +30,22 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. T075 (docs) is done. Next here: T076 (the long runs, with the maintainer).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. T075 (docs) is done. T076 (the long runs): the Windows half passed. Next here: its CachyOS half, the ezcap moved there.
 
-## Done in this session (2026-12-16, a still screen's recording)
+## Done in this session (2026-12-16, T076's Windows half)
+
+- Passed: SC-001's preview part (PS5, measurements/latency.md), SC-002 and SC-010 (measurements/acceptance.md "The
+  long run on Windows").
+- SC-001's glass to glass passed: the live adds nothing (34.1 and 33.2 ms with it, 33.5 without, read at the
+  screen's top), and the PS5 filmed as in T033 gives 29.7 ms (29.0 then). Follow monitor: 35.1 ms.
+- SC-003: the page filmed is at −35 to −43 ms (limit ±45), the sound early; after 30 min only
+  estimated, −40 to −48 ms. Accepted by the maintainer.
+- SC-001 runs with the default presentation: the maintainer's own setting is Follow monitor.
+- **Left: CachyOS's half** (no Windows check left that needs the card): it starts with T043's open check.
+- Scripts in `target/t076/` (viewer.mjs: headless Chrome, Edge or Firefox measured inside the page).
+- The viewer page does nothing to keep a phone's screen on (no Wake Lock: it needs HTTPS).
+
+## Done in the session before (2026-12-16, a still screen's recording)
 
 - Found by the maintainer, a commit of its own (by its code the defect is also on `main`, Record): recording
   a still screen or window failed with "no frame within 5 s". Its only frame came some 40 ms before the

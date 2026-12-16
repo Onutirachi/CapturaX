@@ -70,3 +70,57 @@ live's effect.
 The live's own lines (122): `tapdrop=0`, `queue=0`, `skips=0`, 1 viewer (0 in the first line of
 each run); `repeated` 0 except 5 in each run's first line; `out` 6.1–6.5 Mbps; the audio ratio
 0.999986 at 10 s, 1.000013 at 5 min.
+
+## Windows (RTX 5070 Ti, Windows 11), 2026-12-16: SC-001, the full run (T076)
+
+Release build with c2aa14d's change, `capturax --stats`, the ezcap at 1920x1080@60 with the PS5 (its menu, then GTA VI).
+The live: the ezcap, `nvh264enc`, automatic bitrate (6 000 kbps), System and the card's input in the mix.
+Two viewers: headless Firefox 162 on the CachyOS PC (local network) and Chrome on the maintainer's phone
+on mobile data, through the public address. Presentation **Lowest latency**, the default: the maintainer's own
+setting, Follow monitor, waits for the monitor's refresh (about 3.7 ms without a live) and was put
+back after. Driven by `target/t076/run-a.ps1` (the Live key, F11); read by `loops.mjs`, the first
+10 s of each stretch left out.
+
+| Run (UTC) | Lines | `ready_ms` median | per-second max, p95 | max | `repl` | `pres` min | `lat_ms` median |
+|---|---|---|---|---|---|---|---|
+| windowed, no live (21:06:22–21:11:13) | 290 | 0.50 | 0.9 | 1.3 | 0 | 60 | 1.7 |
+| windowed, live (21:11:40–21:16:30) | 290 | 0.60 | 1.0 | 13.1 | 0 | 59 | 1.7 |
+| fullscreen, no live (21:16:51–21:21:41) | 290 | 0.60 | 1.1 | 1.7 | 0 | 60 | 1.7 |
+| fullscreen, live (21:22:08–21:26:58) | 290 | 0.70 | 1.3 | 3.7 | 0 | 59 | 1.7 |
+
+Result: +0.1 ms at the median in both (budget 0.5); +0.1 ms windowed and +0.2 ms fullscreen at the
+p95 (budget 1). Every received frame was presented (sums of `recv` and `pres` equal), none replaced.
+**Pass**; the glass-to-glass part is below. The windowed live had one late frame of 13.1 ms,
+not explained.
+
+The live's lines: `tapdrop=0`, `queue=0`, 18 repeated frames in each stretch, 27 and 6 skips. The
+Firefox page showed 100% of 60 frames a second in both, no gap above 71 ms, so the skips are the
+phone's (its 5G is slow, T062). The phone's page was back in the second live within its first seconds.
+
+### Glass to glass with and without a live, 2026-12-16 (T076)
+
+The preview maximized on the Samsung, the card's passthrough on the monitor beside it, the source the
+CachyOS PC's HDMI (acceptance.md "The long run on Windows": a patch that flashes each second); clips at
+240 fps of about 26 s, `tools/latency/analyze.py` on the patch, the pairs where the camera skipped frames left out.
+
+| Clip | Running | Pairs | Median | p95 | min–max |
+|---|---|---|---|---|---|
+| 18:32 | the live, 3 to 4 viewers, and a recording | 18 | 34.1 ms | 36.1 ms | 32.0–36.2 |
+| 18:53 | the live, 3 viewers | 18 | 33.2 ms | 35.7 ms | 28.2–35.7 |
+| 19:21 | no live | 20 | 33.5 ms | 36.0 ms | 28.6–36.0 |
+
+**The live adds nothing measurable** (+0.6 and −0.3 ms). All three are over spec #3's SC-001 (32 and 35 ms)
+because of where they are read: the patch is at the top of the screen, and the delay falls going down it. The
+recording spec's own clips, read in strips, give 30.6 and 32.2 ms at the top of the flashing page, 28.0 and 26.9 ms at its bottom.
+
+So the PS5 was filmed again as in T033, without a live: the browser's `flash.html`, the preview fullscreen
+on the Samsung, the passthrough on the AOC, 26 pairs a clip, none excluded.
+
+| Clip | Presentation | Median | p95 | `lat_ms` median |
+|---|---|---|---|---|
+| `t076-w-ps5-lowest.mp4` | Lowest latency (default) | 29.7 ms | 31.8 ms | 1.8 |
+| `t033-w-g2g-norec.mp4`, 2026-12-03 | the same | 29.0 ms | 32.1 ms | 2.0 |
+| `t076-w-ps5-follow.mp4` | Follow monitor | 35.1 ms | 38.3 ms | about 5.1 |
+
+**Pass**: within spec #3's limits and no slower than before the live was built (+0.7 ms, within the clips'
+noise). Follow monitor, a choice of the user, costs 5.4 ms here.
