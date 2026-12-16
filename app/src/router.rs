@@ -434,6 +434,10 @@ mod tests {
         slow: Duration,
         /// The pinholes made.
         pinholes: Mutex<u16>,
+        /// Its internet address after the first answer; None: the same.
+        moved: Option<Ipv4Addr>,
+        /// The address was asked before.
+        told: Mutex<bool>,
     }
 
     impl Fake {
@@ -447,7 +451,8 @@ mod tests {
 
     impl Gateway for &Fake {
         fn external_ipv4(&self) -> Result<Ipv4Addr, UpnpError> {
-            Ok(ADDRESS)
+            let told = std::mem::replace(&mut *self.told.lock().unwrap(), true);
+            Ok(self.moved.filter(|_| told).unwrap_or(ADDRESS))
         }
         fn mapping(&self, port: u16) -> Result<Option<Ipv4Addr>, UpnpError> {
             self.note(format!("mapping {port}"));
@@ -582,6 +587,21 @@ mod tests {
         // Nothing changed for the viewers.
         assert_eq!(states(&events).len(), 2);
         assert_eq!(after(&events), []);
+    }
+
+    #[test]
+    fn a_new_internet_address_is_told_once() {
+        let moved = Ipv4Addr::new(198, 51, 100, 9);
+        let fake = Fake {
+            moved: Some(moved),
+            ..Fake::default()
+        };
+        let events = keep_for(&fake, Duration::from_millis(250), OFTEN);
+        let told = events.iter().filter_map(|event| match event {
+            Event::Found(state) => state.router?.external,
+            _ => None,
+        });
+        assert_eq!(told.collect::<Vec<_>>(), [ADDRESS, ADDRESS, moved]);
     }
 
     #[test]

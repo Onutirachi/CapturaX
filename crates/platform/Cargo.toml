@@ -20,12 +20,13 @@ socket2.workspace = true
 [target.'cfg(windows)'.dependencies]
 # The output's resync decision (preview audio FR-003a, research R16): pure code.
 audio = { package = "capturax-audio", path = "../audio" }
-# The PC's addresses and default route for the live's links (spec 20261210-141616-direct-link,
-# research R13)
+# The PC's addresses and default route for the live's links, and its uptime (spec
+# 20261210-141616-direct-link, research R13, R16)
 windows-sys = { workspace = true, features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
+    "Win32_System_WindowsProgramming",
 ] }
 # Screens and windows through Windows Graphics Capture, the display paths, and the process tree
 # for the per-app audio of the recording (spec 20261126-171330-recording, research R7, R10, R20,

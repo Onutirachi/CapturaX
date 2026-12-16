@@ -9,7 +9,7 @@
 //! sources of `live.sources` through the input hub (T030), System and the apps through captures of
 //! their own (T049), as the recording's.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ::live::server::{BindError, Config, Server, ServerEvent};
 use platform::audio::CaptureTarget;
@@ -114,6 +114,9 @@ pub struct Lives {
     /// the next live's openings wait for it.
     router_before: Option<std::thread::JoinHandle<()>>,
     serial: u64,
+    /// `platform::uptime` and the server's chunks at the last event, to notice a sleep (research
+    /// R16 "Sleep").
+    seen: (Duration, u64),
     /// Set by `Command::Quit`: the live allows the quit.
     pub quit: bool,
     /// Set by `Command::OpenPanel`: the main loop shows the window when it next waits.
@@ -506,9 +509,21 @@ impl App {
     /// back (the bind's answer, a pipeline that did not start) is handled after them. Once every
     /// server has stopped while ending, `Ended` follows. Back to idle, nothing stays held: a
     /// start refused before the bind (its port) gives no `Release`, but the source was held at Go
-    /// live.
+    /// live. A sleep of the PC since the last event goes in first.
     pub(super) fn live_event(&mut self, event: Event) {
         let mut events = std::collections::VecDeque::from([event]);
+        let chunks = self
+            .lives
+            .server
+            .as_ref()
+            .map_or(0, |(_, server)| server.stats().chunks);
+        let seen = (platform::uptime(), chunks);
+        let before = std::mem::replace(&mut self.lives.seen, seen);
+        let (gap, chunks) = (seen.0.saturating_sub(before.0), seen.1.saturating_sub(before.1));
+        if !self.lives.machine.is_idle() && live::slept(gap, chunks) {
+            log::info!("live: the PC slept: {} s with {chunks} chunk(s)", gap.as_secs());
+            events.push_front(Event::Sleep);
+        }
         while let Some(event) = events.pop_front() {
             for command in self.lives.machine.handle(event, Instant::now()) {
                 if let Some(next) = self.run_live(command) {

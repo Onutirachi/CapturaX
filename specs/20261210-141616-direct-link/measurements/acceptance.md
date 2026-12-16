@@ -640,3 +640,23 @@ By the agent on CachyOS (KDE Wayland; a simulated 1080p60 device, also the previ
 Not clicked in this run: the popover's buttons and View in preview (checked in T069).
 
 On Windows the maintainer checked scenarios 1 to 4 (the release build of 3755cb8): all work.
+
+## Edge cases (T074, 2026-12-16, by the agent)
+
+The PC's sleep, on CachyOS with the simulated capture device, the app in release, woken by
+`rtcwake`:
+
+| Case | Result |
+|---|---|
+| Suspend to RAM (`mem`, deep) for 20 s during a live | at the wake "Live ended · The PC went to sleep" ("Transmissão encerrada · O PC entrou em suspensão"), the port free; the Live key then starts a new live in 0.3 s |
+| Suspend to idle (`freeze`) for 20 s | the same |
+| The clock moved 30 s forward and back during a live | the live goes on |
+
+The others:
+
+| Case | Where it was checked |
+|---|---|
+| The router's address changes during a live | "IPv4 states" (T056); a unit test since T074 |
+| Apply with nothing different, or changed and changed back | "Apply in the streamer" (T064) |
+| Go live with a chosen window that closed: **Choose source** | unit tests; in the app on Windows: T077 |
+| The PC's sleep on Windows | T077 |

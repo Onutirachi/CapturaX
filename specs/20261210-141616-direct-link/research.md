@@ -518,6 +518,14 @@ encoder failed, source lost or closed, bind failed, sleep, hotkey, Apply, Stop.
   already hold the last choices (FR-006).
 - **End** (FR-020): `ended` to viewers, the server closes, the openings are deleted, the
   pipeline and sources are released, the stop sound plays.
+- **Sleep** (edge case): before each event, and so at least once a second, the streamer reads the
+  time since the system started, sleep included (`platform::uptime`), and the chunks served. More
+  than 5 s since the last look, beyond the 100 ms each new chunk lasts, hands in `Sleep` first, so
+  that what the sleep broke (a device, the encoder) does not name the reason. The chunks tell a
+  sleep from a busy main thread. Rejected: the wall clock with no chunk at all (the plan until
+  T074: chunks come out in the same second before and after a sleep, and a clock adjustment looks
+  the same), and the system's count of its time asleep (on Linux `CLOCK_BOOTTIME` less
+  `CLOCK_MONOTONIC`: it does not move in suspend-to-idle, measured on CachyOS).
 
 ## R17. Keys, tray, taskbar and the bubble
 

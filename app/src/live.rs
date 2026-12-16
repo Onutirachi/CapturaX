@@ -37,6 +37,18 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
 /// After an Apply the viewers reconnect: no viewer sound until this long after the live resumes
 /// (FR-025a).
 pub const QUIET_AFTER_APPLY: Duration = Duration::from_secs(10);
+/// A longer sleep of the PC ends the live (spec edge case).
+const SLEEP_LIMIT: Duration = Duration::from_secs(5);
+
+/// What a chunk lasts (crates/record's `STREAM_CHUNK`).
+const CHUNK: Duration = Duration::from_millis(100);
+
+/// Whether the PC slept in the last `gap` (of `platform::uptime`), in which the server got `chunks`
+/// new chunks (research R16 "Sleep"): they came out while it was awake.
+pub fn slept(gap: Duration, chunks: u64) -> bool {
+    let awake = CHUNK.saturating_mul(u32::try_from(chunks).unwrap_or(u32::MAX));
+    gap.saturating_sub(awake) > SLEEP_LIMIT
+}
 
 /// Where Go live was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -132,7 +144,6 @@ pub enum Event {
     Stop(StopFrom),
     /// **Apply** (FR-006): `changed` is whether a category is pending ([`Live::pending`]), `source`
     /// whether the chosen source is available.
-    #[cfg_attr(not(test), allow(dead_code))] // T065
     Apply {
         changed: bool,
         source: bool,
@@ -148,8 +159,7 @@ pub enum Event {
     SourceError(String),
     /// The pipeline failed: the encoder stopped working or never started.
     EncoderFailed,
-    /// The PC slept (T074).
-    #[cfg_attr(not(test), allow(dead_code))] // T074
+    /// The PC slept ([`slept`]): handed in before whatever else the sleep brought.
     Sleep,
     /// The streamer finished the end: server stopped, openings removed, pipeline and sources
     /// released.
@@ -1479,6 +1489,33 @@ mod tests {
                 assert_eq!(machine.handle(event.clone(), at), ended(Some(reason)));
                 assert_eq!(machine.state(), &State::Ending);
             }
+        }
+    }
+
+    #[test]
+    fn a_sleep_is_a_gap_the_chunks_do_not_fill() {
+        // A tick as any other, and one of an Apply, with no chunk.
+        assert!(!slept(secs(1), 10));
+        assert!(!slept(secs(1), 0));
+        // 20 s asleep: the chunks of the second before it and of the wake.
+        assert!(slept(secs(21), 12));
+        // The app was busy for 20 s; the encoder was not.
+        assert!(!slept(secs(20), 200));
+        assert!(!slept(SLEEP_LIMIT, 0));
+    }
+
+    #[test]
+    fn what_a_sleep_broke_does_not_name_the_reason() {
+        let at = Instant::now();
+        for broken in [
+            Event::EncoderFailed,
+            Event::SourceError("gone".into()),
+            go(GoFrom::Hotkey),
+        ] {
+            let mut machine = live(at);
+            assert_eq!(machine.handle(Event::Sleep, at), ended(Some(Reason::Sleep)));
+            assert_eq!(machine.handle(broken, at), []);
+            assert_eq!(machine.state(), &State::Ending);
         }
     }
 

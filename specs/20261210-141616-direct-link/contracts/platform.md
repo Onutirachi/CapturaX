@@ -31,6 +31,15 @@ pub fn port_free(port: u16) -> bool;
 Pure helpers (parsing `/proc/net/route` and `/proc/net/if_inet6` lines, the stable-first pick)
 are unit tested on every system. No network traffic.
 
+## `uptime` (NEW, research R16)
+
+```rust
+/// The time since the system started, what it slept included (`Instant` leaves the sleep out on
+/// Linux). A change of the clock does not move it.
+/// Windows: QueryInterruptTime. Linux: CLOCK_BOOTTIME.
+pub fn uptime() -> Duration;
+```
+
 ## `tray` and `taskbar` (research R17)
 
 ```rust

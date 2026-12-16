@@ -30,9 +30,24 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. Next here: T074 (edge cases).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. Next here: T075 (docs).
 
-## Done in this session (2026-12-16, US5: T073)
+## Done in this session (2026-12-16, T074)
+
+- The PC's sleep ends the live: platform `uptime` (sleep included), `live::slept`, read in
+  streamer.rs `live_event` before each event. Neither rule first planned works (research R16
+  "Sleep"): the wall clock cannot tell a sleep from a clock adjustment, and Linux does not count
+  suspend-to-idle as time asleep.
+- The other edge cases needed no code: a router test for a changed address was added; Apply with
+  nothing different was checked in T064, the router's address in T056.
+- Checks: fmt, clippy and `cargo test --workspace` on Windows; clippy, the app's and the platform's
+  tests and the app on CachyOS, suspended for real (measurements/acceptance.md "Edge cases";
+  `target/t074/`).
+- **Left for T077, on Windows**: the sleep during a live, and Go live with a closed window.
+- Found, not changed (device preview, also on `main`): app.rs `tick` takes a clock adjustment of more than
+  10 s for a wake and opens the preview's device again; `platform::uptime` would tell them apart.
+
+## Done in the session before (2026-12-16, US5: T073)
 
 - US5's scenarios: 1 to 3 by the agent on CachyOS, 1 to 4 by the maintainer on Windows, all passed
   (measurements/acceptance.md "User Story 5"). No code changed.
@@ -1483,7 +1498,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then Phase 8, from T074 (edge cases) and T075 (docs). T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then Phase 8, from T075 (docs). T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
