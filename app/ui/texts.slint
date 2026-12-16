@@ -70,6 +70,8 @@ export global Texts {
     out property <string> notice-screenshot-saved: @tr("Screenshot saved");
     // The recording screenshot's key while nothing records (recording FR-036).
     out property <string> notice-not-recording: @tr("Not recording");
+    // The live screenshot's key while no live runs (direct link FR-036).
+    out property <string> notice-not-live: @tr("Not live");
     out property <string> notice-screenshot-saved-not-copied: @tr("Screenshot saved, not copied");
     public pure function notice-screenshot-copied-not-saved(reason: string) -> string {
         @tr("Couldn't save the screenshot: {}. Copied to the clipboard", reason)

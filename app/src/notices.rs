@@ -130,6 +130,8 @@ pub enum EventNotice {
     RecordingNotStarted(record::pipeline::RecordError),
     /// The recording screenshot's key while nothing records (FR-036).
     NotRecording,
+    /// The live screenshot's key while no live runs (direct link FR-036).
+    NotLive,
     /// Direct link FR-033: Go live did not start a live; `port` is the start's, for "Port <n>
     /// unavailable.".
     LiveRefused {
@@ -167,7 +169,7 @@ impl EventNotice {
             Self::RecordingSaved(saved) if saved.reason.is_none() && saved.missing.is_zero() => "recording-saved",
             Self::RecordingSaved(_) => "recording-ended",
             Self::RecordingRefused(_) | Self::RecordingNotStarted(_) => "recording-failed",
-            Self::NotRecording => "failed",
+            Self::NotRecording | Self::NotLive => "failed",
             Self::LiveRefused { .. } => "live-failed",
             Self::LiveEnded(_) => "live-ended",
         }
@@ -196,6 +198,7 @@ impl EventNotice {
                 other => texts.invoke_recording_not_started(error_text(texts, other)),
             },
             Self::NotRecording => texts.get_notice_not_recording(),
+            Self::NotLive => texts.get_notice_not_live(),
             Self::LiveRefused { refusal, port } => live_refusal_text(texts, refusal, *port),
             Self::LiveEnded(reason) => {
                 use crate::live::Reason as R;
@@ -233,7 +236,7 @@ impl EventNotice {
                 RecordError::EncoderFailed => Some(NoticeAction::RetryRecording),
                 RecordError::Other(_) => None,
             },
-            Self::NotRecording => None,
+            Self::NotRecording | Self::NotLive => None,
             // Where a start that did not become a live is fixed (direct link FR-033).
             Self::LiveRefused { refusal, .. } => refusal.action().map(|action| match action {
                 crate::live::Action::Settings => NoticeAction::LiveSettings,
@@ -427,6 +430,8 @@ mod tests {
                 Some(NoticeAction::Settings),
             ),
             (EventNotice::Failed(Reason::ImageError), "failed", None),
+            (EventNotice::NotRecording, "failed", None),
+            (EventNotice::NotLive, "failed", None),
         ];
         for (notice, kind, action) in cases {
             assert_eq!(notice.kind(), kind);

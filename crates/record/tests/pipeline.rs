@@ -1132,6 +1132,23 @@ fn a_still_is_the_frame_going_into_the_encoder_in_srgb() {
 }
 
 #[test]
+fn a_still_of_a_live_has_the_lives_size() {
+    // Direct link FR-036: a 1080p source sent at 360p gives a 360p still.
+    gst::init().unwrap();
+    let (mut plan, _received) = stream_plan(360, 30, &[]);
+    plan.input_size = Some((1920, 1080));
+    plan.input_range = capture::Range::Full;
+    let luma = 1920 * 1080;
+    let mut frame = vec![0u8; luma * 3 / 2];
+    frame[luma / 2..luma].fill(255);
+    frame[luma..].fill(128);
+    let still = still_of(plan, &|| gst::Buffer::from_slice(frame.clone())).expect("a still");
+    assert_eq!((still.width, still.height), (640, 360));
+    assert!(near(pixel(&still, 320, 10), 0), "{:?}", pixel(&still, 320, 10));
+    assert!(near(pixel(&still, 320, 350), 255), "{:?}", pixel(&still, 320, 350));
+}
+
+#[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
     gst::init().unwrap();

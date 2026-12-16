@@ -27,6 +27,7 @@ use crate::present_log::{self, Event as LogEvent, Stage};
 use crate::preview::{self, Command, Preview, PreviewState};
 use crate::recording;
 use crate::render::{Inbox, Presentation, Scene, VideoThread};
+use crate::screens::Consumer as ScreenConsumer;
 use crate::sound::Sound;
 use crate::sources::Consumer;
 use crate::theme::{self, SystemTheme};
@@ -142,11 +143,12 @@ pub enum UserEvent {
         asked: Instant,
         frame: Option<Arc<crate::render::Frame>>,
     },
-    /// The recorder's frame for recording screenshot `serial`, none when it gave none (recording
-    /// FR-036).
-    RecordingStill {
+    /// The `output`'s frame for screenshot `serial`, none when it gave none (recording FR-036,
+    /// direct link FR-036).
+    OutputStill {
         serial: u64,
         asked: Instant,
+        output: ScreenConsumer,
         still: Option<capture::Still>,
     },
     /// The screenshot worker is done with screenshot `serial` (screenshot FR-008).
@@ -515,7 +517,7 @@ pub struct App {
     preview_feed: Option<crate::render::Feed>,
     /// Whose source **View in preview** shows instead of the preview's: the recording's or the
     /// live's, the last pressed (recording FR-015, direct link FR-004; app/src/app/view.rs).
-    viewing: Option<crate::screens::Consumer>,
+    viewing: Option<ScreenConsumer>,
     /// The open device, for the `[source]` line of `--stats` (contracts/stats.md).
     source: Option<crate::stats::Source>,
     /// The video thread's summary of the last second, for the bubbles.
@@ -1601,7 +1603,8 @@ impl App {
         log::info!("hotkeys: {action} pressed");
         match action {
             crate::hotkeys::SCREENSHOT => self.request_screenshot(),
-            crate::hotkeys::RECORDING_SCREENSHOT => self.request_recording_screenshot(),
+            crate::hotkeys::RECORDING_SCREENSHOT => self.request_output_screenshot(ScreenConsumer::Recording),
+            crate::hotkeys::LIVE_SCREENSHOT => self.request_output_screenshot(ScreenConsumer::Live),
             crate::hotkeys::RECORD => self.record_key_pressed(),
             crate::hotkeys::LIVE => self.go_live(crate::live::GoFrom::Hotkey),
             _ => {}
@@ -1638,40 +1641,58 @@ impl App {
         }
     }
 
-    /// The recording screenshot (recording FR-036, research R18): the recording's next frame at
-    /// its own size, saved as a screenshot is (PNG, clipboard, notice, flash, sound); "Not
-    /// recording" when nothing records.
-    fn request_recording_screenshot(&mut self) {
-        let recorder = match &self.recordings.running {
-            Some(running) if self.recordings.machine.is_recording() => &running.recorder,
-            _ => {
-                log::info!("screenshot: not recording");
-                self.event_notice(crate::notices::EventNotice::NotRecording);
-                return;
-            }
+    /// The recording or live screenshot (recording FR-036, direct link FR-036): the output's next
+    /// frame at its own size, saved as a screenshot is (PNG, clipboard, notice, flash, sound);
+    /// "Not recording" or "Not live" when that output does not run.
+    fn request_output_screenshot(&mut self, output: ScreenConsumer) {
+        let (runs, recorder) = match output {
+            ScreenConsumer::Recording => (
+                self.recordings.machine.is_recording(),
+                self.recordings.running.as_ref().map(|running| &running.recorder),
+            ),
+            ScreenConsumer::Live => (self.lives.machine.is_live(), self.lives.recorder()),
+        };
+        if !runs {
+            log::info!("screenshot: {output:?} does not run");
+            self.event_notice(match output {
+                ScreenConsumer::Recording => EventNotice::NotRecording,
+                ScreenConsumer::Live => EventNotice::NotLive,
+            });
+            return;
+        }
+        let Some(recorder) = recorder else {
+            // An Apply is between its two pipelines: no frame, and as for any other missing one
+            // the missing click tells it (screenshot FR-008).
+            log::info!("screenshot: {output:?} has no pipeline now");
+            return;
         };
         match self.screenshots.request(true) {
-            Err(refused) => log::info!("screenshot: recording's not taken ({refused:?})"),
+            Err(refused) => log::info!("screenshot: {output:?} not taken ({refused:?})"),
             Ok(crate::screenshot::Command::Take(serial)) => {
                 let asked = Instant::now();
                 let proxy = self.proxy.clone();
                 recorder.still(move |still| {
-                    let _ = proxy.send_event(UserEvent::RecordingStill { serial, asked, still });
+                    let _ = proxy.send_event(UserEvent::OutputStill {
+                        serial,
+                        asked,
+                        output,
+                        still,
+                    });
                 });
             }
             Ok(command) => log::warn!("screenshot: unexpected {command:?}"),
         }
     }
 
-    /// The recorder answered recording screenshot `serial`.
-    fn recording_still(&mut self, serial: u64, asked: Instant, still: Option<capture::Still>) {
+    /// The `output`'s recorder answered screenshot `serial`.
+    fn output_still(&mut self, serial: u64, asked: Instant, output: ScreenConsumer, still: Option<capture::Still>) {
         let Some(still) = still else {
-            log::info!("screenshot {serial}: no recording frame");
+            log::info!("screenshot {serial}: no {output:?} frame");
             self.screenshots.not_taken(serial);
             return;
         };
         self.inbox.flash();
-        self.shot_taken(serial, asked, crate::screenshot::Image::Still(still));
+        self.shot_taken(serial, asked, crate::screenshot::Image::Still(still, output));
     }
 
     /// The video thread answered screenshot `serial`.
@@ -1737,7 +1758,7 @@ impl App {
         }
         let serial = job.serial;
         let queued = match &self.screenshot_worker {
-            Some(worker) => worker.write(job).is_ok(),
+            Some(worker) => worker.write(job),
             None => false,
         };
         if !queued {
@@ -3483,7 +3504,12 @@ impl ApplicationHandler<UserEvent> for App {
                 self.reset_menus();
             }
             UserEvent::Still { serial, asked, frame } => self.still(serial, asked, frame),
-            UserEvent::RecordingStill { serial, asked, still } => self.recording_still(serial, asked, still),
+            UserEvent::OutputStill {
+                serial,
+                asked,
+                output,
+                still,
+            } => self.output_still(serial, asked, output, still),
             UserEvent::Written { serial, written } => {
                 let notice = self.screenshots.written(serial, written);
                 self.event_notice(notice);

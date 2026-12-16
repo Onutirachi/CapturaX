@@ -577,3 +577,23 @@ The same day, after the maintainer chose the blue dot and the overlapping layout
 CachyOS: a live, a recording too, then the recording alone each show their icon and menu items. The taskbar
 button changes on Windows only.
 On Windows the maintainer checked the tray and the taskbar button: all work.
+
+## The live screenshot (US5, T072, 2026-12-16)
+
+By the agent on CachyOS (KDE Wayland, the keys through the portal; a simulated 1080p60 device, the live at
+720p with NVENC; the key set to Ctrl+Shift+F7 in KDE for the test, then removed; `target/t072/`).
+
+| Case | Result |
+|---|---|
+| No live; after the live stopped | "Not live", no file |
+| A live | a 1280×720 PNG of the live's picture, saved and copied (the app's log), the notice |
+| The window minimized | the same, the notice from the system |
+| Five presses in 0.3 s | five PNGs, numbered |
+| Its key, then the preview's | two PNGs: 1280×720 and 1920×1080 |
+| One key on both, set in KDE | **only the preview's**: KDE reports one action per key |
+| The colors | **shifted from the preview's**: the device declares BT.601 at 1080p, the live assumes BT.709 |
+
+KDE refuses notifications in quick succession, so the second to fifth had none.
+Not run: the key during an Apply; the clipboard read back (no tool there).
+On Windows the maintainer checked the key shared with the preview's, without a live, during one and from the
+tray: all work.

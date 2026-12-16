@@ -863,6 +863,9 @@ msgstr "Ao vivo ({})"
 msgid "Live screenshot"
 msgstr "Captura da transmissão"
 
+msgid "Not live"
+msgstr "Não está ao vivo"
+
 msgid "Stream"
 msgstr "Transmissão"
 

@@ -120,6 +120,13 @@ pub struct Lives {
     pub show_window: bool,
 }
 
+impl Lives {
+    /// The live `Recorder` that runs; none while an Apply changes it.
+    pub(super) fn recorder(&self) -> Option<&Recorder> {
+        self.running.as_ref().map(|running| &running.recorder)
+    }
+}
+
 impl App {
     /// The settings on Streaming with `row` lit until the pointer passes over it or the panel
     /// closes (FR-013, FR-033); the panel takes the place of the Stream panel.
@@ -399,7 +406,7 @@ impl App {
 
     /// The live `Recorder` that runs.
     pub(super) fn live_recorder(&self) -> Option<&Recorder> {
-        self.lives.running.as_ref().map(|running| &running.recorder)
+        self.lives.recorder()
     }
 
     /// The source-attach hook: the chosen video source and the Audio list feed the live

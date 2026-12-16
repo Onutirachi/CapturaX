@@ -30,9 +30,28 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray) and T071 (the taskbar) are done. Next here: T072 (the live screenshot).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done. Next here: T073 (US5's scenarios with the maintainer).
 
-## Done in this session (2026-12-16, US5: T070, T071)
+## Done in this session (2026-12-16, US5: T072)
+
+- app.rs `request_output_screenshot(output)` and `output_still`: the recording's and the live's
+  screenshot in one path, through the running `Recorder::still`; `UserEvent::OutputStill` and
+  `screenshot::Image::Still` say which output. `EventNotice::NotLive` is the notice "Not live".
+- While a live starts the key says "Not live", as the recording's does. Between an Apply's two pipelines
+  nothing is taken, logged only (a missing click, as for any frame that does not come); not run in the app.
+- `Worker::write` returns whether it queued the job (clippy: the job it gave back was too large an error).
+- Checks: fmt, clippy and `cargo test --workspace` on Windows; clippy, the app's and the record
+  crate's tests and the app on CachyOS (measurements/acceptance.md "The live screenshot"); accepted by the
+  maintainer on Windows.
+- **Open, KDE**: one key on two screenshots runs only the first. The app expects the desktop to report
+  each action (hotkeys.rs `actions_on`, `by_desktop`); KDE reports one. The recording screenshot has
+  the same limit. US5's scenario 4 cannot pass there as written.
+- **Open, colors (also on `main`)**: the recording and the live take the source's matrix from its height
+  (record pipeline.rs `system_input`) and not from what the device declares, as the preview does. The C920
+  declares BT.601 at 1080p, so its recordings and lives have shifted colors (a pure green comes out as
+  0, 211, 0 with the simulated device); the live screenshot shows what viewers get.
+
+## Done in the session before (2026-12-16, US5: T070, T071)
 
 - platform tray.rs: `Activity` and `set_activity` replace `set_recording`; `create` takes the icons of
   the four activities; the menu has **Live** / **Stop live** (pt-BR "Ao vivo" / "Parar transmissão").
@@ -1456,7 +1475,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then US5, from T072. T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then US5, from T073, and the two open points of T072 (above). T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
