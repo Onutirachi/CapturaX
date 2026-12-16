@@ -30,9 +30,19 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. Next here: T075 (docs).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. T075 (docs) is done. Next here: T076 (the long runs, with the maintainer).
 
-## Done in this session (2026-12-16, T074)
+## Done in this session (2026-12-16, T075)
+
+- README: the Live section (panel, keys, viewer page), "Opening the port", "When the link does not
+  open" (No UPnP, CGNAT, Port closed, the firewall on both systems), the viewer page's build.
+- AGENTS.md status, product.md's Spec column, roadmap #10 "done" with T052 and T076–T078 named pending.
+- product.md texts brought to what the specs decided: F28 "Live ended", F38 the page starts muted,
+  F50 the Live and Record keys start with the saved choices (they do not open the panel).
+- Found, not changed: roadmap #14's command still says Ctrl+Shift+F9 / F10 open the panel as a
+  compact window; its spec decides, as today the keys start without a window.
+
+## Done in the session before (2026-12-16, T074)
 
 - The PC's sleep ends the live: platform `uptime` (sleep included), `live::slept`, read in
   streamer.rs `live_event` before each event. Neither rule first planned works (research R16
@@ -1498,7 +1508,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then Phase 8, from T075 (docs). T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then Phase 8, from T076 (the long runs). T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.

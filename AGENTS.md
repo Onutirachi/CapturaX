@@ -21,7 +21,11 @@ bubbles that can be dragged to any corner and pinned. Recording (spec `20261126-
 is built and accepted: the Record panel (devices, Windows screens and windows, the
 Linux portal; System and per-app audio tracks through process loopback and PipeWire; Quality),
 crash-safe fragmented MP4 copied to plain MP4, the Record and recording screenshot keys (shared
-keys), and the tray and taskbar status.
+keys), and the tray and taskbar status. The direct link live (spec
+`20261210-141616-direct-link`) is built, its last measurements and acceptance pending: the Stream
+panel (Source, Audio, Quality, Access), the PC's own hardened server and viewer page (`viewer/`,
+TypeScript, its compiled `dist` committed), UPnP, STUN and IPv6 links, password and viewer limit,
+Apply during a live, the Live and live screenshot keys, and the tray and taskbar status.
 Build and run instructions are in the [README](README.md). The previous version lives in the
 [CapturaX-old](https://github.com/Onutirachi/CapturaX-old) repository and is reference only.
 

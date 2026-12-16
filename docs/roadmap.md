@@ -18,7 +18,7 @@ another spec), or blank (not started).
 | 7 | [Screen and window capture](#7-screen-and-window-capture) | merged into 9 | | merged |
 | 8 | [Output audio](#8-output-audio) | merged into 9 | | merged |
 | 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
-| 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | in progress |
+| 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | done (T052, T076–T078 pending) |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
@@ -207,7 +207,14 @@ category, beside the screenshots folder from spec 5, reusing its row (maintainer
 
 ### 10. Direct link
 
-In progress: [spec](../specs/20261210-141616-direct-link/spec.md), decided on the Stream panel
+Built: [handoff](../specs/20261210-141616-direct-link/handoff.md),
+[acceptance](../specs/20261210-141616-direct-link/measurements/acceptance.md),
+[latency](../specs/20261210-141616-direct-link/measurements/latency.md),
+[live delay](../specs/20261210-141616-direct-link/measurements/live-delay.md) and
+[probes](../specs/20261210-141616-direct-link/measurements/probes.md). Still pending: the delay on
+the iPhone (T052), the long runs (T076), the browsers and look (T077) and the acceptance (T078).
+
+[Spec](../specs/20261210-141616-direct-link/spec.md) decided on the Stream panel
 mockup https://claude.ai/artifact/BLhH4GPkJmY7DbyKs1SspR (maintainer, 2026-12-10). The link exists
 only during a live and reaches every path that works (IPv4, IPv6, local network); port and UPnP
 are in the settings; no viewer list or blocking.
