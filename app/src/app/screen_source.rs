@@ -519,6 +519,13 @@ impl App {
                             self.show_cast_tab();
                             Prepared::Waiting
                         }
+                        Consumer::Live if self.lives.machine.is_idle() && self.lives.from != live::GoFrom::Panel => {
+                            // The key or the popover: the panel shows its tab, where Choose asks
+                            // (direct link FR-032, FR-034).
+                            log::info!("live: no portal token; showing the Screen or window tab");
+                            self.show_live_cast_tab();
+                            Prepared::Waiting
+                        }
                         Consumer::Live => {
                             // Nothing chosen yet: the notice's Choose source opens the panel.
                             log::info!("live: no portal token; nothing picked for the live");

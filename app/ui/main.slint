@@ -181,6 +181,9 @@ export component AppWindow inherits Window {
     callback screenshot();
     // The Record key as shown, empty when none, for the Record button's tooltip (recording FR-001).
     in property <string> record-key;
+    // The Live key as shown, empty when none, for the Live button's, Go live's and Stop's tooltips
+    // (direct link FR-001, FR-004).
+    in property <string> live-key;
 
     // An action of the state message, by id: `open-devices` and `open-privacy` are handled in
     // app/src/ui.rs, `try-again` calls `try-again()`.
@@ -339,7 +342,7 @@ export component AppWindow inherits Window {
     }
     // A control that goes away under the pointer cannot hide its tooltip: a panel opening or
     // closing hides it (above), and so does a start or an end, which swaps the panels' buttons (by
-    // the Record key, say, the pointer still over one).
+    // the Record or Live key, the pointer still over one).
     property <bool> recording: Record.recording;
     property <bool> live: Stream.live;
     changed recording => { Tooltips.dismiss(); }
@@ -615,7 +618,7 @@ export component AppWindow inherits Window {
                 live-button := IconButton {
                     size: chrome.dock-button;
                     icon: @image-url("assets/icons/broadcast.svg");
-                    tooltip: @tr("Live");
+                    tooltip: root.live-key == "" ? @tr("Live") : @tr("Live ({})", root.live-key);
                     tooltip-side: Side.left;
                     active: root.stream-open || Stream.live;
                     danger: Stream.live;
@@ -757,6 +760,7 @@ export component AppWindow inherits Window {
 
         StreamPanel {
             compact: root.compact;
+            live-key: root.live-key;
             close => { root.stream-open = false; }
         }
     }

@@ -515,3 +515,20 @@ device; one page in headless Edge on the same PC, no reload):
 
 The C920 ran at 640×480 at 5 fps, then at 2304×1536 at 2 fps: FR-010 takes a device's largest mode, and
 its rate, as the choice when none is made. The page reads `connecting` between such sparse frames.
+
+## The Live key (US5, T068, 2026-12-16)
+
+By the agent on CachyOS (KDE Wayland, the keys through the portal; a simulated 1080p60 device;
+`target/t068/`). On Windows the maintainer checked the key with the window open and in the tray, the
+dock tooltip and the last row: all work.
+
+| Case | Result |
+|---|---|
+| First start after the change | KDE asks for the two new keys, "Ao vivo" on Ctrl+Shift+F9 and "Captura da transmissão" with none |
+| The key, then again | live in 0.3 s, no panel opened; stopped, the port free |
+| The key twice, 0.1 s apart | the start cancelled, no notice |
+| The window minimized; closed to the tray | live and stopped; the window stays minimized, or closed |
+| The port held by another program | "Port 8787 unavailable." with Settings, no panel opened |
+| A port being typed in the settings when the key is pressed | the typed text dropped, the field locked, 8787 kept |
+| A screen through the portal, nothing picked, from the tray | the window shows with the Stream panel on Screen or window, no live |
+| The pointer over Go live or Stop when the key, or Esc, takes the button away | its tooltip hides (it stayed on screen before the fix) |

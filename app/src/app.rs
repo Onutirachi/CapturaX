@@ -1411,8 +1411,8 @@ impl App {
         self.show_hotkeys();
     }
 
-    /// Shows the keys: the Hotkeys category's rows (FR-016) and the dock button's tooltip, which
-    /// names the key the user set, also when the system refused it (FR-011); where the desktop
+    /// Shows the keys: the Hotkeys category's rows (FR-016) and the buttons' tooltips, which
+    /// name the key the user set, also when the system refused it (FR-011); where the desktop
     /// owns the keys (Wayland portal), the desktop's keys as it names them. Called after every
     /// change, after every hotkey event but a press, and after a language switch (the key names
     /// are the locale's).
@@ -1464,6 +1464,9 @@ impl App {
         self.ui
             .app
             .set_record_key(shown(crate::hotkeys::RECORD, hotkeys.key(crate::hotkeys::RECORD)).into());
+        self.ui
+            .app
+            .set_live_key(shown(crate::hotkeys::LIVE, hotkeys.key(crate::hotkeys::LIVE)).into());
     }
 
     /// Saves `action`'s key in the settings file (FR-018).
@@ -1587,6 +1590,7 @@ impl App {
             crate::hotkeys::SCREENSHOT => self.request_screenshot(),
             crate::hotkeys::RECORDING_SCREENSHOT => self.request_recording_screenshot(),
             crate::hotkeys::RECORD => self.record_key_pressed(),
+            crate::hotkeys::LIVE => self.go_live(crate::live::GoFrom::Hotkey),
             _ => {}
         }
     }
@@ -2963,6 +2967,8 @@ fn hotkey_description(texts: &Texts<'_>, action: &str) -> String {
         crate::hotkeys::SCREENSHOT => texts.get_hotkey_screenshot().into(),
         crate::hotkeys::RECORDING_SCREENSHOT => texts.get_hotkey_recording_screenshot().into(),
         crate::hotkeys::RECORD => texts.get_hotkey_record().into(),
+        crate::hotkeys::LIVE_SCREENSHOT => texts.get_hotkey_live_screenshot().into(),
+        crate::hotkeys::LIVE => texts.get_hotkey_live().into(),
         other => other.to_string(),
     }
 }

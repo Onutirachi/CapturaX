@@ -569,6 +569,18 @@ impl App {
         self.request_redraw();
     }
 
+    /// The same for the live's key and popover (direct link FR-032): the Stream panel on the tab.
+    pub(super) fn show_live_cast_tab(&mut self) {
+        let stream = Stream::get(&self.ui.app);
+        stream.set_category(StreamCategory::Source);
+        stream.set_source_tab(panel_common::CAST_TAB);
+        self.store.update(|s| s.live.category = settings::LiveCategory::Source);
+        self.ui.app.set_stream_open(true);
+        self.lives.show_window = true;
+        self.cast_view_changed();
+        self.request_redraw();
+    }
+
     /// The portal source the panel's card shows: its shown name and its own size (0 × 0 when not
     /// known), for the Quality category (recording FR-023, direct link FR-010).
     pub(super) fn portal_source(&self, panel: Panel) -> Option<(ShownName, (u32, u32))> {

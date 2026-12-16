@@ -46,7 +46,6 @@ pub enum GoFrom {
     #[cfg_attr(not(test), allow(dead_code))] // T069
     Popover,
     /// The Live key: also cancels a start and stops a live (FR-032).
-    #[cfg_attr(not(test), allow(dead_code))] // T068
     Hotkey,
 }
 

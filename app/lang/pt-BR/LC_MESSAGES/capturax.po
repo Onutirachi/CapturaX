@@ -858,6 +858,12 @@ msgstr "Gravando"
 msgid "Live"
 msgstr "Ao vivo"
 
+msgid "Live ({})"
+msgstr "Ao vivo ({})"
+
+msgid "Live screenshot"
+msgstr "Captura da transmissão"
+
 msgid "Stream"
 msgstr "Transmissão"
 
@@ -866,6 +872,9 @@ msgstr "Acesso"
 
 msgid "Go live"
 msgstr "Entrar ao vivo"
+
+msgid "Go live ({})"
+msgstr "Entrar ao vivo ({})"
 
 msgid "LIVE"
 msgstr "AO VIVO"

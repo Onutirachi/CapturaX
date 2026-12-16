@@ -30,9 +30,25 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. Next here: US5, T068 (the Live keys).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) is done. Next here: T069 (the dock's popover).
 
-## Done in this session (2026-12-16, US4: T067)
+## Done in this session (2026-12-16, US5: T068)
+
+- hotkeys.rs: `live_screenshot` and `live` in the table; app.rs: the Live key is
+  `go_live(GoFrom::Hotkey)`; main.slint `live-key`, passed to the Stream panel, for the tooltips.
+- A start by the key (or the popover, T069) with a portal source and nothing picked shows the Stream
+  panel (`show_live_cast_tab`); from the panel's own Go live it stays the notice.
+- The task said a refused start shows the window; FR-033 and recording FR-035b say the notice alone,
+  its button showing it. The spec was followed, the task's text corrected.
+- **Live screenshot** has its row and key but does nothing until T072.
+- Found and fixed, a commit of its own (the defect is also on `main`, Record): a button that went away
+  under the pointer left its tooltip on screen. main.slint hides it when a panel opens or closes and
+  when a recording or a live starts or ends.
+- Checks: fmt, clippy and `cargo test --workspace` on Windows; clippy, the app's tests and the app
+  on CachyOS (measurements/acceptance.md "The Live key"); accepted by the maintainer on Windows. CachyOS's clone was not used: the files were
+  copied to `~/capx/t055src`.
+
+## Done in the session before (2026-12-16, US4: T067)
 
 - SC-005 10 of 10 and US4's scenarios 1 to 4, all passed (measurements/acceptance.md "Changing the live
   with two viewers"). No code changed.
@@ -49,8 +65,6 @@ viewers behind one router), T091 (one tab per browser) and T060 (port held by an
 - Checks: fmt, clippy and `cargo test --workspace` on Windows; the app on CachyOS
   (measurements/acceptance.md "The port locked during a live"; `target/t066/`). Not run in the app on
   Windows (T067, scenario 4).
-- For T068: a lock that comes while the port is being typed cannot happen yet (Go live needs the
-  Stream panel); with the Live key it can: look at it then.
 
 ## Done in the session before (2026-12-16, US4: T065)
 
@@ -1400,7 +1414,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then US4 (change the live while it runs), from T065. T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then US5, from T069. T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.

@@ -246,6 +246,8 @@ component PasswordRow inherits Row {
 }
 
 export component StreamPanel inherits PanelShell {
+    // The Live key as shown, empty when none: Go live's and Stop's tooltips name it.
+    in property <string> live-key;
     // The footer under the content: padding 10 px above and 18 px below a 44 px button.
     property <length> footer-height: 72px;
     // The space between the close control and the footer, where each category's content goes.
@@ -930,7 +932,7 @@ export component StreamPanel inherits PanelShell {
 
             if Stream.live: IconButton {
                 icon: @image-url("../assets/icons/player_stop.svg");
-                tooltip: @tr("Stop");
+                tooltip: root.live-key == "" ? @tr("Stop") : @tr("Stop ({})", root.live-key);
                 active: true;
                 danger: true;
                 filled: true;
@@ -939,7 +941,8 @@ export component StreamPanel inherits PanelShell {
 
             if !Stream.live: IconButton {
                 icon: @image-url("../assets/icons/player_play.svg");
-                tooltip: Stream.starting ? @tr("Starting…") : @tr("Go live");
+                tooltip: Stream.starting ? @tr("Starting…")
+                    : root.live-key == "" ? @tr("Go live") : @tr("Go live ({})", root.live-key);
                 active: !Stream.starting;
                 primary: true;
                 filled: true;
