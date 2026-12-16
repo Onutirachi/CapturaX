@@ -9,9 +9,16 @@
 //! streamer stops the server, removes the openings and releases the pipeline and the sources, then
 //! answers [`Event::Ended`].
 //!
+//! Apply (FR-006) restarts a live with the saved choices: the server restarts and the old pipeline
+//! goes at once, the changed sources are swapped ([`Command::SwapSources`], answered by
+//! [`Event::SourcesReady`]), then the new pipeline is built and its first key chunk resumes the
+//! live. The machine keeps the [`Choices`] its pipeline was built with; [`Live::pending`] compares
+//! the saved ones with them.
+//!
 //! The Live key is [`Event::GoLive`] from [`GoFrom::Hotkey`] in every state (FR-032): it starts a
 //! live, cancels a start, or stops a live.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use ::live::server::{self as server, BindError, Look};
@@ -21,7 +28,8 @@ use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, Track, Tracks};
 
 use crate::recording::{Recorded, SourceVideo};
 
-/// A start without the first key chunk served fails at this limit with **Try again** (FR-033).
+/// A start without the first key chunk served fails at this limit with **Try again** (FR-033); a
+/// pipeline built by an Apply that serves none by then ends the live.
 pub const START_LIMIT: Duration = Duration::from_secs(5);
 /// Tray **Quit** or the window closed while live: the app quits when the live has ended, or at
 /// this limit (FR-020).
@@ -126,9 +134,16 @@ pub enum Event {
     /// The server's `Viewers`.
     Viewers(u32),
     Stop(StopFrom),
-    /// **Apply** (FR-006); T063 adds what it carries.
+    /// **Apply** (FR-006): `changed` is whether a category is pending ([`Live::pending`]), `source`
+    /// whether the chosen source is available.
     #[cfg_attr(not(test), allow(dead_code))] // T065
-    Apply,
+    Apply {
+        changed: bool,
+        source: bool,
+    },
+    /// [`Command::SwapSources`]'s answer: the chosen video source gives frames. One that fails to
+    /// open is a [`Event::SourceError`].
+    SourcesReady,
     /// The streamed window was closed.
     WindowClosed,
     /// The Linux portal's sharing was stopped.
@@ -162,8 +177,13 @@ pub enum Command {
     BuildPipeline,
     /// Make the router openings and record each for the crash cleanup; never awaited (FR-019).
     OpenRouter,
-    /// Apply: `Server::restart`, the old pipeline dropped, the new one built (T063, T064).
-    Restart,
+    /// Apply: `Server::restart` with the saved password and the look; the pages reconnect.
+    RestartServer,
+    /// Apply: the old live `Recorder` gets its end of stream and is dropped without waiting.
+    DropPipeline,
+    /// Apply: release the sources not used any more and open the new ones; answer with
+    /// [`Event::SourcesReady`].
+    SwapSources,
     /// `Server::stop`: `ended` to the pages (FR-020).
     StopServer,
     /// Delete the router openings and their cleanup records.
@@ -206,8 +226,13 @@ pub enum State {
         bound: bool,
     },
     Live(Run),
-    /// Apply: the server keeps listening, the new run has not served its first key chunk.
-    Applying(Run),
+    /// Apply: the server keeps listening, the new run has not served its first key chunk. `built`
+    /// is when its pipeline was asked for, the sources ready: the live ends at `built` +
+    /// [`START_LIMIT`].
+    Applying {
+        run: Run,
+        built: Option<Instant>,
+    },
     /// The streamer is stopping everything; `Ended` follows.
     Ending,
 }
@@ -219,10 +244,124 @@ pub struct Status {
     pub viewers: u32,
 }
 
+/// The video a live streams, as chosen (FR-006, FR-007).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // T064
+pub enum Streamed {
+    /// A device's id, the preview's when the live follows it; None while there is no such device.
+    Device(Option<String>),
+    /// Windows: a monitor device path, listed or not.
+    Screen(String),
+    Window {
+        handle: u64,
+        title_bar: bool,
+    },
+    /// Linux: the portal's restore token, the only thing that tells one pick from another.
+    Portal(String),
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // T064
+impl Streamed {
+    /// The choice of `live`: the window picked in this run first, then the saved kind (as
+    /// `recording::video_choice`, without its fallback: a screen unplugged during the live is
+    /// still the same choice). `preview` is the preview's device, `portal` whether a screen is the
+    /// portal's.
+    pub fn chosen(live: &settings::Live, window: Option<u64>, preview: Option<&str>, portal: bool) -> Self {
+        if let Some(handle) = window {
+            return Self::Window {
+                handle,
+                title_bar: live.title_bar,
+            };
+        }
+        match live.source {
+            settings::RecordSource::Screen if portal => Self::Portal(live.portal_token.clone()),
+            settings::RecordSource::Screen => Self::Screen(live.screen.clone()),
+            _ if live.device.is_empty() => Self::Device(preview.map(str::to_owned)),
+            _ => Self::Device(Some(live.device.clone())),
+        }
+    }
+
+    /// Another source than `other`. No device at all (the preview's unplugged) is no new choice.
+    fn differs(&self, other: &Self) -> bool {
+        !matches!((self, other), (Self::Device(None), Self::Device(_))) && self != other
+    }
+}
+
+/// A source's own height and rate, what Resolution and FPS start from (FR-010); 0 when not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // T064
+pub struct Native {
+    pub height: u32,
+    pub fps: u32,
+}
+
+/// What a live runs with, or would after Apply (data-model.md "Live", `applied`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // T064
+pub struct Choices {
+    /// The settings in effect (`stream_panel::live_in_effect`: a picked window's Audio list).
+    pub live: settings::Live,
+    pub streamed: Streamed,
+    pub native: Native,
+}
+
+/// The categories with pending changes: Source, Audio, Quality, Access (the panel's order).
+#[cfg_attr(not(test), allow(dead_code))] // T064
+pub type Pending = [bool; 4];
+
+/// The categories of `saved` that differ from the running live's `applied` (FR-006). Only what
+/// would change the stream counts:
+/// - Source: the video streamed; a choice of another kind kept in the settings does not.
+/// - Audio: System, the apps it leaves out while on, and the sources. Not the volumes (they apply
+///   at once), nor the order (the live has one mix).
+/// - Quality: the output's height, rate or bitrate, both seen from the running source: 1080p and
+///   the native size of a 1080p source are the same, and a new source alone lights only Source.
+/// - Access: the password; the viewer limit and the link apply at once.
+#[cfg_attr(not(test), allow(dead_code))] // T064
+pub fn pending(saved: &Choices, applied: &Choices) -> Pending {
+    [
+        saved.streamed.differs(&applied.streamed),
+        audio(&saved.live) != audio(&applied.live),
+        quality(&saved.live, applied.native) != quality(&applied.live, applied.native),
+        saved.live.password != applied.live.password,
+    ]
+}
+
+/// What the Audio list puts in the mix, order left out: System's excluded apps (None when off),
+/// and the sources.
+#[cfg_attr(not(test), allow(dead_code))] // T064
+fn audio(live: &settings::Live) -> (Option<BTreeSet<String>>, BTreeSet<(&'static str, &str)>) {
+    (
+        live.system.then(|| live_exclude(live).into_iter().collect()),
+        live.sources.iter().map(|s| (s.kind.as_str(), s.id.as_str())).collect(),
+    )
+}
+
+/// The output of `live` from a source of `native` size and rate: the height and the rate chosen
+/// below it (None is the source's own), and the bitrate in kbit/s.
+#[cfg_attr(not(test), allow(dead_code))] // T064
+fn quality(live: &settings::Live, native: Native) -> (Option<u32>, Option<u32>, u32) {
+    let below = |choice: Option<u32>, native: u32| choice.filter(|&c| native == 0 || c < native);
+    let known = |value: u32, fallback: u32| if value == 0 { fallback } else { value };
+    let height = below(live.resolution, native.height);
+    let fps = below(live.fps, native.fps);
+    let kbps = match live.bitrate {
+        Some(mbps) => mbps.saturating_mul(1000),
+        // Not known yet: counted as 1080p60, as the Quality rows do.
+        None => record::bitrate::live_auto_kbps(
+            height.unwrap_or(known(native.height, 1080)),
+            fps.unwrap_or(known(native.fps, 60)),
+        ),
+    };
+    (height, fps, kbps)
+}
+
 /// The live's state machine (data-model.md "Live").
 #[derive(Debug)]
 pub struct Live {
     state: State,
+    /// What the pipeline was built with, at Go live and at each Apply, until the live ends.
+    applied: Option<Choices>,
     /// Set by [`Event::Quit`] while ending: the app quits at `Ended` or at this time.
     quit_by: Option<Instant>,
 }
@@ -237,6 +376,7 @@ impl Live {
     pub fn new() -> Self {
         Self {
             state: State::Idle,
+            applied: None,
             quit_by: None,
         }
     }
@@ -257,13 +397,45 @@ impl Live {
 
     /// A live runs (Apply included): the dock's button is red, the footer shows LIVE.
     pub fn is_live(&self) -> bool {
-        matches!(self.state, State::Live(_) | State::Applying(_))
+        matches!(self.state, State::Live(_) | State::Applying { .. })
+    }
+
+    /// The pipeline is built with `choices` (Go live and each Apply): no category is pending.
+    #[cfg_attr(not(test), allow(dead_code))] // T064
+    pub fn set_applied(&mut self, choices: Choices) {
+        self.applied = Some(choices);
+    }
+
+    /// The categories whose `saved` choices wait for Apply; none without a live.
+    #[cfg_attr(not(test), allow(dead_code))] // T064
+    pub fn pending(&self, saved: &Choices) -> Pending {
+        match &self.applied {
+            Some(applied) if self.is_live() => pending(saved, applied),
+            _ => Pending::default(),
+        }
+    }
+
+    /// A volume reached the running mix (FR-009): it is applied. A source not in it waits.
+    #[cfg_attr(not(test), allow(dead_code))] // T064
+    pub fn volume_applied(&mut self, mixed: &Mixed, volume: u8) {
+        let Some(applied) = &mut self.applied else {
+            return;
+        };
+        match mixed {
+            Mixed::System => applied.live.system_volume = volume,
+            Mixed::Source(kind, id) => {
+                let source = applied.live.sources.iter_mut().find(|s| s.kind == *kind && s.id == *id);
+                if let Some(source) = source {
+                    source.volume = volume;
+                }
+            }
+        }
     }
 
     /// The elapsed time and the viewers while live.
     pub fn status(&self, now: Instant) -> Option<Status> {
         match &self.state {
-            State::Live(run) | State::Applying(run) => Some(Status {
+            State::Live(run) | State::Applying { run, .. } => Some(Status {
                 elapsed: now.saturating_duration_since(run.started),
                 viewers: run.viewers,
             }),
@@ -356,8 +528,23 @@ impl Live {
 
             // Live.
             (State::Idle, Event::Stop(StopFrom::Tray)) => (State::Idle, vec![C::OpenPanel]),
-            (State::Live(run), Event::Apply) => (State::Applying(run), vec![C::Restart, C::ShowStatus]),
-            (State::Applying(mut run), Event::Serving) => {
+            // Changed and changed back: no restart.
+            (state @ State::Live(_), Event::Apply { changed: false, .. }) => (state, vec![]),
+            // The chosen window closed, say: the live goes on as it is.
+            (state @ State::Live(_), Event::Apply { source: false, .. }) => (state, vec![C::Refuse(Refusal::NoSource)]),
+            (State::Live(run), Event::Apply { .. }) => (
+                State::Applying { run, built: None },
+                vec![C::RestartServer, C::DropPipeline, C::SwapSources, C::ShowStatus],
+            ),
+            (State::Applying { run, built: None }, Event::SourcesReady) => (
+                State::Applying { run, built: Some(now) },
+                vec![C::BuildPipeline, C::OpenSources],
+            ),
+            (State::Applying { built: Some(built), .. }, Event::Tick) if now >= built + START_LIMIT => {
+                log::warn!("live: no key chunk served within {START_LIMIT:?} of an Apply; ended");
+                end(Some(Reason::EncoderFailed))
+            }
+            (State::Applying { mut run, .. }, Event::Serving) => {
                 run.quiet_until = Some(now + QUIET_AFTER_APPLY);
                 (State::Live(run), vec![C::ShowStatus])
             }
@@ -373,28 +560,28 @@ impl Live {
                 commands.push(C::ShowStatus);
                 (State::Live(run), commands)
             }
-            (State::Applying(mut run), Event::Viewers(viewers)) => {
+            (State::Applying { mut run, built }, Event::Viewers(viewers)) => {
                 run.viewers = viewers;
-                (State::Applying(run), vec![C::ShowStatus])
+                (State::Applying { run, built }, vec![C::ShowStatus])
             }
-            (state @ (State::Live(_) | State::Applying(_)), Event::Tick) => (state, vec![C::ShowStatus]),
+            (state @ (State::Live(_) | State::Applying { .. }), Event::Tick) => (state, vec![C::ShowStatus]),
 
             // The end.
             (
-                State::Live(_) | State::Applying(_),
+                State::Live(_) | State::Applying { .. },
                 Event::GoLive {
                     from: GoFrom::Hotkey, ..
                 }
                 | Event::Stop(_),
             ) => end(None),
-            (State::Live(_) | State::Applying(_), Event::WindowClosed) => end(Some(Reason::WindowClosed)),
-            (State::Live(_) | State::Applying(_), Event::SharingStopped) => end(Some(Reason::SharingStopped)),
-            (State::Live(_) | State::Applying(_), Event::SourceError(message)) => {
+            (State::Live(_) | State::Applying { .. }, Event::WindowClosed) => end(Some(Reason::WindowClosed)),
+            (State::Live(_) | State::Applying { .. }, Event::SharingStopped) => end(Some(Reason::SharingStopped)),
+            (State::Live(_) | State::Applying { .. }, Event::SourceError(message)) => {
                 log::warn!("live: source error: {message}");
                 end(Some(Reason::SourceError))
             }
-            (State::Live(_) | State::Applying(_), Event::EncoderFailed) => end(Some(Reason::EncoderFailed)),
-            (State::Live(_) | State::Applying(_), Event::Sleep) => end(Some(Reason::Sleep)),
+            (State::Live(_) | State::Applying { .. }, Event::EncoderFailed) => end(Some(Reason::EncoderFailed)),
+            (State::Live(_) | State::Applying { .. }, Event::Sleep) => end(Some(Reason::Sleep)),
             (State::Ending, Event::Ended) => {
                 let mut commands = vec![C::ShowStatus];
                 if self.quit_by.is_some() {
@@ -415,6 +602,9 @@ impl Live {
         if commands.contains(&C::Quit) {
             self.quit_by = None;
         }
+        if matches!(state, State::Idle | State::Ending) {
+            self.applied = None;
+        }
         self.state = state;
         commands
     }
@@ -431,7 +621,7 @@ impl Live {
                 self.state = State::Ending;
                 vec![C::StopServer, C::RemoveOpenings, C::Release, C::ShowStatus]
             }
-            State::Live(_) | State::Applying(_) => {
+            State::Live(_) | State::Applying { .. } => {
                 self.quit_by = Some(now + QUIT_LIMIT);
                 let (state, commands) = end(None);
                 self.state = state;
@@ -661,7 +851,7 @@ fn name(state: &State) -> &'static str {
         State::Idle => "idle",
         State::Starting { .. } => "starting",
         State::Live(_) => "live",
-        State::Applying(_) => "applying",
+        State::Applying { .. } => "applying",
         State::Ending => "ending",
     }
 }
@@ -701,6 +891,13 @@ mod tests {
     }
 
     const TEARDOWN: [Command; 3] = [C::StopServer, C::RemoveOpenings, C::Release];
+
+    const APPLY: Event = Event::Apply {
+        changed: true,
+        source: true,
+    };
+
+    const RESTART: [Command; 4] = [C::RestartServer, C::DropPipeline, C::SwapSources, C::ShowStatus];
 
     fn go(from: GoFrom) -> Event {
         Event::GoLive { from, source: true }
@@ -902,9 +1099,13 @@ mod tests {
         let at = Instant::now();
         let mut machine = live(at);
         machine.handle(Event::Viewers(3), at);
-        assert_eq!(machine.handle(Event::Apply, at + secs(10)), [C::Restart, C::ShowStatus]);
+        assert_eq!(machine.handle(APPLY, at + secs(10)), RESTART);
         assert!(machine.is_live());
         assert_eq!(machine.handle(Event::Viewers(1), at + secs(11)), [C::ShowStatus]);
+        assert_eq!(
+            machine.handle(Event::SourcesReady, at + secs(11)),
+            [C::BuildPipeline, C::OpenSources]
+        );
         // The new run's first key chunk: no sound, the panel stays.
         assert_eq!(machine.handle(Event::Serving, at + secs(12)), [C::ShowStatus]);
         assert_eq!(
@@ -915,6 +1116,254 @@ mod tests {
                 quiet_until: Some(at + secs(12) + QUIET_AFTER_APPLY),
             })
         );
+    }
+
+    #[test]
+    fn apply_without_a_change_or_a_source_restarts_nothing() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        let before = machine.state().clone();
+        let apply = |changed, source| Event::Apply { changed, source };
+        assert_eq!(machine.handle(apply(false, true), at), []);
+        assert_eq!(machine.handle(apply(false, false), at), []);
+        assert_eq!(machine.handle(apply(true, false), at), [C::Refuse(Refusal::NoSource)]);
+        assert_eq!(machine.state(), &before);
+        // Not live: nothing to apply.
+        assert_eq!(Live::new().handle(APPLY, at), []);
+        assert_eq!(starting(at).handle(APPLY, at), []);
+        // A second Apply while applying waits for the first.
+        machine.handle(APPLY, at);
+        assert_eq!(machine.handle(APPLY, at), []);
+    }
+
+    #[test]
+    fn an_apply_that_serves_nothing_ends_the_live() {
+        let at = Instant::now();
+        let mut machine = live(at);
+        machine.handle(APPLY, at);
+        // The sources have their own limit (the streamer's wait).
+        assert_eq!(machine.handle(Event::Tick, at + secs(6)), [C::ShowStatus]);
+        machine.handle(Event::SourcesReady, at + secs(6));
+        assert_eq!(machine.handle(Event::SourcesReady, at + secs(7)), []);
+        assert_eq!(machine.handle(Event::Tick, at + secs(10)), [C::ShowStatus]);
+        assert_eq!(
+            machine.handle(Event::Tick, at + secs(11)),
+            ended(Some(Reason::EncoderFailed))
+        );
+    }
+
+    fn source(kind: settings::AudioSourceKind, id: &str) -> settings::AudioSource {
+        settings::AudioSource {
+            kind,
+            id: id.into(),
+            name: id.to_uppercase(),
+            volume: 100,
+        }
+    }
+
+    /// A live of the preview's device "card" at 1080p60, with a microphone, an app and an excluded
+    /// app.
+    fn choices() -> Choices {
+        use settings::AudioSourceKind::{App, Input};
+        Choices {
+            live: settings::Live {
+                exclude: vec!["discord".into()],
+                sources: vec![source(Input, "mic"), source(App, "game")],
+                ..settings::Live::default()
+            },
+            streamed: Streamed::Device(Some("card".into())),
+            native: Native { height: 1080, fps: 60 },
+        }
+    }
+
+    const NONE: Pending = [false; 4];
+    const SOURCE: Pending = [true, false, false, false];
+    const AUDIO: Pending = [false, true, false, false];
+    const QUALITY: Pending = [false, false, true, false];
+    const ACCESS: Pending = [false, false, false, true];
+
+    /// What is pending once `edit` changed the saved settings of [`choices`].
+    fn pending_after(edit: impl FnOnce(&mut settings::Live)) -> Pending {
+        let mut saved = choices();
+        edit(&mut saved.live);
+        pending(&saved, &choices())
+    }
+
+    #[test]
+    fn another_source_is_pending_until_changed_back() {
+        let applied = choices();
+        let chosen = |edit: &dyn Fn(&mut settings::Live), window, preview, portal| {
+            let mut saved = choices();
+            edit(&mut saved.live);
+            saved.streamed = Streamed::chosen(&saved.live, window, preview, portal);
+            saved
+        };
+        let screen = |live: &mut settings::Live| {
+            live.source = settings::RecordSource::Screen;
+            live.screen = "screen-1".into();
+            live.portal_token = "token-1".into();
+        };
+        let card = Some("card");
+        assert_eq!(pending(&chosen(&|_| {}, None, card, false), &applied), NONE);
+        assert_eq!(pending(&chosen(&screen, None, card, false), &applied), SOURCE);
+        assert_eq!(pending(&chosen(&screen, None, card, true), &applied), SOURCE);
+        assert_eq!(pending(&chosen(&|_| {}, Some(5), card, false), &applied), SOURCE);
+        // The same device by its id; another one; the preview moved to another device.
+        assert_eq!(
+            pending(
+                &chosen(&|l| l.device = "card".into(), None, Some("cam"), false),
+                &applied
+            ),
+            NONE
+        );
+        assert_eq!(
+            pending(&chosen(&|l| l.device = "cam".into(), None, card, false), &applied),
+            SOURCE
+        );
+        assert_eq!(pending(&chosen(&|_| {}, None, Some("cam"), false), &applied), SOURCE);
+        // The preview's device unplugged: nothing new was chosen.
+        assert_eq!(pending(&chosen(&|_| {}, None, None, false), &applied), NONE);
+        // Settings of the other kinds, kept while a device streams.
+        let others = |live: &mut settings::Live| {
+            live.screen = "screen-2".into();
+            live.portal_token = "token-2".into();
+            live.title_bar = true;
+        };
+        assert_eq!(pending(&chosen(&others, None, card, false), &applied), NONE);
+        // A running window: its title bar counts, another window too.
+        let window = chosen(&|_| {}, Some(5), card, false);
+        assert_eq!(
+            pending(&chosen(&|l| l.title_bar = true, Some(5), card, false), &window),
+            SOURCE
+        );
+        assert_eq!(pending(&chosen(&|_| {}, Some(6), card, false), &window), SOURCE);
+        assert_eq!(pending(&chosen(&|_| {}, Some(5), card, false), &window), NONE);
+        // A running cast: another pick is another token.
+        let cast = chosen(&screen, None, card, true);
+        let repicked = |live: &mut settings::Live| {
+            screen(live);
+            live.portal_token = "token-2".into();
+        };
+        assert_eq!(pending(&chosen(&repicked, None, card, true), &cast), SOURCE);
+    }
+
+    #[test]
+    fn the_audio_list_is_pending_but_not_its_volumes_or_order() {
+        use settings::AudioSourceKind::{App, Input};
+        assert_eq!(pending_after(|l| l.system = false), AUDIO);
+        assert_eq!(pending_after(|l| l.exclude.push("spotify".into())), AUDIO);
+        assert_eq!(pending_after(|l| l.sources.push(source(Input, "card"))), AUDIO);
+        assert_eq!(pending_after(|l| drop(l.sources.pop())), AUDIO);
+        // The same id as another kind of source.
+        assert_eq!(pending_after(|l| l.sources[0] = source(App, "mic")), AUDIO);
+        assert_eq!(
+            pending_after(|l| {
+                l.system_volume = 10;
+                l.sources[0].volume = 20;
+                l.sources[0].name = "renamed".into();
+                l.sources.reverse();
+            }),
+            NONE
+        );
+        // An app with a source of its own is out of System already.
+        assert_eq!(pending_after(|l| l.exclude.push("game".into())), NONE);
+        // System off on both sides: its exclusions change nothing.
+        let mut applied = choices();
+        applied.live.system = false;
+        let mut saved = applied.clone();
+        saved.live.exclude.clear();
+        assert_eq!(pending(&saved, &applied), NONE);
+        // Removed and added again.
+        assert_eq!(
+            pending_after(|l| {
+                let removed = l.sources.remove(0);
+                l.sources.push(removed);
+            }),
+            NONE
+        );
+    }
+
+    #[test]
+    fn quality_is_pending_when_the_output_differs() {
+        assert_eq!(pending_after(|l| l.resolution = Some(720)), QUALITY);
+        assert_eq!(pending_after(|l| l.fps = Some(30)), QUALITY);
+        assert_eq!(pending_after(|l| l.bitrate = Some(12)), QUALITY);
+        // Not below the source: the same output.
+        assert_eq!(pending_after(|l| l.resolution = Some(1080)), NONE);
+        assert_eq!(pending_after(|l| l.resolution = Some(1440)), NONE);
+        assert_eq!(pending_after(|l| l.fps = Some(60)), NONE);
+        // Automatic gives 6 Mbps at 1080p60.
+        assert_eq!(pending_after(|l| l.bitrate = Some(6)), NONE);
+        // Another source alone lights Source, whatever its size.
+        let mut saved = choices();
+        saved.streamed = Streamed::Screen("screen-1".into());
+        saved.native = Native { height: 2160, fps: 144 };
+        assert_eq!(pending(&saved, &choices()), SOURCE);
+        // The source's size not known (a cast): each choice counts.
+        let mut applied = choices();
+        applied.native = Native { height: 0, fps: 0 };
+        let mut saved = applied.clone();
+        saved.live.resolution = Some(1440);
+        assert_eq!(pending(&saved, &applied), QUALITY);
+    }
+
+    #[test]
+    fn access_is_pending_for_the_password_alone() {
+        assert_eq!(pending_after(|l| l.password = "secret".into()), ACCESS);
+        assert_eq!(
+            pending_after(|l| {
+                l.viewer_limit = 2;
+                l.link = settings::LiveLink::Local;
+                l.category = settings::LiveCategory::Access;
+                l.paired_added = true;
+            }),
+            NONE
+        );
+    }
+
+    #[test]
+    fn pending_changes_last_until_applied_or_the_end() {
+        let at = Instant::now();
+        let mut saved = choices();
+        saved.live.password = "secret".into();
+        saved.live.resolution = Some(720);
+        let both = [false, false, true, true];
+
+        let mut machine = starting(at);
+        machine.set_applied(choices());
+        // Still starting: no Apply in the footer yet.
+        assert_eq!(machine.pending(&saved), NONE);
+        machine.handle(Event::Serving, at);
+        assert_eq!(machine.pending(&choices()), NONE);
+        assert_eq!(machine.pending(&saved), both);
+
+        machine.handle(APPLY, at);
+        machine.handle(Event::SourcesReady, at);
+        machine.set_applied(saved.clone());
+        assert_eq!(machine.pending(&saved), NONE);
+        machine.handle(Event::Serving, at);
+        assert_eq!(machine.pending(&saved), NONE);
+        // Back to the first choices: pending again.
+        assert_eq!(machine.pending(&choices()), both);
+
+        machine.handle(Event::Stop(StopFrom::Button), at);
+        assert_eq!(machine.pending(&choices()), NONE);
+        assert_eq!(machine.applied, None);
+    }
+
+    #[test]
+    fn a_volume_is_applied_at_once() {
+        use settings::AudioSourceKind::{App, Input};
+        let mut machine = live(Instant::now());
+        machine.set_applied(choices());
+        machine.volume_applied(&Mixed::System, 30);
+        machine.volume_applied(&Mixed::Source(Input, "mic".into()), 40);
+        // Not in the running mix.
+        machine.volume_applied(&Mixed::Source(App, "mic".into()), 50);
+        let applied = machine.applied.as_ref().expect("applied");
+        assert_eq!(applied.live.system_volume, 30);
+        let volumes: Vec<_> = applied.live.sources.iter().map(|s| s.volume).collect();
+        assert_eq!(volumes, [40, 100]);
     }
 
     #[test]
@@ -964,7 +1413,7 @@ mod tests {
         let at = Instant::now();
         let mut machine = live(at);
         machine.handle(Event::Viewers(2), at);
-        machine.handle(Event::Apply, at + secs(1));
+        machine.handle(APPLY, at + secs(1));
         // The pages reconnect: the count drops and comes back silently.
         assert_eq!(machine.handle(Event::Viewers(0), at + secs(1)), [C::ShowStatus]);
         machine.handle(Event::Serving, at + secs(2));
@@ -1014,7 +1463,7 @@ mod tests {
                 let at = Instant::now();
                 let mut machine = live(at);
                 if applying {
-                    machine.handle(Event::Apply, at);
+                    machine.handle(APPLY, at);
                 }
                 assert_eq!(machine.handle(event.clone(), at), ended(Some(reason)));
                 assert_eq!(machine.state(), &State::Ending);

@@ -82,7 +82,17 @@ never mark a category pending.
 
 Access's fields pending (FR-006): only the password; the viewer limit and the chosen link apply
 at once (they change no stream). Quality is pending when the plan's size, rate or bitrate
-differ.
+differ, both seen from the running source: a new source alone lights only Source. Source compares
+what is streamed (a live that follows the preview's device is pending when the preview changes device;
+the title bar only for a window; a portal pick by its token); the preview's device unplugged is
+not a change. Audio leaves out the order of the sources (the live has one mix) and, with System
+off, its exclusions.
+
+Apply's steps: the server restarts and the old pipeline is dropped, the sources are swapped
+(`SwapSources`, answered by `SourcesReady`), the new pipeline is built, `Serving` resumes the live.
+Apply with nothing pending does nothing; with its chosen source not available (a window that
+closed) it is refused with `NoSource` (**Choose source**) and the live goes on as it was. A new
+pipeline that serves no key chunk within 5 s ends the live with `EncoderFailed`.
 
 ## Link (`crates/live::links`, pure)
 

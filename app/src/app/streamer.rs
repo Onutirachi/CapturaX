@@ -421,7 +421,10 @@ impl App {
                     self.lives.router_before = Some(keeper.stop());
                 }
             }
-            Command::Restart => return self.restart_live(),
+            Command::RestartServer => self.restart_server(),
+            Command::DropPipeline => self.drop_pipeline(),
+            // The sources stay as they are until T064 swaps the changed ones.
+            Command::SwapSources => return Some(Event::SourcesReady),
             Command::StopServer => self.stop_server(),
             Command::Release => self.release_live(),
             Command::ShowStatus => self.show_live(),
@@ -548,22 +551,20 @@ impl App {
         }
     }
 
-    /// Apply (FR-006): the server restarts and a new pipeline is built on its new input; T063
-    /// adds the settings applied and the sources changed.
-    fn restart_live(&mut self) -> Option<Event> {
+    /// `RestartServer` (Apply, FR-006): the pages get `restarting` and wait for the new run, with
+    /// the saved password (a changed one is asked for again) and the preview's look.
+    fn restart_server(&mut self) {
         let settings = self.store.get();
         if let Some((_, server)) = &self.lives.server {
             server.restart(settings.live.password.clone(), live::look(&settings.preview));
         }
-        // The old pipeline gets its end of stream and is dropped without waiting (research R16).
+    }
+
+    /// The live `Recorder` gets its end of stream and is dropped without waiting (research R16).
+    fn drop_pipeline(&mut self) {
         if let Some(running) = self.lives.running.take() {
             running.recorder.stop();
         }
-        let failed = self.build_live_pipeline();
-        if failed.is_none() {
-            self.attach_live_sources();
-        }
-        failed
     }
 
     /// `StopServer` (FR-020): `ended` to the pages and every connection closed, on a thread of its
@@ -662,9 +663,7 @@ impl App {
     /// `Release`: the live `Recorder` gets its end of stream and is dropped, the sources released.
     fn release_live(&mut self) {
         self.release_live_sources();
-        if let Some(running) = self.lives.running.take() {
-            running.recorder.stop();
-        }
+        self.drop_pipeline();
         self.lives.video = None;
     }
 

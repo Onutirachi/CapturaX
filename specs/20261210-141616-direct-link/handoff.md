@@ -1,6 +1,6 @@
 # Handoff: Direct Link Live
 
-**Updated**: 2026-12-15 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
+**Updated**: 2026-12-16 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
 
 ## State
 
@@ -30,9 +30,36 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). Next here: US4, T063.
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done. Next here: T064.
 
-## Done in this session (2026-12-15, US3: T062)
+## Done in this session (2026-12-16, US4: T063)
+
+- app/src/live.rs, pure, not wired (`allow(dead_code)` with T064 on what T064 calls; remove it
+  then): `Choices { live, streamed, native }`, `Streamed::chosen`, `pending(saved, applied)` →
+  `[Source, Audio, Quality, Access]`, and on the machine `set_applied`, `pending` (nothing
+  without a live), `volume_applied`. The comparison rules are in data-model.md "Live".
+- `Event::Apply { changed, source }`; `Command::Restart` became `RestartServer`, `DropPipeline`,
+  `SwapSources` (answered by `Event::SourcesReady`), then `BuildPipeline` and `OpenSources`.
+  Agent's readings, told to the maintainer: Apply with its source gone is refused and the live goes
+  on; a new pipeline that serves nothing for 5 s ends the live.
+- **For T064**:
+  - The streamer answers `SwapSources` with `SourcesReady` at once, the sources unchanged: do the
+    swap there (`live_source`, whose wait comes back through `go_live`, must hand in
+    `SourcesReady` while applying, and a wait that fails a `SourceError`: today
+    `live_source_not_playing` hands in a Go live, ignored during a live, and
+    `cancel_live_wait` expects a start).
+  - Call `set_applied` in `build_live_pipeline`: after the source is ready, so the portal token
+    the live's own session renewed is already saved and lights no dot. `live_volume` calls
+    `volume_applied`.
+  - `native` is the source's own size and rate. For a device only the live holds it must be the
+    largest mode: `show_stream_quality` takes the mode the session runs in, so during such a live
+    the Quality rows would offer nothing above the size the live opened it in (from reading the
+    code, not seen running).
+  - A held screen keeps the size it was opened at (`prepare_screen` returns it when the target is
+    the same): a Quality change on the same screen must reopen it or be scaled in the pipeline.
+- Checks: fmt, clippy and `cargo test --workspace` on Windows. Not run on CachyOS (no Linux code).
+
+## Done in the session before (2026-12-15, US3: T062)
 
 - The maintainer's network, all of it passed (measurements/acceptance.md "The maintainer's network").
   SC-006 used a TCP relay in place of Wireshark (not installed).
@@ -1325,7 +1352,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then US4 (change the live while it runs), from T063. T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then US4 (change the live while it runs), from T064. T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
