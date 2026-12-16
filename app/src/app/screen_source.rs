@@ -146,9 +146,25 @@ impl Open {
 struct Sink {
     /// The recorder's video, once attached.
     video: Option<VideoInput>,
-    /// The live's: the last frame. A screen or window that does not change gives no other, and the
-    /// pipeline an Apply builds begins with it (direct link FR-006).
+    /// The last frame. A screen or window that does not change gives no other, and a pipeline built
+    /// after it came begins with it: at a start, and the live's at an Apply (direct link FR-006).
     last: Option<gst::Buffer>,
+}
+
+impl Sink {
+    /// A frame of the source: kept; the recorder's video it goes to, once attached.
+    fn frame(&mut self, buffer: &gst::Buffer) -> Option<VideoInput> {
+        self.last = Some(buffer.clone());
+        self.video.clone()
+    }
+
+    /// Feeds `video` from now on, beginning with the last frame the source gave.
+    fn feed(&mut self, video: VideoInput) {
+        if let Some(last) = self.last.clone() {
+            video.push(last, Instant::now());
+        }
+        self.video = Some(video);
+    }
 }
 
 /// The screen, window or portal cast the recording holds.
@@ -180,8 +196,6 @@ pub struct HeldScreen {
     number: u64,
     /// Where the tap pushes.
     sink: Arc<Mutex<Sink>>,
-    /// The sink keeps the last frame: the live's.
-    keeps_last: bool,
     /// Linux: the portal's stream (its descriptor stays open as long as the session) and the
     /// portal session, closed after the screen session.
     stream: Option<Cast>,
@@ -219,7 +233,6 @@ impl HeldScreen {
             open: None,
             number: 0,
             sink: Arc::default(),
-            keeps_last: false,
             stream: None,
             cast: None,
             cast_serial: 0,
@@ -257,17 +270,11 @@ impl HeldScreen {
         }
     }
 
-    /// What the recording's feed tap does: push into the recorder's video once attached.
+    /// What the feed tap does: keep the frame, and push it into the recorder's video once attached.
     fn on_buffer(&self) -> crate::sources::OnBuffer {
-        let (sink, keeps_last) = (Arc::clone(&self.sink), self.keeps_last);
+        let sink = Arc::clone(&self.sink);
         Arc::new(move |buffer, captured| {
-            let video = {
-                let mut sink = sink.lock().unwrap_or_else(|e| e.into_inner());
-                if keeps_last {
-                    sink.last = Some(buffer.clone());
-                }
-                sink.video.clone()
-            };
+            let video = sink.lock().unwrap_or_else(|e| e.into_inner()).frame(&buffer);
             if let Some(video) = video {
                 video.push(buffer, captured);
             }
@@ -485,7 +492,6 @@ impl App {
         let who = who(consumer);
         let mut held = HeldScreen::new(target, name, size, memory, choices);
         held.token.clone_from(&token);
-        held.keeps_last = consumer == Consumer::Live;
         let out = held.video();
         log::info!(
             "{who}: opening {:?} ({}x{}@{}) at {}x{}@{}",
@@ -679,7 +685,7 @@ impl App {
 
     /// Feeds `recorder`, just built for `consumer`: the session's tap pushes into its video from
     /// now on. A source that gave no frame yet (a window minimized at Start) begins with a black
-    /// frame, pushed first so a frame arriving meanwhile comes after it (FR-013); the live begins
+    /// frame, pushed first so a frame arriving meanwhile comes after it (FR-013); any other begins
     /// with the last frame the source gave, the only one while it does not change.
     fn feed_screen(&self, consumer: Consumer, recorder: &Recorder) {
         let Some(held) = self.held(consumer) else {
@@ -691,12 +697,7 @@ impl App {
                 Err(e) => log::warn!("{}: no black frame: {e}", who(consumer)),
             }
         }
-        let video = recorder.video();
-        let mut sink = held.sink();
-        if let Some(last) = sink.last.clone() {
-            video.push(last, Instant::now());
-        }
-        sink.video = Some(video);
+        held.sink().feed(recorder.video());
     }
 
     /// Feeds the recorder just built.
@@ -1251,6 +1252,55 @@ mod tests {
         assert_eq!(own_fps(60, 30, 144), 144);
         assert_eq!(own_fps(144, 144, 60), 60);
         assert_eq!(own_fps(144, 60, 0), 144);
+    }
+
+    /// A still screen gives one frame, before the recorder exists: the recording starts with it.
+    #[test]
+    fn a_recording_of_a_still_screen_starts_with_the_frame_that_came_before_it() {
+        gst::init().unwrap();
+        let held = HeldScreen::new(
+            Target::Portal,
+            ShownName::Screen,
+            (320, 180, 30),
+            InputMemory::System,
+            (None, None),
+        );
+        let frame = gst::Buffer::from_slice(vec![128u8; 320 * 180 * 3 / 2]);
+        held.on_buffer()(frame, Instant::now());
+
+        let folder = tempfile::tempdir().unwrap();
+        let plan = record::pipeline::Plan {
+            output: record::pipeline::Output::File(folder.path().join("still.mp4")),
+            tracks: record::pipeline::Tracks::Separate,
+            audio_kbps: record::pipeline::RECORDING_AUDIO_KBPS,
+            width: 320,
+            height: 180,
+            fps: 30,
+            input_size: None,
+            input_format: capture::PixelFormat::Nv12,
+            input_memory: InputMemory::System,
+            input_range: capture::Range::Limited,
+            input_matrix: None,
+            encoder: record::encoders::Encoder {
+                codec: record::encoders::Codec::H264,
+                element: "x264enc",
+                vendor: record::encoders::Vendor::Software,
+            },
+            bitrate_kbps: 1000,
+            live: false,
+            sources: Vec::new(),
+        };
+        let (sender, events) = std::sync::mpsc::channel();
+        let sender = Mutex::new(sender);
+        let recorder = Recorder::start(plan, move |event| {
+            let _ = sender.lock().unwrap().send(event);
+        })
+        .unwrap();
+        held.sink().feed(recorder.video());
+        assert_eq!(
+            events.recv_timeout(recording::START_LIMIT).unwrap(),
+            record::pipeline::RecordEvent::Started
+        );
     }
 
     #[test]

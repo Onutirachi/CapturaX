@@ -32,7 +32,17 @@ T054 (the client and the fake router), T055 (the live's router openings), T056 (
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
 2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. T075 (docs) is done. Next here: T076 (the long runs, with the maintainer).
 
-## Done in this session (2026-12-16, T075)
+## Done in this session (2026-12-16, a still screen's recording)
+
+- Found by the maintainer, a commit of its own (by its code the defect is also on `main`, Record): recording
+  a still screen or window failed with "no frame within 5 s". Its only frame came some 40 ms before the
+  recorder was built and only the live kept it. screen_source.rs `Sink` now keeps the last frame for both, and
+  `ScreenSession::tap` begins with the session's last one, for a consumer joining an open session.
+- Checks: two new tests (each fails without its fix), fmt, clippy and `cargo test --workspace` on Windows.
+  Accepted by the maintainer on Windows (a still screen, a still window, the live's own still screen); nothing was
+  run on CachyOS.
+
+## Done in the session before (2026-12-16, T075)
 
 - README: the Live section (panel, keys, viewer page), "Opening the port", "When the link does not
   open" (No UPnP, CGNAT, Port closed, the firewall on both systems), the viewer page's build.

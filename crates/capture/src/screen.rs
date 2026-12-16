@@ -314,11 +314,12 @@ impl ScreenSession {
 
     /// Adds a branch after the scaling (research R1) whose buffers, NV12 (in D3D12 memory on
     /// Windows, in system memory from the portal), reach `on_buffer` with their capture time on the branch's own streaming thread. Works before the
-    /// pipeline exists and while it plays. Removed by dropping the [`Tap`].
+    /// pipeline exists and while it plays: it then begins with the last frame, the only one while
+    /// the screen or window does not change. Removed by dropping the [`Tap`].
     pub fn tap(&self, depth: u32, on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static) -> Tap {
         self.shared
             .taps
-            .add(depth, self.shared.closed.load(Ordering::SeqCst), on_buffer)
+            .add_through(depth, &[], true, self.shared.closed.load(Ordering::SeqCst), on_buffer)
     }
 
     /// Frames for **View in preview** (recording FR-015, research R17): a depth-1 tap whose
@@ -1332,7 +1333,7 @@ mod tests {
     }
 
     #[test]
-    fn a_view_of_a_picture_that_does_not_change_begins_with_it() {
+    fn a_tap_on_a_picture_that_does_not_change_begins_with_it() {
         let Some(pictures) = d3d11_pictures(640, 480, "white") else {
             return;
         };
@@ -1363,6 +1364,15 @@ mod tests {
             drop(view);
         }
         // The recording's tap got the picture once.
+        assert!(buffers.try_recv().is_err());
+        // Another consumer joining the session (the live, or the recording) begins with it too.
+        let (sender, joined) = mpsc::sync_channel(4);
+        let _joined = session.tap(2, move |buffer, _| {
+            let _ = sender.try_send(buffer);
+        });
+        let white = luma_row(&joined.recv_timeout(WAIT).unwrap(), 360, 1280)[640];
+        assert!((234..=236).contains(&white), "{white}");
+        assert!(joined.recv_timeout(Duration::from_millis(200)).is_err());
         assert!(buffers.try_recv().is_err());
         session.close();
     }
