@@ -377,6 +377,16 @@ viewers. The PC's own addresses count like any other (FR-017). The page on "Live
 media again every 5 s; there is no queue, the first to ask takes a freed place. The HLS fallback
 asks for the playlist with `fetch` first, since a `<video>` does not say why it was refused.
 
+**A page stopped in the background** (FR-024c, T092): once counted, a key also keeps its place and
+its count while one of its `/api/events` connections is open. The page only closes its media and
+keeps its events, so no new route and nothing for the client to declare. An event stream alone never
+makes a viewer: the first chunk does. The event stream's thread must then notice a closed page within
+FR-025's 2 s; today it finds out at the next keep-alive, up to 15 s later (it looks at the socket as
+the media's does, `peer_open`). A short reconnection of the media stops moving the count too.
+Considered: a request that says "paused" (a route that changes something in the app, against
+FR-021), and not counting the page (the viewer sounds would play each time it comes back;
+maintainer, 2026-12-15).
+
 ## R12. Sources shared between the preview, the recording and the live — probed (P6)
 
 **Decision**:

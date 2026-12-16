@@ -553,8 +553,15 @@ shown, use the popover; give the live screenshot key the preview's key and press
 - **FR-024b**: The page MUST play the live as one continuous stream, keeping a short buffer at the
   live edge (SC-004). In a browser that cannot play the continuous stream, it MUST fall back by itself
   to the same muxed stream delivered in segments (FR-024a), with no choice or message for the viewer.
-- **FR-025**: Each viewer counts from the moment media flows to them until they leave; the number in
-  the footer and the bubble updates within 2 s.
+- **FR-024c**: A page nobody sees or hears MUST stop receiving the live (maintainer, 2026-12-15):
+  once its tab has been in the background for 30 s with the sound off, and its video is not in
+  picture-in-picture. It plays again by itself, at the live edge and without a reload, as soon as the
+  tab is back in front. With the sound on, a tab in the background goes on as it is. A page stopped this way is
+  still a viewer: the count, its place in the viewer limit (FR-017) and the viewer sounds (FR-025a)
+  do not change when it stops or comes back.
+- **FR-025**: Each viewer counts from the moment media flows to them until they leave (close the page,
+  lose the connection, or the live ends); a page stopped in the
+  background (FR-024c) has not left. The number in the footer and the bubble updates within 2 s.
 - **FR-025a**: During a live, the app MUST play the viewer join sound once for each viewer added to
   the count (FR-025) and the viewer leave sound once for each viewer removed (both made by the
   maintainer), on the output of the live's other sounds (FR-035). Sounds that come together play

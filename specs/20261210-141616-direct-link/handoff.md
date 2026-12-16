@@ -1296,7 +1296,10 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 
 ## Next step
 
-1. T062 (the maintainer's network); in it, see that a page in front at 35 Mbps plays some minutes
+1. T092 (a page in the background without sound stops receiving, still counted: spec FR-024c,
+   research R11), specified and approved on 2026-12-15 (30 s kept by the maintainer).
+   Kicking a viewer out stays out for now (maintainer: always used with no limit).
+   Then T062 (the maintainer's network); in it, see that a page in front at 35 Mbps plays some minutes
    without reconnecting (T061's finding). T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the

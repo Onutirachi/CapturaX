@@ -69,7 +69,8 @@ right it is answered back when it is still one of the live's, else a new one is.
 
 `text/event-stream`. On connect and on each change: `event: state` with `data: live` |
 `minimized` | `restarting` | `password` | `ended`. A `:` comment every 15 s. After `ended` or
-`password` the server closes the stream. A missing or revoked key: `403`.
+`password` the server closes the stream. A missing or revoked key: `403`. A key already counted as a
+viewer stays one, with its place, while its event stream is open, even with no media asked (FR-024c).
 
 ### `GET /live.mp4?k=<key>` — the continuous stream (FR-024b)
 

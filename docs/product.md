@@ -201,6 +201,9 @@ Not planned; listed so they are not lost.
   1 s after, or switch to Follow the monitor in those moments (the surface is reconfigured each
   time: look for a hitch). Look for brightness flicker as the refresh changes. Its own spec, latency and dropped frames measured first
   (constitution I; maintainer, 2026-12-15).
+- The viewer's tab in the background with the sound on receives only the sound, as YouTube does, to
+  save the streamer's upload (with the sound off it stops receiving: direct link FR-024c). Needs a
+  sound-only stream from the server beside the muxed one (maintainer, 2026-12-15).
 - Server mode where the server distributes the stream (upload once, any number of viewers).
 - macOS.
 - Contributor License Agreement, when the first external contributor appears.
