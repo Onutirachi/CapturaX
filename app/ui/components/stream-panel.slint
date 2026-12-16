@@ -540,7 +540,7 @@ export component StreamPanel inherits PanelShell {
                         MbpsField {
                             value: Stream.quality-mbps;
                             enabled: !Stream.quality-auto;
-                            accepted(text) => { Stream.quality-mbps-typed(text); }
+                            edited(text) => { Stream.quality-mbps-typed(text); }
                         }
                     }
 

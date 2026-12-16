@@ -630,7 +630,7 @@ export component RecordPanel inherits PanelShell {
                         MbpsField {
                             value: quality-area.q.mbps;
                             enabled: !Record.quality-auto && !Record.recording;
-                            accepted(text) => { Record.quality-mbps-typed(text); }
+                            edited(text) => { Record.quality-mbps-typed(text); }
                         }
                     }
 
