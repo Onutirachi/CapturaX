@@ -30,9 +30,21 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done. Next here: T066.
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done: US4 is built. Next here: T067 (maintainer: two viewers on Windows, SC-005).
 
-## Done in this session (2026-12-16, US4: T065)
+## Done in this session (2026-12-16, US4: T066)
+
+- settings-panel.slint: `FieldRow.locked-tip` (as the select's): the field grayed, the lock beside it,
+  what was being typed dropped when the lock comes. `Prefs.streaming-port-locked`, set in
+  streamer.rs `show_live` from the wait for the source until the server has closed.
+- `LockMark` moved from record-panel.slint to lock-mark.slint (NEW), unchanged.
+- Checks: fmt, clippy and `cargo test --workspace` on Windows; the app on CachyOS
+  (measurements/acceptance.md "The port locked during a live"; `target/t066/`). Not run in the app on
+  Windows (T067, scenario 4).
+- For T068: a lock that comes while the port is being typed cannot happen yet (Go live needs the
+  Stream panel); with the Live key it can: look at it then.
+
+## Done in the session before (2026-12-16, US4: T065)
 
 - stream-panel.slint: `Stream.pending` (four bools, the categories' order), `can-apply`, `apply()`.
   panel-shell.slint: `category-marked(index)` draws the dot (the other panels leave it unset).

@@ -641,6 +641,9 @@ msgstr "Janela minimizada"
 msgid "Locked while recording"
 msgstr "Travado durante a gravação"
 
+msgid "Locked during a live"
+msgstr "Travado durante a transmissão"
+
 msgid "In use by the recording"
 msgstr "Em uso pela gravação"
 

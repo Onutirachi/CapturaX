@@ -9,7 +9,6 @@
 // set by Rust.
 import { Theme } from "../theme.slint";
 import { Texts } from "../texts.slint";
-import { Tooltips, Side } from "tooltip.slint";
 import { PanelShell } from "panel-shell.slint";
 import { ActionButton } from "action-button.slint";
 import { Rows, Row, Tabs } from "panel-rows.slint";
@@ -22,6 +21,7 @@ import { IconButton } from "icon-button.slint";
 import { Slider } from "slider-button.slint";
 import { Select } from "select.slint";
 import { Segmented } from "segmented.slint";
+import { LockMark } from "lock-mark.slint";
 import { RecordDevice, DeviceRow } from "device-rows.slint";
 import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
 import { QualityRow, MbpsField } from "quality-rows.slint";
@@ -220,56 +220,6 @@ export component RecordButtons inherits HorizontalLayout {
         clicked => { Record.start(); }
     }
 }
-
-// The lock beside a select or segmented control while recording (FR-004), with the tooltip
-// "Locked while recording" after 500 ms of hover; or with another reason ("In use by the preview",
-// FR-024).
-export component LockMark inherits Rectangle {
-    in property <string> text: @tr("Locked while recording");
-    // The token of the tooltip shown, 0 when none.
-    property <int> tip;
-    property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
-
-    width: 24px;
-    height: 24px;
-    accessible-role: AccessibleRole.image;
-    accessible-label: root.text;
-
-    // A language switch changes the text of a tooltip that shows.
-    changed text => {
-        if (root.tip-shown) {
-            root.show-tip();
-        }
-    }
-
-    function show-tip() {
-        root.tip = Tooltips.show(root.text, Side.top,
-            root.absolute-position.x, root.absolute-position.y, root.width, root.height);
-    }
-
-    Image {
-        width: 18px;
-        height: 18px;
-        source: @image-url("../assets/icons/lock.svg");
-        colorize: Theme.c.text-faint;
-    }
-
-    area := TouchArea {
-        changed has-hover => {
-            if (!self.has-hover) {
-                Tooltips.hide(root.tip);
-                root.tip = 0;
-            }
-        }
-    }
-
-    Timer {
-        interval: 500ms;
-        running: area.has-hover && !root.tip-shown;
-        triggered => { root.show-tip(); }
-    }
-}
-
 
 // Quality's Source row: the source's name with the **Preview** tag on the preview's device.
 component QualitySourceRow inherits Row {

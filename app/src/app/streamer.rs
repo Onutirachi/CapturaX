@@ -856,7 +856,10 @@ impl App {
         let stream = Stream::get(&self.ui.app);
         let machine = &self.lives.machine;
         stream.set_live(machine.is_live());
-        stream.set_starting(machine.is_starting() || (machine.is_idle() && self.live_source_waiting()));
+        let starting = machine.is_starting() || (machine.is_idle() && self.live_source_waiting());
+        stream.set_starting(starting);
+        // The port is the live's until its server has closed (FR-030).
+        Prefs::get(&self.ui.app).set_streaming_port_locked(starting || !machine.is_idle());
         let status = machine.status(Instant::now());
         if let Some(status) = status {
             stream.set_elapsed(crate::recording::elapsed_text(status.elapsed).into());

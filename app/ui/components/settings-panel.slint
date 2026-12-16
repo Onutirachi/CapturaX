@@ -13,6 +13,7 @@ import { FocusRing, Input } from "focus-ring.slint";
 import { Select } from "select.slint";
 import { MenuItem } from "menu.slint";
 import { Segmented } from "segmented.slint";
+import { LockMark } from "lock-mark.slint";
 import { Tag } from "tag.slint";
 import { ActionButton } from "action-button.slint";
 import { Rows, Row, Tabs } from "panel-rows.slint";
@@ -60,6 +61,8 @@ export global Prefs {
     // The Streaming category (direct link FR-030): the port, the UPnP switch and the Public address
     // saved.
     in property <int> streaming-port: 8787;
+    // The port is locked: from a live's start until it has ended.
+    in property <bool> streaming-port-locked;
     in-out property <bool> streaming-upnp: true;
     in property <string> public-address;
     // Whether a typed Public address is an IPv4 address or a host name (empty is: no address).
@@ -339,7 +342,8 @@ component SegmentedRow inherits Row {
 
 // A setting typed in a field (direct link FR-030): its name, the field at the right. A value
 // `valid` refuses shows the field red while typed; Enter or leaving the field reports a valid one
-// (`accepted`) or puts the last valid `value` back.
+// (`accepted`) or puts the last valid `value` back. With `locked-tip` the field takes no typing and
+// the lock beside it gives that reason.
 component FieldRow inherits Row {
     in property <string> text;
     in property <string> value;
@@ -348,10 +352,22 @@ component FieldRow inherits Row {
     in property <InputType> input-type: InputType.text;
     // Its number for `Prefs.streaming-flag`.
     in property <int> flag-index: -1;
+    // Not empty: the field is locked, and this is why.
+    in property <string> locked-tip;
     pure callback valid(string) -> bool;
     callback accepted(string);
 
     property <bool> invalid;
+    property <bool> locked: root.locked-tip != "";
+
+    // What was being typed when the lock came is dropped.
+    changed locked => {
+        if (self.locked) {
+            input.text = root.value;
+            root.invalid = false;
+            input.clear-focus();
+        }
+    }
 
     function settle() {
         if (input.text == root.value) {
@@ -376,11 +392,15 @@ component FieldRow inherits Row {
     hovered: area.has-hover;
 
     area := TouchArea {
-        clicked => { input.focus(); }
+        clicked => {
+            if (!root.locked) {
+                input.focus();
+            }
+        }
 
         label := Text {
             x: Rows.pad;
-            width: parent.width - field.width - 2 * Rows.pad - Theme.gap-m;
+            width: (root.locked ? field.x - 24px - Theme.gap-s : field.x) - Rows.pad - Theme.gap-m;
             height: parent.height;
             text: root.text;
             color: Theme.c.text;
@@ -389,9 +409,16 @@ component FieldRow inherits Row {
             vertical-alignment: center;
         }
 
+        if root.locked: LockMark {
+            x: field.x - self.width - Theme.gap-s;
+            y: (parent.height - self.height) / 2;
+            text: root.locked-tip;
+        }
+
         field := Rectangle {
             x: parent.width - self.width - Rows.pad;
             y: (parent.height - self.height) / 2;
+            opacity: root.locked ? 0.55 : 1;
             width: min(root.field-width, parent.width / 2);
             height: 40px;
             border-radius: 12px;
@@ -423,6 +450,8 @@ component FieldRow inherits Row {
                 single-line: true;
                 input-type: root.input-type;
                 accessible-label: root.text;
+                accessible-description: root.locked-tip;
+                enabled: !root.locked;
                 edited => { root.invalid = self.text != root.value && !root.valid(self.text); }
                 accepted => { root.settle(); }
                 changed has-focus => {
@@ -1007,13 +1036,14 @@ export component SettingsPanel inherits PanelShell {
                 }
             }
 
-            // Port 1024–65535 (the lock comes in US4).
+            // Port 1024–65535, locked during a live.
             if root.category == Category.streaming: FieldRow {
                 text: @tr("Port");
                 flag-index: 0;
                 field-width: 96px;
                 input-type: InputType.number;
                 value: Prefs.streaming-port;
+                locked-tip: Prefs.streaming-port-locked ? @tr("Locked during a live") : "";
                 valid(text) => {
                     text.is-float() && text.to-float() == Math.round(text.to-float())
                         && text.to-float() >= 1024 && text.to-float() <= 65535

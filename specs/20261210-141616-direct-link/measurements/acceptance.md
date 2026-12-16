@@ -410,6 +410,17 @@ once a minute does not happen in a page in front; a viewer over the internet at 
 run. Before it, with the limit still at 1 and the place taken, the page said "Live full" for 5 min
 and asked again every 5 s.
 
+## The port locked during a live (T066, 2026-12-16)
+
+By the agent on CachyOS, by real clicks and keys (simulated 1080p60 device, in Portuguese):
+
+| Step | Seen |
+|---|---|
+| Settings, Streaming, during a live | the port grayed with the lock beside it; UPnP and Public address as usual |
+| The pointer on the lock | the tooltip "Travado durante a transmissão" |
+| A click on the port, 9000 and Enter | nothing typed, the saved port still 8787 |
+| After **Stop**, the same | the lock gone, 9000 saved (then put back) |
+
 ## The panel's dots and Apply (T065, 2026-12-16)
 
 By the agent on CachyOS, with real clicks in the app in Portuguese (simulated device, NVENC) and one
