@@ -625,3 +625,18 @@ By the agent on CachyOS; the PC's keys and settings put back after it.
 | Reassigned | the preview's has no key, the key runs the live's alone |
 
 Not run: the same after a language change (the unit tests cover what is proposed).
+
+## User Story 5 (T073, 2026-12-16)
+
+By the agent on CachyOS (KDE Wayland; a simulated 1080p60 device, also the preview's; 3755cb8; `target/t073/`).
+
+| Scenario | Result |
+|---|---|
+| 1. The window closed to the tray, the Live key, then again | live in 0.3 s, then stopped and the port free; the window stays closed |
+| 2. The popover | Copy link and Go live when idle; Copy link and Stop during the live (the source is the preview's device) |
+| 3. A recording and a live | both dots on the tray icon, Stop recording and Stop live in its menu; each stops alone |
+| 4. The shared screenshot key | not under Wayland (FR-031) |
+
+Not clicked in this run: the popover's buttons and View in preview (checked in T069).
+
+On Windows the maintainer checked scenarios 1 to 4 (the release build of 3755cb8): all work.

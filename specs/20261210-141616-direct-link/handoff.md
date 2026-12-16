@@ -30,9 +30,15 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done. Next here: T073 (US5's scenarios with the maintainer).
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. Next here: T074 (edge cases).
 
-## Done in this session (2026-12-16, US5: T072)
+## Done in this session (2026-12-16, US5: T073)
+
+- US5's scenarios: 1 to 3 by the agent on CachyOS, 1 to 4 by the maintainer on Windows, all passed
+  (measurements/acceptance.md "User Story 5"). No code changed.
+- `~/capx/t055src` on CachyOS holds 3755cb8 (files copied, not a clone), built in release.
+
+## Done in the session before (2026-12-16, US5: T072)
 
 - app.rs `request_output_screenshot(output)` and `output_still`: the recording's and the live's
   screenshot in one path, through the running `Recorder::still`; `UserEvent::OutputStill` and
@@ -1477,7 +1483,7 @@ All recorded in [measurements/probes.md](measurements/probes.md) (P1b, P3, P6).
 ## Next step
 
 1. Kicking a viewer out stays out for now (maintainer: always used with no limit).
-   Then US5, from T073. T089 (the page remembers the viewer's sound) is an idea the maintainer
+   Then Phase 8, from T074 (edge cases) and T075 (docs). T089 (the page remembers the viewer's sound) is an idea the maintainer
    asked about on 2026-12-15, for when it fits; it needs their go and a spec change.
 2. When the iPhone is available: T052 (SC-004 delay with the iPhone and the PC clock page; the maintainer's friend with the
    iPhone): also look at the key frames' quality with T087's VBV.
