@@ -455,7 +455,8 @@ export component BubbleDragLayer {
 // A bubble is laid when it has a value and the controls show or it is pinned (FR-014). Per edge
 // (research R6): each corner's row is packed against its corner, between the side docks; when
 // the two rows of an edge do not fit side by side, the wider one becomes a column, and both do
-// when that still does not fit; a column reads top to bottom in list order. A top row sits beside
+// when that still does not fit; a column reads top to bottom in list order, and the bubbles past
+// its height stand in a second one towards the middle, the two read left to right. A top row sits beside
 // the toolbar when it fits clear of it by 8 px, else under it; while the controls are hidden the
 // toolbar and the docks are gone, so the pinned bubbles pack against the edges.
 //
@@ -827,9 +828,6 @@ export component InfoBubbles inherits Rectangle {
     pure function row-width(c: int, m: int) -> length {
         max(0, root.row-before(c, 10000, m) - root.gap)
     }
-    pure function column-height(c: int, m: int) -> length {
-        max(0, root.column-before(c, 10000, m) - root.gap)
-    }
     pure function wide(k: int, c: int, m: int) -> length {
         root.counted(k, c, m) ? root.w(k) : 0
     }
@@ -920,20 +918,62 @@ export component InfoBubbles inherits Rectangle {
             && (wider || root.widest(root.partner(c), m) + root.gap + mine > room)
     }
 
+    // A column's bubbles: the first column, at the side edge, holds as many as fit between the
+    // toolbar and the bottom margin (from the top margin while the controls are hidden), the second
+    // one the rest. Two are enough: the smallest window has room for four in each.
+    property <length> step: root.high + root.gap;
+    pure function listed-before(c: int, r: int, m: int) -> int {
+        round(root.column-before(c, r, m) / root.step)
+    }
+    pure function listed(c: int, m: int) -> int {
+        root.listed-before(c, 10000, m)
+    }
+    pure function column-fits(c: int, m: int) -> int {
+        let from = root.top(c) ? root.band-y(c, m) : m > 0 && root.toolbar-box.w > 0 ? root.under-y : root.top-y;
+        max(1, floor((root.bottom-y + root.high - from + root.gap) / root.step))
+    }
+    // How many stand in the second column, and in the first.
+    pure function spilled(c: int, m: int) -> int {
+        max(0, root.listed(c, m) - root.column-fits(c, m))
+    }
+    pure function in-second(k: int, c: int, m: int) -> bool {
+        let place = root.listed-before(c, root.rank-in(k, m), m);
+        root.right(c) ? place < root.spilled(c, m) : place >= root.column-fits(c, m)
+    }
+    pure function wide-in(k: int, second: bool, c: int, m: int) -> length {
+        root.counted(k, c, m) && root.in-second(k, c, m) == second ? root.w(k) : 0
+    }
+    pure function column-width(second: bool, c: int, m: int) -> length {
+        max(max(max(root.wide-in(0, second, c, m), root.wide-in(1, second, c, m)),
+                max(root.wide-in(2, second, c, m), root.wide-in(3, second, c, m))),
+            max(root.wide-in(4, second, c, m), root.wide-in(5, second, c, m)))
+    }
+    // How far from the side edge the second column starts.
+    pure function second-offset(c: int, m: int) -> length {
+        root.column-width(false, c, m) + root.gap
+    }
+    // Bubble k's top edge in its column: from the top in a top corner, else from the bottom.
+    pure function column-y(k: int, c: int, m: int) -> length {
+        let spilled = root.spilled(c, m);
+        let second = root.in-second(k, c, m);
+        let count = second ? spilled : root.listed(c, m) - spilled;
+        let place = root.listed-before(c, root.rank-in(k, m), m)
+            - (root.right(c) ? (second ? 0 : spilled) : (second ? root.column-fits(c, m) : 0));
+        root.top(c) ? root.band-y(c, m) + place * root.step : root.bottom-y - (count - 1 - place) * root.step
+    }
+
     // Bubble k's place in the layout.
     pure function lay-x(k: int, m: int) -> length {
         let c = root.corner-in(k, m);
         let before = root.row-before(c, root.rank-in(k, m), m);
-        root.column(c, m) ? (root.right(c) ? root.column-end(m) - root.w(k) : root.column-start(m))
+        let inward = root.column(c, m) && root.in-second(k, c, m) ? root.second-offset(c, m) : 0;
+        root.column(c, m) ? (root.right(c) ? root.column-end(m) - inward - root.w(k) : root.column-start(m) + inward)
             : root.right(c) ? root.band-e(c, m) - root.row-width(c, m) + before
             : root.band-s(c, m) + before
     }
     pure function lay-y(k: int, m: int) -> length {
         let c = root.corner-in(k, m);
-        let before = root.column-before(c, root.rank-in(k, m), m);
-        !root.column(c, m) ? root.band-y(c, m)
-            : root.top(c) ? root.band-y(c, m) + before
-            : root.bottom-y + root.high - root.column-height(c, m) + before
+        root.column(c, m) ? root.column-y(k, c, m) : root.band-y(c, m)
     }
     // Where bubble k goes along its edge: an unpinned bubble keeps its place with every bubble, so
     // it only slides up or down; a pinned one closes up once the others are gone. A bubble that
@@ -964,8 +1004,10 @@ export component InfoBubbles inherits Rectangle {
     // What corner c's bubbles cover.
     pure function extent(c: int, m: int) -> NoticeBox {
         let in-column = root.column(c, m);
-        let w = in-column ? root.widest(c, m) : root.row-width(c, m);
-        let h = w <= 0 ? 0 : in-column ? root.column-height(c, m) : root.high;
+        let spilled = root.spilled(c, m);
+        let w = !in-column ? root.row-width(c, m) : spilled == 0 ? root.widest(c, m)
+            : root.second-offset(c, m) + root.column-width(true, c, m);
+        let h = w <= 0 ? 0 : in-column ? (root.listed(c, m) - spilled) * root.step - root.gap : root.high;
         {
             x: in-column ? (root.right(c) ? root.column-end(m) - w : root.column-start(m))
                 : root.right(c) ? root.band-e(c, m) - w : root.band-s(c, m),
@@ -1006,10 +1048,20 @@ export component InfoBubbles inherits Rectangle {
     pure function other(k: int, c: int, m: int) -> bool {
         k != root.dragged && root.counted(k, c, m)
     }
-    // It lies past the pointer: its center is right of it in a row, below it in a column.
+    // The pointer is over corner c's second column.
+    pure function aims-second(c: int, m: int) -> bool {
+        let inward = root.second-offset(c, m) - root.gap / 2;
+        root.spilled(c, m) > 0 && (root.right(c) ? root.drag-px < root.column-end(m) - inward
+            : root.drag-px > root.column-start(m) + inward)
+    }
+    // It lies past the pointer: its center is right of it in a row, below it in a column, or it is in
+    // the column after the pointer's.
     pure function past(k: int, c: int, m: int) -> bool {
-        root.other(k, c, m) && (root.column(c, m) ? root.lay-y(k, m) + root.high / 2 >= root.drag-py
-            : root.lay-x(k, m) + root.w(k) / 2 >= root.drag-px)
+        let second = root.in-second(k, c, m);
+        let aimed = root.aims-second(c, m);
+        root.other(k, c, m) && (!root.column(c, m) ? root.lay-x(k, m) + root.w(k) / 2 >= root.drag-px
+            : second == aimed ? root.lay-y(k, m) + root.high / 2 >= root.drag-py
+            : root.right(c) ? aimed : second)
     }
     pure function past-rank(k: int, c: int, m: int) -> int {
         root.past(k, c, m) ? root.bubble-rank[k] : 1000

@@ -301,7 +301,9 @@ controls hidden.
   (maintainer, 2026-11-23).
 - **FR-017**: Bubbles in a corner MUST lay out like today's row (spec #3 FR-002a): a row from
   the corner along the bottom or top edge, fitting between the docks; a column when the row does
-  not fit. A top corner's row never goes under the toolbar: when there is no room beside it, the
+  not fit, and a second column beside it, towards the middle, for the bubbles that do not fit in the
+  first without reaching the toolbar, read from left to right (maintainer, 2026-12-16: five bubbles at
+  640 × 360). A top corner's row never goes under the toolbar: when there is no room beside it, the
   row goes below the toolbar. Bubbles slide, never fade, as in the stack spike (maintainer,
   2026-11-25): when the controls hide, the unpinned bubbles slide out past the nearest edge (a top
   corner's up, a bottom corner's down), each keeping its place along the edge, and then the pinned
