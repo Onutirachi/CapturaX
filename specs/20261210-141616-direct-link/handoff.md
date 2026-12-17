@@ -30,9 +30,25 @@ maintainer's go and committed. The rest of the comparison went to a new spec (ha
 branch stacked on this one). US3 started: T053 (the UPnP messages, pure)
 T054 (the client and the fake router), T055 (the live's router openings), T056 (the IPv4 states), T057 (the IPv6 link), T058 (the password), T059 (the viewer limit), T090 (the limits for
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
-2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. T075 (docs) is done. T076 (the long runs): the Windows half passed. Next here: its CachyOS half, the ezcap moved there.
+2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. T075 (docs) is done. T076 (the long runs): the Windows half passed; its CachyOS half waits for the ezcap there. T077 (browsers and look) is started: the page and the app at 640 × 360 are checked, with one item open (the bubbles' column); the phones are not.
 
-## Done in this session (2026-12-16, T076's Windows half)
+## Done in this session (2026-12-16, T077 started)
+
+- The page plays in Chrome, Edge and Firefox on Windows and Firefox on CachyOS, with sound after the click; its
+  look is checked (measurements/acceptance.md "Browsers and the page's look").
+- Fixed: the page's settings cut **Video shadow** at 640 to 766 px and under 388 px wide (viewer/style.css;
+  FR-027 changed: compact under 800 × 520, as the app). Viewer and `capturax-live` tests pass.
+- The app at 640 × 360: three faults fixed (popovers under the bubbles, settings categories that did not scroll, the
+  LIVE bubble's eye), the first two in parts shared with Record and the settings (acceptance.md "The app at 640 × 360").
+  fmt, clippy and `cargo test --workspace` pass on Windows; built and run on CachyOS.
+- **To decide (maintainer)**: five bubbles in one corner do not fit at 640 × 360 and cover the toolbar. Proposed: a
+  second column beside the first when one does not fit.
+- **Left**: Chrome and Edge on Linux (not installed on CachyOS); the iPhone and the Android phone; on Windows, Go
+  live with a closed window and the PC's sleep during a live.
+- `~/capx/t055src` on CachyOS has this session's changed files, but not c2aa14d.
+- `~/capx/t055.sh` deletes the app's log and restarts the simulated camera each time it is sourced.
+
+## Done in the session before (2026-12-16, T076's Windows half)
 
 - Passed: SC-001's preview part (PS5, measurements/latency.md), SC-002 and SC-010 (measurements/acceptance.md "The
   long run on Windows").

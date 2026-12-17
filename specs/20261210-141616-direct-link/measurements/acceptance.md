@@ -739,3 +739,18 @@ The look, with the fix, from screenshots at 1280 × 720, 640 × 360, 360 × 740 
 the popovers, the settings and the theme menu in Chrome, Edge and Firefox on Windows, each theme and language
 seen; the password, "Open in another tab" and "Live ended" screens in Edge, at 640 × 360 and 360 × 740.
 The viewer's own theme and **Reset** work. Firefox on CachyOS ran before the fix.
+
+## The app at 640 × 360 (T077, 2026-12-16, by the agent on CachyOS; one item open)
+
+Real clicks and keys (simulated 1080p60 device), from screenshots in Portuguese dark and English light, the fixes
+also in Portuguese light and English dark (`target/t077/`: all.sh, fix.sh, str.sh). Right as they were: the Stream panel's
+four categories, idle and live, and the Hotkeys rows. Found:
+
+| Found | State |
+|---|---|
+| The bubbles covered the Live and Record popovers and took their clicks (Go live did nothing) | fixed: the dock is over the bubbles while its popover is open (main.slint) |
+| The settings' categories did not scroll: **Streaming** and **About** were out of the panel | fixed: they scroll by wheel, and the keyboard's focus brings its category into view (panel-shell.slint) |
+| The LIVE bubble's eye was hard to see in the light theme | fixed: the color of the bubble's text (info-bubbles.slint) |
+| During a live the fifth bubble of the right column covers the toolbar's audio select (preview extras, User Story 3's scenario 6) | **open**: five do not fit under the toolbar at this height; the maintainer decides how |
+
+Not seen: the LIVE bubble's menu and the Stream panel's Screen or window tab at this size.

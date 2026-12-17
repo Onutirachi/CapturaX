@@ -496,6 +496,8 @@ export component AppWindow inherits Window {
             y: chrome.left-top;
             width: left-dock.width;
             height: left-dock.height;
+            // Over the bubbles while a popover is open: in a small window they stand where it opens.
+            z: ambient-button.open || volume-button.open ? 1 : 0;
 
             left-dock := Dock {
                 fullscreen-button := IconButton {
@@ -577,6 +579,8 @@ export component AppWindow inherits Window {
             y: chrome.right-top;
             width: right-dock.width;
             height: right-dock.height;
+            // As the left dock's.
+            z: record-button.open || live-button.open ? 1 : 0;
 
             right-dock := Dock {
                 preview-button := IconButton {

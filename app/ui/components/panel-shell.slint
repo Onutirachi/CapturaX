@@ -4,7 +4,8 @@
 // layout); `PanelShell` is the raised panel: a column on the base tone runs its full height with
 // the panel's icon and title at its top, then the categories with their icons; the panel's
 // content (its children) fills the rest, the close control at its top right. In the compact
-// layout the column keeps only the icons, names in tooltips. Esc is read by Rust
+// layout the column keeps only the icons, names in tooltips. Categories that do not fit the panel's
+// height scroll under the title. Esc is read by Rust
 // (`frame::escape`).
 import { Theme } from "../theme.slint";
 import { Tooltips, Side } from "tooltip.slint";
@@ -23,6 +24,7 @@ component CategoryItem inherits Rectangle {
     in property <bool> compact;
     // An orange dot: at the right, compact at the icon's corner.
     in property <bool> marked;
+    out property <bool> has-focus: focus.has-focus;
     callback chosen();
 
     // Created with the panel or when the layout switches: the chosen category takes the focus, so
@@ -197,10 +199,11 @@ export component PanelShell inherits Raised {
         border-bottom-left-radius: root.radius;
         background: Theme.c.base;
 
-        VerticalLayout {
-            padding: root.nav-pad;
-            spacing: 4px;
-            alignment: start;
+        title-row := VerticalLayout {
+            x: root.nav-pad;
+            y: root.nav-pad;
+            width: parent.width - 2 * root.nav-pad;
+            height: self.preferred-height;
 
             // The panel's title; compact, only its icon.
             HorizontalLayout {
@@ -232,14 +235,46 @@ export component PanelShell inherits Raised {
                     accessible-role: none;
                 }
             }
+        }
+
+        // As wide as the column and down to its end, so it does not cut the focus rings.
+        categories := Flickable {
+            property <length> gap: 4px;
+            property <length> step: 44px + self.gap;
+
+            x: 0;
+            y: title-row.y + title-row.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            content-height: max(self.height, root.category-count * self.step + root.nav-pad);
+            // The wheel and touch scroll; a mouse press is a click at once.
+            mouse-drag-pan-enabled: false;
+
+            // Scrolls the category fully into view.
+            function reveal(index: int) {
+                self.content-y = clamp(self.content-y, self.height - (index + 1) * self.step - root.nav-pad, -index * self.step);
+            }
 
             for index in root.category-count: CategoryItem {
+                x: root.nav-pad;
+                y: categories.gap + index * categories.step;
+                width: categories.width - 2 * root.nav-pad;
                 text: root.category-name(index);
                 icon: root.category-icon(index);
                 compact: root.compact;
                 selected: root.category-selected(index);
                 marked: root.category-marked(index);
                 chosen => { root.category-chosen(index); }
+                init => {
+                    if (self.selected) {
+                        categories.reveal(index);
+                    }
+                }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        categories.reveal(index);
+                    }
+                }
             }
         }
     }
