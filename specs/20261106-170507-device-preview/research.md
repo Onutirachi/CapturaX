@@ -207,6 +207,20 @@ marks what was not run.
   capture path to keep; rejected (maintainer, 2026-11-06: no over-engineering for what neither
   the card nor Windows reports). If acceptance shows the heuristic misreads "in use", the Windows
   side drops it and shows the generic Failed state ("Cannot open <name>", **Try again**).
+- **Changed (maintainer, 2026-12-17)**: the Windows rule misread. After a sleep the ezcap was stuck
+  (`0x8007001F` in another program too) and the app said "In use": both causes reach the app as the same
+  `STREAM/FAILED`, flow −5. The 2 s rule goes. After an error on a device still listed and not blocked,
+  the app asks Windows which programs use it (`MFCreateSensorActivityMonitor`, mfsensorgroup.dll): a
+  process other than CapturaX streaming from it → InUse; none, or no answer within 500 ms → Failed. The
+  answer comes in several reports, the first ones may be empty or partial, so one without the device
+  does not decide. Chromium does the same after `MF_E_HW_MFT_FAILED_START_STREAMING`
+  (video_capture_device_mf_win.cc).
+  - Probed on Windows 11 26300: the C920 held through Media Foundation and through Kernel Streaming, and
+    the ezcap held by CapturaX, each reported with the right process within 2 ms; the C920 not reported
+    once released. Not probed: a stuck device (checked at the sleep test) and a DirectShow program (OBS).
+  - Rejected: reading the HRESULT from GStreamer's debug log (a log text, gone in a build without debug),
+    and the code alone (OBS's libdshowcapture takes `0x8007001F` from DirectShow as in use, the very code
+    the stuck ezcap gave).
 
 ## R7. Keeping the GPU awake on Linux
 

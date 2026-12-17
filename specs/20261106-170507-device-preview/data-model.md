@@ -141,7 +141,7 @@ App `preview.rs`. What the video area shows (FR-019); one at a time.
 | `Opening(device)` | the old video fading out, then the backdrop; after 1 s the spinner alone (no text, research R17) | — |
 | `Playing` | video | — |
 | `Blocked(device)` | "Access blocked" · "Desktop app permission is off" (Windows) / "Cannot open /dev/videoN" · "No permission to use the device" (Linux) | Windows: **Open privacy settings**; **Try again** |
-| `InUse(device)` | "In use" · "<name> is being used elsewhere" | **Try again** |
+| `InUse(device)` (only when the system reports another program on it, FR-019) | "In use" · "<name> is being used elsewhere" | **Try again** |
 | `Disconnected(device)` | "<name> disconnected" · "Waiting to reconnect" | opens the device menu (waits for it meanwhile) |
 | `NoSignal(device)` | "No signal" · "No video signal detected" | **Try again**; mode menu stays reachable |
 | `Failed(device)` | "Cannot open <name>" | **Try again** |
@@ -168,6 +168,7 @@ start ─► devices? ── none ─► NoDevices ── added ─► Opening(c
 Playing ── user picks mode / device ─► Opening
 Playing ── window to tray ─► (device closed) ── window shown ─► Opening
 any ── system sleep → wake ─► Opening (same device and mode) ── errors ─► Disconnected ─► Opening when listed again (3 s re-read)
+      30 s after the wake, the next error ─► its own state (InUse │ NoSignal │ Failed), no more tries
 ```
 
 - **Start order (FR-005)**: the last used device if listed; else the most

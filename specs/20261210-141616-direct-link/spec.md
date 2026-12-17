@@ -376,7 +376,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
 - Recording and live run with different sources at the same time: both work (F26).
 - The live starts while the Stream panel has pending invalid choices (a window that closed): the
   start is refused with the notice **Choose source**.
-- The PC sleeps during a live: the live ends with its notice when the PC wakes.
+- The PC sleeps during a live: the live ends with its notice when the PC wakes, shown again in the app
+  if its window had no focus (FR-033).
 - Several viewers open the link at once (a link posted in a group): one join sound each, one after
   another; a leave in the middle takes its turn.
 - Apply with no change actually different (changed and changed back): Apply hides; no restart.
@@ -638,7 +639,10 @@ shown, use the popover; give the live screenshot key the preview's key and press
   "No source to stream" with **Choose source** (the Stream panel on Source); the encoder failed
   "The encoder failed to start" with **Try again**; another error "Live not started: <reason>",
   no button. A live that ends by itself MUST show "Live ended" with the reason: "Window closed",
-  "Source error", "Encoder failure", "Sharing stopped" or "The PC went to sleep".
+  "Source error", "Encoder failure", "Sharing stopped" or "The PC went to sleep". When the window has no
+  focus at that moment, the system notification is easy to miss: the same notice MUST also show in the
+  app, once, when the window next gets focus, unless another live was started meanwhile (maintainer,
+  2026-12-17).
 - **FR-034**: Go live in the popover and the Live key MUST behave the same (FR-032, FR-033).
 - **FR-035**: A live MUST play its own start sound when it begins and its own stop sound when it
   ends (made by the maintainer, distinct from the recording's), whatever started or stopped it,

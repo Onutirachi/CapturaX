@@ -74,6 +74,7 @@ Idle ───────────────────▶ Starting ─�
 | `pending` | per category (Source, Audio, Quality, Access): the saved settings differ from `applied` in that category's fields, volumes excluded (FR-006) |
 | `links` | the three `Link`s (below) |
 | `ended_reason` | why a live ended by itself (FR-033): `WindowClosed`, `SourceError`, `EncoderFailed`, `Sleep`, `SharingStopped` |
+| `ended_unseen` | the end's notice that went out without the window's focus (FR-033): shown in the app at the next focus, then cleared; a new Go live clears it |
 
 Refusals at Go live (FR-033), each with its notice button: `PortInUse` / `PortRefused`
 (**Settings**, Streaming → Port), `NoSource` (**Choose source**), `EncoderFailed` (**Try
