@@ -334,6 +334,13 @@ previewing and watch the cursor; read the presentation statistics in both modes.
   a reconnect.
 - **FR-015**: Measuring the preview (statistics, color range inference)
   MUST NOT add to the frame ready → presented time beyond the app shell's budget.
+- **FR-035** (maintainer, 2026-12-16): While a device's preview
+  plays in a window that is not minimized or in the tray, the app MUST ask the system to keep the displays
+  on: playing with a controller is no mouse or keyboard activity, and the system turned them off in the
+  middle of a game. The request MUST end at once when the preview stops, is hidden (preview extras
+  FR-007) or shows a state (FR-019), when the window is minimized or goes to the tray, and when the app
+  ends, also by a crash; the system's own timeouts then apply again. There is no setting. On a system
+  that refuses the request the preview plays the same, with the refusal in the log.
 
 **Measurement (F7)**
 

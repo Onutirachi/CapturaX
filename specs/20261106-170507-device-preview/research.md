@@ -628,3 +628,18 @@ declared. No GStreamer plugin beyond those the spike used (`mfvideosrc`, `v4l2sr
 - **Alternatives**: the watermark in the UI layer: it would cover the video. A fixed watermark
   image per window size: a new texture on every resize; the mask scaled by the GPU is enough at
   this opacity.
+
+## R19. Displays kept on (FR-035)
+
+- **Decision** (2026-12-16): one guard in the platform layer (`keep_displays_on`), held by the app while a
+  device's video plays in a window on screen; also the device shown by View in preview, not a screen or
+  window of this PC.
+- **Windows**: a power request of the process (`PowerCreateRequest`, `PowerRequestDisplayRequired`), seen in
+  `powercfg /requests`; the system drops it with the process, however it ends.
+- **Linux, Wayland**: an idle inhibitor (`zwp_idle_inhibit_manager_v1`) on the window's surface. winit does
+  not tell whether a window is minimized there; the compositor knows, and heeds the inhibitor only while
+  the window is in sight, so also not on another virtual desktop.
+- **Linux, X11 or no such protocol**: `Inhibit` of `org.freedesktop.ScreenSaver` on a bus connection of its
+  own, which ends it when it closes.
+- **Alternatives**: `SetThreadExecutionState`: tied to a thread, with no reason to show. The bus on
+  Wayland too: it would keep the displays on with the window minimized.

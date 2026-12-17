@@ -155,6 +155,11 @@ impl App {
         self.device_viewed(consumer)
     }
 
+    /// The viewed source of `consumer` is a device with video.
+    pub(super) fn device_plays(&self, consumer: Consumer) -> bool {
+        self.screen_viewed(consumer).is_none() && self.device_viewed(consumer).is_some_and(|v| v.shows == Shows::Video)
+    }
+
     /// `consumer`'s source changed its session or what it shows (a reopen, a minimized window, a
     /// missing source): while it shows, the video thread takes what it shows now, and the video
     /// area, toolbar and bubbles follow.

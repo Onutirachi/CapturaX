@@ -23,6 +23,7 @@ use winit::window::{Window, WindowAttributes};
 pub mod apps;
 pub mod audio;
 pub mod autostart;
+pub mod awake;
 pub mod capture;
 mod dpi_rect;
 pub mod files;

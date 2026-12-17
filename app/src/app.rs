@@ -458,6 +458,8 @@ pub struct App {
     /// fullscreen if it was (research R11).
     window_gone: bool,
     reopen_fullscreen: bool,
+    /// The displays kept on while a device's preview plays on screen (device preview FR-035).
+    awake: Option<platform::DisplayGuard>,
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
     /// What the video area shows and which device is open (data-model.md "Preview state").
@@ -770,6 +772,7 @@ impl App {
             video_started: false,
             window_gone: false,
             reopen_fullscreen: false,
+            awake: None,
             test_video: None,
             // Hidden by the user before: no device opens until shown (preview extras FR-011).
             preview: Preview::with_access(camera_access, preview_hidden),
@@ -976,6 +979,7 @@ impl App {
             self.relist_at = now + RELIST_EVERY;
             self.preview_event(preview::Event::AccessCheck);
         }
+        self.update_awake();
         // The audio input is Blocked: microphone access is read (preview audio data-model.md).
         if let Some(sound) = &mut self.sound
             && sound.controller().watches_access()
@@ -1828,6 +1832,26 @@ impl App {
         self.show_info();
         // The audio state hides behind a video state (FR-018).
         self.show_audio();
+        self.update_awake();
+    }
+
+    /// Keeps the displays on while a device's video plays in a window on screen, and only then
+    /// (device preview FR-035): also the device of a recording or a live shown by View in preview,
+    /// not a screen or window, which is this PC's own.
+    fn update_awake(&mut self) {
+        let playing = match self.viewing {
+            Some(consumer) => self.device_plays(consumer),
+            None => self.preview.state() == PreviewState::Playing,
+        };
+        let window = self.window.as_ref().filter(|w| playing && on_screen(w));
+        match window {
+            Some(window) if self.awake.is_none() => {
+                self.awake = Some(platform::keep_displays_on(window));
+                log::info!("displays kept on");
+            }
+            None if self.awake.take().is_some() => log::info!("displays left to the system"),
+            _ => {}
+        }
     }
 
     /// Shows the info bubbles (FR-016) while a device plays: its name and mode, and the frame rate
@@ -2016,6 +2040,7 @@ impl App {
         };
         window.set_visible(false);
         self.inbox.set_shown(false);
+        self.update_awake();
         if let Some(video) = &self.video {
             video.set_visible(false);
         }
@@ -2039,6 +2064,8 @@ impl App {
         }
         self.snap = None;
         self.snap_button = None;
+        // It holds the window's surface.
+        self.awake = None;
         self.window = None;
         drop(window);
         self.monitor = None;
@@ -2243,11 +2270,11 @@ impl App {
 
     /// Tells the video thread whether the window is on screen, for Follow the monitor (research
     /// R9). Where the system does not say, it counts as on screen.
-    fn update_shown(&self) {
+    fn update_shown(&mut self) {
         if let Some(w) = &self.window {
-            self.inbox
-                .set_shown(w.is_visible() != Some(false) && w.is_minimized() != Some(true));
+            self.inbox.set_shown(on_screen(w));
         }
+        self.update_awake();
     }
 
     /// Reads the refresh interval of the monitor the window is on, when it is another monitor:
@@ -3083,6 +3110,12 @@ fn describe(m: &MonitorHandle) -> placement::Monitor {
     }
 }
 
+/// The window is neither hidden nor minimized; where the system does not say (minimized on
+/// Wayland), it counts as on screen.
+fn on_screen(window: &Window) -> bool {
+    window.is_visible() != Some(false) && window.is_minimized() != Some(true)
+}
+
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -3828,6 +3861,7 @@ impl ApplicationHandler<UserEvent> for App {
         // monitor; the video thread holds the surface, so it stops while the window still exists;
         // then the settings are flushed and the window destroyed. An audio thread still alive
         // ends with the process (`main` exits with `std::process::exit`).
+        self.awake = None;
         self.close_session();
         self.drop_recordings();
         self.drop_lives();

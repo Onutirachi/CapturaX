@@ -758,3 +758,17 @@ corner, all pinned with the controls hidden (top right), and a bubble dragged fr
 order saved).
 
 Not seen: the LIVE bubble's menu and the Stream panel's Screen or window tab at this size.
+
+## Displays kept on (device preview FR-035, 2026-12-16, by the agent on CachyOS)
+
+KDE set to turn the display off after 30 s; the display's state read from the kernel 20, 40 and 55 s after the last
+input (`target/t077/dpms.sh`, `dpms2.sh`), Wayland, simulated 1080p60 device:
+
+| Case | The display |
+|---|---|
+| No app; the window minimized; the preview hidden; the app killed (`kill -9`) | off by 40 s |
+| The preview playing; the window restored | on |
+
+X11 (the app through XWayland, `x11.sh`): KDE lists the app's request while it plays, and not while it is minimized or
+after it is killed. Windows (the maintainer, the PS5 playing, the display timeout at 15 min): the displays stayed on; by the log the
+request was held for 38 min without a break. The displays going off with the window minimized was not checked there.

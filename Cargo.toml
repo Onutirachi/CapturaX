@@ -60,7 +60,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_System_Performance",
     "Win32_System_Pipes",
+    "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
@@ -104,7 +106,8 @@ libloading = "0.8"
 # research R15); already compiled through winit
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# `unstable`: the idle inhibitor (spec 20261106-170507-device-preview, research R19)
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 # Screenshot (spec 20261121-134830-screenshot, research R15), both already compiled through Slint
 # and winit: the clipboard image (R4) and the global hotkeys on X11 (R9)
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }

@@ -54,6 +54,9 @@ pub use activation::raise_window;
 mod gpu;
 pub use gpu::{PerformanceGuard, gpu_performance};
 
+mod awake;
+pub use awake::{DisplayGuard, keep_displays_on};
+
 mod notify;
 pub use notify::{Notice, NoticeIcon, init_notifications, notify};
 

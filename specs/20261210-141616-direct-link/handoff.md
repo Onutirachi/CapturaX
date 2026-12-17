@@ -45,9 +45,10 @@ viewers behind one router), T091 (one tab per browser) and T060 (port held by an
   info-bubbles.slint `column-fits`, `in-second`, `column-y`.
 - The Windows PC ran on the High performance plan from 2026-11-14 to 2026-12-16 (FL Studio set it), T076 included; it is
   now on Balanced, the maintainer's choice. Repeat one short latency run (5 min) on it with the next Windows checks.
-- **Asked by the maintainer, not specified**: Windows turns the displays off after 15 min without mouse or keyboard
-  while the preview is in use; the app asks no system to keep them on. Proposed: keep them on while the preview
-  plays in a visible window. It needs its place in a spec (preview) and the maintainer's approval.
+- **The displays stay on while a device's preview plays on screen** (device preview FR-035, research R19, approved by
+  the maintainer): platform `keep_displays_on`, app.rs `update_awake`. fmt, clippy and `cargo test --workspace` pass on Windows; on
+  CachyOS checked with a 30 s timeout (acceptance.md "Displays kept on"). On Windows accepted by the maintainer with the
+  PS5 playing (38 min, the timeout at 15).
 - **Left**: Chrome and Edge on Linux (not installed on CachyOS); the iPhone and the Android phone; on Windows, Go
   live with a closed window and the PC's sleep during a live.
 - `~/capx/t055src` on CachyOS has this session's changed files, but not c2aa14d.
