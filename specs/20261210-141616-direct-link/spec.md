@@ -592,8 +592,10 @@ shown, use the popover; give the live screenshot key the preview's key and press
   **Settings** opens the app's centered panel (at most 760 × 520, 24 px from the edges, a scrim
   behind, a click on it or Esc closes) with its title, one category **Video** (`device_tv`) and the
   rows **Theme** (a select), **Video background** and **Video shadow** (segmented), **Watermark** (a
-  switch) and **Live look** (**Reset**), with the app's row hover; on a screen narrower than 640 px
-  the compact panel (8 px from the edges, the category as an icon, each label above its control).
+  switch) and **Live look** (**Reset**), with the app's row hover; on a screen narrower than 800 px or
+  lower than 520 px, as in the app, the compact panel (8 px from the edges, the category as an
+  icon), and narrower than 640 px each label above its control; no row is cut or scrolls sideways,
+  down to 320 px wide.
   The ambient light MUST be the app's (F9; preview extras FR-002): the 32 × 18 field eased toward
   each frame (τ 150 ms), blurred, saturated and lifted as the app's, with the dock's intensity;
   its choice and intensity are kept in the browser, on at full intensity until the viewer chooses

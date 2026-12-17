@@ -801,9 +801,9 @@ body[data-rays="off"] .rays {
   cursor: pointer;
 }
 
-/* The compact panel under 640 px: 8 px from the edges, the category as an icon, each label above
-   its control. */
-@media (max-width: 639px) {
+/* The compact panel, where the app's own is (under 800 × 520): 8 px from the edges, the category as
+   an icon. */
+@media (max-width: 799px), (max-height: 519px) {
   .panel {
     --margin: 8px;
   }
@@ -824,7 +824,11 @@ body[data-rays="off"] .rays {
     justify-content: center;
     padding: 0;
   }
+}
 
+/* Under 640 px also each label above its control; a long segment breaks into two lines where the
+   three do not fit. */
+@media (max-width: 639px) {
   .row {
     flex-direction: column;
     align-items: flex-start;
@@ -833,9 +837,15 @@ body[data-rays="off"] .rays {
     padding: 12px;
   }
 
+  .segmented {
+    max-width: 100%;
+  }
+
   .segmented button {
-    padding: 0 8px;
+    padding: 0 6px;
     font-size: 13px;
+    line-height: 16px;
+    white-space: normal;
   }
 
   .menu {

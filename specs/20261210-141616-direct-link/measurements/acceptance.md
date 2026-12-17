@@ -712,3 +712,30 @@ what the phone, the speakers and Chrome add:
 - The stream sent at that moment, saved with curl: −33 ms. So the page adds −2 to −10 ms, within the method's error.
 - After 30 min the page was not filmed: the −38 ms of the stream then puts it at about −40 to −48 ms.
 - The start changes with each live: −15 ms in the long run, −35 ms in this one.
+
+## Browsers and the page's look (T077, SC-009, 2026-12-16, by the agent; not finished)
+
+The live: the app on CachyOS (simulated 1080p60 device, a tone in System, NVENC). Headless browsers with
+no autoplay flag, through an SSH tunnel from Windows, on simulated mouse clicks (`target/t077/page.mjs`):
+
+| Browser | Plays, muted | Sound after the speaker's click | Frames in 5 s |
+|---|---|---|---|
+| Chrome 159, Windows | yes | yes | 60 fps |
+| Edge 159, Windows | yes | yes | 60 fps |
+| Firefox 162, Windows | yes | yes | 60 fps |
+| Firefox 162, CachyOS | yes | yes | 60 fps |
+| Chrome and Edge, Linux | not run: not installed there | | |
+| Safari on the iPhone, Chrome on Android | not run | | |
+
+"Sound" is the level of the page's own audio track with the element unmuted, not heard by anyone.
+
+**Found and fixed** (viewer/style.css, FR-027): in the page's settings **Video shadow** was cut and the
+rows scrolled sideways from 640 to 766 px wide in Portuguese (698 in English) and under 388 px (344 in
+English), phones 360 px wide included. The panel is now compact where the app's is (under 800 × 520), and a
+long segment breaks into two lines. Every width from 320 to 900 px fits, at 360 and 720 px high, in both
+languages (headless Edge, `fit.mjs`).
+
+The look, with the fix, from screenshots at 1280 × 720, 640 × 360, 360 × 740 and 780 × 390: the dock,
+the popovers, the settings and the theme menu in Chrome, Edge and Firefox on Windows, each theme and language
+seen; the password, "Open in another tab" and "Live ended" screens in Edge, at 640 × 360 and 360 × 740.
+The viewer's own theme and **Reset** work. Firefox on CachyOS ran before the fix.
