@@ -72,6 +72,8 @@ const TICK: Duration = Duration::from_secs(1);
 /// A tick this much later than due, by the wall clock, means the system slept: the process does
 /// not run meanwhile, and on Linux `Instant` does not count the suspended time.
 const WAKE_GAP: Duration = Duration::from_secs(10);
+/// How long after a wake a device that does not open is tried again (device preview FR-014).
+const WAKE_TRIES: Duration = Duration::from_secs(30);
 /// How often the device list is read again while the preview waits for a device (research R1).
 const RELIST_EVERY: Duration = Duration::from_secs(3);
 
@@ -506,6 +508,8 @@ pub struct App {
     picking_folder: bool,
     /// The next 3 s re-read while the preview waits for a device.
     relist_at: Instant,
+    /// When a wake's reopening tries end ([`WAKE_TRIES`]).
+    wake_over_at: Option<Instant>,
     /// When microphone access is read next while the audio input is Blocked.
     audio_access_at: Instant,
     /// The capture sessions, shared by the preview and the recording (recording research R1).
@@ -578,6 +582,8 @@ pub struct App {
     /// The last event notice shown in the app, its text redone on a language switch, and the
     /// number that shows each one.
     event_notice: Option<EventNotice>,
+    /// A live's end the window had no focus to show (direct link FR-033).
+    unseen_end: crate::notices::UnseenEnd,
     event_notice_serial: i32,
     /// The preview's sound; None with `--no-audio` or the test video.
     sound: Option<Sound>,
@@ -750,6 +756,7 @@ impl App {
                 context: Box::new(|| capture::ErrorContext {
                     windows: platform::IS_WINDOWS,
                     access: Box::new(camera_access),
+                    used_by_others: Box::new(platform::camera_used_by_others),
                 }),
                 on_frame: Arc::new(move |frame| inbox.send_frame(frame)),
                 on_event: Arc::new(move |session, event| {
@@ -765,6 +772,7 @@ impl App {
             notices: Notices::default(),
             focused: false,
             event_notice: None,
+            unseen_end: Default::default(),
             event_notice_serial: 0,
             window: None,
             video: None,
@@ -797,6 +805,7 @@ impl App {
             picking_folder: false,
             tick_wall: None,
             relist_at: Instant::now(),
+            wake_over_at: None,
             audio_access_at: Instant::now(),
             screens: crate::screens::Hub::new(screen_sessions::ScreenSessions::new(sender.clone(), sources.numbers())),
             sources,
@@ -957,7 +966,11 @@ impl App {
         self.live_event(crate::live::Event::Tick);
         if since > WAKE_GAP {
             log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
+            self.wake_over_at = Some(now + WAKE_TRIES);
             self.preview_event(preview::Event::Resumed);
+        }
+        if self.wake_over_at.take_if(|at| now >= *at).is_some() {
+            self.preview_event(preview::Event::WakeOver);
         }
         if self.preview.waiting() && now >= self.relist_at {
             self.relist_at = now + RELIST_EVERY;
@@ -3598,6 +3611,9 @@ impl ApplicationHandler<UserEvent> for App {
                 // Where minimizing cannot be read (Wayland), focus is the sign the window is back.
                 if focused {
                     self.update_shown();
+                    if let Some(reason) = self.unseen_end.focused() {
+                        self.event_notice(EventNotice::LiveEnded(reason));
+                    }
                 } else if let Some(hotkeys) = &mut self.hotkeys
                     && hotkeys.recording().is_some()
                 {

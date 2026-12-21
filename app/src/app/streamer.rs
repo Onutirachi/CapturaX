@@ -554,7 +554,10 @@ impl App {
                     port: self.lives.port,
                 });
             }
-            Command::StartServer => return Some(self.start_server()),
+            Command::StartServer => {
+                self.unseen_end.started();
+                return Some(self.start_server());
+            }
             Command::OpenSources => {
                 if self.lives.running.is_some() {
                     self.attach_live_sources();
@@ -583,7 +586,10 @@ impl App {
             Command::StopServer => self.stop_server(),
             Command::Release => self.release_live(),
             Command::ShowStatus => self.show_live(),
-            Command::ShowEnded(reason) => self.event_notice(EventNotice::LiveEnded(reason)),
+            Command::ShowEnded(reason) => {
+                self.unseen_end.ended(reason, self.focused);
+                self.event_notice(EventNotice::LiveEnded(reason));
+            }
             Command::OpenPanel => {
                 self.ui.app.set_stream_open(true);
                 self.lives.show_window = true;

@@ -30,7 +30,7 @@ windows-sys = { workspace = true, features = [
 ] }
 # Screens and windows through Windows Graphics Capture, the display paths, and the process tree
 # for the per-app audio of the recording (spec 20261126-171330-recording, research R7, R10, R20,
-# R21)
+# R21); which programs use a camera (spec 20261106-170507-device-preview, research R6)
 windows = { workspace = true, features = [
     "Foundation_Metadata",
     "Graphics_Capture",
@@ -41,8 +41,10 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",

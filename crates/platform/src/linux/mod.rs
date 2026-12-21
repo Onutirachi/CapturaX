@@ -15,6 +15,7 @@ pub mod apps;
 pub mod audio;
 pub mod autostart;
 pub mod awake;
+pub mod camera;
 pub mod capture;
 pub use capture::thumbnails;
 mod desktop_entry;

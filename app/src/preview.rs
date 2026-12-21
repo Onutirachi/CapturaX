@@ -44,6 +44,8 @@ pub enum Event {
     /// The system woke from sleep: the open device opens again as after a reconnect (FR-014), and
     /// so does the device of an error state (its error came before the wake was noticed).
     Resumed,
+    /// 30 s after the wake (FR-014): a device that still does not open is not tried again by itself.
+    WakeOver,
     /// A session's event, tagged with its session number.
     Session {
         session: u64,
@@ -85,6 +87,7 @@ impl Event {
                 devices.len()
             ),
             Self::Resumed => "woke from sleep".into(),
+            Self::WakeOver => "the time to reopen after the wake is over".into(),
             Self::Session { session, event } => format!("session {session}: {event:?}"),
             Self::ChooseDevice(id) => format!("{id} chosen"),
             Self::ChooseMode(choice) => format!("mode {choice} chosen"),
@@ -227,7 +230,8 @@ pub struct Preview {
     resume: Option<Again>,
     /// The device of an error or disconnected state: Try again, or its return, opens it again.
     again: Option<Again>,
-    /// The device was opened again after a wake: until it plays, its errors are a disconnect.
+    /// The device was opened again after a wake: until it plays, or the app says the time is over
+    /// ([`Event::WakeOver`]), its errors are a disconnect.
     woke: bool,
     access: AccessReader,
     /// Camera access read off since the blocked state showed: access read on then reopens once.
@@ -516,6 +520,8 @@ impl Preview {
                     self.reopen(settings, &mut out);
                 }
             }
+            // A device waited for now is opened once more when listed; its error then shows.
+            Event::WakeOver => self.woke = false,
             Event::Session { session, event } => self.session_event(session, event, &mut out),
             Event::ChooseDevice(id) if self.preview_hidden => {
                 // Hidden or not, the choice is the same (preview extras FR-010a): it becomes the
@@ -1966,6 +1972,53 @@ mod tests {
         assert_eq!(p.state(), PreviewState::Playing);
         // Playing again: errors map as usual.
         p.handle(error(again.2, DeviceError::Failed("x".into())), &settings);
+        assert_eq!(p.state(), PreviewState::Failed("card".into()));
+    }
+
+    #[test]
+    fn a_device_stuck_after_a_wake_shows_its_error_when_the_time_is_over() {
+        for (why, state) in [
+            (DeviceError::Failed("x".into()), PreviewState::Failed("card".into())),
+            (DeviceError::InUse, PreviewState::InUse("card".into())),
+            (DeviceError::NoSignal, PreviewState::NoSignal("card".into())),
+        ] {
+            let settings = Settings::default();
+            let mut p = Preview::new();
+            playing_720(&mut p, &settings, vec![card()]);
+            let mut session = opened(&p.handle(Event::Resumed, &settings)).unwrap().2;
+            // Within the time: tried again each time it is read in the list.
+            for _ in 0..3 {
+                p.handle(error(session, why.clone()), &settings);
+                assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
+                session = opened(&p.handle(relisted(vec![card()], true), &settings)).unwrap().2;
+            }
+            // Over while it opens: the error shows and nothing tries again.
+            p.handle(Event::WakeOver, &settings);
+            p.handle(error(session, why), &settings);
+            assert_eq!(p.state(), state);
+            assert!(!p.waiting());
+            assert!(opened(&p.handle(relisted(vec![card()], true), &settings)).is_none());
+            // Try again opens it; leaving the list and coming back does too.
+            let session = opened(&p.handle(Event::TryAgain, &settings)).unwrap().2;
+            p.handle(error(session, DeviceError::Failed("x".into())), &settings);
+            p.handle(removed("card"), &settings);
+            assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
+            let (_, mode, _) = opened(&p.handle(added(card()), &settings)).unwrap();
+            assert_eq!(mode, self::mode(1280, 720, 60));
+        }
+    }
+
+    #[test]
+    fn a_device_waited_for_when_the_wake_time_is_over_is_tried_once_more() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        playing_720(&mut p, &settings, vec![card()]);
+        let session = opened(&p.handle(Event::Resumed, &settings)).unwrap().2;
+        p.handle(error(session, DeviceError::Failed("x".into())), &settings);
+        p.handle(Event::WakeOver, &settings);
+        assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
+        let session = opened(&p.handle(relisted(vec![card()], true), &settings)).unwrap().2;
+        p.handle(error(session, DeviceError::Failed("x".into())), &settings);
         assert_eq!(p.state(), PreviewState::Failed("card".into()));
     }
 

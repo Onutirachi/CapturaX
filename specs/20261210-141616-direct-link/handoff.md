@@ -1,38 +1,36 @@
 # Handoff: Direct Link Live
 
-**Updated**: 2026-12-17 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
+**Updated**: 2026-12-21 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261210-141616-direct-link`
 
 What was done in each session is in `git log`, [tasks.md](tasks.md) and [measurements/](measurements/).
 The old session notes are in [handoff-history.md](handoff-history.md): search it, do not read it whole.
 
 ## State
 
-User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Everything up to 6ad85dd is committed,
-nothing is pushed. Open tasks: T052, T076 (CachyOS half), T077, T078; T089 is an idea, not approved.
+User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Everything is committed (T093 and the
+AGENTS.md rule "Look for a proven solution before making one" included), nothing is pushed. Open tasks: T052,
+T076 (CachyOS half), T077 (the phones), T078; T089 is an idea, not approved.
 
-## Last session (2026-12-17, T077 on Windows)
+## Last session (2026-12-21, T093 checked with the maintainer)
 
-- Go live with a chosen window that closed: passed ("No source to stream", **Choose source**).
-- The PC's sleep during a live (28 s, S3): the live ended with the right reason, but two faults showed:
-  1. The notice went out as a system notification about 5 s after the wake (the window had no focus) and
-     the maintainer did not see it. Windows kept it in the notification center.
-  2. The ezcap did not come back. The card or its driver was stuck, not CapturaX: another program got
-     `0x8007001f` too, while the C920 worked. `woke` (app/src/preview.rs) makes every error after a wake a
-     "Disconnected", so the app opened it again every 5 s without end. Opened again, the app said
-     "in use", which was false.
-- Restarting the card's own controller brought it back without opening the PC (the app reconnected by
-  itself): as administrator, `pnputil /restart-device` on `PCI\VEN_1B73&DEV_1100…`.
-- A device really in use gives another code, `0xc00d3704`. Both reach the app as the same GStreamer
-  error; whether the app can read the code is not checked.
-- None of this is in measurements/acceptance.md yet.
+- T093 passed on Windows (measurements/acceptance.md "After a wake, and "In use""): "In use" with OBS
+  holding the ezcap and **Try again** after OBS closed; the live's end shown in the app at the next focus;
+  after a wake the stuck ezcap shows "Cannot open" with **Try again** after about 35 s, never "In use".
+- The ezcap sticks after **every** real sleep, with the app, with OBS, or with nothing open (GStreamer tests
+  without the app, same file). Outside CapturaX, not worked around. Only `pnputil /restart-device` on
+  `PCI\VEN_1B73&DEV_1100…` (as administrator) brings it back; the first open right after may fail.
+- A sleep that only turns the displays off: Logitech G HUB's agent, stuck while closing, held an away mode
+  request (`powercfg /requests` as administrator). Stopping `lghub_agent.exe` freed it; it made the first
+  OBS sleep look like a success.
+- What T093 built (2026-12-17): `Event::WakeOver` (app/src/preview.rs) and `WAKE_TRIES` (app/src/app.rs),
+  about 35 s of tries in all; the Windows "In use" query (crates/platform/src/windows/camera.rs, device
+  preview research R6; by hand `cargo run -p capturax-platform --example camera_use -- "mf:<symbolic link>"`);
+  `UnseenEnd` (app/src/notices.rs). Clippy and every test pass on Windows and CachyOS.
 
 ## Open questions
 
 For the maintainer:
 
-- **After a wake** (proposed, not approved; device preview's and this spec change first): stop trying after
-  30 s and show the error with **Try again**; show the live's end in the app too once it has focus; do
-  not say "in use" when the device is not working.
 - **A webcam with no Resolution or FPS chosen** streams in its largest mode even at 2 fps (the C920:
   2304×1536), and at 480p in 5 fps (`live::open_mode`, `stream_panel::largest_mode`, FR-010).
 - T089: the page remembers the viewer's sound. Needs their go and a change to FR-027.
@@ -104,8 +102,8 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
 
 ## Next step
 
-1. The maintainer decides on the changes after a wake (above); specs first, then the code, then the sleep
-   test again. Record both edge cases in measurements/acceptance.md.
+1. Every test (T052, T076, T077, the CachyOS part and the iPhone included) runs before the merge; none is
+   left pending (maintainer, 2026-12-17).
 2. T077: the Android phone (Chrome); the iPhone when it is available, with T052 (look also at the key frames'
    quality, T087, and the delay: a chunk may take one frame more than 100 ms). Chrome and Edge on Linux
    are not installed there.
@@ -119,7 +117,10 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
    recording, live, screenshot, hotkeys, tray) owns its state and follows `handle(event) -> Vec<Command>`,
    its logic pure and tested. They do not know Rust or Slint: the agent makes the technical choices and
    explains each decision in plain words, with a recommendation. No guide for people for now. A diagnosis comes first;
-   no code before the spec is approved.
+   no code before the spec is approved. The review also takes each technique in use (capture, audio,
+   encoding, the live's server and page, the platform code) and searches how similar open source programs
+   and the systems' own APIs do it: is ours correct, is there a more robust one? Findings with their
+   sources go in research.md (maintainer, 2026-12-17; the same for the reviews in the specs after it).
 6. Also asked by the maintainer (2026-12-17): a working design system (tokens, reusable elements, rules), since each
    new panel brings its own one-off pieces. Recommended: its own spec, before the fixes of roadmap #17, which
    then use it. Counted that day in app/ui: one `Select` (12 uses, fine); buttons in `ActionButton`,

@@ -217,7 +217,11 @@ marks what was not run.
   (video_capture_device_mf_win.cc).
   - Probed on Windows 11 26300: the C920 held through Media Foundation and through Kernel Streaming, and
     the ezcap held by CapturaX, each reported with the right process within 2 ms; the C920 not reported
-    once released. Not probed: a stuck device (checked at the sleep test) and a DirectShow program (OBS).
+    once released. A device nobody uses takes the whole 500 ms. Media Foundation must be started first
+    (`MFStartup`), or the monitor fails with `MF_E_SHUTDOWN`; both libraries are loaded when asked, so the
+    app still starts on a Windows without the media features. Checked in the app on 2026-12-21 (direct link
+    acceptance.md "After a wake"): the ezcap held by OBS (DirectShow) gives "In use"; the ezcap stuck after a
+    wake, held by nobody, gives "Cannot open", not "In use".
   - Rejected: reading the HRESULT from GStreamer's debug log (a log text, gone in a build without debug),
     and the code alone (OBS's libdshowcapture takes `0x8007001F` from DirectShow as in use, the very code
     the stuck ezcap gave).

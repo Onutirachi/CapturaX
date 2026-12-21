@@ -47,6 +47,9 @@ pub struct ErrorContext {
     pub windows: bool,
     /// Reads the camera privacy switch (`platform::camera_access()`) when the device fails.
     pub access: Box<dyn Fn() -> Access + Send + Sync>,
+    /// Asks the system whether another program uses the device with this id
+    /// (`platform::camera_used_by_others()`); asked on Windows only, where the error does not say.
+    pub used_by_others: Box<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
 impl ErrorContext {
@@ -55,6 +58,7 @@ impl ErrorContext {
         Self {
             windows: false,
             access: Box::new(|| Access::Unknown),
+            used_by_others: Box::new(|_| false),
         }
     }
 }
@@ -88,10 +92,6 @@ impl ErrorCode {
     }
 }
 
-/// A `STREAM/FAILED` this soon after asking for Playing means another app holds the device on
-/// Windows (research R6).
-const IN_USE_WITHIN: Duration = Duration::from_secs(2);
-
 /// How long an error after Playing was asked for waits on Windows before the device list is read:
 /// the list still has an unplugged device for a moment after its error, which read as Failed before
 /// Disconnected (T044, research R6).
@@ -101,24 +101,24 @@ const LISTED_AFTER: Duration = Duration::from_secs(1);
 pub const NO_SIGNAL_AFTER: Duration = Duration::from_secs(5);
 
 /// Maps a pipeline error to why the device cannot play (research R6). `message` is GStreamer's
-/// error text, `debug` its debug text; `since_playing` is the time since Playing was asked for
-/// (None before); `still_listed` whether the device is listed now; `access` the camera privacy
-/// switch (Windows).
+/// error text, `debug` its debug text; `still_listed` whether the device is listed now; `access`
+/// the camera privacy switch and `used_by_others` whether another program uses the device (both
+/// Windows).
 pub fn map_error(
     windows: bool,
     code: ErrorCode,
     message: &str,
     debug: &str,
-    since_playing: Option<Duration>,
     still_listed: bool,
     access: Access,
+    used_by_others: impl FnOnce() -> bool,
 ) -> DeviceError {
     if windows {
         if access == Access::Denied {
             DeviceError::Blocked { node: None }
         } else if !still_listed {
             DeviceError::Gone
-        } else if code == ErrorCode::StreamFailed && since_playing.is_some_and(|t| t <= IN_USE_WITHIN) {
+        } else if used_by_others() {
             DeviceError::InUse
         } else {
             DeviceError::Failed(message.to_string())
@@ -664,7 +664,7 @@ fn on_message(shared: &Arc<Shared>, message: &gst::Message) {
             let code = ErrorCode::of(&err.error());
             let message = err.error().to_string();
             // On Windows a device asked to play may be leaving: the list is read once it caught
-            // up (also within `IN_USE_WITHIN`: an unplug there read as In use), on a thread of its own (a close meanwhile must not wait for it).
+            // up, on a thread of its own (a close meanwhile must not wait for it).
             let wait = shared.context.windows && since_playing.is_some();
             let shared = Arc::clone(shared);
             let decide = move || {
@@ -685,9 +685,14 @@ fn on_message(shared: &Arc<Shared>, message: &gst::Message) {
                     code,
                     &message,
                     &debug,
-                    since_playing,
                     still_listed,
                     access,
+                    || {
+                        shared
+                            .device_id
+                            .as_ref()
+                            .is_some_and(|id| (shared.context.used_by_others)(id))
+                    },
                 );
                 log::info!(
                     "session {}: mapped to {error:?} (since playing {since_playing:?}, listed {still_listed}, access {access:?})",
@@ -949,15 +954,14 @@ fn range_of(info: &gst_video::VideoInfo) -> Option<Range> {
 mod tests {
     use super::*;
 
-    const SOON: Option<Duration> = Some(Duration::from_millis(300));
-    const LATE: Option<Duration> = Some(Duration::from_secs(30));
-
-    fn windows(code: ErrorCode, since: Option<Duration>, listed: bool, access: Access) -> DeviceError {
-        map_error(true, code, "Internal data stream error.", "", since, listed, access)
+    fn windows(code: ErrorCode, listed: bool, access: Access, used: bool) -> DeviceError {
+        map_error(true, code, "Internal data stream error.", "", listed, access, || used)
     }
 
     fn linux(code: ErrorCode, message: &str, debug: &str, listed: bool) -> DeviceError {
-        map_error(false, code, message, debug, SOON, listed, Access::Unknown)
+        map_error(false, code, message, debug, listed, Access::Unknown, || {
+            unreachable!("Linux says it in the error")
+        })
     }
 
     #[test]
@@ -972,34 +976,32 @@ mod tests {
 
     #[test]
     fn windows_denied_access_is_blocked_before_anything_else() {
-        let error = windows(ErrorCode::StreamFailed, SOON, false, Access::Denied);
+        let error = windows(ErrorCode::StreamFailed, false, Access::Denied, true);
         assert_eq!(error, DeviceError::Blocked { node: None });
     }
 
     #[test]
     fn windows_device_not_listed_is_gone() {
         for access in [Access::Allowed, Access::Unknown] {
-            assert_eq!(windows(ErrorCode::StreamFailed, SOON, false, access), DeviceError::Gone);
+            assert_eq!(windows(ErrorCode::StreamFailed, false, access, true), DeviceError::Gone);
         }
     }
 
     #[test]
-    fn windows_stream_failed_soon_after_playing_is_in_use() {
-        let error = windows(ErrorCode::StreamFailed, SOON, true, Access::Allowed);
-        assert_eq!(error, DeviceError::InUse);
-        let edge = windows(ErrorCode::StreamFailed, Some(IN_USE_WITHIN), true, Access::Allowed);
-        assert_eq!(edge, DeviceError::InUse);
+    fn windows_in_use_is_what_the_system_says() {
+        for code in [ErrorCode::StreamFailed, ErrorCode::Other] {
+            assert_eq!(windows(code, true, Access::Allowed, true), DeviceError::InUse);
+        }
     }
 
     #[test]
     fn windows_other_errors_fail_with_the_text() {
         let failed = DeviceError::Failed("Internal data stream error.".into());
-        // Late, before Playing, or another code.
-        assert_eq!(windows(ErrorCode::StreamFailed, LATE, true, Access::Allowed), failed);
-        assert_eq!(windows(ErrorCode::StreamFailed, None, true, Access::Allowed), failed);
-        assert_eq!(windows(ErrorCode::Other, SOON, true, Access::Allowed), failed);
+        // A stuck card gives the same error as one in use: nobody uses it, so it failed.
+        assert_eq!(windows(ErrorCode::StreamFailed, true, Access::Allowed, false), failed);
+        assert_eq!(windows(ErrorCode::Other, true, Access::Allowed, false), failed);
         // Linux codes mean nothing special on Windows.
-        assert_eq!(windows(ErrorCode::ResourceBusy, SOON, true, Access::Unknown), failed);
+        assert_eq!(windows(ErrorCode::ResourceBusy, true, Access::Unknown, false), failed);
     }
 
     #[test]
@@ -1072,7 +1074,9 @@ mod tests {
 
     #[test]
     fn linux_other_errors_fail_and_ignore_access() {
-        let error = map_error(false, ErrorCode::StreamFailed, "boom", "", SOON, true, Access::Denied);
+        let error = map_error(false, ErrorCode::StreamFailed, "boom", "", true, Access::Denied, || {
+            true
+        });
         assert_eq!(error, DeviceError::Failed("boom".into()));
     }
 

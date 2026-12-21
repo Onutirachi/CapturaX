@@ -659,7 +659,7 @@ The others:
 | The router's address changes during a live | "IPv4 states" (T056); a unit test since T074 |
 | Apply with nothing different, or changed and changed back | "Apply in the streamer" (T064) |
 | Go live with a chosen window that closed: **Choose source** | unit tests; in the app on Windows: T077 |
-| The PC's sleep on Windows | T077 |
+| The PC's sleep on Windows | "After a wake" (T093, T077) |
 
 ## The long run on Windows (T076: SC-002, SC-003, SC-010, 2026-12-16)
 
@@ -772,3 +772,34 @@ input (`target/t077/dpms.sh`, `dpms2.sh`), Wayland, simulated 1080p60 device:
 X11 (the app through XWayland, `x11.sh`): KDE lists the app's request while it plays, and not while it is minimized or
 after it is killed. Windows (the maintainer, the PS5 playing, the display timeout at 15 min): the displays stayed on; by the log the
 request was held for 38 min without a break. The displays going off with the window minimized was not checked there.
+
+## After a wake, and "In use" (T093; T077's Windows edge cases, 2026-12-21)
+
+The maintainer on Windows, the app in release, the ezcap (inside the PC, listed as USB) and OBS Studio:
+
+| Case | Result |
+|---|---|
+| The ezcap held by OBS, then chosen in CapturaX | "In use"; OBS closed, **Try again** plays it |
+| A live, another window in focus, the PC asleep (S3) and woken | clicking CapturaX shows "Live ended · The PC went to sleep" in the app |
+| The ezcap after that wake | each try failed with the same driver error; after about 35 s "Cannot open ezcap Live GAMER ULTRA" with **Try again**, never "In use" (log: `access Allowed`, no other program) |
+| The same sleep with no live, the preview playing | the same: the ezcap did not come back, the app's states right |
+| **Go live** with a chosen window that closed | "No source to stream", **Choose source** (2026-12-17) |
+
+**The ezcap stuck after a wake is outside CapturaX.** Without the app, with GStreamer's `gst-launch-1.0` and each
+sleep a real S3 (about 30 s), the card's controller restarted before each case:
+
+| During the sleep | After the wake |
+|---|---|
+| A Media Foundation capture held open (`mfvideosrc`, the app's path) | failed at the sleep; then neither Media Foundation nor DirectShow opens it |
+| A DirectShow capture held open (`dshowvideosrc`, OBS's path) | no error, its frames stopped at the sleep and never came back; then Media Foundation does not open it |
+| Nothing open | Media Foundation and DirectShow fail; OBS's source shows nothing, deactivated and activated again included |
+
+Only restarting the card's controller brings it back (as administrator, `pnputil /restart-device` on
+`PCI\VEN_1B73&DEV_1100…`); the app then reopens it by itself. Right after that restart the first open may fail;
+a few seconds later it works. A Microsoft note (KB2697577, Windows 7) says Media Foundation does not restart a
+capture stream after a resume and DirectShow may: here neither matters, as the card fails even with nothing open.
+The app does not work around it (the maintainer's rule for faults outside CapturaX).
+
+The maintainer's first sleep with OBS seemed to bring the card back: Logitech G HUB's agent, stuck while closing,
+held an away mode request (`powercfg /requests`), so the PC only turned the displays off. A sleep that only blanks
+the displays is worth that check first.

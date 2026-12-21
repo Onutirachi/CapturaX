@@ -24,6 +24,7 @@ pub mod apps;
 pub mod audio;
 pub mod autostart;
 pub mod awake;
+pub mod camera;
 pub mod capture;
 mod dpi_rect;
 pub mod files;

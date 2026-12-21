@@ -142,6 +142,28 @@ pub enum EventNotice {
     LiveEnded(crate::live::Reason),
 }
 
+/// A live that ended by itself while the window had no focus (direct link FR-033): its system
+/// notification is easy to miss, so the app shows it too, once, when the window gets focus.
+#[derive(Default)]
+pub struct UnseenEnd(Option<crate::live::Reason>);
+
+impl UnseenEnd {
+    /// A live ended by itself.
+    pub fn ended(&mut self, reason: crate::live::Reason, focused: bool) {
+        self.0 = (!focused).then_some(reason);
+    }
+
+    /// Another live starts: the end is old news.
+    pub fn started(&mut self) {
+        self.0 = None;
+    }
+
+    /// The window got focus: the end to show now.
+    pub fn focused(&mut self) -> Option<crate::live::Reason> {
+        self.0.take()
+    }
+}
+
 /// Why a screenshot was not saved or not taken, in a few words (data-model.md "Outcome").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -514,6 +536,21 @@ mod tests {
             );
             assert_eq!(EventNotice::Failed(reason).action(), None);
         }
+    }
+
+    #[test]
+    fn an_end_without_focus_shows_once_at_the_next_focus() {
+        use crate::live::Reason;
+        let mut unseen = UnseenEnd::default();
+        assert_eq!(unseen.focused(), None);
+        unseen.ended(Reason::Sleep, false);
+        assert_eq!(unseen.focused(), Some(Reason::Sleep));
+        assert_eq!(unseen.focused(), None, "once");
+        unseen.ended(Reason::Sleep, true);
+        assert_eq!(unseen.focused(), None, "seen in the app");
+        unseen.ended(Reason::WindowClosed, false);
+        unseen.started();
+        assert_eq!(unseen.focused(), None, "another live started");
     }
 
     #[test]
