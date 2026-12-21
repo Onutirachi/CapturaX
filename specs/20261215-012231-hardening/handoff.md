@@ -35,14 +35,14 @@ are green with them, and US5 passed. US3 passed on Windows. The validation is co
   pra outras specs se achar que faz sentido" (2026-12-15). The split is the spec's Out of Scope.
 - US1 is accepted by the simulated card on CachyOS: the ezcap sends its own "no signal" picture as
   video, so its frames never stop (the maintainer, 2026-12-15).
-- Rebased on `main` (2026-12-21). Direct-link had brought its own fix for a still source (a tap begins with the last frame), so T019's code was dropped for the one in `main`; its unit test passes; the maintainer's T019 check in the app was on the dropped code. T020 applied as is.
+- Rebased on `main` (2026-12-21). Direct-link had brought its own fix for a still source (a tap begins with the last frame), so T019's code was dropped for the one in `main`; its unit test passes, and the agent checked it in the app after the rebase (measurements.md, 2026-12-21). T020 applied as is.
 - No GPU sync fence was added: the probe showed no torn frames (R3). Revisit only if a tear is seen.
 - A real GPU device loss could not be forced without admin tools. The recovery path is covered by
   code review and the driver-restart run (R4).
 
 ## Open questions
 
-- None.
+- A stream error on a device that stays listed leaves the preview on **Could not open** until **Try again** (measurements.md, 2026-12-21): where it belongs is for the maintainer to decide.
 
 ## Next step
 

@@ -46,3 +46,18 @@ Runs of the unattended batch (2026-12-15). Probes are under `target/h-*/` (Windo
 Note: with no writer, v4l2loopback refuses the open (`Gone`), so after the first reopen the
 preview goes **Disconnected** and its 3 s list read opens it again; a real card that loses its
 HDMI keeps opening, so its reopens stay **No signal**.
+
+## Windows, after the rebase on `main` (2026-12-21, release build of the rebased branch)
+
+Scripted by the agent (`target/h-check/`), an isolated copy of the app with its own settings.
+
+| Check | Result |
+|---|---|
+| Build and tests | fmt and clippy `-D warnings` clean, `cargo test --workspace` green (577 app tests) |
+| C920 turned off and on (`Disable-PnpDevice` on its USB composite device), preview | **Disconnected, awaiting reconnection** at once; turned on: Playing 0.45 s after `added`, notice "reconnected" |
+| Still window (T019, now `main`'s code), recording | a window that never changes, 944×560: the file starts at the start (38.2 s for 38 s of recording), its first frame is the window |
+| Still window, View in preview | the window's picture within 1 s; back to the preview and View again: the picture at once both times |
+
+Finding, outside the spec: the first turn-off was refused by Windows (device in use) but broke
+the stream; the device stayed listed, so the preview went to **Could not open** with **Try
+again** and did not reopen by itself.
