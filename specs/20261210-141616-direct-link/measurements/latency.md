@@ -124,3 +124,26 @@ on the Samsung, the passthrough on the AOC, 26 pairs a clip, none excluded.
 
 **Pass**: within spec #3's limits and no slower than before the live was built (+0.7 ms, within the clips'
 noise). Follow monitor, a choice of the user, costs 5.4 ms here.
+
+## Windows (RTX 5070 Ti, Windows 11), 2026-12-21: SC-001 again on the Balanced plan (T076)
+
+T076 ran on the High performance plan; the PC is on Balanced since 2026-12-16. Windowed only, 5 min each, the
+same settings and build as above (`target/t076/run-r.ps1`, read by `loops.mjs`). The ezcap at 1920x1080@60 with
+the PS5. Viewers: headless Firefox 162 on the CachyOS PC (local network) and Chrome on the maintainer's
+Android phone on mobile data, through the public address.
+
+| Run (UTC) | Lines | `ready_ms` median | per-second max, p95 | max | `repl` | `pres` min | `lat_ms` median |
+|---|---|---|---|---|---|---|---|
+| windowed, no live (12:53:18–12:58:09) | 290 | 0.60 | 1.0 | 1.1 | 0 | 60 | 1.9 |
+| windowed, live (12:58:36–13:03:26) | 290 | 0.70 | 1.1 | 1.4 | 0 | 59 | 1.9 |
+
+Result: +0.1 ms at the median (budget 0.5) and +0.1 ms at the p95 (budget 1); every received frame presented,
+none replaced. **Pass.** On Balanced the preview is 0.1 ms slower at the median than on High performance, with and
+without the live. The live's lines: `tapdrop=0`, `queue=0`, 18 repeated frames, 21 skips, two viewers in 51 of
+58 lines. The Firefox page played 60 frames a second (18 485 frames in 308 s), no gap above 41 ms after its
+first second, so the skips are the phone's.
+
+Before this run the ezcap did not open (OBS had held it; then Media Foundation failed to read a sample).
+`pnputil /restart-device` on its controller was refused ("waiting for a system restart to complete an earlier
+operation"); a disable and enable of the controller as administrator was then run, and the card opened. Whether
+that brought it back is not known: the command's output was lost.

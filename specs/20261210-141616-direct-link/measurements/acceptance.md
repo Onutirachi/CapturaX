@@ -713,7 +713,7 @@ what the phone, the speakers and Chrome add:
 - After 30 min the page was not filmed: the −38 ms of the stream then puts it at about −40 to −48 ms.
 - The start changes with each live: −15 ms in the long run, −35 ms in this one.
 
-## Browsers and the page's look (T077, SC-009, 2026-12-16, by the agent; not finished)
+## Browsers and the page's look (T077, SC-009, 2026-12-16 by the agent, 2026-12-21; not finished)
 
 The live: the app on CachyOS (simulated 1080p60 device, a tone in System, NVENC). Headless browsers with
 no autoplay flag, through an SSH tunnel from Windows, on simulated mouse clicks (`target/t077/page.mjs`):
@@ -725,7 +725,8 @@ no autoplay flag, through an SSH tunnel from Windows, on simulated mouse clicks 
 | Firefox 162, Windows | yes | yes | 60 fps |
 | Firefox 162, CachyOS | yes | yes | 60 fps |
 | Chrome and Edge, Linux | not run: not installed there | | |
-| Safari on the iPhone, Chrome on Android | not run | | |
+| Chrome, Android phone (2026-12-21) | yes | yes, heard | the 5G could not keep up with 6 Mbps |
+| Safari on the iPhone | not run | | |
 
 "Sound" is the level of the page's own audio track with the element unmuted, not heard by anyone.
 
@@ -739,6 +740,12 @@ The look, with the fix, from screenshots at 1280 × 720, 640 × 360, 360 × 740 
 the popovers, the settings and the theme menu in Chrome, Edge and Firefox on Windows, each theme and language
 seen; the password, "Open in another tab" and "Live ended" screens in Edge, at 640 × 360 and 360 × 740.
 The viewer's own theme and **Reset** work. Firefox on CachyOS ran before the fix.
+
+**Chrome on the maintainer's Android phone (2026-12-21, by the maintainer)**, during the T076 repeat on the Balanced
+plan (latency.md), on mobile data through the public address: the page plays, the sound is heard after the speaker,
+volume and mute, fullscreen upright and sideways, the settings in both themes and languages with nothing cut, the
+password screen and the password, and "Live ended" at Stop all work. The 5G (1.6 to 7 Mbps, T062) could not keep
+up with the live's 6 Mbps at 1080p60: the server skipped 21 times, all the phone's; not a fault of the page.
 
 ## The app at 640 × 360 (T077, 2026-12-16, by the agent on CachyOS)
 

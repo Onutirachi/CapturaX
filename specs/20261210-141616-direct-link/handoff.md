@@ -9,9 +9,23 @@ The old session notes are in [handoff-history.md](handoff-history.md): search it
 
 User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Everything is committed (T093 and the
 AGENTS.md rule "Look for a proven solution before making one" included), nothing is pushed. Open tasks: T052,
-T076 (CachyOS half), T077 (the phones), T078; T089 is an idea, not approved.
+T076 (CachyOS half), T077 (the iPhone; Chrome and Edge on Linux), T078; T089 is an idea, not approved.
 
-## Last session (2026-12-21, T093 checked with the maintainer)
+## Last session (2026-12-21, T077's Android phone and SC-001 on Balanced)
+
+- SC-001 again on the Balanced plan, windowed, 5 min without and with a live: +0.1 ms at the median and the
+  p95, **pass** (measurements/latency.md, `target/t076/run-r.ps1`). The repeat asked for below is done.
+- Chrome on the maintainer's Android phone, on 5G through the public address: everything works (play, sound,
+  volume, fullscreen, settings, themes and languages, password, "Live ended"); the 5G is too slow for 6 Mbps
+  (measurements/acceptance.md "Browsers and the page's look"). Left in T077: the iPhone; Chrome and Edge on Linux.
+- Before the run the ezcap did not open (OBS had held it). `pnputil /restart-device` was refused ("waiting
+  for a system restart"); a disable and enable of the controller (`Disable-PnpDevice`, `Enable-PnpDevice` as
+  administrator, its instance id `PCI\VEN_1B73&DEV_1100&SUBSYS_11001B73&REV_10\6&9197FF2&0&00000011`, only the
+  ezcap under it) was run and the card opened; its output was lost, so whether it did it is not certain.
+- The settings backup had `presentation = "lowest-latency"`: the maintainer's Follow monitor was already lost
+  before this run.
+
+## Session before (2026-12-21, T093 checked with the maintainer)
 
 - T093 passed on Windows (measurements/acceptance.md "After a wake, and "In use""): "In use" with OBS
   holding the ezcap and **Try again** after OBS closed; the live's end shown in the app at the next focus;
@@ -85,8 +99,8 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
 - Build with `cargo build --release`: a plain `cargo build` leaves the old release in place.
 - `capturax.log` turns over at 1 MB with one backup: after a long run or a retry loop look in
   `capturax.log.1` too.
-- The PC ran on the High performance plan until 2026-12-16, T076 included; it is on Balanced now. Repeat one
-  latency run (5 min). Latency runs need Lowest latency; the maintainer uses Follow monitor: put it back.
+- The PC is on the Balanced plan since 2026-12-16 (SC-001 repeated on it, 2026-12-21). Latency runs need Lowest
+  latency; the maintainer uses Follow monitor: put it back.
 - The maintainer's 5G (1.6 to 7 Mbps) proves the link works from the internet, not smoothness.
 - A new test executable that binds every interface raises the Windows firewall question.
 - **CachyOS**: the clone may be on the hardening branch: check before a `reset --hard`. `~/capx/t055src` is a
@@ -104,9 +118,9 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
 
 1. Every test (T052, T076, T077, the CachyOS part and the iPhone included) runs before the merge; none is
    left pending (maintainer, 2026-12-17).
-2. T077: the Android phone (Chrome); the iPhone when it is available, with T052 (look also at the key frames'
+2. T077: the iPhone when it is available, with T052 (look also at the key frames'
    quality, T087, and the delay: a chunk may take one frame more than 100 ms). Chrome and Edge on Linux
-   are not installed there.
+   are not installed on CachyOS (the agent may install Chromium there with the maintainer's go).
 3. T076 on CachyOS once the ezcap is there; it starts with T043's open check.
 4. T078, then the pull request. The hardening spec (its own branch, from this one) merges after it and holds
    the rest of reference-comparison.md. Before building on CachyOS: the bundle, then `git fetch
