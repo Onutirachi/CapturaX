@@ -52,6 +52,13 @@ Build and run instructions are in the [README](README.md). The previous version 
   use (currently Portuguese).
 - A correction to an unmerged commit is folded into it (amend or fixup), not added as a new
   "fix" commit and never reverted.
+- **Look for a proven solution before making one.** Before choosing a technique (in research.md, or
+  for a fix that needs one), search the web and read how similar open source programs solve it
+  (OBS Studio, Chromium, Firefox, FFmpeg, GStreamer, Sunshine and others close to the problem), and
+  the system's own API for it. Prefer a tested technique to one of our own; write in research.md what
+  each does, with the source, and why ours differs when it does. Read for the technique: copy code
+  only when its license fits GPL-3.0-only. Not for small, obvious changes. A review of existing code
+  does the same with the techniques already in use: is ours correct, and is there a more robust one?
 - If a decision changes during implementation, update the spec before the code.
 - Experiments stay on their own branch; their code is not merged unless a spec adopts it.
 
