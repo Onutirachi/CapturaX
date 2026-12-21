@@ -30,3 +30,6 @@ __pycache__/
 /clips/
 # Raw measurement material (logs, screenshots) stays local; results are in the notes and CSV
 /specs/*/measurements/raw/
+
+# HTML mockups for visual decisions stay local
+/mockups/
