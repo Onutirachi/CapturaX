@@ -93,6 +93,10 @@ instruction files (a constitution, project rules) add to them and win where they
   touching code: the current work (it breaks something this work builds or changes), a planned
   spec, or a new one. Do not force a fix outside the current scope or timing; if unsure, ask
   with your recommendation.
+- When I decide on a new spec, or on something for a planned one, write it into the roadmap at
+  once: a new entry (what it delivers, what it depends on, its place in the order, the message
+  that starts it), or the planned spec's entry. A handoff may point to it, but never be the only
+  place it is written.
 - If a decision changes during implementation, update the spec before the code.
 - Experiments stay on their own branch; their code is not merged unless a spec adopts it.
 
