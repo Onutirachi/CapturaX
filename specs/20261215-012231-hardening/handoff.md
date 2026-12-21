@@ -42,7 +42,7 @@ are green with them, and US5 passed. US3 passed on Windows. The validation is co
 
 ## Open questions
 
-- A stream error on a device that stays listed leaves the preview on **Could not open** until **Try again** (measurements.md, 2026-12-21): where it belongs is for the maintainer to decide.
+- None. The stream error on a device that stays listed, and the flaky sync tests, went to spec 10b (docs/roadmap.md, the maintainer, 2026-12-21).
 
 ## Next step
 

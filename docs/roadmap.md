@@ -253,6 +253,17 @@ Findings with their sources go in research.md. The maintainer does not know Rust
 agent makes the technical choices and explains each in plain words, with a recommendation. No
 guide for people for now.
 
+Also in it (the maintainer, 2026-12-21), both found while merging the hardening:
+
+- The recording's real-time sync tests (`crates/record/tests/pipeline.rs`:
+  `a_flash_and_a_beep_pushed_together_stay_together`,
+  `a_flash_and_a_beep_stay_together_in_a_live_stream`, `thirty_seconds_of_1080p30_with_two_sources`)
+  fail now and then on the Windows CI runner, `main` included since #13: a flash or a beep is
+  missing from the file. They must not depend on the machine's speed.
+- A device whose stream fails while it stays listed (Windows refused to turn the C920 off but
+  broke its stream) leaves the preview on **Could not open** until **Try again**; it does not
+  reopen by itself (hardening measurements.md, 2026-12-21).
+
 ```text
 /speckit-specify Code structure (see docs/roadmap.md #10b): a diagnosis of the code built so
 far, then App as a thin router and each feature owning its state through
