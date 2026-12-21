@@ -116,6 +116,114 @@ impl Thumbnails {
     }
 }
 
+/// What a full-rate capture takes (Windows; direct link FR-043, research R21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuTarget {
+    /// A screen by its current `HMONITOR`.
+    Monitor { handle: u64 },
+    /// A window by its `HWND`: its client area, or with `title_bar` the whole window.
+    Window { handle: u64, title_bar: bool },
+}
+
+/// A screen or window captured through Windows Graphics Capture at the screen's full rate
+/// (direct link FR-043, research R21): each new picture as it is composed, on the GPU, with the
+/// cursor and without the capture border. Stops when dropped. Not on Linux.
+pub struct GpuCapture(
+    #[cfg(windows)]
+    #[allow(dead_code, reason = "held: dropping it stops the capture")]
+    os::gpu_capture::Capture,
+);
+
+impl GpuCapture {
+    /// Whether this system captures at the full rate: Windows 11 24H2 or later
+    /// (`GraphicsCaptureSession.MinUpdateInterval`). False on Linux.
+    pub fn full_rate() -> bool {
+        #[cfg(windows)]
+        return os::gpu_capture::full_rate();
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// Starts capturing `target` for a `fps` output: at most two pictures a frame period come.
+    /// `on_picture` runs on a system thread for each new picture (none while nothing changes or a
+    /// window is minimized): a buffer of one `D3D11Memory` (B8G8R8A8, shareable with Direct3D 12
+    /// on the GPU; its texture is reused once the buffer is freed), its size and when Windows
+    /// composed it. `on_closed` runs when the window closes or the screen leaves.
+    pub fn start(
+        target: GpuTarget,
+        fps: u32,
+        on_picture: impl Fn(gst::Buffer, (u32, u32), std::time::Instant) + Send + Sync + 'static,
+        on_closed: impl Fn() + Send + Sync + 'static,
+    ) -> Result<GpuCapture, String> {
+        #[cfg(windows)]
+        return os::gpu_capture::Capture::start(target, fps, on_picture, on_closed)
+            .map(GpuCapture)
+            .map_err(|error| format!("cannot capture {target:?}: {error}"));
+        #[cfg(not(windows))]
+        {
+            let _ = (fps, on_picture, on_closed);
+            Err(format!("cannot capture {target:?} on this system"))
+        }
+    }
+}
+
+/// `MinUpdateInterval` for a `fps` output, in 100 ns units: half the frame period, at least 1 ms
+/// (OBS, Apollo; below 1 ms Windows falls back to its default pacing).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn min_update_interval_100ns(fps: u32) -> i64 {
+    (10_000_000 / (2 * i64::from(fps.max(1)))).max(10_000)
+}
+
+/// A window's client area inside the picture Windows Graphics Capture gives of it (the window's
+/// extended frame bounds), physical pixels: its top left corner and size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct ClientArea {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A region of a picture to copy: `left..right` × `top..bottom`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct CropBox {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+/// The region of a `width × height` window picture to copy for its client area (FR-011a): the
+/// client area clipped to the picture; the whole picture when the area is unknown. None when
+/// nothing is left (a minimized window).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn client_box(client: Option<ClientArea>, width: u32, height: u32) -> Option<CropBox> {
+    let Some(client) = client else {
+        return Some(CropBox {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        });
+    };
+    let clip = |start: i32, size: u32, limit: u32| {
+        let first = u32::try_from(start.max(0)).unwrap_or(0).min(limit);
+        let end = i64::from(start) + i64::from(size);
+        let last = u32::try_from(end.clamp(0, i64::from(limit))).unwrap_or(0);
+        (first, last)
+    };
+    let (left, right) = clip(client.left, client.width, width);
+    let (top, bottom) = clip(client.top, client.height, height);
+    (right > left && bottom > top).then_some(CropBox {
+        left,
+        top,
+        right,
+        bottom,
+    })
+}
+
 /// How often each item's preview image is taken again (FR-009).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const THUMBNAIL_PERIOD: std::time::Duration = std::time::Duration::from_secs(2);
@@ -439,5 +547,44 @@ mod tests {
         assert_eq!((image.width, image.height), (320, 1));
         assert_eq!(&image.pixels[..4], &[0, 150, 150, 255]);
         assert_eq!(&image.pixels[319 * 4..], &[0, 7, 7, 255]);
+    }
+
+    #[test]
+    fn the_update_interval_is_half_a_frame_and_at_least_a_millisecond() {
+        assert_eq!(min_update_interval_100ns(144), 34_722);
+        assert_eq!(min_update_interval_100ns(60), 83_333);
+        assert_eq!(min_update_interval_100ns(500), 10_000);
+        assert_eq!(min_update_interval_100ns(0), 5_000_000);
+    }
+
+    #[test]
+    fn a_window_picture_is_cropped_to_its_client_area() {
+        let area = |left, top, width, height| ClientArea {
+            left,
+            top,
+            width,
+            height,
+        };
+        let crop = |left, top, right, bottom| CropBox {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // A title bar of 31 pixels and no side borders (Windows 11).
+        assert_eq!(
+            client_box(Some(area(0, 31, 1280, 689)), 1280, 720),
+            Some(crop(0, 31, 1280, 720))
+        );
+        // Unknown: the whole picture.
+        assert_eq!(client_box(None, 800, 600), Some(crop(0, 0, 800, 600)));
+        // A client area reaching past the picture (a frame still at the old size) is clipped.
+        assert_eq!(
+            client_box(Some(area(-2, 31, 1300, 700)), 1280, 720),
+            Some(crop(0, 31, 1280, 720))
+        );
+        // Minimized: nothing.
+        assert_eq!(client_box(Some(area(0, 0, 0, 0)), 160, 28), None);
+        assert_eq!(client_box(Some(area(200, 31, 100, 100)), 160, 28), None);
     }
 }

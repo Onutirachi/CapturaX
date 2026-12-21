@@ -80,12 +80,17 @@ pub fn matrix_for(colorimetry: Option<Matrix>, height: u32) -> Matrix {
 /// The colorimetry of a frame `height` rows tall in `range` (recording spec, research R6): BT.709
 /// at 720p and above, BT.601 below.
 pub fn colorimetry(height: u32, range: Range) -> gst_video::VideoColorimetry {
+    colorimetry_in(matrix_for(None, height), range)
+}
+
+/// The colorimetry of a frame in `matrix` and `range`.
+pub fn colorimetry_in(matrix: Matrix, range: Range) -> gst_video::VideoColorimetry {
     use gst_video::{VideoColorMatrix, VideoColorPrimaries, VideoColorRange, VideoTransferFunction};
     let range = match range {
         Range::Full => VideoColorRange::Range0_255,
         Range::Limited => VideoColorRange::Range16_235,
     };
-    match matrix_for(None, height) {
+    match matrix {
         Matrix::Bt709 => gst_video::VideoColorimetry::new(
             range,
             VideoColorMatrix::Bt709,

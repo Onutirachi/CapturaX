@@ -168,7 +168,9 @@ impl App {
                 screen_source(recording::window_name(&window), (window.width, window.height, fps))
             }
             Some(VideoChoice::Portal) => {
-                let (name, (width, height)) = self.portal_source().unwrap_or((ShownName::Screen, (0, 0)));
+                let (name, (width, height)) = self
+                    .portal_source(crate::panel_common::Panel::Record)
+                    .unwrap_or((ShownName::Screen, (0, 0)));
                 screen_source(name, (width, height, 0))
             }
         };

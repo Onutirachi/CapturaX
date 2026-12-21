@@ -24,6 +24,9 @@ pub(crate) struct Taps {
     pipeline: Mutex<Option<gst::Pipeline>>,
     /// Locked after `pipeline`.
     branches: Mutex<Vec<Arc<Branch>>>,
+    /// The last buffer that reached the tee, for the taps that begin with it; only where the owner
+    /// hands them to [`Taps::keep`]. Locked after the others.
+    last: Mutex<Option<gst::Buffer>>,
 }
 
 impl Taps {
@@ -32,6 +35,7 @@ impl Taps {
             session,
             pipeline: Mutex::new(None),
             branches: Mutex::new(Vec::new()),
+            last: Mutex::new(None),
         })
     }
 
@@ -60,7 +64,18 @@ impl Taps {
 
     /// Takes the pipeline out, to close it.
     pub(crate) fn take(&self) -> Option<gst::Pipeline> {
-        self.pipeline.lock().ok().and_then(|mut p| p.take())
+        let pipeline = self.pipeline.lock().ok().and_then(|mut p| p.take());
+        if let Ok(mut last) = self.last.lock() {
+            *last = None;
+        }
+        pipeline
+    }
+
+    /// Keeps a buffer about to pass the tee, from its streaming thread.
+    pub(crate) fn keep(&self, buffer: &gst::Buffer) {
+        if let Ok(mut last) = self.last.lock() {
+            *last = Some(buffer.clone());
+        }
     }
 
     /// Adds a branch after the tee: `queue leaky=downstream max-size-buffers=<depth> ! appsink`,
@@ -73,15 +88,18 @@ impl Taps {
         closed: bool,
         on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static,
     ) -> Tap {
-        self.add_through(depth, &[], closed, on_buffer)
+        self.add_through(depth, &[], false, closed, on_buffer)
     }
 
     /// [`Taps::add`] with elements between the queue and the appsink, by factory name (the view's
-    /// `d3d12download`, recording research R17): `queue ! <through…> ! appsink`.
+    /// `d3d12download`, recording research R17): `queue ! <through…> ! appsink`. With `from_last`
+    /// its first buffer is the last one kept ([`Taps::keep`]), timed now: a source that does not
+    /// change gives no other.
     pub(crate) fn add_through(
         self: &Arc<Self>,
         depth: u32,
         through: &'static [&'static str],
+        from_last: bool,
         closed: bool,
         on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static,
     ) -> Tap {
@@ -99,6 +117,13 @@ impl Taps {
         {
             if let Some(pipeline) = pipeline.as_ref() {
                 branch.attach(pipeline, self.session);
+                // Held while pushing: a newer buffer waits in `keep` and follows this one.
+                if from_last
+                    && let Ok(last) = self.last.lock()
+                    && let Some(last) = last.as_ref()
+                {
+                    branch.begin(pipeline, last.clone());
+                }
             }
             branches.push(Arc::clone(&branch));
         }
@@ -188,6 +213,25 @@ impl Branch {
                 }
             }
             Err(text) => log::error!("session {session}: cannot add the tap: {text}"),
+        }
+    }
+
+    /// Pushes `buffer` into the attached branch alone, timed now.
+    fn begin(&self, pipeline: &gst::Pipeline, mut buffer: gst::Buffer) {
+        let Ok(attached) = self.attached.lock() else {
+            return;
+        };
+        let Some(attached) = attached.as_ref() else {
+            return;
+        };
+        if let Some(now) = pipeline.current_running_time() {
+            buffer.make_mut().set_pts(now);
+        }
+        if let Err(err) = attached.tee_pad.push(buffer) {
+            log::warn!(
+                "session {}: the tap did not begin with the last frame: {err}",
+                attached.session
+            );
         }
     }
 
@@ -328,5 +372,71 @@ impl Attached {
         }
         let _ = self.pipeline.remove_many(chain.iter().copied());
         log::info!("session {}: tap removed", self.session);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn a_tap_begins_with_the_last_buffer_only_when_asked() {
+        gst::init().unwrap();
+        let pipeline = gst::parse::launch(
+            "appsrc name=in is-live=true format=time caps=video/x-raw,format=GRAY8,width=4,height=4,framerate=0/1 \
+             ! tee name=tee allow-not-linked=true",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let source = pipeline.by_name("in").unwrap().downcast::<gst_app::AppSrc>().unwrap();
+        let taps = Taps::new(0);
+        let tee = pipeline.by_name("tee").unwrap();
+        let (weak, kept) = (Arc::downgrade(&taps), mpsc::sync_channel(4));
+        tee.static_pad("sink")
+            .unwrap()
+            .add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                if let (Some(gst::PadProbeData::Buffer(buffer)), Some(taps)) = (&info.data, weak.upgrade()) {
+                    taps.keep(buffer);
+                    let _ = kept.0.try_send(());
+                }
+                gst::PadProbeReturn::Ok
+            });
+        assert!(taps.install(&pipeline, || false));
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let push = |value: u8| {
+            let mut buffer = gst::Buffer::from_slice([value; 16]);
+            buffer.get_mut().unwrap().set_pts(gst::ClockTime::ZERO);
+            source.push_buffer(buffer).unwrap();
+            kept.1.recv_timeout(WAIT).unwrap();
+        };
+        push(7);
+        std::thread::sleep(Duration::from_millis(300));
+
+        let tap = |from_last| {
+            let (sender, buffers) = mpsc::sync_channel(4);
+            let tap = taps.add_through(1, &[], from_last, false, move |buffer, captured| {
+                let _ = sender.try_send((buffer.map_readable().unwrap()[0], captured));
+            });
+            (tap, buffers)
+        };
+        let asked = Instant::now();
+        let (_plain, plain) = tap(false);
+        let (_first, first) = tap(true);
+        let (value, captured) = first.recv_timeout(WAIT).unwrap();
+        assert_eq!(value, 7);
+        // Timed when the tap began, not when the source gave it.
+        assert!(captured + Duration::from_millis(100) > asked, "{:?}", asked - captured);
+        assert!(plain.recv_timeout(Duration::from_millis(200)).is_err());
+        // Then the new ones, for both.
+        push(9);
+        assert_eq!(first.recv_timeout(WAIT).unwrap().0, 9);
+        assert_eq!(plain.recv_timeout(WAIT).unwrap().0, 9);
+
+        drop(taps.take());
+        pipeline.set_state(gst::State::Null).unwrap();
+        assert!(taps.last.lock().unwrap().is_none());
     }
 }

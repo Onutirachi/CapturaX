@@ -14,12 +14,15 @@ pub use activation::activate;
 pub mod apps;
 pub mod audio;
 pub mod autostart;
+pub mod awake;
+pub mod camera;
 pub mod capture;
 pub use capture::thumbnails;
 mod desktop_entry;
 pub mod files;
 pub mod hotkeys;
 pub mod instance;
+pub mod net;
 pub mod notify;
 mod nvml;
 mod pipewire;
@@ -132,22 +135,33 @@ pub fn utc_offset(time: std::time::SystemTime) -> i32 {
     tm.gmtoff as i32
 }
 
-/// `CLOCK_MONOTONIC` in nanoseconds. Declared here rather than through the `libc` crate: one call,
-/// to the C library std already links.
+/// `CLOCK_MONOTONIC` in nanoseconds.
 pub fn qpc() -> i64 {
+    const CLOCK_MONOTONIC: i32 = 1;
+    clock(CLOCK_MONOTONIC)
+}
+
+/// `CLOCK_BOOTTIME` counts the sleep, `CLOCK_MONOTONIC` does not.
+pub fn uptime() -> std::time::Duration {
+    const CLOCK_BOOTTIME: i32 = 7;
+    std::time::Duration::from_nanos(u64::try_from(clock(CLOCK_BOOTTIME)).unwrap_or(0))
+}
+
+/// A system clock in nanoseconds. Declared here rather than through the `libc` crate: one call, to
+/// the C library std already links.
+fn clock(clock: i32) -> i64 {
     #[repr(C)]
     struct Timespec {
         tv_sec: i64,
         tv_nsec: i64,
     }
-    const CLOCK_MONOTONIC: i32 = 1;
     unsafe extern "C" {
         fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
     }
     let mut time = Timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: `time` matches `struct timespec` on 64-bit Linux (64-bit `time_t` and `long`) and
-    // outlives the call; CLOCK_MONOTONIC always exists, so the call does not fail.
-    unsafe { clock_gettime(CLOCK_MONOTONIC, &mut time) };
+    // outlives the call; both clocks always exist, so the call does not fail.
+    unsafe { clock_gettime(clock, &mut time) };
     time.tv_sec * 1_000_000_000 + time.tv_nsec
 }
 

@@ -19,9 +19,11 @@ export component Toolbar inherits Raised {
     // The mode menu can be used: a device is open, or an error state's device is listed (No
     // signal keeps it reachable, device preview US4).
     in property <bool> modes-reachable;
-    // The device is recorded: Mode and Color range are locked, with the tooltip "In use by the
-    // recording" (recording FR-024).
+    // The device is recorded or streamed: Mode and Color range are locked, with the tooltip "In
+    // use by the recording" (recording FR-024) or, for the live alone, "In use by the live"
+    // (direct link FR-008).
     in property <bool> locked;
+    in property <bool> locked-by-live;
     // View in preview (recording FR-015): the viewed source's name and mode shown in Device and
     // Mode, the selects disabled; empty otherwise.
     in property <string> viewed;
@@ -107,7 +109,7 @@ export component Toolbar inherits Raised {
             icon: @image-url("../assets/icons/aspect_ratio.svg");
             icon-only: !root.full;
             enabled: root.modes-reachable && !root.viewing;
-            locked-tip: root.locked ? @tr("In use by the recording") : "";
+            locked-tip: !root.locked ? "" : root.locked-by-live ? @tr("In use by the live") : @tr("In use by the recording");
             focusable: root.focusable;
             items: root.modes;
             shown: root.viewed-mode;
@@ -122,7 +124,7 @@ export component Toolbar inherits Raised {
             icon: @image-url("../assets/icons/color_filter.svg");
             icon-only: !root.full;
             enabled: root.device-open && !root.viewing;
-            locked-tip: root.locked ? @tr("In use by the recording") : "";
+            locked-tip: !root.locked ? "" : root.locked-by-live ? @tr("In use by the live") : @tr("In use by the recording");
             focusable: root.focusable;
             items: [{ text: @tr("Auto") }, { text: @tr("Full") }, { text: @tr("Limited") }];
             current <=> root.color-range;

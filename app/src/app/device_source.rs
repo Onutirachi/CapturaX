@@ -19,6 +19,7 @@ use record::pipeline::InputMemory;
 use super::App;
 use super::view::{Shows, Viewed};
 use crate::recording::{Event, Refusal, SourceVideo};
+use crate::screens::Consumer as Who;
 use crate::sources::{Consumer, OnBuffer};
 
 /// How long Start waits for a device opened for the recording to play.
@@ -94,12 +95,13 @@ impl App {
         });
         held.waiting = None;
         match self.sources.playing(&device.id) {
-            Some((mode, (format, _), range)) => Prepared::Ready(SourceVideo {
+            Some((mode, (format, matrix), range)) => Prepared::Ready(SourceVideo {
                 width: mode.width,
                 height: mode.height,
                 fps: mode.fps_f64().round().max(1.0) as u32,
                 format,
                 range,
+                matrix: Some(matrix),
                 memory: InputMemory::System,
             }),
             None => {
@@ -160,7 +162,7 @@ impl App {
         if self.recordings.device.is_none() {
             return;
         }
-        self.end_view();
+        self.end_view(Who::Recording);
         let Some(held) = self.recordings.device.take() else {
             return;
         };
@@ -206,39 +208,57 @@ impl App {
                 log::warn!("recording: {device} missing: {error:?}");
                 held.missing = true;
                 self.recording_event(Event::SourceMissing);
-                self.view_changed();
+                self.view_changed(Who::Recording);
             }
             SessionEvent::FirstFrame if held.missing => {
                 log::info!("recording: {device} back");
                 held.missing = false;
                 self.recording_event(Event::SourceBack);
-                self.view_changed();
+                self.view_changed(Who::Recording);
             }
             _ => {}
         }
     }
 
-    /// The held device, when it is not the preview's (the one the toolbar shows, also while it is
-    /// disconnected or failed): **View in preview** can show it (FR-015).
-    pub(super) fn device_viewable(&self) -> Option<&str> {
-        let held = self.recordings.device.as_ref()?;
-        (self.preview.shown_device() != Some(held.id.as_str())).then_some(held.id.as_str())
+    /// The device the recording or the live holds, and whether it is missing.
+    fn held_device_state(&self, consumer: Who) -> Option<(&str, bool)> {
+        match consumer {
+            Who::Recording => self
+                .recordings
+                .device
+                .as_ref()
+                .map(|held| (held.id.as_str(), held.missing)),
+            Who::Live => self.lives.device.as_ref().map(|held| (held.id.as_str(), held.missing)),
+        }
     }
 
-    /// What **View in preview** shows of the held device (FR-015): its session's frames, or its
-    /// disconnected state while missing (FR-013a).
-    pub(super) fn device_viewed(&self) -> Option<Viewed> {
-        let held = self.recordings.device.as_ref()?;
-        let number = self.sources.number(&held.id)?;
-        let mode = self.sources.playing(&held.id).map(|(mode, _, _)| mode.clone());
+    /// The device the recording or the live holds.
+    pub(super) fn held_device(&self, consumer: Who) -> Option<&str> {
+        self.held_device_state(consumer).map(|(id, _)| id)
+    }
+
+    /// The device the recording or the live holds, when it is not the preview's (the one the
+    /// toolbar shows, also while it is disconnected or failed): **View in preview** can show it
+    /// (recording FR-015, direct link FR-004).
+    pub(super) fn device_viewable(&self, consumer: Who) -> Option<&str> {
+        let id = self.held_device(consumer)?;
+        (self.preview.shown_device() != Some(id)).then_some(id)
+    }
+
+    /// What **View in preview** shows of the device the recording or the live holds: its
+    /// session's frames, or its disconnected state while missing (recording FR-013a).
+    pub(super) fn device_viewed(&self, consumer: Who) -> Option<Viewed> {
+        let (id, missing) = self.held_device_state(consumer)?;
+        let number = self.sources.number(id)?;
+        let mode = self.sources.playing(id).map(|(mode, _, _)| mode.clone());
         let (width, height, fps) = mode.map_or((0, 0, 0), |m| (m.width, m.height, m.fps_f64().round() as u32));
         Some(Viewed {
             number,
             width,
             height,
             fps,
-            name: self.preview.name(&held.id),
-            shows: if held.missing { Shows::Missing } else { Shows::Video },
+            name: self.preview.name(id),
+            shows: if missing { Shows::Missing } else { Shows::Video },
         })
     }
 

@@ -1,0 +1,20 @@
+// The right dock's Live button (direct link FR-001, FR-002), on popover-button.slint: its popover
+// holds the footer's buttons (`StreamButtons`), Copy link also without a live; its Go live acts as
+// the Live key (FR-034).
+import { Theme } from "../theme.slint";
+import { PopoverButton } from "popover-button.slint";
+import { Stream, StreamButtons } from "stream-panel.slint";
+
+export component LiveButton inherits PopoverButton {
+    // The Live key as shown, empty when none: the button's and the popover's tooltips name it.
+    in property <string> live-key;
+
+    icon: @image-url("../assets/icons/broadcast.svg");
+    name: root.live-key == "" ? @tr("Live") : @tr("Live ({})", root.live-key);
+    running: Stream.live;
+
+    StreamButtons {
+        live-key: root.live-key;
+        popover: true;
+    }
+}

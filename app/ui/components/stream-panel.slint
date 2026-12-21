@@ -1,0 +1,1000 @@
+// The Stream panel (direct link FR-001, FR-003, FR-004), on the panel shell (panel-shell.slint):
+// opened and closed by the right dock's Live button, also while live, and closed with Esc, its
+// close control or a click outside it, like the settings and Record panels; only one of the three
+// is open at a time (main.slint). The broadcast icon and "Stream" top its column, then Source,
+// Audio, Quality and Access; it opens on the last category used (`live.category`). The
+// categories' contents come with the stories; the footer holds Go live, or during a live the red
+// LIVE tag, the time and the viewers, and Stop, as 44 px icon buttons. A choice changed during a
+// live puts an orange dot on its category and Apply in the footer (FR-006). Opening it opens no device
+// or capture (FR-003). Its state lives in the global `Stream`, set by Rust.
+import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
+import { PanelShell } from "panel-shell.slint";
+import { IconButton } from "icon-button.slint";
+import { Tag } from "tag.slint";
+import { Rows, Row, Tabs } from "panel-rows.slint";
+import { RecordDevice, DeviceRow } from "device-rows.slint";
+import { RecordAudioSource, AudioList, AudioRow } from "audio-list.slint";
+import { AudioSheet, AudioSheetRow, RecordSheet } from "audio-sheets.slint";
+import { QualityRow, MbpsField } from "quality-rows.slint";
+import { MenuItem } from "menu.slint";
+import { Select } from "select.slint";
+import { Toggle } from "toggle.slint";
+import { Segmented } from "segmented.slint";
+import { ActionButton } from "action-button.slint";
+import { FocusRing } from "focus-ring.slint";
+import { Tooltips, Side } from "tooltip.slint";
+import { RecordCard, RecordCast, SourceCardTabs } from "source-cards.slint";
+
+export enum StreamCategory { source, audio, quality, access }
+
+export global Stream {
+    // The category shown, the last one used: set by Rust at start from `live.category` and
+    // changed here, each change reported to Rust, which saves it.
+    in-out property <StreamCategory> category: StreamCategory.source;
+    callback category-changed(StreamCategory);
+    // A live runs (from Live to its end): the footer shows its state and the dock's Live button
+    // shows red. Set by Rust from the live (in-out only for the preview file).
+    in-out property <bool> live;
+    // A start is under way (the server binding, the first frame awaited): **Go live** is grayed
+    // with the tooltip "Starting…" (FR-004). Set by Rust.
+    in-out property <bool> starting;
+    // The footer during a live, set by Rust each second: the elapsed time (`HH:MM:SS`) and the
+    // number of viewers.
+    in-out property <string> elapsed: "00:00:00";
+    in-out property <int> viewers;
+    // Asked from the dock's popover (true) or the panel's footer.
+    callback go-live(bool);
+    callback stop(bool);
+    // **View in preview** (FR-004, recording FR-015): set by Rust. `can-view` while the live's
+    // source is not the preview's device; `viewing` while the video area shows it (Back to
+    // preview). The recording's button may take its place: the last pressed wins.
+    in-out property <bool> can-view;
+    in-out property <bool> viewing;
+    callback view();
+    // The changes that wait for **Apply** during a live (FR-006), set by Rust: whether each
+    // category (Source, Audio, Quality, Access) has one, its orange dot, and whether any has.
+    in-out property <[bool]> pending: [false, false, false, false];
+    in-out property <bool> can-apply;
+    callback apply();
+    // The Source category's Devices tab (FR-007), set by Rust (app/src/stream_panel.rs): every
+    // listed device with the mode the live opens it in, the chosen one checked, the preview's
+    // with the Preview tag; a pick is saved as `live.device`. Nothing locks during a live.
+    in-out property <[RecordDevice]> devices;
+    callback device-picked(int);
+    // The devices lit by "No source to stream"'s **Choose source** (FR-033, as recording
+    // FR-035b), until the pointer passes over one or the panel closes.
+    in-out property <bool> devices-flag;
+    // The Source category's tab (FR-007, as the Record panel's): 0 Devices, 1 Screens, 2 Windows
+    // (Windows); 0 Devices, 1 Screen or window (Linux). Set by Rust at start from the live's saved
+    // choice and kept while the panel closes and opens; each change is reported by
+    // `source-view-changed`.
+    in-out property <int> source-tab;
+    // The Screens and Windows tabs exist (Windows), or the Screen or window tab (Linux) with
+    // `cast-available` when the desktop has a picker; set by Rust.
+    in-out property <bool> card-tabs;
+    in-out property <bool> cast-tab;
+    in-out property <bool> cast-available;
+    // The cards (app/src/app/source_cards.rs), the Linux card and the picker showing
+    // (app/src/app/source_portal.rs), the Windows tab's **Title bar** switch (`live.title_bar`):
+    // as the Record panel's, never locked during a live (FR-006). A pick is saved as the live's
+    // source; Rust sets these again.
+    in-out property <[RecordCard]> screens;
+    in-out property <[RecordCard]> windows;
+    in-out property <length> card-image-width;
+    in-out property <bool> title-bar;
+    in-out property <RecordCast> cast;
+    in-out property <bool> casting;
+    callback screen-picked(int);
+    callback window-picked(int);
+    callback title-bar-toggled(bool);
+    callback cast-choose();
+    callback cast-picked();
+    // The category or the Source tab changed: Rust starts or stops the cards' lists and images.
+    callback source-view-changed();
+    // The Audio category (FR-009), the Record panel's list, set by Rust from `[live]` (app/src/
+    // stream_panel.rs): System's switch, volume and excluded apps' names ("Discord", empty for
+    // none), the added sources, the rows of the **Add device** sheet (every input) and of the
+    // **Add app** and Choose apps sheets (the known apps), `no-inputs` and `sources-full` (8
+    // counting System). The controls only ask: Rust saves each change and sets these again.
+    // Volumes reach a live at once; the rest waits for Apply (US4).
+    in-out property <bool> system: true;
+    in-out property <int> system-volume: 100;
+    in-out property <string> excluded;
+    in-out property <[RecordAudioSource]> audio-sources;
+    in-out property <[AudioSheetRow]> input-rows;
+    in-out property <[AudioSheetRow]> app-rows;
+    in-out property <bool> no-inputs;
+    in-out property <bool> sources-full;
+    // The sheet shown over the Audio category; closed when the panel closes and on Escape.
+    in-out property <RecordSheet> sheet: RecordSheet.none;
+    callback system-toggled(bool);
+    callback system-volume-changed(int);
+    callback source-volume-changed(int, int);
+    callback source-removed(int);
+    callback source-moved(int, int);
+    // A row of the Add device or Add app sheet was clicked: added, or removed when in the list.
+    callback input-added(int);
+    callback app-added(int);
+    // Add app's field: an executable name or path; Browse… opens the system's file dialog.
+    callback app-typed(string);
+    callback app-browse();
+    // Choose apps' switch on a row of `app-rows`, and its field's app (joins switched off).
+    callback app-switched(int, bool);
+    callback app-excluded(string);
+    // The Quality category (FR-010), set by Rust (app/src/stream_panel.rs): the source's name (a
+    // device's, a screen's model or a window's title; with `quality-number` above 0 "Screen N";
+    // `quality-kind` 1 "Screen", 2 "Window" when it has no name, -1 "No source to stream"), the
+    // **Preview** tag, the Resolution and the FPS items (the source's first, "Native (1080p)" and
+    // "Native (144)" for a screen or window, then the lower ones) and the chosen ones, Bitrate's **Automatic**,
+    // its Mbps as the field shows it and "≈ X Mbps/viewer". Each choice is reported by index or
+    // text; Rust saves it and sets these again.
+    in-out property <string> quality-name;
+    in-out property <int> quality-number;
+    in-out property <int> quality-kind: -1;
+    in-out property <bool> quality-preview;
+    in-out property <[MenuItem]> quality-resolutions;
+    in-out property <int> quality-resolution;
+    in-out property <[MenuItem]> quality-rates;
+    in-out property <int> quality-rate;
+    in-out property <bool> quality-auto: true;
+    in-out property <string> quality-mbps;
+    in-out property <string> quality-per-viewer;
+    callback quality-resolution-picked(int);
+    callback quality-rate-picked(int);
+    callback quality-auto-toggled(bool);
+    callback quality-mbps-typed(string);
+    // The panel opened or closed (main.slint): Access gathers when it shows (FR-013).
+    callback view-changed();
+    // Access's **Link** row (FR-012 to FR-014), set by Rust (app/src/app/access.rs): the paths
+    // the control offers (0 IPv4, 1 IPv6, 2 Local network) and the chosen one's index, the link
+    // (empty: unknown), its tag (0 none, 1 UPnP, 2 CGNAT, 3 Port closed, 4 No UPnP amber, 5 No
+    // UPnP red), its card (0 none, 1 CGNAT, 2 Port closed, 3 UPnP unavailable), whether Copy is
+    // on, and the configured port for the texts.
+    in-out property <[int]> link-paths: [0, 2];
+    in-out property <int> link-path;
+    in-out property <string> link-url;
+    in-out property <int> link-tag;
+    in-out property <int> link-card;
+    in-out property <bool> link-copy;
+    in-out property <int> link-port: 8787;
+    out property <string> link-card-text: self.link-card == 1 ? @tr("CGNAT detected: IPv4 unavailable.")
+        : self.link-card == 2 ? @tr("Port {} unavailable.", self.link-port)
+        : self.link-card == 3 ? @tr("UPnP unavailable.")
+        : "";
+    // The chosen link's address is not known yet: the popover's Copy link runs Access's check
+    // first (FR-002).
+    in-out property <bool> link-unknown;
+    // Counts the links put on the clipboard: Copy link's "Link copied".
+    in-out property <int> link-copies;
+    callback link-picked(int);
+    callback copy-link();
+    // The dock's popover opened: what the PC alone says about the link is read again.
+    callback popover-opened();
+    // The card's **Settings**: the settings on Streaming with its row lit.
+    callback link-settings();
+    // Access's **Viewer limit** (FR-017), by its index in the settings' LIVE_VIEWER_LIMITS.
+    in-out property <int> viewer-limit;
+    callback viewer-limit-picked(int);
+    // Access's **Password** (FR-018): empty for none.
+    in-out property <string> password;
+    callback password-edited(string);
+}
+
+// The live's buttons (FR-002, FR-004), in the panel's footer and in the Live button's popover:
+// **Copy link** (in the footer only during a live); during a live **View in preview** or **Back to
+// preview**, hidden for the preview's device, and **Stop**; else **Go live**, grayed while
+// starting. Go live and Stop name the Live key in their tooltips when one is set.
+export component StreamButtons inherits HorizontalLayout {
+    // The Live key as shown, empty when none.
+    in property <string> live-key;
+    // In the dock's popover: the buttons take no focus and stand on its top surface.
+    in property <bool> popover;
+    property <brush> chip: root.popover ? Theme.c.raised : Theme.c.top;
+    // Copy link was clicked and its link is not on the clipboard yet (a check may run first).
+    property <bool> copy-asked;
+    // Its tooltip reads "Link copied" for 1.5 s.
+    property <bool> copied;
+    property <int> copies: Stream.link-copies;
+    changed copies => {
+        if (root.copy-asked) {
+            root.copy-asked = false;
+            root.copied = true;
+        }
+    }
+
+    spacing: 6px;
+    alignment: end;
+
+    Timer {
+        interval: 1.5s;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+
+    // **Copy link** (FR-012): the link chosen in Access.
+    if Stream.live || root.popover: IconButton {
+        icon: @image-url("../assets/icons/link.svg");
+        tooltip: root.copied ? @tr("Link copied")
+            : root.popover && !self.enabled && Stream.link-card-text != "" ? Stream.link-card-text
+            : @tr("Copy link");
+        label: @tr("Copy link");
+        filled: true;
+        fill: root.chip;
+        enabled: Stream.link-copy || (root.popover && Stream.link-unknown);
+        focusable: !root.popover;
+        tip-on-click: true;
+        clicked => {
+            root.copy-asked = true;
+            Stream.copy-link();
+        }
+    }
+
+    // **View in preview** / **Back to preview** (FR-004): hidden for the preview's device.
+    if Stream.live && Stream.can-view: IconButton {
+        icon: Stream.viewing ? @image-url("../assets/icons/eye_off.svg") : @image-url("../assets/icons/eye.svg");
+        tooltip: Stream.viewing ? @tr("Back to preview") : @tr("View in preview");
+        active: Stream.viewing;
+        filled: true;
+        fill: root.chip;
+        focusable: !root.popover;
+        clicked => { Stream.view(); }
+    }
+
+    if Stream.live: IconButton {
+        icon: @image-url("../assets/icons/player_stop.svg");
+        tooltip: root.live-key == "" ? @tr("Stop") : @tr("Stop ({})", root.live-key);
+        active: true;
+        danger: true;
+        filled: true;
+        focusable: !root.popover;
+        clicked => { Stream.stop(root.popover); }
+    }
+
+    if !Stream.live: IconButton {
+        icon: @image-url("../assets/icons/player_play.svg");
+        tooltip: Stream.starting ? @tr("Starting…")
+            : root.live-key == "" ? @tr("Go live") : @tr("Go live ({})", root.live-key);
+        active: !Stream.starting;
+        primary: true;
+        filled: true;
+        fill: root.chip;
+        enabled: !Stream.starting;
+        focusable: !root.popover;
+        clicked => { Stream.go-live(root.popover); }
+    }
+}
+
+// A tag with a tooltip after 500 ms of hover (Access's UPnP and No UPnP tags, FR-013).
+component TipTag inherits Tag {
+    in property <string> tip;
+    property <int> token;
+    property <bool> hovering: area.has-hover;
+    changed hovering => {
+        if (!self.hovering) {
+            Tooltips.hide(root.token);
+            root.token = 0;
+        }
+    }
+
+    area := TouchArea { }
+
+    Timer {
+        interval: 500ms;
+        running: area.has-hover && root.tip != "" && root.token == 0;
+        triggered => {
+            root.token = Tooltips.show(root.tip, Side.top,
+                root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
+    }
+}
+
+// Access's **Password** row (FR-018): its name and the field alone. Each edit is reported, so a
+// click on Go live right after typing takes the whole password.
+component PasswordRow inherits Row {
+    height: Rows.height;
+    hovered: area.has-hover;
+
+    area := TouchArea {
+        clicked => { input.focus(); }
+
+        Text {
+            x: Rows.pad;
+            width: field.x - self.x - Theme.gap-m;
+            height: parent.height;
+            text: @tr("Password");
+            color: Theme.c.text;
+            font-size: Rows.text;
+            overflow: elide;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        field := Rectangle {
+            x: parent.width - self.width - Rows.pad;
+            y: (parent.height - self.height) / 2;
+            width: min(240px, parent.width / 2);
+            height: 40px;
+            border-radius: 12px;
+            background: Theme.c.top;
+
+            input := TextInput {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                text <=> Stream.password;
+                color: Theme.c.text;
+                font-size: Theme.text-m;
+                font-weight: 500;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: InputType.password;
+                accessible-label: @tr("Password");
+                edited => { Stream.password-edited(self.text); }
+            }
+
+            FocusRing {
+                focused: input.has-focus;
+                radius: 12px;
+            }
+        }
+    }
+}
+
+export component StreamPanel inherits PanelShell {
+    // The Live key as shown, empty when none: Go live's and Stop's tooltips name it.
+    in property <string> live-key;
+    // The footer under the content: padding 10 px above and 18 px below a 44 px button.
+    property <length> footer-height: 72px;
+    // The space between the close control and the footer, where each category's content goes.
+    property <length> area-height: root.height - root.content-y - root.footer-height;
+
+    icon: @image-url("../assets/icons/broadcast.svg");
+    title: @tr("Stream");
+    category-count: 4;
+    category-icon(index) => {
+        index == 0 ? @image-url("../assets/icons/video.svg")
+            : index == 1 ? @image-url("../assets/icons/volume.svg")
+            : index == 2 ? @image-url("../assets/icons/adjustments_horizontal.svg")
+            : @image-url("../assets/icons/world.svg")
+    }
+    category-name(index) => {
+        index == 0 ? @tr("Source") : index == 1 ? @tr("Audio") : index == 2 ? @tr("Quality") : @tr("Access")
+    }
+    category-selected(index) => { root.category-at(index) == Stream.category }
+    category-marked(index) => { Stream.pending[index] }
+    category-chosen(index) => {
+        if (root.category-at(index) != Stream.category) {
+            Stream.category = root.category-at(index);
+            Stream.category-changed(Stream.category);
+            Stream.source-view-changed();
+        }
+    }
+
+    pure function category-at(index: int) -> StreamCategory {
+        index == 0 ? StreamCategory.source
+            : index == 1 ? StreamCategory.audio
+            : index == 2 ? StreamCategory.quality
+            : StreamCategory.access
+    }
+
+    // The Source category's tab (Stream.source-tab), as the Record panel's: Rust sets it at start,
+    // also after a click on the tab row replaced the binding.
+    property <int> source-tab: Stream.source-tab;
+    property <int> wanted-tab: Stream.source-tab;
+    changed wanted-tab => {
+        if (self.source-tab != self.wanted-tab) {
+            self.source-tab = self.wanted-tab;
+        }
+    }
+    changed source-tab => {
+        if (Stream.source-tab != self.source-tab) {
+            Stream.source-tab = self.source-tab;
+            Stream.source-view-changed();
+        }
+    }
+    // Copy's tooltip reads "Link copied" for 1.5 s after a click (FR-012).
+    property <bool> copied;
+
+    Timer {
+        interval: 1.5s;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+
+    pure function path-name(path: int) -> string {
+        path == 0 ? @tr("IPv4") : path == 1 ? @tr("IPv6") : @tr("Local network")
+    }
+
+    // Each category's content area (US1 to US4 fill them).
+    source-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Stream.category == StreamCategory.source;
+
+        source-tabs := Tabs {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            label: @tr("Source");
+            tabs: Stream.card-tabs ? [@tr("Devices"), @tr("Screens"), @tr("Windows")]
+                : Stream.cast-tab ? [@tr("Devices"), @tr("Screen or window")] : [@tr("Devices")];
+            focusable: Stream.category == StreamCategory.source;
+            current <=> root.source-tab;
+        }
+
+        // The Screens and Windows tabs or Linux's Screen or window, as the Record panel's
+        // (FR-007); nothing locks during a live (FR-006).
+        SourceCardTabs {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            tab: root.source-tab;
+            top: source-tabs.height;
+            unavailable-detail: @tr("Stream a device instead");
+            card-tabs: Stream.card-tabs;
+            screens: Stream.screens;
+            windows: Stream.windows;
+            title-bar: Stream.title-bar;
+            image-width <=> Stream.card-image-width;
+            cast-tab: Stream.cast-tab;
+            cast-available: Stream.cast-available;
+            cast: Stream.cast;
+            casting: Stream.casting;
+            screen-picked(index) => { Stream.screen-picked(index); }
+            window-picked(index) => { Stream.window-picked(index); }
+            title-bar-toggled(on) => { Stream.title-bar-toggled(on); }
+            cast-choose => { Stream.cast-choose(); }
+            cast-picked => { Stream.cast-picked(); }
+        }
+
+        // The devices (FR-007), never an empty list: "No devices" with the preview's texts.
+        if root.source-tab == 0 && Stream.devices.length > 0: Flickable {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            content-height: max(self.height, device-list.preferred-height);
+
+            device-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                for device[index] in Stream.devices: DeviceRow {
+                    device: device;
+                    flagged: Stream.devices-flag;
+                    unflag => { Stream.devices-flag = false; }
+                    last: index == Stream.devices.length - 1;
+                    picked => { Stream.device-picked(index); }
+                }
+            }
+        }
+
+        if root.source-tab == 0 && Stream.devices.length == 0: VerticalLayout {
+            x: 0;
+            y: source-tabs.height;
+            width: parent.width;
+            height: parent.height - self.y;
+            alignment: center;
+            padding: Theme.gap-m;
+            spacing: 4px;
+
+            Text {
+                text: Texts.preview-no-devices;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: Texts.preview-no-devices-detail;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    audio-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        // Hidden under a sheet, so its controls leave the focus order.
+        visible: Stream.category == StreamCategory.audio && Stream.sheet == RecordSheet.none;
+
+        property <length> slider: self.width < AudioRow.narrow-below ? AudioRow.narrow-slider : AudioRow.slider;
+
+        // System with Choose apps, the added sources, **+ Add device** and **+ Add app** (FR-009);
+        // the list scrolls when taller.
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, audio-list.preferred-height);
+            // A mouse drag moves a source by its grip, never the list.
+            mouse-drag-pan-enabled: false;
+
+            audio-list := AudioList {
+                slider: audio-area.slider;
+                tracks: false;
+                system: Stream.system;
+                system-volume: Stream.system-volume;
+                excluded: Stream.excluded;
+                sources: Stream.audio-sources;
+                sources-full: Stream.sources-full;
+                no-inputs: Stream.no-inputs;
+                system-toggled(on) => { Stream.system-toggled(on); }
+                system-volume-changed(value) => { Stream.system-volume-changed(value); }
+                choose-apps => { Stream.sheet = RecordSheet.choose; }
+                source-volume-changed(index, value) => { Stream.source-volume-changed(index, value); }
+                source-removed(index) => { Stream.source-removed(index); }
+                source-moved(from, to) => { Stream.source-moved(from, to); }
+                add-device => { Stream.sheet = RecordSheet.devices; }
+                add-app => { Stream.sheet = RecordSheet.apps; }
+            }
+        }
+    }
+
+    quality-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Stream.category == StreamCategory.quality;
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, quality-list.preferred-height);
+
+            quality-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                // The source: its name with the **Preview** tag on the preview's device.
+                Row {
+                    height: max(Rows.height, source-labels.preferred-height + 2 * Theme.gap-m);
+
+                    source-labels := VerticalLayout {
+                        padding-left: Rows.pad;
+                        padding-right: Rows.pad;
+                        alignment: center;
+                        spacing: 4px;
+
+                        Text {
+                            text: @tr("Source");
+                            color: Theme.c.text;
+                            font-size: Rows.text;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.gap-s;
+
+                            Text {
+                                text: Stream.quality-kind < 0 ? @tr("No source to stream")
+                                    : Stream.quality-number > 0 ? @tr("Screen {}", Stream.quality-number)
+                                    : Stream.quality-name != "" ? Stream.quality-name
+                                    : Stream.quality-kind == 2 ? @tr("Window") : @tr("Screen");
+                                color: Theme.c.text-muted;
+                                font-size: Theme.text-m;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+
+                            if Stream.quality-preview: VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+                                Tag { value: @tr("Preview"); kind: "rate"; }
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                }
+
+                // The live's output (FR-010): the source's size and rate first, then the lower
+                // ones; the live never scales up.
+                if Stream.quality-resolutions.length > 0: QualityRow {
+                    text: @tr("Resolution");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: min(220px, quality-area.width / 2);
+                            label: @tr("Resolution");
+                            items: Stream.quality-resolutions;
+                            current <=> Stream.quality-resolution;
+                            selected(index) => { Stream.quality-resolution-picked(index); }
+                        }
+                    }
+                }
+
+                if Stream.quality-rates.length > 0: QualityRow {
+                    text: @tr("FPS");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: min(220px, quality-area.width / 2);
+                            label: @tr("FPS");
+                            items: Stream.quality-rates;
+                            current <=> Stream.quality-rate;
+                            selected(index) => { Stream.quality-rate-picked(index); }
+                        }
+                    }
+                }
+
+                QualityRow {
+                    text: @tr("Bitrate");
+                    line: @tr("≈ {} Mbps/viewer", Stream.quality-per-viewer);
+                    last: true;
+
+                    VerticalLayout {
+                        alignment: center;
+                        MbpsField {
+                            value: Stream.quality-mbps;
+                            enabled: !Stream.quality-auto;
+                            edited(text) => { Stream.quality-mbps-typed(text); }
+                        }
+                    }
+
+                    Text {
+                        text: @tr("Mbps");
+                        color: Theme.c.text-muted;
+                        font-size: Theme.text-m;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: @tr("Automatic");
+                        color: Theme.c.text-muted;
+                        font-size: Theme.text-m;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Toggle {
+                            label: @tr("Automatic");
+                            checked <=> Stream.quality-auto;
+                            toggled(on) => { Stream.quality-auto-toggled(on); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Access (FR-012 to FR-014): the **Link** row, the **Viewer limit** and the **Password**.
+    access-area := Rectangle {
+        x: 0;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.area-height;
+        visible: Stream.category == StreamCategory.access;
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, access-list.preferred-height);
+
+            access-list := VerticalLayout {
+                alignment: start;
+                padding-bottom: 16px;
+
+                Row {
+                    VerticalLayout {
+                        padding-left: Rows.pad;
+                        padding-right: Rows.pad;
+                        padding-top: Theme.gap-m;
+                        padding-bottom: Theme.gap-l;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: Theme.gap-m;
+                            min-height: Rows.height - Theme.gap-m;
+
+                            Text {
+                                text: @tr("Link");
+                                color: Theme.c.text;
+                                font-size: Rows.text;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Segmented {
+                                    width: Stream.link-paths.length * 120px;
+                                    label: @tr("Link");
+                                    options: Stream.link-paths.length == 3
+                                        ? [root.path-name(0), root.path-name(1), root.path-name(2)]
+                                        : [root.path-name(Stream.link-paths[0]), root.path-name(Stream.link-paths[1])];
+                                    current <=> Stream.link-path;
+                                    selected(index) => { Stream.link-picked(index); }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.gap-s;
+
+                            Rectangle {
+                                height: 40px;
+                                horizontal-stretch: 1;
+                                border-radius: 12px;
+                                background: Theme.c.base;
+
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 10px;
+                                    spacing: Theme.gap-s;
+
+                                    Text {
+                                        text: Stream.link-url != "" ? Stream.link-url
+                                            : Stream.link-paths[Stream.link-path] == 0 ? @tr("IPv4 unknown") : "";
+                                        color: Stream.link-url != "" ? Theme.c.text : Theme.c.text-muted;
+                                        font-size: Theme.text-m;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+
+                                    if Stream.link-tag != 0: VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 0;
+                                        TipTag {
+                                            value: Stream.link-tag == 1 ? @tr("UPnP")
+                                                : Stream.link-tag == 2 ? @tr("CGNAT")
+                                                : Stream.link-tag == 3 ? @tr("Port closed")
+                                                : @tr("No UPnP");
+                                            kind: Stream.link-tag == 1 ? "good" : Stream.link-tag == 4 ? "warn" : "bad";
+                                            tip: Stream.link-tag == 1 && Stream.link-paths[Stream.link-path] == 1
+                                                ? @tr("IPv6 inbound opened on the router through UPnP")
+                                                : Stream.link-tag == 1 ? @tr("Port {} opened on the router through UPnP", Stream.link-port)
+                                                : Stream.link-tag == 4 ? @tr("Manual forwarding of port {} required", Stream.link-port)
+                                                : "";
+                                        }
+                                    }
+                                }
+                            }
+
+                            IconButton {
+                                size: 40px;
+                                icon-size: 20px;
+                                icon: @image-url("../assets/icons/copy.svg");
+                                tooltip: root.copied ? @tr("Link copied") : @tr("Copy");
+                                label: @tr("Copy");
+                                filled: true;
+                                fill: Theme.c.base;
+                                enabled: Stream.link-copy;
+                                tip-on-click: true;
+                                clicked => {
+                                    root.copied = true;
+                                    Stream.copy-link();
+                                }
+                            }
+                        }
+
+                        // Always under the IPv6 link (FR-015).
+                        if Stream.link-paths[Stream.link-path] == 1: Text {
+                            text: @tr("May not work: viewers need IPv6.");
+                            color: Theme.c.text-muted;
+                            font-size: Theme.text-s;
+                            wrap: word-wrap;
+                        }
+
+                        // The problem's card (FR-013): only while Copy is off, its one button then
+                        // the row's only action.
+                        if Stream.link-card != 0: Rectangle {
+                            border-radius: Theme.radius-s;
+                            background: Theme.c.bad.transparentize(88%);
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 8px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                spacing: Theme.gap-m;
+                                min-height: 44px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        width: 18px;
+                                        height: 18px;
+                                        source: @image-url("../assets/icons/alert_triangle.svg");
+                                        colorize: Theme.c.bad;
+                                        accessible-role: none;
+                                    }
+                                }
+
+                                Text {
+                                    text: Stream.link-card-text;
+                                    color: Theme.c.text;
+                                    font-size: Theme.text-m;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+
+                                if Stream.link-card != 1: VerticalLayout {
+                                    alignment: center;
+                                    ActionButton {
+                                        label: @tr("Settings");
+                                        primary: true;
+                                        height: 32px;
+                                        min-width: 0;
+                                        pad: 14px;
+                                        clicked => { Stream.link-settings(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                QualityRow {
+                    text: @tr("Viewer limit");
+
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: min(240px, access-area.width / 2);
+                            label: @tr("Viewer limit");
+                            // The order of the settings' LIVE_VIEWER_LIMITS.
+                            items: [
+                                { text: @tr("Unlimited") },
+                                { text: "1" },
+                                { text: "2" },
+                                { text: "3" },
+                                { text: "5" },
+                                { text: "10" },
+                            ];
+                            current <=> Stream.viewer-limit;
+                            selected(index) => { Stream.viewer-limit-picked(index); }
+                        }
+                    }
+                }
+
+                PasswordRow { last: true; }
+            }
+        }
+    }
+
+    // The sheets over the Audio category (FR-009, as the Record panel's): **Add device** (every
+    // input of the computer), **Add app** and Choose apps (the known apps); a click adds or takes
+    // a source out, a switch puts an app in or out of System. Never locked (FR-006).
+    if Stream.category == StreamCategory.audio && Stream.sheet != RecordSheet.none: AudioSheet {
+        x: 0;
+        y: 0;
+        width: root.content-width;
+        height: root.height;
+        top: root.content-y;
+        footer-height: root.footer-height;
+        heading: Stream.sheet == RecordSheet.devices ? @tr("Add device")
+            : Stream.sheet == RecordSheet.choose ? @tr("Apps in system audio") : @tr("Add app");
+        line: Stream.sheet == RecordSheet.devices ? @tr("The computer's audio inputs, in the live's mix.")
+            : Stream.sheet == RecordSheet.choose ? @tr("Apps switched off stay out of the live")
+            : @tr("The app's sound joins the live's mix and leaves System.");
+        rows: Stream.sheet == RecordSheet.devices ? Stream.input-rows : Stream.app-rows;
+        corner: root.radius;
+        full: Stream.sources-full;
+        field: Stream.sheet != RecordSheet.devices;
+        switches: Stream.sheet == RecordSheet.choose;
+        init => { self.focus(); }
+        picked(index) => {
+            if (Stream.sheet == RecordSheet.devices) {
+                Stream.input-added(index);
+            } else {
+                Stream.app-added(index);
+            }
+        }
+        switched(index, on) => { Stream.app-switched(index, on); }
+        typed(text) => {
+            if (Stream.sheet == RecordSheet.choose) {
+                Stream.app-excluded(text);
+            } else {
+                Stream.app-typed(text);
+            }
+        }
+        browse => { Stream.app-browse(); }
+        done => { Stream.sheet = RecordSheet.none; }
+    }
+
+    // The footer (FR-004): Go live at the right when idle; during a live the red LIVE tag, the
+    // time and an eye with the viewers at the left; Apply while changes wait for it, Copy link, View in preview (not for the
+    // preview's device) and Stop at the right. Under a sheet it hides, so its buttons leave the
+    // focus order.
+    HorizontalLayout {
+        visible: Stream.sheet == RecordSheet.none || Stream.category != StreamCategory.audio;
+        x: 0;
+        y: root.height - root.footer-height;
+        width: root.content-width;
+        height: root.footer-height;
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 10px;
+        padding-bottom: 18px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            alignment: start;
+
+            if Stream.live: VerticalLayout {
+                alignment: center;
+                Tag {
+                    value: @tr("LIVE");
+                    kind: "live";
+                }
+            }
+
+            if Stream.live: Text {
+                text: Stream.elapsed;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                vertical-alignment: center;
+            }
+
+            if Stream.live: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 4px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.c.text-muted;
+                }
+            }
+
+            if Stream.live: HorizontalLayout {
+                spacing: 4px;
+                accessible-role: text;
+                accessible-label: @tr("Viewers: {}", Stream.viewers);
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 18px;
+                        height: 18px;
+                        source: @image-url("../assets/icons/eye.svg");
+                        colorize: Theme.c.text-muted;
+                        accessible-role: none;
+                    }
+                }
+
+                Text {
+                    text: Stream.viewers;
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+
+            // **Apply** (FR-006): first in the row, so the other buttons stay where they are.
+            if Stream.live && Stream.can-apply: IconButton {
+                icon: @image-url("../assets/icons/refresh.svg");
+                icon-size: 18px;
+                text: @tr("Apply");
+                tooltip: @tr("Restarts the live; viewers reconnect by themselves");
+                active: true;
+                primary: true;
+                filled: true;
+                clicked => { Stream.apply(); }
+            }
+
+            StreamButtons { live-key: root.live-key; }
+        }
+    }
+}

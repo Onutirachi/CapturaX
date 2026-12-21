@@ -1,5 +1,7 @@
-//! Linux has no taskbar badge (recording research R15): the tray icon shows the state.
+//! Linux takes the taskbar button's icon from the desktop entry: the tray icon shows the state.
 
 use winit::window::Window;
 
-pub fn set_recording(_window: &Window, _recording: bool, _description: &str) {}
+use crate::tray::IconImage;
+
+pub fn set_icon(_window: &Window, _icon: IconImage<'_>) {}

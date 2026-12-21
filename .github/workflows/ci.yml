@@ -29,6 +29,23 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses bans
+      # The viewer page (spec 20261210-141616-direct-link, research R7): its compiled scripts in
+      # viewer/dist are committed and must match the sources.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Viewer page
+        working-directory: viewer
+        run: |
+          npm ci
+          npx tsc
+          # Changed or new compiled files not committed (git diff alone misses new ones)
+          if [ -n "$(git status --porcelain dist)" ]; then
+            git status --porcelain dist
+            git diff dist
+            exit 1
+          fi
+          node --test
 
   build-test:
     strategy:

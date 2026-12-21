@@ -11,20 +11,25 @@ mod i18n;
 mod icon;
 mod inputs;
 mod latency;
+mod live;
 mod log;
 mod notices;
+mod panel_common;
 mod placement;
 mod present_log;
 mod preview;
 mod record_panel;
 mod recording;
 mod render;
+mod router;
+mod screens;
 mod screenshot;
 mod shadows;
 mod sound;
 mod sounds;
 mod sources;
 mod stats;
+mod stream_panel;
 mod theme;
 mod ui;
 
@@ -265,6 +270,7 @@ fn start(
         app.notify(notice);
     }
     ::log::debug!("options: {:?}", app.options());
+    app.clean_router();
     if !app.options().audio() {
         ::log::info!("preview audio off for this start");
     }

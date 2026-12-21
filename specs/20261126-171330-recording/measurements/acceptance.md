@@ -234,6 +234,17 @@ tone, yet its process-loopback stream gave silence. A PowerShell `SoundPlayer` w
 tone was captured. Not looked into: which audio client mode `wasapi2sink` uses (low-latency
 `IAudioClient3`?), and whether games using it would be missed.
 
+Left for later (maintainer, 2026-12-10). Hypotheses, none tested: (1) the low-latency shared
+mode (`IAudioClient3::InitializeSharedAudioStream`, a short period) is not seen by process
+loopback; (2) the stream's options or category (`AUDCLNT_STREAMOPTIONS_RAW`) take a mixer path
+the per-process tap misses while the endpoint still plays it; (3) the WinRT activation
+(`ActivateAudioInterfaceAsync` with automatic routing to the default output) ties the stream to
+the process differently. How to find out, all background tests: play the same tone through
+`wasapi2sink` with `low-latency` and `exclusive` on and off, and through the older `wasapisink`,
+to see which mode is silent; then a minimal `IAudioClient3` player with a short period to
+isolate it. If the cause is Windows', it is documented, not compensated. What matters is whether
+games open their streams that way.
+
 ### The long block's recording (for T061's check 13)
 
 `CapturaX 2026-12-05 01-40-53.mp4`: 10 min 0.4 s of GTA V footage (the T033 recording replayed

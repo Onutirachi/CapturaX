@@ -149,7 +149,8 @@ shown and that its action works.
    on Windows, turning access back on also reopens it by itself within 3 s (maintainer,
    2026-11-10).
 3. **Given** another app holds the device, **When** CapturaX opens it, **Then** the state says the
-   device is in use, with **Try again**.
+   device is in use, with **Try again**; a device that fails with no other app using it is never
+   shown as in use (FR-019).
 4. **Given** the open device is unplugged, **When** it disappears, **Then** the state says it is
    disconnected (naming it); **When** it comes back, **Then** it reopens by itself in the same
    mode (F4) within the time of SC-004.
@@ -223,7 +224,8 @@ previewing and watch the cursor; read the presentation statistics in both modes.
   notification service): no system notification, logged once; the in-app notice and the device
   states still work.
 - The system goes to sleep and wakes up with the device open: the device is reopened as after a
-  reconnect.
+  reconnect, for up to 30 s (FR-014). A card or driver left stuck by the sleep stays listed and never
+  opens: its error then shows with **Try again** (seen with the ezcap, 2026-12-17).
 - Camera access is turned off in the system while previewing: the preview shows the
   access-blocked state. Turned off while the disconnected state shows: the access-blocked state
   replaces it, without naming the device waited for; when access comes back, the disconnected
@@ -331,9 +333,19 @@ previewing and watch the cursor; read the presentation statistics in both modes.
   2026-11-07; research R17). Errors and a disconnect show their state at once.
 - **FR-014**: When the open device disappears, the app MUST show the disconnected state and reopen
   the same device in the same mode when it comes back (F4); a system sleep and wake is treated as
-  a reconnect.
+  a reconnect. After a wake, a device that is listed but does not open MUST be tried again for 30 s
+  from the wake, with the disconnected state showing; the first error after that shows its own state
+  (FR-019) and the app stops trying. A device that is not listed is waited for with no limit, and one
+  that leaves the list and comes back opens by itself also after the 30 s (maintainer, 2026-12-17).
 - **FR-015**: Measuring the preview (statistics, color range inference)
   MUST NOT add to the frame ready → presented time beyond the app shell's budget.
+- **FR-035** (maintainer, 2026-12-16): While a device's preview
+  plays in a window that is not minimized or in the tray, the app MUST ask the system to keep the displays
+  on: playing with a controller is no mouse or keyboard activity, and the system turned them off in the
+  middle of a game. The request MUST end at once when the preview stops, is hidden (preview extras
+  FR-007) or shows a state (FR-019), when the window is minimized or goes to the tray, and when the app
+  ends, also by a crash; the system's own timeouts then apply again. There is no setting. On a system
+  that refuses the request the preview plays the same, with the refusal in the log.
 
 **Measurement (F7)**
 
@@ -372,7 +384,9 @@ previewing and watch the cursor; read the presentation statistics in both modes.
   an explicit state with its next action for: no devices; opening; access blocked by the system;
   device in use; device disconnected; no signal (no frame within 5 s of opening); device failed
   (any other error, with **Try again** and the error in the log). Texts are short and in both
-  languages.
+  languages. The app MUST say "In use" only when the system reports that another program is using the
+  device; a device that does not open for another reason, as one that stopped answering, shows the
+  failed state (maintainer, 2026-12-17; research R6).
 - **FR-020**: *Removed* (maintainer, 2026-11-06): no HDCP hint. A black image while a signal is
   present is not a reliable sign of HDCP (a console that is off, an RCA to HDMI adapter, a VHS
   tape being converted all give dark or black video), so the app shows the video as it comes; HDCP

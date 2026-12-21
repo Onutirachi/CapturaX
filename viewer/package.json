@@ -1,0 +1,14 @@
+{
+  "name": "capturax-viewer",
+  "private": true,
+  "description": "The CapturaX live viewer page (spec 20261210-141616-direct-link, research R7)",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

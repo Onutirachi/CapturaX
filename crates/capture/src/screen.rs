@@ -1,8 +1,19 @@
 //! A screen or window capture for the recording (recording spec, research R7, R9,
-//! contracts/record.md `ScreenSession`). On Windows:
+//! contracts/record.md `ScreenSession`). On Windows 11 24H2 and later the app's own Windows
+//! Graphics Capture (`crates/platform`, direct link FR-043, research R21) pushes each new picture
+//! as it is composed, on the GPU ([`ScreenSession::feed`]):
 //!
 //! ```text
-//! d3d12screencapturesrc capture-api=wgc show-border=false show-cursor=true tonemap=reinhard
+//! appsrc (memory:D3D11Memory, BGRA, no fixed rate) ! d3d12upload
+//!   ! d3d12convert add-borders=true
+//!   ! … as below
+//! ```
+//!
+//! Before 24H2 (no `MinUpdateInterval`: WGC would give about 60 a second), GStreamer's capture:
+//!
+//! ```text
+//! d3d12screencapturesrc capture-api=dxgi (a screen) | wgc (a window)
+//!     show-border=false show-cursor=true tonemap=reinhard
 //!   ! video/x-raw(memory:D3D12Memory),framerate=<fps>
 //!   ! d3d12convert add-borders=true
 //!   ! video/x-raw(memory:D3D12Memory),format=NV12,width=<w>,height=<h>,colorimetry=<limited>
@@ -38,8 +49,14 @@ use crate::tap::{Tap, Taps};
 /// `crates/platform`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenSource {
-    /// Windows: a screen by its current `HMONITOR`.
+    /// Windows: a screen by its current `HMONITOR`, through Windows Graphics Capture.
     Monitor { handle: u64 },
+    /// Windows: a screen by its current `HMONITOR`, through DXGI desktop duplication (before
+    /// Windows 11 24H2, where Windows Graphics Capture gives at most about 60 a second).
+    Duplication { handle: u64 },
+    /// Windows: pictures pushed through a [`Feed`] (the platform's own Windows Graphics Capture,
+    /// research R21). Elsewhere the session reports an error (no `d3d12upload`).
+    Fed,
     /// Windows: a window by its `HWND`: its client area, or with `title_bar` the whole window
     /// (FR-011a).
     Window { handle: u64, title_bar: bool },
@@ -55,15 +72,18 @@ impl ScreenSource {
     /// topology, or a portal stream that ended.
     fn lost_on_error(self) -> bool {
         match self {
-            ScreenSource::Monitor { .. } => true,
-            ScreenSource::Window { .. } => false,
+            ScreenSource::Monitor { .. } | ScreenSource::Duplication { .. } => true,
+            ScreenSource::Window { .. } | ScreenSource::Fed => false,
             ScreenSource::Portal { .. } => true,
         }
     }
 
     fn memory(self) -> Memory {
         match self {
-            ScreenSource::Monitor { .. } | ScreenSource::Window { .. } => Memory::D3d12,
+            ScreenSource::Monitor { .. }
+            | ScreenSource::Duplication { .. }
+            | ScreenSource::Window { .. }
+            | ScreenSource::Fed => Memory::D3d12,
             ScreenSource::Portal { .. } => Memory::System,
         }
     }
@@ -91,6 +111,17 @@ pub enum ScreenEvent {
 
 type EventSink = dyn Fn(ScreenEvent) + Send + Sync;
 
+/// What starts a fed session's pictures once its pipeline plays; what it returns is kept until
+/// the session closes (dropping it stops the pictures).
+type Starter = Box<dyn FnOnce(Feed) -> Result<Box<dyn Send>, String> + Send>;
+
+/// A fed session's pushing side.
+#[derive(Default)]
+struct Fed {
+    /// The size of the caps set on the `appsrc`.
+    size: Option<(u32, u32)>,
+}
+
 /// How the pipeline's source is made.
 enum Source {
     Screen(ScreenSource),
@@ -107,6 +138,15 @@ enum Source {
 }
 
 impl Source {
+    /// Pictures pushed through a [`Feed`].
+    fn fed(&self) -> bool {
+        match self {
+            Source::Screen(screen) => *screen == ScreenSource::Fed,
+            #[cfg(test)]
+            Source::Test { .. } => false,
+        }
+    }
+
     fn memory(&self) -> Memory {
         match self {
             Source::Screen(screen) => screen.memory(),
@@ -139,6 +179,10 @@ struct Shared {
     /// Restarts done, for the tests.
     restarts: AtomicU64,
     on_event: Box<EventSink>,
+    /// A fed session: what starts its pictures, then what keeps them coming.
+    starter: Mutex<Option<Starter>>,
+    feeding: Mutex<Option<Box<dyn Send>>>,
+    fed: Mutex<Fed>,
 }
 
 impl Shared {
@@ -178,6 +222,32 @@ impl ScreenSession {
         this
     }
 
+    /// Opens a session whose pictures are pushed ([`ScreenSource::Fed`]): once its pipeline
+    /// plays, `start` runs on the session's worker with the [`Feed`] to push them through; what
+    /// it returns is kept until the session closes. Its error is the session's `Error`.
+    pub fn open_fed(
+        width: u32,
+        height: u32,
+        fps: u32,
+        session: u64,
+        on_event: impl Fn(ScreenEvent) + Send + Sync + 'static,
+        start: impl FnOnce(Feed) -> Result<Box<dyn Send>, String> + Send + 'static,
+    ) -> ScreenSession {
+        log::info!("session {session}: opening a fed screen capture into {width}x{height}");
+        let source = ScreenSource::Fed;
+        let this = Self::new(session, source.lost_on_error(), source.memory(), Box::new(on_event));
+        *this.shared.starter.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(start));
+        this.start(Source::Screen(source), width, height, fps);
+        this
+    }
+
+    /// The pushing side of a fed session.
+    pub fn feed(&self) -> Feed {
+        Feed {
+            shared: Arc::downgrade(&self.shared),
+        }
+    }
+
     fn new(session: u64, lost_on_error: bool, memory: Memory, on_event: Box<EventSink>) -> ScreenSession {
         ScreenSession {
             shared: Arc::new(Shared {
@@ -195,6 +265,9 @@ impl ScreenSession {
                 restarting: Mutex::new(()),
                 restarts: AtomicU64::new(0),
                 on_event,
+                starter: Mutex::new(None),
+                feeding: Mutex::new(None),
+                fed: Mutex::new(Fed::default()),
             }),
         }
     }
@@ -224,7 +297,9 @@ impl ScreenSession {
                 }
                 if shared.closed.load(Ordering::SeqCst) {
                     let _ = pipeline.set_state(gst::State::Null);
+                    return;
                 }
+                start_feeding(&shared);
                 log::info!(
                     "session {}: set to Playing in {} ms",
                     shared.session,
@@ -239,17 +314,19 @@ impl ScreenSession {
 
     /// Adds a branch after the scaling (research R1) whose buffers, NV12 (in D3D12 memory on
     /// Windows, in system memory from the portal), reach `on_buffer` with their capture time on the branch's own streaming thread. Works before the
-    /// pipeline exists and while it plays. Removed by dropping the [`Tap`].
+    /// pipeline exists and while it plays: it then begins with the last frame, the only one while
+    /// the screen or window does not change. Removed by dropping the [`Tap`].
     pub fn tap(&self, depth: u32, on_buffer: impl Fn(gst::Buffer, Instant) + Send + Sync + 'static) -> Tap {
         self.shared
             .taps
-            .add(depth, self.shared.closed.load(Ordering::SeqCst), on_buffer)
+            .add_through(depth, &[], true, self.shared.closed.load(Ordering::SeqCst), on_buffer)
     }
 
     /// Frames for **View in preview** (recording FR-015, research R17): a depth-1 tap whose
     /// buffers, downloaded to system memory on Windows (`d3d12download`), are copied into NV12
     /// [`Frame`](crate::Frame)s in limited range carrying the session number, on the tap's own
-    /// thread, so a slow view loses its own frames and never slows the recording's tap. Removed
+    /// thread, so a slow view loses its own frames and never slows the recording's tap. It
+    /// begins with the last frame, the only one while the screen or window does not change. Removed
     /// by dropping the [`Tap`].
     pub fn view(&self, on_frame: impl Fn(frame::Frame) + Send + Sync + 'static) -> Tap {
         const DOWNLOAD: &[&str] = &["d3d12download"];
@@ -263,6 +340,7 @@ impl ScreenSession {
         self.shared.taps.add_through(
             1,
             through,
+            true,
             self.shared.closed.load(Ordering::SeqCst),
             move |buffer, captured| {
                 if let Some(frame) = viewed_frame(&buffer, width, height, &pool, captured, session) {
@@ -282,6 +360,8 @@ impl ScreenSession {
         if self.shared.closed.swap(true, Ordering::SeqCst) {
             return;
         }
+        // The pictures stop first.
+        drop(self.shared.feeding.lock().unwrap_or_else(|e| e.into_inner()).take());
         if let Some(pipeline) = self.shared.taps.take() {
             let started = Instant::now();
             if let Err(err) = pipeline.set_state(gst::State::Null) {
@@ -327,6 +407,107 @@ impl Drop for ScreenSession {
     }
 }
 
+/// Pushes pictures into a fed session ([`ScreenSession::open_fed`]). Pictures before the pipeline
+/// plays and after the session closes are dropped.
+#[derive(Clone)]
+pub struct Feed {
+    shared: std::sync::Weak<Shared>,
+}
+
+impl Feed {
+    /// A new picture, `width × height` B8G8R8A8 in `D3D11Memory` (the platform's capture wraps
+    /// its textures so, research R21), composed at `arrived`: stamped with that time on the
+    /// pipeline's clock. A new size renegotiates (the bars follow).
+    pub fn push(&self, buffer: gst::Buffer, (width, height): (u32, u32), arrived: Instant) {
+        let Some(shared) = self.live() else {
+            return;
+        };
+        let mut fed = shared.fed.lock().unwrap_or_else(|e| e.into_inner());
+        push_buffer(&shared, &mut fed, buffer, (width, height), arrived);
+    }
+
+    /// The source is gone (a closed window, a screen that left): the end of the stream, which the
+    /// session reports as `Lost`.
+    pub fn end(&self) {
+        if let Some(shared) = self.live()
+            && let Some(source) = appsrc(&shared)
+        {
+            let _ = source.end_of_stream();
+        }
+    }
+
+    fn live(&self) -> Option<Arc<Shared>> {
+        self.shared
+            .upgrade()
+            .filter(|shared| !shared.closed.load(Ordering::SeqCst))
+    }
+}
+
+/// The caps of a pushed picture: B8G8R8A8 in `D3D11Memory`, square pixels, no fixed rate.
+fn fed_caps(width: u32, height: u32) -> gst::Caps {
+    gst::Caps::builder("video/x-raw")
+        .features(["memory:D3D11Memory"])
+        .field("format", "BGRA")
+        .field("width", to_i32(width))
+        .field("height", to_i32(height))
+        .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+        .field("framerate", gst::Fraction::new(0, 1))
+        .build()
+}
+
+fn appsrc(shared: &Shared) -> Option<gst_app::AppSrc> {
+    shared
+        .taps
+        .pipeline()?
+        .by_name("source")?
+        .downcast::<gst_app::AppSrc>()
+        .ok()
+}
+
+/// Pushes `buffer` into the fed session's `appsrc`, stamped with `arrived` on the pipeline's
+/// clock; caps of `size` first when the size changed.
+fn push_buffer(shared: &Shared, fed: &mut Fed, mut buffer: gst::Buffer, size: (u32, u32), arrived: Instant) {
+    let Some(pipeline) = shared.taps.pipeline() else {
+        return;
+    };
+    let (Some(clock), Some(base), Some(source)) = (pipeline.clock(), pipeline.base_time(), appsrc(shared)) else {
+        return;
+    };
+    let age = gst::ClockTime::from_nseconds(u64::try_from(arrived.elapsed().as_nanos()).unwrap_or(u64::MAX));
+    let running = clock.time().checked_sub(base).map(|now| now.saturating_sub(age));
+    if let Some(buffer) = buffer.get_mut() {
+        buffer.set_pts(running);
+    }
+    if fed.size != Some(size) {
+        source.set_caps(Some(&fed_caps(size.0, size.1)));
+        fed.size = Some(size);
+    }
+    let _ = source.push_buffer(buffer);
+}
+
+/// A fed session's pipeline plays: its starter runs, and what it returns is kept (dropped at once
+/// when the session closed meanwhile).
+fn start_feeding(shared: &Arc<Shared>) {
+    let Some(start) = shared.starter.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    let feed = Feed {
+        shared: Arc::downgrade(shared),
+    };
+    match start(feed) {
+        Ok(feeding) => {
+            let mut kept = shared.feeding.lock().unwrap_or_else(|e| e.into_inner());
+            if !shared.closed.load(Ordering::SeqCst) {
+                *kept = Some(feeding);
+            }
+        }
+        Err(text) => {
+            log::error!("session {}: {text}", shared.session);
+            shared.event(ScreenEvent::Error(text));
+        }
+    }
+}
+
 fn make(name: &str) -> Result<gst::Element, String> {
     gst::ElementFactory::make(name)
         .build()
@@ -353,13 +534,30 @@ fn capture(source: ScreenSource) -> Result<gst::Element, String> {
                 .build()
                 .map_err(|_| "the GStreamer element pipewiresrc is missing".to_string());
         }
+        ScreenSource::Fed => {
+            return gst::ElementFactory::make("appsrc")
+                .name("source")
+                .property("is-live", true)
+                .property("format", gst::Format::Time)
+                // A slow pipeline loses the oldest pictures, never holds the capture's textures.
+                .property("max-buffers", 2u64)
+                .property_from_str("leaky-type", "downstream")
+                .build()
+                .map_err(|_| "the GStreamer element appsrc is missing".to_string());
+        }
         ScreenSource::Monitor { handle } => (handle, None),
+        ScreenSource::Duplication { handle } => (handle, None),
         ScreenSource::Window { handle, title_bar } => (handle, Some(title_bar)),
+    };
+    let api = if matches!(source, ScreenSource::Duplication { .. }) {
+        "dxgi"
+    } else {
+        "wgc"
     };
     // `capture-api` first: the window properties exist only for WGC.
     let element = gst::ElementFactory::make("d3d12screencapturesrc")
         .name("source")
-        .property_from_str("capture-api", "wgc")
+        .property_from_str("capture-api", api)
         .build()
         .map_err(|_| "the GStreamer element d3d12screencapturesrc is missing".to_string())?;
     element.set_property("show-border", false);
@@ -479,6 +677,7 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
     let pipeline = gst::Pipeline::with_name(&format!("screen-{}", shared.session));
     let memory = source.memory();
     let mut chain: Vec<gst::Element> = match source {
+        Source::Screen(ScreenSource::Fed) => vec![capture(ScreenSource::Fed)?, make("d3d12upload")?],
         Source::Screen(screen) => vec![capture(*screen)?],
         #[cfg(test)]
         Source::Test {
@@ -517,17 +716,22 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
     let first = chain.len();
     match memory {
         Memory::D3d12 => {
-            let rate = make("capsfilter")?;
-            rate.set_property(
-                "caps",
-                gst::Caps::builder("video/x-raw")
-                    .features(["memory:D3D12Memory"])
-                    .field("framerate", gst::Fraction::new(to_i32(fps.max(1)), 1))
-                    .build(),
-            );
+            // Pushed pictures keep their own times: the feeders downstream drop or repeat them
+            // into their fixed rate.
+            if !source.fed() {
+                let rate = make("capsfilter")?;
+                rate.set_property(
+                    "caps",
+                    gst::Caps::builder("video/x-raw")
+                        .features(["memory:D3D12Memory"])
+                        .field("framerate", gst::Fraction::new(to_i32(fps.max(1)), 1))
+                        .build(),
+                );
+                chain.push(rate);
+            }
             let convert = make("d3d12convert")?;
             convert.set_property("add-borders", true);
-            chain.extend([rate, convert]);
+            chain.push(convert);
         }
         Memory::System => {
             // Square pixels: `pipewiresrc` offers any pixel aspect and settles on the lowest
@@ -603,7 +807,8 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                     return gst::PadProbeReturn::Remove;
                 };
                 match &info.data {
-                    Some(gst::PadProbeData::Buffer(_)) => {
+                    Some(gst::PadProbeData::Buffer(buffer)) => {
+                        shared.taps.keep(buffer);
                         if !shared.framed.swap(true, Ordering::SeqCst) {
                             log::info!("session {}: first frame", shared.session);
                         }
@@ -1006,5 +1211,200 @@ mod tests {
         assert_eq!(fps("video/x-raw,framerate=0/1,max-framerate=120/1"), 120);
         assert_eq!(fps("video/x-raw,framerate=0/1"), 60);
         assert_eq!(fps("video/x-raw"), 60);
+    }
+
+    /// Pictures in `D3D11Memory` as the platform's capture gives them (B8G8R8A8), made by
+    /// GStreamer from a test pattern; None where Direct3D 11 is missing.
+    fn d3d11_pictures(width: u32, height: u32, pattern: &str) -> Option<gst_app::AppSink> {
+        gst::init().unwrap();
+        gst::ElementFactory::find("d3d11upload")?;
+        let pipeline = gst::parse::launch(&format!(
+            "videotestsrc pattern={pattern} ! video/x-raw,format=BGRA,width={width},height={height} \
+             ! d3d11upload ! appsink name=out max-buffers=4 drop=true sync=false"
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        // The sink keeps the pipeline: dropped with it.
+        unsafe { sink.set_data("pipeline", pipeline) };
+        Some(sink)
+    }
+
+    /// A fed session pushing `per_size` pictures of each size in turn from its own thread, the
+    /// last size until closed (or, with `end`, ending the feed after it); `stopped` is set when
+    /// the session drops what the starter returned.
+    fn fed_session(
+        sizes: Vec<(u32, u32)>,
+        per_size: usize,
+        end: bool,
+        out: (u32, u32),
+        on_event: impl Fn(ScreenEvent) + Send + Sync + 'static,
+        stopped: Arc<AtomicBool>,
+    ) -> Option<ScreenSession> {
+        let sinks: Vec<_> = sizes
+            .iter()
+            .map(|&(w, h)| d3d11_pictures(w, h, "white").map(|sink| (sink, (w, h))))
+            .collect::<Option<_>>()?;
+        struct Guard(Arc<AtomicBool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        Some(ScreenSession::open_fed(out.0, out.1, 30, 0, on_event, move |feed| {
+            let guard = Guard(Arc::clone(&stopped));
+            std::thread::spawn(move || {
+                let last = sinks.len() - 1;
+                for (index, (sink, size)) in sinks.iter().enumerate() {
+                    let count = if index == last && !end { usize::MAX } else { per_size };
+                    for _ in 0..count {
+                        if stopped.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let sample = sink.pull_sample().unwrap();
+                        feed.push(sample.buffer_owned().unwrap(), *size, Instant::now());
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+                if end {
+                    feed.end();
+                }
+            });
+            Ok(Box::new(guard))
+        }))
+    }
+
+    #[test]
+    fn fed_pictures_are_scaled_with_bars_and_follow_a_new_size() {
+        let (on_event, events) = events();
+        let stopped = Arc::new(AtomicBool::new(false));
+        // 4:3 white, then 3:4, into 16:9.
+        let Some(session) = fed_session(
+            vec![(640, 480), (480, 640)],
+            30,
+            false,
+            (1280, 720),
+            on_event,
+            Arc::clone(&stopped),
+        ) else {
+            return;
+        };
+        let (sender, buffers) = mpsc::sync_channel(1);
+        let _tap = session.tap(1, move |buffer, _| {
+            let _ = sender.try_send(buffer);
+        });
+        // The source's own size; no rate of its own: the session's.
+        assert_eq!(
+            events.recv_timeout(WAIT).unwrap(),
+            ScreenEvent::Playing {
+                width: 640,
+                height: 480,
+                fps: 30
+            }
+        );
+        let row = luma_row(&buffers.recv_timeout(WAIT).unwrap(), 360, 1280);
+        for x in [0, 150, 1130, 1279] {
+            assert!((15..=17).contains(&row[x]), "bar at {x}: {}", row[x]);
+        }
+        for x in [170, 640, 1110] {
+            assert!((234..=236).contains(&row[x]), "picture at {x}: {}", row[x]);
+        }
+        // 3:4 into 1280 × 720: 540 wide, bars of 370.
+        let deadline = Instant::now() + WAIT;
+        let tall = loop {
+            let row = luma_row(&buffers.recv_timeout(WAIT).unwrap(), 360, 1280);
+            if row[360] < 100 || Instant::now() > deadline {
+                break row;
+            }
+        };
+        for x in [5, 360, 920, 1275] {
+            assert!((15..=17).contains(&tall[x]), "bar at {x}: {}", tall[x]);
+        }
+        for x in [380, 640, 900] {
+            assert!((234..=236).contains(&tall[x]), "picture at {x}: {}", tall[x]);
+        }
+        assert!(!stopped.load(Ordering::SeqCst));
+        session.close();
+        // Closing drops what the starter gave: the pictures stop.
+        assert!(stopped.load(Ordering::SeqCst));
+        assert!(events.recv_timeout(Duration::from_millis(500)).is_err());
+    }
+
+    #[test]
+    fn a_tap_on_a_picture_that_does_not_change_begins_with_it() {
+        let Some(pictures) = d3d11_pictures(640, 480, "white") else {
+            return;
+        };
+        let (on_event, _events) = events();
+        let (started, ready) = mpsc::sync_channel(1);
+        let session = ScreenSession::open_fed(1280, 720, 30, 5, on_event, move |feed| {
+            let _ = started.send(feed);
+            Ok(Box::new(()))
+        });
+        let (sender, buffers) = mpsc::sync_channel(4);
+        let _tap = session.tap(2, move |buffer, _| {
+            let _ = sender.try_send(buffer);
+        });
+        let feed = ready.recv_timeout(WAIT).unwrap();
+        let picture = pictures.pull_sample().unwrap().buffer_owned().unwrap();
+        feed.push(picture, (640, 480), Instant::now());
+        buffers.recv_timeout(WAIT).unwrap();
+        // Twice: View in preview, back, and again.
+        for _ in 0..2 {
+            let (sender, frames) = mpsc::sync_channel(4);
+            let view = session.view(move |frame| {
+                let _ = sender.try_send(frame);
+            });
+            let frame = frames.recv_timeout(WAIT).unwrap();
+            let white = frame.planes()[0].bytes.as_slice()[360 * 1280 + 640];
+            assert!((234..=236).contains(&white), "{white}");
+            assert!(frames.recv_timeout(Duration::from_millis(200)).is_err());
+            drop(view);
+        }
+        // The recording's tap got the picture once.
+        assert!(buffers.try_recv().is_err());
+        // Another consumer joining the session (the live, or the recording) begins with it too.
+        let (sender, joined) = mpsc::sync_channel(4);
+        let _joined = session.tap(2, move |buffer, _| {
+            let _ = sender.try_send(buffer);
+        });
+        let white = luma_row(&joined.recv_timeout(WAIT).unwrap(), 360, 1280)[640];
+        assert!((234..=236).contains(&white), "{white}");
+        assert!(joined.recv_timeout(Duration::from_millis(200)).is_err());
+        assert!(buffers.try_recv().is_err());
+        session.close();
+    }
+
+    #[test]
+    fn the_end_of_a_feed_is_lost() {
+        let (on_event, events) = events();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let Some(session) = fed_session(vec![(320, 240)], 5, true, (320, 180), on_event, stopped) else {
+            return;
+        };
+        let _tap = session.tap(2, |_, _| {});
+        assert!(matches!(
+            events.recv_timeout(WAIT).unwrap(),
+            ScreenEvent::Playing { .. }
+        ));
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), ScreenEvent::Lost);
+        session.close();
+    }
+
+    #[test]
+    fn a_starter_that_fails_is_the_sessions_error() {
+        gst::init().unwrap();
+        if gst::ElementFactory::find("d3d12upload").is_none() {
+            return;
+        }
+        let (on_event, events) = events();
+        let session = ScreenSession::open_fed(320, 180, 30, 0, on_event, |_| Err("no capture".into()));
+        assert_eq!(
+            events.recv_timeout(WAIT).unwrap(),
+            ScreenEvent::Error("no capture".into())
+        );
+        session.close();
     }
 }

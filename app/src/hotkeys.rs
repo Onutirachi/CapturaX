@@ -14,14 +14,20 @@ pub const SCREENSHOT: &str = "screenshot";
 pub const RECORDING_SCREENSHOT: &str = "recording_screenshot";
 /// The Record action (recording FR-035): starts or stops a recording.
 pub const RECORD: &str = "record";
+/// The live screenshot action (direct link FR-036): the live's next frame as a PNG.
+pub const LIVE_SCREENSHOT: &str = "live_screenshot";
+/// The Live action (direct link FR-032): starts, cancels or stops a live.
+pub const LIVE: &str = "live";
 
 /// Every action with its default key (`""`: none), in the settings table's order, which is also
-/// the order a shared key runs them in (recording FR-036, data-model.md "Hotkey binding"). Spec
-/// #10 adds `live` here (FR-013).
-const ACTIONS: [(&str, &str); 3] = [
+/// the order a shared key runs them in (recording FR-036, data-model.md "Hotkey binding"): the
+/// screenshots first, so a key shared with Record or Live takes its picture before they stop.
+const ACTIONS: [(&str, &str); 5] = [
     (SCREENSHOT, settings::DEFAULT_SCREENSHOT_KEY),
     (RECORDING_SCREENSHOT, ""),
+    (LIVE_SCREENSHOT, ""),
     (RECORD, settings::DEFAULT_RECORD_KEY),
+    (LIVE, settings::DEFAULT_LIVE_KEY),
 ];
 
 /// The action's key text in the settings (`""`: no key).
@@ -29,7 +35,9 @@ fn setting<'a>(hotkeys: &'a settings::Hotkeys, action: &str) -> &'a str {
     match action {
         SCREENSHOT => &hotkeys.screenshot,
         RECORDING_SCREENSHOT => &hotkeys.recording_screenshot,
+        LIVE_SCREENSHOT => &hotkeys.live_screenshot,
         RECORD => &hotkeys.record,
+        LIVE => &hotkeys.live,
         _ => "",
     }
 }
@@ -197,7 +205,9 @@ pub fn set_setting(hotkeys: &mut settings::Hotkeys, action: &str, key: Option<Ho
     match action {
         SCREENSHOT => hotkeys.screenshot = text,
         RECORDING_SCREENSHOT => hotkeys.recording_screenshot = text,
+        LIVE_SCREENSHOT => hotkeys.live_screenshot = text,
         RECORD => hotkeys.record = text,
+        LIVE => hotkeys.live = text,
         _ => log::warn!("hotkeys: no setting for action {action}"),
     }
 }
@@ -269,17 +279,17 @@ fn check(key: Hotkey) -> Result<(), Refusal> {
 }
 
 /// What the platform registers (recording research R14): each distinct key once, on the first
-/// action that has it in the table's order, the others sharing it with none. Where the desktop
-/// owns the keys (`by_desktop`) every action goes as it is: the desktop decides.
-fn registered(bindings: &[(&'static str, Option<Hotkey>)], by_desktop: bool) -> Vec<(&'static str, Option<Hotkey>)> {
+/// action that has it in the table's order, the others sharing it with none. Also where the desktop
+/// owns the keys: KDE runs one action per key, so a key proposed twice would show on an action it
+/// does not run.
+fn registered(bindings: &[(&'static str, Option<Hotkey>)]) -> Vec<(&'static str, Option<Hotkey>)> {
     bindings
         .iter()
         .enumerate()
         .map(|(index, &(action, key))| {
-            let shared = !by_desktop
-                && bindings[..index]
-                    .iter()
-                    .any(|(_, earlier)| key.is_some() && *earlier == key);
+            let shared = bindings[..index]
+                .iter()
+                .any(|(_, earlier)| key.is_some() && *earlier == key);
             (action, if shared { None } else { key })
         })
         .collect()
@@ -397,7 +407,7 @@ impl AppHotkeys {
     /// Gives the platform the bindings with the descriptions last registered, each shared key once
     /// ([`registered`]).
     fn send(&self) {
-        let bindings = registered(&self.bindings, self.by_desktop())
+        let bindings = registered(&self.bindings)
             .into_iter()
             .zip(&self.descriptions)
             .map(|((action, key), description)| (action.to_string(), key, description.clone()))
@@ -594,16 +604,24 @@ mod tests {
             screenshot: screenshot.into(),
             recording_screenshot: String::new(),
             record: record.into(),
+            ..settings::Hotkeys::default()
         }
     }
 
-    /// The bindings with Record on its default key and no recording screenshot key.
-    fn with_record(screenshot: Option<Hotkey>) -> Vec<(&'static str, Option<Hotkey>)> {
+    /// The bindings with these two keys, Live on its default and no other key.
+    fn bound(screenshot: Option<Hotkey>, record: Option<Hotkey>) -> Vec<(&'static str, Option<Hotkey>)> {
         vec![
             (SCREENSHOT, screenshot),
             (RECORDING_SCREENSHOT, None),
-            (RECORD, key("Ctrl+Shift+F10")),
+            (LIVE_SCREENSHOT, None),
+            (RECORD, record),
+            (LIVE, key("Ctrl+Shift+F9")),
         ]
+    }
+
+    /// The bindings with Record on its default key.
+    fn with_record(screenshot: Option<Hotkey>) -> Vec<(&'static str, Option<Hotkey>)> {
+        bound(screenshot, key("Ctrl+Shift+F10"))
     }
 
     fn key(text: &str) -> Option<Hotkey> {
@@ -614,43 +632,21 @@ mod tests {
     fn a_valid_key_is_kept() {
         assert_eq!(read(&keys("Ctrl+Shift+S")), with_record(key("Ctrl+Shift+S")));
         assert_eq!(read(&keys("F9")), with_record(key("F9")));
-        assert_eq!(
-            read(&both("F9", "Alt+R")),
-            vec![
-                (SCREENSHOT, key("F9")),
-                (RECORDING_SCREENSHOT, None),
-                (RECORD, key("Alt+R"))
-            ]
-        );
+        assert_eq!(read(&both("F9", "Alt+R")), bound(key("F9"), key("Alt+R")));
     }
 
     #[test]
     fn an_empty_key_is_no_key() {
         assert_eq!(read(&keys("")), with_record(None));
         assert_eq!(read(&keys("  ")), with_record(None));
-        assert_eq!(
-            read(&both("Ctrl+F8", "")),
-            vec![
-                (SCREENSHOT, key("Ctrl+F8")),
-                (RECORDING_SCREENSHOT, None),
-                (RECORD, None)
-            ]
-        );
+        assert_eq!(read(&both("Ctrl+F8", "")), bound(key("Ctrl+F8"), None));
     }
 
     #[test]
     fn an_invalid_or_refused_key_takes_the_default() {
         for text in ["Ctrl+", "Hyper+F8", "Banana", "Shift+A", "A", "Delete"] {
             assert_eq!(read(&keys(text)), with_record(key("Ctrl+Shift+F8")), "{text}");
-            assert_eq!(
-                read(&both("", text)),
-                vec![
-                    (SCREENSHOT, None),
-                    (RECORDING_SCREENSHOT, None),
-                    (RECORD, key("Ctrl+Shift+F10"))
-                ],
-                "{text}"
-            );
+            assert_eq!(read(&both("", text)), bound(None, key("Ctrl+Shift+F10")), "{text}");
         }
     }
 
@@ -659,11 +655,7 @@ mod tests {
         // Recording rule 7 (FR-036): every action keeps the key it was given.
         assert_eq!(
             read(&both("Ctrl+Shift+F10", "Ctrl+Shift+F10")),
-            vec![
-                (SCREENSHOT, key("Ctrl+Shift+F10")),
-                (RECORDING_SCREENSHOT, None),
-                (RECORD, key("Ctrl+Shift+F10"))
-            ]
+            bound(key("Ctrl+Shift+F10"), key("Ctrl+Shift+F10"))
         );
         let bindings = resolve([
             ("screenshot", "Ctrl+F8", "Ctrl+F9"),
@@ -693,9 +685,10 @@ mod tests {
             (RECORD, key("Ctrl+Shift+F10")),
             ("live", None),
         ];
-        // The platform takes each distinct key once, on its first action.
+        // The platform, the desktop (Wayland portal) included, takes each distinct key once, on its
+        // first action.
         assert_eq!(
-            registered(&bindings, false),
+            registered(&bindings),
             vec![
                 (SCREENSHOT, key("Ctrl+Shift+F8")),
                 (RECORDING_SCREENSHOT, None),
@@ -703,8 +696,6 @@ mod tests {
                 ("live", None)
             ]
         );
-        // The desktop (Wayland portal) gets every action as it is.
-        assert_eq!(registered(&bindings, true), bindings);
         // A press of the shared key runs both screenshots, in the table's order.
         assert_eq!(
             actions_on(&bindings, SCREENSHOT, false),
@@ -721,11 +712,39 @@ mod tests {
             (RECORDING_SCREENSHOT, key("F9")),
             (RECORD, key("F9")),
         ];
-        assert_eq!(registered(&one, false).iter().filter(|(_, k)| k.is_some()).count(), 1);
+        assert_eq!(registered(&one).iter().filter(|(_, k)| k.is_some()).count(), 1);
         assert_eq!(
             actions_on(&one, SCREENSHOT, false),
             [SCREENSHOT, RECORDING_SCREENSHOT, RECORD]
         );
+    }
+
+    #[test]
+    fn the_live_keys_are_in_the_table_s_order() {
+        let all = settings::Hotkeys {
+            screenshot: "F9".into(),
+            recording_screenshot: "F9".into(),
+            record: "F9".into(),
+            live: "F9".into(),
+            live_screenshot: "F9".into(),
+        };
+        let bindings = read(&all);
+        assert_eq!(
+            actions_on(&bindings, SCREENSHOT, false),
+            [SCREENSHOT, RECORDING_SCREENSHOT, LIVE_SCREENSHOT, RECORD, LIVE]
+        );
+        assert_eq!(registered(&bindings).iter().filter(|(_, k)| k.is_some()).count(), 1);
+        // The live screenshot on the preview's key (direct link US5 scenario 4).
+        let shared = settings::Hotkeys {
+            live_screenshot: "Ctrl+Shift+F8".into(),
+            ..settings::Hotkeys::default()
+        };
+        assert_eq!(
+            actions_on(&read(&shared), SCREENSHOT, false),
+            [SCREENSHOT, LIVE_SCREENSHOT]
+        );
+        assert_eq!(default_key(LIVE), key("Ctrl+Shift+F9"));
+        assert_eq!(default_key(LIVE_SCREENSHOT), None);
     }
 
     fn pressed(text: &str) -> Press {
@@ -844,6 +863,10 @@ mod tests {
         assert_eq!(hotkeys.record, "Alt+R");
         set_setting(&mut hotkeys, RECORD, None);
         assert_eq!(hotkeys.record, "");
+        set_setting(&mut hotkeys, LIVE, key("alt+l"));
+        assert_eq!(hotkeys.live, "Alt+L");
+        set_setting(&mut hotkeys, LIVE_SCREENSHOT, key("ctrl+f8"));
+        assert_eq!(hotkeys.live_screenshot, "Ctrl+F8");
     }
 
     #[test]

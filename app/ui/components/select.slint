@@ -3,8 +3,8 @@
 // Space, Up or Down opens it from the keyboard; the focus comes back here when it closes (FR-020).
 // Two looks: plain (40 px, for the settings panel's rows, FR-034) and, with a `title`, the spike's
 // dropdown (research R13): a raised control 48 px tall with its leading icon, its title inside,
-// above the chosen value in bold, its frame rate tag (when it is on the item's first line) and its
-// name tag, whose menu is at least 320 px wide. A titled select also has an icon look (FR-002a):
+// above the chosen value in bold, its frame rate tag (when it is on the item's first line; the
+// plain look shows it too) and its name tag, whose menu is at least 320 px wide. A titled select also has an icon look (FR-002a):
 // 56 px wide, the icon and the chevron only; its tooltip gives the title and the value, and its
 // menu starts with the title as a group header. A plain select has an icon look too (the
 // notification position, FR-032): 40 px, the chosen item's icon and the chevron, its tooltip giving
@@ -318,7 +318,8 @@ export component Select inherits Rectangle {
                     horizontal-stretch: 1;
                 }
 
-                if root.titled && root.rate != "": VerticalLayout {
+                // Both looks show the rate tag (the Record panel's Mode lacked it, direct link T083).
+                if root.rate != "": VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     Tag { value: root.rate; kind: "rate"; }

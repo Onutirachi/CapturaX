@@ -1,14 +1,20 @@
-//! The video feeder (research R8): a steady stream into the encoder. Each source frame is pushed
-//! with its `pts`, the first one also in every slot before its own, from zero; frames faster than the recording's rate are dropped by output slot; when the
-//! source gives nothing for 1.5 frame intervals, the last frame is pushed again at the
-//! recording's rate until frames return.
+//! The video feeder (recording research R8, direct link research R21 "The feeder on grid
+//! deadlines"): one frame in every slot of the output's grid, as OBS and Sunshine give by
+//! construction. Each slot has a window of one interval, centred on the source's phase when the
+//! source runs at the output's rate, and a deadline at the window's end plus the source's arrival
+//! delay. The first frame of a window goes out at once, after the last frame is sent again in
+//! every earlier slot still empty; a later frame in a window already sent is dropped (a source
+//! faster than the output); at a slot's deadline with nothing sent the last frame goes out again;
+//! a frame that comes after its slot was repeated is held for the next slot. The first frame also
+//! fills every slot from zero (recording research R4).
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// What the feeder did, for the SC-002 log.
+/// What the feeder did, for the SC-002 log: new frames sent, repeats of the last one, and
+/// frames dropped.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
     pub pushed: u64,
@@ -16,87 +22,207 @@ pub struct Counts {
     pub dropped: u64,
 }
 
+/// The picture a slot gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// The frame that just arrived.
+    Current,
+    /// The frame held after it came too late for its own slot.
+    Held,
+    /// The last frame sent, again.
+    Last,
+}
+
+/// What became of a frame that arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    /// Sent in its slot (the sends end with it).
+    Sent,
+    /// Kept for the next slot: its own slot was already repeated.
+    Held,
+    /// Dropped: its slot already has a newer or an earlier real frame.
+    Dropped,
+}
+
+/// The longest arrival delay a deadline waits for.
+const MAX_DELAY: f64 = 100e6;
+/// How fast the arrival delay estimate comes down, in ns per ns of source time (2 ms a second).
+const DELAY_DECAY: f64 = 0.002;
+/// A deadline's margin over the arrival delay.
+const MARGIN: f64 = 1e6;
+/// How much of a frame's distance from its window's centre moves the phase.
+const PHASE_GAIN: f64 = 0.05;
+
 /// The feeder's decisions, without buffers or threads. Times are nanoseconds of the recording's
 /// running time (research R2: `captured − recording start`).
 #[derive(Debug, Clone)]
 pub struct Pacer {
-    /// One output frame's length in ns.
-    interval: u64,
-    /// The output slot of the last frame sent (pushed or repeated).
-    slot: Option<u64>,
-    /// When the last frame was sent: a source frame's arrival, or a repeat's time.
-    sent_at: u64,
-    /// Whether the last frame sent was a repeat.
-    repeating: bool,
+    fps: u64,
+    /// One interval, in ns.
+    period: f64,
+    /// The next slot to send; nothing is sent before the first frame.
+    next: Option<u64>,
+    /// Whether the last slot sent got a repeat.
+    repeated_last: bool,
+    /// Whether a late frame is held for slot `next`.
+    held: bool,
+    /// The windows' centre relative to the slots' times, in ns (kept within about half an
+    /// interval, with hysteresis: see [`Pacer::wrap`]).
+    phase: f64,
+    /// The source's arrival delay (`arrival − pts`), the largest seen lately.
+    delay: f64,
+    /// The last frame's pts.
+    previous: Option<u64>,
     counts: Counts,
 }
 
 impl Pacer {
     pub fn new(fps: u32) -> Self {
+        let fps = u64::from(fps.max(1));
         Self {
-            interval: 1_000_000_000 / u64::from(fps.max(1)),
-            slot: None,
-            sent_at: 0,
-            repeating: false,
+            fps,
+            period: 1e9 / fps as f64,
+            next: None,
+            repeated_last: false,
+            held: false,
+            phase: 0.0,
+            delay: 0.0,
+            previous: None,
             counts: Counts::default(),
         }
     }
 
-    /// One output frame's length in ns.
-    pub fn interval(&self) -> u64 {
-        self.interval
+    /// The time of output slot `slot`, exact (`slot × 10⁹ / fps`), so whole tenths of a second
+    /// fall on slots (the live's 100 ms chunks).
+    pub fn time_of(&self, slot: u64) -> u64 {
+        slot * 1_000_000_000 / self.fps
     }
 
-    /// Before the first frame, stamped `pts`: the slots before its own, which it fills too
-    /// (counted as repeats), so the video starts at the recording's zero like every track
-    /// (research R4: `mp4mux` starts each track at `media_time = 0`). 0 after the first.
-    pub fn lead(&mut self, pts: u64) -> u64 {
-        if self.slot.is_some() {
-            return 0;
+    /// Slot `slot`'s length: the time to the next slot.
+    pub fn duration_of(&self, slot: u64) -> u64 {
+        self.time_of(slot + 1) - self.time_of(slot)
+    }
+
+    /// The slot whose window holds `pts`.
+    fn slot_of(&self, pts: u64) -> u64 {
+        ((pts as f64 - self.phase) / self.period).round().max(0.0) as u64
+    }
+
+    /// When slot `slot` gets a repeat if nothing came: its window's end plus the arrival delay.
+    fn deadline_of(&self, slot: u64) -> u64 {
+        let end = self.time_of(slot) as f64 + self.phase + self.period / 2.0;
+        (end + self.delay + MARGIN).max(0.0) as u64
+    }
+
+    /// When the timer must next call [`Pacer::tick`]; None before the first frame.
+    pub fn next_deadline(&self) -> Option<u64> {
+        self.next.map(|slot| self.deadline_of(slot))
+    }
+
+    /// Keeps the phase within half an interval plus an eighth: past it, the windows move one
+    /// interval (one repeat or one drop as a source a little slower or faster than the output
+    /// drifts across a slot), and the hysteresis keeps jitter from moving them back and forth.
+    fn wrap(&mut self) {
+        let limit = self.period * 5.0 / 8.0;
+        if self.phase > limit {
+            self.phase -= self.period;
+        } else if self.phase < -limit {
+            self.phase += self.period;
         }
-        let slots = pts / self.interval;
-        self.counts.repeated += slots;
-        slots
     }
 
-    /// A source frame stamped `pts` arrived at `now`: true to push it, false to drop it (a frame
-    /// already went out in its slot).
-    pub fn frame(&mut self, pts: u64, now: u64) -> bool {
-        let slot = pts / self.interval;
-        if self.slot.is_some_and(|last| slot <= last) {
+    /// Learns the arrival delay and, for a source at the output's rate, its phase.
+    fn learn(&mut self, pts: u64, now: u64) {
+        let late = now.saturating_sub(pts) as f64;
+        let decayed = match self.previous {
+            Some(previous) => self.delay - DELAY_DECAY * pts.saturating_sub(previous) as f64,
+            None => 0.0,
+        };
+        self.delay = late.max(decayed).min(MAX_DELAY);
+        match self.previous {
+            // The first frame: the windows centre on it.
+            None => {
+                let nearest = (pts as f64 / self.period).round();
+                self.phase = pts as f64 - nearest * self.period;
+            }
+            // One interval after the last frame (within a quarter): follow the source.
+            Some(previous) => {
+                let spacing = pts.saturating_sub(previous) as f64;
+                if (spacing - self.period).abs() <= self.period / 4.0 {
+                    let centre = self.time_of(self.slot_of(pts)) as f64 + self.phase;
+                    self.phase += PHASE_GAIN * (pts as f64 - centre);
+                    self.wrap();
+                }
+            }
+        }
+        self.previous = Some(pts);
+    }
+
+    /// A source frame stamped `pts` arrived at `now`: the slots to send now, in order, and what
+    /// became of the frame.
+    pub fn frame(&mut self, pts: u64, now: u64) -> (Vec<(u64, Pick)>, Fate) {
+        self.learn(pts, now);
+        let slot = self.slot_of(pts);
+        let Some(next) = self.next else {
+            // The first frame fills every slot from zero, then its own.
+            self.counts.repeated += slot;
+            self.counts.pushed += 1;
+            self.next = Some(slot + 1);
+            self.repeated_last = false;
+            let sends = (0..=slot).map(|slot| (slot, Pick::Current)).collect();
+            return (sends, Fate::Sent);
+        };
+        if slot < next {
+            if self.repeated_last {
+                if self.held {
+                    self.counts.dropped += 1;
+                }
+                self.held = true;
+                return (Vec::new(), Fate::Held);
+            }
             self.counts.dropped += 1;
-            return false;
+            return (Vec::new(), Fate::Dropped);
         }
-        self.slot = Some(slot);
-        self.sent_at = now;
-        self.repeating = false;
+        let mut sends = Vec::with_capacity((slot - next + 1) as usize);
+        for empty in next..slot {
+            sends.push((empty, self.take_held()));
+        }
+        if self.held {
+            // Its own frame replaces the one held for this slot.
+            self.held = false;
+            self.counts.dropped += 1;
+        }
+        sends.push((slot, Pick::Current));
         self.counts.pushed += 1;
-        true
+        self.next = Some(slot + 1);
+        self.repeated_last = false;
+        (sends, Fate::Sent)
     }
 
-    /// The timer at `now`: the `pts` to repeat the last frame with, when the source has been
-    /// silent for 1.5 frame intervals (then one interval between repeats).
-    pub fn tick(&mut self, now: u64) -> Option<u64> {
-        let last = self.slot?;
-        let wait = if self.repeating {
-            self.interval
+    /// The picture for an empty slot: the held frame if any, else a repeat.
+    fn take_held(&mut self) -> Pick {
+        if std::mem::take(&mut self.held) {
+            self.counts.pushed += 1;
+            self.repeated_last = false;
+            Pick::Held
         } else {
-            self.interval * 3 / 2
-        };
-        if now < self.sent_at + wait {
-            return None;
+            self.counts.repeated += 1;
+            self.repeated_last = true;
+            Pick::Last
         }
-        let slot = last + 1;
-        self.slot = Some(slot);
-        // Repeats keep the rate even when the timer runs late.
-        self.sent_at = if self.repeating {
-            self.sent_at + self.interval
-        } else {
-            now
-        };
-        self.repeating = true;
-        self.counts.repeated += 1;
-        Some(slot * self.interval)
+    }
+
+    /// The timer at `now`: every slot whose deadline passed with nothing sent, in order.
+    pub fn tick(&mut self, now: u64) -> Vec<(u64, Pick)> {
+        let mut sends = Vec::new();
+        while let Some(next) = self.next {
+            if self.deadline_of(next) > now {
+                break;
+            }
+            sends.push((next, self.take_held()));
+            self.next = Some(next + 1);
+        }
+        sends
     }
 
     pub fn counts(&self) -> Counts {
@@ -107,12 +233,33 @@ impl Pacer {
 struct State {
     pacer: Pacer,
     last: Option<gst::Buffer>,
+    held: Option<gst::Buffer>,
     /// Set by [`Feeder::halt`]: nothing more is pushed.
     halted: bool,
 }
 
-/// Feeds an `appsrc` from source frames (research R8): pushes or drops each frame through a
-/// [`Pacer`] and repeats the last one from a timer thread. Stops when dropped.
+impl State {
+    /// Sends `sends` into `source`; `current` is the frame that just arrived, if any.
+    fn send_all(&mut self, source: &gst_app::AppSrc, sends: &[(u64, Pick)], current: Option<&gst::Buffer>) {
+        for &(slot, pick) in sends {
+            let buffer = match pick {
+                Pick::Current => current.cloned(),
+                Pick::Held => self.held.take(),
+                Pick::Last => self.last.clone(),
+            };
+            let Some(buffer) = buffer else {
+                continue;
+            };
+            if pick != Pick::Last {
+                self.last = Some(buffer.clone());
+            }
+            send(source, buffer, self.pacer.time_of(slot), self.pacer.duration_of(slot));
+        }
+    }
+}
+
+/// Feeds an `appsrc` from source frames through a [`Pacer`]; a timer thread sleeps to the next
+/// deadline and sends the repeats. Stops when dropped.
 pub struct Feeder {
     state: Arc<Mutex<State>>,
     source: gst_app::AppSrc,
@@ -127,28 +274,33 @@ impl Feeder {
         let state = Arc::new(Mutex::new(State {
             pacer: Pacer::new(fps),
             last: None,
+            held: None,
             halted: false,
         }));
         let (stop, stopped) = mpsc::channel::<()>();
         let timer = {
             let (state, source) = (state.clone(), source.clone());
-            let period = Duration::from_nanos(Pacer::new(fps).interval() / 4);
+            let period = Duration::from_nanos(1_000_000_000 / u64::from(fps.max(1)));
             std::thread::Builder::new()
                 .name("record-feeder".into())
                 .spawn(move || {
-                    while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(period) {
+                    let mut wait = period;
+                    while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(wait) {
                         let now = elapsed_ns(start, Instant::now());
                         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
                         if state.halted {
                             break;
                         }
-                        let Some(pts) = state.pacer.tick(now) else {
-                            continue;
-                        };
-                        let interval = state.pacer.interval();
-                        if let Some(last) = state.last.clone() {
-                            send(&source, last, pts, interval);
-                        }
+                        let sends = state.pacer.tick(now);
+                        state.send_all(&source, &sends, None);
+                        // Sleep to the next deadline; at most one interval, as the deadline
+                        // moves with the source's phase and delay.
+                        wait = state
+                            .pacer
+                            .next_deadline()
+                            .map(|deadline| Duration::from_nanos(deadline.saturating_sub(now)))
+                            .unwrap_or(period)
+                            .clamp(Duration::from_micros(200), period);
                     }
                 })
                 .map_err(|e| log::error!("feeder: no timer thread: {e}"))
@@ -171,16 +323,12 @@ impl Feeder {
         if state.halted {
             return;
         }
-        let interval = state.pacer.interval();
-        for slot in 0..state.pacer.lead(pts) {
-            send(&self.source, buffer.clone(), slot * interval, interval);
-        }
-        if !state.pacer.frame(pts, elapsed_ns(self.start, now)) {
-            return;
-        }
-        state.last = Some(buffer.clone());
+        let (sends, fate) = state.pacer.frame(pts, elapsed_ns(self.start, now));
         // Pushed under the lock so the timer's repeats keep their order.
-        send(&self.source, buffer, pts, interval);
+        state.send_all(&self.source, &sends, Some(&buffer));
+        if fate == Fate::Held {
+            state.held = Some(buffer);
+        }
     }
 
     /// Stops pushing: frames and repeats after this are ignored (before the end of the stream).
@@ -188,6 +336,7 @@ impl Feeder {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.halted = true;
         state.last = None;
+        state.held = None;
     }
 
     pub fn counts(&self) -> Counts {
@@ -209,12 +358,12 @@ fn elapsed_ns(start: Instant, at: Instant) -> u64 {
 }
 
 /// Pushes `buffer` stamped `pts` (a shallow copy when it is shared: the memory is not copied).
-fn send(source: &gst_app::AppSrc, mut buffer: gst::Buffer, pts: u64, interval: u64) {
+fn send(source: &gst_app::AppSrc, mut buffer: gst::Buffer, pts: u64, duration: u64) {
     {
         let buffer = buffer.make_mut();
         buffer.set_pts(gst::ClockTime::from_nseconds(pts));
         buffer.set_dts(gst::ClockTime::NONE);
-        buffer.set_duration(gst::ClockTime::from_nseconds(interval));
+        buffer.set_duration(gst::ClockTime::from_nseconds(duration));
     }
     if let Err(e) = source.push_buffer(buffer) {
         log::debug!("feeder: push refused: {e:?}");
@@ -227,110 +376,312 @@ mod tests {
     use gst::prelude::*;
 
     const MS: u64 = 1_000_000;
+    const S: u64 = 1_000_000_000;
 
-    /// Runs `seconds` of a source at `source_fps` (frames arriving `latency` ns after their
-    /// `pts`, none in `gap`) with a 1 ms timer; the pts sent, in order.
-    fn run(pacer: &mut Pacer, source_fps: u32, seconds: f64, latency: u64, gap: (u64, u64)) -> Vec<u64> {
-        let source_interval = 1_000_000_000 / u64::from(source_fps);
-        let end = (seconds * 1e9) as u64;
-        let mut sent = Vec::new();
-        let mut next_frame = 0u64;
-        for now in (0..end).step_by(MS as usize) {
-            while next_frame + latency <= now {
-                let pts = next_frame;
-                next_frame += source_interval;
-                if (gap.0..gap.1).contains(&pts) {
-                    continue;
-                }
-                if pacer.frame(pts, now) {
-                    sent.push(pts);
-                }
-            }
-            if let Some(pts) = pacer.tick(now) {
-                sent.push(pts);
-            }
+    /// A small deterministic random source.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, bound: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            if bound == 0 { 0 } else { (self.0 >> 33) % bound }
         }
-        sent
     }
 
-    fn increasing(sent: &[u64]) -> bool {
-        sent.windows(2).all(|pair| pair[0] < pair[1])
+    /// A source frame: its pts and when it reaches the feeder.
+    #[derive(Clone, Copy)]
+    struct Frame {
+        pts: u64,
+        arrival: u64,
+    }
+
+    /// Frames at `fps` (a fraction: `num / den`) for `seconds`, starting `offset` ns after zero,
+    /// reaching the feeder `latency` ns after their pts plus up to `jitter` ns; none in `gap`.
+    fn frames(num: u64, den: u64, seconds: f64, offset: u64, latency: u64, jitter: u64, gap: (u64, u64)) -> Vec<Frame> {
+        let mut random = Random(7);
+        let count = (seconds * num as f64 / den as f64) as u64;
+        (0..count)
+            .map(|index| offset + index * den * S / num)
+            .filter(|pts| !(gap.0..gap.1).contains(pts))
+            .map(|pts| Frame {
+                pts,
+                arrival: pts + latency + random.below(jitter),
+            })
+            .collect()
+    }
+
+    /// What a run sent.
+    struct Run {
+        /// Every slot sent, in order.
+        slots: Vec<u64>,
+        /// The slots that got a new frame, with that frame's pts.
+        real: Vec<(u64, u64)>,
+        counts: Counts,
+        pacer: Pacer,
+    }
+
+    impl Run {
+        /// Every slot from zero sent exactly once, in order.
+        fn every_slot_once(&self) -> bool {
+            self.slots.iter().enumerate().all(|(index, &slot)| slot == index as u64)
+        }
+
+        /// The mean of `stamp − pts` over the new frames sent, in ns.
+        fn mean_error(&self) -> f64 {
+            let sum: f64 = self
+                .real
+                .iter()
+                .map(|&(slot, pts)| self.pacer.time_of(slot) as f64 - pts as f64)
+                .sum();
+            sum / self.real.len() as f64
+        }
+
+        /// The largest `|stamp − pts|` over the new frames sent, in ns.
+        fn max_error(&self) -> f64 {
+            self.real
+                .iter()
+                .map(|&(slot, pts)| (self.pacer.time_of(slot) as f64 - pts as f64).abs())
+                .fold(0.0, f64::max)
+        }
+    }
+
+    /// Feeds `frames` to a pacer at `fps`; the timer wakes at each deadline plus up to
+    /// `timer_late` ns.
+    fn run(fps: u32, frames: &[Frame], timer_late: u64) -> Run {
+        let mut pacer = Pacer::new(fps);
+        let mut random = Random(11);
+        let mut slots = Vec::new();
+        let mut real = Vec::new();
+        let mut held = None;
+        let mut take = |sends: Vec<(u64, Pick)>, current: Option<u64>, held: &mut Option<u64>| {
+            for (slot, pick) in sends {
+                slots.push(slot);
+                match pick {
+                    Pick::Current => real.push((slot, current.unwrap())),
+                    Pick::Held => real.push((slot, held.take().unwrap())),
+                    Pick::Last => {}
+                }
+            }
+        };
+        let mut wake = None;
+        let end = frames.last().map_or(0, |frame| frame.arrival);
+        let mut index = 0;
+        loop {
+            if wake.is_none() {
+                wake = pacer
+                    .next_deadline()
+                    .map(|deadline| deadline + random.below(timer_late));
+            }
+            let frame = frames.get(index);
+            match (frame, wake) {
+                (Some(frame), Some(at)) if at < frame.arrival => {
+                    take(pacer.tick(at), None, &mut held);
+                    wake = None;
+                }
+                (Some(frame), _) => {
+                    let (sends, fate) = pacer.frame(frame.pts, frame.arrival);
+                    take(sends, Some(frame.pts), &mut held);
+                    if fate == Fate::Held {
+                        held = Some(frame.pts);
+                    }
+                    index += 1;
+                    // The deadline may have moved with the phase or the delay.
+                    wake = None;
+                }
+                (None, Some(at)) if at <= end => {
+                    take(pacer.tick(at), None, &mut held);
+                    wake = None;
+                }
+                _ => break,
+            }
+        }
+        Run {
+            slots,
+            real,
+            counts: pacer.counts(),
+            pacer,
+        }
+    }
+
+    fn period(fps: u32) -> f64 {
+        1e9 / fps as f64
     }
 
     #[test]
     fn sixty_in_sixty_out() {
-        let mut pacer = Pacer::new(60);
-        let sent = run(&mut pacer, 60, 2.0, 0, (0, 0));
-        let counts = pacer.counts();
-        assert_eq!((counts.pushed, counts.repeated, counts.dropped), (120, 0, 0));
-        assert_eq!(sent.len(), 120);
-        assert!(increasing(&sent));
+        let run = run(60, &frames(60, 1, 2.0, 0, MS, 0, (0, 0)), 0);
+        assert!(run.every_slot_once());
+        assert_eq!(
+            (run.counts.pushed, run.counts.repeated, run.counts.dropped),
+            (120, 0, 0)
+        );
+        assert!(run.max_error() < 1.0);
     }
 
     #[test]
     fn a_late_source_is_not_repeated() {
-        // 20 ms from capture to the feeder: more than 1.5 intervals, yet no repeats.
-        let mut pacer = Pacer::new(60);
-        run(&mut pacer, 60, 2.0, 20 * MS, (0, 0));
-        let counts = pacer.counts();
-        assert_eq!((counts.repeated, counts.dropped), (0, 0));
+        // 20 ms from capture to the feeder: the deadlines wait for it.
+        let run = run(60, &frames(60, 1, 2.0, 3 * MS, 20 * MS, 0, (0, 0)), 0);
+        assert!(run.every_slot_once());
+        assert_eq!((run.counts.repeated, run.counts.dropped), (0, 0));
     }
 
     #[test]
-    fn one_twenty_in_sixty_out() {
-        let mut pacer = Pacer::new(60);
-        let sent = run(&mut pacer, 120, 2.0, 0, (0, 0));
-        let counts = pacer.counts();
-        assert_eq!((counts.pushed, counts.repeated), (120, 0));
-        assert_eq!(counts.dropped, 120);
-        assert!(increasing(&sent));
+    fn a_faster_source_gives_one_frame_per_slot_near_its_capture() {
+        // 120 → 60, 144 → 60, 60 → 30, 240 → 144: the earliest frame of each window, never a
+        // slot late (the R21 "next slot" rule stamped them one output frame late).
+        for (source, output) in [(120, 60), (144, 60), (60, 30), (240, 144)] {
+            let run = run(output, &frames(source, 1, 10.0, 2 * MS, MS, 500_000, (0, 0)), 2 * MS);
+            assert!(run.every_slot_once(), "{source} → {output}");
+            assert_eq!(run.counts.repeated, 0, "{source} → {output}");
+            let mean = run.mean_error();
+            assert!(mean.abs() < period(output) / 3.0, "{source} → {output}: mean {mean}");
+            assert!(run.max_error() < period(output) * 0.75, "{source} → {output}");
+        }
+    }
+
+    #[test]
+    fn a_video_on_a_144_hz_screen_fills_every_slot_once() {
+        // T051: a 60 fps video on a 143.98 Hz screen: a new picture every 2 or 3 refreshes; the
+        // timer wakes up to 2 ms late.
+        let screen = frames(14398, 100, 10.0, MS, MS / 2, MS, (0, 0));
+        let mut last = None;
+        let pictures: Vec<Frame> = screen
+            .into_iter()
+            .filter(|frame| {
+                let picture = frame.pts * 60 / S;
+                let new = last != Some(picture);
+                last = Some(picture);
+                new
+            })
+            .collect();
+        let run = run(144, &pictures, 2 * MS);
+        assert!(run.every_slot_once());
+        assert_eq!(run.counts.dropped, 0);
+        assert_eq!(run.counts.pushed, pictures.len() as u64);
+        assert!(run.mean_error().abs() < period(144) / 3.0);
+    }
+
+    #[test]
+    fn a_screen_at_the_outputs_rate_loses_no_picture() {
+        // A 143.98 Hz screen into 144, with capture jitter: every picture sent, none repeated
+        // (the phase drifts by a fifth of a slot in 10 s, no wrap).
+        let mut random = Random(3);
+        let pictures: Vec<Frame> = frames(14398, 100, 10.0, MS, 2 * MS, 0, (0, 0))
+            .into_iter()
+            .map(|frame| {
+                let jitter = random.below(600_000);
+                Frame {
+                    pts: frame.pts + jitter,
+                    arrival: frame.arrival + jitter,
+                }
+            })
+            .collect();
+        let run = run(144, &pictures, MS);
+        assert!(run.every_slot_once());
+        assert_eq!(run.counts.pushed, pictures.len() as u64);
+        assert_eq!((run.counts.repeated, run.counts.dropped), (0, 0));
+    }
+
+    #[test]
+    fn a_slightly_slower_source_repeats_once_per_beat() {
+        // 59.94 into 60 for 60 s: one repeat each time it falls a whole slot behind (16.7 s).
+        let run = run(60, &frames(60_000, 1001, 60.0, 4 * MS, MS, 300_000, (0, 0)), MS);
+        assert!(run.every_slot_once());
+        assert_eq!(run.counts.dropped, 0);
+        assert!((3..=4).contains(&run.counts.repeated), "{:?}", run.counts);
+        assert!(run.max_error() < period(60) * 0.7);
+    }
+
+    #[test]
+    fn a_slightly_faster_source_drops_once_per_beat() {
+        // 60.06 into 60 for 60 s.
+        let run = run(60, &frames(60_060, 1000, 60.0, 4 * MS, MS, 300_000, (0, 0)), MS);
+        assert!(run.every_slot_once());
+        assert_eq!(run.counts.repeated, 0);
+        assert!((3..=4).contains(&run.counts.dropped), "{:?}", run.counts);
+        assert!(run.max_error() < period(60) * 0.7);
+    }
+
+    #[test]
+    fn a_device_with_arrival_jitter_keeps_every_frame() {
+        // A capture card stamped on arrival: ±2 ms around its 60 Hz, sitting on a window's edge
+        // at first. The windows centre on it: no repeat, no drop after the first second.
+        let mut random = Random(5);
+        let pictures: Vec<Frame> = (0..600u64)
+            .map(|index| {
+                let pts = index * S / 60 + S / 120 + random.below(4 * MS) - 2 * MS + 10 * MS;
+                Frame { pts, arrival: pts }
+            })
+            .collect();
+        let run = run(60, &pictures, MS);
+        assert!(run.every_slot_once());
+        assert!(run.counts.repeated + run.counts.dropped <= 2, "{:?}", run.counts);
     }
 
     #[test]
     fn a_three_second_gap_is_filled_with_180_repeats() {
-        let mut pacer = Pacer::new(60);
-        let sent = run(&mut pacer, 60, 6.0, 0, (1_000_000_000, 4_000_000_000));
-        let counts = pacer.counts();
-        assert_eq!(counts.repeated, 180);
-        assert_eq!(counts.dropped, 0);
-        // Every slot of the six seconds is filled once: no jump on resume.
-        assert_eq!(sent.len(), 360);
-        let interval = pacer.interval();
-        assert!(sent.windows(2).all(|pair| pair[1] / interval == pair[0] / interval + 1));
+        let run = run(60, &frames(60, 1, 6.0, MS, MS, 0, (S, 4 * S)), 0);
+        assert!(run.every_slot_once());
+        assert_eq!(run.counts.repeated, 180);
+        assert_eq!(run.counts.dropped, 0);
+        assert_eq!(run.slots.len(), 360);
     }
 
     #[test]
-    fn resume_continues_from_the_repeats() {
-        let mut pacer = Pacer::new(30);
-        let interval = pacer.interval();
-        assert!(pacer.frame(0, 0));
-        assert_eq!(pacer.tick(interval), None);
-        // 1.5 intervals of silence: a repeat in the next slot.
-        assert_eq!(pacer.tick(interval * 3 / 2), Some(interval));
-        assert_eq!(pacer.tick(interval * 2), None);
-        assert_eq!(pacer.tick(interval * 5 / 2), Some(2 * interval));
-        // A frame in a slot already repeated is dropped; the next slot's goes out.
-        assert!(!pacer.frame(2 * interval + 5, interval * 5 / 2 + 5));
-        assert!(pacer.frame(3 * interval + 5, interval * 3 + 5));
-        assert_eq!(pacer.tick(interval * 4), None);
+    fn a_frame_late_for_its_repeated_slot_goes_in_the_next() {
+        let mut pacer = Pacer::new(100);
+        // The first frame at 1 ms: slot 0, windows centred on it.
+        assert_eq!(pacer.frame(MS, 2 * MS), (vec![(0, Pick::Current)], Fate::Sent));
+        // Slot 1's deadline (window end 16 ms, + 1 ms delay + 1 ms margin): a repeat.
+        assert_eq!(pacer.tick(17 * MS), vec![]);
+        assert_eq!(pacer.tick(18 * MS), vec![(1, Pick::Last)]);
+        // Slot 1's frame comes late: held for slot 2.
+        assert_eq!(pacer.frame(11 * MS, 19 * MS), (vec![], Fate::Held));
+        // A newer late frame replaces it.
+        assert_eq!(pacer.frame(12 * MS, 20 * MS), (vec![], Fate::Held));
+        // Slot 2's deadline: the held frame.
+        assert_eq!(pacer.tick(40 * MS), vec![(2, Pick::Held)]);
+        // Slot 3's own frame, and one more in the same window: dropped.
+        assert_eq!(pacer.frame(31 * MS, 32 * MS), (vec![(3, Pick::Current)], Fate::Sent));
+        assert_eq!(pacer.frame(33 * MS, 34 * MS), (vec![], Fate::Dropped));
+        // Slot 5's frame: slot 4 gets the last frame first.
+        assert_eq!(
+            pacer.frame(51 * MS, 52 * MS),
+            (vec![(4, Pick::Last), (5, Pick::Current)], Fate::Sent)
+        );
         assert_eq!(
             pacer.counts(),
             Counts {
-                pushed: 2,
+                pushed: 4,
                 repeated: 2,
-                dropped: 1
+                dropped: 2
             }
         );
     }
 
     #[test]
+    fn a_held_frame_gives_way_to_the_next_slots_own() {
+        let mut pacer = Pacer::new(100);
+        pacer.frame(MS, 2 * MS);
+        assert_eq!(pacer.tick(18 * MS), vec![(1, Pick::Last)]);
+        assert_eq!(pacer.frame(11 * MS, 19 * MS), (vec![], Fate::Held));
+        // Slot 2's own frame comes before its deadline: it wins.
+        assert_eq!(pacer.frame(21 * MS, 22 * MS), (vec![(2, Pick::Current)], Fate::Sent));
+        assert_eq!(pacer.counts().dropped, 1);
+    }
+
+    #[test]
     fn the_first_frame_fills_the_slots_from_zero() {
         let mut pacer = Pacer::new(60);
-        let interval = pacer.interval();
-        // The ezcap's first frame on Linux: 75 ms after the recording's zero.
-        assert_eq!(pacer.lead(75 * MS), 4);
-        assert!(pacer.frame(75 * MS, 85 * MS));
-        assert_eq!(pacer.lead(10 * interval), 0);
+        // The ezcap's first frame on Linux: 70 ms after the recording's zero, nearest to slot 4.
+        let (sends, fate) = pacer.frame(70 * MS, 80 * MS);
+        assert_eq!(fate, Fate::Sent);
+        assert_eq!(
+            sends.iter().map(|&(slot, _)| slot).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4]
+        );
+        assert!(sends.iter().all(|&(_, pick)| pick == Pick::Current));
         assert_eq!(
             pacer.counts(),
             Counts {
@@ -339,14 +690,21 @@ mod tests {
                 dropped: 0
             }
         );
-        // A first frame in slot 0 has nothing before it.
-        assert_eq!(Pacer::new(60).lead(interval - 1), 0);
     }
 
     #[test]
     fn nothing_is_repeated_before_the_first_frame() {
         let mut pacer = Pacer::new(60);
-        assert_eq!(pacer.tick(10_000_000_000), None);
+        assert_eq!(pacer.next_deadline(), None);
+        assert_eq!(pacer.tick(10 * S), vec![]);
+    }
+
+    #[test]
+    fn slot_times_are_exact() {
+        let pacer = Pacer::new(144);
+        assert_eq!(pacer.time_of(144), S);
+        assert_eq!(pacer.time_of(1440), 10 * S);
+        assert_eq!((0..144).map(|slot| pacer.duration_of(slot)).sum::<u64>(), S);
     }
 
     #[test]

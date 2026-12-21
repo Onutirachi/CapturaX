@@ -292,6 +292,10 @@ component ExecutableField inherits Rectangle {
     }
 }
 
+// The sheet over an Audio category (recording FR-017, FR-020; direct link FR-009): none, Add
+// device, Add app or Choose apps. The Record and Stream panels each have their own.
+export enum RecordSheet { none, devices, apps, choose }
+
 // A sheet over the Audio category: its heading and line, the "Up to 8 sources" line when full,
 // the rows, and the footer (the executable field with Browse… and Add when `field`, then Done).
 export component AudioSheet inherits Rectangle {

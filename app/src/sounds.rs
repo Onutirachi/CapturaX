@@ -4,11 +4,16 @@
 //! output, opened on the first play and closed [`IDLE_CLOSE`] after the sound ends. A play waits at
 //! most [`OPEN_WAIT`] for an output that is opening (FR-010), then it is dropped and logged.
 //!
-//! [`Router`] makes the decisions and is pure (tested here); [`Sounds`] carries them out with the
+//! The viewer sounds of a live wait their turn (direct link FR-025a): [`Queue`] hands each to the
+//! router once the sound before it has ended, none dropped and none on top; any other sound
+//! replaces them and empties the queue.
+//!
+//! [`Router`] and [`Queue`] make the decisions and are pure (tested here); [`Sounds`] carries them out with the
 //! platform session. [`crate::sound::Sound`] owns the player and tells it how the preview's output
 //! is; a session of the player that closes holds a new preview session back as an older preview
 //! session does, so a device the preview asks exclusive is free.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,12 +31,22 @@ const SCREENSHOT_WAV: &[u8] = include_bytes!("../sounds/screenshot.wav");
 /// A recording's start and stop sounds, made by the maintainer (recording FR-035a).
 const RECORD_START_WAV: &[u8] = include_bytes!("../sounds/record-on.wav");
 const RECORD_STOP_WAV: &[u8] = include_bytes!("../sounds/record-off.wav");
+/// A live's start and stop sounds, made by the maintainer (direct link FR-035).
+const LIVE_START_WAV: &[u8] = include_bytes!("../sounds/live-on.wav");
+const LIVE_STOP_WAV: &[u8] = include_bytes!("../sounds/live-off.wav");
+/// A viewer joining and leaving a live, made by the maintainer (direct link FR-025a).
+const VIEWER_IN_WAV: &[u8] = include_bytes!("../sounds/viewer-in.wav");
+const VIEWER_OUT_WAV: &[u8] = include_bytes!("../sounds/viewer-out.wav");
 
 /// Every sound with its embedded file.
-const FILES: [(Effect, &[u8]); 3] = [
+const FILES: [(Effect, &[u8]); 7] = [
     (Effect::Screenshot, SCREENSHOT_WAV),
     (Effect::RecordStart, RECORD_START_WAV),
     (Effect::RecordStop, RECORD_STOP_WAV),
+    (Effect::LiveStart, LIVE_START_WAV),
+    (Effect::LiveStop, LIVE_STOP_WAV),
+    (Effect::ViewerIn, VIEWER_IN_WAV),
+    (Effect::ViewerOut, VIEWER_OUT_WAV),
 ];
 
 /// The longest a play waits for an output that is opening (FR-010).
@@ -238,6 +253,102 @@ impl Router {
     }
 }
 
+/// A sound for the router, with the output resolved when it was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Play {
+    pub effect: Effect,
+    pub output: Option<String>,
+}
+
+/// Whether the player is free for a viewer sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Busy {
+    Free,
+    /// Handed to the router, not playing yet.
+    Asked,
+    /// Playing until then.
+    Until(Instant),
+}
+
+/// The viewer sounds' turn (FR-025a). Pure: the caller passes the time, tells when a sound
+/// started or was dropped, and hands what comes out to the router.
+#[derive(Debug)]
+pub struct Queue {
+    waiting: VecDeque<Play>,
+    busy: Busy,
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self {
+            waiting: VecDeque::new(),
+            busy: Busy::Free,
+        }
+    }
+}
+
+/// The sounds that wait their turn.
+fn queued(effect: Effect) -> bool {
+    matches!(effect, Effect::ViewerIn | Effect::ViewerOut)
+}
+
+impl Queue {
+    /// A sound asked: what to hand to the router now. A viewer sound waits while another sound
+    /// is asked or plays; any other sound goes at once and empties the queue.
+    pub fn ask(&mut self, play: Play, now: Instant) -> Option<Play> {
+        self.free_at(now);
+        if !queued(play.effect) {
+            self.waiting.clear();
+        } else if self.busy != Busy::Free || !self.waiting.is_empty() {
+            self.waiting.push_back(play);
+            return None;
+        }
+        self.busy = Busy::Asked;
+        Some(play)
+    }
+
+    /// The asked sound began, lasting `length`.
+    pub fn started(&mut self, now: Instant, length: Duration) {
+        self.busy = Busy::Until(now + length);
+    }
+
+    /// The asked sound will not play: the next one may go.
+    pub fn dropped(&mut self) {
+        self.busy = Busy::Free;
+    }
+
+    /// The next viewer sound, once the one before it has ended.
+    pub fn tick(&mut self, now: Instant) -> Option<Play> {
+        self.free_at(now);
+        if self.busy != Busy::Free {
+            return None;
+        }
+        let play = self.waiting.pop_front()?;
+        self.busy = Busy::Asked;
+        Some(play)
+    }
+
+    /// When [`Queue::tick`] has something to do.
+    pub fn next_wake(&self) -> Option<Instant> {
+        match self.busy {
+            Busy::Until(at) if !self.waiting.is_empty() => Some(at),
+            _ => None,
+        }
+    }
+
+    /// The quit: nothing more plays.
+    pub fn quit(&mut self) {
+        self.waiting.clear();
+        self.busy = Busy::Free;
+    }
+
+    fn free_at(&mut self, now: Instant) {
+        if matches!(self.busy, Busy::Until(at) if now >= at) {
+            self.busy = Busy::Free;
+        }
+    }
+}
+
 /// The preview session's output as the player plays on it: its feed, and the format its `Opened`
 /// said (used until the feed's first `fill` tells the real one).
 pub type PreviewFeed<'a> = Option<(&'a Feed, Option<resample::Format>)>;
@@ -260,8 +371,9 @@ struct Loaded {
     prepared: Option<Prepared>,
 }
 
-/// The sound player: the router, the sounds, and the output-only session.
+/// The sound player: the queue, the router, the sounds, and the output-only session.
 pub struct Sounds {
+    queue: Queue,
     router: Router,
     /// The sounds whose embedded file reads (one that does not is logged at start and never
     /// plays).
@@ -296,6 +408,7 @@ impl Sounds {
             .collect();
         let longest = loaded.iter().map(|l| length(&l.decoded)).max().unwrap_or_default();
         Self {
+            queue: Queue::default(),
             router: Router::new(longest),
             loaded,
             pending: None,
@@ -308,10 +421,27 @@ impl Sounds {
     /// asked to close.
     pub fn play(&mut self, effect: Effect, output: Option<String>, preview: PreviewFeed<'_>) -> Vec<Closing> {
         if !self.loaded.iter().any(|l| l.effect == effect) {
+            log::warn!("sound: {effect:?} not loaded");
             return Vec::new();
         }
-        self.pending = Some(effect);
-        let actions = self.router.play(output, Instant::now());
+        log::info!(
+            "sound: {effect:?} asked on {}",
+            output.as_deref().unwrap_or("the default output")
+        );
+        let now = Instant::now();
+        match self.queue.ask(Play { effect, output }, now) {
+            Some(play) => self.route(play, now, preview),
+            None => {
+                log::info!("sound: {effect:?} waits for the sound before it");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Hands a sound to the router.
+    fn route(&mut self, play: Play, now: Instant, preview: PreviewFeed<'_>) -> Vec<Closing> {
+        self.pending = Some(play.effect);
+        let actions = self.router.play(play.output, now);
         self.run(actions, preview)
     }
 
@@ -352,16 +482,21 @@ impl Sounds {
 
     pub fn tick(&mut self, now: Instant, preview: PreviewFeed<'_>) -> Vec<Closing> {
         let actions = self.router.tick(now);
-        self.run(actions, preview)
+        let mut closing = self.run(actions, preview);
+        if let Some(play) = self.queue.tick(now) {
+            closing.extend(self.route(play, now, preview));
+        }
+        closing
     }
 
     pub fn next_wake(&self) -> Option<Instant> {
-        self.router.next_wake()
+        self.router.next_wake().into_iter().chain(self.queue.next_wake()).min()
     }
 
     /// The quit: the output-only session closes.
     pub fn quit(&mut self) -> Vec<Closing> {
         self.pending = None;
+        self.queue.quit();
         let actions = self.router.quit();
         self.run(actions, None)
     }
@@ -370,15 +505,20 @@ impl Sounds {
         let mut closing = Vec::new();
         for action in actions {
             match action {
-                Action::PlayPreview => match preview {
-                    Some((feed, opened)) => self.play_on(feed, opened),
-                    None => log::warn!("sound: the preview output is gone"),
-                },
+                Action::PlayPreview => {
+                    let length = match preview {
+                        Some((feed, opened)) => self.play_on(feed, opened),
+                        None => {
+                            log::warn!("sound: the preview output is gone");
+                            None
+                        }
+                    };
+                    self.played(length);
+                }
                 Action::PlayOwn => {
-                    if let Some(own) = &self.own {
-                        let (feed, opened) = (Arc::clone(&own.feed), own.opened);
-                        self.play_on(&feed, opened);
-                    }
+                    let length = self.own.as_ref().map(|own| (Arc::clone(&own.feed), own.opened));
+                    let length = length.and_then(|(feed, opened)| self.play_on(&feed, opened));
+                    self.played(length);
                 }
                 Action::Open { number, output } => self.open(number, output),
                 Action::Close { number } => {
@@ -394,11 +534,20 @@ impl Sounds {
                 }
                 Action::Dropped => {
                     self.pending = None;
+                    self.queue.dropped();
                     log::warn!("sound: no output opened within {OPEN_WAIT:?}; dropped");
                 }
             }
         }
         closing
+    }
+
+    /// The queue learns whether the sound began and for how long.
+    fn played(&mut self, length: Option<Duration>) {
+        match length {
+            Some(length) => self.queue.started(Instant::now(), length),
+            None => self.queue.dropped(),
+        }
     }
 
     fn open(&mut self, number: u64, output: Option<String>) {
@@ -431,15 +580,13 @@ impl Sounds {
 
     /// Plays the waiting sound on `feed`, prepared for the format its output runs in (the last
     /// `fill`'s, else `opened`); a voice of another sound or format is replaced (a sound still
-    /// playing is cut).
-    fn play_on(&mut self, feed: &Feed, opened: Option<resample::Format>) {
-        let Some(effect) = self.pending.take() else { return };
-        let Some(loaded) = self.loaded.iter_mut().find(|l| l.effect == effect) else {
-            return;
-        };
+    /// playing is cut). Returns the sound's length when it began.
+    fn play_on(&mut self, feed: &Feed, opened: Option<resample::Format>) -> Option<Duration> {
+        let effect = self.pending.take()?;
+        let loaded = self.loaded.iter_mut().find(|l| l.effect == effect)?;
         let Some(format) = feed.output_format().or(opened) else {
             log::warn!("sound: the output's format is unknown; dropped");
-            return;
+            return None;
         };
         let prepared = match &loaded.prepared {
             Some(prepared) if prepared.format == format => prepared.clone(),
@@ -457,7 +604,9 @@ impl Sounds {
                 voice
             }
         };
+        log::info!("sound: {effect:?} playing at {} Hz", format.rate);
         voice.play();
+        Some(length(&loaded.decoded))
     }
 }
 
@@ -603,6 +752,77 @@ mod tests {
         router.play(None, t);
         assert_eq!(router.quit(), [Action::Close { number: 1 }]);
         assert_eq!(router.next_wake(), None);
+    }
+
+    fn play(effect: Effect) -> Play {
+        Play { effect, output: None }
+    }
+
+    #[test]
+    fn viewer_sounds_play_one_after_another() {
+        let mut queue = Queue::default();
+        let t = Instant::now();
+        assert_eq!(queue.ask(play(Effect::ViewerIn), t), Some(play(Effect::ViewerIn)));
+        // Two more come together: they wait.
+        assert_eq!(queue.ask(play(Effect::ViewerIn), t), None);
+        assert_eq!(queue.ask(play(Effect::ViewerOut), t), None);
+        assert_eq!(queue.tick(t + ms(10)), None);
+        assert_eq!(queue.next_wake(), None, "the first has not begun");
+        queue.started(t + ms(20), LENGTH);
+        assert_eq!(queue.next_wake(), Some(t + ms(20) + LENGTH));
+        assert_eq!(queue.tick(t + ms(139)), None);
+        assert_eq!(queue.tick(t + ms(140)), Some(play(Effect::ViewerIn)));
+        assert_eq!(queue.tick(t + ms(150)), None, "asked, not ended");
+        queue.started(t + ms(150), LENGTH);
+        assert_eq!(queue.tick(t + ms(270)), Some(play(Effect::ViewerOut)));
+        queue.started(t + ms(270), LENGTH);
+        assert_eq!(queue.next_wake(), None);
+        // Once it ended, a new one goes at once.
+        assert_eq!(
+            queue.ask(play(Effect::ViewerIn), t + ms(400)),
+            Some(play(Effect::ViewerIn))
+        );
+    }
+
+    #[test]
+    fn a_dropped_viewer_sound_lets_the_next_one_go() {
+        let mut queue = Queue::default();
+        let t = Instant::now();
+        queue.ask(play(Effect::ViewerIn), t);
+        queue.ask(play(Effect::ViewerOut), t);
+        queue.dropped();
+        assert_eq!(queue.tick(t + OPEN_WAIT), Some(play(Effect::ViewerOut)));
+    }
+
+    #[test]
+    fn another_sound_replaces_the_viewer_sounds() {
+        for other in [Effect::LiveStop, Effect::LiveStart, Effect::Screenshot] {
+            let mut queue = Queue::default();
+            let t = Instant::now();
+            queue.ask(play(Effect::ViewerIn), t);
+            queue.started(t, LENGTH);
+            queue.ask(play(Effect::ViewerIn), t);
+            queue.ask(play(Effect::ViewerIn), t);
+            // It goes at once, over the one playing, and the waiting ones are gone.
+            assert_eq!(queue.ask(play(other), t + ms(10)), Some(play(other)));
+            queue.started(t + ms(10), LENGTH);
+            assert_eq!(queue.next_wake(), None);
+            assert_eq!(queue.tick(t + ms(15)), None);
+            // A viewer sound asked while it plays waits for its end.
+            assert_eq!(queue.ask(play(Effect::ViewerIn), t + ms(20)), None);
+            assert_eq!(queue.tick(t + ms(10) + LENGTH), Some(play(Effect::ViewerIn)));
+        }
+    }
+
+    #[test]
+    fn the_quit_empties_the_queue() {
+        let mut queue = Queue::default();
+        let t = Instant::now();
+        queue.ask(play(Effect::ViewerIn), t);
+        queue.started(t, LENGTH);
+        queue.ask(play(Effect::ViewerOut), t);
+        queue.quit();
+        assert_eq!(queue.tick(t + LENGTH), None);
     }
 
     #[test]

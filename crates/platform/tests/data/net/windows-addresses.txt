@@ -1,0 +1,16 @@
+# Windows 11 PC, 2026-12-10, Get-NetIPAddress (the unicast address table GetAdaptersAddresses also reads).
+# ifindex	family	address	prefix	prefix_origin	suffix_origin	dad_state	preferred_s	valid_s
+1	IPv4	127.0.0.1	8	WellKnown	WellKnown	Preferred	infinite	infinite
+1	IPv6	::1	128	WellKnown	WellKnown	Preferred	infinite	infinite
+4	IPv4	169.254.82.182	16	WellKnown	Link	Tentative	infinite	infinite
+4	IPv6	fe80::6a17:227f:407b:4fbd	64	WellKnown	Link	Deprecated	infinite	infinite
+9	IPv4	169.254.183.46	16	WellKnown	Link	Tentative	infinite	infinite
+9	IPv6	fe80::2bf6:27b8:69be:46eb	64	WellKnown	Link	Deprecated	infinite	infinite
+10	IPv4	192.168.0.10	24	Dhcp	Dhcp	Preferred	35877	35877
+10	IPv6	fe80::a984:575c:d427:c7b3	64	WellKnown	Link	Preferred	infinite	infinite
+16	IPv4	169.254.111.144	16	WellKnown	Link	Tentative	infinite	infinite
+16	IPv6	fe80::480:5a03:f53b:205d	64	WellKnown	Link	Deprecated	infinite	infinite
+17	IPv4	169.254.105.79	16	WellKnown	Link	Tentative	infinite	infinite
+17	IPv6	fe80::8e90:3b78:8ba0:3eca	64	WellKnown	Link	Deprecated	infinite	infinite
+24	IPv4	172.27.80.1	20	Manual	Manual	Preferred	infinite	infinite
+24	IPv6	fe80::d1d4:4c5c:ae69:70eb	64	WellKnown	Link	Preferred	infinite	infinite

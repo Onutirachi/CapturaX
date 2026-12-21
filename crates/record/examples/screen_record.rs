@@ -186,7 +186,7 @@ fn run() {
     use std::time::Duration;
 
     use capturax_record::encoders::{Codec, Encoder, Vendor};
-    use capturax_record::pipeline::{Plan, RecordEvent, Recorder};
+    use capturax_record::pipeline::{Output, Plan, RECORDING_AUDIO_KBPS, RecordEvent, Recorder, Tracks};
     use capture::{ScreenEvent, ScreenSession};
 
     let _ = log::set_logger(&Stderr).map(|()| log::set_max_level(log::LevelFilter::Info));
@@ -227,13 +227,18 @@ fn run() {
     };
     let file = format!("{} {}.mp4", kind, element);
     let plan = Plan {
-        path: folder.join(&file),
+        output: Output::File(folder.join(&file)),
+        tracks: Tracks::Separate,
+        audio_kbps: RECORDING_AUDIO_KBPS,
+        input_size: None,
+        live: false,
         width,
         height,
         fps,
         input_format: capture::PixelFormat::Nv12,
         input_memory: memory,
         input_range: capture::Range::Limited,
+        input_matrix: None,
         encoder: Encoder {
             codec,
             element,
@@ -242,7 +247,7 @@ fn run() {
         bitrate_kbps: capturax_record::bitrate::auto_bitrate_kbps(codec, height, fps),
         sources: Vec::new(),
     };
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let record_events = Mutex::new(sender.clone());
     let recorder = Arc::new(
         Recorder::start(plan, move |event| {

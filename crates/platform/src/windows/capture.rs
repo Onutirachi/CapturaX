@@ -472,3 +472,31 @@ fn from_wide(buffer: &[u16]) -> String {
     let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
 }
+
+/// The window's client area inside its extended frame bounds (what Windows Graphics Capture
+/// gives of a window), physical pixels; None when the window cannot be read.
+pub(crate) fn client_in_frame(hwnd: windows::Win32::Foundation::HWND) -> Option<crate::capture::ClientArea> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS;
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    let hwnd = hwnd.0 as HWND;
+    let (mut client, mut frame, mut origin) = (RECT::default(), RECT::default(), POINT { x: 0, y: 0 });
+    // SAFETY: the out pointers are to locals of the right sizes; a stale handle makes the calls
+    // fail.
+    let ok = unsafe {
+        GetClientRect(hwnd, &mut client) != 0
+            && ClientToScreen(hwnd, &mut origin) != 0
+            && DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&raw mut frame).cast::<c_void>(),
+                size_of::<RECT>() as u32,
+            ) >= 0
+    };
+    ok.then(|| crate::capture::ClientArea {
+        left: origin.x - frame.left,
+        top: origin.y - frame.top,
+        width: u32::try_from(client.right - client.left).unwrap_or(0),
+        height: u32::try_from(client.bottom - client.top).unwrap_or(0),
+    })
+}

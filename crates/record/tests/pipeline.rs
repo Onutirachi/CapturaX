@@ -1,5 +1,6 @@
-//! The recording pipeline end to end (tasks T014, T015): test sources pushed through `Recorder`
-//! in real time with the Software encoder into a temp folder, then read back.
+//! The recording pipeline end to end (tasks T014, T015; the live's stream output, live task T015):
+//! test sources pushed through `Recorder` in real time with the Software encoder into a temp folder
+//! or a stream, then read back.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use capturax_record::encoders::{Codec, Encoder, Vendor};
 use capturax_record::pipeline::{
-    self, AUDIO_CHANNELS, AUDIO_RATE, InputMemory, Plan, RecordError, RecordEvent, Recorder, Track,
+    self, AUDIO_CHANNELS, AUDIO_RATE, InputMemory, LIVE_AUDIO_KBPS, Output, Plan, RECORDING_AUDIO_KBPS, RecordError,
+    RecordEvent, Recorder, Track, Tracks,
 };
 use gst::prelude::*;
 
@@ -27,13 +29,18 @@ fn software(element: &'static str) -> Encoder {
 
 fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
     Plan {
-        path: dir.join("CapturaX 2026-12-01 15-33-08.mp4"),
+        output: Output::File(dir.join("CapturaX 2026-12-01 15-33-08.mp4")),
+        tracks: Tracks::Separate,
+        audio_kbps: RECORDING_AUDIO_KBPS,
+        input_size: None,
+        live: false,
         width: height * 16 / 9,
         height,
         fps,
         input_format: capture::PixelFormat::Nv12,
         input_memory: InputMemory::System,
         input_range: capture::Range::Full,
+        input_matrix: None,
         encoder: software("x264enc"),
         bitrate_kbps: 4000,
         sources: sources
@@ -84,8 +91,10 @@ fn record(plan: Plan, seconds: f64) -> (Recorder, mpsc::Receiver<RecordEvent>) {
 
 /// [`record`], with `before` run on the recorder before the first frame.
 fn record_with(plan: Plan, seconds: f64, before: impl FnOnce(&Recorder)) -> (Recorder, mpsc::Receiver<RecordEvent>) {
-    let interval = 1_000_000_000 / u64::from(plan.fps);
-    record_paced(plan, seconds, before, &|frame| frame * interval)
+    // Exact times: a truncated interval puts three 30 fps frames a nanosecond short of 100 ms, and
+    // `isofmp4mux` then closes each chunk a frame later (133 ms).
+    let fps = u64::from(plan.fps);
+    record_paced(plan, seconds, before, &|frame| frame * 1_000_000_000 / fps)
 }
 
 /// [`record_with`], each frame pushed at `frame_time(frame)`, in ns since the recording's zero.
@@ -323,7 +332,14 @@ fn read_back(path: &Path) -> Vec<Read> {
 
 /// The file's top-level box types.
 fn top_boxes(path: &Path) -> Vec<String> {
-    let data = std::fs::read(path).unwrap();
+    boxes(&std::fs::read(path).unwrap())
+        .into_iter()
+        .map(|(_, kind)| kind)
+        .collect()
+}
+
+/// The top-level boxes of `data`: each one's offset and type.
+fn boxes(data: &[u8]) -> Vec<(usize, String)> {
     let mut boxes = Vec::new();
     let mut at = 0usize;
     while at + 8 <= data.len() {
@@ -334,7 +350,7 @@ fn top_boxes(path: &Path) -> Vec<String> {
             1 => u64::from_be_bytes(data[at + 8..at + 16].try_into().unwrap()),
             n => n,
         };
-        boxes.push(kind);
+        boxes.push((at, kind));
         if size < 8 {
             break;
         }
@@ -397,7 +413,7 @@ fn copy(path: &Path) -> Result<(), RecordError> {
 fn thirty_seconds_of_1080p30_with_two_sources() {
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 1080, 30, &[("System", 1.0), ("Card", 0.8)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (recorder, events) = record(plan, 30.0);
     recorder.stop();
     let took = finished(&events, Duration::from_secs(2));
@@ -441,7 +457,7 @@ fn thirty_seconds_of_1080p30_with_two_sources() {
 fn a_dropped_copy_leaves_the_recording() {
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 720, 30, &[("System", 1.0)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (recorder, events) = record(plan, 2.0);
     recorder.stop();
     finished(&events, Duration::from_secs(2));
@@ -471,7 +487,7 @@ fn a_jittered_59_94_capture_copies_with_one_sample_description() {
     // copy had a sample description per frame rate switch (16 in 10 s, 7215 in an hour).
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 360, 60, &[("Card", 1.0)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     const LATE_NS: [u64; 7] = [0, 170_000, 0, 340_000, 0, 170_000, 500_000];
     let (recorder, events) = record_paced(plan, 10.0, |_| {}, &|frame| {
         frame * 1_001_000_000 / 60 + LATE_NS[(frame % 7) as usize]
@@ -489,7 +505,7 @@ fn a_jittered_59_94_capture_copies_with_one_sample_description() {
 fn a_killed_recording_keeps_what_was_written() {
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 720, 30, &[("System", 1.0)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (recorder, _events) = record(plan, 5.0);
     // No stop and no end of stream (F22).
     drop(recorder);
@@ -511,7 +527,7 @@ fn a_muted_source_is_silent_and_leaves_the_mix() {
     let dir = tempfile::tempdir().unwrap();
     // 360p: the BT.601 path.
     let plan = plan(dir.path(), 360, 30, &[("Loud", 1.0), ("Muted", 1.0)]);
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     // The volume changes before the first packet (FR-022).
     let (recorder, events) = record_with(plan, 3.0, |recorder| recorder.set_volume(1, 0.0));
     recorder.stop();
@@ -555,7 +571,7 @@ fn parts_join_and_leave_while_recording() {
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 360, 30, &[("System", 1.0)]);
     plan.sources[0].parts = true;
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let video = Pulled::new("videotestsrc pattern=ball ! video/x-raw,format=NV12,width=640,height=360,framerate=30/1");
     let (sender, events) = mpsc::channel();
     let sender = Mutex::new(sender);
@@ -650,7 +666,7 @@ fn openh264_records_from_nv12() {
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.encoder = software("openh264enc");
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (recorder, events) = record(plan, 1.0);
     recorder.stop();
     finished(&events, Duration::from_secs(2));
@@ -664,7 +680,7 @@ fn openh264_records_from_nv12() {
 fn an_unwritable_folder_is_refused_at_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 720, 30, &[]);
-    plan.path = PathBuf::from(dir.path()).join("missing").join("file.mp4");
+    plan.output = Output::File(PathBuf::from(dir.path()).join("missing").join("file.mp4"));
     let result = Recorder::start(plan, |_| {});
     assert_eq!(result.err(), Some(RecordError::NotWritable));
 }
@@ -711,7 +727,7 @@ fn levels(
         element: encoder,
         vendor,
     };
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let (width, height) = (plan.width as usize, plan.height as usize);
     let mut frame = vec![low; width * height * 3 / 2];
     frame[width * height / 2..width * height].fill(high);
@@ -796,7 +812,7 @@ fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8,
         element: encoder,
         vendor,
     };
-    let path = plan.path.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
     let frames = Pulled::new(&format!(
         "videotestsrc pattern=bar ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 !          d3d12upload ! d3d12convert add-borders=true ! {}",
         capture::screen::output_caps(1280, 720)
@@ -863,12 +879,9 @@ const BEEP_HZ: f64 = 1000.0;
 const BEEP_SECONDS: f64 = 0.05;
 
 /// Records [`FLASH_SECONDS`] of a white frame and a beep each second, both pushed with identical
-/// times, through `encoder` (task T032a); returns the stopped recording's path (fragmented).
-fn record_flash_and_beep(dir: &Path, encoder: Encoder) -> PathBuf {
+/// times, through `plan` (720p60, one source; task T032a), and stops it.
+fn record_flash_and_beep(plan: Plan) {
     gst::init().unwrap();
-    let mut plan = plan(dir, 720, 60, &[("Beep", 1.0)]);
-    plan.encoder = encoder;
-    let path = plan.path.clone();
     let (width, height) = (plan.width as usize, plan.height as usize);
     let frame = |white: bool| {
         let mut data = vec![if white { 255u8 } else { 0 }; width * height];
@@ -917,7 +930,6 @@ fn record_flash_and_beep(dir: &Path, encoder: Encoder) -> PathBuf {
     recorder.stop();
     finished(&events, Duration::from_secs(10));
     drop(recorder);
-    path
 }
 
 /// Onsets found in one stream: their running times, and whether the stream is loud now.
@@ -1026,7 +1038,10 @@ fn assert_in_step(path: &Path) {
 /// the recording's zero: no AAC priming, no B-frames' composition offset (task T032a).
 fn flash_and_beep_in_step(encoder: Encoder) {
     let dir = tempfile::tempdir().unwrap();
-    let path = record_flash_and_beep(dir.path(), encoder);
+    let mut plan = plan(dir.path(), 720, 60, &[("Beep", 1.0)]);
+    plan.encoder = encoder;
+    let path = plan.output.file().unwrap().to_path_buf();
+    record_flash_and_beep(plan);
     let fragmented = dir.path().join("fragmented.mp4");
     std::fs::copy(&path, &fragmented).unwrap();
     assert_in_step(&fragmented);
@@ -1117,6 +1132,57 @@ fn a_still_is_the_frame_going_into_the_encoder_in_srgb() {
     assert!(near(pixel(&still, 10, 350), 255), "{:?}", pixel(&still, 10, 350));
 }
 
+/// A pure green picture as a device that declares `matrix` sends it, 1080p NV12 in limited range;
+/// its color in the still of `plan`.
+fn green_through(mut plan: Plan, matrix: capture::Matrix) -> [u8; 3] {
+    gst::init().unwrap();
+    plan.input_size = Some((1920, 1080));
+    plan.input_range = capture::Range::Limited;
+    plan.input_matrix = Some(matrix);
+    let [y, u, v] = match matrix {
+        capture::Matrix::Bt601 => [145, 54, 34],
+        capture::Matrix::Bt709 => [173, 42, 26],
+    };
+    let mut frame = vec![y; 1920 * 1080];
+    frame.extend([u, v].repeat(1920 * 1080 / 4));
+    let still = still_of(plan, &|| gst::Buffer::from_slice(frame.clone())).expect("a still");
+    pixel(&still, still.width / 2, still.height / 2)
+}
+
+#[test]
+fn the_input_is_read_in_the_matrix_its_device_declares() {
+    // FR-027: the C920 declares BT.601 at 1080p; the output is BT.709 from 720p up, BT.601 below.
+    // 8-bit rounding twice: within 6 (read in the wrong matrix, the green is 211).
+    for height in [720, 360] {
+        for matrix in [capture::Matrix::Bt601, capture::Matrix::Bt709] {
+            let Some((plan, _received)) = stream_plan(height, 30, &[]) else {
+                return;
+            };
+            let [r, g, b] = green_through(plan, matrix);
+            assert!(r <= 6 && g >= 249 && b <= 6, "{matrix:?} to {height}p: {r} {g} {b}");
+        }
+    }
+}
+
+#[test]
+fn a_still_of_a_live_has_the_lives_size() {
+    // Direct link FR-036: a 1080p source sent at 360p gives a 360p still.
+    gst::init().unwrap();
+    let Some((mut plan, _received)) = stream_plan(360, 30, &[]) else {
+        return;
+    };
+    plan.input_size = Some((1920, 1080));
+    plan.input_range = capture::Range::Full;
+    let luma = 1920 * 1080;
+    let mut frame = vec![0u8; luma * 3 / 2];
+    frame[luma / 2..luma].fill(255);
+    frame[luma..].fill(128);
+    let still = still_of(plan, &|| gst::Buffer::from_slice(frame.clone())).expect("a still");
+    assert_eq!((still.width, still.height), (640, 360));
+    assert!(near(pixel(&still, 320, 10), 0), "{:?}", pixel(&still, 320, 10));
+    assert!(near(pixel(&still, 320, 350), 255), "{:?}", pixel(&still, 320, 350));
+}
+
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
@@ -1141,4 +1207,244 @@ fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
     let still = still_of(plan, &|| frames.pull()).expect("a still");
     assert_eq!((still.width, still.height), (1280, 720));
     assert!(near(pixel(&still, 640, 360), 255), "{:?}", pixel(&still, 640, 360));
+}
+
+/// The bytes a stream gave: each `on_bytes` call's arrival and bytes.
+type Received = Arc<Mutex<Vec<(Instant, Vec<u8>)>>>;
+
+/// [`plan`] as the live makes it (live task T015): a stream, the mix only at 128 kb/s, the
+/// low-delay settings; and what the stream gives. `None` without `isofmp4mux` (gst-plugins-rs,
+/// not packaged on the CI's Ubuntu): the test is skipped, as `openh264enc`'s.
+fn stream_plan(height: u32, fps: u32, sources: &[(&str, f32)]) -> Option<(Plan, Received)> {
+    gst::init().unwrap();
+    gst::ElementFactory::find("isofmp4mux")?;
+    let received = Received::default();
+    let sink = received.clone();
+    let mut plan = plan(Path::new("unused"), height, fps, sources);
+    plan.output = Output::Stream {
+        on_bytes: Arc::new(move |bytes: &[u8]| sink.lock().unwrap().push((Instant::now(), bytes.to_vec()))),
+    };
+    plan.tracks = Tracks::MixOnly;
+    plan.audio_kbps = LIVE_AUDIO_KBPS;
+    plan.live = true;
+    Some((plan, received))
+}
+
+/// Every byte the stream gave, in order.
+fn joined(received: &Received) -> Vec<u8> {
+    received.lock().unwrap().iter().flat_map(|(_, b)| b.clone()).collect()
+}
+
+/// The handler types (`vide`, `soun`) of the tracks in the `moov` at `at`.
+fn handlers(data: &[u8], at: usize) -> Vec<String> {
+    let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let moov = &data[at..at + size];
+    moov.windows(4)
+        .enumerate()
+        .filter(|(_, w)| *w == b"hdlr")
+        .map(|(p, _)| String::from_utf8_lossy(&moov[p + 12..p + 16]).into_owned())
+        .filter(|h| h == "vide" || h == "soun")
+        .collect()
+}
+
+/// The video's frames in `path` (each one's time and whether it is a key frame) and its size.
+fn video_frames(path: &Path) -> (Vec<(u64, bool)>, (i32, i32)) {
+    gst::init().unwrap();
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d d.video_0 ! h264parse ! appsink name=out sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let (mut frames, mut size) = (Vec::new(), (0, 0));
+    while let Ok(sample) = sink.pull_sample() {
+        let structure = sample.caps().unwrap().structure(0).unwrap();
+        size = (structure.get("width").unwrap(), structure.get("height").unwrap());
+        let buffer = sample.buffer().unwrap();
+        frames.push((
+            buffer.pts().unwrap().nseconds(),
+            !buffer.flags().contains(gst::BufferFlags::DELTA_UNIT),
+        ));
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+    (frames, size)
+}
+
+/// The first decoded frame of `path` in gray: its width and its pixels.
+fn first_gray_frame(path: &Path) -> (usize, Vec<u8>) {
+    gst::init().unwrap();
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d d.video_0 ! h264parse ! avdec_h264 ! videoconvert ! \
+         video/x-raw,format=GRAY8 ! appsink name=out sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let sample = sink.pull_sample().unwrap();
+    let info = gst_video::VideoInfo::from_caps(sample.caps().unwrap()).unwrap();
+    let map = sample.buffer().unwrap().map_readable().unwrap();
+    let stride = info.stride()[0] as usize;
+    let (width, height) = (info.width() as usize, info.height() as usize);
+    let pixels = (0..height)
+        .flat_map(|y| map[y * stride..y * stride + width].to_vec())
+        .collect();
+    drop(map);
+    pipeline.set_state(gst::State::Null).unwrap();
+    (width, pixels)
+}
+
+#[test]
+fn a_live_stream_of_a_4_3_input_at_1080p() {
+    // A 960 × 720 input (4:3) streamed at 1920 × 1080: scaled with black side borders (live
+    // research R10); two sources in one mixed track.
+    const SECONDS: u64 = 4;
+    gst::init().unwrap();
+    let Some((mut plan, received)) = stream_plan(1080, 30, &[("System", 1.0), ("Card", 0.8)]) else {
+        return;
+    };
+    plan.input_size = Some((960, 720));
+    let (width, height) = (960usize, 720usize);
+    let mut white = vec![255u8; width * height];
+    white.extend(std::iter::repeat_n(128u8, width * height / 2));
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    let zero = recorder.zero();
+    let (video, audio) = (
+        recorder.video(),
+        [recorder.audio(0).unwrap(), recorder.audio(1).unwrap()],
+    );
+    let (frames, packets) = (SECONDS * 30, SECONDS * 1_000_000_000 / PACKET_NS);
+    let (mut frame, mut packet) = (0u64, 0u64);
+    while frame < frames || packet < packets {
+        let next_frame = (frame < frames).then_some(frame * 1_000_000_000 / 30);
+        let next_packet = (packet < packets).then_some(packet * PACKET_NS);
+        let next = next_frame.into_iter().chain(next_packet).min().unwrap();
+        let at = zero + Duration::from_nanos(next);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        if Some(next) == next_frame {
+            video.push(gst::Buffer::from_slice(white.clone()), at);
+            frame += 1;
+        } else {
+            for source in &audio {
+                source.push(&tone(next), next);
+            }
+            packet += 1;
+        }
+    }
+    recorder.stop();
+    let took = finished(&events, Duration::from_secs(1));
+    let stats = recorder.stats();
+    drop(recorder);
+    let data = joined(&received);
+    println!("Finished {} ms after stop; {stats:?}", took.as_millis());
+    assert_eq!(stats.size, data.len() as u64);
+
+    // The init segment first, with one video and one audio track.
+    let top = boxes(&data);
+    let kinds: Vec<&str> = top.iter().map(|(_, k)| k.as_str()).collect();
+    assert_eq!(&kinds[..2], ["ftyp", "moov"], "{kinds:?}");
+    assert_eq!(handlers(&data, top[1].0), ["vide", "soun"]);
+    assert!(
+        kinds[2..].iter().all(|k| ["styp", "moof", "mdat", "prft"].contains(k)),
+        "{kinds:?}"
+    );
+
+    // A chunk about every 100 ms, as the bytes came.
+    let arrivals: Vec<Instant> = {
+        let received = received.lock().unwrap();
+        let mut ends = Vec::new();
+        let mut end = 0usize;
+        for (at, bytes) in received.iter() {
+            end += bytes.len();
+            ends.push((end, *at));
+        }
+        top.iter()
+            .filter(|(_, k)| k == "moof")
+            .map(|(offset, _)| ends.iter().find(|(end, _)| end > offset).unwrap().1)
+            .collect()
+    };
+    let expected = SECONDS as usize * 10;
+    assert!(
+        (expected - 3..=expected + 3).contains(&arrivals.len()),
+        "{} chunks in {SECONDS} s",
+        arrivals.len()
+    );
+    let mut gaps: Vec<u128> = arrivals.windows(2).map(|w| (w[1] - w[0]).as_millis()).collect();
+    gaps.sort_unstable();
+    let (median, longest) = (gaps[gaps.len() / 2], *gaps.last().unwrap());
+    println!("chunk gaps: median {median} ms, longest {longest} ms");
+    assert!((70..=130).contains(&median), "median gap {median} ms");
+    assert!(longest <= 400, "longest gap {longest} ms");
+
+    // Read back: the tracks, a key frame at least every second, the size, the borders.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("live.mp4");
+    std::fs::write(&path, &data).unwrap();
+    let tracks = read_back(&path);
+    assert_eq!(
+        kinds_and_titles(&tracks),
+        [("video/x-h264".to_string(), None), ("audio/mpeg".to_string(), None)]
+    );
+    assert_ends_near(&tracks, SECONDS as f64);
+    assert!(tracks[1].rms() > 0.1, "the mix is heard");
+    let (frames, size) = video_frames(&path);
+    assert_eq!(size, (1920, 1080));
+    assert_eq!(frames.len() as u64, SECONDS * 30);
+    let keys: Vec<u64> = frames.iter().filter(|(_, key)| *key).map(|(pts, _)| *pts).collect();
+    assert_eq!(keys.first(), Some(&frames[0].0), "the stream starts on a key frame");
+    let mut times = keys.clone();
+    times.push(frames.last().unwrap().0);
+    assert!(
+        times.windows(2).all(|w| w[1] - w[0] <= 1_000_000_000 + 2 * MS),
+        "key frames {keys:?}"
+    );
+    // 960 × 720 into 1920 × 1080: 1440 wide, 240 black on each side.
+    let (width, gray) = first_gray_frame(&path);
+    let at = |x: usize, y: usize| gray[y * width + x];
+    for y in [100, 540, 1000] {
+        for x in [10, 200, 1710, 1910] {
+            assert!(at(x, y) < 20, "border at ({x}, {y}): {}", at(x, y));
+        }
+        for x in [260, 960, 1660] {
+            assert!(at(x, y) > 235, "picture at ({x}, {y}): {}", at(x, y));
+        }
+    }
+}
+
+#[test]
+fn a_flash_and_a_beep_stay_together_in_a_live_stream() {
+    let Some((plan, received)) = stream_plan(720, 60, &[("Beep", 1.0)]) else {
+        return;
+    };
+    record_flash_and_beep(plan);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("live.mp4");
+    std::fs::write(&path, joined(&received)).unwrap();
+    assert_in_step(&path);
+}
+
+#[test]
+#[ignore = "writes crates/live/tests/data/stream-x264.mp4"]
+fn write_the_live_test_stream() {
+    // 10 s of the live's output, 640 × 360 at 30 fps, for the chunker, HLS and server tests.
+    let (mut plan, received) = stream_plan(360, 30, &[("System", 1.0)]).expect("isofmp4mux");
+    plan.bitrate_kbps = 400;
+    let (recorder, events) = record(plan, 10.0);
+    recorder.stop();
+    finished(&events, Duration::from_secs(1));
+    drop(recorder);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../live/tests/data/stream-x264.mp4");
+    std::fs::write(&path, joined(&received)).unwrap();
 }

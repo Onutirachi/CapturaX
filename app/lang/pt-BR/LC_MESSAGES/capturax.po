@@ -605,6 +605,9 @@ msgstr "A captura de tela não está disponível neste ambiente"
 msgid "Record a device instead"
 msgstr "Grave um dispositivo"
 
+msgid "Stream a device instead"
+msgstr "Transmita um dispositivo"
+
 msgid "No windows"
 msgstr "Nenhuma janela"
 
@@ -638,8 +641,14 @@ msgstr "Janela minimizada"
 msgid "Locked while recording"
 msgstr "Travado durante a gravação"
 
+msgid "Locked during a live"
+msgstr "Travado durante a transmissão"
+
 msgid "In use by the recording"
 msgstr "Em uso pela gravação"
+
+msgid "In use by the live"
+msgstr "Em uso pela transmissão"
 
 msgid "{} · {}"
 msgstr "{} · {}"
@@ -685,6 +694,27 @@ msgstr "O codificador não iniciou"
 
 msgid "Recording not started: {}"
 msgstr "Gravação não iniciada: {}"
+
+msgid "Port {} unavailable."
+msgstr "Porta {} indisponível."
+
+msgid "No source to stream"
+msgstr "Nenhuma fonte para transmitir"
+
+msgid "Live not started: {}"
+msgstr "Transmissão não iniciada: {}"
+
+msgid "Live ended"
+msgstr "Transmissão encerrada"
+
+msgid "Source error"
+msgstr "Erro na fonte"
+
+msgid "Encoder failure"
+msgstr "Falha no codificador"
+
+msgid "The PC went to sleep"
+msgstr "O PC entrou em suspensão"
 
 msgid "Volume"
 msgstr "Volume"
@@ -821,6 +851,148 @@ msgstr "Não está gravando"
 msgid "Stop recording"
 msgstr "Parar gravação"
 
-msgctxt "taskbar"
-msgid "Recording"
-msgstr "Gravando"
+msgid "Live"
+msgstr "Ao vivo"
+
+msgid "Stop live"
+msgstr "Parar transmissão"
+
+msgid "Live ({})"
+msgstr "Ao vivo ({})"
+
+msgid "Live screenshot"
+msgstr "Captura da transmissão"
+
+msgid "Not live"
+msgstr "Não está ao vivo"
+
+msgid "Stream"
+msgstr "Transmissão"
+
+msgid "Access"
+msgstr "Acesso"
+
+msgid "Go live"
+msgstr "Entrar ao vivo"
+
+msgid "Go live ({})"
+msgstr "Entrar ao vivo ({})"
+
+msgid "LIVE"
+msgstr "AO VIVO"
+
+msgid "Viewers: {}"
+msgstr "Espectadores: {}"
+
+msgid "Streaming"
+msgstr "Transmissão"
+
+msgid "Port"
+msgstr "Porta"
+
+msgid "Open the port on the router (UPnP)"
+msgstr "Abrir a porta no roteador (UPnP)"
+
+msgid "Public address"
+msgstr "Endereço público"
+
+msgid "IP or name, e.g. me.duckdns.org"
+msgstr "IP ou nome, ex.: eu.duckdns.org"
+
+msgid "The computer's audio inputs, in the live's mix."
+msgstr "Entradas de áudio do computador, na mixagem da transmissão."
+
+msgid "Apps switched off stay out of the live"
+msgstr "Os desligados ficam fora da transmissão"
+
+msgid "The app's sound joins the live's mix and leaves System."
+msgstr "O som do app entra na mixagem da transmissão e sai do Sistema."
+
+msgid "≈ {} Mbps/viewer"
+msgstr "≈ {} Mbps/espectador"
+
+
+msgid "Link"
+msgstr "Link"
+
+msgid "Local network"
+msgstr "Rede local"
+
+msgid "IPv4 unknown"
+msgstr "IPv4 desconhecido"
+
+msgid "Port closed"
+msgstr "Porta fechada"
+
+msgid "No UPnP"
+msgstr "Sem UPnP"
+
+msgid "Port {} opened on the router through UPnP"
+msgstr "Porta {} aberta no roteador via UPnP"
+
+msgid "IPv6 inbound opened on the router through UPnP"
+msgstr "Entrada IPv6 aberta no roteador via UPnP"
+
+msgid "Viewer limit"
+msgstr "Limite de espectadores"
+
+msgid "Unlimited"
+msgstr "Sem limite"
+
+msgid "Password"
+msgstr "Senha"
+
+msgid "May not work: viewers need IPv6."
+msgstr "Pode não funcionar: os espectadores precisam de IPv6."
+
+msgid "Manual forwarding of port {} required"
+msgstr "Encaminhamento manual da porta {} necessário"
+
+msgid "CGNAT detected: IPv4 unavailable."
+msgstr "CGNAT detectado: IPv4 indisponível."
+
+
+msgid "UPnP unavailable."
+msgstr "UPnP indisponível."
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Link copied"
+msgstr "Link copiado"
+
+msgid "Copy link"
+msgstr "Copiar link"
+
+msgid "Apply"
+msgstr "Aplicar"
+
+msgid "Restarts the live; viewers reconnect by themselves"
+msgstr "Reinicia a transmissão; os espectadores reconectam sozinhos"
+
+msgid "IPv4"
+msgstr "IPv4"
+
+msgid "IPv6"
+msgstr "IPv6"
+
+msgid "UPnP"
+msgstr "UPnP"
+
+msgid "CGNAT"
+msgstr "CGNAT"
+
+msgid "Viewers"
+msgstr "Espectadores"
+
+msgid "Time and viewers"
+msgstr "Tempo e espectadores"
+
+msgid "LIVE only"
+msgstr "Só AO VIVO"
+
+msgid "Live: {}"
+msgstr "Ao vivo: {}"
+
+msgid "Live: {} · {}"
+msgstr "Ao vivo: {} · {}"

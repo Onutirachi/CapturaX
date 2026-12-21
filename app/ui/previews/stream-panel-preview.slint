@@ -1,0 +1,194 @@
+// The Stream panel for `slint-viewer` (not built into the app), at its full size and in the compact
+// layout, over a video stand-in, with the dock's Live button beside them (its popover opens to
+// its left; red while live). Copy link there goes through its states with "Link:".
+// The buttons switch the live on and off, the start under way, the viewer count,
+// the pending changes and the theme.
+// Sample texts are plain strings: previews are left out of the translation check.
+import { Theme } from "../theme.slint";
+import { StreamPanel, Stream } from "../components/stream-panel.slint";
+import { RecordDevice } from "../components/device-rows.slint";
+import { LiveButton } from "../components/live-button.slint";
+import { TooltipLayer } from "../components/tooltip.slint";
+import "../assets/fonts/Inter.ttf";
+
+component Switch inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 150px;
+    height: 32px;
+    border-radius: 8px;
+    background: area.has-hover ? #3060c0 : #2050a0;
+    Text {
+        text: root.label;
+        color: white;
+        font-size: 13px;
+    }
+    area := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component StreamPanelPreview inherits Window {
+    title: "Stream panel preview";
+    property <bool> open: true;
+    property <[RecordDevice]> sample: [
+        {
+            item: {
+                text: "ezcap Live GAMER ULTRA",
+                detail: "1920 × 1080",
+                rate: "60 FPS",
+                tag: "Full HD",
+                tag-kind: "16:9",
+                aspect: "16:9",
+                checked: true,
+            },
+            preview: true,
+        },
+        {
+            item: {
+                text: "HD Pro Webcam C920",
+                detail: "Auto max resolution · 1920 × 1080",
+                rate: "30 FPS",
+                tag: "Full HD",
+                tag-kind: "16:9",
+                aspect: "16:9",
+            },
+        },
+    ];
+    init => {
+        Stream.devices = root.sample;
+        Stream.link-unknown = true;
+    }
+
+    default-font-family: Theme.font;
+    preferred-width: 1460px;
+    preferred-height: 640px;
+    background: Theme.c.deep;
+
+    Rectangle {
+        x: 16px;
+        y: 56px;
+        width: 800px;
+        height: 568px;
+        background: #3b5f8a;
+        Rectangle { background: Theme.c.scrim; }
+        StreamPanel {
+            x: 20px;
+            y: 24px;
+            width: 760px;
+            height: 520px;
+            close => { debug("close"); }
+        }
+    }
+
+    Rectangle {
+        x: 832px;
+        y: 56px;
+        width: 520px;
+        height: 400px;
+        background: #3b5f8a;
+        Rectangle { background: Theme.c.scrim; }
+        StreamPanel {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            compact: true;
+            close => { debug("close"); }
+        }
+    }
+
+    VerticalLayout {
+        x: 1368px;
+        y: 56px;
+        alignment: start;
+        LiveButton {
+            size: 48px;
+            live-key: "Ctrl+Shift+F9";
+            panel-open: root.open;
+            window-width: root.width;
+            window-height: root.height;
+            clicked => { root.open = !root.open; }
+        }
+    }
+
+    HorizontalLayout {
+        x: 16px;
+        y: 12px;
+        spacing: 8px;
+        alignment: start;
+        Switch {
+            label: Stream.live ? "Stop live" : "Go live";
+            clicked => {
+                Stream.live = !Stream.live;
+                Stream.starting = false;
+                Stream.elapsed = "00:12:34";
+            }
+        }
+        Switch {
+            label: Stream.starting ? "Started" : "Starting";
+            clicked => { Stream.starting = !Stream.starting; }
+        }
+        Switch {
+            label: "Viewers: " + Stream.viewers;
+            clicked => { Stream.viewers = Math.mod(Stream.viewers + 1, 12); }
+        }
+        Switch {
+            label: Stream.can-view ? "Hide View in preview" : "Show View in preview";
+            clicked => { Stream.can-view = !Stream.can-view; }
+        }
+        Switch {
+            label: Stream.viewing ? "Back to preview" : "View in preview";
+            clicked => { Stream.viewing = !Stream.viewing; }
+        }
+        Switch {
+            label: Stream.can-apply ? "Nothing pending" : "Pending changes";
+            clicked => {
+                Stream.can-apply = !Stream.can-apply;
+                Stream.pending = Stream.can-apply ? [false, true, true, false] : [false, false, false, false];
+            }
+        }
+        Switch {
+            label: Stream.devices.length > 0 ? "No devices" : "Devices";
+            clicked => { Stream.devices = Stream.devices.length > 0 ? [] : root.sample; }
+        }
+        Switch {
+            label: "Theme";
+            clicked => { Theme.dark = !Theme.dark; }
+        }
+    }
+
+    HorizontalLayout {
+        x: 832px;
+        y: 480px;
+        spacing: 8px;
+        alignment: start;
+        Switch {
+            label: Stream.link-unknown ? "Link: unknown" : Stream.link-copy ? "Link: known" : "Link: " + Stream.link-card-text;
+            clicked => {
+                if (Stream.link-unknown) {
+                    Stream.link-unknown = false;
+                    Stream.link-copy = true;
+                } else if (Stream.link-copy) {
+                    Stream.link-copy = false;
+                    Stream.link-card = 1;
+                } else if (Stream.link-card < 3) {
+                    Stream.link-card += 1;
+                } else {
+                    Stream.link-card = 0;
+                    Stream.link-unknown = true;
+                }
+            }
+        }
+        // What Rust says once the link is on the clipboard.
+        Switch {
+            label: "Link on the clipboard";
+            clicked => { Stream.link-copies += 1; }
+        }
+    }
+
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}

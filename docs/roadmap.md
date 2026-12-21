@@ -4,7 +4,8 @@ The order in which specs are written and built. Each entry lists the features it
 from [product.md](product.md)), what it depends on, and the command that starts it in a new
 conversation. Update the status and the spec link when a spec starts and when it is merged.
 
-Status: **next**, **in progress**, **done**, **merged** (into another spec), or blank (not started).
+Status: **next**, **in progress**, **done** (with any task still pending named), **merged** (into
+another spec), or blank (not started).
 
 | # | Spec | Covers | Depends on | Status |
 |---|---|---|---|---|
@@ -13,11 +14,11 @@ Status: **next**, **in progress**, **done**, **merged** (into another spec), or 
 | 3 | [Device preview](#3-device-preview) ([spec](../specs/20261106-170507-device-preview/spec.md)) | F1–F4, F6, F7, F11, F43, F52, F56–F58 | 2 | done |
 | 4 | [Preview audio](#4-preview-audio) ([spec](../specs/20261113-103922-preview-audio/spec.md)) | F12–F14, F47 | 3 | done |
 | 5 | [Screenshot](#5-screenshot) ([spec](../specs/20261121-134830-screenshot/spec.md)) | F19, F50 (framework, screenshot) | 3 | done |
-| 6 | [Preview extras](#6-preview-extras) ([spec](../specs/20261123-213544-preview-extras/spec.md)) | F9, F10, F42 | 3 | in progress |
+| 6 | [Preview extras](#6-preview-extras) ([spec](../specs/20261123-213544-preview-extras/spec.md)) | F9, F10, F42 | 3 | done (T029 pending) |
 | 7 | [Screen and window capture](#7-screen-and-window-capture) | merged into 9 | | merged |
 | 8 | [Output audio](#8-output-audio) | merged into 9 | | merged |
 | 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
-| 10 | [Direct link](#10-direct-link) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | |
+| 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | done |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
@@ -25,6 +26,7 @@ Status: **next**, **in progress**, **done**, **merged** (into another spec), or 
 | 15 | [Accelerate GPU](#15-accelerate-gpu) | F55 | 10 | |
 | 16 | [Getting started guide](#16-getting-started-guide) | F54 | 15 | |
 | 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10 | |
+| 18 | [Viewer quality](#18-viewer-quality) | F60 | 10 | later, no date |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
@@ -147,8 +149,8 @@ is a blurred copy of an older frame drawn under the video, so it adds no latency
 windowed: 28.9 ms median glass to glass with it on, 29.7 ms in spec #3 without it); hiding the
 preview releases the device and the preview's audio and is kept across restarts (product.md's
 "Hide preview and its audio" decided: FR-012); the bubbles are dragged to any corner and pinned,
-one arrangement for the app. Left before done: the latency run with pinned bubbles on CachyOS at
-1080p60 (T029). The 1080p120 runs go to the combined test after the last spec (see above).
+one arrangement for the app. Merged; still pending: the latency run with pinned bubbles on CachyOS
+at 1080p60 (T029). The 1080p120 runs go to the combined test after the last spec (see above).
 
 ```text
 /speckit-specify Preview extras (see docs/roadmap.md #6): covers F9, F10 and F42 from
@@ -205,6 +207,19 @@ category, beside the screenshots folder from spec 5, reusing its row (maintainer
 
 ### 10. Direct link
 
+Built: [handoff](../specs/20261210-141616-direct-link/handoff.md),
+[acceptance](../specs/20261210-141616-direct-link/measurements/acceptance.md),
+[latency](../specs/20261210-141616-direct-link/measurements/latency.md),
+[live delay](../specs/20261210-141616-direct-link/measurements/live-delay.md) and
+[probes](../specs/20261210-141616-direct-link/measurements/probes.md). Every task is built and
+the maintainer accepted it on Windows 11 and on CachyOS against User Stories 1 to 5 (SC-011,
+2026-12-21); the summary opens acceptance.md.
+
+[Spec](../specs/20261210-141616-direct-link/spec.md) decided on the Stream panel
+mockup https://claude.ai/artifact/BLhH4GPkJmY7DbyKs1SspR (maintainer, 2026-12-10). The link exists
+only during a live and reaches every path that works (IPv4, IPv6, local network); port and UPnP
+are in the settings; no viewer list or blocking.
+
 ```text
 /speckit-specify Direct link live (see docs/roadmap.md #10): covers F28-F33 and the viewer page
 F38 from docs/product.md, the Stream panel (F25, F27), the F50 global hotkey (opens the Stream
@@ -229,6 +244,8 @@ other projects behind a shared reverse proxy.
 /speckit-specify Peer-to-peer live (see docs/roadmap.md #12): covers the app side of F34, F36
 and F37 from docs/product.md: streaming through the self-hosted server with WebRTC, server
 settings and password status in the app, link names, and the optional live password (F53).
+No server is built in: the Server link choice and the CGNAT card's Server button appear only
+once the user sets a server that accepts them (F36; spec 20261210-141616-direct-link FR-013).
 ```
 
 ### 13. Packaging and updates
@@ -338,9 +355,48 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   settings panel and the Record panel's Quality (for example the toolbar Mode select's
   `aspect_ratio` icon next to **Mode**, and one for each other setting), instead of icons inside
   the controls; kept only if it reads well (maintainer, 2026-12-07).
+- Info bubbles: the separator between two values (the recording bubble's `00:12:34 · 1.4 GB`, the
+  live bubble's time and viewers) becomes a drawn round dot, 4 × 4 px in the bubble's text color
+  and centered on the line, instead of the `·` character, in every bubble at once. The live
+  bubble drew it so before the direct link spec matched it to the recording bubble's character
+  (maintainer, 2026-12-14).
+- Every UI text (labels, tooltips, notices, cards, empty states) in both languages reviewed to be
+  less colloquial and more direct: short, impersonal statements in place of conversational
+  sentences, for example "Manual forwarding of port 8787 required" rather than "Port 8787 must be
+  forwarded on the router by hand" (maintainer, 2026-12-10).
+- Stream panel, Quality: the Bitrate row repeats itself ("≈ X Mbps/viewer" under the name, then the
+  field and **Mbps**). Only **Bitrate** as the name, the unit after the field as "Mbps/viewer", and
+  **Automatic** shortened to **Auto**, so the row takes less space. To settle then: today's line also
+  counts the sound, the field only the video (maintainer, 2026-12-16).
+- Minimizing and restoring the window shows, for some milliseconds, a piece of the title bar (the
+  logo and what follows it) blurred and stretched over the whole window; nothing else is affected
+  (maintainer's screenshot, maximized on Windows, 2026-12-15). Not investigated; it looks like a
+  frame drawn at the minimized window's tiny size and stretched until the next one.
+- Viewer page on the iPhone's Safari: the status bar's strip and the toolbar's strip are painted in the
+  theme's background, and the ambient light does not reach them, which cuts the page's immersion (seen
+  under iDroid, direct link measurements/acceptance.md "Safari on iOS 27.2 under iDroid", screenshots
+  `clips/t052/idroid-wifi-hls-*.jpg`). Research first how video pages fill the iPhone's safe areas
+  (`viewport-fit=cover`, `env(safe-area-inset-*)`, `theme-color`, Safari's toolbar tint) (maintainer,
+  2026-12-21).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the
 small layout and look fixes listed in the roadmap's #17 section. Both themes, both languages,
 all window layouts down to 640 × 360.
+```
+
+### 18. Viewer quality
+
+An idea for later, not the next spec (maintainer, 2026-12-16): someone with a slow connection
+watches a 1080p 144 Hz, 35 Mbps live in a quality that fits it. Today every viewer gets a copy of
+one encoding (direct link spec FR-016, research R1), which this spec changes.
+
+Starting point, not decided: two qualities in the page's settings, the original and a light one
+(for example 480p30 at about 1 Mbps; the maintainer's 5G measured 1.6 to 7.0 Mbps and stuttered at
+1.5 Mbps plus the sound), the second encoding running only while someone watches it. To measure:
+its cost on the preview (constitution I), with hardware and software encoders. An automatic choice
+by the page may come after. The peer-to-peer live (#12) should be considered with it.
+
+```text
+/speckit-specify Viewer quality (see docs/roadmap.md #18): covers F60 from docs/product.md.
 ```

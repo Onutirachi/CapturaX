@@ -4,16 +4,19 @@
 // leaves the focus order; its tooltip still shows on hover (screenshot US2 scenario 2). Enter or Space activates it (FR-020). An empty tooltip hides the one
 // shown. With `takes-wheel` the mouse wheel over it calls `wheel`; a right press calls
 // `right-pressed`. With `takes-hold` a press held 500 ms calls `held` instead of `clicked`. Keys
-// other than Enter and Space go to `key`.
+// other than Enter and Space go to `key`. With a `text` it is a text button with its icon (the
+// Stream panel's Apply).
 import { Theme } from "../theme.slint";
 import { FocusRing } from "focus-ring.slint";
 import { Tooltips, Side } from "tooltip.slint";
 
 export component IconButton inherits Rectangle {
     in property <image> icon;
+    // Shown after the icon; empty for the square button.
+    in property <string> text;
     in property <string> tooltip;
     // The name screen readers say; the tooltip by default.
-    in property <string> label: root.tooltip;
+    in property <string> label: root.text != "" ? root.text : root.tooltip;
     in property <bool> active;
     in property <bool> primary;
     in property <bool> danger;
@@ -36,6 +39,8 @@ export component IconButton inherits Rectangle {
     out property <bool> has-focus: focus.has-focus;
     in property <bool> takes-wheel;
     in property <bool> takes-hold;
+    // The tooltip shows again after a click, with the text the click set ("Link copied").
+    in property <bool> tip-on-click;
     callback clicked();
     // A press held 500 ms (with `takes-hold`); the release then clicks nothing.
     callback held();
@@ -52,8 +57,15 @@ export component IconButton inherits Rectangle {
     // The press in progress was held: its release clicks nothing.
     property <bool> was-held;
     property <bool> wants-tip: (area.has-hover || focus.has-focus) && root.visible;
+    // The icon's and the text's color: a toggled tool shows its state in it.
+    property <brush> ink: root.active && root.primary ? Theme.c.accent-ink
+        : root.active && root.danger ? Theme.c.bad-ink
+        : root.active ? Theme.c.accent-text
+        : root.icon-color;
+    property <length> text-pad: 18px;
 
-    width: root.size;
+    width: root.text == "" ? root.size
+        : caption.preferred-width + root.icon-size + Theme.gap-s + 2 * root.text-pad;
     height: root.size;
     border-radius: root.filled ? Theme.radius-s : Theme.radius-m;
     // A toggled tool sits on an opaque chip: on a semi-transparent panel the video behind would
@@ -79,6 +91,9 @@ export component IconButton inherits Rectangle {
             Tooltips.hide(root.tip);
             root.tip = -1;
             root.clicked();
+            if (root.tip-on-click) {
+                root.show-tip();
+            }
         }
     }
 
@@ -130,14 +145,22 @@ export component IconButton inherits Rectangle {
     }
 
     Image {
+        x: root.text == "" ? (parent.width - self.width) / 2 : root.text-pad;
         source: root.icon;
         width: root.icon-size;
         height: root.icon-size;
-        // A toggled tool shows its state in the icon color.
-        colorize: root.active && root.primary ? Theme.c.accent-ink
-            : root.active && root.danger ? Theme.c.bad-ink
-            : root.active ? Theme.c.accent-text
-            : root.icon-color;
+        colorize: root.ink;
+    }
+
+    caption := Text {
+        x: root.text-pad + root.icon-size + Theme.gap-s;
+        visible: root.text != "";
+        text: root.text;
+        color: root.ink;
+        font-size: Theme.text-m;
+        font-weight: 600;
+        vertical-alignment: center;
+        accessible-role: none;
     }
 
     // Enabled also while the button is not, so the hover still shows the tooltip; `activate`

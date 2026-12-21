@@ -21,35 +21,45 @@ use crate::i18n;
 use crate::icon;
 use crate::latency;
 use crate::notices::{EventNotice, Kind, NoticeAction, Notices};
+use crate::panel_common::Panel;
 use crate::placement::{self, Rect};
 use crate::present_log::{self, Event as LogEvent, Stage};
 use crate::preview::{self, Command, Preview, PreviewState};
 use crate::recording;
 use crate::render::{Inbox, Presentation, Scene, VideoThread};
+use crate::screens::Consumer as ScreenConsumer;
 use crate::sound::Sound;
 use crate::sources::Consumer;
 use crate::theme::{self, SystemTheme};
 use crate::ui::{
-    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, RecordDevice, Texts,
-    Theme as UiTheme, Ui, WindowState,
+    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, RecordDevice, Stream,
+    StreamCategory, Texts, Theme as UiTheme, Ui, WindowState,
 };
 use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
-use platform::tray::{self, IconImage, Labels, Tray, TrayEvent};
+use platform::tray::{self, Activity, Labels, Tray, TrayEvent};
 
+use streamer::StreamingRow;
+
+mod access;
 mod device_source;
+mod live_device;
 mod record_audio;
-mod record_cards;
-mod record_portal;
 mod record_quality;
 mod recorder;
+mod screen_sessions;
 mod screen_source;
+mod source_cards;
+mod source_portal;
+mod stream_rows;
+mod streamer;
 mod view;
 use record_audio::AudioUi;
-use record_cards::CardsUi;
-use record_portal::CastUi;
 use record_quality::QualityUi;
 use recorder::RecordUi;
+use source_cards::CardsUi;
+use source_portal::CastUi;
+use streamer::StreamUi;
 pub use view::Shows;
 
 /// Exit code when no renderer could start (contracts/cli.md).
@@ -62,6 +72,8 @@ const TICK: Duration = Duration::from_secs(1);
 /// A tick this much later than due, by the wall clock, means the system slept: the process does
 /// not run meanwhile, and on Linux `Instant` does not count the suspended time.
 const WAKE_GAP: Duration = Duration::from_secs(10);
+/// How long after a wake a device that does not open is tried again (device preview FR-014).
+const WAKE_TRIES: Duration = Duration::from_secs(30);
 /// How often the device list is read again while the preview waits for a device (research R1).
 const RELIST_EVERY: Duration = Duration::from_secs(3);
 
@@ -133,11 +145,12 @@ pub enum UserEvent {
         asked: Instant,
         frame: Option<Arc<crate::render::Frame>>,
     },
-    /// The recorder's frame for recording screenshot `serial`, none when it gave none (recording
-    /// FR-036).
-    RecordingStill {
+    /// The `output`'s frame for screenshot `serial`, none when it gave none (recording FR-036,
+    /// direct link FR-036).
+    OutputStill {
         serial: u64,
         asked: Instant,
+        output: ScreenConsumer,
         still: Option<capture::Still>,
     },
     /// The screenshot worker is done with screenshot `serial` (screenshot FR-008).
@@ -170,10 +183,11 @@ pub enum UserEvent {
     RecordQuality(QualityUi),
     /// The app watcher's list while the Record panel is open (recording FR-017, FR-020).
     RecordApps(Vec<platform::apps::App>),
-    /// The Record panel's Screens and Windows tabs (recording FR-008, FR-009).
-    RecordCards(record_cards::CardsEvent),
-    /// The Record panel's Linux Screen or window tab (recording FR-010).
-    RecordCast(CastUi),
+    /// The Record and Stream panels' Screens and Windows tabs (recording FR-008, FR-009; direct
+    /// link FR-007).
+    SourceCards(source_cards::CardsEvent),
+    /// A panel's Linux Screen or window tab (recording FR-010; direct link FR-007).
+    SourceCast(Panel, CastUi),
     /// The first frame of the Screen or window card's image session with this number (T042).
     CastImage {
         number: u64,
@@ -207,6 +221,29 @@ pub enum UserEvent {
         saved: crate::recording::Saved,
         result: Result<(), record::pipeline::RecordError>,
     },
+    /// The Stream panel's Go live and Stop (direct link FR-004).
+    StreamUi(StreamUi),
+    /// An event of the live's server with this number.
+    LiveServer {
+        serial: u64,
+        event: ::live::server::ServerEvent,
+    },
+    /// An event of the live's pipeline with this number.
+    LiveRecorder {
+        serial: u64,
+        event: record::pipeline::RecordEvent,
+    },
+    /// A live's server finished stopping (direct link FR-020).
+    LiveStopped,
+    /// A router opening made or closed (direct link FR-016).
+    Router(crate::router::Event),
+    /// What the router says before a live on `port`; none without a router (direct link FR-013).
+    RouterChecked {
+        port: u16,
+        router: Option<::live::links::RouterFound>,
+    },
+    /// The STUN lookup's answer (direct link FR-013).
+    Stun(Option<std::net::Ipv4Addr>),
 }
 
 /// The device the preview holds in the source hub.
@@ -337,7 +374,7 @@ pub enum FolderUi {
 }
 
 /// A change made in the settings panel.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum SettingChange {
     /// `auto` or a code from `i18n::LANGUAGES`.
     Language(&'static str),
@@ -355,6 +392,8 @@ pub enum SettingChange {
     FpsDisplay(settings::FpsDisplay),
     ModeDisplay(settings::ModeDisplay),
     RecordingDisplay(settings::RecordingDisplay),
+    /// The live bubble's display (direct link FR-038).
+    LiveDisplay(settings::LiveDisplay),
     /// A bubble pinned or unpinned (preview extras FR-015), from its Pin toggle or menu item.
     BubblePin(settings::BubbleKind),
     /// A bubble dragged to a corner, at an index of that corner's list (preview extras FR-015).
@@ -378,6 +417,21 @@ pub enum SettingChange {
     },
     /// The Record panel's category, opened next time (recording FR-002).
     RecordCategory(settings::RecordCategory),
+    /// The Stream panel's category, opened next time (direct link FR-003).
+    LiveCategory(settings::LiveCategory),
+    /// The Streaming category's Port, 1024–65535 (direct link FR-030).
+    StreamingPort(u16),
+    /// The Streaming category's UPnP switch (direct link FR-030).
+    StreamingUpnp(bool),
+    /// The Streaming category's Public address: empty or valid ([`public_address_valid`]).
+    PublicAddress(String),
+}
+
+/// Whether the Public address field takes `text` (direct link FR-030): empty (no address), or an
+/// IPv4 address or a host name by the link rules that the settings file also reads back (it wants a
+/// dot in a name).
+pub fn public_address_valid(text: &str) -> bool {
+    text.is_empty() || (::live::links::valid_public_address(text) && settings::is_public_address(text))
 }
 
 /// What the UI asks the window to do.
@@ -406,6 +460,8 @@ pub struct App {
     /// fullscreen if it was (research R11).
     window_gone: bool,
     reopen_fullscreen: bool,
+    /// The displays kept on while a device's preview plays on screen (device preview FR-035).
+    awake: Option<platform::DisplayGuard>,
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
     /// What the video area shows and which device is open (data-model.md "Preview state").
@@ -421,6 +477,8 @@ pub struct App {
     record_quality: Option<crate::record_panel::QualityRows>,
     /// The apps the Audio category offers, while the Record panel is open (recording FR-017).
     record_apps: record_audio::RecordApps,
+    /// The Stream panel's rows last shown (direct link T031–T033).
+    stream_rows: stream_rows::StreamRows,
     /// The device monitor, unless the test video plays or GStreamer cannot start.
     monitor_devices: Option<capture::Monitor>,
     /// Camera access when the monitor started or was last checked: a monitor started while
@@ -450,15 +508,22 @@ pub struct App {
     picking_folder: bool,
     /// The next 3 s re-read while the preview waits for a device.
     relist_at: Instant,
+    /// When a wake's reopening tries end ([`WAKE_TRIES`]).
+    wake_over_at: Option<Instant>,
     /// When microphone access is read next while the audio input is Blocked.
     audio_access_at: Instant,
     /// The capture sessions, shared by the preview and the recording (recording research R1).
     sources: crate::sources::Hub<crate::sources::Sessions>,
+    /// The screen and window sessions, shared by the recording and the live (direct link T045).
+    screens: screen_source::ScreenHub,
     /// The preview's device in the hub, its session number and when it was asked for (SC-004).
     previewed: Option<Previewed>,
     /// The session the preview's video comes from, given to the video thread unless **View in
-    /// preview** shows the recording's source (recording FR-015).
+    /// preview** shows the recording's or the live's source (recording FR-015).
     preview_feed: Option<crate::render::Feed>,
+    /// Whose source **View in preview** shows instead of the preview's: the recording's or the
+    /// live's, the last pressed (recording FR-015, direct link FR-004; app/src/app/view.rs).
+    viewing: Option<ScreenConsumer>,
     /// The open device, for the `[source]` line of `--stats` (contracts/stats.md).
     source: Option<crate::stats::Source>,
     /// The video thread's summary of the last second, for the bubbles.
@@ -496,6 +561,8 @@ pub struct App {
     /// The tray icon, while Keep in tray is on and the desktop has a tray (FR-014a): closing the
     /// window then hides it instead of quitting.
     tray: Option<Tray>,
+    /// What the tray shows running (direct link FR-037).
+    activity: Activity,
     tray_available: bool,
     /// The snap layouts flyout's hold on the window (FR-011, Windows 11) and the maximize button's
     /// rectangle it was last given.
@@ -515,6 +582,8 @@ pub struct App {
     /// The last event notice shown in the app, its text redone on a language switch, and the
     /// number that shows each one.
     event_notice: Option<EventNotice>,
+    /// A live's end the window had no focus to show (direct link FR-033).
+    unseen_end: crate::notices::UnseenEnd,
     event_notice_serial: i32,
     /// The preview's sound; None with `--no-audio` or the test video.
     sound: Option<Sound>,
@@ -524,10 +593,14 @@ pub struct App {
     ambient_wheel: crate::audio::Wheel,
     /// The recording, its recorder, encoders and copies (recording T020).
     recordings: recorder::Recordings,
-    /// The Record panel's Screens and Windows tabs (recording T041).
-    cards: record_cards::Cards,
-    /// The Record panel's Screen or window tab (recording T042, Linux).
-    portal: record_portal::Portal,
+    /// The live (direct link T026).
+    lives: streamer::Lives,
+    /// The Stream panel's Access category (direct link T035).
+    access: access::Access,
+    /// The Record and Stream panels' Screens and Windows tabs (recording T041, direct link T047).
+    cards: source_cards::Cards,
+    /// The Record and Stream panels' Screen or window tabs (recording T042, direct link T047; Linux).
+    portals: source_portal::Portals,
     proxy: EventLoopProxy<UserEvent>,
     pub exit_code: i32,
 }
@@ -589,6 +662,7 @@ impl App {
         ui.app.set_fps_display(latency::fps_index(overlay.fps));
         ui.app.set_mode_display(latency::mode_index(overlay.mode));
         ui.app.set_recording_display(recording::bubble_index(overlay.recording));
+        ui.app.set_live_display(crate::live::bubble_index(overlay.live));
         show_arrangement(&ui.app, &overlay.bubbles);
         let on = send.clone();
         ui.app.on_bubble_pin_toggled(move |index| {
@@ -630,6 +704,12 @@ impl App {
                 recording::bubble_display(index),
             )));
         });
+        let on = send.clone();
+        ui.app.on_live_display_changed(move |index| {
+            on(UserEvent::Setting(SettingChange::LiveDisplay(
+                crate::live::bubble_display(index),
+            )));
+        });
         // The saved volume shows at start; the session's bridge reads it when it opens.
         let audio = &store.get().audio;
         ui.app.set_volume(i32::from(audio.volume));
@@ -662,6 +742,8 @@ impl App {
         ui.app.on_audio_picked(move |index| on(UserEvent::AudioPicked(index)));
         let on = send.clone();
         bind_record(&ui, &store, on);
+        let on = send.clone();
+        bind_stream(&ui, &store, on);
         bind_prefs(&ui, &store, send);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
@@ -674,6 +756,7 @@ impl App {
                 context: Box::new(|| capture::ErrorContext {
                     windows: platform::IS_WINDOWS,
                     access: Box::new(camera_access),
+                    used_by_others: Box::new(platform::camera_used_by_others),
                 }),
                 on_frame: Arc::new(move |frame| inbox.send_frame(frame)),
                 on_event: Arc::new(move |session, event| {
@@ -689,6 +772,7 @@ impl App {
             notices: Notices::default(),
             focused: false,
             event_notice: None,
+            unseen_end: Default::default(),
             event_notice_serial: 0,
             window: None,
             video: None,
@@ -696,12 +780,14 @@ impl App {
             video_started: false,
             window_gone: false,
             reopen_fullscreen: false,
+            awake: None,
             test_video: None,
             // Hidden by the user before: no device opens until shown (preview extras FR-011).
             preview: Preview::with_access(camera_access, preview_hidden),
             menus: None,
             audio_menus: None,
             record_devices: None,
+            stream_rows: stream_rows::StreamRows::default(),
             record_audio: None,
             record_quality: None,
             record_apps: record_audio::RecordApps::default(),
@@ -719,10 +805,13 @@ impl App {
             picking_folder: false,
             tick_wall: None,
             relist_at: Instant::now(),
+            wake_over_at: None,
             audio_access_at: Instant::now(),
+            screens: crate::screens::Hub::new(screen_sessions::ScreenSessions::new(sender.clone(), sources.numbers())),
             sources,
             previewed: None,
             preview_feed: None,
+            viewing: None,
             source: None,
             second: crate::stats::Summary::EMPTY,
             scene: None,
@@ -740,6 +829,7 @@ impl App {
             snapped_rect: None,
             instance,
             tray: None,
+            activity: Activity::Idle,
             tray_available,
             snap: None,
             snap_button: None,
@@ -750,8 +840,10 @@ impl App {
             volume_wheel: crate::audio::Wheel::default(),
             ambient_wheel: crate::audio::Wheel::default(),
             recordings: Default::default(),
+            lives: Default::default(),
+            access: Default::default(),
             cards: Default::default(),
-            portal: Default::default(),
+            portals: Default::default(),
             proxy: sender,
             exit_code: 0,
         }
@@ -768,24 +860,34 @@ impl App {
             self.tray = None;
             return;
         }
-        let icons: Vec<IconImage<'_>> = icon::ICONS
-            .iter()
-            .map(|i| IconImage {
-                size: i.size,
-                rgba: i.rgba,
-            })
-            .collect();
-        let recording: Vec<IconImage<'_>> = icon::recording_icons()
-            .iter()
-            .map(|(size, rgba)| IconImage { size: *size, rgba })
-            .collect();
+        let icons = Activity::ALL.map(icon::tray_icons);
         let proxy = self.proxy.clone();
-        match tray::create(&icons, &recording, &self.tray_labels(), move |event| {
+        match tray::create(&icons, &self.tray_labels(), move |event| {
             let _ = proxy.send_event(UserEvent::Tray(event));
         }) {
-            Ok(tray) => self.tray = Some(tray),
+            Ok(tray) => {
+                // Keep in tray turned on during a recording or a live.
+                tray.set_activity(self.activity);
+                self.tray = Some(tray);
+            }
             // Without the icon, closing quits: nothing would bring the window back.
             Err(err) => log::warn!("tray: {err}"),
+        }
+    }
+
+    /// The tray's icon and its Record and Live items, and the taskbar button's icon, when what runs
+    /// changed (recording FR-037, FR-038; direct link FR-037).
+    fn show_activity(&mut self) {
+        let activity = Activity::new(self.recordings.machine.is_recording(), self.lives.machine.is_live());
+        if activity == self.activity {
+            return;
+        }
+        self.activity = activity;
+        if let Some(tray) = &self.tray {
+            tray.set_activity(activity);
+        }
+        if let (Some(window), Some(icon)) = (&self.window, icon::taskbar_icon(activity)) {
+            platform::taskbar::set_taskbar_icon(window, icon);
         }
     }
 
@@ -860,9 +962,15 @@ impl App {
         self.tick_at = now + TICK;
         // The footer's time and size; a quit gives up waiting for the file (recording T020).
         self.recording_event(crate::recording::Event::Tick);
+        // The live's footer time (direct link T026).
+        self.live_event(crate::live::Event::Tick);
         if since > WAKE_GAP {
             log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
+            self.wake_over_at = Some(now + WAKE_TRIES);
             self.preview_event(preview::Event::Resumed);
+        }
+        if self.wake_over_at.take_if(|at| now >= *at).is_some() {
+            self.preview_event(preview::Event::WakeOver);
         }
         if self.preview.waiting() && now >= self.relist_at {
             self.relist_at = now + RELIST_EVERY;
@@ -884,6 +992,7 @@ impl App {
             self.relist_at = now + RELIST_EVERY;
             self.preview_event(preview::Event::AccessCheck);
         }
+        self.update_awake();
         // The audio input is Blocked: microphone access is read (preview audio data-model.md).
         if let Some(sound) = &mut self.sound
             && sound.controller().watches_access()
@@ -917,7 +1026,7 @@ impl App {
             .set_device_missing(self.preview.missing_name().unwrap_or_default().into());
         self.show_locks();
         self.show_record_devices();
-        // View in preview hides for the preview's device (recording FR-015).
+        // View in preview hides for the preview's device (recording FR-015, direct link FR-004).
         self.show_view();
         if self.menus.as_ref() == Some(&menus) {
             return;
@@ -946,11 +1055,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// Locks the toolbar's Mode and Color range while its device is recorded (recording FR-024).
+    /// Locks the toolbar's Mode and Color range while its device is recorded or streamed
+    /// (recording FR-024, direct link FR-008).
     fn show_locks(&mut self) {
-        let locked = self.preview.locked();
-        if self.ui.app.get_choices_locked() != locked {
+        let lock = self.preview.lock();
+        let (locked, by_live) = (lock.is_some(), lock == Some(crate::preview::Lock::Live));
+        if self.ui.app.get_choices_locked() != locked || self.ui.app.get_choices_locked_by_live() != by_live {
             self.ui.app.set_choices_locked(locked);
+            self.ui.app.set_choices_locked_by_live(by_live);
             self.request_redraw();
         }
     }
@@ -967,6 +1079,7 @@ impl App {
     /// or left, the preview's device or its mode changed, a choice was saved, a recording began
     /// or ended.
     fn show_record_devices(&mut self) {
+        self.show_stream_devices();
         let recorded = self.recordings.device.as_ref().map(|held| held.id.as_str());
         let rows = crate::record_panel::device_rows(
             self.preview.devices(),
@@ -1016,7 +1129,7 @@ impl App {
             s.recording.device = device;
         });
         self.show_record_devices();
-        self.show_record_cards();
+        self.show_source_cards();
     }
 
     /// Shows the color range of the toolbar's device.
@@ -1041,6 +1154,8 @@ impl App {
         self.record_devices = None;
         self.record_audio = None;
         self.record_quality = None;
+        self.stream_rows = stream_rows::StreamRows::default();
+        self.show_stream_audio();
         self.show_menus();
     }
 
@@ -1049,6 +1164,8 @@ impl App {
     /// choice changed). The select's row is the input in use: none without a video device, so its
     /// value stays empty then.
     fn show_audio(&mut self) {
+        // The live's Audio list takes the preview's input the first time one plays (US1 #1).
+        self.show_stream_audio();
         let menus = {
             let Some(sound) = &self.sound else {
                 return;
@@ -1326,8 +1443,8 @@ impl App {
         self.show_hotkeys();
     }
 
-    /// Shows the keys: the Hotkeys category's rows (FR-016) and the dock button's tooltip, which
-    /// names the key the user set, also when the system refused it (FR-011); where the desktop
+    /// Shows the keys: the Hotkeys category's rows (FR-016) and the buttons' tooltips, which
+    /// name the key the user set, also when the system refused it (FR-011); where the desktop
     /// owns the keys (Wayland portal), the desktop's keys as it names them. Called after every
     /// change, after every hotkey event but a press, and after a language switch (the key names
     /// are the locale's).
@@ -1379,6 +1496,9 @@ impl App {
         self.ui
             .app
             .set_record_key(shown(crate::hotkeys::RECORD, hotkeys.key(crate::hotkeys::RECORD)).into());
+        self.ui
+            .app
+            .set_live_key(shown(crate::hotkeys::LIVE, hotkeys.key(crate::hotkeys::LIVE)).into());
     }
 
     /// Saves `action`'s key in the settings file (FR-018).
@@ -1500,8 +1620,10 @@ impl App {
         log::info!("hotkeys: {action} pressed");
         match action {
             crate::hotkeys::SCREENSHOT => self.request_screenshot(),
-            crate::hotkeys::RECORDING_SCREENSHOT => self.request_recording_screenshot(),
+            crate::hotkeys::RECORDING_SCREENSHOT => self.request_output_screenshot(ScreenConsumer::Recording),
+            crate::hotkeys::LIVE_SCREENSHOT => self.request_output_screenshot(ScreenConsumer::Live),
             crate::hotkeys::RECORD => self.record_key_pressed(),
+            crate::hotkeys::LIVE => self.go_live(crate::live::GoFrom::Hotkey),
             _ => {}
         }
     }
@@ -1536,40 +1658,58 @@ impl App {
         }
     }
 
-    /// The recording screenshot (recording FR-036, research R18): the recording's next frame at
-    /// its own size, saved as a screenshot is (PNG, clipboard, notice, flash, sound); "Not
-    /// recording" when nothing records.
-    fn request_recording_screenshot(&mut self) {
-        let recorder = match &self.recordings.running {
-            Some(running) if self.recordings.machine.is_recording() => &running.recorder,
-            _ => {
-                log::info!("screenshot: not recording");
-                self.event_notice(crate::notices::EventNotice::NotRecording);
-                return;
-            }
+    /// The recording or live screenshot (recording FR-036, direct link FR-036): the output's next
+    /// frame at its own size, saved as a screenshot is (PNG, clipboard, notice, flash, sound);
+    /// "Not recording" or "Not live" when that output does not run.
+    fn request_output_screenshot(&mut self, output: ScreenConsumer) {
+        let (runs, recorder) = match output {
+            ScreenConsumer::Recording => (
+                self.recordings.machine.is_recording(),
+                self.recordings.running.as_ref().map(|running| &running.recorder),
+            ),
+            ScreenConsumer::Live => (self.lives.machine.is_live(), self.lives.recorder()),
+        };
+        if !runs {
+            log::info!("screenshot: {output:?} does not run");
+            self.event_notice(match output {
+                ScreenConsumer::Recording => EventNotice::NotRecording,
+                ScreenConsumer::Live => EventNotice::NotLive,
+            });
+            return;
+        }
+        let Some(recorder) = recorder else {
+            // An Apply is between its two pipelines: no frame, and as for any other missing one
+            // the missing click tells it (screenshot FR-008).
+            log::info!("screenshot: {output:?} has no pipeline now");
+            return;
         };
         match self.screenshots.request(true) {
-            Err(refused) => log::info!("screenshot: recording's not taken ({refused:?})"),
+            Err(refused) => log::info!("screenshot: {output:?} not taken ({refused:?})"),
             Ok(crate::screenshot::Command::Take(serial)) => {
                 let asked = Instant::now();
                 let proxy = self.proxy.clone();
                 recorder.still(move |still| {
-                    let _ = proxy.send_event(UserEvent::RecordingStill { serial, asked, still });
+                    let _ = proxy.send_event(UserEvent::OutputStill {
+                        serial,
+                        asked,
+                        output,
+                        still,
+                    });
                 });
             }
             Ok(command) => log::warn!("screenshot: unexpected {command:?}"),
         }
     }
 
-    /// The recorder answered recording screenshot `serial`.
-    fn recording_still(&mut self, serial: u64, asked: Instant, still: Option<capture::Still>) {
+    /// The `output`'s recorder answered screenshot `serial`.
+    fn output_still(&mut self, serial: u64, asked: Instant, output: ScreenConsumer, still: Option<capture::Still>) {
         let Some(still) = still else {
-            log::info!("screenshot {serial}: no recording frame");
+            log::info!("screenshot {serial}: no {output:?} frame");
             self.screenshots.not_taken(serial);
             return;
         };
         self.inbox.flash();
-        self.shot_taken(serial, asked, crate::screenshot::Image::Still(still));
+        self.shot_taken(serial, asked, crate::screenshot::Image::Still(still, output));
     }
 
     /// The video thread answered screenshot `serial`.
@@ -1635,7 +1775,7 @@ impl App {
         }
         let serial = job.serial;
         let queued = match &self.screenshot_worker {
-            Some(worker) => worker.write(job).is_ok(),
+            Some(worker) => worker.write(job),
             None => false,
         };
         if !queued {
@@ -1671,14 +1811,14 @@ impl App {
         };
         let (id, title, detail) =
             crate::ui::state_message(&state, &name, platform::IS_WINDOWS, &Texts::get(&self.ui.app));
-        // View in preview: the recording's source and its states (recording FR-015).
+        // View in preview: the recording's or the live's source and its states (recording FR-015).
         let (id, title, detail) = match self.viewed() {
             Some(viewed) => crate::ui::viewed_message(viewed.shows, &viewed.name, &Texts::get(&self.ui.app)),
             None => (id, title, detail),
         };
         // Before the monitor's first list the video area waits as when opening (no message),
         // unless the user hid the preview: that state shows at once (preview extras FR-011).
-        let id = if !self.recordings.viewing
+        let id = if self.viewing.is_none()
             && !self.preview.listed()
             && self.monitor_devices.is_some()
             && !self.preview.preview_hidden()
@@ -1705,6 +1845,26 @@ impl App {
         self.show_info();
         // The audio state hides behind a video state (FR-018).
         self.show_audio();
+        self.update_awake();
+    }
+
+    /// Keeps the displays on while a device's video plays in a window on screen, and only then
+    /// (device preview FR-035): also the device of a recording or a live shown by View in preview,
+    /// not a screen or window, which is this PC's own.
+    fn update_awake(&mut self) {
+        let playing = match self.viewing {
+            Some(consumer) => self.device_plays(consumer),
+            None => self.preview.state() == PreviewState::Playing,
+        };
+        let window = self.window.as_ref().filter(|w| playing && on_screen(w));
+        match window {
+            Some(window) if self.awake.is_none() => {
+                self.awake = Some(platform::keep_displays_on(window));
+                log::info!("displays kept on");
+            }
+            None if self.awake.take().is_some() => log::info!("displays left to the system"),
+            _ => {}
+        }
     }
 
     /// Shows the info bubbles (FR-016) while a device plays: its name and mode, and the frame rate
@@ -1791,8 +1951,8 @@ impl App {
     /// opens again at once, where the next open hands the sound on).
     fn close_video(&mut self, audio: bool) {
         self.set_preview_feed(None);
-        // While viewing the recording's source, its frames stay (recording FR-015).
-        if !self.recordings.viewing {
+        // While viewing the recording's or the live's source, its frames stay (recording FR-015).
+        if self.viewing.is_none() {
             self.inbox.clear_video();
             self.new_source_info();
         }
@@ -1835,6 +1995,7 @@ impl App {
     fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
         if let Some(device) = self.sources.event(number, &event).map(str::to_string) {
             self.recorded_session_event(&device, &event);
+            self.streamed_session_event(&device, &event);
         }
         let Some(previewed) = &self.previewed else {
             return;
@@ -1877,6 +2038,8 @@ impl App {
             quit: texts.get_tray_quit().into(),
             record: texts.get_tray_record().into(),
             stop_recording: texts.get_tray_stop_recording().into(),
+            live: texts.get_tray_live().into(),
+            stop_live: texts.get_tray_stop_live().into(),
         }
     }
 
@@ -1890,6 +2053,7 @@ impl App {
         };
         window.set_visible(false);
         self.inbox.set_shown(false);
+        self.update_awake();
         if let Some(video) = &self.video {
             video.set_visible(false);
         }
@@ -1913,6 +2077,8 @@ impl App {
         }
         self.snap = None;
         self.snap_button = None;
+        // It holds the window's surface.
+        self.awake = None;
         self.window = None;
         drop(window);
         self.monitor = None;
@@ -2117,11 +2283,11 @@ impl App {
 
     /// Tells the video thread whether the window is on screen, for Follow the monitor (research
     /// R9). Where the system does not say, it counts as on screen.
-    fn update_shown(&self) {
+    fn update_shown(&mut self) {
         if let Some(w) = &self.window {
-            self.inbox
-                .set_shown(w.is_visible() != Some(false) && w.is_minimized() != Some(true));
+            self.inbox.set_shown(on_screen(w));
         }
+        self.update_awake();
     }
 
     /// Reads the refresh interval of the monitor the window is on, when it is another monitor:
@@ -2320,16 +2486,19 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => {
                 let open = self.ui.app.global::<Menus>().get_open();
-                // A sheet over the Record panel closes before the panel (recording FR-017).
-                if !open && self.close_record_sheet() {
+                // A sheet over the Record or Stream panel closes before the panel (recording
+                // FR-017).
+                if !open && (self.close_record_sheet() || self.close_stream_sheet()) {
                     return true;
                 }
-                let panel = self.ui.app.get_settings_open() || self.ui.app.get_record_open();
+                let panel =
+                    self.ui.app.get_settings_open() || self.ui.app.get_record_open() || self.ui.app.get_stream_open();
                 match frame::escape(open, panel, w.fullscreen().is_some()) {
                     Escape::ToSlint | Escape::Nothing => false,
                     Escape::ClosePanel => {
                         self.ui.app.set_settings_open(false);
                         self.ui.app.set_record_open(false);
+                        self.ui.app.set_stream_open(false);
                         true
                     }
                     Escape::LeaveFullscreen => {
@@ -2608,14 +2777,138 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
         };
         on(UserEvent::Setting(SettingChange::Shadow(shadow)));
     });
+    let on = send.clone();
     prefs.on_presentation_changed(move |index| {
         let presentation = if index == 1 {
             settings::Presentation::FollowMonitor
         } else {
             settings::Presentation::LowestLatency
         };
-        send(UserEvent::Setting(SettingChange::Presentation(presentation)));
+        on(UserEvent::Setting(SettingChange::Presentation(presentation)));
     });
+    // Streaming (direct link FR-030): the field checks the address as it is typed.
+    let streaming = store.get().streaming;
+    prefs.set_streaming_port(i32::from(streaming.port));
+    prefs.set_streaming_upnp(streaming.upnp);
+    prefs.set_public_address(streaming.public_address.into());
+    prefs.on_public_address_valid(|text| public_address_valid(&text));
+    let on = send.clone();
+    prefs.on_streaming_port_changed(move |port| {
+        if let Ok(port) = u16::try_from(port).map(|p| p.max(*settings::STREAMING_PORTS.start())) {
+            on(UserEvent::Setting(SettingChange::StreamingPort(port)));
+        }
+    });
+    let on = send.clone();
+    prefs.on_streaming_upnp_changed(move |upnp| on(UserEvent::Setting(SettingChange::StreamingUpnp(upnp))));
+    prefs.on_public_address_changed(move |text| {
+        let text = text.trim().to_owned();
+        if public_address_valid(&text) {
+            send(UserEvent::Setting(SettingChange::PublicAddress(text)));
+        }
+    });
+}
+
+/// The Stream panel's state (direct link FR-003): the last category used, Source the first time,
+/// its changes saved. Opening the panel opens no device or capture.
+fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
+    let stream = ui.app.global::<Stream>();
+    stream.set_category(match store.get().live.category {
+        settings::LiveCategory::Source => StreamCategory::Source,
+        settings::LiveCategory::Audio => StreamCategory::Audio,
+        settings::LiveCategory::Quality => StreamCategory::Quality,
+        settings::LiveCategory::Access => StreamCategory::Access,
+    });
+    let on = send.clone();
+    stream.on_category_changed(move |category| {
+        let category = match category {
+            StreamCategory::Source => settings::LiveCategory::Source,
+            StreamCategory::Audio => settings::LiveCategory::Audio,
+            StreamCategory::Quality => settings::LiveCategory::Quality,
+            StreamCategory::Access => settings::LiveCategory::Access,
+        };
+        on(UserEvent::Setting(SettingChange::LiveCategory(category)));
+    });
+    let on = send.clone();
+    stream.on_go_live(move |popover| {
+        use crate::live::GoFrom;
+        let from = if popover { GoFrom::Popover } else { GoFrom::Panel };
+        on(UserEvent::StreamUi(StreamUi::GoLive(from)));
+    });
+    let on = send.clone();
+    stream.on_stop(move |popover| {
+        use crate::live::StopFrom;
+        let from = if popover { StopFrom::Popover } else { StopFrom::Button };
+        on(UserEvent::StreamUi(StreamUi::Stop(from)));
+    });
+    let on = send.clone();
+    stream.on_apply(move || on(UserEvent::StreamUi(StreamUi::Apply)));
+    let on = send.clone();
+    stream.on_view(move || on(UserEvent::StreamUi(StreamUi::View)));
+    let on = send.clone();
+    stream.on_device_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::StreamUi(StreamUi::Device(index)));
+        }
+    });
+    // Access (direct link T035): shown or hidden, a path picked, Copy and the card's button. The
+    // panel opening or closing also starts or stops the Source category's cards (T047).
+    let cards = |ui: CardsUi| UserEvent::SourceCards(source_cards::CardsEvent::Ui(ui));
+    let on = send.clone();
+    stream.on_view_changed(move || {
+        on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Shown)));
+        on(cards(CardsUi::ViewChanged));
+    });
+    let on = send.clone();
+    stream.on_source_view_changed(move || on(cards(CardsUi::ViewChanged)));
+    let on = send.clone();
+    stream.on_screen_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(cards(CardsUi::Screen(Panel::Stream, index)));
+        }
+    });
+    let on = send.clone();
+    stream.on_window_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(cards(CardsUi::Window(Panel::Stream, index)));
+        }
+    });
+    let on = send.clone();
+    stream.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(Panel::Stream, on_))));
+    let on = send.clone();
+    stream.on_cast_choose(move || on(UserEvent::SourceCast(Panel::Stream, CastUi::Choose)));
+    let on = send.clone();
+    stream.on_cast_picked(move || on(UserEvent::SourceCast(Panel::Stream, CastUi::Picked)));
+    let on = send.clone();
+    stream.on_link_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Path(index))));
+        }
+    });
+    let on = send.clone();
+    stream.on_copy_link(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Copy))));
+    let on = send.clone();
+    stream.on_popover_opened(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Popover))));
+    let on = send.clone();
+    stream.on_viewer_limit_picked(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::ViewerLimit(
+                index,
+            ))));
+        }
+    });
+    let limit = store.get().live.viewer_limit;
+    let chosen = settings::LIVE_VIEWER_LIMITS.iter().position(|&l| l == limit);
+    stream.set_viewer_limit(chosen.unwrap_or(0) as i32);
+    let on = send.clone();
+    stream.on_password_edited(move |text| {
+        on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Password(
+            text.into(),
+        ))));
+    });
+    stream.set_password(store.get().live.password.into());
+    let on = send.clone();
+    stream.on_link_settings(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Settings))));
+    stream_rows::bind_audio(&stream, ui, send);
 }
 
 /// The Record panel's state (recording FR-002): the last category used, its changes saved.
@@ -2635,8 +2928,9 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
         };
         on(UserEvent::Setting(SettingChange::RecordCategory(category)));
     });
-    record_cards::init(&record, &store.get());
-    record_portal::init(&record, &store.get());
+    let stream = Stream::get(&ui.app);
+    source_cards::init(&record, &stream, &store.get());
+    source_portal::init(&record, &stream, &store.get());
     record_quality::init(&record, &send);
     let on = send.clone();
     record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
@@ -2674,7 +2968,7 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
             return;
         };
         if let Some(app) = weak.upgrade() {
-            record_audio::move_shown_source(&app.global::<Record>(), from, to);
+            record_audio::move_shown_source(&app.global::<Record>().get_audio_sources(), from, to);
         }
         on(UserEvent::RecordAudio(AudioUi::Move(from, to)));
     });
@@ -2702,26 +2996,26 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     let on = send.clone();
     record.on_app_excluded(move |text| on(UserEvent::RecordAudio(AudioUi::ExcludedApp(text.into()))));
-    let cards = |ui: CardsUi| UserEvent::RecordCards(record_cards::CardsEvent::Ui(ui));
+    let cards = |ui: CardsUi| UserEvent::SourceCards(source_cards::CardsEvent::Ui(ui));
     let on = send.clone();
     record.on_view_changed(move || on(cards(CardsUi::ViewChanged)));
     let on = send.clone();
     record.on_screen_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(cards(CardsUi::Screen(index)));
+            on(cards(CardsUi::Screen(Panel::Record, index)));
         }
     });
     let on = send.clone();
     record.on_window_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(cards(CardsUi::Window(index)));
+            on(cards(CardsUi::Window(Panel::Record, index)));
         }
     });
     let on = send.clone();
-    record.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(on_))));
+    record.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(Panel::Record, on_))));
     let on = send.clone();
-    record.on_cast_choose(move || on(UserEvent::RecordCast(CastUi::Choose)));
-    record.on_cast_picked(move || send(UserEvent::RecordCast(CastUi::Picked)));
+    record.on_cast_choose(move || on(UserEvent::SourceCast(Panel::Record, CastUi::Choose)));
+    record.on_cast_picked(move || send(UserEvent::SourceCast(Panel::Record, CastUi::Picked)));
 }
 
 /// The notification position's cell in the settings panel's grid (FR-032): top left, top right,
@@ -2759,6 +3053,8 @@ fn hotkey_description(texts: &Texts<'_>, action: &str) -> String {
         crate::hotkeys::SCREENSHOT => texts.get_hotkey_screenshot().into(),
         crate::hotkeys::RECORDING_SCREENSHOT => texts.get_hotkey_recording_screenshot().into(),
         crate::hotkeys::RECORD => texts.get_hotkey_record().into(),
+        crate::hotkeys::LIVE_SCREENSHOT => texts.get_hotkey_live_screenshot().into(),
+        crate::hotkeys::LIVE => texts.get_hotkey_live().into(),
         other => other.to_string(),
     }
 }
@@ -2825,6 +3121,12 @@ fn describe(m: &MonitorHandle) -> placement::Monitor {
         work_area: platform::work_area(m).map_or(bounds, |(p, s)| rect(p, s)),
         scale: m.scale_factor(),
     }
+}
+
+/// The window is neither hidden nor minimized; where the system does not say (minimized on
+/// Wayland), it counts as on screen.
+fn on_screen(window: &Window) -> bool {
+    window.is_visible() != Some(false) && window.is_minimized() != Some(true)
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -2970,6 +3272,26 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 // A new start as the hotkey's: the window left as it is (recording FR-035b).
                 NoticeAction::RetryRecording => self.start_recording(),
+                NoticeAction::LiveSettings => {
+                    if system {
+                        self.show_window(event_loop);
+                    }
+                    // The settings on Streaming with the Port row lit (direct link FR-033).
+                    self.open_streaming_settings(StreamingRow::Port);
+                }
+                NoticeAction::LiveSource => {
+                    if system {
+                        self.show_window(event_loop);
+                    }
+                    // The Stream panel on Source (direct link FR-033), saved as a pick.
+                    Stream::get(&self.ui.app).set_category(StreamCategory::Source);
+                    Stream::get(&self.ui.app).set_devices_flag(true);
+                    self.store.update(|s| s.live.category = settings::LiveCategory::Source);
+                    self.ui.app.set_stream_open(true);
+                    self.request_redraw();
+                }
+                // Go live again with the saved choices, the window left as it is (FR-033).
+                NoticeAction::RetryLive => self.go_live(crate::live::GoFrom::Panel),
             },
             UserEvent::DismissNotice => {
                 self.notices.dismiss();
@@ -2985,6 +3307,23 @@ impl ApplicationHandler<UserEvent> for App {
                     self.apply_theme();
                 }
                 SettingChange::StartFullscreen(on) => self.store.update(|s| s.general.start_fullscreen = on),
+                SettingChange::StreamingPort(port) => {
+                    self.store.update(|s| s.streaming.port = port);
+                    self.ui.app.global::<Prefs>().set_streaming_port(i32::from(port));
+                    self.access_settings_changed();
+                }
+                SettingChange::StreamingUpnp(upnp) => {
+                    self.store.update(|s| s.streaming.upnp = upnp);
+                    self.access_settings_changed();
+                }
+                SettingChange::PublicAddress(address) => {
+                    self.ui
+                        .app
+                        .global::<Prefs>()
+                        .set_public_address(address.as_str().into());
+                    self.store.update(|s| s.streaming.public_address = address);
+                    self.access_settings_changed();
+                }
                 SettingChange::NotificationPosition(position) => {
                     self.store.update(|s| s.general.notification_position = position);
                     set_notification_position(&self.ui, position);
@@ -3022,6 +3361,10 @@ impl ApplicationHandler<UserEvent> for App {
                     self.store.update(|s| s.overlay.recording = display);
                     self.show_recording();
                 }
+                SettingChange::LiveDisplay(display) => {
+                    self.store.update(|s| s.overlay.live = display);
+                    self.show_live();
+                }
                 // Saved at once; the layout takes the new arrays (FR-016).
                 SettingChange::BubblePin(kind) => {
                     self.store.update(|s| bubbles::toggle_pin(&mut s.overlay.bubbles, kind));
@@ -3040,6 +3383,11 @@ impl ApplicationHandler<UserEvent> for App {
                 SettingChange::RecordCategory(category) => {
                     self.store.update(|s| s.recording.category = category);
                     self.show_record_quality();
+                }
+                SettingChange::LiveCategory(category) => {
+                    self.store.update(|s| s.live.category = category);
+                    self.show_stream_quality();
+                    self.access_ui(access::AccessUi::Shown);
                 }
                 SettingChange::KeepInTray(on) => {
                     self.store.update(|s| s.general.keep_in_tray = on);
@@ -3061,18 +3409,29 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Tray(TrayEvent::Record) => {
                 self.recording_event(crate::recording::Event::Stop(crate::recording::StopFrom::Tray));
             }
+            // Not live: the window with the Stream panel; live: stop (direct link FR-037).
+            UserEvent::Tray(TrayEvent::Live) => {
+                self.live_event(crate::live::Event::Stop(crate::live::StopFrom::Tray));
+            }
             UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
             UserEvent::RecordQuality(ui) => self.record_quality_ui(ui),
             UserEvent::RecordApps(running) => self.record_apps(running),
-            UserEvent::RecordCards(event) => self.record_cards_event(event),
-            UserEvent::RecordCast(ui) => self.cast_ui(ui),
+            UserEvent::SourceCards(event) => self.source_cards_event(event),
+            UserEvent::SourceCast(panel, ui) => self.cast_ui(panel, ui),
             UserEvent::CastImage { number, still } => self.cast_image(number, still),
             UserEvent::Encoders(validated) => self.encoders_ready(validated),
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
+            UserEvent::StreamUi(ui) => self.stream_ui(ui),
+            UserEvent::LiveServer { serial, event } => self.live_server_event(serial, event),
+            UserEvent::LiveRecorder { serial, event } => self.live_recorder_event(serial, event),
+            UserEvent::LiveStopped => self.live_stopped(),
+            UserEvent::Router(event) => self.router_event(event),
+            UserEvent::RouterChecked { port, router } => self.router_checked(port, router),
+            UserEvent::Stun(address) => self.stun_answered(address),
             UserEvent::Screen { number, event } => {
                 if self.cast_shot(number) {
-                    self.cast_shot_event(event);
+                    self.cast_shot_event(number, event);
                 } else {
                     self.screen_event(number, event);
                 }
@@ -3191,7 +3550,12 @@ impl ApplicationHandler<UserEvent> for App {
                 self.reset_menus();
             }
             UserEvent::Still { serial, asked, frame } => self.still(serial, asked, frame),
-            UserEvent::RecordingStill { serial, asked, still } => self.recording_still(serial, asked, still),
+            UserEvent::OutputStill {
+                serial,
+                asked,
+                output,
+                still,
+            } => self.output_still(serial, asked, output, still),
             UserEvent::Written { serial, written } => {
                 let notice = self.screenshots.written(serial, written);
                 self.event_notice(notice);
@@ -3247,6 +3611,9 @@ impl ApplicationHandler<UserEvent> for App {
                 // Where minimizing cannot be read (Wayland), focus is the sign the window is back.
                 if focused {
                     self.update_shown();
+                    if let Some(reason) = self.unseen_end.focused() {
+                        self.event_notice(EventNotice::LiveEnded(reason));
+                    }
                 } else if let Some(hotkeys) = &mut self.hotkeys
                     && hotkeys.recording().is_some()
                 {
@@ -3363,8 +3730,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // The recording asked to show the window with its panel (recording T020).
-        if std::mem::take(&mut self.recordings.show_window) {
+        // The recording or the live asked to show the window with its panel (recording T020,
+        // direct link T026).
+        let recording_panel = std::mem::take(&mut self.recordings.show_window);
+        if std::mem::take(&mut self.lives.show_window) || recording_panel {
             self.show_window(event_loop);
         }
         if std::mem::take(&mut self.placement_changed)
@@ -3462,7 +3831,23 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(at) = self.print_record_stats(now) {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
-        if std::mem::take(&mut self.recordings.quit) {
+        // The `[live]` line (direct link T041).
+        if let Some(at) = self.print_live_stats(now) {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // A start with no key chunk served fails at its limit, a quit waiting for the live's end
+        // gives up at its own (direct link T026).
+        self.tick_live(now);
+        if let Some(at) = self.live_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // Access gathers again every 30 s during a live (direct link T035).
+        self.tick_access(now);
+        if let Some(at) = self.access_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+        // Quit once the recording's file is finished and the live has ended.
+        if self.recordings.quit && self.lives.quit {
             event_loop.exit();
             return;
         }
@@ -3492,9 +3877,12 @@ impl ApplicationHandler<UserEvent> for App {
         // monitor; the video thread holds the surface, so it stops while the window still exists;
         // then the settings are flushed and the window destroyed. An audio thread still alive
         // ends with the process (`main` exits with `std::process::exit`).
+        self.awake = None;
         self.close_session();
         self.drop_recordings();
+        self.drop_lives();
         self.drop_panel_cast();
+        self.screens.close_all();
         self.sources.close_all();
         if let Some(sound) = &mut self.sound {
             sound.quit();
@@ -3539,4 +3927,28 @@ fn show_arrangement(app: &crate::ui::AppWindow, arrangement: &settings::Arrangem
     app.set_bubble_corner(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.corner)));
     app.set_bubble_rank(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.rank)));
     app.set_bubble_pinned(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.pinned)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_public_address_field_takes_what_the_file_reads_back() {
+        for text in ["", "203.0.113.7", "me.duckdns.org", "my-pc.example.com"] {
+            assert!(public_address_valid(text), "{text}");
+        }
+        // A name without a dot, a URL, a port, IPv6, a bad label or a numeric last label.
+        for text in [
+            "localhost",
+            "http://me.duckdns.org",
+            "me.duckdns.org:8787",
+            "2001:db8::1",
+            "-me.duckdns.org",
+            "1.2.3.4.5",
+            "me..org",
+        ] {
+            assert!(!public_address_valid(text), "{text}");
+        }
+    }
 }

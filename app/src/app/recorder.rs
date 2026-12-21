@@ -61,6 +61,22 @@ impl Encoders {
             _ => vec![PROBING],
         }
     }
+
+    /// The live's encoder: the table's H.264 entry (direct link FR-011), H.264 Software while the
+    /// table is probed. None when no H.264 encoder is left.
+    pub fn live(&self) -> Option<Encoder> {
+        match &self.validated {
+            Some(Some(validated)) => encoders::live_encoder(validated, self.preferred),
+            _ => Some(PROBING),
+        }
+    }
+
+    /// An encoder that failed at a start is left out for this run, for the recording and the live.
+    pub fn mark_failed(&mut self, element: &str) {
+        if let Some(Some(validated)) = &mut self.validated {
+            encoders::mark_failed(validated, element);
+        }
+    }
 }
 
 /// The recorder that runs, with the number its events carry: events of a recorder already gone
@@ -93,8 +109,6 @@ pub struct Recordings {
     /// The copies into plain MP4s under way (FR-028), by number: dropped at quit, which cancels
     /// them and keeps the recorded files.
     copies: Vec<(u64, CopyHandle)>,
-    /// **View in preview** shows the recording's source (FR-015, app/src/app/view.rs).
-    pub viewing: bool,
     /// Set by `Command::Quit`: the main loop exits when it next waits.
     pub quit: bool,
     /// Set by `Command::OpenPanel`: the main loop shows the window when it next waits.
@@ -143,7 +157,7 @@ impl App {
         match ui {
             RecordUi::Start => self.start_recording(),
             RecordUi::Stop => self.recording_event(Event::Stop(recording::StopFrom::Button)),
-            RecordUi::View => self.toggle_view(),
+            RecordUi::View => self.toggle_view(crate::screens::Consumer::Recording),
             RecordUi::Device(index) => self.pick_record_device(index),
         }
     }
@@ -231,7 +245,7 @@ impl App {
             }
             Some(choice) => {
                 self.release_device();
-                self.prepare_screen(choice, &screens)
+                self.prepare_screen(crate::screens::Consumer::Recording, choice, &screens)
             }
         }
     }
@@ -254,7 +268,8 @@ impl App {
 
     /// The `[record]` line's `src` (contracts/stats.md).
     fn recording_kind(&self) -> &'static str {
-        self.screen_kind().unwrap_or("device")
+        self.screen_kind(crate::screens::Consumer::Recording)
+            .unwrap_or("device")
     }
 
     /// The source-attach hook's `[record]` numbers: the video tap's drops and each source's
@@ -268,7 +283,9 @@ impl App {
                 }
             }
         }
-        let dropped = self.device_tap_dropped().or_else(|| self.screen_tap_dropped());
+        let dropped = self
+            .device_tap_dropped()
+            .or_else(|| self.screen_tap_dropped(crate::screens::Consumer::Recording));
         (dropped.unwrap_or(0), ratios)
     }
 
@@ -378,9 +395,11 @@ impl App {
         self.recording_event(Event::Copied(saved));
     }
 
-    /// Tray **Quit**, or the window closed to quit: the file is finished first (at most 5 s).
+    /// Tray **Quit**, or the window closed to quit: the file is finished first (at most 5 s) and
+    /// the live ended (at most 3 s, direct link FR-020); the app quits once both allow it.
     pub(super) fn quit(&mut self) {
         self.recording_event(Event::Quit);
+        self.live_event(crate::live::Event::Quit);
     }
 
     /// Hands an event to the recording's state machine and runs its commands; an event a command
@@ -453,9 +472,7 @@ impl App {
             Command::StartFailed(error) => self.event_notice(EventNotice::RecordingNotStarted(error)),
             Command::EncoderFailed(element) => {
                 log::warn!("recording: {element} left out for this run");
-                if let Some(Some(validated)) = &mut self.recordings.encoders.validated {
-                    encoders::mark_failed(validated, element);
-                }
+                self.recordings.encoders.mark_failed(element);
                 // Codec shows the format's next encoder, or loses the format (FR-025).
                 self.show_record_quality();
             }
@@ -524,21 +541,14 @@ impl App {
         if changed {
             // The recording's end returns to the preview (FR-015).
             if !recording {
-                self.end_view();
+                self.end_view(crate::screens::Consumer::Recording);
             }
             self.show_view();
             // "Recording continues" under a hidden preview.
             self.show_preview_state();
             // The recorded device's check.
             self.show_record_devices();
-            // The tray's icon and Record item (FR-037, FR-038).
-            if let Some(tray) = &self.tray {
-                tray.set_recording(recording);
-            }
-            if let Some(window) = &self.window {
-                let description = crate::ui::Texts::get(&self.ui.app).get_taskbar_recording();
-                platform::taskbar::set_taskbar_recording(window, recording, &description);
-            }
+            self.show_activity();
         }
         self.request_redraw();
     }

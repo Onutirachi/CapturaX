@@ -1,6 +1,8 @@
 # Build output
 target/
 dist/
+# The viewer page's compiled scripts are committed (direct link research R7)
+!/viewer/dist/
 node_modules/
 
 # Environment and local overrides

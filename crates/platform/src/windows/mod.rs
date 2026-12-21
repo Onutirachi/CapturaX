@@ -10,6 +10,7 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
     PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
 };
+use windows_sys::Win32::System::WindowsProgramming::QueryInterruptTime;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowRect, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW,
 };
@@ -22,11 +23,15 @@ use winit::window::{Window, WindowAttributes};
 pub mod apps;
 pub mod audio;
 pub mod autostart;
+pub mod awake;
+pub mod camera;
 pub mod capture;
 mod dpi_rect;
 pub mod files;
+pub mod gpu_capture;
 pub mod hotkeys;
 pub mod instance;
+pub mod net;
 pub mod notify;
 pub mod privacy;
 mod registry;
@@ -42,6 +47,14 @@ pub fn qpc() -> i64 {
     // SAFETY: the out pointer is to a local. The call cannot fail on Windows XP and later.
     unsafe { QueryPerformanceCounter(&mut count) };
     count
+}
+
+/// The interrupt time counts the sleep; in 100 ns.
+pub fn uptime() -> std::time::Duration {
+    let mut time = 0;
+    // SAFETY: the out pointer is to a local; the call returns nothing and does not fail.
+    unsafe { QueryInterruptTime(&mut time) };
+    std::time::Duration::from_nanos(time.saturating_mul(100))
 }
 
 /// The `Instant` of a performance counter position in 100 ns units (WASAPI's `u64QPCPosition`,

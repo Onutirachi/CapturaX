@@ -1,7 +1,7 @@
 //! The source hub (recording data-model.md "Source hub", research R1): one open capture session
-//! per device, shared by its consumers (the preview, the recording). A session closes when its
-//! last consumer leaves; while the recording holds a device the preview released, the session
-//! keeps running without presenting. A session that lost its device is opened again, with the
+//! per device, shared by its consumers (the preview, the recording, the live: direct link FR-008,
+//! research R12). A session closes when its last consumer leaves; while the recording or the live
+//! holds a device the preview released, the session keeps running without presenting. A session that lost its device is opened again, with the
 //! same mode, range and taps, when the device monitor lists the device again (FR-013a).
 //!
 //! The core is generic over [`Backend`], so it is tested without GStreamer; the app's backend
@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
@@ -18,6 +19,7 @@ use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEven
 pub enum Consumer {
     Preview,
     Recording,
+    Live,
 }
 
 /// What opens, closes and taps sessions.
@@ -91,11 +93,21 @@ impl<B: Backend> Entry<B> {
     }
 }
 
+/// The app's session numbers, shared by the source hub, the screen hub (direct link T045) and
+/// the sessions outside them, so no two sessions share one. The test video is 0.
+#[derive(Debug, Clone, Default)]
+pub struct Numbers(Arc<AtomicU64>);
+
+impl Numbers {
+    pub fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed) + 1
+    }
+}
+
 pub struct Hub<B: Backend> {
     backend: B,
     open: HashMap<String, Entry<B>>,
-    /// The last session number given; the test video is 0.
-    numbers: u64,
+    numbers: Numbers,
 }
 
 impl<B: Backend> Hub<B> {
@@ -103,15 +115,19 @@ impl<B: Backend> Hub<B> {
         Self {
             backend,
             open: HashMap::new(),
-            numbers: 0,
+            numbers: Numbers::default(),
         }
     }
 
-    /// A new session number, also for sessions outside the hub (the recording's screen
-    /// sessions, T040), so no two sessions share one.
+    /// A new session number, also for sessions outside the hubs (the portal's screen sessions,
+    /// recording T040).
     pub fn next_number(&mut self) -> u64 {
-        self.numbers += 1;
-        self.numbers
+        self.numbers.next()
+    }
+
+    /// The counter [`Self::next_number`] reads, shared with the screen hub's backend.
+    pub fn numbers(&self) -> Numbers {
+        self.numbers.clone()
     }
 
     /// Adds `consumer` to the device's session, opening one if the device has none. Mode and
@@ -276,9 +292,29 @@ impl<B: Backend> Hub<B> {
         self.open.get(device).map(|e| e.number)
     }
 
+    /// The mode and range the device's open session runs in: a consumer joining asks for them.
+    pub fn opened_in(&self, device: &str) -> Option<(Mode, RangeChoice)> {
+        self.open.get(device).map(|e| (e.mode.clone(), e.range))
+    }
+
     /// Whether `consumer` holds the device.
     pub fn holds(&self, device: &str, consumer: Consumer) -> bool {
         self.open.get(device).is_some_and(|e| e.consumers.contains(&consumer))
+    }
+
+    /// Whether `consumer` is the device's only consumer: only then may it open the device in
+    /// another mode (direct link FR-006).
+    pub fn alone(&self, device: &str, consumer: Consumer) -> bool {
+        self.open
+            .get(device)
+            .is_some_and(|e| e.consumers.len() == 1 && e.consumers.contains(&consumer))
+    }
+
+    /// Removes the consumer's tap; it keeps the device.
+    pub fn untap(&mut self, device: &str, consumer: Consumer) {
+        if let Some(entry) = self.open.get_mut(device) {
+            entry.taps.retain(|t| t.consumer != consumer);
+        }
     }
 
     /// The device's session while it plays: its mode, what it plays and the range in use; none
@@ -488,7 +524,7 @@ mod tests {
         Device::described("card", "ezcap Live GAMER ULTRA", vec![mode()])
     }
 
-    use Consumer::{Preview, Recording};
+    use Consumer::{Live, Preview, Recording};
 
     #[test]
     fn the_preview_alone_opens_and_closes_as_before() {
@@ -651,6 +687,8 @@ mod tests {
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
         hub.tap("card", Recording, 2, 9);
         hub.set_range("card", RangeChoice::Limited);
+        assert_eq!(hub.opened_in("card"), Some((mode(), RangeChoice::Limited)));
+        assert_eq!(hub.opened_in("other"), None);
         hub.event(1, &SessionEvent::FirstFrame);
         // Not lost: nothing to do.
         assert_eq!(hub.added(&card()), None);
@@ -682,6 +720,86 @@ mod tests {
             Acquired::Joined { number: 2, seen } if seen == Seen::default()
         ));
         assert_eq!(hub.added(&card()), None);
+    }
+
+    #[test]
+    fn the_preview_the_recording_and_the_live_share_one_session_with_two_taps() {
+        let (mut hub, log) = hub();
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        // The live joins in the preview's mode; another one asked is kept as it is.
+        let other = Mode { fps: (30, 1), ..mode() };
+        assert!(matches!(
+            hub.acquire(&card(), &other, RangeChoice::Full, Live),
+            Acquired::Joined { number: 1, .. }
+        ));
+        assert!(matches!(
+            hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording),
+            Acquired::Joined { number: 1, .. }
+        ));
+        take(&log);
+        assert!(hub.tap("card", Recording, 2, 1));
+        assert!(hub.tap("card", Live, 2, 2));
+        assert_eq!(take(&log), [Call::Tap(1, 2, 1), Call::Tap(1, 2, 2)]);
+        assert_eq!(hub.tap_dropped("card", Live), 3);
+
+        // Lost and back: both taps on the new session, not presenting without the preview.
+        hub.event(1, &SessionEvent::Error(capture::DeviceError::Gone));
+        hub.release("card", Preview);
+        take(&log);
+        assert_eq!(hub.added(&card()), Some(2));
+        let calls = take(&log);
+        assert!(calls.contains(&Call::Presenting(2, false)));
+        assert!(calls.ends_with(&[Call::Tap(2, 2, 1), Call::Tap(2, 2, 2)]));
+
+        // The recording ends: the live keeps the session and its own tap.
+        hub.release("card", Recording);
+        assert_eq!(take(&log), [Call::Untap(2, 1)]);
+        assert!(hub.holds("card", Live));
+        hub.release("card", Live);
+        assert_eq!(take(&log), [Call::Untap(2, 2), Call::Close(2)]);
+    }
+
+    #[test]
+    fn the_live_alone_is_known_and_its_tap_goes_without_the_device() {
+        let (mut hub, _log) = hub();
+        assert!(!hub.alone("card", Consumer::Live));
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Consumer::Live);
+        assert!(hub.alone("card", Consumer::Live));
+        assert!(hub.tap("card", Consumer::Live, 2, 1));
+        hub.untap("card", Consumer::Live);
+        assert!(hub.holds("card", Consumer::Live));
+        assert_eq!(hub.tap_dropped("card", Consumer::Live), 0);
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Consumer::Preview);
+        assert!(!hub.alone("card", Consumer::Live));
+        hub.release("card", Consumer::Live);
+        assert!(!hub.alone("card", Consumer::Live));
+        assert!(hub.alone("card", Consumer::Preview));
+    }
+
+    #[test]
+    fn a_session_opened_for_the_live_does_not_present() {
+        let (mut hub, log) = hub();
+        assert_eq!(
+            hub.acquire(&card(), &mode(), RangeChoice::Limited, Live),
+            Acquired::Opened { number: 1 }
+        );
+        assert_eq!(
+            take(&log),
+            [
+                Call::Open {
+                    device: "card".into(),
+                    number: 1,
+                    range: RangeChoice::Limited
+                },
+                Call::Presenting(1, false)
+            ]
+        );
+        // The preview joins and leaves: the live keeps it, presenting only meanwhile.
+        hub.acquire(&card(), &mode(), RangeChoice::Limited, Preview);
+        hub.release("card", Preview);
+        assert_eq!(take(&log), [Call::Presenting(1, true), Call::Presenting(1, false)]);
+        hub.release("card", Live);
+        assert_eq!(take(&log), [Call::Close(1)]);
     }
 
     #[test]

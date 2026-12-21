@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use audio::sound::Sound;
 use record::encoders::{Codec, Encoder};
 use record::name::{LocalTime, file_name};
-use record::pipeline::{InputMemory, Plan, RecordError, Track};
+use record::pipeline::{InputMemory, Output, Plan, RECORDING_AUDIO_KBPS, RecordError, Track, Tracks};
 use settings::{RecordCodec, RecordingDisplay};
 
 /// Start is refused below this much free space in the folder (edge cases).
@@ -52,6 +52,8 @@ pub struct SourceVideo {
     pub fps: u32,
     pub format: capture::PixelFormat,
     pub range: capture::Range,
+    /// The matrix a device's session reads its frames in; None: the height's (a screen or window).
+    pub matrix: Option<capture::Matrix>,
     /// System memory for a device; D3D12 for a screen or window (T040).
     pub memory: InputMemory,
 }
@@ -106,7 +108,11 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
     };
     let name = file_name(facts.now, |name| exists(&facts.folder.join(name)));
     Ok(Plan {
-        path: facts.folder.join(name),
+        output: Output::File(facts.folder.join(name)),
+        tracks: Tracks::Separate,
+        audio_kbps: RECORDING_AUDIO_KBPS,
+        input_size: None,
+        live: false,
         width: source.width,
         height: source.height,
         fps: source.fps,
@@ -114,10 +120,16 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
         input_memory: source.memory,
         // The file is always limited range; this is what the input holds (research R6).
         input_range: source.range,
+        input_matrix: source.matrix,
         encoder,
         bitrate_kbps,
         sources: tracks(settings),
     })
+}
+
+/// The recording's file: a recording's plan always writes one.
+fn file(plan: &Plan) -> PathBuf {
+    plan.output.file().map(Path::to_path_buf).unwrap_or_default()
 }
 
 /// The table's entry for the chosen format; H.264's when the table has none for it (the Codec
@@ -166,6 +178,7 @@ pub fn screen_video(width: u32, height: u32, fps: u32, memory: InputMemory) -> S
         fps: if fps == 0 { FALLBACK_FPS } else { fps },
         format: capture::PixelFormat::Nv12,
         range: capture::Range::Limited,
+        matrix: None,
         memory,
     }
 }
@@ -281,17 +294,44 @@ pub enum VideoChoice {
     Portal,
 }
 
-/// The video source at Start: the window picked in this run (`window`, never saved), else the
-/// saved kind. A saved screen that is not listed falls back to the device (FR-014); on Linux
-/// (`portal`) a saved screen is the portal's source. None when the picked window is gone
-/// ("No source to record").
-pub fn video_choice(
-    settings: &settings::Recording,
+/// A panel's saved video choice: the recording's (FR-014) or the live's (direct link FR-007).
+#[derive(Debug, Clone, Copy)]
+pub struct SavedSource<'a> {
+    pub source: settings::RecordSource,
+    /// A monitor device path.
+    pub screen: &'a str,
+}
+
+impl<'a> From<&'a settings::Recording> for SavedSource<'a> {
+    fn from(recording: &'a settings::Recording) -> Self {
+        Self {
+            source: recording.source,
+            screen: &recording.screen,
+        }
+    }
+}
+
+impl<'a> From<&'a settings::Live> for SavedSource<'a> {
+    fn from(live: &'a settings::Live) -> Self {
+        Self {
+            source: live.source,
+            screen: &live.screen,
+        }
+    }
+}
+
+/// The video source at Start (or Go live): the window picked in this run (`window`, never
+/// saved), else the saved kind. A saved screen that is not listed falls back to the device
+/// (FR-014); on Linux (`portal`) a saved screen is the portal's source. None when the picked
+/// window is gone ("No source to record").
+pub fn video_choice<'a>(
+    saved: impl Into<SavedSource<'a>>,
     screens: &[platform::capture::Screen],
     window: Option<u64>,
     windows: &[platform::capture::Window],
     portal: bool,
 ) -> Option<VideoChoice> {
+    let settings = saved.into();
     if let Some(handle) = window {
         return windows
             .iter()
@@ -384,13 +424,18 @@ pub fn system_index(settings: &settings::Recording) -> Option<usize> {
 /// The apps System leaves out (FR-019): the excluded keys, then the keys of the apps with a
 /// source of their own, each once.
 pub fn system_exclude(settings: &settings::Recording) -> Vec<String> {
-    let own = settings
-        .sources
+    exclude_keys(&settings.exclude, &settings.sources)
+}
+
+/// The keys System leaves out of a list: `exclude`, then the keys of the `App` entries of
+/// `sources`, each once (the recording's System, and the live's, direct link FR-009).
+pub fn exclude_keys(exclude: &[String], sources: &[settings::AudioSource]) -> Vec<String> {
+    let own = sources
         .iter()
         .filter(|source| source.kind == settings::AudioSourceKind::App)
         .map(|source| &source.id);
     let mut keys: Vec<String> = Vec::new();
-    for key in settings.exclude.iter().chain(own) {
+    for key in exclude.iter().chain(own) {
         if !keys.contains(key) {
             keys.push(key.clone());
         }
@@ -654,7 +699,7 @@ impl Recording {
             (State::Starting { plan, .. }, Event::Started) => (
                 State::Recording(Run {
                     started: now,
-                    path: plan.path,
+                    path: file(&plan),
                     size: 0,
                     missing_since: None,
                     missing_total: Duration::ZERO,
@@ -662,7 +707,7 @@ impl Recording {
                 vec![C::PlaySound(Sound::RecordStart), C::ClosePanel, C::ShowStatus],
             ),
             (State::Starting { plan, .. }, Event::Failed(error)) => {
-                let mut commands = vec![C::Discard { path: plan.path }];
+                let mut commands = vec![C::Discard { path: file(&plan) }];
                 if error == RecordError::EncoderFailed {
                     commands.push(C::EncoderFailed(plan.encoder.element));
                 }
@@ -675,11 +720,11 @@ impl Recording {
                 let error = RecordError::Other(format!("no frame within {} s", START_LIMIT.as_secs()));
                 (
                     State::Idle,
-                    vec![C::Discard { path: plan.path }, C::StartFailed(error), C::ShowStatus],
+                    vec![C::Discard { path: file(&plan) }, C::StartFailed(error), C::ShowStatus],
                 )
             }
             (State::Starting { plan, .. }, Event::Stop(_) | Event::WindowClosed | Event::SharingStopped) => {
-                (State::Idle, vec![C::Discard { path: plan.path }, C::ShowStatus])
+                (State::Idle, vec![C::Discard { path: file(&plan) }, C::ShowStatus])
             }
 
             // Stop.
@@ -755,7 +800,7 @@ impl Recording {
         use Command as C;
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => vec![C::Quit],
-            State::Starting { plan, .. } => vec![C::Discard { path: plan.path }, C::ShowStatus, C::Quit],
+            State::Starting { plan, .. } => vec![C::Discard { path: file(&plan) }, C::ShowStatus, C::Quit],
             State::Recording(run) => {
                 self.quit_by = Some(now + QUIT_LIMIT);
                 let (state, commands) = finish(run, Reason::Quit, now);
@@ -904,6 +949,7 @@ mod tests {
         fps: 60,
         format: capture::PixelFormat::Nv12,
         range: capture::Range::Full,
+        matrix: Some(capture::Matrix::Bt601),
         memory: InputMemory::System,
     };
 
@@ -971,11 +1017,12 @@ mod tests {
     #[test]
     fn the_plan_takes_the_source_video_and_the_table_encoder() {
         let plan = a_plan();
-        assert_eq!(plan.path, folder_path().join(NAME));
+        assert_eq!(file(&plan), folder_path().join(NAME));
         assert_eq!((plan.width, plan.height, plan.fps), (1920, 1080, 60));
         assert_eq!(plan.input_format, capture::PixelFormat::Nv12);
         // The input's range; the pipeline always writes limited range.
         assert_eq!(plan.input_range, capture::Range::Full);
+        assert_eq!(plan.input_matrix, Some(capture::Matrix::Bt601));
         assert_eq!(plan.encoder.element, "nvh264enc");
         // Research R5: 1080p60 H.264.
         assert_eq!(plan.bitrate_kbps, 12_000);
@@ -991,7 +1038,7 @@ mod tests {
             taken.iter().any(|t| t == path)
         })
         .unwrap();
-        assert_eq!(plan.path, folder.join("CapturaX 2026-12-01 09-05-07 (3).mp4"));
+        assert_eq!(file(&plan), folder.join("CapturaX 2026-12-01 09-05-07 (3).mp4"));
     }
 
     #[test]
@@ -1444,7 +1491,9 @@ mod tests {
                 Command::ClosePanel => "close-panel",
                 Command::PlaySound(Sound::RecordStart) => "sound-start",
                 Command::PlaySound(Sound::RecordStop) => "sound-stop",
-                Command::PlaySound(Sound::Screenshot) => "sound-screenshot",
+                Command::PlaySound(
+                    Sound::Screenshot | Sound::LiveStart | Sound::LiveStop | Sound::ViewerIn | Sound::ViewerOut,
+                ) => "sound-other",
                 Command::Quit => "quit",
             })
             .collect()
@@ -1486,7 +1535,7 @@ mod tests {
         let mut machine = Recording::new();
         let commands = machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(kinds(&commands), ["build", "open", "status"]);
-        assert!(matches!(&commands[0], Command::BuildPipeline(plan) if plan.path.ends_with(NAME)));
+        assert!(matches!(&commands[0], Command::BuildPipeline(plan) if file(plan).ends_with(NAME)));
         assert!(matches!(machine.state(), State::Starting { .. }));
         assert!(!machine.is_recording());
         assert_eq!(machine.status(at), None);

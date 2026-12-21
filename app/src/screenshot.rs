@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::notices::{EventNotice, Reason};
 use crate::render::Frame;
+use crate::screens::Consumer;
 
 /// At most this many screenshots wait for a frame or for their file (FR-007).
 pub const MAX_WAITING: u32 = 4;
@@ -319,11 +320,11 @@ fn shorten(text: &str, sep: char) -> String {
     format!("{head}{sep}…{sep}{}", parts[tail_start..].join(&sep_text))
 }
 
-/// What a screenshot took: a frame the preview presents, or the recording's frame already in sRGB
-/// (recording FR-036, research R18).
+/// What a screenshot took: a frame the preview presents, or a recording's or live's frame already
+/// in sRGB (recording FR-036, research R18; direct link FR-036).
 pub enum Image {
     Frame(Arc<Frame>),
-    Still(capture::Still),
+    Still(capture::Still, Consumer),
 }
 
 /// A taken frame for the worker (research R5).
@@ -375,11 +376,11 @@ impl Worker {
         })
     }
 
-    /// Queues a taken frame; Err gives it back when the thread is gone.
-    pub fn write(&self, job: Job) -> Result<(), Job> {
+    /// Queues a taken frame; false when the thread is gone.
+    pub fn write(&self, job: Job) -> bool {
         match &self.jobs {
-            Some(jobs) => jobs.send(job).map_err(|err| err.0),
-            None => Err(job),
+            Some(jobs) => jobs.send(job).is_ok(),
+            None => false,
         }
     }
 
@@ -408,19 +409,17 @@ fn process(job: Job, copy: &dyn Fn(u32, u32, Arc<[u8]>, Duration) -> Result<(), 
         time,
     } = job;
     let ms = |d: Duration| d.as_millis();
-    let (width, height, recording) = match &frame {
+    let (width, height, output) = match &frame {
         Image::Frame(frame) => (frame.width, frame.height, ""),
-        Image::Still(still) => (still.width, still.height, " (recording)"),
+        Image::Still(still, Consumer::Recording) => (still.width, still.height, " (recording)"),
+        Image::Still(still, Consumer::Live) => (still.width, still.height, " (live)"),
     };
-    let mut line = format!(
-        "screenshot {serial}{recording}: {width}x{height} taken +{} ms",
-        ms(taken)
-    );
+    let mut line = format!("screenshot {serial}{output}: {width}x{height} taken +{} ms", ms(taken));
     let at = Instant::now();
     let still = match frame {
         // The frame's buffers go back to the pool once converted.
         Image::Frame(frame) => capture::still(&frame),
-        Image::Still(still) => still,
+        Image::Still(still, _) => still,
     };
     line += &format!(", rgb {} ms", ms(at.elapsed()));
 
@@ -544,7 +543,7 @@ mod tests {
             rgb: vec![10, 20, 30, 200, 210, 220],
         };
         let job = Job {
-            frame: Image::Still(still),
+            frame: Image::Still(still, Consumer::Recording),
             ..job(2, dir.path())
         };
         let written = process(job, &copy);
@@ -594,7 +593,7 @@ mod tests {
         })
         .unwrap();
         for serial in 1..=4 {
-            assert!(worker.write(job(serial, dir.path())).is_ok());
+            assert!(worker.write(job(serial, dir.path())));
         }
         assert!(worker.stop(QUIT_WAIT));
         let name = |n| dir.path().join(file_name(&time(), n));
@@ -602,7 +601,7 @@ mod tests {
             *outcomes.lock().unwrap(),
             [(1, name(1)), (2, name(2)), (3, name(3)), (4, name(4))]
         );
-        assert!(worker.write(job(5, dir.path())).is_err(), "stopped");
+        assert!(!worker.write(job(5, dir.path())), "stopped");
     }
 
     #[test]
@@ -613,7 +612,7 @@ mod tests {
             Ok(())
         });
         let mut worker = Worker::start(copy, |_, _| {}).unwrap();
-        assert!(worker.write(job(1, dir.path())).is_ok());
+        assert!(worker.write(job(1, dir.path())));
         let at = Instant::now();
         assert!(!worker.stop(Duration::from_millis(50)));
         assert!(at.elapsed() < Duration::from_millis(400));

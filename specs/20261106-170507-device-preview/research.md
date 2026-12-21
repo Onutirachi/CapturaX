@@ -207,6 +207,24 @@ marks what was not run.
   capture path to keep; rejected (maintainer, 2026-11-06: no over-engineering for what neither
   the card nor Windows reports). If acceptance shows the heuristic misreads "in use", the Windows
   side drops it and shows the generic Failed state ("Cannot open <name>", **Try again**).
+- **Changed (maintainer, 2026-12-17)**: the Windows rule misread. After a sleep the ezcap was stuck
+  (`0x8007001F` in another program too) and the app said "In use": both causes reach the app as the same
+  `STREAM/FAILED`, flow −5. The 2 s rule goes. After an error on a device still listed and not blocked,
+  the app asks Windows which programs use it (`MFCreateSensorActivityMonitor`, mfsensorgroup.dll): a
+  process other than CapturaX streaming from it → InUse; none, or no answer within 500 ms → Failed. The
+  answer comes in several reports, the first ones may be empty or partial, so one without the device
+  does not decide. Chromium does the same after `MF_E_HW_MFT_FAILED_START_STREAMING`
+  (video_capture_device_mf_win.cc).
+  - Probed on Windows 11 26300: the C920 held through Media Foundation and through Kernel Streaming, and
+    the ezcap held by CapturaX, each reported with the right process within 2 ms; the C920 not reported
+    once released. A device nobody uses takes the whole 500 ms. Media Foundation must be started first
+    (`MFStartup`), or the monitor fails with `MF_E_SHUTDOWN`; both libraries are loaded when asked, so the
+    app still starts on a Windows without the media features. Checked in the app on 2026-12-21 (direct link
+    acceptance.md "After a wake"): the ezcap held by OBS (DirectShow) gives "In use"; the ezcap stuck after a
+    wake, held by nobody, gives "Cannot open", not "In use".
+  - Rejected: reading the HRESULT from GStreamer's debug log (a log text, gone in a build without debug),
+    and the code alone (OBS's libdshowcapture takes `0x8007001F` from DirectShow as in use, the very code
+    the stuck ezcap gave).
 
 ## R7. Keeping the GPU awake on Linux
 
@@ -628,3 +646,18 @@ declared. No GStreamer plugin beyond those the spike used (`mfvideosrc`, `v4l2sr
 - **Alternatives**: the watermark in the UI layer: it would cover the video. A fixed watermark
   image per window size: a new texture on every resize; the mask scaled by the GPU is enough at
   this opacity.
+
+## R19. Displays kept on (FR-035)
+
+- **Decision** (2026-12-16): one guard in the platform layer (`keep_displays_on`), held by the app while a
+  device's video plays in a window on screen; also the device shown by View in preview, not a screen or
+  window of this PC.
+- **Windows**: a power request of the process (`PowerCreateRequest`, `PowerRequestDisplayRequired`), seen in
+  `powercfg /requests`; the system drops it with the process, however it ends.
+- **Linux, Wayland**: an idle inhibitor (`zwp_idle_inhibit_manager_v1`) on the window's surface. winit does
+  not tell whether a window is minimized there; the compositor knows, and heeds the inhibitor only while
+  the window is in sight, so also not on another virtual desktop.
+- **Linux, X11 or no such protocol**: `Inhibit` of `org.freedesktop.ScreenSaver` on a bus connection of its
+  own, which ends it when it closes.
+- **Alternatives**: `SetThreadExecutionState`: tied to a thread, with no reason to show. The bus on
+  Wayland too: it would keep the displays on with the window minimized.

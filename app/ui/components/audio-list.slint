@@ -1,0 +1,839 @@
+// The Audio category's list, shared by the Record and Stream panels (recording FR-016 to FR-022,
+// direct link FR-009): System, the added sources with their volume, grip and remove button, and
+// the Add buttons; with the Track column and the Mix row for the recording (`tracks`). Every value
+// comes in as a property and every change goes out as a callback: the panel's global holds them.
+import { Theme } from "../theme.slint";
+import { Tooltips, Side } from "tooltip.slint";
+import { Rows, Row } from "panel-rows.slint";
+import { SourceIcon } from "audio-sheets.slint";
+import { FocusRing } from "focus-ring.slint";
+import { Toggle } from "toggle.slint";
+import { IconButton } from "icon-button.slint";
+import { Slider } from "slider-button.slint";
+
+// A source of the Audio list (FR-016), set by Rust (app/src/record_panel.rs): its name, its kind
+// (an app, else an input), an app's icon, or the letter of its tile when it has none, its
+// volume, 0–100, and its track in the file (FR-021).
+export struct RecordAudioSource {
+    name: string,
+    app: bool,
+    icon: image,
+    letter: string,
+    volume: int,
+    track: int,
+}
+
+// The measures of the Audio list's rows (the mockup page): the slider, its value in %, the slot
+// for the switch or the remove button, the gaps between them.
+export global AudioRow {
+    out property <length> slider: 110px;
+    // In a narrow panel (the compact layout) the sliders shrink, so the switch and the remove
+    // buttons fit.
+    out property <length> narrow-slider: 64px;
+    out property <length> narrow-below: 500px;
+    out property <length> percent: 40px;
+    out property <length> slot: 44px;
+    out property <length> gap: 12px;
+    // An app source's icon before its name.
+    out property <length> icon: 24px;
+    // The Track column (FR-016): the grip, then the track's number.
+    out property <length> grip: 20px;
+    out property <length> track: 34px;
+    out property <length> lead-gap: 6px;
+    // A source row's height: the same for every row, so a dragged row's place is its index.
+    out property <length> source-height: 62px;
+}
+
+// The Track column's cell (FR-016): a grip's room (the grip itself in the source rows), then the
+// track's number, "–" for none (0), or the column's head (`head`).
+component TrackCell inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> head;
+    // False: the list has no Track column (the live, direct link FR-009); the grip's room stays.
+    in property <bool> shown: true;
+    property <string> dash: "–";
+
+    spacing: AudioRow.lead-gap;
+
+    @children
+
+    Text {
+        width: root.shown ? AudioRow.track : 0;
+        visible: root.shown;
+        text: root.head != "" ? root.head : root.number > 0 ? root.number : root.dash;
+        color: Theme.c.text-faint;
+        font-size: root.head != "" ? Theme.text-s : 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+// The Audio list's column heads (FR-016): Source over the names, Volume over the sliders.
+component AudioHeads inherits HorizontalLayout {
+    in property <length> slider: AudioRow.slider;
+    in property <bool> tracks: true;
+    padding-left: Rows.pad;
+    padding-right: Rows.pad;
+    padding-top: Theme.gap-m;
+    padding-bottom: 4px;
+    spacing: AudioRow.gap;
+
+    TrackCell {
+        head: @tr("Track");
+        shown: root.tracks;
+        Rectangle { width: AudioRow.grip; }
+    }
+
+    Text {
+        text: @tr("Source");
+        color: Theme.c.text-faint;
+        font-size: Theme.text-s;
+        font-weight: 600;
+        horizontal-stretch: 1;
+    }
+
+    Text {
+        width: root.slider + AudioRow.percent + AudioRow.gap;
+        text: @tr("Volume");
+        color: Theme.c.text-faint;
+        font-size: Theme.text-s;
+        font-weight: 600;
+    }
+
+    Rectangle { width: AudioRow.slot; }
+}
+
+// A volume slider with its value in %. It takes the focus: Left and Down lower it by 5, Right
+// and Up raise it, Home and End go to 0 and 100 (FR-022). `moved` only asks: the owner sets
+// `value`. Stays enabled while recording (FR-004).
+component VolumeControl inherits HorizontalLayout {
+    in property <length> slider: AudioRow.slider;
+    in property <int> value;
+    in property <bool> enabled: true;
+    // Its source, for screen readers.
+    in property <string> name;
+    callback moved(int);
+
+    spacing: AudioRow.gap;
+    forward-focus: focus;
+
+    function set(value: int) {
+        root.moved(clamp(value, 0, 100));
+    }
+
+    Rectangle {
+        width: root.slider;
+
+        Slider {
+            width: parent.width;
+            y: (parent.height - self.height) / 2;
+            value: root.value;
+            enabled: root.enabled;
+            off: !root.enabled;
+            label: @tr("Volume of {}", root.name);
+            moved(value) => { root.moved(value); }
+        }
+
+        focus := FocusScope {
+            enabled: root.enabled;
+            focus-on-click: false;
+            key-pressed(event) => {
+                if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                    root.set(root.value - 5);
+                    return accept;
+                }
+                if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                    root.set(root.value + 5);
+                    return accept;
+                }
+                if (event.text == Key.Home) {
+                    root.set(0);
+                    return accept;
+                }
+                if (event.text == Key.End) {
+                    root.set(100);
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        FocusRing {
+            focused: focus.has-focus;
+            radius: Theme.radius-s;
+        }
+    }
+
+    Text {
+        width: AudioRow.percent;
+        text: @tr("{}%", root.value);
+        color: Theme.c.text-muted;
+        font-size: Theme.text-m;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        opacity: root.enabled ? 1 : 0.45;
+        accessible-role: none;
+    }
+}
+
+// System, the Audio list's first row (FR-016): its icon, its name and the line "Except <apps>"
+// or "Off", the apps button (Choose apps), its volume (disabled while off) and its
+// switch (locked while `locked`).
+component SystemRow inherits Row {
+    in property <length> slider: AudioRow.slider;
+    in property <bool> tracks: true;
+    in property <int> track;
+    in property <bool> on;
+    in property <int> volume;
+    in property <string> excluded;
+    in property <bool> locked;
+    callback toggled(bool);
+    callback volume-changed(int);
+    callback choose-apps();
+    height: max(Rows.height, layout.preferred-height);
+    hovered: area.has-hover;
+
+    area := TouchArea {}
+
+    layout := HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        padding-top: Theme.gap-m;
+        padding-bottom: Theme.gap-m;
+        spacing: AudioRow.gap;
+
+        TrackCell {
+            number: root.track;
+            shown: root.tracks;
+            Rectangle { width: AudioRow.grip; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: AudioRow.icon;
+                height: AudioRow.icon;
+                source: @image-url("../assets/icons/squares.svg");
+                colorize: Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: @tr("System");
+                color: Theme.c.text;
+                font-size: Rows.text;
+            }
+
+            if !root.on || root.excluded != "": Text {
+                text: root.on ? @tr("Except {}", root.excluded) : @tr("Off");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                size: 36px;
+                icon-size: 18px;
+                filled: true;
+                icon: @image-url("../assets/icons/apps.svg");
+                tooltip: @tr("Choose apps");
+                clicked => { root.choose-apps(); }
+            }
+        }
+
+        VolumeControl {
+            slider: root.slider;
+            value: root.volume;
+            enabled: root.on;
+            name: @tr("System");
+            moved(value) => { root.volume-changed(value); }
+        }
+
+        HorizontalLayout {
+            width: AudioRow.slot;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+
+                Toggle {
+                    held: true;
+                    checked: root.on;
+                    enabled: !root.locked;
+                    label: @tr("System");
+                    toggled(on) => { root.toggled(on); }
+                }
+            }
+        }
+    }
+}
+
+// The Mix, the Audio list's fixed first row (FR-016, FR-021): track 1, all the sources together;
+// no volume, no switch.
+component MixRow inherits Row {
+    height: max(Rows.height, layout.preferred-height);
+
+    layout := HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        padding-top: Theme.gap-m;
+        padding-bottom: Theme.gap-m;
+        spacing: AudioRow.gap;
+
+        TrackCell {
+            number: 1;
+            Rectangle { width: AudioRow.grip; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: AudioRow.icon;
+                height: AudioRow.icon;
+                source: @image-url("../assets/icons/stack_2.svg");
+                colorize: Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: @tr("Mix");
+                color: Theme.c.text;
+                font-size: Rows.text;
+            }
+
+            Text {
+                text: @tr("All sources together");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The grip at a source's left (FR-016): pressed and moved 4 px, it drags its row (`dragged` with
+// the pointer's offset from the press point in the grip, which moves with the row; `dropped` at
+// the release); Alt+Up and Alt+Down move the
+// source by one (`step`). Locked while recording (FR-004). Over it the pointer is the app's grab
+// hand, the closed hand while pressed (`Grips.cursor`).
+component Grip inherits Rectangle {
+    in property <bool> enabled;
+    in property <string> name;
+    out property <bool> dragging;
+    callback dragged(length);
+    callback dropped();
+    callback step(int);
+
+    // Moving 4 px from the press starts the drag.
+    property <length> threshold: 4px;
+    property <int> shape: !root.enabled ? 0 : area.pressed || root.dragging ? 2 : area.has-hover ? 1 : 0;
+    // The shape asked last, so a grip that stops asking clears only its own.
+    property <int> asked;
+    changed shape => {
+        if (self.shape != 0) {
+            Grips.cursor = self.shape;
+        } else if (Grips.cursor == self.asked) {
+            Grips.cursor = 0;
+        }
+        self.asked = self.shape;
+    }
+
+    function drop() {
+        if (root.dragging) {
+            root.dragging = false;
+            root.dropped();
+        }
+    }
+
+    width: AudioRow.grip;
+    height: 32px;
+    border-radius: 6px;
+    background: root.enabled && (area.has-hover || root.dragging) ? Theme.c.hover : transparent;
+    accessible-role: button;
+    accessible-label: @tr("Move {}", root.name);
+    accessible-enabled: root.enabled;
+    forward-focus: focus;
+
+    Image {
+        width: 18px;
+        height: 18px;
+        source: @image-url("../assets/icons/grip_vertical.svg");
+        colorize: root.enabled && (area.has-hover || root.dragging || focus.has-focus) ? Theme.c.text : Theme.c.text-faint;
+        opacity: root.enabled ? 1 : 0.45;
+        accessible-role: none;
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        moved => {
+            if (!root.dragging && self.pressed && abs(self.mouse-y - self.pressed-y) >= root.threshold) {
+                root.dragging = true;
+            }
+            if (root.dragging) {
+                root.dragged(self.mouse-y - self.pressed-y);
+            }
+        }
+        // The release, or a cancel, ends the drag at once.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel
+                    || (event.button == PointerEventButton.left && event.kind == PointerEventKind.up)) {
+                root.drop();
+            }
+        }
+        changed pressed => {
+            if (!self.pressed) {
+                root.drop();
+            }
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.modifiers.alt && event.text == Key.UpArrow) {
+                root.step(-1);
+                return accept;
+            }
+            if (event.modifiers.alt && event.text == Key.DownArrow) {
+                root.step(1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: 6px;
+    }
+}
+
+// An added source (FR-016): its grip and track, its icon (an input the microphone, an app its own
+// or its letter tile), its name, its kind under it, its volume, its remove button (locked while
+// recording). `lifted` while dragged: it shows over the others, on the top fill.
+component SourceRow inherits Row {
+    in property <RecordAudioSource> source;
+    in property <length> slider: AudioRow.slider;
+    in property <bool> tracks: true;
+    in property <bool> locked;
+    in property <bool> lifted;
+    // Set to move the keyboard focus to the grip (after an Alt+arrow move).
+    in property <bool> grip-focus;
+    callback volume-changed(int);
+    callback removed();
+    callback dragged(length);
+    callback dropped();
+    callback step(int);
+
+    changed grip-focus => {
+        if (self.grip-focus) {
+            grip.focus();
+        }
+    }
+
+    height: AudioRow.source-height;
+    hovered: area.has-hover && !root.lifted;
+    background: root.lifted ? Theme.c.top : transparent;
+    border-radius: root.lifted ? Theme.radius-s : 0;
+
+    area := TouchArea {}
+
+    HorizontalLayout {
+        padding-left: Rows.pad;
+        padding-right: Rows.pad;
+        spacing: AudioRow.gap;
+
+        TrackCell {
+            number: root.source.track;
+            shown: root.tracks;
+
+            VerticalLayout {
+                alignment: center;
+
+                grip := Grip {
+                    enabled: !root.locked;
+                    name: root.source.name;
+                    dragged(dy) => { root.dragged(dy); }
+                    dropped => { root.dropped(); }
+                    step(by) => { root.step(by); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            SourceIcon {
+                size: AudioRow.icon;
+                input: !root.source.app;
+                icon: root.source.icon;
+                letter: root.source.letter;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.source.name;
+                color: Theme.c.text;
+                font-size: Rows.text;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.source.app ? @tr("App") : @tr("Input");
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+            }
+        }
+
+        VolumeControl {
+            slider: root.slider;
+            value: root.source.volume;
+            name: root.source.name;
+            moved(value) => { root.volume-changed(value); }
+        }
+
+        HorizontalLayout {
+            width: AudioRow.slot;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+
+                IconButton {
+                    size: 36px;
+                    icon-size: 18px;
+                    filled: true;
+                    icon: @image-url("../assets/icons/trash.svg");
+                    tooltip: @tr("Remove");
+                    label: @tr("Remove {}", root.source.name);
+                    enabled: !root.locked;
+                    clicked => { root.removed(); }
+                }
+            }
+        }
+    }
+}
+
+// The added sources (FR-016), each at its index's place; a dragged one follows the pointer and the
+// ones it passes make room (sliding); the drop moves the source (`moved`, whose owner moves the
+// shown rows in the same call, so nothing jumps back).
+component SourceList inherits Rectangle {
+    in property <length> slider: AudioRow.slider;
+    in property <[RecordAudioSource]> sources;
+    in property <bool> tracks: true;
+    in property <bool> locked;
+    callback volume-changed(int, int);
+    callback removed(int);
+    callback moved(int, int);
+    property <length> step: AudioRow.source-height;
+    property <int> count: root.sources.length;
+    // The drag: the row taken (-1 none), where it would land, its offset from its place.
+    property <int> from: -1;
+    property <int> to: -1;
+    property <length> offset;
+    // True from a drop or a key move to the next drag: places change at once (the rows' data moved).
+    property <bool> instant: true;
+    // The row whose grip takes the focus after an Alt+arrow move.
+    property <int> focus-row: -1;
+
+    height: root.count * root.step;
+
+    for source[index] in root.sources: SourceRow {
+        property <length> shift: index == root.from ? root.offset
+            : root.from >= 0 && index > root.from && index <= root.to ? -root.step
+            : root.from >= 0 && index < root.from && index >= root.to ? root.step : 0;
+        animate shift { duration: root.instant || index == root.from ? 0ms : 140ms; easing: ease-out; }
+
+        x: 0;
+        y: index * root.step + self.shift;
+        z: index == root.from ? 1 : 0;
+        width: root.width;
+        slider: root.slider;
+        source: source;
+        tracks: root.tracks;
+        locked: root.locked;
+        lifted: index == root.from;
+        // A lifted row leaves its hairline behind (none while it moves).
+        last: index == root.from || (index == root.count - 1 && root.from < 0);
+        grip-focus: index == root.focus-row;
+        volume-changed(value) => { root.volume-changed(index, value); }
+        removed => { root.removed(index); }
+        dragged(dy) => {
+            if (root.from != index) {
+                root.instant = false;
+                root.from = index;
+                root.offset = 0;
+            }
+            // The grip moves with its row: the pointer's distance from the press is the row's
+            // offset plus the pointer's offset from the press point in the grip.
+            root.offset = clamp(root.offset + dy, -index * root.step, (root.count - 1 - index) * root.step);
+            root.to = clamp(index + round(root.offset / root.step), 0, root.count - 1);
+        }
+        dropped => {
+            root.instant = true;
+            if (root.from >= 0 && root.to != root.from) {
+                root.moved(root.from, root.to);
+            }
+            root.from = -1;
+            root.to = -1;
+            root.offset = 0;
+        }
+        step(by) => {
+            root.focus-row = -1;
+            if (index + by >= 0 && index + by < root.count) {
+                root.instant = true;
+                root.moved(index, index + by);
+                root.focus-row = index + by;
+            }
+        }
+    }
+}
+
+// **+ Add device** or **+ Add app** (FR-016, FR-017), side by side under the last source: opens
+// its sheet. Disabled while recording (FR-004), and with a tooltip after 500 ms of hover when
+// `tip-wanted` (8 sources counting System: "Up to 8 sources"; no input: "No inputs"). Enter or
+// Space opens the sheet.
+component AddButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled;
+    in property <bool> tip-wanted;
+    in property <string> tip-text;
+    callback clicked();
+
+    // The token of the tooltip shown, 0 when none.
+    property <int> tip;
+    property <bool> tip-shown: root.tip > 0 && root.tip == Tooltips.owner;
+    changed tip-wanted => {
+        if (!self.tip-wanted) {
+            root.hide-tip();
+        }
+    }
+    changed tip-text => {
+        if (root.tip-shown) {
+            root.show-tip();
+        }
+    }
+
+    function show-tip() {
+        root.tip = Tooltips.show(root.tip-text, Side.top, root.absolute-position.x, root.absolute-position.y,
+            root.width, root.height);
+    }
+
+    function hide-tip() {
+        Tooltips.hide(root.tip);
+        root.tip = 0;
+    }
+
+    function activate() {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    width: label.preferred-width;
+    height: 36px;
+    border-radius: Theme.radius-s;
+    background: root.enabled && area.has-hover ? Theme.c.hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.activate(); }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.activate();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    area := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.activate(); }
+        changed has-hover => {
+            if (!self.has-hover) {
+                root.hide-tip();
+            }
+        }
+    }
+
+    label := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 10px;
+        opacity: root.enabled ? 1 : 0.45;
+
+        VerticalLayout {
+            alignment: center;
+
+            Image {
+                width: 18px;
+                height: 18px;
+                source: @image-url("../assets/icons/plus.svg");
+                colorize: area.has-hover && root.enabled ? Theme.c.text : Theme.c.text-muted;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: area.has-hover && root.enabled ? Theme.c.text : Theme.c.text-muted;
+            font-size: Rows.text;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: area.has-hover && root.tip-wanted && !root.tip-shown;
+        triggered => { root.show-tip(); }
+    }
+
+    FocusRing {
+        focused: focus.has-focus;
+        radius: Theme.radius-s;
+        offset: -Theme.focus-ring;
+    }
+}
+
+// The Add buttons under the last source: **+ Add device** and **+ Add app**.
+component AddRow inherits HorizontalLayout {
+    in property <bool> locked;
+    in property <bool> full;
+    in property <bool> no-inputs;
+    callback add-device();
+    callback add-app();
+
+    height: 52px;
+    padding-left: Rows.pad - 8px;
+    spacing: 4px;
+    alignment: start;
+
+    VerticalLayout {
+        alignment: center;
+
+        AddButton {
+            text: @tr("Add device");
+            enabled: !root.locked && !root.full && !root.no-inputs;
+            tip-wanted: !root.locked && (root.full || root.no-inputs);
+            tip-text: root.full ? @tr("Up to 8 sources") : @tr("No inputs");
+            clicked => { root.add-device(); }
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        AddButton {
+            text: @tr("Add app");
+            enabled: !root.locked && !root.full;
+            tip-wanted: !root.locked && root.full;
+            tip-text: @tr("Up to 8 sources");
+            clicked => { root.add-app(); }
+        }
+    }
+}
+
+// The pointer's shape asked by a grip (main.slint `pointer-cursor`): 0 none, 1 the grab hand over
+// a grip, 2 the closed hand while dragging.
+export global Grips {
+    in-out property <int> cursor;
+}
+
+// The list: the column heads, the Mix (with `tracks`), System, the added sources and the Add
+// buttons. `locked` while a recording runs (the live locks nothing, direct link FR-006); without
+// `tracks` no Track column and no Mix (the live's one mixed track, direct link FR-009).
+export component AudioList inherits VerticalLayout {
+    in property <length> slider: AudioRow.slider;
+    in property <bool> tracks: true;
+    in property <bool> locked;
+    in property <bool> system;
+    in property <int> system-volume;
+    in property <int> system-track;
+    in property <string> excluded;
+    in property <[RecordAudioSource]> sources;
+    in property <bool> sources-full;
+    in property <bool> no-inputs;
+    callback system-toggled(bool);
+    callback system-volume-changed(int);
+    callback choose-apps();
+    callback source-volume-changed(int, int);
+    callback source-removed(int);
+    callback source-moved(int, int);
+    callback add-device();
+    callback add-app();
+
+    alignment: start;
+    padding-bottom: 16px;
+
+    AudioHeads {
+        slider: root.slider;
+        tracks: root.tracks;
+    }
+
+    if root.tracks: MixRow {}
+
+    SystemRow {
+        slider: root.slider;
+        tracks: root.tracks;
+        track: root.system-track;
+        on: root.system;
+        volume: root.system-volume;
+        excluded: root.excluded;
+        locked: root.locked;
+        toggled(on) => { root.system-toggled(on); }
+        volume-changed(value) => { root.system-volume-changed(value); }
+        choose-apps => { root.choose-apps(); }
+    }
+
+    SourceList {
+        slider: root.slider;
+        sources: root.sources;
+        tracks: root.tracks;
+        locked: root.locked;
+        volume-changed(index, value) => { root.source-volume-changed(index, value); }
+        removed(index) => { root.source-removed(index); }
+        moved(from, to) => { root.source-moved(from, to); }
+    }
+
+    AddRow {
+        locked: root.locked;
+        full: root.sources-full;
+        no-inputs: root.no-inputs;
+        add-device => { root.add-device(); }
+        add-app => { root.add-app(); }
+    }
+}

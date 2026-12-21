@@ -8,7 +8,7 @@ use settings::{Arrangement, BubbleKind, Overlay};
 const KINDS: usize = BubbleKind::ALL.len();
 
 /// The arrangement as the Slint layout reads it, indexed by kind (Source 0, Mode 1, Fps 2,
-/// Latency 3, Recording 4).
+/// Latency 3, Recording 4, Live 5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlintArrays {
     /// The kind's corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right.
@@ -97,8 +97,8 @@ pub fn slint_arrays(arrangement: &Arrangement) -> SlintArrays {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use BubbleKind::{Fps, Latency, Mode, Recording, Source};
-    use settings::{FpsDisplay, LatencyDisplay, ModeDisplay, RecordingDisplay};
+    use BubbleKind::{Fps, Latency, Live, Mode, Recording, Source};
+    use settings::{FpsDisplay, LatencyDisplay, LiveDisplay, ModeDisplay, RecordingDisplay};
 
     const TOP_LEFT: usize = 0;
     const TOP_RIGHT: usize = 1;
@@ -124,7 +124,7 @@ mod tests {
     fn moves_to_another_corner() {
         let a = moved(&Arrangement::default(), Fps, TOP_LEFT, 0);
         assert_eq!(a.corners[TOP_LEFT], [Fps]);
-        assert_eq!(a.corners[BOTTOM_RIGHT], [Source, Mode, Latency, Recording]);
+        assert_eq!(a.corners[BOTTOM_RIGHT], [Source, Mode, Latency, Recording, Live]);
 
         let b = moved(&a, Latency, TOP_LEFT, 0);
         assert_eq!(b.corners[TOP_LEFT], [Latency, Fps], "first place");
@@ -132,7 +132,7 @@ mod tests {
         assert_eq!(c.corners[TOP_LEFT], [Fps, Latency], "last place");
         let d = moved(&a, Latency, TOP_LEFT, 9);
         assert_eq!(d.corners[TOP_LEFT], [Fps, Latency], "clamped to the length");
-        assert_eq!(d.corners[BOTTOM_RIGHT], [Source, Mode, Recording]);
+        assert_eq!(d.corners[BOTTOM_RIGHT], [Source, Mode, Recording, Live]);
     }
 
     #[test]
@@ -141,17 +141,17 @@ mod tests {
         // The index counts the old slot: Source to 2 lands between Mode and Fps.
         assert_eq!(
             moved(&a, Source, BOTTOM_RIGHT, 2).corners[BOTTOM_RIGHT],
-            [Mode, Source, Fps, Latency, Recording]
+            [Mode, Source, Fps, Latency, Recording, Live]
         );
-        // To the end: index 5 (past the last) is reduced to 4.
+        // To the end: index 6 (past the last) is reduced to 5.
         assert_eq!(
-            moved(&a, Source, BOTTOM_RIGHT, 5).corners[BOTTOM_RIGHT],
-            [Mode, Fps, Latency, Recording, Source]
+            moved(&a, Source, BOTTOM_RIGHT, 6).corners[BOTTOM_RIGHT],
+            [Mode, Fps, Latency, Recording, Live, Source]
         );
         // Back to the front, and onto its own slot (0 or 1 keep the order).
         assert_eq!(
             moved(&a, Latency, BOTTOM_RIGHT, 0).corners[BOTTOM_RIGHT],
-            [Latency, Source, Mode, Fps, Recording]
+            [Latency, Source, Mode, Fps, Recording, Live]
         );
         assert_eq!(
             moved(&a, Mode, BOTTOM_RIGHT, 1).corners[BOTTOM_RIGHT],
@@ -164,7 +164,7 @@ mod tests {
         // An index before the old place is not reduced.
         assert_eq!(
             moved(&a, Fps, BOTTOM_RIGHT, 1).corners[BOTTOM_RIGHT],
-            [Source, Fps, Mode, Latency, Recording]
+            [Source, Fps, Mode, Latency, Recording, Live]
         );
     }
 
@@ -179,18 +179,18 @@ mod tests {
     #[test]
     fn pins_and_unpins_in_kind_order() {
         let mut a = Arrangement::default();
-        assert_eq!(a.pinned, [Recording]);
+        assert_eq!(a.pinned, [Recording, Live]);
         toggle_pin(&mut a, Latency);
         toggle_pin(&mut a, Source);
         toggle_pin(&mut a, Fps);
-        assert_eq!(a.pinned, [Source, Fps, Latency, Recording]);
+        assert_eq!(a.pinned, [Source, Fps, Latency, Recording, Live]);
         assert_invariant(&a);
         toggle_pin(&mut a, Fps);
         toggle_pin(&mut a, Recording);
-        assert_eq!(a.pinned, [Source, Latency]);
+        assert_eq!(a.pinned, [Source, Latency, Live]);
         // Moving keeps the pin.
         let b = moved(&a, Latency, TOP_LEFT, 0);
-        assert_eq!(b.pinned, [Source, Latency]);
+        assert_eq!(b.pinned, [Source, Latency, Live]);
     }
 
     #[test]
@@ -200,6 +200,7 @@ mod tests {
             fps: FpsDisplay::Nominal,
             mode: ModeDisplay::Size,
             recording: RecordingDisplay::Time,
+            live: LiveDisplay::Viewers,
             bubbles: moved(&Arrangement::default(), Recording, TOP_LEFT, 0),
         };
         toggle_pin(&mut overlay.bubbles, Fps);
@@ -209,8 +210,14 @@ mod tests {
         // The recording bubble back last at the bottom right, pinned.
         assert_eq!(overlay.bubbles, Arrangement::default());
         assert_eq!(
-            (overlay.latency, overlay.fps, overlay.mode, overlay.recording),
-            (before.latency, before.fps, before.mode, before.recording)
+            (
+                overlay.latency,
+                overlay.fps,
+                overlay.mode,
+                overlay.recording,
+                overlay.live
+            ),
+            (before.latency, before.fps, before.mode, before.recording, before.live)
         );
     }
 
@@ -221,16 +228,17 @@ mod tests {
         assert_eq!(kind_at(2), Some(Fps));
         assert_eq!(kind_at(3), Some(Latency));
         assert_eq!(kind_at(4), Some(Recording));
-        assert_eq!(kind_at(5), None);
+        assert_eq!(kind_at(5), Some(Live));
+        assert_eq!(kind_at(6), None);
         assert_eq!(kind_at(-1), None);
     }
 
     #[test]
     fn slint_arrays_by_kind() {
         let arrays = slint_arrays(&Arrangement::default());
-        assert_eq!(arrays.corner, [3, 3, 3, 3, 3]);
-        assert_eq!(arrays.rank, [0, 1, 2, 3, 4]);
-        assert_eq!(arrays.pinned, [false, false, false, false, true]);
+        assert_eq!(arrays.corner, [3, 3, 3, 3, 3, 3]);
+        assert_eq!(arrays.rank, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(arrays.pinned, [false, false, false, false, true, true]);
 
         let mut a = moved(&Arrangement::default(), Latency, TOP_LEFT, 0);
         move_to(&mut a, Source, TOP_LEFT, 1);
@@ -238,9 +246,9 @@ mod tests {
         toggle_pin(&mut a, Mode);
         toggle_pin(&mut a, Recording);
         let arrays = slint_arrays(&a);
-        // Source, Mode, Fps, Latency, Recording.
-        assert_eq!(arrays.corner, [0, 3, 3, 0, 1]);
-        assert_eq!(arrays.rank, [1, 0, 1, 0, 0]);
-        assert_eq!(arrays.pinned, [false, true, false, false, false]);
+        // Source, Mode, Fps, Latency, Recording, Live.
+        assert_eq!(arrays.corner, [0, 3, 3, 0, 1, 3]);
+        assert_eq!(arrays.rank, [1, 0, 1, 0, 0, 2]);
+        assert_eq!(arrays.pinned, [false, true, false, false, false, true]);
     }
 }

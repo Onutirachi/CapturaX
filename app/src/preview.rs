@@ -44,6 +44,8 @@ pub enum Event {
     /// The system woke from sleep: the open device opens again as after a reconnect (FR-014), and
     /// so does the device of an error state (its error came before the wake was noticed).
     Resumed,
+    /// 30 s after the wake (FR-014): a device that still does not open is not tried again by itself.
+    WakeOver,
     /// A session's event, tagged with its session number.
     Session {
         session: u64,
@@ -85,6 +87,7 @@ impl Event {
                 devices.len()
             ),
             Self::Resumed => "woke from sleep".into(),
+            Self::WakeOver => "the time to reopen after the wake is over".into(),
             Self::Session { session, event } => format!("session {session}: {event:?}"),
             Self::ChooseDevice(id) => format!("{id} chosen"),
             Self::ChooseMode(choice) => format!("mode {choice} chosen"),
@@ -227,7 +230,8 @@ pub struct Preview {
     resume: Option<Again>,
     /// The device of an error or disconnected state: Try again, or its return, opens it again.
     again: Option<Again>,
-    /// The device was opened again after a wake: until it plays, its errors are a disconnect.
+    /// The device was opened again after a wake: until it plays, or the app says the time is over
+    /// ([`Event::WakeOver`]), its errors are a disconnect.
     woke: bool,
     access: AccessReader,
     /// Camera access read off since the blocked state showed: access read on then reopens once.
@@ -235,6 +239,17 @@ pub struct Preview {
     /// The device the recording holds (recording FR-024), set by the app: while it is the
     /// toolbar's device, its mode and color range are locked ([`Self::locked`]).
     recorded: Option<String>,
+    /// The device the live holds (direct link FR-008): locked the same way.
+    streamed: Option<String>,
+}
+
+/// Who locks the toolbar's Mode and Color range: the tooltip names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    /// "In use by the recording" (recording FR-024); also with the live on the same device.
+    Recording,
+    /// "In use by the live" (direct link FR-008).
+    Live,
 }
 
 impl Preview {
@@ -409,12 +424,28 @@ impl Preview {
         self.recorded = device;
     }
 
-    /// The toolbar's device is the one recorded: its Mode and Color range are locked and
-    /// [`Event::ChooseMode`] and [`Event::ChooseRange`] are refused (recording FR-024).
+    /// The device the live holds, `None` when none (direct link FR-008).
+    pub fn set_streamed(&mut self, device: Option<String>) {
+        self.streamed = device;
+    }
+
+    /// The toolbar's device is the one recorded or streamed: its Mode and Color range are locked
+    /// and [`Event::ChooseMode`] and [`Event::ChooseRange`] are refused (recording FR-024, direct
+    /// link FR-008).
     pub fn locked(&self) -> bool {
-        self.recorded
-            .as_deref()
-            .is_some_and(|recorded| self.shown_device() == Some(recorded))
+        self.lock().is_some()
+    }
+
+    /// Who locks the toolbar's device, the recording first.
+    pub fn lock(&self) -> Option<Lock> {
+        let shown = self.shown_device()?;
+        if self.recorded.as_deref() == Some(shown) {
+            Some(Lock::Recording)
+        } else if self.streamed.as_deref() == Some(shown) {
+            Some(Lock::Live)
+        } else {
+            None
+        }
     }
 
     /// The mode menu can be used ([`Self::mode_device`]).
@@ -489,6 +520,8 @@ impl Preview {
                     self.reopen(settings, &mut out);
                 }
             }
+            // A device waited for now is opened once more when listed; its error then shows.
+            Event::WakeOver => self.woke = false,
             Event::Session { session, event } => self.session_event(session, event, &mut out),
             Event::ChooseDevice(id) if self.preview_hidden => {
                 // Hidden or not, the choice is the same (preview extras FR-010a): it becomes the
@@ -532,7 +565,10 @@ impl Preview {
                 }
             }
             Event::ChooseMode(_) | Event::ChooseRange(_) if self.locked() => {
-                log::info!("preview: the device is recorded; its mode and color range are locked");
+                log::info!(
+                    "preview: the device is in use ({:?}); its mode and color range are locked",
+                    self.lock()
+                );
             }
             Event::ChooseMode(choice) => self.choose_mode(choice, settings, &mut out),
             Event::ChooseRange(range) if self.preview_hidden => {
@@ -1940,6 +1976,53 @@ mod tests {
     }
 
     #[test]
+    fn a_device_stuck_after_a_wake_shows_its_error_when_the_time_is_over() {
+        for (why, state) in [
+            (DeviceError::Failed("x".into()), PreviewState::Failed("card".into())),
+            (DeviceError::InUse, PreviewState::InUse("card".into())),
+            (DeviceError::NoSignal, PreviewState::NoSignal("card".into())),
+        ] {
+            let settings = Settings::default();
+            let mut p = Preview::new();
+            playing_720(&mut p, &settings, vec![card()]);
+            let mut session = opened(&p.handle(Event::Resumed, &settings)).unwrap().2;
+            // Within the time: tried again each time it is read in the list.
+            for _ in 0..3 {
+                p.handle(error(session, why.clone()), &settings);
+                assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
+                session = opened(&p.handle(relisted(vec![card()], true), &settings)).unwrap().2;
+            }
+            // Over while it opens: the error shows and nothing tries again.
+            p.handle(Event::WakeOver, &settings);
+            p.handle(error(session, why), &settings);
+            assert_eq!(p.state(), state);
+            assert!(!p.waiting());
+            assert!(opened(&p.handle(relisted(vec![card()], true), &settings)).is_none());
+            // Try again opens it; leaving the list and coming back does too.
+            let session = opened(&p.handle(Event::TryAgain, &settings)).unwrap().2;
+            p.handle(error(session, DeviceError::Failed("x".into())), &settings);
+            p.handle(removed("card"), &settings);
+            assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
+            let (_, mode, _) = opened(&p.handle(added(card()), &settings)).unwrap();
+            assert_eq!(mode, self::mode(1280, 720, 60));
+        }
+    }
+
+    #[test]
+    fn a_device_waited_for_when_the_wake_time_is_over_is_tried_once_more() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        playing_720(&mut p, &settings, vec![card()]);
+        let session = opened(&p.handle(Event::Resumed, &settings)).unwrap().2;
+        p.handle(error(session, DeviceError::Failed("x".into())), &settings);
+        p.handle(Event::WakeOver, &settings);
+        assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
+        let session = opened(&p.handle(relisted(vec![card()], true), &settings)).unwrap().2;
+        p.handle(error(session, DeviceError::Failed("x".into())), &settings);
+        assert_eq!(p.state(), PreviewState::Failed("card".into()));
+    }
+
+    #[test]
     fn an_error_just_before_the_wake_is_noticed_reopens() {
         let settings = Settings::default();
         let mut p = Preview::new();
@@ -2184,6 +2267,31 @@ mod tests {
         assert!(p.locked());
         assert!(p.handle(Event::ChooseMode(choice("1280x720@60")), &settings).is_empty());
         assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
+    }
+
+    #[test]
+    fn the_live_locks_its_device_and_the_recording_names_a_shared_lock() {
+        let settings = Settings::default();
+        let mut p = Preview::new();
+        let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
+        p.handle(first_frame(session), &settings);
+        p.set_streamed(Some("cam".into()));
+        assert_eq!(p.lock(), None);
+
+        p.set_streamed(Some("card".into()));
+        assert_eq!(p.lock(), Some(Lock::Live));
+        assert!(p.handle(Event::ChooseMode(choice("1280x720@60")), &settings).is_empty());
+        assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
+        assert_eq!(p.session(), Some(session));
+
+        // Recorded too: the recording's tooltip; it ends, the live's again.
+        p.set_recorded(Some("card".into()));
+        assert_eq!(p.lock(), Some(Lock::Recording));
+        p.set_recorded(None);
+        assert_eq!(p.lock(), Some(Lock::Live));
+        p.set_streamed(None);
+        assert_eq!(p.lock(), None);
+        assert!(opened(&p.handle(Event::ChooseMode(choice("1280x720@60")), &settings)).is_some());
     }
 
     #[test]

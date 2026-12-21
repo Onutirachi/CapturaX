@@ -1,8 +1,8 @@
 // The window root (plan, UI structure). The UI is drawn into a transparent image that the video
 // thread composites over the video, so the window background stays transparent; the ground around
 // the video is the theme's deepest tone, read by Rust and cleared by the video thread.
-// Layers from bottom to top: video area, state message, chrome, notices, the settings and Record
-// panels, then the top layer for menus, dropdowns and tooltips.
+// Layers from bottom to top: video area, state message, chrome, notices, the settings, Record and
+// Stream panels, then the top layer for menus, dropdowns and tooltips.
 import { Theme, Palette } from "theme.slint";
 import { Texts } from "texts.slint";
 import { WindowState } from "window-state.slint";
@@ -17,13 +17,16 @@ import { IconButton } from "components/icon-button.slint";
 import { SliderButton } from "components/slider-button.slint";
 import { SettingsPanel, Prefs, Category, AudioEndpointRow, HotkeyRowData } from "components/settings-panel.slint";
 import { PanelLayer } from "components/panel-shell.slint";
-import { RecordPanel, Record, RecordCategory, RecordDevice, RecordAudioSource, RecordCard, RecordCast } from "components/record-panel.slint";
+import { RecordPanel, Record, RecordCategory, RecordDevice, RecordAudioSource, RecordCard, RecordCast, RecordSheet } from "components/record-panel.slint";
+import { Grips } from "components/audio-list.slint";
+import { StreamPanel, Stream, StreamCategory } from "components/stream-panel.slint";
 import { Toolbar } from "components/toolbar.slint";
 import { RecordButton } from "components/record-button.slint";
+import { LiveButton } from "components/live-button.slint";
 import { ProgressRing } from "components/progress-ring.slint";
 import { InfoBubbles, BubbleControls, BubbleControlsLayer } from "components/info-bubbles.slint";
 
-export { Theme, Palette, Texts, WindowState, NoticeKind, Input, Menus, MenuItem, Tooltips, Prefs, Category, AudioEndpointRow, HotkeyRowData, Record, RecordCategory, RecordDevice, RecordAudioSource, RecordCard, RecordCast }
+export { Theme, Palette, Texts, WindowState, NoticeKind, Input, Menus, MenuItem, Tooltips, Prefs, Category, AudioEndpointRow, HotkeyRowData, Record, RecordCategory, RecordDevice, RecordAudioSource, RecordCard, RecordCast, Stream, StreamCategory, Grips }
 
 export component AppWindow inherits Window {
     background: transparent;
@@ -85,8 +88,10 @@ export component AppWindow inherits Window {
     // The toolbar's choices for the open device (components/toolbar.slint), set by Rust.
     in property <bool> device-open;
     in property <bool> modes-reachable;
-    // The toolbar's device is recorded: Mode and Color range are locked (recording FR-024).
+    // The toolbar's device is recorded or streamed: Mode and Color range are locked (recording
+    // FR-024, direct link FR-008); by the live alone, its tooltip names the live.
     in property <bool> choices-locked;
+    in property <bool> choices-locked-by-live;
     // View in preview shows the recording's source (recording FR-015): its name and mode in the
     // toolbar, whose selects are disabled; empty otherwise.
     in property <string> viewed-source;
@@ -128,20 +133,26 @@ export component AppWindow inherits Window {
     // The recording bubble's text (recording FR-034): `00:12:34 · 1.4 GB` as its display shows
     // it, empty when not recording.
     in property <string> info-recording;
+    // The live bubble's text (direct link FR-038): the time, or the viewers for Viewers, empty
+    // when not live; the viewers apart, for Time and viewers.
+    in property <string> info-live;
+    in property <string> info-live-viewers;
     in-out property <int> latency-display: 1;
     in-out property <int> fps-display: 1;
     in-out property <int> mode-display: 3;
     in-out property <int> recording-display: 2;
+    in-out property <int> live-display: 2;
     callback latency-display-changed(int);
     callback fps-display-changed(int);
     callback mode-display-changed(int);
     callback recording-display-changed(int);
+    callback live-display-changed(int);
     // The bubbles' arrangement (preview extras FR-013), per kind (source, mode, frame rate,
-    // latency, recording): corner, place in its corner and pinned, from Rust
+    // latency, recording, live): corner, place in its corner and pinned, from Rust
     // (`bubbles::slint_arrays`).
-    in property <[int]> bubble-corner: [3, 3, 3, 3, 3];
-    in property <[int]> bubble-rank: [0, 1, 2, 3, 4];
-    in property <[bool]> bubble-pinned: [false, false, false, false, true];
+    in property <[int]> bubble-corner: [3, 3, 3, 3, 3, 3];
+    in property <[int]> bubble-rank: [0, 1, 2, 3, 4, 5];
+    in property <[bool]> bubble-pinned: [false, false, false, false, true, true];
     // Pin or unpin bubble kind k (preview extras FR-015).
     callback bubble-pin-toggled(int);
     // Bubble kind k dragged to a corner at an index of its list (preview extras FR-015,
@@ -171,6 +182,9 @@ export component AppWindow inherits Window {
     callback screenshot();
     // The Record key as shown, empty when none, for the Record button's tooltip (recording FR-001).
     in property <string> record-key;
+    // The Live key as shown, empty when none, for the Live button's, Go live's and Stop's tooltips
+    // (direct link FR-001, FR-004).
+    in property <string> live-key;
 
     // An action of the state message, by id: `open-devices` and `open-privacy` are handled in
     // app/src/ui.rs, `try-again` calls `try-again()`.
@@ -260,11 +274,13 @@ export component AppWindow inherits Window {
     // button.
     in-out property <bool> settings-open;
     changed settings-open => {
+        Tooltips.dismiss();
         if (self.settings-open) {
             volume-button.close();
             ambient-button.close();
-            // One panel at a time (recording FR-005).
+            // One panel at a time (recording FR-005, direct link FR-003).
             root.record-open = false;
+            root.stream-open = false;
         }
         // A key being recorded is left as it was (screenshot FR-016).
         if (!self.settings-open) {
@@ -272,8 +288,9 @@ export component AppWindow inherits Window {
             // It opens on General next time (Rust picks Folders for a notice's Settings).
             Prefs.settings-category = Category.general;
             Prefs.folder-flag = -1;
+            Prefs.streaming-flag = -1;
         }
-        if (!self.settings-open && !root.record-open && Input.keyboard) {
+        if (!self.settings-open && !root.record-open && !root.stream-open && Input.keyboard) {
             root.reveal-chrome();
             settings-button.focus();
         }
@@ -284,23 +301,56 @@ export component AppWindow inherits Window {
     // (FR-005). Closed from the keyboard, the focus goes back to its button.
     in-out property <bool> record-open;
     changed record-open => {
+        Tooltips.dismiss();
         if (self.record-open) {
             volume-button.close();
             ambient-button.close();
             root.settings-open = false;
+            root.stream-open = false;
         }
         if (!self.record-open) {
             Record.devices-flag = false;
         }
         // The cards' lists and preview images run only while their tab shows (FR-009).
         Record.view-changed();
-        if (!self.record-open && !root.settings-open && Input.keyboard) {
+        if (!self.record-open && !root.settings-open && !root.stream-open && Input.keyboard) {
             root.reveal-chrome();
             record-button.focus();
         }
     }
-    // Either panel is open: the chrome under it leaves the focus order.
-    property <bool> panel-open: root.settings-open || root.record-open;
+
+    // The Stream panel is open (direct link FR-001, FR-003): its button is in the right dock, Esc,
+    // its close control or a click outside it close it; opening it closes the other two panels.
+    // Closed from the keyboard, the focus goes back to its button.
+    in-out property <bool> stream-open;
+    changed stream-open => {
+        Tooltips.dismiss();
+        if (self.stream-open) {
+            volume-button.close();
+            ambient-button.close();
+            root.settings-open = false;
+            root.record-open = false;
+        }
+        if (!self.stream-open) {
+            Stream.devices-flag = false;
+            Stream.sheet = RecordSheet.none;
+        }
+        Stream.view-changed();
+        if (!self.stream-open && !root.settings-open && !root.record-open && Input.keyboard) {
+            root.reveal-chrome();
+            live-button.focus();
+        }
+    }
+    // A control that goes away under the pointer cannot hide its tooltip: a panel opening or
+    // closing hides it (above), and so does a start or an end, which swaps the panels' buttons (by
+    // the Record or Live key, the pointer still over one).
+    property <bool> recording: Record.recording;
+    property <bool> live: Stream.live;
+    changed recording => { Tooltips.dismiss(); }
+    changed live => { Tooltips.dismiss(); }
+
+    // A panel is open: the chrome under it leaves the focus order.
+    property <bool> panel-open: root.settings-open || root.record-open || root.stream-open;
 
     // Float at 800 × 520 and above; below it the compact layout centers the side docks under
     // the toolbar, so nothing overlaps (FR-002a).
@@ -318,12 +368,13 @@ export component AppWindow inherits Window {
     // The pointer's shape asked by the UI (research R8), which Slint does not pass to the window:
     // 0 default, 1 grab, 2 grabbing (the bubbles, the Audio list's grips). Rust sets it unless a
     // resize edge's shape applies.
-    out property <int> pointer-cursor: max(info.cursor, Record.grip-cursor);
+    out property <int> pointer-cursor: max(info.cursor, Grips.cursor);
     property <bool> engaged: top-zone.has-hover || toolbar-area.has-hover || left-area.has-hover
         || right-area.has-hover || Menus.open || info.engaged || volume-button.open || ambient-button.open
-        || record-button.open
+        || record-button.open || live-button.open
         || ((fullscreen-button.has-focus || ambient-button.has-focus || volume-button.has-focus || settings-button.has-focus
-            || preview-button.has-focus || screenshot-button.has-focus || record-button.has-focus || toolbar.has-focus)
+            || preview-button.has-focus || screenshot-button.has-focus || record-button.has-focus || live-button.has-focus
+            || toolbar.has-focus)
             && Input.keyboard);
     changed engaged => {
         if (self.engaged) {
@@ -405,6 +456,7 @@ export component AppWindow inherits Window {
                 device-open: root.device-open;
                 modes-reachable: root.modes-reachable;
                 locked: root.choices-locked;
+                locked-by-live: root.choices-locked-by-live;
                 viewed: root.viewed-source;
                 viewed-mode: root.viewed-mode;
                 devices: root.devices;
@@ -444,6 +496,8 @@ export component AppWindow inherits Window {
             y: chrome.left-top;
             width: left-dock.width;
             height: left-dock.height;
+            // Over the bubbles while a popover is open: in a small window they stand where it opens.
+            z: ambient-button.open || volume-button.open ? 1 : 0;
 
             left-dock := Dock {
                 fullscreen-button := IconButton {
@@ -517,14 +571,16 @@ export component AppWindow inherits Window {
             }
         }
 
-        // The right dock holds the features (FR-002a): preview, screenshot, then record (stream
-        // comes with its spec). Slides out to the right. The screenshot button is
+        // The right dock holds the features (FR-002a): preview, screenshot, record, then live.
+        // Slides out to the right. The screenshot button is
         // disabled while the video area shows a state, not an image (screenshot FR-004, FR-011).
         right-area := TouchArea {
             x: chrome.right-x + (chrome.edge + self.width + chrome.away) * root.hidden;
             y: chrome.right-top;
             width: right-dock.width;
             height: right-dock.height;
+            // As the left dock's.
+            z: record-button.open || live-button.open ? 1 : 0;
 
             right-dock := Dock {
                 preview-button := IconButton {
@@ -560,6 +616,27 @@ export component AppWindow inherits Window {
                     window-width: root.width;
                     window-height: root.height;
                     clicked => { root.record-open = !root.record-open; }
+                    // The two popovers would overlap when the pointer goes from one button to the
+                    // other.
+                    opened => { live-button.close(); }
+                }
+
+                // Toggled while the panel is open, red while live; a click opens or closes the
+                // panel, also while live; resting on it opens the popover with the live's buttons
+                // (direct link FR-001, FR-002).
+                live-button := LiveButton {
+                    size: chrome.dock-button;
+                    live-key: root.live-key;
+                    panel-open: root.stream-open;
+                    focusable: !root.panel-open;
+                    active: root.chrome-shown && !root.panel-open;
+                    window-width: root.width;
+                    window-height: root.height;
+                    clicked => { root.stream-open = !root.stream-open; }
+                    opened => {
+                        record-button.close();
+                        Stream.popover-opened();
+                    }
                 }
             }
         }
@@ -598,14 +675,18 @@ export component AppWindow inherits Window {
             latency-estimated: root.info-latency-estimated;
             latency-total: root.info-latency-total;
             recording: root.info-recording;
+            live: root.info-live;
+            live-viewers: root.info-live-viewers;
             latency-display <=> root.latency-display;
             fps-display <=> root.fps-display;
             mode-display <=> root.mode-display;
             recording-display <=> root.recording-display;
+            live-display <=> root.live-display;
             latency-display-changed(display) => { root.latency-display-changed(display); }
             fps-display-changed(display) => { root.fps-display-changed(display); }
             mode-display-changed(display) => { root.mode-display-changed(display); }
             recording-display-changed(display) => { root.recording-display-changed(display); }
+            live-display-changed(display) => { root.live-display-changed(display); }
             pin-toggled(kind) => { root.bubble-pin-toggled(kind); }
             bubble-moved(kind, corner, index) => { root.bubble-moved(kind, corner, index); }
         }
@@ -614,9 +695,11 @@ export component AppWindow inherits Window {
     // The event notice balloon, placed by the properties under "Top layer" below. It is drawn
     // before the panels: while one is open the balloon stays under it and its backdrop (FR-027,
     // maintainer, 2026-11-10), except a recording's notice while the Record panel is open, which
-    // answers its Start and Stop and comes above it (maintainer, 2026-12-02).
-    property <bool> event-notice-above: root.record-open && (root.event-notice-kind == "recording-saved"
-        || root.event-notice-kind == "recording-ended" || root.event-notice-kind == "recording-failed");
+    // answers its Start and Stop and comes above it (maintainer, 2026-12-02); the same for a live's
+    // notice while the Stream panel is open (direct link FR-005).
+    property <bool> event-notice-above: (root.record-open && (root.event-notice-kind == "recording-saved"
+        || root.event-notice-kind == "recording-ended" || root.event-notice-kind == "recording-failed"))
+        || (root.stream-open && (root.event-notice-kind == "live-failed" || root.event-notice-kind == "live-ended"));
     event-notice := EventNotice {
         z: root.event-notice-above ? 1 : 0;
         x: root.video-x + root.notice-hidden-at.x + (root.notice-clear-of.x - root.notice-hidden-at.x) * (1 - root.hidden);
@@ -676,6 +759,22 @@ export component AppWindow inherits Window {
             compact: root.compact;
             record-key: root.record-key;
             close => { root.record-open = false; }
+        }
+    }
+
+    // Stream panel layer, the same as the Record panel's (direct link FR-003).
+    if root.stream-open: PanelLayer {
+        x: root.video-x;
+        y: root.video-y;
+        width: root.video-width;
+        height: root.video-height;
+        compact: root.compact;
+        close => { root.stream-open = false; }
+
+        StreamPanel {
+            compact: root.compact;
+            live-key: root.live-key;
+            close => { root.stream-open = false; }
         }
     }
 

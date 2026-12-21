@@ -209,3 +209,5 @@ list's sources (inputs and apps) in order.
 Several actions may share one key (FR-036). The table registers each distinct key once; a press
 runs each action bound to it in table order: `screenshot`, `recording_screenshot`, `record`
 (and `live`, `live_screenshot` in spec #10). The recorder's "Taken" refusal no longer applies.
+Under the Wayland portal too each key is proposed once, on its first action; the others are proposed with
+none, and a press runs the one action the desktop reports.

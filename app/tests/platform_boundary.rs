@@ -1,8 +1,8 @@
 //! Constitution IV: only `crates/platform` talks to the operating system (research R2, R13).
 //!
 //! `cargo deny` cannot ban `windows-sys` or `zbus` by name, since winit, wgpu and Slint pull them
-//! in, so this test checks the direct dependencies of `app`, `settings`, `capture`, `audio` and
-//! `record` and the platform conditions in their sources (device preview research R12).
+//! in, so this test checks the direct dependencies of `app`, `settings`, `capture`, `audio`,
+//! `record` and `live` and the platform conditions in their sources (device preview research R12).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,7 @@ const CHECKED_CRATES: &[&str] = &[
     "crates/capture",
     "crates/audio",
     "crates/record",
+    "crates/live",
 ];
 
 fn workspace_root() -> PathBuf {

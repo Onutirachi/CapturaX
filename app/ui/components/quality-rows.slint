@@ -1,0 +1,99 @@
+// The Quality category's rows, shared by the Record and Stream panels (recording FR-023 to
+// FR-026, direct link FR-010).
+import { Theme } from "../theme.slint";
+import { Rows, Row } from "panel-rows.slint";
+import { FocusRing } from "focus-ring.slint";
+
+// A Quality row (FR-023): its name, a muted line under it when given, and its controls on the
+// right (the children), the soft accent gradient while the pointer is over it.
+export component QualityRow inherits Row {
+    in property <string> text;
+    in property <string> line;
+
+    height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
+    hovered: area.has-hover;
+
+    area := TouchArea {
+        HorizontalLayout {
+            padding-left: Rows.pad;
+            padding-right: Rows.pad;
+            spacing: Theme.gap-m;
+
+            labels := VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: root.text;
+                    color: Theme.c.text;
+                    font-size: Rows.text;
+                    wrap: word-wrap;
+                }
+
+                if root.line != "": Text {
+                    text: root.line;
+                    color: Theme.c.text-muted;
+                    font-size: Theme.text-m;
+                    wrap: word-wrap;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                horizontal-stretch: 0;
+
+                @children
+            }
+        }
+    }
+}
+
+// The Bitrate's Mbps field (FR-026): the value right-aligned; each edit reports the text (Rust keeps
+// it within its range and shows it back): a button does not take the focus, so **Go live** right after
+// typing would miss a value saved on leaving. Enter or leaving puts the value in use back.
+// Disabled while Automatic is on or recording.
+export component MbpsField inherits Rectangle {
+    in property <string> value;
+    in property <bool> enabled: true;
+    callback edited(string);
+
+    width: 64px;
+    height: 40px;
+    border-radius: 12px;
+    background: Theme.c.top;
+    opacity: root.enabled ? 1 : 0.55;
+    forward-focus: input;
+
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.value;
+        enabled: root.enabled;
+        color: Theme.c.text;
+        font-size: Theme.text-m;
+        font-weight: 500;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: InputType.decimal;
+        accessible-label: @tr("Bitrate in Mbps");
+        edited => { root.edited(self.text); }
+        accepted => { self.text = root.value; }
+        changed has-focus => {
+            if (!self.has-focus) {
+                self.text = root.value;
+            }
+        }
+    }
+
+    // A new value from Rust replaces what was typed.
+    changed value => { input.text = root.value; }
+
+    FocusRing {
+        focused: input.has-focus;
+        radius: 12px;
+    }
+}

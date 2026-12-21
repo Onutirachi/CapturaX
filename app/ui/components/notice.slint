@@ -162,12 +162,14 @@ export component EventNotice inherits Rectangle {
 
     property <bool> showing;
     property <bool> recording: root.kind == "recording-saved" || root.kind == "recording-ended" || root.kind == "recording-failed";
-    property <bool> screenshot: !root.recording && root.kind != "connected" && root.kind != "reconnected" && root.kind != "disconnected";
+    // A live's notice (direct link FR-033): the broadcast icon.
+    property <bool> live: root.kind == "live-failed" || root.kind == "live-ended";
+    property <bool> screenshot: !root.recording && !root.live && root.kind != "connected" && root.kind != "reconnected" && root.kind != "disconnected";
     // Nothing went wrong: the plug, camera or video in the success color.
     property <bool> good: root.kind == "connected" || root.kind == "reconnected" || root.kind == "saved" || root.kind == "recording-saved";
     // Done in part: the camera or video in the warning color.
-    property <bool> partial: root.kind == "saved-not-copied" || root.kind == "copied-not-saved" || root.kind == "recording-ended";
-    property <bool> failed: root.kind == "failed" || root.kind == "recording-failed";
+    property <bool> partial: root.kind == "saved-not-copied" || root.kind == "copied-not-saved" || root.kind == "recording-ended" || root.kind == "live-ended";
+    property <bool> failed: root.kind == "failed" || root.kind == "recording-failed" || root.kind == "live-failed";
     // The time left before it leaves.
     property <duration> left-time;
     property <bool> open-focused;
@@ -228,6 +230,7 @@ export component EventNotice inherits Rectangle {
                 width: 20px;
                 height: 20px;
                 source: root.recording ? @image-url("../assets/icons/video.svg")
+                    : root.live ? @image-url("../assets/icons/broadcast.svg")
                     : !root.screenshot
                     ? (root.kind == "disconnected" ? @image-url("../assets/icons/plug_connected_x.svg")
                         : @image-url("../assets/icons/plug_connected.svg"))

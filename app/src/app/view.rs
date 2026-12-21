@@ -1,9 +1,11 @@
-//! **View in preview** (recording T043, FR-015, research R17): while recording a source that is
-//! not the preview's device, the video area shows the recording's source instead of the
-//! preview's, with its bubbles and ambient light, until **Back to preview** or the recording's
-//! end. The video thread takes the viewed session's frames ([`Inbox::set_session`]); the preview's
-//! own session is untouched, its frames just not taken. A device's session presents through the
-//! hub while viewed; a screen, window or cast gives its frames through its session's view tap
+//! **View in preview** (recording T043, FR-015, research R17; direct link T050, FR-004): while
+//! recording or streaming a source that is not the preview's device, the video area shows that
+//! source instead of the preview's, with its bubbles and ambient light, until **Back to preview**
+//! or the recording's or the live's end. The recording's and the live's buttons each show their
+//! own source and the last pressed wins (`App::viewing` names whose source shows). The video
+//! thread takes the viewed session's frames ([`Inbox::set_session`]); the preview's own session is
+//! untouched, its frames just not taken. A device's session presents through the hub while
+//! viewed; a screen, window or cast gives its frames through its session's view tap
 //! (`ScreenSession::view`). A minimized window shows "Window minimized" (FR-013) and a missing
 //! device or screen its disconnected state (FR-013a) instead of frames. The toolbar names the
 //! viewed source with its selects disabled.
@@ -17,7 +19,8 @@ use slint::Global;
 use super::App;
 use crate::recording::ShownName;
 use crate::render::Feed;
-use crate::ui::{Record, Texts};
+use crate::screens::Consumer;
+use crate::ui::{Record, Stream, Texts};
 
 /// Where a viewed screen session's frames go: the video thread's inbox.
 pub type ViewSink = Arc<dyn Fn(capture::Frame) + Send + Sync>;
@@ -75,51 +78,66 @@ fn name_text(name: &ShownName, texts: &Texts) -> String {
     }
 }
 
+fn who(consumer: Consumer) -> &'static str {
+    match consumer {
+        Consumer::Recording => "recording",
+        Consumer::Live => "live",
+    }
+}
+
 impl App {
-    /// **View in preview** shows in the footer (FR-015): recording a screen, window or cast, or a
-    /// device that is not the preview's.
-    pub(super) fn can_view(&self) -> bool {
-        self.recordings.machine.is_recording() && (self.recordings.screen.is_some() || self.device_viewable().is_some())
+    /// **View in preview** shows in `consumer`'s footer (recording FR-015, direct link FR-004):
+    /// recording or streaming a screen, window or cast, or a device that is not the preview's.
+    pub(super) fn can_view(&self, consumer: Consumer) -> bool {
+        let running = match consumer {
+            Consumer::Recording => self.recordings.machine.is_recording(),
+            Consumer::Live => self.lives.machine.is_live(),
+        };
+        running && (self.held(consumer).is_some() || self.device_viewable(consumer).is_some())
     }
 
-    /// The footer's **View in preview** / **Back to preview**.
-    pub(super) fn toggle_view(&mut self) {
-        if self.recordings.viewing {
-            self.end_view();
+    /// `consumer`'s **View in preview** / **Back to preview**: pressed while the other one's
+    /// source shows, it takes its place (the last pressed wins).
+    pub(super) fn toggle_view(&mut self, consumer: Consumer) {
+        if self.viewing == Some(consumer) {
+            self.end_view(consumer);
         } else {
-            self.start_view();
+            self.start_view(consumer);
         }
     }
 
-    fn start_view(&mut self) {
-        if self.recordings.viewing || !self.can_view() {
+    pub(super) fn start_view(&mut self, consumer: Consumer) {
+        if self.viewing == Some(consumer) || !self.can_view(consumer) {
             return;
         }
-        log::info!("recording: view in preview");
-        self.recordings.viewing = true;
-        if let Some(id) = self.device_viewable().map(str::to_string) {
+        if let Some(other) = self.viewing {
+            self.stop_viewing(other);
+        }
+        log::info!("{}: view in preview", who(consumer));
+        self.viewing = Some(consumer);
+        if let Some(id) = self.device_viewable(consumer).map(str::to_string) {
             self.sources.set_viewed(&id, true);
-        } else {
-            let inbox = Arc::clone(&self.inbox);
-            let sink: ViewSink = Arc::new(move |frame| inbox.send_frame(frame));
-            self.view_screen(Some(sink));
         }
-        self.view_changed();
+        self.view_changed(consumer);
     }
 
-    /// Back to the preview's own device: by **Back to preview**, and when the recording ends or
-    /// lets its source go.
-    pub(super) fn end_view(&mut self) {
-        if !self.recordings.viewing {
-            return;
-        }
-        log::info!("recording: back to preview");
-        self.recordings.viewing = false;
-        if let Some(held) = &self.recordings.device {
-            let id = held.id.clone();
+    /// Lets `consumer`'s viewed source go: its device no longer viewed, its view tap removed.
+    fn stop_viewing(&mut self, consumer: Consumer) {
+        log::info!("{}: back to preview", who(consumer));
+        self.viewing = None;
+        if let Some(id) = self.held_device(consumer).map(str::to_string) {
             self.sources.set_viewed(&id, false);
         }
-        self.view_screen(None);
+        self.view_screen(consumer, None);
+    }
+
+    /// Back to the preview's own device when `consumer`'s source shows: by **Back to preview**,
+    /// and when the recording or the live ends or lets its source go.
+    pub(super) fn end_view(&mut self, consumer: Consumer) {
+        if self.viewing != Some(consumer) {
+            return;
+        }
+        self.stop_viewing(consumer);
         self.inbox.set_session(self.preview_feed);
         self.inbox.clear_video();
         self.new_source_info();
@@ -129,25 +147,32 @@ impl App {
 
     /// The viewed source, while viewing.
     pub(super) fn viewed(&self) -> Option<Viewed> {
-        if !self.recordings.viewing {
-            return None;
-        }
-        if let Some((mut viewed, name)) = self.screen_viewed() {
+        let consumer = self.viewing?;
+        if let Some((mut viewed, name)) = self.screen_viewed(consumer) {
             viewed.name = name_text(&name, &Texts::get(&self.ui.app));
             return Some(viewed);
         }
-        self.device_viewed()
+        self.device_viewed(consumer)
     }
 
-    /// The viewed source changed its session or what it shows (a reopen, a minimized window, a
-    /// missing source): the video thread takes what it shows now, and the video area, toolbar
-    /// and bubbles follow.
-    pub(super) fn view_changed(&mut self) {
+    /// The viewed source of `consumer` is a device with video.
+    pub(super) fn device_plays(&self, consumer: Consumer) -> bool {
+        self.screen_viewed(consumer).is_none() && self.device_viewed(consumer).is_some_and(|v| v.shows == Shows::Video)
+    }
+
+    /// `consumer`'s source changed its session or what it shows (a reopen, a minimized window, a
+    /// missing source): while it shows, the video thread takes what it shows now, and the video
+    /// area, toolbar and bubbles follow.
+    pub(super) fn view_changed(&mut self, consumer: Consumer) {
+        if self.viewing != Some(consumer) {
+            return;
+        }
         let Some(viewed) = self.viewed() else {
             return;
         };
         log::info!(
-            "recording: viewing session {} ({:?}, {}x{}@{})",
+            "{}: viewing session {} ({:?}, {}x{}@{})",
+            who(consumer),
             viewed.number,
             viewed.shows,
             viewed.width,
@@ -156,25 +181,31 @@ impl App {
         );
         self.inbox.set_session(viewed.feed());
         self.inbox.clear_video();
+        // A screen, window or cast: its view tap begins with the last frame, so it is made (again)
+        // once the video thread takes the session's frames and the old picture is gone.
+        let inbox = Arc::clone(&self.inbox);
+        let sink: ViewSink = Arc::new(move |frame| inbox.send_frame(frame));
+        self.view_screen(consumer, Some(sink));
         self.new_source_info();
         self.show_view();
         self.show_preview_state();
     }
 
     /// The preview takes frames from `feed` (its device's session, the test video's, or none):
-    /// at once, unless **View in preview** shows the recording's source, then when it ends.
+    /// at once, unless **View in preview** shows another source, then when it ends.
     pub(super) fn set_preview_feed(&mut self, feed: Option<Feed>) {
         self.preview_feed = feed;
-        if !self.recordings.viewing {
+        if self.viewing.is_none() {
             self.inbox.set_session(feed);
         }
     }
 
-    /// The footer's button and the toolbar while viewing (FR-015): the button shows while it can
-    /// view, reading **Back to preview** while it does; the toolbar names the viewed source and
-    /// its mode, its selects disabled.
+    /// The footers' buttons and the toolbar while viewing (recording FR-015, direct link FR-004):
+    /// each button shows while it can view, reading **Back to preview** while its source shows;
+    /// the toolbar names the viewed source and its mode, its selects disabled.
     pub(super) fn show_view(&mut self) {
         let record = Record::get(&self.ui.app);
+        let stream = Stream::get(&self.ui.app);
         let viewed = self.viewed();
         let name: slint::SharedString = viewed.as_ref().map(|v| v.name.clone()).unwrap_or_default().into();
         let mode: slint::SharedString = viewed
@@ -183,16 +214,23 @@ impl App {
             .map(|m| format!("{} · {}", m.size_text(), capture::mode::rate_text(m.fps)))
             .unwrap_or_default()
             .into();
+        let record_view = (
+            self.can_view(Consumer::Recording),
+            self.viewing == Some(Consumer::Recording),
+        );
+        let stream_view = (self.can_view(Consumer::Live), self.viewing == Some(Consumer::Live));
         let app = &self.ui.app;
-        let changed = record.get_can_view() != self.can_view()
-            || record.get_viewing() != self.recordings.viewing
+        let changed = (record.get_can_view(), record.get_viewing()) != record_view
+            || (stream.get_can_view(), stream.get_viewing()) != stream_view
             || app.get_viewed_source() != name
             || app.get_viewed_mode() != mode;
         if !changed {
             return;
         }
-        record.set_can_view(self.can_view());
-        record.set_viewing(self.recordings.viewing);
+        record.set_can_view(record_view.0);
+        record.set_viewing(record_view.1);
+        stream.set_can_view(stream_view.0);
+        stream.set_viewing(stream_view.1);
         app.set_viewed_source(name);
         app.set_viewed_mode(mode);
         self.request_redraw();

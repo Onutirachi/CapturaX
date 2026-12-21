@@ -28,7 +28,12 @@ pub mod capture;
 pub mod screencast;
 
 pub mod hotkeys;
+/// The live server's socket (spec 20261210-141616-direct-link, research R6).
+pub mod net;
 pub use hotkeys::{Binding, Hotkey, HotkeyEvent, Hotkeys, Key, Modifier, Modifiers};
+
+mod camera;
+pub use camera::camera_used_by_others;
 
 mod clipboard;
 pub use clipboard::Clipboard;
@@ -51,6 +56,9 @@ pub use activation::raise_window;
 
 mod gpu;
 pub use gpu::{PerformanceGuard, gpu_performance};
+
+mod awake;
+pub use awake::{DisplayGuard, keep_displays_on};
 
 mod notify;
 pub use notify::{Notice, NoticeIcon, init_notifications, notify};
@@ -182,6 +190,12 @@ pub fn qpc() -> i64 {
     os::qpc()
 }
 
+/// The time since the system started, what it slept included (direct link research R16): `Instant`
+/// leaves the sleep out on Linux. A change of the clock does not move it.
+pub fn uptime() -> std::time::Duration {
+    os::uptime()
+}
+
 /// Where the window is while the system has it snapped (arranged) on Windows, its outer
 /// rectangle; None when it is not snapped, and always on Linux, where the compositor restores
 /// tiles itself (FR-025, research R10). Read it before entering fullscreen.
@@ -256,5 +270,13 @@ mod tests {
         let second = qpc();
         assert!(first > 0);
         assert!(second > first);
+    }
+
+    #[test]
+    fn uptime_runs_with_time() {
+        let (before, at) = (uptime(), std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Windows moves it at each timer tick, up to 15.6 ms apart.
+        assert!((uptime() - before).abs_diff(at.elapsed()) < std::time::Duration::from_millis(50));
     }
 }

@@ -7,13 +7,14 @@ stream with friends by link. A simple alternative for these tasks, not a replace
 > **Status:** early rewrite. The app shows a capture card or webcam in its native mode and
 > plays its sound with low latency, takes screenshots with a global key, records a device, a
 > screen or a window to crash-safe MP4 with hardware encoding and each app's sound on its own
-> track, with ambient light, a hideable preview and movable info bubbles, settings, tray and
-> device notices. The previous version is in
+> track, and streams any of them live to friends by a direct link, with ambient light, a
+> hideable preview and movable info bubbles, settings, tray and device notices. The previous
+> version is in
 > [CapturaX-old](https://github.com/Onutirachi/CapturaX-old).
 
 ## Planned
 
-- Live streaming by direct link, or peer-to-peer through a self-hosted server
+- Peer-to-peer live streaming through a self-hosted server
 - Windows and Linux, portable (settings stay in the program folder)
 
 ## Building
@@ -27,12 +28,15 @@ Prerequisites:
     at its `lib\pkgconfig` folder; add `C:\Program Files\gstreamer\1.0\msvc_x86_64\bin` to
     `PATH` to run.
   - Linux: Arch / CachyOS `gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
-    gst-plugins-ugly gst-libav gst-plugin-pipewire`; Ubuntu `libgstreamer1.0-dev
+    gst-plugins-ugly gst-libav gst-plugin-pipewire gst-plugin-isobmff`; Ubuntu `libgstreamer1.0-dev
     libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
     gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire libxkbcommon-dev
     libwayland-dev libdbus-1-dev libfontconfig1-dev`. Devices open through V4L2
     (plugins-good); MJPG modes also need `jpegparse` (plugins-bad), and NVIDIA's `nvjpegdec` is
-    used when present.
+    used when present. The live needs `isofmp4mux` (`gst-plugin-isobmff` on Arch / CachyOS);
+    Ubuntu and Debian package no build of it (checked 2026-12-10), so there it comes from
+    building the `gst-plugin-isobmff` crate of
+    [gst-plugins-rs](https://gitlab.freedesktop.org/gstreamer/gst-plugins-rs) (`cargo cinstall`).
 - Linux audio: PipeWire (the app plays through it directly). Building needs its development
   files and `clang` (the `pipewire` crate generates its bindings): Arch / CachyOS `pipewire
   clang`; Ubuntu `libpipewire-0.3-dev clang`. Windows needs nothing more (WASAPI).
@@ -145,7 +149,8 @@ icon and, on Windows, the taskbar button get a red dot. **View in preview** show
 preview does not. Nothing in the panel changes while recording, except the volumes. A
 **Recording screenshot** key (no key by default; the settings' **Hotkeys** category) saves the
 recording's next frame at its own resolution, as a screenshot is saved; several actions may share
-a key and then all of them run (Ctrl+Shift+F8 on both screenshots saves two PNGs).
+a key and then all of them run (Ctrl+Shift+F8 on both screenshots saves two PNGs), except under
+Wayland, where the desktop gives each action a key of its own.
 
 Files are named `CapturaX <YYYY-MM-DD HH-MM-SS>.mp4` in `Videos/CapturaX` by default (the
 **Folders** category changes it). While recording the file is a fragmented MP4 that stays
@@ -153,22 +158,107 @@ playable up to about the last second after a crash; on Stop it is copied into a 
 the same tracks, and "Recording saved" offers **Show**. Start is refused below 1 GB free.
 
 If the hardware encoder fails or the files look wrong, set `CAPTURAX_ENCODER=software` before
-starting the app: it records H.264 with x264 only. The encoders, the audio and the file come
+starting the app: it records and streams H.264 with x264 only. The encoders, the audio and the file come
 from GStreamer plugins: `d3d12`, `nvcodec`, `amfcodec`, `qsv`, `va`, `openh264` (plugins-bad),
 `x264` (plugins-ugly), `avenc_aac` (libav), `isomp4` (plugins-good), `audiomixer`
 (plugins-base) and, on Linux, `pipewire` for the portal's screens and windows.
 
-Developer options (`--help` lists every option):
+### Live
+
+The dock's **Live** button opens the Stream panel (hovering it shows Copy link, Go live, View and
+Stop without opening it). Friends open the link in any current browser, on a phone too; nothing to
+install and no server in between: this computer serves the page and the video. The link works only
+while the live runs. The panel has four categories:
+
+- **Source**: a device, a screen or a window, as in the Record panel. The live's choice is its own:
+  it can be the same source as the recording's or another one, at the same time.
+- **Audio**: the Record panel's list, kept apart from it. Viewers hear one track, the mix.
+- **Quality**: **Resolution**, **FPS** (never above the source's) and **Bitrate**, **Automatic** or
+  in Mbps. The video is H.264. Every viewer receives a full copy of it, so the upload needed is the
+  "Mbps/viewer" shown times the number of viewers.
+- **Access**: the **Link** to copy (**IPv4** for the internet, **IPv6** when the computer has it,
+  **Local network** for the same network; all of them work at once), the **Viewer limit** and an
+  optional **Password**. The link is plain `http`, so the password keeps out who was not invited
+  but does not encrypt the video.
+
+**Ctrl+Shift+F9** or **Go live** starts a live with the saved choices; the same key, **Stop** or the
+tray's **Stop live** ends it. Volumes and the viewer limit change at once during a live; any other
+change waits for **Apply**, which restarts the live while the viewers' pages come back by
+themselves. Sounds mark the start, the end and each viewer who joins or leaves. The live bubble
+shows the time and the viewers, and the tray icon and, on Windows, the taskbar button get a blue
+dot. A **Live screenshot** key (no key by default) saves the next frame sent to the viewers. The
+live ends by itself when the computer sleeps or its window is closed.
+
+The page starts muted (browsers require it): the speaker in its dock turns the sound on. It also has
+fullscreen, ambient light and its own look settings, kept in the viewer's browser.
+
+#### Opening the port
+
+Viewers on the internet reach this computer through one TCP port of the router. The settings'
+**Streaming** category has:
+
+- **Port**: 8787 by default (1024 to 65535), locked during a live.
+- **Open the port on the router (UPnP)**: on by default. The app opens the port when a live starts
+  and closes it when it ends. It needs UPnP turned on in the router.
+- **Public address**: an IPv4 address or a name that points to the router (for example a DuckDNS
+  name), used in the IPv4 link instead of the address the app finds.
+
+Without UPnP, forward the port by hand in the router's settings: external TCP port 8787 to port
+8787 of this computer's local address (the one in the **Local network** link). Reserve that address
+for the computer in the router (DHCP reservation), or the forwarding breaks when it changes.
+
+#### When the link does not open
+
+| What you see | What it means | What to do |
+|---|---|---|
+| **No UPnP**, amber | No router answered UPnP. The address was found, but the app cannot tell whether the port is open | Forward the port by hand (the link then works, the tag stays), or turn UPnP on in the router |
+| **No UPnP**, red | No router answered and the address was not found either | Set **Public address**, and forward the port by hand |
+| **CGNAT**, red | The provider shares one internet address among customers, so nobody outside can reach yours by IPv4; forwarding does not help | Use the IPv6 link (viewers need IPv6 too), or ask the provider for a public IPv4 address |
+| **Port closed**, red | The router refused the port, or another program on the computer uses it | Choose another **Port** |
+| No warning, or only the amber one, and nobody can open the link | The computer's firewall blocks the port, or the router does not forward it; the app cannot see either | Try the **Local network** link from another device: if it fails too, it is the firewall (below) |
+
+Without UPnP the app cannot detect CGNAT, so it also shows as the amber **No UPnP**: compare the
+internet (WAN) address on the router's status page with the one in the link; if they differ, it is
+probably CGNAT. Test the IPv4 link from outside (a phone on mobile data): some routers do not open
+their own internet address from inside the network.
+
+**Firewall.** On Windows the first live makes Windows ask whether CapturaX may communicate on the
+network: choose **Allow**. If it was refused, allow CapturaX in **Windows Security → Firewall &
+network protection → Allow an app through firewall**. On Linux, open the port in the firewall when
+one is active (CachyOS enables ufw): `sudo ufw allow 8787/tcp`.
+
+### Developer options
+
+`--help` lists every option:
 
 | Option | Effect |
 |---|---|
 | `--list-devices` | Prints every device (name, id) with its modes and the automatic modes it shows, the audio inputs and outputs, and the audio input paired with each device, then exits |
 | `--test-video <PRESET>` | Plays a moving test pattern (`1080p60`, `1440p60` or `WxH@FPS`) instead of a device |
-| `--stats` | Prints presentation statistics once per second (also to `capturax.log`), and a `[record]` line every 5 s while recording |
+| `--stats` | Prints presentation statistics once per second (also to `capturax.log`), a `[record]` line every 5 s while recording and a `[live]` line every 5 s during a live |
 | `--no-audio` | Starts without the preview audio, to compare the video's measurements with and without sound |
 | `--screenshot-every <MS>` | Debug builds: takes a screenshot every `MS` milliseconds, as the key would, to measure their cost on the preview |
 | `--present-log <FILE>` | Writes one line per acquire, present and window event, to match against PresentMon |
 | `--backend`, `--present` | Force the graphics backend (`dx12`, `vulkan`, `gl`) or the present mode |
+
+To measure a live's delay, start the app with `CAPTURAX_LIVE_DEBUG=1` and open the viewer page with
+`?debug` (for example `http://192.168.0.10:8787/?debug`): an overlay shows the PC's time synced
+with the app, the buffer ahead, the playback rate and the frame counts. `?hls` forces the HLS
+fallback.
+
+### Viewer page
+
+The page the live serves is in `viewer/`: TypeScript compiled by `tsc` into `viewer/dist`, which is
+committed and embedded in the app. Building CapturaX does not need Node.js; only a change to
+`viewer/src` does (Node.js 22, as CI). Compile and commit `dist` with the sources, as CI checks that
+they match:
+
+```sh
+cd viewer
+npm ci
+npx tsc
+node --test
+```
 
 ### GPU performance request (Linux, NVIDIA)
 
