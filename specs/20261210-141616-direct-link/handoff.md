@@ -7,10 +7,20 @@ The old session notes are in [handoff-history.md](handoff-history.md): search it
 
 ## State
 
-**All five User Stories are complete** (T052 done 2026-12-21). Nothing is pushed. Open task: T078 (T095 and T077
-done); T089 is an idea, not approved.
+**Accepted by the maintainer on Windows 11 and on CachyOS** against User Stories 1 to 5 (SC-011,
+2026-12-21). Every task is done (T078 included); T089 is an idea, not approved. The branch is pushed and its
+pull request opened; it waits for the maintainer's merge.
 
-## Last session (2026-12-21, T052 and T077's iOS)
+## Last session (2026-12-21, T078)
+
+- The acceptance summary opens measurements/acceptance.md: one row per criterion, Windows and Linux, then the
+  phones, what is open by decision, never run, and found outside CapturaX.
+- docs/roadmap.md #10 and AGENTS.md: built and accepted.
+- Checks on Windows before the commit: `cargo fmt --check`, `cargo deny check licenses bans`, the viewer's `tsc`
+  (dist unchanged) and its 72 tests, clippy with `-D warnings`, `cargo test --workspace`.
+- The pull request's text follows #13's: what the live delivers, the criteria table, known limits.
+
+## Session before (2026-12-21, T052 and T077's iOS)
 
 - **No iPhone at hand**: iOS 27.2 ran under [iDroid](https://github.com/tiann/iDroid) on the maintainer's Xiaomi 12
   Pro (maintainer's choice). It is right for Safari's behaviour, not for delay or smoothness: it shows about 28 of
@@ -31,7 +41,7 @@ done); T089 is an idea, not approved.
   `clips/t052/` (not in git). Windows: the app's `[live]` restored to source screen; CachyOS: its `[live]` set back to
   the device, the portal token cleared, app, tones and the clock window stopped.
 
-## Session before (2026-12-21, T094: the live's sound drifting)
+## Earlier (2026-12-21, T094: the live's sound drifting)
 
 - **The cause is the card, not CapturaX** (research R22, measurements/acceptance.md "The cause is the card"). It
   holds its sound before sending it and the hold shrinks by about 2 ms a minute (the sound less and less
@@ -172,7 +182,7 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R22). The
    left pending (maintainer, 2026-12-17).
 2. T095 and T077 are done (2026-12-21). T087's key frames were not judged on the phones (iDroid
    stalls).
-3. T078, then the pull request. The hardening spec (its own branch, from this one) merges after it and holds
+3. T078 done; the pull request waits for the maintainer's merge (squash, as #13). The hardening spec (its own branch, from this one) merges after it and holds
    the rest of reference-comparison.md. Before building on CachyOS: the bundle, then `git fetch
    /tmp/capturax.bundle feat/20261210-141616-direct-link` and `git reset --hard FETCH_HEAD`.
 4. After this spec, asked by the maintainer (2026-12-17): a spec for the code's structure. Other people will

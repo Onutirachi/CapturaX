@@ -1,5 +1,35 @@
 # Acceptance (manual checks; T043 on, summary in T078)
 
+## Summary (T078), 2026-12-21
+
+Windows: Windows 11, RTX 5070 Ti, the ezcap with the PS5 or the CachyOS PC's HDMI. Linux: CachyOS, KDE Plasma 6
+Wayland, RTX 3050, the ezcap from the PC's own HDMI (a simulated capture device before 2026-12-21). Details below, in
+[latency.md](latency.md) and in [live-delay.md](live-delay.md). The column is the system the app ran on.
+
+| Criterion | Windows | Linux |
+|---|---|---|
+| SC-001 preview during a live | Pass: +0.1 ms median, +0.1/+0.2 ms p95, every frame presented (windowed, fullscreen; again on the Balanced plan: +0.1/+0.1 ms); glass to glass +0.6 and −0.3 ms against no live, the PS5 at 29.7 ms (29.0 before the live was built) | Pass: +0.1 ms median, +1.0/+0.8 ms p95 (maximized at the limit), every frame presented; glass to glass +0.3 ms |
+| SC-002 frames, 30 min, 3 viewers | Pass: Chrome, Edge, Firefox 100.00 %, longest gap 76 ms | Pass: Chrome, Edge 100.0 %; Firefox 98.49 % with three headless browsers on one PC, 99.99 % alone |
+| SC-003 A/V sync | Accepted (maintainer): the stream −15 → −38 ms in 30 min; the page filmed −35 to −43 ms, after 30 min about −40 to −48 ms (estimate) | Judged on what CapturaX adds, nothing measurable (maintainer): the card's own sound hold shrinks by about 2 ms a minute, the same without CapturaX (T094, research R22); the stream left ±45 ms after 29 min in the second live |
+| SC-004 delay | Pass: plays in 0.53–0.58 s; continuous 0.41–0.89 s (LAN, Wi-Fi, 5G), HLS 3.29–4.46 s; the iPhone's from the spike (0.51 s, about 4 s) | Pass: the portal's window, plays in 0.27 s; continuous 0.54 s, HLS 4.14 s |
+| SC-005 Apply and Stop | Pass: 10 of 10 each; Apply 0.20–0.74 s, "Live ended" within 0.06 s (Firefox and an Android phone) | Apply's pause 0.12–0.69 s, "Live ended" 0.26–0.4 s after Stop (T064, T065, T043, T052; not ten tries: the same server and page) |
+| SC-006 password | Pass: 10 of 10 continuous and HLS, no MP4 box before the right password, every wrong one refused | No media request before the right one, plays 20 of 20 (T058, from the page's requests) |
+| SC-007 Access | Pass: the maintainer's network (address by lookup, amber tag; UPnP off; port taken); the fake-router tests 10 of 10 | The fake router: every opening made at Go live and gone at Stop, after a kill, at quit; each IPv4 state and the IPv6 link (T055–T057, T060) |
+| SC-008 server probe | Pass: refusals only, no file read, the settings and the preview unchanged | Pass: the same; `strace` shows no file opened |
+| SC-009 browsers | Pass: Chrome 159, Edge 159, Firefox 162, sound after the speaker | Pass: Chrome 159, Edge 159, Firefox 162 |
+| SC-010 recording and live | Pass: the device opened once; the recording 3 repeated frames in 10 min, the live as SC-002 | Pass: the same; the recording 0 repeated |
+| SC-011 the maintainer's acceptance | Accepted against User Stories 1 to 5 (maintainer, 2026-12-21) | Accepted against User Stories 1 to 5 (maintainer, 2026-12-21) |
+
+Phones (SC-009): Chrome on Android plays with sound on Wi-Fi and 5G (the 5G cannot carry 1080p60 smoothly); Safari on
+iOS 27.2 under iDroid plays with sound, continuous and HLS, its smoothness and delay iDroid's; the real iPhone played
+the app's live in T043 part 1 and the spike's on Wi-Fi and 5G.
+
+Open, by decision: a minimized window still casts on KDE, the portal tells nothing of it (FR-007, Linux, accepted);
+the iPhone's status and toolbar strips in the theme's color (roadmap #17); remembered sound (T089, not approved).
+Never run, no hardware or setup for it: a real UPnP router, a real IPv6 viewer, HDR screens, the capture fallback
+before Windows 11 24H2. Found outside CapturaX: the ezcap sticks after every sleep on Windows (T093); its sound drifts
+against its picture (T094).
+
 ## Windows (RTX 5070 Ti, Windows 11), 2026-12-13/14: US1 (T043)
 
 The ezcap at 1080p60 with the PS5, release builds; the maintainer with an iPhone and the CachyOS
