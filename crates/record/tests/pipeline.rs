@@ -1155,7 +1155,9 @@ fn the_input_is_read_in_the_matrix_its_device_declares() {
     // 8-bit rounding twice: within 6 (read in the wrong matrix, the green is 211).
     for height in [720, 360] {
         for matrix in [capture::Matrix::Bt601, capture::Matrix::Bt709] {
-            let (plan, _received) = stream_plan(height, 30, &[]);
+            let Some((plan, _received)) = stream_plan(height, 30, &[]) else {
+                return;
+            };
             let [r, g, b] = green_through(plan, matrix);
             assert!(r <= 6 && g >= 249 && b <= 6, "{matrix:?} to {height}p: {r} {g} {b}");
         }
@@ -1166,7 +1168,9 @@ fn the_input_is_read_in_the_matrix_its_device_declares() {
 fn a_still_of_a_live_has_the_lives_size() {
     // Direct link FR-036: a 1080p source sent at 360p gives a 360p still.
     gst::init().unwrap();
-    let (mut plan, _received) = stream_plan(360, 30, &[]);
+    let Some((mut plan, _received)) = stream_plan(360, 30, &[]) else {
+        return;
+    };
     plan.input_size = Some((1920, 1080));
     plan.input_range = capture::Range::Full;
     let luma = 1920 * 1080;
@@ -1209,8 +1213,11 @@ fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
 type Received = Arc<Mutex<Vec<(Instant, Vec<u8>)>>>;
 
 /// [`plan`] as the live makes it (live task T015): a stream, the mix only at 128 kb/s, the
-/// low-delay settings; and what the stream gives.
-fn stream_plan(height: u32, fps: u32, sources: &[(&str, f32)]) -> (Plan, Received) {
+/// low-delay settings; and what the stream gives. `None` without `isofmp4mux` (gst-plugins-rs,
+/// not packaged on the CI's Ubuntu): the test is skipped, as `openh264enc`'s.
+fn stream_plan(height: u32, fps: u32, sources: &[(&str, f32)]) -> Option<(Plan, Received)> {
+    gst::init().unwrap();
+    gst::ElementFactory::find("isofmp4mux")?;
     let received = Received::default();
     let sink = received.clone();
     let mut plan = plan(Path::new("unused"), height, fps, sources);
@@ -1220,7 +1227,7 @@ fn stream_plan(height: u32, fps: u32, sources: &[(&str, f32)]) -> (Plan, Receive
     plan.tracks = Tracks::MixOnly;
     plan.audio_kbps = LIVE_AUDIO_KBPS;
     plan.live = true;
-    (plan, received)
+    Some((plan, received))
 }
 
 /// Every byte the stream gave, in order.
@@ -1298,7 +1305,9 @@ fn a_live_stream_of_a_4_3_input_at_1080p() {
     // research R10); two sources in one mixed track.
     const SECONDS: u64 = 4;
     gst::init().unwrap();
-    let (mut plan, received) = stream_plan(1080, 30, &[("System", 1.0), ("Card", 0.8)]);
+    let Some((mut plan, received)) = stream_plan(1080, 30, &[("System", 1.0), ("Card", 0.8)]) else {
+        return;
+    };
     plan.input_size = Some((960, 720));
     let (width, height) = (960usize, 720usize);
     let mut white = vec![255u8; width * height];
@@ -1416,7 +1425,9 @@ fn a_live_stream_of_a_4_3_input_at_1080p() {
 
 #[test]
 fn a_flash_and_a_beep_stay_together_in_a_live_stream() {
-    let (plan, received) = stream_plan(720, 60, &[("Beep", 1.0)]);
+    let Some((plan, received)) = stream_plan(720, 60, &[("Beep", 1.0)]) else {
+        return;
+    };
     record_flash_and_beep(plan);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("live.mp4");
@@ -1428,7 +1439,7 @@ fn a_flash_and_a_beep_stay_together_in_a_live_stream() {
 #[ignore = "writes crates/live/tests/data/stream-x264.mp4"]
 fn write_the_live_test_stream() {
     // 10 s of the live's output, 640 × 360 at 30 fps, for the chunker, HLS and server tests.
-    let (mut plan, received) = stream_plan(360, 30, &[("System", 1.0)]);
+    let (mut plan, received) = stream_plan(360, 30, &[("System", 1.0)]).expect("isofmp4mux");
     plan.bitrate_kbps = 400;
     let (recorder, events) = record(plan, 10.0);
     recorder.stop();
