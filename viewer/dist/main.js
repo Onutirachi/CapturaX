@@ -12,7 +12,7 @@ import { askKey, needsPassword } from "./key.js";
 import { loadTexts, pickLanguage, text } from "./lang.js";
 import { fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
-import { screen, start, step, view } from "./screens.js";
+import { leavesVideoFullscreen, screen, start, step, view, } from "./screens.js";
 import { keep, stored } from "./store.js";
 import { startTabs, yields } from "./tabs.js";
 let texts = {};
@@ -67,7 +67,11 @@ function draw() {
     const shown = view(current, model.frame);
     document.body.dataset.screen = current;
     document.body.dataset.video = shown.video;
-    element("video").hidden = shown.video === "hidden";
+    const video = element("video");
+    if (leavesVideoFullscreen(shown) && video.webkitDisplayingFullscreen === true) {
+        video.webkitExitFullscreen?.();
+    }
+    video.hidden = shown.video === "hidden";
     element("spinner").hidden = !shown.spinner;
     const message = element("message");
     message.hidden = shown.message === null;

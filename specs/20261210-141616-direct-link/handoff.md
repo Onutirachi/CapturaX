@@ -7,8 +7,8 @@ The old session notes are in [handoff-history.md](handoff-history.md): search it
 
 ## State
 
-**All five User Stories are complete** (T052 done 2026-12-21). Nothing is pushed. Open tasks: T095 and T096 (the
-iPhone's Safari, approved), T077 (closes after them), T078; T089 is an idea, not approved.
+**All five User Stories are complete** (T052 done 2026-12-21). Nothing is pushed. Open task: T078 (T095 and T077
+done); T089 is an idea, not approved.
 
 ## Last session (2026-12-21, T052 and T077's iOS)
 
@@ -20,11 +20,13 @@ iPhone's Safari, approved), T077 (closes after them), T078; T089 is an idea, not
 - **US2 on CachyOS through the portal** (acceptance.md): sound, closed window ("Sharing stopped", page "Live ended" in
   0.4 s). A minimized window keeps casting under KWin and the portal gives no window state: accepted, FR-007 and US2
   scenario 2 amended (spec Clarifications 2026-12-21).
-- **iOS findings → T095, T096** (acceptance.md "Safari on iOS 27.2 under iDroid"): (1) in iOS's own fullscreen
+- **iOS findings → T095 (done) and the UI review** (acceptance.md "Safari on iOS 27.2 under iDroid"): (1) in iOS's own fullscreen
   (`webkitEnterFullscreen`; the iPhone has no element fullscreen, so no ambient light there, accepted) the live's end
   leaves the last frame frozen: leave that fullscreen at "Live ended"; (2) Safari paints the status bar and toolbar
-  strips in the theme's background, the ambient light not reaching them: research first (`viewport-fit=cover`, safe
-  areas, `theme-color`). The maintainer checks both in iDroid.
+  strips in the theme's background, the ambient light not reaching them: moved to docs/roadmap.md #17 (UI review)
+  by the maintainer, research first there.
+- T095 (viewer/src/screens.ts `leavesVideoFullscreen`, main.ts `draw`): the page leaves the iPhone's video fullscreen
+  whenever it hides the video, stays over the last frame; FR-027 amended; checked in iDroid.
 - Scripts in `target/t052/` (clock.html, lan.mjs, us2.mjs; copies on CachyOS in `~/capx/`); screenshots in
   `clips/t052/` (not in git). Windows: the app's `[live]` restored to source screen; CachyOS: its `[live]` set back to
   the device, the portal token cleared, app, tones and the clock window stopped.
@@ -168,8 +170,7 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R22). The
 
 1. Every test (T052, T076, T077, the CachyOS part and the iPhone included) runs before the merge; none is
    left pending (maintainer, 2026-12-17).
-2. T095 (leave iOS's fullscreen at "Live ended"), then T096 (research first, then FR-027 if the look changes); the
-   maintainer checks both in iDroid, which closes T077. T087's key frames were not judged on the phones (iDroid
+2. T095 and T077 are done (2026-12-21). T087's key frames were not judged on the phones (iDroid
    stalls).
 3. T078, then the pull request. The hardening spec (its own branch, from this one) merges after it and holds
    the rest of reference-comparison.md. Before building on CachyOS: the bundle, then `git fetch

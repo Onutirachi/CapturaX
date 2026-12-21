@@ -1,7 +1,7 @@
 // The page's screens (src/screens.ts), on the compiled module.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { screen, start, step, view } from "../dist/screens.js";
+import { leavesVideoFullscreen, screen, start, step, view } from "../dist/screens.js";
 
 const state = (s) => ({ kind: "state", state: s });
 
@@ -104,4 +104,11 @@ test("a frame once shown stays under the later screens", () => {
   const model = [state("live"), { kind: "playing" }, state("restarting")].reduce(step, start);
   assert.equal(model.frame, true);
   assert.equal(view(screen(model), model.frame).video, "last");
+});
+
+test("the iPhone's video fullscreen ends where the video hides, and stays over the last frame", () => {
+  const screens = ["connecting", "playing", "minimized", "restarting", "full", "password", "ended", "elsewhere", "unsupported"];
+  const leaves = screens.filter((s) => leavesVideoFullscreen(view(s, true)));
+  assert.deepEqual(leaves, ["full", "password", "ended", "elsewhere", "unsupported"]);
+  assert.equal(leavesVideoFullscreen(view("connecting", false)), true);
 });

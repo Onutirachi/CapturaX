@@ -13,7 +13,16 @@ import { askKey, needsPassword } from "./key.js";
 import { loadTexts, pickLanguage, text, type Texts } from "./lang.js";
 import { fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
-import { screen, start, step, view, type Input, type Model, type ServerState } from "./screens.js";
+import {
+  leavesVideoFullscreen,
+  screen,
+  start,
+  step,
+  view,
+  type Input,
+  type Model,
+  type ServerState,
+} from "./screens.js";
 import type { Settings } from "./settings.js";
 import { keep, stored } from "./store.js";
 import { startTabs, yields, type Claim } from "./tabs.js";
@@ -71,13 +80,23 @@ function translate(): void {
   }
 }
 
+/** The iPhone's video fullscreen (Safari only). */
+interface WebkitVideo extends HTMLVideoElement {
+  readonly webkitDisplayingFullscreen?: boolean;
+  webkitExitFullscreen?: () => void;
+}
+
 /** Draws the current screen. */
 function draw(): void {
   const current = screen(model);
   const shown = view(current, model.frame);
   document.body.dataset.screen = current;
   document.body.dataset.video = shown.video;
-  element<HTMLVideoElement>("video").hidden = shown.video === "hidden";
+  const video = element<WebkitVideo>("video");
+  if (leavesVideoFullscreen(shown) && video.webkitDisplayingFullscreen === true) {
+    video.webkitExitFullscreen?.();
+  }
+  video.hidden = shown.video === "hidden";
   element("spinner").hidden = !shown.spinner;
   const message = element("message");
   message.hidden = shown.message === null;

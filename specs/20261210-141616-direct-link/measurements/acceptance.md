@@ -850,11 +850,12 @@ measured its delay. Two findings, both of the iPhone's Safari:
 - **Fullscreen is iOS's own player.** Safari on the iPhone has no element fullscreen (the iPad has it), so the page
   falls back to `webkitEnterFullscreen` on the video (viewer/src/controls.ts): the video alone, without the ambient
   light or the page's screens. When the live ends there, the last frame stays frozen until the viewer leaves
-  fullscreen, and only then shows "Live ended". New task T095.
+  fullscreen, and only then shows "Live ended". Fixed by T095: the page leaves the video's fullscreen whenever it
+  hides the video; checked by the maintainer in iDroid (Stop in fullscreen: out of it, "Live ended" shown).
 - **Bars in the theme's color above and below the page.** The status bar's strip and Safari's toolbar strip are
   painted in the theme's background (light gray in the light theme, dark in the dark one), and the ambient light does
   not reach them, cutting the page's immersion (`clips/t052/idroid-wifi-hls-*.jpg`). The page's viewport has no
-  `viewport-fit=cover`. New task T096, research first.
+  `viewport-fit=cover`. Moved to the UI review (docs/roadmap.md #17, maintainer, 2026-12-21).
 
 ## US2 on CachyOS through the portal (T052, 2026-12-21)
 

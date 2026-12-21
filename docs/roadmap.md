@@ -371,6 +371,12 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   logo and what follows it) blurred and stretched over the whole window; nothing else is affected
   (maintainer's screenshot, maximized on Windows, 2026-12-15). Not investigated; it looks like a
   frame drawn at the minimized window's tiny size and stretched until the next one.
+- Viewer page on the iPhone's Safari: the status bar's strip and the toolbar's strip are painted in the
+  theme's background, and the ambient light does not reach them, which cuts the page's immersion (seen
+  under iDroid, direct link measurements/acceptance.md "Safari on iOS 27.2 under iDroid", screenshots
+  `clips/t052/idroid-wifi-hls-*.jpg`). Research first how video pages fill the iPhone's safe areas
+  (`viewport-fit=cover`, `env(safe-area-inset-*)`, `theme-color`, Safari's toolbar tint) (maintainer,
+  2026-12-21).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the

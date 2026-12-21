@@ -132,6 +132,13 @@ export interface View {
   readonly elsewhere: boolean;
 }
 
+/** Whether the video's own fullscreen (the iPhone's, which has no element fullscreen) must end: it
+    shows the video alone, so a screen that hides the video ("Live ended", the password...) would be
+    a frozen frame there; over the last frame (minimized, restarting) it stays (FR-027). */
+export function leavesVideoFullscreen(shown: View): boolean {
+  return shown.video === "hidden";
+}
+
 /** What `screen` shows; `frame` is whether a frame was ever shown. */
 export function view(screen: Screen, frame: boolean): View {
   const last = frame ? "last" : "hidden";

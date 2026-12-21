@@ -591,7 +591,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
   streamer chooses nothing for the viewer.
 - **FR-027**: The page MUST look and behave as the app (the approved mockup page): a left dock
   (12 px from the edge, centered, 48 px buttons with the app's hover, press and toggled looks)
-  holding **Fullscreen** (also by double click), **Ambient light** with its intensity, **Volume**
+  holding **Fullscreen** (also by double click; on an iPhone, which has no element fullscreen, the
+  video's own, which the page leaves by itself whenever it hides the video, as at "Live ended"), **Ambient light** with its intensity, **Volume**
   with mute (where the browser cannot set the volume, as on an iPhone, the button only mutes, with
   no popover), and **Settings**; the two sliders in the app's popover beside the dock (as tall as the
   button, opening after 300 ms of hover and closing 400 ms after the pointer leaves the button and
