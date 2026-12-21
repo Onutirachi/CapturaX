@@ -795,7 +795,7 @@ faster than the picture; the absolute figures mix fixed delays, only the change 
   adds, which is nothing measurable.** The Windows drift (−0.8 ms a minute, the follower at +26 ppm) is the
   same card.
 
-## Browsers and the page's look (T077, SC-009, 2026-12-16 by the agent, 2026-12-21; the iPhone left)
+## Browsers and the page's look (T077, SC-009, 2026-12-16 by the agent, 2026-12-21)
 
 The live: the app on CachyOS (simulated 1080p60 device, a tone in System, NVENC). Headless browsers with
 no autoplay flag, through an SSH tunnel from Windows, on simulated mouse clicks (`target/t077/page.mjs`):
@@ -809,7 +809,7 @@ no autoplay flag, through an SSH tunnel from Windows, on simulated mouse clicks 
 | Chrome 159, CachyOS (2026-12-21) | yes | yes | 60 fps |
 | Edge 159, CachyOS (2026-12-21) | yes | yes | 60 to 61 fps |
 | Chrome, Android phone (2026-12-21) | yes | yes, heard | the 5G could not keep up with 6 Mbps |
-| Safari on the iPhone | not run | | |
+| Safari, iOS 27.2 under iDroid (2026-12-21) | yes | yes, heard | about 28 fps (iDroid's own limit) |
 
 "Sound" is the level of the page's own audio track with the element unmuted, not heard by anyone.
 
@@ -838,6 +838,43 @@ plan (latency.md), on mobile data through the public address: the page plays, th
 volume and mute, fullscreen upright and sideways, the settings in both themes and languages with nothing cut, the
 password screen and the password, and "Live ended" at Stop all work. The 5G (1.6 to 7 Mbps, T062) could not keep
 up with the live's 6 Mbps at 1080p60: the server skipped 21 times, all the phone's; not a fault of the page.
+
+**Safari on iOS 27.2 under iDroid (2026-12-21, by the maintainer)**: no iPhone was at hand, so the unmodified iOS ran
+inside [iDroid](https://github.com/tiann/iDroid) on a Xiaomi 12 Pro (Snapdragon 8 Gen 1), on Wi-Fi, during T052
+(latency.md "SC-004"). The page plays through `ManagedMediaSource` and, with `?hls`, Safari's own HLS; the password
+screen and the password, the sound after the speaker, both themes, fullscreen upright and sideways, and "Live ended" at
+Stop all work. iDroid decodes about 28 of the 60 frames a second and stalls often: smoothness and delay there are
+iDroid's, not an iPhone's. The real iPhone played the app's live in T043 part 1 (sound, fullscreen) and the spike
+measured its delay. Two findings, both of the iPhone's Safari:
+
+- **Fullscreen is iOS's own player.** Safari on the iPhone has no element fullscreen (the iPad has it), so the page
+  falls back to `webkitEnterFullscreen` on the video (viewer/src/controls.ts): the video alone, without the ambient
+  light or the page's screens. When the live ends there, the last frame stays frozen until the viewer leaves
+  fullscreen, and only then shows "Live ended". New task T095.
+- **Bars in the theme's color above and below the page.** The status bar's strip and Safari's toolbar strip are
+  painted in the theme's background (light gray in the light theme, dark in the dark one), and the ambient light does
+  not reach them, cutting the page's immersion (`clips/t052/idroid-wifi-hls-*.jpg`). The page's viewport has no
+  `viewport-fit=cover`. New task T096, research first.
+
+## US2 on CachyOS through the portal (T052, 2026-12-21)
+
+The app in the CachyOS clone with `CAPTURAX_LIVE_DEBUG=1`, a Chrome window showing the clock page, two test tones
+playing into a null sink (`~/capx/t049.sh` `tones_start`). The maintainer opened **Source**, which shows **Devices**
+and **Screen or window** (scenario 1), picked the window in KDE's picker, left System on and went live. Then the agent,
+with one headless Chrome viewer on the PC (`target/t052/us2.mjs`, the page's state every 0.5 s and a screenshot every
+5 s) and KWin scripts: minimized the window at 16:13:59, restored it at 16:14:12, closed it at 16:14:24.
+
+- **Sound (scenario 3)**: the page's audio track carried System's tones (level 0.37) the whole live. The exclusion of an
+  app is T049's (CachyOS, 2026-12-14); the microphone was not in this run (T051 on Windows).
+- **Closed (scenario 2)**: the portal ends the cast ("screencast: the system stopped the sharing"); the app ended the
+  live with **Sharing stopped** in 4 ms and the page showed "Live ended" at 16:14:24.769, 0.4 s after the close.
+- **Minimized (scenario 2): not as written.** The page never showed "Window minimized": KWin goes on casting a
+  minimized window's content, and the clock kept running in the live for the 12 s it was minimized
+  (`clips/t052/cachy/us2/020.png`, 16:14:06). The portal tells the app nothing of a window's state, so on Linux the app
+  cannot tell a minimized window (recording SC-007 is not applicable there for the same reason). The viewers see the
+  window itself, which is more than FR-007 asks. Accepted by the maintainer: FR-007 and US2's scenario 2 now say
+  so for Linux (spec Clarifications 2026-12-21).
+- `[live]` lines: `src=portal`, 300 frames pushed each 5 s, `repeated=0`, `tapdrop=0`, `skips=0`.
 
 ## The app at 640 × 360 (T077, 2026-12-16, by the agent on CachyOS)
 

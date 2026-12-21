@@ -7,10 +7,29 @@ The old session notes are in [handoff-history.md](handoff-history.md): search it
 
 ## State
 
-User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Nothing is pushed. Open tasks: T052, T077 (the
-iPhone), T078; T089 is an idea, not approved.
+**All five User Stories are complete** (T052 done 2026-12-21). Nothing is pushed. Open tasks: T095 and T096 (the
+iPhone's Safari, approved), T077 (closes after them), T078; T089 is an idea, not approved.
 
-## Last session (2026-12-21, T094: the live's sound drifting)
+## Last session (2026-12-21, T052 and T077's iOS)
+
+- **No iPhone at hand**: iOS 27.2 ran under [iDroid](https://github.com/tiann/iDroid) on the maintainer's Xiaomi 12
+  Pro (maintainer's choice). It is right for Safari's behaviour, not for delay or smoothness: it shows about 28 of
+  60 frames a second. T052 and T077 say so; the real iPhone's delay stays the spike's (live-delay.md).
+- **SC-004 passes** (latency.md "SC-004"): continuous 0.41 to 0.89 s on every real viewer (CachyOS PC, the S23 FE on
+  Wi-Fi and on 5G at 2 Mbps, the portal on CachyOS), HLS 3.3 to 4.5 s. The S23 used the public address on Wi-Fi too.
+- **US2 on CachyOS through the portal** (acceptance.md): sound, closed window ("Sharing stopped", page "Live ended" in
+  0.4 s). A minimized window keeps casting under KWin and the portal gives no window state: accepted, FR-007 and US2
+  scenario 2 amended (spec Clarifications 2026-12-21).
+- **iOS findings → T095, T096** (acceptance.md "Safari on iOS 27.2 under iDroid"): (1) in iOS's own fullscreen
+  (`webkitEnterFullscreen`; the iPhone has no element fullscreen, so no ambient light there, accepted) the live's end
+  leaves the last frame frozen: leave that fullscreen at "Live ended"; (2) Safari paints the status bar and toolbar
+  strips in the theme's background, the ambient light not reaching them: research first (`viewport-fit=cover`, safe
+  areas, `theme-color`). The maintainer checks both in iDroid.
+- Scripts in `target/t052/` (clock.html, lan.mjs, us2.mjs; copies on CachyOS in `~/capx/`); screenshots in
+  `clips/t052/` (not in git). Windows: the app's `[live]` restored to source screen; CachyOS: its `[live]` set back to
+  the device, the portal token cleared, app, tones and the clock window stopped.
+
+## Session before (2026-12-21, T094: the live's sound drifting)
 
 - **The cause is the card, not CapturaX** (research R22, measurements/acceptance.md "The cause is the card"). It
   holds its sound before sending it and the hold shrinks by about 2 ms a minute (the sound less and less
@@ -27,7 +46,7 @@ iPhone), T078; T089 is an idea, not approved.
   adds. The maintainer accepted it: **T076 is done** (both systems).
 - Left on CachyOS: the clone clean at 05cfa31, mpv stopped; `~/capx/t094/` (probe output, `g1.mkv`).
 
-## Session before (2026-12-21, T076's CachyOS half)
+## Earlier (2026-12-21, T076's CachyOS half)
 
 - The ezcap is now **inside the CachyOS PC**. Its HDMI input is the PC's own HDMI output and its passthrough feeds
   the monitor, which so runs at 1920x1080@60 (the card's EDID). No PS5 (maintainer's choice).
@@ -79,7 +98,7 @@ For the maintainer:
   2304×1536), and at 480p in 5 fps (`live::open_mode`, `stream_panel::largest_mode`, FR-010).
 - T089: the page remembers the viewer's sound. Needs their go and a change to FR-027.
 - `spike/live-delay` (worktree `D:\Arquivos\Projetos\CapturaX-spike`, uncommitted changes): commit for
-  reference or drop. T052 may use its `clock.html`.
+  reference or drop (T052 used a copy of its `clock.html`, `target/t052/`).
 - Windows firewall rules left by probes, can be deleted: `p3-listen.exe`,
   `capturax_platform-bea850e794675892.exe`.
 
@@ -149,9 +168,9 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R22). The
 
 1. Every test (T052, T076, T077, the CachyOS part and the iPhone included) runs before the merge; none is
    left pending (maintainer, 2026-12-17).
-2. T077: the iPhone when it is available, with T052 (look also at the key frames'
-   quality, T087, and the delay: a chunk may take one frame more than 100 ms). Chrome and Edge on Linux
-   are done (2026-12-21).
+2. T095 (leave iOS's fullscreen at "Live ended"), then T096 (research first, then FR-027 if the look changes); the
+   maintainer checks both in iDroid, which closes T077. T087's key frames were not judged on the phones (iDroid
+   stalls).
 3. T078, then the pull request. The hardening spec (its own branch, from this one) merges after it and holds
    the rest of reference-comparison.md. Before building on CachyOS: the bundle, then `git fetch
    /tmp/capturax.bundle feat/20261210-141616-direct-link` and `git reset --hard FETCH_HEAD`.

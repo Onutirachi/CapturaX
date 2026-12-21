@@ -194,3 +194,53 @@ by hand (`--regions`, Chrome's area and its copy in the preview), `tools/latency
 
 **The live adds +0.3 ms: pass.** The spread is near zero because the loop locks the phase; the value itself is
 that start's phase, not comparable with the PS5's 29.7 ms on Windows.
+
+## Windows (RTX 5070 Ti, Windows 11), 2026-12-21: SC-004, the viewer's delay (T052)
+
+Release build at fbd4669, started with `CAPTURAX_LIVE_DEBUG=1`. The source: an Edge window showing the PC's clock
+in local time (`target/t052/clock.html`, 1280 × 760) chosen in **Source → Windows**; `nvh264enc` at 20 Mbps
+(2 Mbps for the 5G runs), no sound playing. Each viewer opened the page with `?debug` (the continuous stream) or
+`?debug&hls` (the fallback forced); each screenshot holds the overlay's PC time (synced over `/api/time`) and the
+clock inside the video, and their difference is the delay from the PC's screen to the viewer's. The PC on the local
+network is headless Chrome 159 on CachyOS (`target/t052/lan.mjs`, run over SSH); the phones are the maintainer's.
+Screenshots in `clips/t052/` (not in git).
+
+| Viewer | Network | Path | Delay (each screenshot) | Plays in |
+|---|---|---|---|---|
+| Chrome 159, CachyOS PC | local network | continuous | 0.509, 0.514, 0.516 s | 0.58 s |
+| Chrome 159, CachyOS PC | local network | HLS | 3.293, 3.294, 3.289 s | 0.53 s |
+| Chrome, Galaxy S23 FE | Wi-Fi (public address, the router's loopback) | continuous | 0.506, 0.506, 0.534, 0.459, 0.409, 0.449 s | |
+| Chrome, Galaxy S23 FE | Wi-Fi (public address) | HLS | 4.142, 4.142, 4.113 s | |
+| Chrome, Galaxy S23 FE | 5G, 2 Mbps | continuous | 0.624, 0.595, 0.650, 0.885, 0.584, 0.734 s | |
+| Chrome, Galaxy S23 FE | 5G, 2 Mbps | HLS | 4.441, 4.425, 4.457 s | |
+| Safari, iOS 27.2 under iDroid (Xiaomi 12 Pro) | Wi-Fi (local address) | continuous | 1.741, 1.343, 1.093 s | |
+| Safari, iOS 27.2 under iDroid | Wi-Fi (local address) | HLS | 6.414, 6.577, 6.560 s | |
+
+Result: **pass** on every real device: the continuous stream at most 0.89 s (the 5G's worst), the fallback at most
+4.46 s, plays within 0.6 s. The phone's 5G (T062: 1.6 to 7 Mbps) had small stalls even at 2 Mbps; the delay stayed
+under 1 s.
+
+- **iOS under iDroid is not a measure of an iPhone.** iDroid runs the unmodified iOS on an Android phone, its Metal
+  translated to Vulkan ([tiann/iDroid](https://github.com/tiann/iDroid)): it showed about 28 of the live's 60 frames
+  a second (242 frames in 8.5 s) and the video stalled often. The page kept its usual 0.27 to 0.30 s ahead of the
+  playhead, so the delay beyond the local PC's 0.5 s is iDroid's decoding and drawing. Its HLS held 2.7 to 3.8 s
+  ahead (Chrome 1.5 to 2.8). The real iPhone's delay is the spike's (iPhone 12, iOS 27.2: 0.51 s continuous and
+  about 4 s HLS, on Wi-Fi and 5G, [live-delay.md](live-delay.md)), the same transport.
+- Six of the S23's screenshots were taken with `?debug&hsl` (a typo): the page stayed on the continuous stream (0.26
+  to 0.67 s ahead, rate 1.08 at times), counted as such above; the HLS runs were repeated with `?hls`. Three iDroid
+  screenshots with the same typo are left out.
+- Chrome on Linux and Android has its own HLS (`canPlayType("application/vnd.apple.mpegurl")`), so `?hls` plays there.
+
+### CachyOS, the portal's window (T052, 2026-12-21)
+
+The same build in the CachyOS clone (05cfa31, the code unchanged since), `CAPTURAX_LIVE_DEBUG=1`; the clock page in a
+Chrome window, picked by the maintainer in KDE's picker (**Source → Screen or window**, a window); the portal's cast
+1280 × 788 at 60 fps, `nvh264enc`, automatic bitrate (6 000 kbps). The viewer is headless Chrome 159 on the same PC
+(`lan.mjs` at 127.0.0.1).
+
+| Path | Delay (each screenshot) | Plays in |
+|---|---|---|
+| continuous | 0.542, 0.541 s | 0.27 s |
+| HLS | 4.139, 4.139 s | 0.28 s |
+
+**Pass.**

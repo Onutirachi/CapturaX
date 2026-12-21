@@ -39,7 +39,7 @@ Grouped into as few sessions as possible, 5-minute runs (SC-001) and the long ru
 | SC-001 | ezcap + PS5 1080p60, live of that device, automatic bitrate, one local viewer and the phone on mobile data; windowed and fullscreen; with and without the live | `[loop]` median +0.5 ms, p95 +1 ms at most; no extra drops; glass-to-glass within spec #3 |
 | SC-002 | 30 min, 3 local viewers (browsers on the CachyOS PC and the Windows PC) | no pause > 1 s; ≥ 99% frames (`getVideoPlaybackQuality` in the debug overlay) |
 | SC-003 | the PC's HDMI into the card playing tools/latency's sync video, live of it, a viewer page filmed | ±45 ms at the start and after 30 min |
-| SC-004 | the PC clock page as a window source, `CAPTURAX_LIVE_DEBUG=1`, the viewer's `?debug` overlay; the iPhone on Wi-Fi and on 5G, a PC on the local network; an old-iOS fallback forced with `?hls` | plays within 5 s; ≤ 1 s delay; ≤ 5 s on the fallback |
+| SC-004 | the PC clock page as a window source, `CAPTURAX_LIVE_DEBUG=1`, the viewer's `?debug` overlay; a phone on Wi-Fi and on 5G (an iPhone, or iOS under iDroid for function only), a PC on the local network; an old-iOS fallback forced with `?hls` | plays within 5 s; ≤ 1 s delay; ≤ 5 s on the fallback |
 | SC-010 | recording and live of the ezcap together, 10 min | device opened once (log); both criteria met |
 
 ## 5. Network (SC-007)

@@ -206,6 +206,13 @@ Decisions taken with the maintainer before the spec, on the mockup page (D1 to D
   a window keeps the 60 a second cap. GStreamer's `d3d12screencapturesrc` caps WGC at 48 on a
   144 Hz screen and has no property for it (maintainer, 2026-12-14).
 
+### Session 2026-12-21
+
+- Q: On Linux a minimized window in the live never shows "Window minimized" (finding of T052): fix
+  it? → A: No. The portal tells the app nothing of a window's state, and KWin goes on casting a
+  minimized window's content, so viewers see the window itself. "Window minimized" is Windows';
+  on Linux what a minimized window sends is the system's (maintainer, 2026-12-21).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Go live with the capture card and share the link (Priority: P1)
@@ -260,9 +267,9 @@ a microphone, while minimizing and restoring it, then close it.
 1. **Given** Windows, **When** the user opens **Source**, **Then** **Devices**, **Screens** and
    **Windows** show as in the Record panel; on Linux **Devices** and **Screen or window** with the
    system's picker.
-2. **Given** a window is the source, **When** it is minimized, **Then** viewers see "Window
-   minimized" over its last frame until it is restored; when it is closed, the live ends with its
-   notice.
+2. **Given** a window is the source, **When** it is minimized on Windows, **Then** viewers see
+   "Window minimized" over its last frame until it is restored (on Linux they see what the system
+   sends: KWin goes on casting the window); when it is closed, the live ends with its notice.
 3. **Given** System is on with Discord switched off, **When** a viewer listens, **Then** they hear
    the game and the microphone and never Discord.
 
@@ -427,7 +434,8 @@ shown, use the popover; give the live screenshot key the preview's key and press
 - **FR-007**: **Source** MUST offer what the Record panel's offers (recording FR-006 to FR-013a):
   the tabs **Devices**, **Screens**, **Windows** on Windows and **Devices**, **Screen or window**
   (the system's picker) on Linux, the same rows and cards, a window without its frame and with the
-  cursor, a minimized window keeping its last frame (viewers see "Window minimized"), a closed
+  cursor, a minimized window keeping its last frame (viewers see "Window minimized"; on Windows: on
+  Linux the portal gives no window state and the live shows what the system sends), a closed
   window ending the live, a device or screen that disappears keeping the last frame and resuming.
   Its choice is the live's own, remembered across restarts like Record's (recording FR-014).
 - **FR-008**: A source used by the preview, the recording and the live at once MUST be captured
