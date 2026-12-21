@@ -666,6 +666,76 @@ memory (a 1080p144 copy each way costs the latency the live avoids).
 second); `cargo run -p capturax-capture --example new_pictures -- <file>` (new pictures a second
 in a recording or a headless viewer's file; T048's file reads 47.8).
 
+## R22. The live's sound drifting from its picture (T094)
+
+**Context**: T076 on CachyOS (measurements/acceptance.md "The long run on CachyOS"): in the stream as
+sent, beep minus flash went +25.9 → −21.4 ms and −31.2 → −77.0 ms in two 30-minute lives of the ezcap
+(about −1.6 ms a minute; Windows −0.8), and the recording of the same capture seemed to drift the other
+way.
+
+**Where each output takes its clocks** (the live and the recording are the same `record::pipeline`):
+
+- Picture: each frame's `captured` is its age on the capture pipeline's clock taken off `Instant::now`
+  (`capture::frame::captured_at`); the feeder (`record/src/feeder.rs`) stamps it on the output's slot
+  grid, whose phase follows the source, so a stamp is off its capture by at most 5/8 of a frame (a
+  sawtooth of ±10.4 ms at 60 fps, one repeat or drop at each wrap).
+- Sound: each packet's `captured` (Linux: `pw_time.now − delay`, `platform/src/linux/pipewire.rs`;
+  Windows: the QPC position of `GetBuffer`); the follower (`audio/src/follower.rs`, recording R2)
+  fits the device's rate to those times and stamps its 48 kHz output by sample count from the first
+  packet; `app/src/sound/tap.rs` keeps the track continuous from the zero. Neither the live's
+  chunker nor its server rewrites a time.
+
+**Findings** (2026-12-21, CachyOS, the ezcap inside it fed by its own HDMI, mpv playing the sync video):
+
+1. The saved streams start on a key frame of the live's grid, so a flash's or a beep's phase within
+   the second is kept from the first window to the last. In both lives the flash moved −8 ms in
+   29 min (inside the feeder's sawtooth) and the **beep −55 and −54 ms**: the picture's delay stays
+   the same, the sound's delay shrinks. (Nothing comes before the game makes it: both are late, and a
+   negative beep minus flash means only that the sound got through the card faster than the picture.
+   The absolute figures mix fixed delays, the source's and the card's; only the change is reliable.) The recording's +14 ms in 10 min fits within the sawtooth (its files
+   were cut, so their phases are lost): it is not a drift the other way.
+2. The two lives were one drift: the first ended at −21.4 ms and the second began 4 min later at
+   −31.2 ms, which −2 ms a minute gives. Where a live starts is where the card is at that moment.
+3. A probe on the platform's own audio session (`target/t094/t094_probe.rs`, not in git; the app
+   closed): per beep, its time by arrival (the callback's `Instant::now`), by `captured`, and after
+   the follower. 5 min: **arrival −2.07 ms a minute** (−34 ppm, residual 0.01 ms), `captured`
+   identical (4.0 ms before arrival throughout), the follower −2.35 (still settling: its ratio rose
+   to +45 ppm). The card delivers 48 002.1 frames a second by the PC's clock (+44 ppm). Our times
+   follow the samples exactly; the samples themselves come less and less late.
+4. PipeWire does not resample the card: its ALSA input drives the graph (`pw-top`: the ezcap is the
+   driver, the output follows). The +44 ppm is the card's own audio clock (its sound is a USB audio
+   device on a USB controller on the card itself), faster than the HDMI sound it carries: the sound
+   the card holds before sending it shrinks by about 2 ms a minute.
+5. **Without CapturaX**: `gst-launch-1.0` with `v4l2src` and `pipewiresrc provide-clock=false` into
+   Matroska for 5 min (`target/t094/g1.mkv`): flash −0.04 ms a minute, **beep −2.37 ms a minute**;
+   beep minus flash +61.8 → +53.9 ms. The same drift.
+6. **Whether the card corrects itself**: never seen while watching (T076's 63 min, today's 5 + 5 min:
+   no step; the probe's residual 0.01 ms). Closing the app and stopping mpv for 2 min between T076's
+   lives did not reset it (the drift went on, finding 2). But GStreamer's open some 40 min after the
+   last live read +61.8 ms where the drift predicted far below −77 (the paths differ by fixed delays,
+   not by 140 ms or more): the hold was restored at some point in that idle time, cause and moment
+   unknown. It must happen at the latest when the hold runs out, since the sound cannot come before
+   the game makes it.
+
+**How others handle it**: OBS stamps a capture's audio by its arrival too (smoothing only jitter
+under a threshold, `TS_SMOOTHING_THRESHOLD` in libobs), so it shows the same; its forum has many
+threads of capture cards whose sound slowly leaves the picture, with no fix inside OBS: users take
+the sound from elsewhere or make another interface the clock master
+([OBS forum: capture card audio drift](https://obsproject.com/forum/threads/capture-card-audio-drift.170654/),
+[gradually falls out of sync](https://obsproject.com/forum/threads/capture-card-audio-gradually-falls-out-of-sync.165692),
+[AVerMedia GC573](https://obsproject.com/forum/threads/capture-card-audio-slowly-desyncs-over-time-avermedia-gc573.110513/),
+[libobs commit 7b8793f](https://git.minetest.io/jp9000/obs-studio/src/commit/7b8793f6c3dec005cd537454f8521ec3ce3d1d60)).
+GStreamer's `audiobasesrc` `slave-method` (skew, re-timestamp) also follows the device against the
+pipeline clock; none can tell that the device's delay is shrinking
+([gstreamer#2681](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/2681)).
+
+**Decision**: nothing changes in CapturaX. The fault is the card's (proved without the app, finding
+5), and the maintainer's rule is not to compensate a fault outside CapturaX (2026-12-03 for SC-003,
+2026-12-09). The only way to undo it would be to stamp the paired input by the video's clock instead
+of its arrival, which assumes the card's sound is locked to its picture and breaks on its slips
+(unknown here, finding 6). SC-003 is
+judged on what CapturaX adds: our times follow the card's samples within 0.01 ms (finding 3).
+
 ## Probes (first tasks)
 
 | Probe | Checks | Blocks |

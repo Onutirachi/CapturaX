@@ -774,6 +774,27 @@ same drift (−1.6 ms a minute) from another starting point (each live starts el
 where they start varies by some 60 ms. To find the cause before the merge: how OBS and GStreamer keep a long
 capture's sound and picture in step, and why the recording drifts the other way.
 
+**The cause is the card (T094, 2026-12-21, research R22).** The card holds its sound a little before sending
+it, and that hold shrinks by about 2 ms a minute, while its picture's delay stays the same. The sound is never
+ahead of the game: it is less and less late. ("Sound first" above means only that it got through the card
+faster than the picture; the absolute figures mix fixed delays, only the change is reliable.)
+
+| Measured | Picture | Sound |
+|---|---|---|
+| The two lives' saved streams, 29 min (phase within the second) | −8 ms | −55 and −54 ms |
+| The card's sound as it arrives, the app closed (`t094_probe`), 5 min | — | −2.07 ms a minute |
+| GStreamer alone, without CapturaX (`g1.mkv`), 5 min | −0.04 ms a minute | −2.37 ms a minute |
+
+- CapturaX's times follow the card's sound to within 0.01 ms; the card sends 48 002 samples a second where
+  its HDMI sound has 48 000, which empties its hold.
+- The card restoring its hold was never seen while watching; closing the app and mpv for 2 min did not do
+  it. It happened at some point in the 40 idle minutes before the GStreamer run (+61.8 ms there).
+- The second live began where the first ended, less the 4 minutes between them: one drift, not a new start.
+- The recording did not drift the other way: its +14 ms fits within the picture's ±10 ms steps.
+- Nothing changes in CapturaX (the rule for faults outside it). **SC-003 on CachyOS: judged on what CapturaX
+  adds, which is nothing measurable.** The Windows drift (−0.8 ms a minute, the follower at +26 ppm) is the
+  same card.
+
 ## Browsers and the page's look (T077, SC-009, 2026-12-16 by the agent, 2026-12-21; the iPhone left)
 
 The live: the app on CachyOS (simulated 1080p60 device, a tone in System, NVENC). Headless browsers with

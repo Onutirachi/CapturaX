@@ -7,11 +7,27 @@ The old session notes are in [handoff-history.md](handoff-history.md): search it
 
 ## State
 
-User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Nothing is pushed. Open tasks: T052, T076
-(only SC-003 on CachyOS, after T094), **T094 (the live's sound drifts on CachyOS: SC-003 fails)**, T077 (the
+User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Nothing is pushed. Open tasks: T052, T077 (the
 iPhone), T078; T089 is an idea, not approved.
 
-## Last session (2026-12-21, T076's CachyOS half)
+## Last session (2026-12-21, T094: the live's sound drifting)
+
+- **The cause is the card, not CapturaX** (research R22, measurements/acceptance.md "The cause is the card"). It
+  holds its sound before sending it and the hold shrinks by about 2 ms a minute (the sound less and less
+  late, never ahead of the game), while its picture's delay stays the same: the same with
+  GStreamer alone (`target/t094/g1.mkv`: beep −2.37 ms a minute, flash −0.04). The card's audio drives the
+  PipeWire graph at 48 002 samples a second (its own clock, +44 ppm); our `captured` and follower follow the
+  samples within 0.01 ms (`target/t094/t094_probe.rs` and `p1.txt`, the probe not in git; it was built in the
+  CachyOS clone and removed after).
+- The two T076 lives were one drift (the second began where the first ended, less 4 min), even with the app
+  and mpv closed for 2 min between them. The card restored its hold some time in the next 40 idle minutes
+  (unseen; research R22 finding 6). The recording's
+  "other way" was the feeder's ±10 ms picture steps.
+- Nothing to fix (the rule for faults outside CapturaX). T094 done; SC-003 on CachyOS judged on what CapturaX
+  adds. The maintainer accepted it: **T076 is done** (both systems).
+- Left on CachyOS: the clone clean at 05cfa31, mpv stopped; `~/capx/t094/` (probe output, `g1.mkv`).
+
+## Session before (2026-12-21, T076's CachyOS half)
 
 - The ezcap is now **inside the CachyOS PC**. Its HDMI input is the PC's own HDMI output and its passthrough feeds
   the monitor, which so runs at 1920x1080@60 (the card's EDID). No PS5 (maintainer's choice).
@@ -29,7 +45,7 @@ iPhone), T078; T089 is an idea, not approved.
   rule deleted. Kept for T094: the test recording `~/Vídeos/CapturaX/CapturaX 2026-12-21 12-45-17.mp4` (970 MB)
   and the saved streams in `~/capx/t076l/` (copies in `target/t076l/`); clips `clips/t076-l-g2g-*.mp4`.
 
-## Session before (2026-12-21, T077: Chrome and Edge on CachyOS)
+## Earlier (2026-12-21, T077: Chrome and Edge on CachyOS)
 
 - Chrome 159 and Edge 159 installed on CachyOS from the AUR (maintainer's ok); the CachyOS clone updated to 05cfa31
   and built. Both pass: play, sound after the speaker, both themes and languages, nothing cut at the four sizes
@@ -85,7 +101,7 @@ Firefox, Safari or a phone.
 
 ## Decisions and why
 
-The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The ones easy to undo by mistake:
+The full reasons are in spec.md "Clarifications" and research.md (R1–R22). The ones easy to undo by mistake:
 
 - **`isofmp4mux`, not `mp4mux`**: `mp4mux streamable` writes one `moof` per track (R2).
 - **Encoder GOP of 2 s, a key frame each second asked by the muxer**: at 1 s, x264 doubles them (R3).
@@ -110,7 +126,7 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
 
 - The ezcap is an internal card (Windows lists it as USB): never ask to unplug it. **Since 2026-12-21 it is
   inside the CachyOS PC**, fed by that PC's own HDMI (its passthrough to the monitor). Before it moves back to
-  Windows, finish every CachyOS check that needs it (T094's SC-003 there included).
+  Windows, finish every CachyOS check that needs it (none left after T094 unless the maintainer asks one).
 - Build with `cargo build --release`: a plain `cargo build` leaves the old release in place.
 - `capturax.log` turns over at 1 MB with one backup: after a long run or a retry loop look in
   `capturax.log.1` too.
@@ -136,15 +152,10 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
 2. T077: the iPhone when it is available, with T052 (look also at the key frames'
    quality, T087, and the delay: a chunk may take one frame more than 100 ms). Chrome and Edge on Linux
    are done (2026-12-21).
-3. **T094 next**, while the ezcap is in CachyOS: why the live's sound drifts from its picture (−1.6 ms a minute)
-   and the recording's the other way. Diagnosis (where each output takes its sound's and picture's clocks; the
-   Windows half drifted −0.8 ms a minute too) and research (OBS, GStreamer) in research.md, the maintainer's go,
-   then the fix and SC-003 again on CachyOS (`target/t076l/run-f.sh` and `target/t076/part.py` on the saved
-   streams), then on Windows once the card moves back. That closes T076.
-4. T078, then the pull request. The hardening spec (its own branch, from this one) merges after it and holds
+3. T078, then the pull request. The hardening spec (its own branch, from this one) merges after it and holds
    the rest of reference-comparison.md. Before building on CachyOS: the bundle, then `git fetch
    /tmp/capturax.bundle feat/20261210-141616-direct-link` and `git reset --hard FETCH_HEAD`.
-5. After this spec, asked by the maintainer (2026-12-17): a spec for the code's structure. Other people will
+4. After this spec, asked by the maintainer (2026-12-17): a spec for the code's structure. Other people will
    run the app on their PCs and networks: it must be complete, reliable and stable, without duplicates,
    workarounds or dead code. Their direction: `App` becomes a thin router and each feature (preview, audio,
    recording, live, screenshot, hotkeys, tray) owns its state and follows `handle(event) -> Vec<Command>`,
@@ -154,7 +165,7 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
    encoding, the live's server and page, the platform code) and searches how similar open source programs
    and the systems' own APIs do it: is ours correct, is there a more robust one? Findings with their
    sources go in research.md (maintainer, 2026-12-17; the same for the reviews in the specs after it).
-6. Also asked by the maintainer (2026-12-17): a working design system (tokens, reusable elements, rules), since each
+5. Also asked by the maintainer (2026-12-17): a working design system (tokens, reusable elements, rules), since each
    new panel brings its own one-off pieces. Recommended: its own spec, before the fixes of roadmap #17, which
    then use it. Counted that day in app/ui: one `Select` (12 uses, fine); buttons in `ActionButton`,
    `IconButton` (its `text` makes it a text button too), `AddButton`, `WindowButton`; four text fields written
