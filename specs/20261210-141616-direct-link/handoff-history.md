@@ -34,6 +34,20 @@ T054 (the client and the fake router), T055 (the live's router openings), T056 (
 viewers behind one router), T091 (one tab per browser) and T060 (port held by another program) are done. T052 waits for the iPhone (not available on
 2026-12-15). T061 (the server probe) is done on both systems. T062 (the maintainer's network) is done: **US3 is complete**; US2 still waits for T052 (iPhone). US4 started: T063 (pending changes, pure) is done; T064 (Apply in the streamer) is done; T065 (the dots and Apply in the panel) is done; T066 (the port locked during a live) is done; T067 (two viewers on Windows, SC-005) passed: **US4 is complete**. US5 started: T068 (the Live keys) T069 (the dock's popover), T070 (the tray), T071 (the taskbar) and T072 (the live screenshot) are done; T073 (US5's scenarios) passed on both systems: **US5 is complete**. T074 (edge cases) is done, its two Windows checks left to T077. T075 (docs) is done. T076 (the long runs): the Windows half passed; its CachyOS half waits for the ezcap there. T077 (browsers and look) is started: the page and the app at 640 × 360 are checked; the phones are not.
 
+## Done in the session before (2026-12-21, T077's Android phone and SC-001 on Balanced)
+
+- SC-001 again on the Balanced plan, windowed, 5 min without and with a live: +0.1 ms at the median and the
+  p95, **pass** (measurements/latency.md, `target/t076/run-r.ps1`).
+- Chrome on the maintainer's Android phone, on 5G through the public address: everything works (play, sound,
+  volume, fullscreen, settings, themes and languages, password, "Live ended"); the 5G is too slow for 6 Mbps
+  (measurements/acceptance.md "Browsers and the page's look").
+- Before the run the ezcap did not open (OBS had held it). `pnputil /restart-device` was refused ("waiting
+  for a system restart"); a disable and enable of the controller (`Disable-PnpDevice`, `Enable-PnpDevice` as
+  administrator, its instance id `PCI\VEN_1B73&DEV_1100&SUBSYS_11001B73&REV_10\6&9197FF2&0&00000011`, only the
+  ezcap under it) was run and the card opened; its output was lost, so whether it did it is not certain.
+- The settings backup had `presentation = "lowest-latency"`: the maintainer's Follow monitor was already lost
+  before this run.
+
 ## Done in this session (2026-12-16, T077 started)
 
 - The page plays in Chrome, Edge and Firefox on Windows and Firefox on CachyOS, with sound after the click; its

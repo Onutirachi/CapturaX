@@ -147,3 +147,50 @@ Before this run the ezcap did not open (OBS had held it; then Media Foundation f
 `pnputil /restart-device` on its controller was refused ("waiting for a system restart to complete an earlier
 operation"); a disable and enable of the controller as administrator was then run, and the card opened. Whether
 that brought it back is not known: the command's output was lost.
+
+## CachyOS (RTX 3050, i3-10105, KDE Plasma Wayland), 2026-12-21: SC-001, the full run with the ezcap (T076)
+
+Release build at 05cfa31, `capturax --stats`, the ezcap (now in the CachyOS PC) at 1920x1080@60. **Its source is
+the PC's own HDMI output** (maintainer's choice; no PS5): the card's input is the screen, its passthrough the
+monitor, so the preview shows the screen inside itself. The screen runs at 1920x1080@60 (the card's EDID), on the
+same clock as the card. The live: the ezcap, `nvh264enc`, automatic bitrate (6 000 kbps), System and the card's
+input in the mix. Viewers: headless Firefox 162 on the Windows PC (local network, ufw opened for 8787 from the LAN
+during the run) and, in the first live, Chrome on the maintainer's Android phone on mobile data (the router forwards
+8787 to the Windows PC; `target/t076l/relay.mjs` repeated it to CachyOS). Driven from Windows by
+`target/t076l/run-a.sh` (the Live key and F11 by ydotool, marks on the CachyOS clock), read by `loops.mjs`, the
+first 10 s of each stretch left out.
+
+| Run (UTC) | Lines | `ready_ms` median | per-second max, p95 | max | `repl` | `pres` min | `lat_ms` median |
+|---|---|---|---|---|---|---|---|
+| maximized, no live (14:47:26–14:52:16) | 290 | 0.80 | 0.8 | 1.5 | 0 | 60 | 9.9 |
+| maximized, live (14:52:43–14:57:33) | 290 | 0.90 | 1.8 | 2.2 | 0 | 60 | 10.0 |
+| fullscreen, no live (14:57:53–15:02:43) | 291 | 0.70 | 1.1 | 1.5 | 0 | 60 | 9.8 |
+| fullscreen, live (15:03:10–15:08:00) | 290 | 0.80 | 1.9 | 2.2 | 0 | 60 | 10.0 |
+
+Result: +0.1 ms at the median in both (budget 0.5); +1.0 ms maximized and +0.8 ms fullscreen at the p95 (budget
+1). Every received frame was presented, none replaced. **Pass**, the maximized p95 at the limit.
+
+- The live's lines: `tapdrop=0`, `queue=0`, 0 repeated, 1 and 0 skips. The Firefox page played 60 frames a second
+  in both lives, no gap above 43 ms. The phone was in the whole first live (2 viewers in all 58 lines); the
+  maintainer then left the page, so the second live had Firefox alone. The 5G proves only that it plays.
+- **The closed loop locks the phase.** Card and screen share one clock, so each frame arrives at the same point of
+  the refresh, and that point depends on how the app started: in fullscreen `ready_ms` read 24.7 ms in a 20 s
+  trial and 8.3 ms in another start (present waiting for the display), and 0.7 ms in this run. The simulated
+  device (its own clock) reads 1.0 ms in the same fullscreen. Within one app run the phase holds (off and live
+  read the same in every trial), so the comparison with and without the live stands; the absolute values do not
+  compare with the PS5's.
+
+### Glass to glass with and without a live, 2026-12-21 (T076)
+
+The same loop, the same app run for both clips: Chrome's `flash.html` on the left half of the screen, the preview
+window on the right half (it shows the page's copy at a third of the size); one live with the Windows Firefox as its
+viewer, then the live stopped. Filmed by the maintainer at 240 fps (stored at 30), the whole screen; regions given
+by hand (`--regions`, Chrome's area and its copy in the preview), `tools/latency/analyze.py --fps 240`.
+
+| Clip | Running | Pairs | Median | p95 |
+|---|---|---|---|---|
+| `t076-l-g2g-live.mp4` | the live, 1 viewer | 26 | 34.0 ms | 34.4 ms |
+| `t076-l-g2g-nolive.mp4` | no live | 26 | 33.7 ms | 33.9 ms |
+
+**The live adds +0.3 ms: pass.** The spread is near zero because the loop locks the phase; the value itself is
+that start's phase, not comparable with the PS5's 29.7 ms on Windows.

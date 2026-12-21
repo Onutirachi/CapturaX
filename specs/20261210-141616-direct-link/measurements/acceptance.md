@@ -713,6 +713,67 @@ what the phone, the speakers and Chrome add:
 - After 30 min the page was not filmed: the −38 ms of the stream then puts it at about −40 to −48 ms.
 - The start changes with each live: −15 ms in the long run, −35 ms in this one.
 
+## The long run on CachyOS (T076: T043's open check, SC-002, SC-003, SC-010, 2026-12-21, by the agent)
+
+The ezcap moved into the CachyOS PC; release build at 05cfa31. Its source is the PC's own HDMI output (the card's
+passthrough feeds the monitor), so no PS5. Scripts in `target/t076l/` (run-a.sh, run-b.sh, run-f.sh, relay.mjs).
+
+**T043's open check: pass.** The first opening of the panel had the ezcap as Source and its paired input
+("ezcap Live GAMER ULTRA Estéreo analógico") in the Audio list beside System. The Live key started the live in
+0.25 s (first key chunk served), 1920x1080@60, `nvh264enc`, 6 000 kbps, both sources in the mix (ratios 1.000000
+and 1.000016); no UPnP router. One viewer, headless Firefox on the PC itself: playing, 1920x1080, 60 frames a
+second; Stop ended the server.
+
+**Block B**: one live of the ezcap, `nvh264enc`, automatic bitrate (6 000 kbps), the card's input alone in the mix,
+15:45:17 to 16:15:15 UTC. Source: mpv playing `sync-game.mkv` (GTA V footage, a patch that flashes and a beep each
+second) fullscreen on the HDMI output, its sound on HDMI into the card. Viewers: Chrome, Edge and Firefox 162, all
+headless on the Windows PC (local network, ufw opened for 8787 from the LAN during the run), measured inside the
+page (`target/t076/viewer.mjs`, `pages.mjs`). A recording of the ezcap ran in the first 10 minutes.
+
+**SC-010: pass.** The device was opened once (one "opening ezcap" line in the log). The recording, H.264
+12 000 kbps: 601.7 s, `repeated=0`, `tapdrop=0`, copied into a plain MP4 in 1.6 s.
+
+**SC-002: Chrome and Edge pass; Firefox 98.49 %.**
+
+| Viewer, 1797 s | Frames shown, of 60 a second | Longest gap | Seconds without movement |
+|---|---|---|---|
+| Chrome | 107827 (100.0%) | 49 ms | 0 |
+| Edge | 107818 (100.0%) | 35 ms | 0 |
+| Firefox | 106194 (98.49%) | 203 ms | 0 |
+
+- The live's lines: `tapdrop=0`, `skips=0`, 4 repeated frames: the PC sent everything.
+- Firefox decoded every frame and dropped more and more of them as the run went on: none a minute at first, 10 to
+  30 a minute from minute 10, about 200 a minute in the last ten. On Windows (Firefox on the CachyOS PC) it showed
+  100 %. Firefox alone for 30 min: below.
+
+**SC-003: fails on CachyOS** (the second live below leaves the limit). Beep minus flash (negative: the sound
+first; limit ±45 ms):
+
+| Where | Start | After 29 min |
+|---|---|---|
+| The stream as the PC sends it (45 s saved with curl) | +25.9 ms | −21.4 ms |
+| Chrome's page, less the stream (the method's delay) | +46 ms | +47 ms |
+| Edge's page, less the stream | +44 ms | +43 ms |
+
+- The pages follow the stream at a constant distance, so the stream's figures are the page's.
+- **The sound drifts −1.6 ms a minute** (Windows: −0.8), with steps back of about one frame (Chrome at minute 6;
+  Edge at minutes 2 and 18). A live of an hour would leave the limit.
+- **The recording drifts the other way**: the same source at the same time, the Mix track at −66.0 ms in its
+  first 45 s and −52.0 ms in its last (+1.4 ms a minute). The two outputs of one capture disagree, so the source
+  (mpv) is not the cause.
+
+**Firefox alone** (`run-f.sh`: the same source and live, no recording, headless Firefox 162 on the Windows PC
+the only viewer, 16:18:20 to 16:48:17 UTC): 107744 frames shown of 107760 (**99.99 %**), longest gap 121 ms,
+none dropped in the first 24 minutes, 1 to 7 a minute after. **SC-002 passes on CachyOS**: block B's Firefox
+dropped frames because the Windows PC ran three headless browsers at once, not because of the live (the live's
+lines here too: `tapdrop=0`, `skips=0`, 5 repeated).
+
+The stream as sent in this second live: **−31.2 ms at the start, −77.0 ms after 29 min**: outside ±45 ms. The
+same drift (−1.6 ms a minute) from another starting point (each live starts elsewhere: +25.9 and −31.2 ms here,
+−15 and −35 ms on Windows). So on CachyOS the live's sound and picture drift apart by about 1.6 ms a minute, and
+where they start varies by some 60 ms. To find the cause before the merge: how OBS and GStreamer keep a long
+capture's sound and picture in step, and why the recording drifts the other way.
+
 ## Browsers and the page's look (T077, SC-009, 2026-12-16 by the agent, 2026-12-21; the iPhone left)
 
 The live: the app on CachyOS (simulated 1080p60 device, a tone in System, NVENC). Headless browsers with

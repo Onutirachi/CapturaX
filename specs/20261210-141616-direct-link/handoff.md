@@ -7,11 +7,29 @@ The old session notes are in [handoff-history.md](handoff-history.md): search it
 
 ## State
 
-User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Everything is committed (T093 and the
-AGENTS.md rule "Look for a proven solution before making one" included), nothing is pushed. Open tasks: T052,
-T076 (CachyOS half), T077 (the iPhone), T078; T089 is an idea, not approved.
+User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Nothing is pushed. Open tasks: T052, T076
+(only SC-003 on CachyOS, after T094), **T094 (the live's sound drifts on CachyOS: SC-003 fails)**, T077 (the
+iPhone), T078; T089 is an idea, not approved.
 
-## Last session (2026-12-21, T077: Chrome and Edge on CachyOS)
+## Last session (2026-12-21, T076's CachyOS half)
+
+- The ezcap is now **inside the CachyOS PC**. Its HDMI input is the PC's own HDMI output and its passthrough feeds
+  the monitor, which so runs at 1920x1080@60 (the card's EDID). No PS5 (maintainer's choice).
+- Passed: T043's open check, SC-001 (+0.1 ms median both modes; p95 +1.0 maximized, at the limit, +0.8
+  fullscreen), glass to glass (+0.3 ms with a live), SC-002 (Chrome, Edge 100 %; Firefox alone 99.99 %), SC-010.
+  measurements/latency.md and acceptance.md "The long run on CachyOS"; scripts in `target/t076l/`.
+- **SC-003 fails on CachyOS**: in the stream as sent, the sound drifts about −1.6 ms a minute (+25.9 → −21.4 ms
+  and −31.2 → −77.0 ms in two 30-minute lives); the recording of the same capture drifts the other way
+  (−66 → −52 ms in 10 min). New task T094: diagnosis and research first, no code before.
+- The closed loop (card and screen on one clock) fixes the preview's phase at each start: fullscreen
+  `ready_ms` read 0.7, 8.3 or 24.7 ms by start. Compare with and without a live only within one app run.
+- The phone on 5G reached CachyOS through `target/t076l/relay.mjs` on Windows (the router forwards 8787 to
+  Windows); stopped. A port scanner connected once through it (the port is public, as in the Windows tests).
+- Left on CachyOS: the app closed, its settings restored exactly (`~/capx/capturax.toml.bak-t076l`), ufw's 8787
+  rule deleted. Kept for T094: the test recording `~/Vídeos/CapturaX/CapturaX 2026-12-21 12-45-17.mp4` (970 MB)
+  and the saved streams in `~/capx/t076l/` (copies in `target/t076l/`); clips `clips/t076-l-g2g-*.mp4`.
+
+## Session before (2026-12-21, T077: Chrome and Edge on CachyOS)
 
 - Chrome 159 and Edge 159 installed on CachyOS from the AUR (maintainer's ok); the CachyOS clone updated to 05cfa31
   and built. Both pass: play, sound after the speaker, both themes and languages, nothing cut at the four sizes
@@ -20,20 +38,6 @@ T076 (CachyOS half), T077 (the iPhone), T078; T089 is an idea, not approved.
   password of), its window reopening at each Cancel. The KDE wallet is now off on CachyOS (maintainer's ok:
   `kwalletrc` `Enabled=false`, the empty wallet moved to `~/capx/kwallet-bak/`); both browsers load at once.
 - The clone's `target/release/capturax.toml` was restored after the run.
-
-## Session before (2026-12-21, T077's Android phone and SC-001 on Balanced)
-
-- SC-001 again on the Balanced plan, windowed, 5 min without and with a live: +0.1 ms at the median and the
-  p95, **pass** (measurements/latency.md, `target/t076/run-r.ps1`). The repeat asked for below is done.
-- Chrome on the maintainer's Android phone, on 5G through the public address: everything works (play, sound,
-  volume, fullscreen, settings, themes and languages, password, "Live ended"); the 5G is too slow for 6 Mbps
-  (measurements/acceptance.md "Browsers and the page's look"). Left in T077: the iPhone; Chrome and Edge on Linux.
-- Before the run the ezcap did not open (OBS had held it). `pnputil /restart-device` was refused ("waiting
-  for a system restart"); a disable and enable of the controller (`Disable-PnpDevice`, `Enable-PnpDevice` as
-  administrator, its instance id `PCI\VEN_1B73&DEV_1100&SUBSYS_11001B73&REV_10\6&9197FF2&0&00000011`, only the
-  ezcap under it) was run and the card opened; its output was lost, so whether it did it is not certain.
-- The settings backup had `presentation = "lowest-latency"`: the maintainer's Follow monitor was already lost
-  before this run.
 
 ## Earlier (2026-12-21, T093 checked with the maintainer)
 
@@ -104,8 +108,9 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
 
 ## Warnings for the next sessions
 
-- The ezcap is **inside** the Windows PC though Windows lists it as USB: never ask to unplug it. Before it
-  moves to CachyOS, finish every Windows check that needs it.
+- The ezcap is an internal card (Windows lists it as USB): never ask to unplug it. **Since 2026-12-21 it is
+  inside the CachyOS PC**, fed by that PC's own HDMI (its passthrough to the monitor). Before it moves back to
+  Windows, finish every CachyOS check that needs it (T094's SC-003 there included).
 - Build with `cargo build --release`: a plain `cargo build` leaves the old release in place.
 - `capturax.log` turns over at 1 MB with one backup: after a long run or a retry loop look in
   `capturax.log.1` too.
@@ -131,7 +136,11 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
 2. T077: the iPhone when it is available, with T052 (look also at the key frames'
    quality, T087, and the delay: a chunk may take one frame more than 100 ms). Chrome and Edge on Linux
    are done (2026-12-21).
-3. T076 on CachyOS once the ezcap is there; it starts with T043's open check.
+3. **T094 next**, while the ezcap is in CachyOS: why the live's sound drifts from its picture (−1.6 ms a minute)
+   and the recording's the other way. Diagnosis (where each output takes its sound's and picture's clocks; the
+   Windows half drifted −0.8 ms a minute too) and research (OBS, GStreamer) in research.md, the maintainer's go,
+   then the fix and SC-003 again on CachyOS (`target/t076l/run-f.sh` and `target/t076/part.py` on the saved
+   streams), then on Windows once the card moves back. That closes T076.
 4. T078, then the pull request. The hardening spec (its own branch, from this one) merges after it and holds
    the rest of reference-comparison.md. Before building on CachyOS: the bundle, then `git fetch
    /tmp/capturax.bundle feat/20261210-141616-direct-link` and `git reset --hard FETCH_HEAD`.
