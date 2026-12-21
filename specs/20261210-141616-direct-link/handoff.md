@@ -9,9 +9,19 @@ The old session notes are in [handoff-history.md](handoff-history.md): search it
 
 User Stories 1, 3, 4 and 5 are complete; US2 waits only for T052. Everything is committed (T093 and the
 AGENTS.md rule "Look for a proven solution before making one" included), nothing is pushed. Open tasks: T052,
-T076 (CachyOS half), T077 (the iPhone; Chrome and Edge on Linux), T078; T089 is an idea, not approved.
+T076 (CachyOS half), T077 (the iPhone), T078; T089 is an idea, not approved.
 
-## Last session (2026-12-21, T077's Android phone and SC-001 on Balanced)
+## Last session (2026-12-21, T077: Chrome and Edge on CachyOS)
+
+- Chrome 159 and Edge 159 installed on CachyOS from the AUR (maintainer's ok); the CachyOS clone updated to 05cfa31
+  and built. Both pass: play, sound after the speaker, both themes and languages, nothing cut at the four sizes
+  (measurements/acceptance.md "Browsers and the page's look", `target/t077/cr.sh`). Left in T077: the iPhone.
+- Over SSH both browsers loaded no page at all: they waited for the KDE wallet (an empty one nobody knew the
+  password of), its window reopening at each Cancel. The KDE wallet is now off on CachyOS (maintainer's ok:
+  `kwalletrc` `Enabled=false`, the empty wallet moved to `~/capx/kwallet-bak/`); both browsers load at once.
+- The clone's `target/release/capturax.toml` was restored after the run.
+
+## Session before (2026-12-21, T077's Android phone and SC-001 on Balanced)
 
 - SC-001 again on the Balanced plan, windowed, 5 min without and with a live: +0.1 ms at the median and the
   p95, **pass** (measurements/latency.md, `target/t076/run-r.ps1`). The repeat asked for below is done.
@@ -25,7 +35,7 @@ T076 (CachyOS half), T077 (the iPhone; Chrome and Edge on Linux), T078; T089 is 
 - The settings backup had `presentation = "lowest-latency"`: the maintainer's Follow monitor was already lost
   before this run.
 
-## Session before (2026-12-21, T093 checked with the maintainer)
+## Earlier (2026-12-21, T093 checked with the maintainer)
 
 - T093 passed on Windows (measurements/acceptance.md "After a wake, and "In use""): "In use" with OBS
   holding the ezcap and **Try again** after OBS closed; the live's end shown in the app at the next focus;
@@ -120,7 +130,7 @@ The full reasons are in spec.md "Clarifications" and research.md (R1–R21). The
    left pending (maintainer, 2026-12-17).
 2. T077: the iPhone when it is available, with T052 (look also at the key frames'
    quality, T087, and the delay: a chunk may take one frame more than 100 ms). Chrome and Edge on Linux
-   are not installed on CachyOS (the agent may install Chromium there with the maintainer's go).
+   are done (2026-12-21).
 3. T076 on CachyOS once the ezcap is there; it starts with T043's open check.
 4. T078, then the pull request. The hardening spec (its own branch, from this one) merges after it and holds
    the rest of reference-comparison.md. Before building on CachyOS: the bundle, then `git fetch

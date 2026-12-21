@@ -713,7 +713,7 @@ what the phone, the speakers and Chrome add:
 - After 30 min the page was not filmed: the −38 ms of the stream then puts it at about −40 to −48 ms.
 - The start changes with each live: −15 ms in the long run, −35 ms in this one.
 
-## Browsers and the page's look (T077, SC-009, 2026-12-16 by the agent, 2026-12-21; not finished)
+## Browsers and the page's look (T077, SC-009, 2026-12-16 by the agent, 2026-12-21; the iPhone left)
 
 The live: the app on CachyOS (simulated 1080p60 device, a tone in System, NVENC). Headless browsers with
 no autoplay flag, through an SSH tunnel from Windows, on simulated mouse clicks (`target/t077/page.mjs`):
@@ -724,11 +724,21 @@ no autoplay flag, through an SSH tunnel from Windows, on simulated mouse clicks 
 | Edge 159, Windows | yes | yes | 60 fps |
 | Firefox 162, Windows | yes | yes | 60 fps |
 | Firefox 162, CachyOS | yes | yes | 60 fps |
-| Chrome and Edge, Linux | not run: not installed there | | |
+| Chrome 159, CachyOS (2026-12-21) | yes | yes | 60 fps |
+| Edge 159, CachyOS (2026-12-21) | yes | yes | 60 to 61 fps |
 | Chrome, Android phone (2026-12-21) | yes | yes, heard | the 5G could not keep up with 6 Mbps |
 | Safari on the iPhone | not run | | |
 
 "Sound" is the level of the page's own audio track with the element unmuted, not heard by anyone.
+
+**Chrome and Edge on CachyOS (2026-12-21, by the agent)**: installed from the AUR (`google-chrome`,
+`microsoft-edge-stable-bin`), the app built at 05cfa31, `target/t077/cr.sh`. Both play in 0.3 to 0.5 s, give sound
+after the speaker's click and mute again, in both themes and languages; nothing is cut at any of the four sizes; the
+viewer's own theme and **Reset** work. Edge dropped 7 frames in one 5 s window and 15 while starting another, Chrome 0
+to 1: a headless browser decoding in software beside the app's encoder. Run over SSH, both browsers waited for the KDE
+wallet (a "Serviço de Carteiras do KDE" window opened on the PC, asking to create one) and loaded no page from any
+server; `--password-store=basic` did not help, starting them without `DBUS_SESSION_BUS_ADDRESS` did. Outside
+CapturaX: a viewer at the desk answers the wallet once.
 
 **Found and fixed** (viewer/style.css, FR-027): in the page's settings **Video shadow** was cut and the
 rows scrolled sideways from 640 to 766 px wide in Portuguese (698 in English) and under 388 px (344 in
