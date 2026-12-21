@@ -1,15 +1,16 @@
 <!--
 Sync Impact Report
-- Version: 1.2.0 -> 1.3.0 (MINOR: guidance expanded)
-- Modified: V. Private and Safe by Design (the allowed network traffic gains the lookup of the
-  PC's own public address for a live's link, by STUN, only when the link is shown or a live
-  starts and neither the router (UPnP) nor the settings give it; the user's server answers it
-  once it exists)
+- Version: 1.3.0 -> 1.4.0 (MINOR: guidance materially changed)
+- Modified: Development Workflow. Commits no longer wait for the maintainer's validation of each
+  change: work is committed per task on its branch, pushed when its pull request opens, and
+  approved through the pull request. Corrections are folded only while unpushed; no force-push.
+  Added: a spec takes on nothing its own acceptance does not need.
 - Added sections: none. Removed sections: none.
 - Templates: plan-template.md, spec-template.md, tasks-template.md need no change.
-- Follow-up: specs/20261210-141616-direct-link FR-013 uses the lookup.
-- Source: maintainer decision, 2026-12-10: a user must not have to find and type their own public
-  address; the maintainer's own router does not answer UPnP while its port is forwarded by hand.
+- Follow-up: AGENTS.md now carries the maintainer's working rules (from
+  https://github.com/Onutirachi/project-kit) and the project rules.
+- Source: maintainer decision, 2026-12-21: adopt the project kit's working rules after the direct
+  link spec was merged.
 -->
 
 # CapturaX Constitution
@@ -171,10 +172,13 @@ starting from a fresh context.
 - Branches: `feat/<timestamp>-<slug>` for spec work (timestamp numbering avoids collisions
   between contributors); `fix/`, `docs/`, `chore/`, `refactor/` and `test/` for other work.
   Nobody commits directly to `main`.
-- Nothing is committed before the maintainer validates the change, and nothing is pushed
-  unless the maintainer asks. Agents never push on their own.
-- Corrections made before merging are folded into the branch history (amend or fixup);
+- Work is committed in small commits on its branch, and the branch is pushed when its pull
+  request is about to open. A correction to a commit not yet pushed is folded into it (amend,
+  or fixup and autosquash); once pushed, a correction is a new commit. Nobody force-pushes, and
   reverts are only for changes already on `main`.
+- The maintainer approves a change through its pull request, reviewed before it is merged.
+- A spec takes on nothing its own acceptance does not need: new outcomes found during the work
+  go to a planned or a new spec.
 - Changes land on `main` through pull requests merged with squash, after CI passes (format,
   lint, tests and build on Windows and Linux).
 - When a decision changes during implementation, the spec is updated first, then the code.
@@ -191,4 +195,4 @@ starting from a fresh context.
 - Every plan MUST include a constitution check, and every pull request review MUST verify
   compliance. Deviations MUST be documented in the plan with a justification.
 
-**Version**: 1.3.0 | **Ratified**: 2026-10-26 | **Last Amended**: 2026-12-10
+**Version**: 1.4.0 | **Ratified**: 2026-10-26 | **Last Amended**: 2026-12-21

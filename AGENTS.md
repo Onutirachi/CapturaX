@@ -31,36 +31,15 @@ Build and run instructions are in the [README](README.md). The previous version 
 
 ## Starting a session
 
-1. Read the constitution. Features are listed with IDs in [docs/product.md](docs/product.md)
-   and the order of specs is in [docs/roadmap.md](docs/roadmap.md); open them when the task
-   needs them.
+1. Features are listed with IDs in [docs/product.md](docs/product.md) and the order of specs is
+   in [docs/roadmap.md](docs/roadmap.md); open them when the task needs them.
 2. Find the spec you are working on in `specs/<timestamp>-<slug>/` (the branch name
    `feat/<timestamp>-<slug>` points to it).
-3. Read its `handoff.md` first, then `spec.md`, `plan.md` and `tasks.md` as needed. Do not read
-   other specs unless the handoff says so.
+3. Read its `handoff.md` first, then only the parts of `spec.md`, `plan.md` and `tasks.md` the next
+   step needs. Do not read other specs unless the handoff says so.
 4. At the end of the session, update `handoff.md` (template:
-   `.specify/templates/handoff-template.md`).
-
-## Rules that are easy to break
-
-- **No code before the spec is approved** by the maintainer. Ask for explicit confirmation
-  before writing any implementation code.
-- **Never commit without the maintainer validating the change**, and **never push** unless
-  asked. Show what changed and wait.
-- Conventional Commits. **No `Co-Authored-By` or any AI attribution trailer.**
-- Everything in the repository is in English. Talk to the maintainer in the language they
-  use (currently Portuguese).
-- A correction to an unmerged commit is folded into it (amend or fixup), not added as a new
-  "fix" commit and never reverted.
-- **Look for a proven solution before making one.** Before choosing a technique (in research.md, or
-  for a fix that needs one), search the web and read how similar open source programs solve it
-  (OBS Studio, Chromium, Firefox, FFmpeg, GStreamer, Sunshine and others close to the problem), and
-  the system's own API for it. Prefer a tested technique to one of our own; write in research.md what
-  each does, with the source, and why ours differs when it does. Read for the technique: copy code
-  only when its license fits GPL-3.0-only. Not for small, obvious changes. A review of existing code
-  does the same with the techniques already in use: is ours correct, and is there a more robust one?
-- If a decision changes during implementation, update the spec before the code.
-- Experiments stay on their own branch; their code is not merged unless a spec adopts it.
+   `.specify/templates/handoff-template.md`). When it grows past a page, move the finished
+   sessions to `handoff-history.md` in the same folder.
 
 ## Spec workflow (Spec Kit)
 
@@ -73,4 +52,190 @@ Build and run instructions are in the [README](README.md). The previous version 
 | Check consistency | `/speckit-analyze` | report |
 | Implement (only after approval) | `/speckit-implement` | code |
 
-Spec Kit auto-commit hooks are disabled on purpose; commits happen only after validation.
+Spec Kit auto-commit hooks are disabled on purpose; the agent commits by hand, following the
+working rules.
+
+## Working rules
+
+<!-- Copied from the maintainer's kit, https://github.com/Onutirachi/project-kit (rules.md).
+Change them there for the projects started with the kit later; change them here for this
+project. -->
+
+These are my rules for any coding agent, in the projects where I set them up. A project's own
+instruction files (a constitution, project rules) add to them and win where they disagree.
+
+### Talking to me
+
+- Talk to me in the language I use, in its variant (currently Brazilian Portuguese: never
+  European Portuguese words or grammar). What goes into the repository (code, comments, commits,
+  docs) follows the project's language, English when it says nothing.
+- Explain results, measurements and diagnoses in plain words, without jargon: what happened,
+  why, and what it means for the work. Technical detail goes into the files, not the chat.
+- When a spec, plan or design is ready for my approval, do not send me to read the files. Write
+  in the chat a short summary (what it does, what is left out, the main decisions) and every
+  open question as a multiple-choice question, the recommended option first. Point to the files
+  only for detail.
+- When a decision is visual (a layout, colors, a menu, an animation), show it before writing it
+  into the spec: a small HTML mockup with real data (the project's real values, its palette, both
+  themes when it has them) in a `mockups/` folder that git ignores, for me to open in the
+  browser. Only for visual decisions, and only as large as the choice needs.
+- No implementation code before I approve the spec or plan, when the project works from specs.
+
+### Scope
+
+- Guard the scope of the current work; do not split it by size. A spec or task is as big as its
+  outcome needs, but it takes on nothing its own acceptance does not need. Whenever something
+  new comes in (a clarification, a finding, a request during implementation), ask: is the
+  outcome unacceptable without it? If not, and it is its own outcome (a new screen or
+  experience, a rework of a subsystem, a change to how an earlier feature behaves), recommend
+  where it belongs (a planned spec or a new one) and let me decide.
+- Triage a bug before fixing it. When I report a problem, say where the fix belongs before
+  touching code: the current work (it breaks something this work builds or changes), a planned
+  spec, or a new one. Do not force a fix outside the current scope or timing; if unsure, ask
+  with your recommendation.
+- When I decide on a new spec, or on something for a planned one, write it into the roadmap at
+  once: a new entry (what it delivers, what it depends on, its place in the order, the message
+  that starts it), or the planned spec's entry. A handoff may point to it, but never be the only
+  place it is written.
+- If a decision changes during implementation, update the spec before the code.
+- Experiments stay on their own branch; their code is not merged unless a spec adopts it.
+
+### Solutions
+
+- Look for a proven solution before making one. When planning, before implementing, and before
+  trying to fix a bug whose cause or fix is not obvious, search how established open source
+  projects close to the problem solve it, and the platform's own API for it. Do it first, not
+  after several failed attempts. Prefer a tested technique to one of our own, write down what
+  each does with the source and why ours differs when it does, and copy code only when its
+  license fits the project's. Not for small, obvious changes.
+- When reviewing existing code, do the same with the techniques already in use: is ours
+  correct, and is there a more robust one?
+- When a problem is proven to come from outside the project (a device, a driver, another
+  program, the test source), do not compensate for it in the code. Prove where it is first (a
+  reference run without the project, on the same source), write it down, judge the work on what
+  the project adds, and explain it to me.
+
+### Spend context where it matters
+
+- Read the handoff (or notes) in full, then only the parts the next step needs: find the task,
+  requirement or section by its ID or heading and read that part, not the whole file. Read a
+  whole file when the work changes it, when you judge scope against it, or when the parts you
+  read point elsewhere and you are not sure; when in doubt, read more.
+- When your tool has subagents, send broad searches (many files, naming conventions, "where is X
+  used") to a search subagent and take back only its conclusions and the paths.
+- Run builds and tests with their output saved to a file. Read only the result and the errors
+  (the end of the log, or the lines with error, warning, failed, panic). Open more of the log
+  only when that does not explain the failure, and then only the part around it.
+- Task lists say what to do, not what happened. When a task is done, mark it and leave at most
+  one line pointing to where its results are written (handoff history, research, measurements).
+  Findings, numbers and decisions go there, not into the task.
+- When your tool lets you choose a subagent's model, use a lighter one only for mechanical
+  work (searching, collecting files, running checks and summarizing logs). Specs, plans, design, debugging, reviews and code stay
+  on the main model.
+
+### Run tests yourself, warn before foreground ones
+
+Run every test you can yourself (unit tests, probes, builds, anything that runs in the
+background) instead of asking me to run it. Leave to me only what truly needs a person
+(looking, listening, moving hardware).
+
+Before any foreground test (one that opens a window, takes focus, plays sound, captures the
+screen, or uses the mouse, keyboard, clipboard or global shortcuts), tell me what it will do and
+wait for my go, so I can arrange my things and it does not collide with what I am doing on the
+PC. Group such tests so I am interrupted once.
+
+Keep long tests (timed runs, drift, stability, long files) as short as the measurement allows
+without weakening the result: when the duration is what is measured, keep it whole. Script them
+so they run without me, let one run serve several criteria when it can, and batch them into one
+unattended block, apart from the short part that needs me. When a script needs me at a given
+moment, cue me with a sound from the script, not with a time.
+
+### Git
+
+- Commit at the end of each task, on the work's branch, without waiting for my validation, in
+  small Conventional Commits. They are local save points. No `Co-Authored-By` or any AI
+  attribution trailer.
+- Fold a correction into the commit it corrects (amend, or `fixup` + autosquash) while that
+  commit has not been pushed: never a new "fix" or "refactor" commit for unpushed work, never a
+  revert. A `fixup!` commit never leaves the machine.
+- Push only when the whole work (the spec) is done and its pull request is about to open. Until
+  then the branch stays local. Never force-push. Once pushed, a correction is a real fix: a new
+  `fix:` commit.
+- My approval is the pull request: I review its whole diff before it is merged. Never merge it
+  yourself, and never commit directly to the main branch.
+- Never run a command that discards uncommitted changes (`git checkout -- <file>`, `git restore`,
+  `git reset --hard`, `git clean`, `git stash drop`) without asking me first.
+
+### Suggest a new conversation at good points
+
+Tell me when it is a good moment to start a new conversation, in one line at the end of the
+reply:
+
+- after a task is finished (and committed, when the project uses commits) and the project's
+  handoff or notes file is up to date, if it has one;
+- or when the conversation has grown long (many files read, large diffs, long debugging), even
+  in the middle of a task.
+
+You may suggest it in the middle of a task, but only after the next conversation can continue
+exactly where this one stops: commit what is done, and write in the handoff (or notes) where the
+work stands, every decision taken here, and the next step. Nothing may exist only in this
+conversation.
+
+When you suggest it, also give me the first message for the new conversation in a code block,
+so I can copy it and paste it there. The conversation title is generated from that first
+message, so make it name the next task, for example:
+
+```text
+Vamos seguir: device-preview · T064 medição C920
+```
+
+Use the short spec slug, the task ID when there is one, and a few words about the work, in the
+language we are talking in. When the new conversation starts with "Vamos seguir: <title>",
+read the handoff as usual and continue from its next step; the title is only a label.
+
+## Project rules
+
+Rules only CapturaX needs. They add to the working rules and win where they disagree.
+
+### Solutions
+
+- The open source projects to study before choosing a technique: OBS Studio, Chromium, Firefox,
+  FFmpeg, GStreamer, Sunshine, and others close to the problem. Write in the spec's `research.md`
+  what each does, with the source, and why ours differs when it does. Copy code only when its
+  license fits GPL-3.0-only.
+
+### Test hardware
+
+- The capture card (ezcap Live Gamer Ultra) is an **internal PCI Express card**, though the
+  system lists it as a USB device. It cannot be unplugged while running, and moving it between
+  the Windows PC and the Linux PC means opening both cases: never ask to unplug it or to pull a
+  cable. Unplug and "no signal" tests use the Logitech C920 webcam.
+- Plan the whole remaining spec around where the card is: before proposing a move, finish every
+  open check that still needs it on the PC it is on now, build what does not need it on the other
+  PC meanwhile, and move it once. Split an acceptance task that covers both systems into one half
+  per system, and write that order into the handoff's next step.
+- The Linux PC (CachyOS) is for tests only. The agent does everything there over SSH itself:
+  runs, closes and tests the app, clicks and types, changes settings, restarts its audio
+  services. Only moving the card and turning the PC on need the maintainer. Clean up after a
+  test, and still ask before anything destructive outside the test.
+- Close any running `capturax.exe` (or a spike's binary) when it blocks a build or a test, even
+  one the maintainer opened, without asking and without working around it; say so in the reply.
+  A live or a recording running in it is lost, so do it only when the test no longer needs it.
+
+### Measurements
+
+- Measure on the path the maintainer really uses. Windows audio: the output `Voicemeeter VAIO3
+  Input`, recorded from bus B3; a lower-latency endpoint only as a side figure.
+
+### Interface text
+
+- Write UI texts (labels, tooltips, notices, cards) short, direct and impersonal, not
+  conversational: "Manual forwarding of port 8787 required", not "Port 8787 must be opened by
+  hand on the router".
+
+### Pull requests
+
+- When the maintainer asks, the agent opens the pull request and, after CI is green, merges it
+  with squash: subject `feat: add the <spec name> (#N)`, empty body. A Windows job that fails on
+  timing or a download may be rerun. The agent cannot approve the pull request: it runs as the
+  maintainer's own account, the author, and GitHub refuses that; say so instead of trying.
