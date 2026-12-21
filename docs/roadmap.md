@@ -19,13 +19,16 @@ another spec), or blank (not started).
 | 8 | [Output audio](#8-output-audio) | merged into 9 | | merged |
 | 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
 | 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | done |
+| 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | done |
+| 10b | [Code structure](#10b-code-structure) | the code of F1–F60 built so far (no new feature) | 10a | next |
+| 10c | [Design system](#10c-design-system) | the interface's elements (no new feature) | 10b | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
 | 14 | [Compact windows](#14-compact-windows) | F25 (compact windows), F48 (Settings in the tray) | 10 | |
 | 15 | [Accelerate GPU](#15-accelerate-gpu) | F55 | 10 | |
 | 16 | [Getting started guide](#16-getting-started-guide) | F54 | 15 | |
-| 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10 | |
+| 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10, 10c | |
 | 18 | [Viewer quality](#18-viewer-quality) | F60 | 10 | later, no date |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
@@ -225,6 +228,64 @@ are in the settings; no viewer list or blocking.
 F38 from docs/product.md, the Stream panel (F25, F27), the F50 global hotkey (opens the Stream
 panel, stops a live) and the live screenshot key, the tray's Live entry (F48), the streaming status of F51 and the optional
 live password (F53). The PC serves the stream; automatic network setup; hardened server.
+```
+
+### 10a. Hardening
+
+In progress: [spec](../specs/20261215-012231-hardening/spec.md), from the read-only comparison with
+OBS Studio and Sunshine ([reference-comparison.md](../specs/20261210-141616-direct-link/reference-comparison.md)):
+faults both survive and CapturaX did not (a card's signal stopping, a graphics driver reset, a
+screen capture not starting, screens turning off, per-app sound failing to attach, a stale Linux
+choice), and AQ on NVENC recordings. Built on its own branch from the direct link branch and
+merged after it (maintainer, 2026-12-15).
+
+### 10b. Code structure
+
+Asked by the maintainer (2026-12-17), after the hardening: other people will run the app on their
+PCs and networks, so the code must be complete, reliable and stable, without duplicates,
+workarounds or dead code. Direction: `App` becomes a thin router and each feature (preview, audio,
+recording, live, screenshot, hotkeys, tray) owns its state and follows
+`handle(event) -> Vec<Command>`, its logic pure and tested. A diagnosis of the code comes first;
+no code before the spec is approved. The review also takes each technique in use (capture, audio,
+encoding, the live's server and page, the platform code) and compares it with how similar open
+source programs and the systems' own APIs do it: is ours correct, is there a more robust one?
+Findings with their sources go in research.md. The maintainer does not know Rust or Slint: the
+agent makes the technical choices and explains each in plain words, with a recommendation. No
+guide for people for now.
+
+Also in it (the maintainer, 2026-12-21), both found while merging the hardening:
+
+- The recording's real-time sync tests (`crates/record/tests/pipeline.rs`:
+  `a_flash_and_a_beep_pushed_together_stay_together`,
+  `a_flash_and_a_beep_stay_together_in_a_live_stream`, `thirty_seconds_of_1080p30_with_two_sources`)
+  fail now and then on the Windows CI runner, `main` included since #13: a flash or a beep is
+  missing from the file. They must not depend on the machine's speed.
+- A device whose stream fails while it stays listed (Windows refused to turn the C920 off but
+  broke its stream) leaves the preview on **Could not open** until **Try again**; it does not
+  reopen by itself (hardening measurements.md, 2026-12-21).
+
+```text
+/speckit-specify Code structure (see docs/roadmap.md #10b): a diagnosis of the code built so
+far, then App as a thin router and each feature owning its state through
+handle(event) -> Vec<Command>, pure and tested; no duplicates, workarounds or dead code; each
+technique in use compared with similar open source programs and the systems' APIs. No new feature.
+```
+
+### 10c. Design system
+
+Asked by the maintainer (2026-12-17): each new panel brings its own one-off pieces. Its own spec,
+before the fixes of #17, which then use it. Counted that day in app/ui: one `Select` (12 uses,
+fine); buttons in `ActionButton`, `IconButton` (its `text` makes it a text button too),
+`AddButton`, `WindowButton`; four text fields written apart (`FieldRow`, `MbpsField`,
+`PasswordRow`, `ExecutableField`); corners of 12 px written by hand, no token; spacing mostly
+literal (4, 6, 8, 10 px). Wanted: tokens, reusable elements and their rules, a page with every
+element, and a test that fails on a one-off, as the i18n and platform boundary tests do.
+
+```text
+/speckit-specify Design system (see docs/roadmap.md #10c): tokens (colors, corners, spacing,
+sizes), one reusable element per kind (buttons, text fields, selects, switches, segmented
+controls), a page showing every element in both themes, and a test that fails on a one-off
+element. The existing panels move to it; the fixes of #17 come after and use it.
 ```
 
 ### 11. Server

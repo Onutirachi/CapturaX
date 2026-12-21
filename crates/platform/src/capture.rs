@@ -126,8 +126,9 @@ pub enum GpuTarget {
 }
 
 /// A screen or window captured through Windows Graphics Capture at the screen's full rate
-/// (direct link FR-043, research R21): each new picture as it is composed, on the GPU, with the
-/// cursor and without the capture border. Stops when dropped. Not on Linux.
+/// (direct link FR-043, research R21): each new picture as it is composed, on the GPU, without
+/// the capture border; with the cursor for a screen, for a window only while its app is in front
+/// (hardening FR-008). Stops when dropped. Not on Linux.
 pub struct GpuCapture(
     #[cfg(windows)]
     #[allow(dead_code, reason = "held: dropping it stops the capture")]
@@ -148,7 +149,8 @@ impl GpuCapture {
     /// `on_picture` runs on a system thread for each new picture (none while nothing changes or a
     /// window is minimized): a buffer of one `D3D11Memory` (B8G8R8A8, shareable with Direct3D 12
     /// on the GPU; its texture is reused once the buffer is freed), its size and when Windows
-    /// composed it. `on_closed` runs when the window closes or the screen leaves.
+    /// composed it. `on_closed` runs once when the window closes, the screen leaves or the
+    /// graphics device is lost (a driver reset or update, hardening FR-006).
     pub fn start(
         target: GpuTarget,
         fps: u32,
@@ -222,6 +224,17 @@ pub(crate) fn client_box(client: Option<ClientArea>, width: u32, height: u32) ->
         right,
         bottom,
     })
+}
+
+/// Whether a picture of a window just restored still holds only its minimized caption: less than
+/// half of its client area in either direction (hardening FR-010b).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn only_caption(client: ClientArea, crop: CropBox) -> bool {
+    let (width, height) = (
+        crop.right.saturating_sub(crop.left),
+        crop.bottom.saturating_sub(crop.top),
+    );
+    width < client.width / 2 || height < client.height / 2
 }
 
 /// How often each item's preview image is taken again (FR-009).
@@ -586,5 +599,9 @@ mod tests {
         // Minimized: nothing.
         assert_eq!(client_box(Some(area(0, 0, 0, 0)), 160, 28), None);
         assert_eq!(client_box(Some(area(200, 31, 100, 100)), 160, 28), None);
+        // Chrome restored: its first picture is still the caption's.
+        assert!(only_caption(area(0, 0, 1920, 1032), crop(0, 0, 144, 20)));
+        assert!(!only_caption(area(0, 0, 1920, 1032), crop(0, 0, 1920, 1032)));
+        assert!(!only_caption(area(-2, 31, 1300, 700), crop(0, 31, 1280, 720)));
     }
 }

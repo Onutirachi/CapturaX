@@ -21,7 +21,8 @@
 //! (a window with its title bar, a portal window, which the portal gives no size for), opens again
 //! at that size once; not for a minimized window, whose capture is only its minimized caption: it
 //! keeps its restored size and, with no frame at Start, the recording begins with a black frame
-//! the feeder repeats until the window is restored (FR-013). A session the live opened first is
+//! the feeder repeats until the window is restored (FR-013). The full-rate capture gives a
+//! minimized window nothing, not even `Playing`: it is ready at once (hardening FR-010). A session the live opened first is
 //! joined at its size (research R12).
 //!
 //! While recording: a minimized window makes the feeder repeat the last frame (FR-013); a closed
@@ -803,6 +804,30 @@ impl App {
         }
     }
 
+    /// The hub lost `consumer`'s screen or window for now (a screen left, the graphics device was
+    /// lost): before frames came, as gone; else the feeder repeats the last frame, the recording
+    /// says the source is missing, and the hub opens it again (FR-013a, hardening FR-006).
+    fn screen_missing(&mut self, consumer: Consumer) {
+        let Some(held) = self.held(consumer) else {
+            return;
+        };
+        if held.stage != Stage::Ready {
+            log::warn!("{}: {:?} lost before it gave frames", who(consumer), held.target);
+            self.screen_not_ready(consumer);
+            return;
+        }
+        log::warn!("{}: {:?} missing; the last frame holds", who(consumer), held.target);
+        match consumer {
+            Consumer::Recording if self.recordings.machine.is_idle() => self.release_screen(),
+            Consumer::Recording => {
+                self.recording_event(Event::SourceMissing);
+                self.view_changed(Consumer::Recording);
+            }
+            Consumer::Live if self.lives.machine.is_idle() => self.release_live_screen(),
+            Consumer::Live => self.view_changed(Consumer::Live),
+        }
+    }
+
     fn recording_screen_gone(&mut self) {
         let Some(held) = &self.recordings.screen else {
             return;
@@ -1011,7 +1036,8 @@ impl App {
                 );
                 self.view_changed(Consumer::Recording);
             }
-            What::Gone | What::Missing => self.screen_gone(Consumer::Recording),
+            What::Gone => self.screen_gone(Consumer::Recording),
+            What::Missing => self.screen_missing(Consumer::Recording),
             What::Reopened { number } => {
                 held.number = number;
                 self.view_changed(Consumer::Recording);
@@ -1048,7 +1074,8 @@ impl App {
                 self.live_set_minimized(minimized);
                 self.view_changed(Consumer::Live);
             }
-            What::Gone | What::Missing => self.screen_gone(Consumer::Live),
+            What::Gone => self.screen_gone(Consumer::Live),
+            What::Missing => self.screen_missing(Consumer::Live),
             What::Reopened { number } => {
                 held.number = number;
                 self.view_changed(Consumer::Live);
@@ -1149,7 +1176,22 @@ impl App {
             let Some(held) = self.held(consumer) else {
                 continue;
             };
+            let minimized = held
+                .target
+                .key()
+                .and_then(|key| self.screens.seen(&key))
+                .is_some_and(|seen| seen.window == WindowState::Minimized);
             match held.stage {
+                // The full-rate capture gives a minimized window no picture, so no `Playing`:
+                // it starts at its restored size without one (hardening FR-010).
+                Stage::Opening(_) if minimized => {
+                    log::info!(
+                        "{}: {:?} minimized; starting without its picture",
+                        who(consumer),
+                        held.target
+                    );
+                    self.screen_ready(consumer);
+                }
                 Stage::Opening(at) if now >= at => {
                     log::warn!("{}: {:?} did not play within {OPEN_WAIT:?}", who(consumer), held.target);
                     self.screen_not_ready(consumer);

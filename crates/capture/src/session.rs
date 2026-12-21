@@ -3,7 +3,7 @@
 //! appsink`, handing the device's own planes to the video thread. Other consumers (the recording)
 //! add taps on the tee (recording spec, research R1).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -100,6 +100,13 @@ const LISTED_AFTER: Duration = Duration::from_secs(1);
 /// No frame this long after Playing → [`DeviceError::NoSignal`].
 pub const NO_SIGNAL_AFTER: Duration = Duration::from_secs(5);
 
+/// No frame this long after frames flowed → [`DeviceError::NoSignal`] (hardening FR-001,
+/// research R1): the signal stopped (a cable pulled, the source off).
+pub const STALL_AFTER: Duration = Duration::from_secs(3);
+
+/// How often the open worker looks at the last frame's time once frames flowed.
+const STALL_CHECK: Duration = Duration::from_millis(250);
+
 /// Maps a pipeline error to why the device cannot play (research R6). `message` is GStreamer's
 /// error text, `debug` its debug text; `still_listed` whether the device is listed now; `access`
 /// the camera privacy switch and `used_by_others` whether another program uses the device (both
@@ -179,6 +186,10 @@ struct Shared {
     /// An error is being mapped (the first one; later ones are only logged).
     mapping: AtomicBool,
     first_frame: AtomicBool,
+    /// When the session opened: the base of [`Shared::last_frame_ms`].
+    opened: Instant,
+    /// Milliseconds from [`Shared::opened`] to the last frame (the watchdog, research R1).
+    last_frame_ms: AtomicU64,
     detector: Mutex<RangeDetector>,
     /// When the luma was last sampled for the range detector.
     sampled: Mutex<Option<Instant>>,
@@ -327,6 +338,8 @@ impl Session {
                 errored: AtomicBool::new(false),
                 mapping: AtomicBool::new(false),
                 first_frame: AtomicBool::new(false),
+                opened: Instant::now(),
+                last_frame_ms: AtomicU64::new(0),
                 detector: Mutex::new(RangeDetector::new(range, None)),
                 sampled: Mutex::new(None),
                 session,
@@ -615,7 +628,8 @@ fn to_i32(value: u32) -> i32 {
 }
 
 /// Waits on the open worker until the first frame, an error or the close; no frame within
-/// [`NO_SIGNAL_AFTER`] → [`DeviceError::NoSignal`].
+/// [`NO_SIGNAL_AFTER`] → [`DeviceError::NoSignal`]. Once frames flowed, watches them until the
+/// session closes or errs: none for [`STALL_AFTER`] → [`DeviceError::NoSignal`] (research R1).
 fn wait_for_signal(shared: &Shared) {
     const STEP: Duration = Duration::from_millis(50);
     let deadline = Instant::now() + NO_SIGNAL_AFTER;
@@ -634,7 +648,28 @@ fn wait_for_signal(shared: &Shared) {
             NO_SIGNAL_AFTER.as_secs()
         );
         shared.fail(DeviceError::NoSignal);
+        return;
     }
+    let ended = || shared.closed.load(Ordering::SeqCst) || shared.errored.load(Ordering::SeqCst);
+    while !ended() {
+        std::thread::sleep(STALL_CHECK);
+        let now = shared.opened.elapsed();
+        let last = Duration::from_millis(shared.last_frame_ms.load(Ordering::Relaxed));
+        if stalled(now, last) && !ended() {
+            log::warn!(
+                "session {}: no frame for {:.1} s after frames flowed",
+                shared.session,
+                now.saturating_sub(last).as_secs_f64()
+            );
+            shared.fail(DeviceError::NoSignal);
+            return;
+        }
+    }
+}
+
+/// Whether the last frame, `last` after the session opened, is [`STALL_AFTER`] old at `now`.
+fn stalled(now: Duration, last: Duration) -> bool {
+    now.saturating_sub(last) >= STALL_AFTER
 }
 
 /// Logs every error and warning with its debug text; the first error ends the session, mapped
@@ -785,6 +820,8 @@ fn appsink(formats: &[&str], shared: &Arc<Shared>) -> gst_app::AppSink {
                     detect_range_in_place(&sample, &shared);
                     None
                 };
+                let since = u64::try_from(shared.opened.elapsed().as_millis()).unwrap_or(u64::MAX);
+                shared.last_frame_ms.store(since, Ordering::Relaxed);
                 if !shared.first_frame.swap(true, Ordering::SeqCst) {
                     shared.event(SessionEvent::FirstFrame);
                 }
@@ -962,6 +999,17 @@ mod tests {
         map_error(false, code, message, debug, listed, Access::Unknown, || {
             unreachable!("Linux says it in the error")
         })
+    }
+
+    #[test]
+    fn a_stall_is_three_seconds_without_a_frame() {
+        let at = |s: f64| Duration::from_secs_f64(s);
+        assert!(!stalled(at(10.0), at(9.0)));
+        assert!(!stalled(at(10.0), at(7.001)));
+        assert!(stalled(at(10.0), at(7.0)));
+        assert!(stalled(at(30.0), at(1.0)));
+        // A frame stamped after the check read the clock.
+        assert!(!stalled(at(10.0), at(10.1)));
     }
 
     #[test]

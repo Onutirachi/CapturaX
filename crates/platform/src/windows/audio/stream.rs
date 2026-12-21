@@ -700,6 +700,7 @@ impl Stream {
         let sample_bytes = format::bytes(self.format.sample);
         let channels = usize::from(self.format.channels);
         let mut samples = Vec::new();
+        let mut packets = super::packet::Packets::new("input");
         loop {
             self.event.wait();
             if let Some(next) = control(requests, shared) {
@@ -723,7 +724,7 @@ impl Stream {
                     {
                         return self.failed(&e);
                     }
-                    captured = crate::os::instant_at_qpc_100ns(qpc);
+                    captured = packets.time(flags, qpc, frames, self.format.rate);
                     let count = frames as usize * channels;
                     samples.clear();
                     if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {

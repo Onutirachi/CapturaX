@@ -135,6 +135,14 @@ impl From<zbus::Error> for Stop {
     }
 }
 
+/// How one portal session ended.
+enum Outcome {
+    /// Cancelled, closed, or streamed until its end.
+    Done,
+    /// The portal gave no stream, with why.
+    NoStream(String),
+}
+
 /// How a wait for a request's answer ended.
 enum Answer {
     /// The response code (0 done, 1 cancelled by the user, 2 ended another way) and results.
@@ -195,7 +203,45 @@ impl Worker<'_> {
         format!("capturax_{kind}_{}", self.next_token)
     }
 
+    /// The cast with the saved token, if any; a saved source that gives no stream (the window
+    /// closed, the screen gone) is forgotten and the picker opens once (hardening FR-015,
+    /// research R13): the new choice's token replaces the saved one.
     fn cast(&mut self, selection: &Selection, emit: &dyn Fn(CastEvent)) -> Result<(), Stop> {
+        let saved = selection.persist.as_ref().and_then(|(_, saved)| saved.as_deref());
+        match self.attempt(selection, saved, emit)? {
+            Outcome::Done => Ok(()),
+            Outcome::NoStream(why) if saved.is_some() => {
+                log::info!("screencast: the saved source gave no stream ({why}); asking the user");
+                self.close_session();
+                match self.attempt(selection, None, emit)? {
+                    Outcome::Done => Ok(()),
+                    Outcome::NoStream(why) => Err(Stop::Failed(why)),
+                }
+            }
+            Outcome::NoStream(why) => Err(Stop::Failed(why)),
+        }
+    }
+
+    /// Closes the session of a failed attempt; its `Closed` signal is not the next one's.
+    fn close_session(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        lock(&self.shared.session).take();
+        let closed = Proxy::new(self.screencast.connection(), DESTINATION, session.as_str(), SESSION)
+            .and_then(|proxy| proxy.call_method("Close", &()).map(|_| ()));
+        if let Err(err) = closed {
+            log::debug!("screencast: closing the portal session: {err}");
+        }
+    }
+
+    /// One portal session: `saved` is the token to restore, None to open the picker.
+    fn attempt(
+        &mut self,
+        selection: &Selection,
+        saved: Option<&str>,
+        emit: &dyn Fn(CastEvent),
+    ) -> Result<Outcome, Stop> {
         // The session.
         let token = self.token("cast");
         let session_token = self.token("session");
@@ -207,21 +253,20 @@ impl Worker<'_> {
         let results = match self.wait(&handle)? {
             Answer::Response(0, results) => results,
             Answer::Response(code, _) => return Err(Stop::Failed(format!("the session was refused ({code})"))),
-            Answer::SessionClosed | Answer::Ended => return Ok(()),
+            Answer::SessionClosed | Answer::Ended => return Ok(Outcome::Done),
         };
         let session = session_handle(&results).ok_or_else(|| Stop::Failed("no session handle".into()))?;
         self.session = Some(session.clone());
         {
             let mut kept = lock(&self.shared.session);
             if self.shared.closed.load(Ordering::Acquire) {
-                return Ok(());
+                return Ok(Outcome::Done);
             }
             *kept = Some(session.clone());
         }
 
         // What may be picked. KDE refuses a token it cannot read (`InvalidArgument`) instead of
         // showing the picker: asked again without it.
-        let saved = selection.persist.as_ref().and_then(|(_, saved)| saved.as_deref());
         let handle = match self.select_sources(&session, selection, saved) {
             Err(err) if saved.is_some() => {
                 log::info!("screencast: the saved source was refused ({err}); asking the user");
@@ -233,14 +278,14 @@ impl Worker<'_> {
             Answer::Response(0, _) => {}
             Answer::Response(1, _) => {
                 emit(CastEvent::Cancelled);
-                return Ok(());
+                return Ok(Outcome::Done);
             }
             Answer::Response(code, _) => return Err(Stop::Failed(format!("the sources were refused ({code})"))),
             Answer::SessionClosed => {
                 emit(CastEvent::Closed);
-                return Ok(());
+                return Ok(Outcome::Done);
             }
-            Answer::Ended => return Ok(()),
+            Answer::Ended => return Ok(Outcome::Done),
         }
 
         // The picker, or the saved source.
@@ -253,19 +298,22 @@ impl Worker<'_> {
                 // The portal has ended the session itself.
                 lock(&self.shared.session).take();
                 emit(CastEvent::Cancelled);
-                return Ok(());
+                return Ok(Outcome::Done);
+            }
+            Answer::Response(code, _) if saved.is_some() => {
+                return Ok(Outcome::NoStream(format!("the sharing was refused ({code})")));
             }
             Answer::Response(code, _) => return Err(Stop::Failed(format!("the sharing was refused ({code})"))),
             Answer::SessionClosed => {
                 emit(CastEvent::Closed);
-                return Ok(());
+                return Ok(Outcome::Done);
             }
-            Answer::Ended => return Ok(()),
+            Answer::Ended => return Ok(Outcome::Done),
         };
         let streams = get::<Streams>(&results, "streams").unwrap_or_default();
         let restore_token = get::<String>(&results, "restore_token").filter(|token| !token.is_empty());
         let Some((node, properties)) = streams.into_iter().next() else {
-            return Err(Stop::Failed("the portal gave no stream".into()));
+            return Ok(Outcome::NoStream("the portal gave no stream".into()));
         };
         let source_type = get::<u32>(&properties, "source_type");
         let size = get::<(i32, i32)>(&properties, "size");
@@ -298,10 +346,10 @@ impl Worker<'_> {
                     log::info!("screencast: the system stopped the sharing");
                     lock(&self.shared.session).take();
                     emit(CastEvent::Closed);
-                    return Ok(());
+                    return Ok(Outcome::Done);
                 }
                 Some(_) => {}
-                None => return Ok(()),
+                None => return Ok(Outcome::Done),
             }
         }
     }

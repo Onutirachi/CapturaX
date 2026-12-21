@@ -34,7 +34,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DI_NORMAL, DestroyIcon, DrawIconEx, EnumWindows, GCLP_HICON, GCLP_HICONSM, GW_OWNER, GWL_EXSTYLE, GetClassLongPtrW,
     GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2, IsIconic, IsWindow, IsWindowVisible,
-    SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WINDOWPLACEMENT, WM_GETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WINDOWPLACEMENT, WM_GETICON, WPF_RESTORETOMAXIMIZED,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::capture::{Rgba, Screen, Window, WindowState, WindowTraits, app_key, is_listed, refresh_hz, unblend};
@@ -297,7 +298,7 @@ fn title(hwnd: HWND) -> String {
 }
 
 /// The client area's size; for a minimized window (no client area) the restored window's whole
-/// size.
+/// size, its screen's work area when it restores maximized (hardening FR-010b).
 fn window_size(hwnd: HWND, minimized: bool) -> (u32, u32) {
     let size = |rect: RECT| {
         (
@@ -311,7 +312,9 @@ fn window_size(hwnd: HWND, minimized: bool) -> (u32, u32) {
         placement.length = size_of::<WINDOWPLACEMENT>() as u32;
         // SAFETY: the out pointer is to a local with its length set.
         if unsafe { GetWindowPlacement(hwnd, &mut placement) } != 0 {
-            return size(placement.rcNormalPosition);
+            let maximized = placement.flags & WPF_RESTORETOMAXIMIZED != 0;
+            let work = if maximized { work_area(hwnd) } else { None };
+            return size(work.unwrap_or(placement.rcNormalPosition));
         }
         return (0, 0);
     }
@@ -326,6 +329,19 @@ fn window_size(hwnd: HWND, minimized: bool) -> (u32, u32) {
         return (0, 0);
     }
     size(rect)
+}
+
+/// The work area of the window's screen (a minimized window's is the one it was on).
+fn work_area(hwnd: HWND) -> Option<RECT> {
+    // SAFETY: zeroed is a valid MONITORINFOEXW.
+    let mut info: MONITORINFOEXW = unsafe { std::mem::zeroed() };
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: any window handle is accepted; the size field says the structure is the extended one.
+    let read = unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info.monitorInfo)
+    };
+    (read != 0).then_some(info.monitorInfo.rcWork)
 }
 
 /// The executable's full path; None when the process cannot be opened (a protected one).

@@ -5,7 +5,8 @@
 //! On Windows 11 24H2 and later a session is fed by the platform's own Windows Graphics Capture at
 //! the screen's full rate (direct link FR-043, research R21); before, a screen goes through DXGI
 //! desktop duplication and a window through GStreamer's Windows Graphics Capture (about 60 a
-//! second).
+//! second). A screen whose full-rate capture fails to start opens through desktop duplication
+//! (hardening FR-007, research R5).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -89,6 +90,29 @@ impl Backend for ScreenSessions {
             number,
             framed: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    fn has_fallback(&self, source: &Source) -> bool {
+        matches!(source, Source::Monitor { .. }) && GpuCapture::full_rate()
+    }
+
+    fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<Opened> {
+        let Source::Monitor { handle, .. } = *source else {
+            return None;
+        };
+        if !GpuCapture::full_rate() {
+            return None;
+        }
+        let events = self.proxy.clone();
+        let on_event = move |event: ScreenEvent| {
+            let _ = events.send_event(UserEvent::Screen { number, event });
+        };
+        let source = ScreenSource::Duplication { handle };
+        Some(Opened {
+            session: ScreenSession::open(source, size.width, size.height, size.fps, number, on_event),
+            number,
+            framed: Arc::new(AtomicBool::new(false)),
+        })
     }
 
     fn close(&mut self, opened: Opened) {

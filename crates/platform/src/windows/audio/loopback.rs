@@ -12,8 +12,9 @@
 //! every stream thread ended.
 //!
 //! Windows' own system sounds (process id 0) cannot be targeted and are in no part (R10's known
-//! limit). A stream that fails to open or stops with an error is not tried again for that
-//! process.
+//! limit). A stream that fails to open or stops with an error is tried again every
+//! [`RETRY_EVERY`], up to [`RETRIES`] times, while its process stays in the plan (hardening
+//! FR-012, research R11).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::ManuallyDrop;
@@ -54,6 +55,43 @@ const TICK: Duration = Duration::from_millis(500);
 const ENDPOINTS_EVERY: Duration = Duration::from_secs(2);
 /// How long a stream waits for its activation.
 const ACTIVATION_LIMIT: Duration = Duration::from_secs(2);
+/// How long a failed stream waits before it is tried again.
+const RETRY_EVERY: Duration = Duration::from_secs(3);
+/// How many times a failed stream is tried again.
+const RETRIES: u32 = 5;
+
+/// The processes whose stream failed: tried again every [`RETRY_EVERY`], up to [`RETRIES`] times.
+#[derive(Debug, Default)]
+struct Retries(HashMap<u32, (u32, Instant)>);
+
+impl Retries {
+    /// `pid`'s stream failed at `now`.
+    fn failed(&mut self, pid: u32, now: Instant) {
+        let (failures, next) = self.0.entry(pid).or_insert((0, now));
+        *failures += 1;
+        *next = now + RETRY_EVERY;
+        if *failures > RETRIES {
+            log::warn!("audio app {pid}: no stream after {RETRIES} tries; given up");
+        } else {
+            log::info!(
+                "audio app {pid}: trying again in {} s ({failures} of {RETRIES})",
+                RETRY_EVERY.as_secs()
+            );
+        }
+    }
+
+    /// Whether `pid` waits for its next try at `now`, or was given up.
+    fn waits(&self, pid: u32, now: Instant) -> bool {
+        self.0
+            .get(&pid)
+            .is_some_and(|&(failures, next)| failures > RETRIES || now < next)
+    }
+
+    /// Forgets the processes that left the plan.
+    fn retain(&mut self, plan: &BTreeSet<u32>) {
+        self.0.retain(|pid, _| plan.contains(pid));
+    }
+}
 
 /// What each stream asks for, in order; the Windows mixer converts (`AUTOCONVERTPCM`). The first
 /// is what `Opened` reports.
@@ -257,8 +295,8 @@ fn follow(
     let mut parts: HashMap<u32, Part> = HashMap::new();
     // Streams asked to stop, until their thread ends.
     let mut stopping: HashMap<u64, JoinHandle<()>> = HashMap::new();
-    // Processes whose stream failed, not tried again while they stay in the plan.
-    let mut failed: HashSet<u32> = HashSet::new();
+    // Processes whose stream failed, tried again later while they stay in the plan.
+    let mut failed = Retries::default();
     let mut table = ProcessTable::default();
     let mut processes: Vec<u32> = Vec::new();
     let mut refresh = true;
@@ -284,7 +322,7 @@ fn follow(
             log::debug!("audio apps: plan {plan:?}");
             planned = Some(plan.clone());
         }
-        failed.retain(|pid| plan.contains(pid));
+        failed.retain(&plan);
         let leaving: Vec<u32> = parts.keys().copied().filter(|pid| !plan.contains(pid)).collect();
         for pid in leaving {
             if let Some(part) = parts.remove(&pid) {
@@ -293,7 +331,7 @@ fn follow(
             }
         }
         for &pid in &plan {
-            if parts.contains_key(&pid) || failed.contains(&pid) {
+            if parts.contains_key(&pid) || failed.waits(pid, Instant::now()) {
                 continue;
             }
             let id = NEXT_PART.fetch_add(1, Ordering::Relaxed);
@@ -309,7 +347,7 @@ fn follow(
                 }
                 Err(error) => {
                     log::warn!("audio apps: audio-app thread: {error}");
-                    failed.insert(pid);
+                    failed.failed(pid, Instant::now());
                 }
             }
         }
@@ -324,7 +362,7 @@ fn follow(
                 {
                     let _ = ended.thread.join();
                     if end == End::Failed {
-                        failed.insert(pid);
+                        failed.failed(pid, Instant::now());
                     }
                     refresh = true;
                 }
@@ -481,6 +519,7 @@ impl Opened {
         let sample_bytes = format::bytes(self.format.sample);
         let channels = usize::from(self.format.channels);
         let mut samples = Vec::new();
+        let mut packets = super::packet::Packets::new(format!("part {part}"));
         loop {
             self.event.wait();
             if stopped() {
@@ -507,7 +546,7 @@ impl Opened {
                     {
                         return End::Failed;
                     }
-                    captured = crate::os::instant_at_qpc_100ns(qpc);
+                    captured = packets.time(flags, qpc, frames, self.format.rate);
                     let count = frames as usize * channels;
                     samples.clear();
                     if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
@@ -687,5 +726,25 @@ mod tests {
         assert_eq!(plan(&system(&[]), &[50, 52, 51], &table, 61), BTreeSet::from([50]));
         // Repeated, unknown and system-sound (0) ids.
         assert_eq!(plan(&system(&[]), &[30, 30, 99, 0], &table, 61), BTreeSet::from([30]));
+    }
+
+    #[test]
+    fn a_failed_stream_is_tried_again_every_3_s_five_times() {
+        let mut retries = Retries::default();
+        let start = Instant::now();
+        assert!(!retries.waits(7, start), "never failed: tried");
+        let mut at = start;
+        for attempt in 1..=RETRIES {
+            retries.failed(7, at);
+            assert!(retries.waits(7, at + Duration::from_secs(2)), "attempt {attempt}");
+            at += RETRY_EVERY;
+            assert!(!retries.waits(7, at), "attempt {attempt}: due");
+        }
+        // The sixth failure (the fifth retry failed): given up.
+        retries.failed(7, at);
+        assert!(retries.waits(7, at + Duration::from_secs(60)));
+        // Out of the plan (the app exited): forgotten.
+        retries.retain(&BTreeSet::from([8]));
+        assert!(!retries.waits(7, at));
     }
 }

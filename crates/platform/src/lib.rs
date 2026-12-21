@@ -64,6 +64,9 @@ mod notify;
 pub use notify::{Notice, NoticeIcon, init_notifications, notify};
 
 pub mod snap;
+
+mod power;
+pub use power::DisplayHold;
 pub mod taskbar;
 pub mod theme;
 pub mod tray;

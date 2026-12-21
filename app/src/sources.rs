@@ -73,6 +73,8 @@ struct TapEntry<B: Backend> {
 }
 
 struct Entry<B: Backend> {
+    /// The device as last listed, to open it again.
+    device: Device,
     mode: Mode,
     range: RangeChoice,
     number: u64,
@@ -81,6 +83,8 @@ struct Entry<B: Backend> {
     taps: Vec<TapEntry<B>>,
     /// The session reported an error: it is opened again when the device is listed again.
     lost: bool,
+    /// The error was No signal: [`Hub::retry_signal`] opens it again (hardening FR-002).
+    signal: bool,
     seen: Seen,
     /// **View in preview** shows it (recording FR-015): it presents without the preview.
     viewed: bool,
@@ -134,6 +138,14 @@ impl<B: Backend> Hub<B> {
     /// range are the same for every consumer (FR-024 locks them); a different one asked for an
     /// open session is logged and the session's are kept.
     pub fn acquire(&mut self, device: &Device, mode: &Mode, range: RangeChoice, consumer: Consumer) -> Acquired {
+        if let Some(entry) = self.open.get_mut(&device.id).filter(|e| e.lost) {
+            // A dead session is not joined: it opens again with this consumer.
+            entry.consumers.insert(consumer);
+            if let Some(number) = self.reopen(&device.id, device) {
+                log::info!("sources: {consumer:?} reopened {} as {number}", device.id);
+                return Acquired::Opened { number };
+            }
+        }
         if let Some(entry) = self.open.get_mut(&device.id) {
             if entry.mode != *mode || entry.range != range {
                 log::warn!(
@@ -167,6 +179,7 @@ impl<B: Backend> Hub<B> {
         self.open.insert(
             device.id.clone(),
             Entry {
+                device: device.clone(),
                 mode: mode.clone(),
                 range,
                 number,
@@ -174,6 +187,7 @@ impl<B: Backend> Hub<B> {
                 consumers: BTreeSet::from([consumer]),
                 taps: Vec::new(),
                 lost: false,
+                signal: false,
                 seen: Seen::default(),
                 viewed: false,
             },
@@ -333,9 +347,22 @@ impl<B: Backend> Hub<B> {
             SessionEvent::Playing { format, matrix } => entry.seen.playing = Some((*format, *matrix)),
             SessionEvent::FirstFrame => entry.seen.first_frame = true,
             SessionEvent::Range(range) => entry.seen.range = Some(*range),
-            SessionEvent::Error(_) => entry.lost = true,
+            SessionEvent::Error(error) => {
+                entry.lost = true;
+                entry.signal = *error == capture::DeviceError::NoSignal;
+            }
         }
         Some(device)
+    }
+
+    /// After every consumer saw a session's error: a session still lost to No signal (no
+    /// preview opened it again) opens again with its taps (hardening FR-002, research R2); each
+    /// attempt lasts the session's first-frame wait. Returns the new number.
+    pub fn retry_signal(&mut self, device: &str) -> Option<u64> {
+        let entry = self.open.get(device).filter(|e| e.lost && e.signal)?;
+        let listed = entry.device.clone();
+        log::info!("sources: no signal from {device}; opening it again");
+        self.reopen(device, &listed)
     }
 
     /// The device monitor listed `device`: a session that lost it opens again, with a new
@@ -345,8 +372,14 @@ impl<B: Backend> Hub<B> {
         if !self.open.get(&device.id).is_some_and(|e| e.lost) {
             return None;
         }
+        self.reopen(&device.id, device)
+    }
+
+    /// Opens the entry of `id` again as `device`: a new number, the same mode and range, its
+    /// taps and its presenting state (FR-013a).
+    fn reopen(&mut self, id: &str, device: &Device) -> Option<u64> {
         let number = self.next_number();
-        let entry = self.open.get_mut(&device.id)?;
+        let entry = self.open.get_mut(id)?;
         for t in &mut entry.taps {
             if let Some(tap) = t.tap.take() {
                 t.before += self.backend.dropped(&tap);
@@ -363,14 +396,15 @@ impl<B: Backend> Hub<B> {
             t.tap = Some(self.backend.tap(&session, t.depth, t.on_buffer.clone()));
         }
         log::info!(
-            "sources: {} back, session {} reopened as {number} for {:?}",
-            device.id,
+            "sources: {id} session {} reopened as {number} for {:?}",
             entry.number,
             entry.consumers
         );
+        entry.device = device.clone();
         entry.session = Some(session);
         entry.number = number;
         entry.lost = false;
+        entry.signal = false;
         entry.seen = Seen::default();
         Some(number)
     }
@@ -720,6 +754,70 @@ mod tests {
             Acquired::Joined { number: 2, seen } if seen == Seen::default()
         ));
         assert_eq!(hub.added(&card()), None);
+    }
+
+    #[test]
+    fn a_session_lost_to_no_signal_reopens_for_the_recording() {
+        let (mut hub, log) = hub();
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.tap("card", Recording, 2, 9);
+        hub.event(1, &SessionEvent::FirstFrame);
+        // Another error waits for the device to be listed again.
+        hub.event(1, &SessionEvent::Error(capture::DeviceError::Failed("x".into())));
+        take(&log);
+        assert_eq!(hub.retry_signal("card"), None);
+        assert!(take(&log).is_empty());
+        // No signal opens again at once, with the tap.
+        hub.event(1, &SessionEvent::Error(capture::DeviceError::NoSignal));
+        assert_eq!(hub.retry_signal("card"), Some(2));
+        assert_eq!(
+            take(&log),
+            [
+                Call::Untap(1, 9),
+                Call::Close(1),
+                Call::Open {
+                    device: "card".into(),
+                    number: 2,
+                    range: RangeChoice::Auto
+                },
+                Call::Presenting(2, false),
+                Call::Tap(2, 2, 9),
+            ]
+        );
+        // Not lost any more: nothing to retry; its own No signal retries again.
+        assert_eq!(hub.retry_signal("card"), None);
+        hub.event(2, &SessionEvent::Error(capture::DeviceError::NoSignal));
+        assert_eq!(hub.retry_signal("card"), Some(3));
+        assert_eq!(hub.retry_signal("other"), None);
+    }
+
+    #[test]
+    fn the_preview_reopens_a_lost_session_instead_of_joining_it() {
+        let (mut hub, log) = hub();
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.event(1, &SessionEvent::FirstFrame);
+        hub.event(1, &SessionEvent::Error(capture::DeviceError::NoSignal));
+        hub.release("card", Preview);
+        take(&log);
+        // The preview opens it again: a new session that presents.
+        assert_eq!(
+            hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview),
+            Acquired::Opened { number: 2 }
+        );
+        assert_eq!(
+            take(&log),
+            [
+                Call::Close(1),
+                Call::Open {
+                    device: "card".into(),
+                    number: 2,
+                    range: RangeChoice::Auto
+                },
+            ]
+        );
+        // The app's retry after the error then has nothing to do.
+        assert_eq!(hub.retry_signal("card"), None);
     }
 
     #[test]

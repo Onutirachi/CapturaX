@@ -25,7 +25,11 @@ keys), and the tray and taskbar status. The direct link live (spec
 `20261210-141616-direct-link`) is built and accepted: the Stream
 panel (Source, Audio, Quality, Access), the PC's own hardened server and viewer page (`viewer/`,
 TypeScript, its compiled `dist` committed), UPnP, STUN and IPv6 links, password and viewer limit,
-Apply during a live, the Live and live screenshot keys, and the tray and taskbar status.
+Apply during a live, the Live and live screenshot keys, and the tray and taskbar status. The
+hardening (spec `20261215-012231-hardening`) is built and accepted: No signal on a device whose
+frames stop, lost GPU and window captures reopened, the screens kept on, WASAPI timing faults,
+per-app sound retried, still and minimized windows, the Linux saved screen choice, and NVENC
+adaptive quantization for recordings.
 Build and run instructions are in the [README](README.md). The previous version lives in the
 [CapturaX-old](https://github.com/Onutirachi/CapturaX-old) repository and is reference only.
 

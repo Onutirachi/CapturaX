@@ -7,18 +7,27 @@
 //! GPU, its "11-to-12" copy) and hands it on with the time Windows composed it. The session's
 //! `MinUpdateInterval` is half the frame period (at least 1 ms): without it Windows paces the
 //! capture to about 60 a second, every third refresh of a 144 Hz screen.
+//!
+//! A watcher thread per capture (hardening research R4, R6) reads every [`WATCH_EVERY`] whether the
+//! Direct3D 11 device was lost (a driver reset or update: the capture then ends as a closed source,
+//! and the screen hub opens it again) and, for a window, whether its app is the one in front: the
+//! mouse pointer is captured only then, as OBS does. The capture asks Windows once per run for
+//! capture without the yellow border (R7).
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gst::glib;
 use gst::glib::translate::{FromGlibPtrFull, ToGlibPtr};
 
 use windows::Foundation::Metadata::ApiInformation;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
-use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind, GraphicsCaptureItem,
+    GraphicsCaptureSession,
+};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
@@ -35,15 +44,57 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsIconic};
 use windows::core::{HSTRING, IInspectable, Interface, factory};
 
-use crate::capture::{CropBox, GpuTarget, client_box, min_update_interval_100ns};
+use crate::capture::{CropBox, GpuTarget, client_box, min_update_interval_100ns, only_caption};
 
 /// The pool's buffers: one being copied, one arriving.
 const POOL_BUFFERS: i32 = 2;
 
 /// Textures kept for reuse; more are made while GStreamer holds them all.
 const SPARE_TEXTURES: usize = 4;
+
+/// How often the watcher reads the device and the window in front (OBS checks the cursor's window
+/// at its frame rate; a quarter second is the screen hub's window check).
+const WATCH_EVERY: Duration = Duration::from_millis(250);
+
+/// Asks Windows once per run for capture without the yellow border, and logs its answer.
+fn ask_borderless() {
+    static ASKED: OnceLock<()> = OnceLock::new();
+    ASKED.get_or_init(|| {
+        let present = ApiInformation::IsMethodPresent(
+            &HSTRING::from("Windows.Graphics.Capture.GraphicsCaptureAccess"),
+            &HSTRING::from("RequestAccessAsync"),
+        )
+        .unwrap_or(false);
+        if !present {
+            log::info!("capture: borderless access cannot be asked on this Windows");
+            return;
+        }
+        match GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
+            .and_then(|ask| ask.join())
+        {
+            Ok(status) => log::info!("capture: borderless access {status:?}"),
+            Err(error) => log::warn!("capture: borderless access not given: {error}"),
+        }
+    });
+}
+
+/// The process of a window, 0 when it cannot be read.
+fn process_of(hwnd: HWND) -> u32 {
+    let mut process = 0;
+    // SAFETY: a stale handle gives 0; the out pointer is to a local.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut process)) };
+    process
+}
+
+/// Whether the window in front belongs to `process`.
+fn in_front(process: u32) -> bool {
+    // SAFETY: no preconditions.
+    let front = unsafe { GetForegroundWindow() };
+    process != 0 && !front.is_invalid() && process_of(front) == process
+}
 
 /// Whether this Windows has `GraphicsCaptureSession.MinUpdateInterval` (Windows 11 24H2).
 pub fn full_rate() -> bool {
@@ -220,6 +271,9 @@ struct Frames {
     wrapper: Wrapper,
     /// The pool's current size, recreated when the content's size changes.
     size: Mutex<SizeInt32>,
+    /// The window was minimized at the last picture: the first ones after its restore may still
+    /// hold only its caption.
+    restoring: AtomicBool,
     stopped: AtomicBool,
 }
 
@@ -250,6 +304,16 @@ impl Capture {
     ) -> windows::core::Result<Capture> {
         keep_mta();
         gst::init().map_err(|_| windows::core::Error::empty())?;
+        ask_borderless();
+        let closed = Arc::new(AtomicBool::new(false));
+        let on_closed: Arc<dyn Fn() + Send + Sync> = {
+            let closed = Arc::clone(&closed);
+            Arc::new(move || {
+                if !closed.swap(true, Ordering::SeqCst) {
+                    on_closed();
+                }
+            })
+        };
         let (device, context) = device()?;
         let wrapper = Wrapper::new(&device).ok_or_else(|| {
             log::error!("capture: GStreamer refused the Direct3D 11 device");
@@ -284,6 +348,8 @@ impl Capture {
             spares: Arc::default(),
             wrapper,
             size: Mutex::new(size),
+            // SAFETY: any handle is accepted.
+            restoring: AtomicBool::new(window.is_some_and(|(hwnd, _)| unsafe { IsIconic(hwnd) }.as_bool())),
             stopped: AtomicBool::new(false),
         });
         let handler = Arc::clone(&frames);
@@ -299,18 +365,24 @@ impl Capture {
             },
         ))?;
         let closer = Arc::clone(&frames);
+        let item_closed = Arc::clone(&on_closed);
         item.Closed(&TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(
             move |_, _| {
                 if !closer.stopped.load(Ordering::SeqCst) {
                     log::info!("capture: the item closed");
-                    on_closed();
+                    item_closed();
                 }
                 Ok(())
             },
         ))?;
         let session = pool.CreateCaptureSession(&item)?;
-        let _ = session.SetIsBorderRequired(false);
-        session.SetIsCursorCaptureEnabled(true)?;
+        if let Err(error) = session.SetIsBorderRequired(false) {
+            log::warn!("capture: the yellow border cannot be turned off: {error}");
+        }
+        // A window's pointer follows its app being in front (the watcher); a screen keeps it.
+        let process = window.map_or(0, |(hwnd, _)| process_of(hwnd));
+        let cursor = window.is_none() || in_front(process);
+        session.SetIsCursorCaptureEnabled(cursor)?;
         if full_rate() {
             let interval = min_update_interval_100ns(fps);
             session.SetMinUpdateInterval(TimeSpan { Duration: interval })?;
@@ -320,7 +392,53 @@ impl Capture {
             );
         }
         session.StartCapture()?;
+        watch(
+            Arc::clone(&frames),
+            Watched(session.clone()),
+            window.map(|_| (process, cursor)),
+            on_closed,
+        );
         Ok(Capture { session, pool, frames })
+    }
+}
+
+/// The session, for the watcher thread.
+struct Watched(GraphicsCaptureSession);
+
+// SAFETY: the session is an agile WinRT object (free-threaded pool).
+unsafe impl Send for Watched {}
+
+/// Starts the capture's watcher: every [`WATCH_EVERY`] until the capture stops, a lost device
+/// ends it (`on_closed`), and a window's pointer is captured only while its app (`process`) is in
+/// front (`cursor`: whether it is now).
+fn watch(frames: Arc<Frames>, session: Watched, window: Option<(u32, bool)>, on_closed: Arc<dyn Fn() + Send + Sync>) {
+    let spawned = std::thread::Builder::new().name("capture-watch".into()).spawn(move || {
+        let mut cursor = window.map(|(_, on)| on);
+        while !frames.stopped.load(Ordering::SeqCst) {
+            std::thread::sleep(WATCH_EVERY);
+            if frames.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            // SAFETY: a plain query on a live device.
+            if let Err(reason) = unsafe { frames.device.GetDeviceRemovedReason() } {
+                log::warn!("capture: the graphics device was lost ({reason}); the capture ends");
+                on_closed();
+                return;
+            }
+            if let (Some((process, _)), Some(shown)) = (window, cursor.as_mut()) {
+                let front = in_front(process);
+                if front != *shown {
+                    *shown = front;
+                    log::debug!("capture: the window's app {} in front: pointer {front}", process);
+                    if let Err(error) = session.0.SetIsCursorCaptureEnabled(front) {
+                        log::debug!("capture: the pointer cannot follow: {error}");
+                    }
+                }
+            }
+        }
+    });
+    if let Err(error) = spawned {
+        log::warn!("capture: no watcher thread: {error}");
     }
 }
 
@@ -342,6 +460,16 @@ impl Frames {
         let composed = frame.SystemRelativeTime()?;
         let arrived = super::instant_at_qpc_100ns(u64::try_from(composed.Duration).unwrap_or(0));
         let content = frame.ContentSize()?;
+        // SAFETY: any handle is accepted.
+        let minimized = || self.window.is_some_and(|(hwnd, _)| unsafe { IsIconic(hwnd) }.as_bool());
+        // A minimized window gives empty frames, or its caption (a window that draws its own, as
+        // Chrome): the last picture stays (recording FR-013), and the pool keeps its size for the
+        // restore.
+        if minimized() {
+            self.restoring.store(true, Ordering::SeqCst);
+            let _ = frame.Close();
+            return Ok(());
+        }
         {
             let mut size = self.size.lock().unwrap_or_else(|e| e.into_inner());
             if content.Width > 0 && content.Height > 0 && (content.Width, content.Height) != (size.Width, size.Height) {
@@ -372,8 +500,23 @@ impl Frames {
                 bottom: height,
             }),
         };
-        // A minimized window gives empty frames.
-        let Some(crop) = crop.filter(|c| c.right > c.left && c.bottom > c.top) else {
+        // Read again after its area: it can be minimized between.
+        let shown = if minimized() {
+            self.restoring.store(true, Ordering::SeqCst);
+            false
+        } else {
+            let caption = self.restoring.load(Ordering::SeqCst)
+                && self
+                    .window
+                    .and_then(|(hwnd, _)| super::capture::client_in_frame(hwnd))
+                    .zip(crop)
+                    .is_some_and(|(client, crop)| only_caption(client, crop));
+            if !caption {
+                self.restoring.store(false, Ordering::SeqCst);
+            }
+            !caption
+        };
+        let Some(crop) = crop.filter(|c| shown && c.right > c.left && c.bottom > c.top) else {
             let _ = frame.Close();
             return Ok(());
         };
