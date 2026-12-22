@@ -344,3 +344,21 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `Lives::screen` are gone: `App` reads the holds from the fact `Facts::screen_source`. New note
   `HeldScreenChanged`. 18 logic tests, the two moved io tests, a route test. Clippy, fmt and 1395
   tests green; no app run (as T026-T030).
+
+## 2026-12-22: step 8, source tabs (T032)
+
+- T032 (`633ad32`): `app/src/features/source_tabs/` (logic `SourceTabs`: the card tab shown, the
+  Screens and Windows lists in their places, listing, the next list time, the thumbnails wanted,
+  the windows picked in this run; per panel the Screen or window tab shown, the portal asked
+  (picker or restore), the stream open, the card (name, window, size), restored once;
+  `Edit::Token`). `io.rs` keeps the list worker, `Thumbnails`, the images and icons, and per panel
+  the portal session asked, the open stream, the card image's session and image, a stream handed
+  back. `ui.rs` reads what the panels show (`view`), sets the tabs' start (`init`) and shows the
+  cards. `Handed` and `OpenCast` moved to `app/src/services/cast.rs`. `app/src/app/source_cards.rs`
+  and `source_portal.rs` are gone; `app/src/app/source_tabs.rs` keeps `App`'s side (the lock, the
+  picks' effects, the Title bar switches, take and hand back, the panels shown on their cast tab,
+  the facts read). `App` fields `cards` and `portals` gone. New notes `SourcePicked(Panel, Pick)`
+  and `PanelCastChanged(Panel)`; new fact `Facts::source_tabs`; `UserEvent::SourceCards`,
+  `SourceCast`, `CastImage` replaced by `UserEvent::SourceTabs(TabsUi)`. Boundary test:
+  `capture::Screen`, `Window`, `Thumbnail`, `Rgba` added to the platform data a logic may name. 15
+  logic tests and a route test. Clippy, fmt and 1411 tests green; no app run (as T026-T031).

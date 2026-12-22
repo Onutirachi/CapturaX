@@ -163,9 +163,9 @@ the boundary test passes with a shorter `App` field list after each task.
   and `app/src/app/source_portal.rs`; card lists, list times, thumbnails wanted, portal ask/answer
   per panel in the logic, handles in `io.rs` (results: handoff, then handoff-history.md "step 8,
   source tabs")
-- [ ] T033 [US2] Router tests for R8 case 1 (a session event to recording, then live, then
+- [x] T033 [US2] Router tests for R8 case 1 (a session event to recording, then live, then
   preview) and case 4 (a ready screen starts the recording or the live in the same drain, same end
-  state)
+  state); results: handoff, 2026-12-22 T033
 - [ ] T034 Linux check over SSH (as T015)
 
 ### Step 9: recording

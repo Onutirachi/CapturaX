@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T032) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T033) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -14,8 +14,9 @@ Linux check passed (handoff history). Step 8 is under way: the device and screen
 `app/src/services/` (T029), unchanged; the sixteenth and seventeenth features, `device_source` (T030)
 and `screen_source` (T031), no interface, hold the recording's and the live's devices and screens,
 windows and casts; the eighteenth, `source_tabs` (T032), keeps the Record and Stream panels'
-Screens, Windows and Screen or window tabs. Everything else still runs in `App` through
-`Msg::Legacy`. Earlier sessions: [handoff-history.md](handoff-history.md).
+Screens, Windows and Screen or window tabs; the router tests of R8 cases 1 and 4 are in (T033).
+Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
+[handoff-history.md](handoff-history.md).
 
 ## Test count per step (Windows; never drops)
 
@@ -40,6 +41,7 @@ Screens, Windows and Screen or window tabs. Everything else still runs in `App` 
 | 8 device source (T030) | 1378 | 11 |
 | 8 screen source (T031) | 1395 | 11 |
 | 8 source tabs (T032) | 1411 | 11 |
+| 8 router tests (T033) | 1414 | 11 |
 
 Linux after steps 3, 4, 6 and 7: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -50,24 +52,19 @@ for T026 to T032 (as T018: build, clippy and tests per step; the Linux run cover
 
 ## Done in the last session (2026-12-22)
 
-- T031 moved to the handoff history.
-- T032: `app/src/features/source_tabs/` (logic `SourceTabs`: the card tab shown, the Screens and
-  Windows lists in their places, listing, the next list time, the thumbnails wanted, the windows
-  picked in this run; per panel the Screen or window tab shown, the portal asked (picker or
-  restore), the stream open, the card (name, window, size), restored once; `Edit::Token`).
-  `io.rs` keeps the list worker, `Thumbnails`, the images and icons, and per panel the portal
-  session asked, the open stream, the card image's session and image, a stream handed back.
-  `ui.rs` reads what the panels show (`view`), sets the tabs' start (`init`, both former `init`s)
-  and shows the cards. `Handed` and `OpenCast` moved to `app/src/services/cast.rs` (both features'
-  executors use them). `app/src/app/source_cards.rs` and `source_portal.rs` are gone;
-  `app/src/app/source_tabs.rs` keeps `App`'s side (the lock, the picks' effects, the Title bar
-  switches, take and hand back, the panels shown on their cast tab, the facts read). `App` fields
-  `cards` and `portals` gone. New notes `SourcePicked(Panel, Pick)` and `PanelCastChanged(Panel)`
-  (to `UserEvent::SourcePicked`, `PanelCastChanged`); new fact `Facts::source_tabs`
-  (`portal_source`, `panel_cast_open`); `UserEvent::SourceCards`/`SourceCast`/`CastImage` gone,
-  `UserEvent::SourceTabs(TabsUi)` in their place. Boundary test: `capture::Screen`, `Window`,
-  `Thumbnail`, `Rgba` added to the platform data a logic may name. 15 logic tests and a route
-  test. Clippy, fmt and 1411 tests green; no app run (as T026-T031).
+- T032 moved to the handoff history.
+- T033: three router tests in `app/src/core/route.rs` with the real router and routing table and
+  the real logic (fake executors, as T023). Case 1
+  (`a_device_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the_retry`):
+  both consumers wait for the card; `Playing` reaches `App` as the recording's `Plays`, then the
+  live's, then the preview's session event, both holds no longer waiting; No signal: the
+  recording's `Missing`, the live's, the preview's event, then the executor's retry. Case 4
+  (`a_screen_s_first_frame_starts_the_recording_then_the_live_in_the_same_drain`,
+  `a_screen_that_plays_with_a_frame_starts_the_live_in_the_same_drain`): a shared session's first
+  frame tells the recording's `Ready` then the live's in the same drain, and a session that already
+  gave a frame is ready as it plays; when `App` handles each `Ready`, the fact it reads
+  (`Facts::screen_source`) already shows the hold `Ready` with its size, the same end state as the
+  nested `start_recording`/`live_source_ready` on `main`. Clippy, fmt and 1414 tests green.
 
 ## Decisions
 
@@ -235,14 +232,11 @@ for T026 to T032 (as T018: build, clippy and tests per step; the Linux run cover
 
 ## Next step
 
-T033: router-level tests of research R8 case 1 (a session event to the recording, then the live,
-then the preview; the device source's logic test already covers the order) and case 4 (a ready
-screen starts the recording or the live in the same drain, same end state). Then T034, the step 8
-Linux check: build and tests first (the portal paths of T031 and T032 were only compiled on
-Windows), then a run with the card for T030 (a recording and a live of the card, its wait, a
-missing device while recording and live), for T031 (a recording and a live of a portal cast, the
-picker cancelled, the sharing stopped from the system) and for T032 (the Screen or window tab:
-the saved source restored on first show, Choose and Change, the card's image and size, a cancel
-keeping the source, the stream taken by Start and handed back after Stop, the tab hidden closing
-the session). The card stays in the Linux PC (the regression pass later keeps its order: Linux
-half first, then the card moves once to Windows).
+T034, the step 8 Linux check over SSH: build and tests first (the portal paths of T031 and T032
+were only compiled on Windows), then a run with the card for T030 (a recording and a live of the
+card, its wait, a missing device while recording and live), for T031 (a recording and a live of a
+portal cast, the picker cancelled, the sharing stopped from the system) and for T032 (the Screen or
+window tab: the saved source restored on first show, Choose and Change, the card's image and size, a
+cancel keeping the source, the stream taken by Start and handed back after Stop, the tab hidden
+closing the session). The card stays in the Linux PC (the regression pass later keeps its order:
+Linux half first, then the card moves once to Windows).

@@ -817,4 +817,320 @@ mod tests {
         assert_eq!(run.opened_with, [None, Some("mic".to_string())]);
         assert_eq!(router.facts().preview_audio.preview_input(), Some("mic"));
     }
+
+    /// What reached the features around a source's logic: another feature's message; a held
+    /// screen's change with the hold's stage in the facts `App` reads as it acts on it; or a
+    /// device source command its executor ran.
+    #[derive(Debug)]
+    enum Step {
+        Other(Msg),
+        Screen(Msg, Option<screen_source::logic::Stage>),
+        Retried(String),
+    }
+
+    /// The real router with the device source's real logic; its executor records a retry, and
+    /// every other feature only records what reached it.
+    #[derive(Default)]
+    struct DeviceRun {
+        source: device_source::DeviceSource,
+        log: Vec<Step>,
+    }
+
+    impl Features for DeviceRun {
+        type Msg = Msg;
+
+        fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
+            matches!(msg, Msg::Tick | Msg::Quit).then(Vec::new)
+        }
+
+        fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+            let Msg::DeviceSource(event) = msg else {
+                self.log.push(Step::Other(msg));
+                return;
+            };
+            let log = &mut self.log;
+            turn.step(
+                &mut self.source,
+                event,
+                ctx,
+                |device_source::logic::Command::RetrySignal(device)| {
+                    log.push(Step::Retried(device));
+                    Vec::new()
+                },
+                Msg::DeviceSource,
+            );
+        }
+
+        fn publish(&self, facts: &mut Facts) {
+            self.source.publish(facts);
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            self.source.next_wake()
+        }
+
+        fn quit_ready(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_device_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the_retry() {
+        // Research R8 case 1: once nested in `session_event`, now the device source's notes in the
+        // same drain, in the old order; the retry of a lost signal comes last.
+        use crate::features::device_source::logic::Change;
+        let card = "v4l2:card";
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = DeviceRun::default();
+        for consumer in [Consumer::Recording, Consumer::Live] {
+            router.queue(Msg::DeviceSource(device_source::Event::Held {
+                consumer,
+                id: card.into(),
+                native: None,
+            }));
+        }
+        router.drain(&mut run, &store);
+        run.log.clear();
+        let session = |event: capture::SessionEvent| {
+            Msg::DeviceSource(device_source::Event::Session {
+                device: Some(card.into()),
+                event,
+                plays: true,
+                recording: true,
+                preview: Some(7),
+            })
+        };
+
+        // Both waited for the card: Start, then Go live, goes on before the preview hears it plays.
+        let playing = capture::SessionEvent::Playing {
+            format: capture::PixelFormat::Nv12,
+            matrix: capture::Matrix::Bt709,
+        };
+        router.queue(session(playing.clone()));
+        router.drain(&mut run, &store);
+        assert!(
+            matches!(
+                run.log.as_slice(),
+                [
+                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
+                        consumer: Consumer::Recording,
+                        change: Change::Plays
+                    })),
+                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
+                        consumer: Consumer::Live,
+                        change: Change::Plays
+                    })),
+                    Step::Other(Msg::Preview(preview::Event::Session { session: 7, event }))
+                ] if *event == playing
+            ),
+            "{:?}",
+            run.log
+        );
+        // The same end state: neither waits any more.
+        let holds = &router.facts().device_source;
+        for consumer in [Consumer::Recording, Consumer::Live] {
+            assert!(holds.get(consumer).is_some_and(|hold| hold.waiting.is_none()));
+        }
+
+        // No signal: both hold the last frame, the preview shows it, then the session opens again.
+        run.log.clear();
+        let lost = capture::SessionEvent::Error(capture::DeviceError::NoSignal);
+        router.queue(session(lost.clone()));
+        router.drain(&mut run, &store);
+        assert!(
+            matches!(
+                run.log.as_slice(),
+                [
+                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
+                        consumer: Consumer::Recording,
+                        change: Change::Missing
+                    })),
+                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
+                        consumer: Consumer::Live,
+                        change: Change::Missing
+                    })),
+                    Step::Other(Msg::Preview(preview::Event::Session { session: 7, event })),
+                    Step::Retried(device)
+                ] if *event == lost && device == card
+            ),
+            "{:?}",
+            run.log
+        );
+    }
+
+    /// The real router with the screen source's real logic; its executor answers an open with a
+    /// new number, the hub's report says whether the session gave a frame, and every other
+    /// feature only records what reached it.
+    #[derive(Default)]
+    struct ScreenRun {
+        source: screen_source::ScreenSource,
+        framed: bool,
+        log: Vec<Step>,
+    }
+
+    impl ScreenRun {
+        /// `consumer` holds the first screen, its session `number` opening.
+        fn hold(&mut self, router: &mut Router<Msg>, store: &Store, consumer: Consumer, number: u64) {
+            use screen_source::logic::{Hold, Target};
+            let target = Target::Screen(crate::services::screens::Source::Monitor {
+                path: r"\\.\DISPLAY1".into(),
+                handle: 1,
+            });
+            let mut hold = Hold::new(
+                target,
+                crate::recording::ShownName::Screen,
+                (1920, 1080, 60),
+                record::pipeline::InputMemory::D3d12,
+                (None, None),
+            );
+            hold.acquired(crate::services::screens::Acquired::Opened { number }, Instant::now());
+            self.drain(
+                router,
+                store,
+                screen_source::Event::Held {
+                    consumer,
+                    hold: Box::new(hold),
+                },
+            );
+        }
+
+        fn drain(&mut self, router: &mut Router<Msg>, store: &Store, event: screen_source::Event) {
+            router.queue(Msg::ScreenSource(event));
+            router.drain(self, store);
+        }
+    }
+
+    impl Features for ScreenRun {
+        type Msg = Msg;
+
+        fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
+            matches!(msg, Msg::Tick | Msg::Quit).then(Vec::new)
+        }
+
+        fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+            use screen_source::logic::{Command, Input, Probe, Report};
+            let Msg::ScreenSource(event) = msg else {
+                let step = match &msg {
+                    Msg::Legacy(UserEvent::HeldScreen { consumer, .. }) => {
+                        let stage = ctx.facts.screen_source.get(*consumer).map(|hold| hold.stage);
+                        Step::Screen(msg, stage)
+                    }
+                    _ => Step::Other(msg),
+                };
+                self.log.push(step);
+                return;
+            };
+            // As `screen_source::Io::intake` reads the hub: each consumer holds its session alone.
+            let probe = Probe {
+                alone: true,
+                framed: self.framed,
+                ..Probe::default()
+            };
+            let report = Report {
+                recording: probe,
+                live: probe,
+                ..Report::default()
+            };
+            let outs = self.source.handle(Input { event, report }, ctx);
+            turn.perform(
+                outs,
+                |Command::Open { consumer, .. }| vec![screen_source::Event::Opened { consumer, number: 9 }],
+                Msg::ScreenSource,
+            );
+        }
+
+        fn publish(&self, facts: &mut Facts) {
+            self.source.publish(facts);
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            self.source.next_wake()
+        }
+
+        fn quit_ready(&self) -> bool {
+            true
+        }
+    }
+
+    fn screen_playing(number: u64) -> screen_source::Event {
+        screen_source::Event::Screen {
+            number,
+            event: capture::ScreenEvent::Playing {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+            },
+        }
+    }
+
+    #[test]
+    fn a_screen_s_first_frame_starts_the_recording_then_the_live_in_the_same_drain() {
+        // Research R8 case 4: `screen_ready` called `start_recording` or `live_source_ready`
+        // inside the event; now a note in the same drain, which `App` handles with the hold
+        // already ready in the facts it reads, the same end state.
+        use screen_source::logic::{Change, Stage};
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = ScreenRun::default();
+        for consumer in [Consumer::Recording, Consumer::Live] {
+            run.hold(&mut router, &store, consumer, 3);
+        }
+        run.drain(&mut router, &store, screen_playing(3));
+        assert!(run.log.is_empty(), "{:?}", run.log);
+        run.drain(&mut router, &store, screen_source::Event::Frame { number: 3 });
+        assert!(
+            matches!(
+                run.log.as_slice(),
+                [
+                    Step::Screen(
+                        Msg::Legacy(UserEvent::HeldScreen {
+                            consumer: Consumer::Recording,
+                            change: Change::Ready
+                        }),
+                        Some(Stage::Ready)
+                    ),
+                    Step::Screen(
+                        Msg::Legacy(UserEvent::HeldScreen {
+                            consumer: Consumer::Live,
+                            change: Change::Ready
+                        }),
+                        Some(Stage::Ready)
+                    )
+                ]
+            ),
+            "{:?}",
+            run.log
+        );
+    }
+
+    #[test]
+    fn a_screen_that_plays_with_a_frame_starts_the_live_in_the_same_drain() {
+        // Research R8 case 4: a session that already gave a frame is ready as it plays.
+        use screen_source::logic::{Change, Stage};
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = ScreenRun {
+            framed: true,
+            ..ScreenRun::default()
+        };
+        run.hold(&mut router, &store, Consumer::Live, 5);
+        run.drain(&mut router, &store, screen_playing(5));
+        assert!(
+            matches!(
+                run.log.as_slice(),
+                [Step::Screen(
+                    Msg::Legacy(UserEvent::HeldScreen {
+                        consumer: Consumer::Live,
+                        change: Change::Ready
+                    }),
+                    Some(Stage::Ready)
+                )]
+            ),
+            "{:?}",
+            run.log
+        );
+        let live = router.facts().screen_source.live.clone().expect("the live's hold");
+        assert_eq!((live.width, live.height, live.fps, live.number), (1920, 1080, 60, 5));
+    }
 }
