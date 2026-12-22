@@ -21,11 +21,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::capture::Rgba;
-use platform::screencast::{Cast, CastEvent, CastKind, ScreenCast};
+use platform::screencast::{CastEvent, CastKind, ScreenCast};
 use slint::{ComponentHandle, Global};
 
-use super::screen_source::Handed;
 use super::{App, UserEvent};
+use crate::features::screen_source::io::{Handed, OpenCast};
 use crate::panel_common::{self, Panel};
 use crate::recording::{self, ShownName};
 use crate::services::screens::Consumer;
@@ -43,23 +43,6 @@ pub enum CastUi {
     Choose,
     /// A click on the card.
     Picked,
-}
-
-/// A portal session with its stream (the remote's descriptor stays open as long as the session).
-pub struct OpenCast {
-    /// The portal session's number: its events carry it.
-    pub serial: u64,
-    pub cast: ScreenCast,
-    pub stream: Cast,
-}
-
-impl OpenCast {
-    /// The stream's descriptor, then the portal session.
-    pub fn close(self) {
-        let OpenCast { mut cast, stream, .. } = self;
-        drop(stream);
-        cast.close();
-    }
 }
 
 /// A picker open, or a saved source being restored.

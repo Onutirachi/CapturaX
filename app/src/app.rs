@@ -41,7 +41,6 @@ mod device_source;
 mod record_audio;
 mod record_quality;
 mod recorder;
-mod screen_sessions;
 mod screen_source;
 mod source_cards;
 mod source_portal;
@@ -129,20 +128,17 @@ pub enum UserEvent {
     },
     /// The encoders the probe validated (recording research R4).
     Encoders(Vec<record::encoders::Encoder>),
-    /// An event of the recording's screen session with this number (recording T040).
+    /// An event of a screen session with this number: the recording's or the live's (recording T040,
+    /// direct link T046), or a Screen or window card's image session (T042).
     Screen {
         number: u64,
         event: capture::ScreenEvent,
-    },
-    /// The first frame of the recording's screen session with this number.
-    ScreenFrame {
-        number: u64,
     },
     /// An event of a portal session with this number: the recording's (Linux, recording T040) or
     /// the Screen or window tab's (T042).
     Cast {
         serial: u64,
-        event: screen_source::Handed<platform::screencast::CastEvent>,
+        event: features::screen_source::io::Handed<platform::screencast::CastEvent>,
     },
     /// An event of the recorder with this number.
     Recorder {
@@ -193,6 +189,11 @@ pub enum UserEvent {
     HeldDevice {
         consumer: ScreenConsumer,
         change: features::device_source::logic::Change,
+    },
+    /// What changed for the recording's or the live's held screen, window or cast (screen source).
+    HeldScreen {
+        consumer: ScreenConsumer,
+        change: features::screen_source::logic::Change,
     },
 }
 
@@ -252,7 +253,7 @@ pub struct App {
     /// R1); lent to the executors through `features::Shared`.
     sources: crate::services::sources::Hub<crate::services::sources::Sessions>,
     /// The screen and window sessions, shared by the recording and the live (direct link T045).
-    screens: screen_source::ScreenHub,
+    screens: features::screen_source::ScreenHub,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
     instance: Option<platform::Serving>,
     /// The audio platform's shared part (the monitor, the preview's bridge, the sessions closing);
@@ -375,7 +376,7 @@ impl App {
             record_quality: None,
             record_apps: record_audio::RecordApps::default(),
             tick_at: Instant::now(),
-            screens: crate::services::screens::Hub::new(screen_sessions::ScreenSessions::new(
+            screens: crate::services::screens::Hub::new(features::screen_source::io::ScreenSessions::new(
                 sender.clone(),
                 sources.numbers(),
             )),
@@ -584,7 +585,7 @@ impl App {
                 ScreenConsumer::Recording => self.recordings.machine.is_recording(),
                 ScreenConsumer::Live => self.lives.machine.is_live(),
             },
-            screen: self.held(consumer).is_some(),
+            screen: self.screen_hold(consumer).is_some(),
             device: self.held_device(consumer).map(str::to_string),
             viewed: self.viewed(consumer),
         };
@@ -1189,6 +1190,7 @@ impl App {
             stats: self.options.stats,
             sources: &mut self.sources,
             audio: &mut self.audio,
+            screens: &mut self.screens,
         };
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
@@ -1356,7 +1358,6 @@ impl App {
                     self.screen_event(number, event);
                 }
             }
-            UserEvent::ScreenFrame { number } => self.screen_frame(number),
             UserEvent::Cast { serial, event } => {
                 if let Some(event) = event.take() {
                     if self.panel_cast(serial) {
@@ -1369,6 +1370,7 @@ impl App {
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::Session { session, event } => self.session_event(session, event),
             UserEvent::HeldDevice { consumer, change } => self.held_device_changed(consumer, change),
+            UserEvent::HeldScreen { consumer, change } => self.held_screen_changed(consumer, change),
             UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
             UserEvent::ScreenshotDue => self.request_screenshot(),
             // The bubbles show after the window read its monitor's refresh, while unknown: the
@@ -1587,11 +1589,6 @@ impl ApplicationHandler<Msg> for App {
             self.tick(now);
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
-        // Start waiting for a screen, window or cast, and the recorded window's check (T040).
-        self.tick_screen(now);
-        if let Some(at) = self.screen_wake() {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
         // The Record panel's shown card tab reads its list again (T041).
         self.tick_cards(now);
         if let Some(at) = self.cards_wake() {

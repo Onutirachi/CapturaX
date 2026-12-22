@@ -14,8 +14,8 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, backdrop, bubbles, device_source, hotkeys, inputs, notices, power, preview, preview_audio, screenshot,
-    settings_panel, sounds, tray, view, window,
+    appearance, backdrop, bubbles, device_source, hotkeys, inputs, notices, power, preview, preview_audio,
+    screen_source, screenshot, settings_panel, sounds, tray, view, window,
 };
 
 pub mod proxy;
@@ -133,6 +133,9 @@ pub struct Facts {
     /// The devices the recording and the live hold, whether they wait or are missing (device
     /// source; read by `App` until the recording and the live move).
     pub device_source: device_source::logic::Holds,
+    /// The screens, windows and casts the recording and the live hold, and where each is with them
+    /// (screen source; read by `App` until the recording and the live move).
+    pub screen_source: screen_source::logic::Holds,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -230,6 +233,8 @@ pub enum Note {
     /// A held session was lost to No signal (device source, after every listener): it opens again
     /// unless the preview opened it again (hardening FR-002).
     DeviceSignalLost(String),
+    /// What changed for the recording's or the live's held screen, window or cast (screen source).
+    HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -252,6 +257,7 @@ pub enum Msg {
     Power(power::Event),
     Preview(preview::Event),
     PreviewAudio(preview_audio::Event),
+    ScreenSource(screen_source::Event),
     Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
     Sounds(sounds::Event),
@@ -349,6 +355,12 @@ impl From<preview_audio::Event> for Msg {
 impl From<device_source::Event> for Msg {
     fn from(event: device_source::Event) -> Self {
         Self::DeviceSource(event)
+    }
+}
+
+impl From<screen_source::Event> for Msg {
+    fn from(event: screen_source::Event) -> Self {
+        Self::ScreenSource(event)
     }
 }
 

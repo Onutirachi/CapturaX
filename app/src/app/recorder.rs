@@ -14,7 +14,6 @@ use record::pipeline::{CopyHandle, RecordError, RecordEvent, Recorder};
 use slint::Global;
 
 use super::device_source::Prepared;
-use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
 use crate::features::inputs::TapId;
 use crate::features::notices::EventNotice;
@@ -92,9 +91,6 @@ pub struct Recordings {
     pub machine: recording::Recording,
     pub encoders: Encoders,
     pub running: Option<Running>,
-    /// The screen, window or portal cast held for the recording, from Start (or its wait) to the
-    /// end of stream.
-    pub screen: Option<HeldScreen>,
     /// The window picked on the Windows tab in this run (its `HWND`); never saved (FR-014).
     pub window: Option<u64>,
     /// The Audio list while that window is chosen (FR-018a): its app alone at first; never saved.
@@ -236,7 +232,7 @@ impl App {
                 Prepared::None
             }
             Some(VideoChoice::Device) => {
-                self.release_screen();
+                self.release_screen(crate::services::screens::Consumer::Recording);
                 self.prepare_device()
             }
             Some(choice) => {
@@ -248,7 +244,8 @@ impl App {
 
     /// Whether Start waits for its video source to open.
     pub(super) fn source_waiting(&self) -> bool {
-        self.device_waiting(crate::services::screens::Consumer::Recording) || self.screen_waiting()
+        self.device_waiting(crate::services::screens::Consumer::Recording)
+            || self.screen_waiting(crate::services::screens::Consumer::Recording)
     }
 
     /// **Start** reads "Starting…" while a start is under way: the source opening, or the
@@ -316,7 +313,7 @@ impl App {
     /// the hub, System and the apps through captures of their own.
     fn attach_sources(&mut self) {
         self.attach_device(crate::services::screens::Consumer::Recording);
-        self.attach_screen();
+        self.attach_screen(crate::services::screens::Consumer::Recording);
         let Some(running) = &self.recordings.running else {
             return;
         };
@@ -342,7 +339,7 @@ impl App {
             self.drop_tap(tap);
         }
         self.release_device(crate::services::screens::Consumer::Recording);
-        self.release_screen();
+        self.release_screen(crate::services::screens::Consumer::Recording);
     }
 
     /// The recorder's event `event` of recorder `serial`.

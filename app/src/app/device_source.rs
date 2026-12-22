@@ -183,7 +183,7 @@ impl App {
     /// Whether Go live waits for its source: a device to play, a screen, window or cast to give
     /// frames.
     pub(super) fn live_source_waiting(&self) -> bool {
-        self.device_waiting(Who::Live) || self.live_screen_waiting()
+        self.device_waiting(Who::Live) || self.screen_waiting(Who::Live)
     }
 
     /// The Live key while the source opens, or the portal's picker closed: the start is
@@ -196,7 +196,7 @@ impl App {
         }
         log::info!("live: start cancelled while the source opens");
         self.release_device(Who::Live);
-        self.release_live_screen();
+        self.release_screen(Who::Live);
         self.show_live();
     }
 
@@ -236,7 +236,7 @@ impl App {
             return;
         }
         self.release_device(Who::Live);
-        self.release_live_screen();
+        self.release_screen(Who::Live);
         self.live_event(live::Event::GoLive {
             from: self.lives.from,
             source: false,

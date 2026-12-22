@@ -1,6 +1,6 @@
 //! The screen hub's backend (direct link T045, research R12): [`capture::ScreenSession`]s for
 //! screens and windows (Windows), numbered from the app's shared counter, their events and first
-//! frame sent to the event loop as [`UserEvent::Screen`] and [`UserEvent::ScreenFrame`].
+//! frame sent to the event loop as [`UserEvent::Screen`] and the screen source's [`Event::Frame`].
 //!
 //! On Windows 11 24H2 and later a session is fed by the platform's own Windows Graphics Capture at
 //! the screen's full rate (direct link FR-043, research R21); before, a screen goes through DXGI
@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::capture::{GpuCapture, GpuTarget};
 
-use super::UserEvent;
+use crate::app::UserEvent;
+use crate::features::screen_source::logic::Event;
 use crate::features::view::ViewSink;
 use crate::services::screens::{Backend, Size, Source};
 use crate::services::sources::Numbers;
@@ -32,7 +33,7 @@ pub enum OnBuffer {
 pub struct Opened {
     session: ScreenSession,
     number: u64,
-    /// A feed tap saw a frame: the first sends [`UserEvent::ScreenFrame`].
+    /// A feed tap saw a frame: the first sends [`Event::Frame`].
     framed: Arc<AtomicBool>,
 }
 
@@ -124,7 +125,7 @@ impl Backend for ScreenSessions {
                 let (framed, proxy, number) = (Arc::clone(&opened.framed), self.proxy.clone(), opened.number);
                 opened.session.tap(TAP_DEPTH, move |buffer, captured| {
                     if !framed.swap(true, Ordering::SeqCst) {
-                        let _ = proxy.send_event(UserEvent::ScreenFrame { number });
+                        let _ = proxy.send_event(Event::Frame { number });
                     }
                     on_buffer(buffer, captured);
                 })

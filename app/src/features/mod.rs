@@ -14,6 +14,7 @@ pub mod notices;
 pub mod power;
 pub mod preview;
 pub mod preview_audio;
+pub mod screen_source;
 pub mod screenshot;
 pub mod settings_panel;
 pub mod sounds;
@@ -55,6 +56,9 @@ pub struct Shared<'a> {
     /// The audio platform's shared part: the monitor, the preview's bridge and the sessions closing
     /// (plan step 7).
     pub audio: &'a mut crate::services::audio::Audio,
+    /// The screen and window sessions, shared by the recording and the live (direct link T045); a
+    /// service the screen source's executor calls.
+    pub screens: &'a mut screen_source::ScreenHub,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
 }
@@ -91,6 +95,8 @@ pub struct All {
     preview_io: preview::Io,
     preview_audio: preview_audio::PreviewAudio,
     preview_audio_io: preview_audio::Io,
+    screen_source: screen_source::ScreenSource,
+    screen_source_io: screen_source::Io,
     screenshot: screenshot::Screenshot,
     screenshot_io: screenshot::Io,
     settings_panel: settings_panel::SettingsPanel,
@@ -140,6 +146,8 @@ impl All {
             preview_io: preview::Io::default(),
             preview_audio: preview_audio::PreviewAudio::new(audio, stats, Os::CURRENT, Instant::now()),
             preview_audio_io: preview_audio::Io::default(),
+            screen_source: screen_source::ScreenSource::default(),
+            screen_source_io: screen_source::Io::default(),
             screenshot: screenshot::Screenshot::new(screenshot_every, Instant::now()),
             screenshot_io: screenshot::Io::default(),
             settings_panel: settings_panel::SettingsPanel::default(),
@@ -171,6 +179,7 @@ impl All {
             inputs: self.inputs.next_wake(),
             sounds: self.sounds.next_wake(),
             device_source: self.device_source.next_wake(),
+            screen_source: self.screen_source.next_wake(),
         }
     }
 
@@ -183,6 +192,17 @@ impl All {
     /// taps until they move (plan steps 9 and 10).
     pub fn inputs_io(&mut self) -> &mut inputs::Io {
         &mut self.inputs_io
+    }
+
+    /// The screen source's executor, where `App` holds, feeds and lets go of the recording's and the
+    /// live's screens until they move (plan steps 9 and 10).
+    pub fn screen_source_io(&mut self) -> &mut screen_source::Io {
+        &mut self.screen_source_io
+    }
+
+    /// The screen source's executor, read (the feed taps' drops, the portal's session).
+    pub fn screen_source_ref(&self) -> &screen_source::Io {
+        &self.screen_source_io
     }
 
     /// A tap's follower ratio, for the recording's and the live's `[record]` lines.
@@ -214,6 +234,7 @@ impl Features for Bound<'_> {
             | Msg::Power(_)
             | Msg::Preview(_)
             | Msg::PreviewAudio(_)
+            | Msg::ScreenSource(_)
             | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
             | Msg::Sounds(_)
@@ -316,6 +337,18 @@ impl Features for Bound<'_> {
                     Msg::PreviewAudio,
                 );
             }
+            // The screen hub's bookkeeping of the event and what it reports, read as it is handled.
+            Msg::ScreenSource(event) => {
+                let input = all
+                    .screen_source_io
+                    .intake(event, shared.screens, all.screen_source.holds(), ctx.now);
+                let outs = all.screen_source.handle(input, ctx);
+                turn.perform(
+                    outs,
+                    |command| all.screen_source_io.run(command, shared),
+                    Msg::ScreenSource,
+                );
+            }
             Msg::Screenshot(event) => turn.step(
                 &mut all.screenshot,
                 event,
@@ -376,6 +409,7 @@ impl Features for Bound<'_> {
         self.all.hotkeys.publish(facts);
         self.all.preview.publish(facts);
         self.all.preview_audio.publish(facts);
+        self.all.screen_source.publish(facts);
         self.all.tray.publish(facts);
         self.all.view.publish(facts);
         self.all.window.publish(facts);

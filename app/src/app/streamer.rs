@@ -16,7 +16,6 @@ use record::pipeline::{RecordError, RecordEvent, Recorder};
 use slint::Global;
 
 use super::device_source::Prepared;
-use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
 use crate::features::inputs::TapId;
 use crate::features::notices::EventNotice;
@@ -82,8 +81,6 @@ pub struct Lives {
     shown_pending: live::Pending,
     /// **View in preview** showed the live when an Apply began: it shows the new source.
     viewed: bool,
-    /// The screen, window or portal cast the live holds (T046).
-    pub(super) screen: Option<HeldScreen>,
     /// The window picked for the live in this run, never saved (FR-007, recording FR-014); set
     /// by the Source category's Windows tab.
     pub(super) window: Option<u64>,
@@ -223,7 +220,7 @@ impl App {
             .or_else(|| facts.resting_device())
             .map(|device| device.id.as_str());
         let native = self
-            .held(ScreenConsumer::Live)
+            .screen_hold(ScreenConsumer::Live)
             .map(|held| held.native())
             .or_else(|| self.live_device_native())
             .unwrap_or(live::Native { height: 0, fps: 0 });
@@ -240,7 +237,7 @@ impl App {
         let settings = self.store.get();
         if self.lives.window.is_none()
             && settings.live.source == settings::RecordSource::Screen
-            && self.live_screen_missing()
+            && self.screen_missing(ScreenConsumer::Live)
             && self.lives.machine.streams_screen(&settings.live.screen)
         {
             return false;
@@ -297,11 +294,11 @@ impl App {
             None => {
                 log::info!("live: the chosen window is gone");
                 self.release_device(ScreenConsumer::Live);
-                self.release_live_screen();
+                self.release_screen(ScreenConsumer::Live);
                 Prepared::None
             }
             Some(VideoChoice::Device) => {
-                self.release_live_screen();
+                self.release_screen(ScreenConsumer::Live);
                 self.prepare_live_device()
             }
             Some(choice) => {
@@ -415,7 +412,7 @@ impl App {
     /// CapturaX's own sink on Linux), System leaving out `live.exclude` and the live's app sources.
     fn attach_live_sources(&mut self) {
         self.attach_device(ScreenConsumer::Live);
-        self.attach_live_screen();
+        self.attach_screen(ScreenConsumer::Live);
         self.drop_live_inputs();
         let in_effect = self.live_settings();
         let Some(running) = &self.lives.running else {
@@ -482,7 +479,7 @@ impl App {
     fn release_live_sources(&mut self) {
         self.drop_live_inputs();
         self.release_device(ScreenConsumer::Live);
-        self.release_live_screen();
+        self.release_screen(ScreenConsumer::Live);
     }
 
     /// Hands an event to the live's state machine and runs its commands; an event a command gives
@@ -556,7 +553,7 @@ impl App {
                 // The taps push nothing after the end of stream.
                 self.drop_live_inputs();
                 self.detach_live_device();
-                self.detach_live_screen();
+                self.detach_screen(ScreenConsumer::Live);
                 self.drop_pipeline();
             }
             Command::SwapSources => {
@@ -630,7 +627,10 @@ impl App {
         let mut applied = self.live_choices();
         // What really runs: the server's password and the held cast's pick.
         applied.live.password.clone_from(&self.lives.password);
-        if let Some(token) = self.held(ScreenConsumer::Live).and_then(|held| held.portal_token()) {
+        if let Some(token) = self
+            .screen_hold(ScreenConsumer::Live)
+            .and_then(|held| held.portal_token())
+        {
             applied.streamed = live::Streamed::Portal(token.to_owned());
         }
         let in_effect = applied.live.clone();
