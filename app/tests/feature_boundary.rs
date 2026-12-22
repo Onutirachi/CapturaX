@@ -55,6 +55,7 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
 const APP_FIELDS: &[&str] = &[
     // The router's own.
     "router",
+    "audio",
     "features",
     "proxy",
     "store",

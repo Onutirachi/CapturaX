@@ -22,7 +22,7 @@ use ::audio::sound::{self, Decoded, Prepared, Sound as Effect, Voice};
 use platform::audio::{Session, SessionEvent, SessionRequest};
 
 use crate::app::UserEvent;
-use crate::sound::{Closed, Closing, ClosingKind, Feed};
+use crate::services::audio::{Closed, Closing, ClosingKind, Feed};
 
 /// The capture sound, made by the maintainer (screenshot tasks T040); later sounds come from the
 /// same instrument and pattern.

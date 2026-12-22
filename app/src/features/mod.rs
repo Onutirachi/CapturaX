@@ -47,6 +47,13 @@ pub struct Shared<'a> {
     /// The capture sessions, shared by the preview, the recording and the live (recording research
     /// R1); a service until the device source moves (plan step 8).
     pub sources: &'a mut crate::sources::Hub<crate::sources::Sessions>,
+    /// The audio platform's shared part: the monitor, the preview's bridge and the sessions closing
+    /// (plan step 7).
+    #[expect(
+        dead_code,
+        reason = "read by the preview audio, inputs and sounds executors (T026-T028)"
+    )]
+    pub audio: &'a mut crate::services::audio::Audio,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
 }

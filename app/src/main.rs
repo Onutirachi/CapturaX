@@ -20,6 +20,7 @@ mod recording;
 mod render;
 mod router;
 mod screens;
+mod services;
 mod shadows;
 mod sound;
 mod sounds;

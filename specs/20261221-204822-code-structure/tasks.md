@@ -132,8 +132,8 @@ the boundary test passes with a shorter `App` field list after each task.
 
 ### Step 7: sound split (FR-013)
 
-- [ ] T025 [US2] `app/src/services/audio.rs`: the audio platform monitor and bridge out of
-  `app/src/sound.rs`, given to executors through `Shared`
+- [x] T025 [US2] `app/src/services/audio.rs`: the audio platform monitor and bridge out of
+  `app/src/sound.rs`, given to executors through `Shared` (decision: handoff, T025)
 - [ ] T026 [US2] `preview_audio` in `app/src/features/preview_audio/`: `AudioController` from
   `app/src/audio.rs`, the preview part of `app/src/sound.rs`, `show_audio`, `audio_picked`,
   `exclusive_changed`, `set_volume`; publishes its output; R8 case 5 test (pick saved, then the

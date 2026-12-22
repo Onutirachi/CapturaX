@@ -303,6 +303,9 @@ pub struct App {
     instance: Option<platform::Serving>,
     /// The preview's sound; None with `--no-audio` or the test video.
     sound: Option<Sound>,
+    /// The audio platform's shared part (the monitor, the preview's bridge, the sessions closing);
+    /// lent to the executors through `features::Shared`.
+    audio: crate::services::audio::Audio,
     /// The wheel's moves over the volume button not yet a whole notch.
     volume_wheel: crate::audio::Wheel,
     /// The recording, its recorder, encoders and copies (recording T020).
@@ -438,6 +441,7 @@ impl App {
             sources,
             instance,
             sound,
+            audio: crate::services::audio::Audio::default(),
             volume_wheel: crate::audio::Wheel::default(),
             recordings: Default::default(),
             lives: Default::default(),
@@ -473,7 +477,7 @@ impl App {
             && now >= self.audio_access_at
         {
             self.audio_access_at = now + preview::logic::RELIST_EVERY;
-            sound.handle(crate::audio::Event::AccessCheck, &self.store.get());
+            sound.handle(crate::audio::Event::AccessCheck, &mut self.audio, &self.store.get());
             self.show_audio();
         }
     }
@@ -507,7 +511,7 @@ impl App {
     fn preview_changed(&mut self) {
         let chosen = self.router.facts().preview.hidden_device().cloned();
         if let Some(sound) = &mut self.sound {
-            sound.video_chosen(chosen.as_ref(), &self.store.get());
+            sound.video_chosen(chosen.as_ref(), &mut self.audio, &self.store.get());
         }
         self.show_audio();
         self.show_record_audio();
@@ -721,7 +725,7 @@ impl App {
                 return;
             }
         };
-        sound.handle(event, &self.store.get());
+        sound.handle(event, &mut self.audio, &self.store.get());
     }
 
     /// Stores an endpoint's Exclusive box (`[audio_devices."<id>"] exclusive`, FR-014) and hands
@@ -733,7 +737,7 @@ impl App {
         log::info!("audio endpoint {id} exclusive {on}");
         let name = sound.controller().known_name(&id).unwrap_or(&id).to_string();
         self.store.update(|s| s.touch_audio_device(&id, &name).exclusive = on);
-        sound.handle(crate::audio::Event::Exclusive(id), &self.store.get());
+        sound.handle(crate::audio::Event::Exclusive(id), &mut self.audio, &self.store.get());
     }
 
     /// Tells the user of an event, a device joining or leaving (FR-027) or a screenshot's outcome
@@ -901,7 +905,7 @@ impl App {
     /// opens again at once, where the next open hands the sound on; FR-018).
     fn preview_closed(&mut self, session: Option<u64>, sound: bool) {
         if sound && let (Some(session), Some(player)) = (session, &mut self.sound) {
-            player.video_closed(session, &self.store.get());
+            player.video_closed(session, &mut self.audio, &self.store.get());
         }
         self.show_audio();
     }
@@ -910,7 +914,7 @@ impl App {
     /// frames): the sound opens the device's input (FR-018).
     fn preview_opened(&mut self, session: u64, device: &capture::Device) {
         if let Some(sound) = &mut self.sound {
-            sound.video_opened(session, device, &self.store.get());
+            sound.video_opened(session, device, &mut self.audio, &self.store.get());
         }
         self.show_audio();
     }
@@ -1043,7 +1047,11 @@ impl App {
             .app
             .set_volume_icon(crate::audio::icon_name(level, muted).into());
         if let Some(sound) = &mut self.sound {
-            sound.handle(crate::audio::Event::Volume { level, muted }, &self.store.get());
+            sound.handle(
+                crate::audio::Event::Volume { level, muted },
+                &mut self.audio,
+                &self.store.get(),
+            );
         }
     }
 
@@ -1394,6 +1402,7 @@ impl App {
             event_loop,
             stats: self.options.stats,
             sources: &mut self.sources,
+            audio: &mut self.audio,
         };
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
@@ -1576,23 +1585,23 @@ impl App {
             UserEvent::Session { session, event } => self.session_event(session, event),
             UserEvent::Audio(event) => {
                 if let Some(sound) = &mut self.sound {
-                    sound.handle(event, &self.store.get());
+                    sound.handle(event, &mut self.audio, &self.store.get());
                 }
                 self.show_audio();
             }
             UserEvent::SoundSession(event) => {
                 if let Some(sound) = &mut self.sound {
-                    sound.sound_session(event);
+                    sound.sound_session(event, &mut self.audio);
                 }
             }
             UserEvent::AppsCapture { tap, event } => {
                 if let Some(sound) = &mut self.sound {
-                    sound.apps_capture_event(tap, event);
+                    sound.apps_capture_event(tap, event, &mut self.audio);
                 }
             }
             UserEvent::Capture { number, event } => {
                 if let Some(sound) = &mut self.sound {
-                    sound.capture_event(number, event);
+                    sound.capture_event(number, event, &mut self.audio);
                 }
             }
             // A select marks the row picked itself: the menus are shown again from the choices.
@@ -1621,7 +1630,7 @@ impl App {
             }
             UserEvent::PlaySound(sound) => {
                 if let Some(player) = &mut self.sound {
-                    player.play(sound, &self.store.get());
+                    player.play(sound, &mut self.audio, &self.store.get());
                 }
             }
             UserEvent::ScreenshotDue => self.request_screenshot(),
@@ -1693,8 +1702,8 @@ impl ApplicationHandler<Msg> for App {
             // (preview extras FR-011).
             self.dispatch(event_loop, preview::Event::Started.into());
             // After the video monitor (plan "Startup and quit").
-            if let Some(sound) = &mut self.sound {
-                sound.start();
+            if self.sound.is_some() {
+                self.audio.start(&self.proxy);
             }
         }
         // The test video plays at once; else the video area waits as when opening until the
@@ -1910,13 +1919,13 @@ impl ApplicationHandler<Msg> for App {
             return;
         }
         if let Some(sound) = &mut self.sound {
-            sound.print_stats(now);
-            sound.open_queued(now);
-            sound.tick_sounds(now);
-            sound.tick_inputs(now);
+            sound.print_stats(now, &self.audio);
+            sound.open_queued(now, &mut self.audio);
+            sound.tick_sounds(now, &mut self.audio);
+            sound.tick_inputs(now, &mut self.audio);
             for at in [
                 sound.next_stats(),
-                sound.next_open(),
+                sound.next_open(&self.audio),
                 sound.next_sounds(),
                 sound.next_inputs(),
             ]
@@ -1944,7 +1953,7 @@ impl ApplicationHandler<Msg> for App {
         self.screens.close_all();
         self.sources.close_all();
         if let Some(sound) = &mut self.sound {
-            sound.quit();
+            sound.quit(&mut self.audio);
         }
         if let Some((test_video, _timers)) = self.test_video.take() {
             test_video.close();

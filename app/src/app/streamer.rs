@@ -438,7 +438,7 @@ impl App {
                     sound.record_apps(CaptureTarget::System { exclude }, input, zero, recorded.parts())
                 }
                 Recorded::Source(source) => match source.kind {
-                    AudioSourceKind::Input => sound.record_input(&source.id, input, zero),
+                    AudioSourceKind::Input => sound.record_input(&source.id, input, zero, &mut self.audio),
                     AudioSourceKind::App => {
                         sound.record_apps(CaptureTarget::App(source.id.clone()), input, zero, recorded.parts())
                     }
@@ -455,7 +455,7 @@ impl App {
         let inputs = std::mem::take(&mut self.lives.inputs);
         if let Some(sound) = &mut self.sound {
             for (_, tap) in inputs {
-                sound.drop_record_input(tap);
+                sound.drop_record_input(tap, &mut self.audio);
             }
         }
     }
@@ -597,7 +597,7 @@ impl App {
             Command::ClosePanel => self.ui.app.set_stream_open(false),
             Command::PlaySound(effect) => {
                 if let Some(sound) = &mut self.sound {
-                    sound.play(effect, &self.store.get());
+                    sound.play(effect, &mut self.audio, &self.store.get());
                 }
             }
             Command::Quit => self.lives.quit = true,
