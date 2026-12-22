@@ -7,7 +7,7 @@ use super::{Msg, Note};
 use crate::app::UserEvent;
 use crate::features::{
     appearance, bubbles, device_source, hotkeys, inputs, notices, preview, preview_audio, screen_source, screenshot,
-    sounds, tray, view, window,
+    sounds, source_tabs, tray, view, window,
 };
 use crate::services::screens::Consumer;
 
@@ -23,6 +23,7 @@ pub struct Wakes {
     pub sounds: Option<Instant>,
     pub device_source: Option<Instant>,
     pub screen_source: Option<Instant>,
+    pub source_tabs: Option<Instant>,
 }
 
 impl Wakes {
@@ -38,6 +39,7 @@ impl Wakes {
             self.sounds,
             self.device_source,
             self.screen_source,
+            self.source_tabs,
         ]
         .into_iter()
         .flatten()
@@ -51,8 +53,9 @@ impl Wakes {
 /// checks, the preview audio's microphone access check, `[audio]` line and queued session, and the
 /// audio inputs' retries and release waits, the event sounds' timers, and the recording's then the
 /// live's wait for a device to play, and the screen hub's checks and the waits for a screen, window
-/// or cast come before `App`'s recording and live ticks and display hold, which run after the
-/// features' ticks until they move (accepted differences, T019, T026, T027, T028, T030, T031).
+/// or cast, and the shown source tab's list come before `App`'s recording and live ticks and
+/// display hold, which run after the features' ticks until they move (accepted differences, T019,
+/// T026, T027, T028, T030, T031, T032).
 pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
     [
@@ -65,6 +68,7 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
         due(wakes.sounds).then_some(Msg::Sounds(sounds::Event::Tick)),
         due(wakes.device_source).then_some(Msg::DeviceSource(device_source::Event::Tick)),
         due(wakes.screen_source).then_some(Msg::ScreenSource(screen_source::Event::Tick)),
+        due(wakes.source_tabs).then_some(Msg::SourceTabs(source_tabs::Event::Tick)),
     ]
     .into_iter()
     .flatten()
@@ -165,6 +169,9 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::DeviceSignalLost(device) => vec![Msg::DeviceSource(device_source::Event::RetrySignal(device))],
         // Until the recording and the live move, `App` acts on their held screen's changes.
         Note::HeldScreenChanged(consumer, change) => vec![Msg::Legacy(UserEvent::HeldScreen { consumer, change })],
+        // Until the recording and the live move, `App` makes a pick the panel's source and shows it.
+        Note::SourcePicked(panel, pick) => vec![Msg::Legacy(UserEvent::SourcePicked(panel, pick))],
+        Note::PanelCastChanged(panel) => vec![Msg::Legacy(UserEvent::PanelCastChanged(panel))],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -442,6 +449,20 @@ mod tests {
     }
 
     #[test]
+    fn the_source_tabs_picks_reach_the_app() {
+        use crate::features::source_tabs::logic::Pick;
+        use crate::panel_common::Panel;
+        assert!(matches!(
+            route(Note::SourcePicked(Panel::Stream, Pick::Cast)).as_slice(),
+            [Msg::Legacy(UserEvent::SourcePicked(Panel::Stream, Pick::Cast))]
+        ));
+        assert!(matches!(
+            route(Note::PanelCastChanged(Panel::Record)).as_slice(),
+            [Msg::Legacy(UserEvent::PanelCastChanged(Panel::Record))]
+        ));
+    }
+
+    #[test]
     fn the_preview_audio_s_changes_reach_the_app() {
         assert!(matches!(
             route(Note::PreviewAudioChanged).as_slice(),
@@ -463,6 +484,7 @@ mod tests {
             sounds: Some(now),
             device_source: Some(now),
             screen_source: Some(now),
+            source_tabs: Some(now),
         };
         assert!(matches!(
             ticks(all, now).as_slice(),
@@ -475,7 +497,8 @@ mod tests {
                 Msg::Inputs(inputs::Event::Tick),
                 Msg::Sounds(sounds::Event::Tick),
                 Msg::DeviceSource(device_source::Event::Tick),
-                Msg::ScreenSource(screen_source::Event::Tick)
+                Msg::ScreenSource(screen_source::Event::Tick),
+                Msg::SourceTabs(source_tabs::Event::Tick)
             ]
         ));
         assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
@@ -491,6 +514,7 @@ mod tests {
             sounds: None,
             device_source: None,
             screen_source: None,
+            source_tabs: None,
         };
         assert!(matches!(
             ticks(some, now).as_slice(),

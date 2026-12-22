@@ -73,6 +73,22 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
         "audio::numbered",
         "numbers the endpoints sharing a name, \" (2)\": pure, on a slice",
     ),
+    (
+        "capture::Screen",
+        "a listed screen: its path, model, place, size, rate and handle",
+    ),
+    (
+        "capture::Window",
+        "a listed window: its handle, app, title, icon pixels, size and state",
+    ),
+    (
+        "capture::Thumbnail",
+        "which screen or window a preview image is of: an enum",
+    ),
+    (
+        "capture::Rgba",
+        "an image's size and pixels, read on a worker and handed in",
+    ),
 ];
 
 /// The fields `App` may hold. The router's own (the window, the video thread, the shared services,
@@ -107,8 +123,6 @@ const APP_FIELDS: &[&str] = &[
     "recordings",
     "lives",
     "access",
-    "cards",
-    "portals",
 ];
 
 fn app_folder() -> PathBuf {

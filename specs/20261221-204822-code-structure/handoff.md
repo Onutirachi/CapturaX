@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T031) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T032) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -13,7 +13,9 @@ Windows: the shared audio service in `app/src/services/audio.rs` (T025), `previe
 Linux check passed (handoff history). Step 8 is under way: the device and screen hubs are in
 `app/src/services/` (T029), unchanged; the sixteenth and seventeenth features, `device_source` (T030)
 and `screen_source` (T031), no interface, hold the recording's and the live's devices and screens,
-windows and casts. Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions: [handoff-history.md](handoff-history.md).
+windows and casts; the eighteenth, `source_tabs` (T032), keeps the Record and Stream panels'
+Screens, Windows and Screen or window tabs. Everything else still runs in `App` through
+`Msg::Legacy`. Earlier sessions: [handoff-history.md](handoff-history.md).
 
 ## Test count per step (Windows; never drops)
 
@@ -37,36 +39,59 @@ windows and casts. Everything else still runs in `App` through `Msg::Legacy`. Ea
 | 8 hubs to services (T029) | 1365 | 11 |
 | 8 device source (T030) | 1378 | 11 |
 | 8 screen source (T031) | 1395 | 11 |
+| 8 source tabs (T032) | 1411 | 11 |
 
 Linux after steps 3, 4, 6 and 7: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
 passed, 10 ignored, and a run with the card: the event sounds, the output-only session, a
 recording with the card's input, System and an app track, a preview input switch while it
 records). Linux not checked after step 5 alone (covered by the step 6 run). No app run on Windows
-for T026 to T031 (as T018: build, clippy and tests per step; the Linux run covered them).
+for T026 to T032 (as T018: build, clippy and tests per step; the Linux run covered them).
 
 ## Done in the last session (2026-12-22)
 
-- T030 moved to the handoff history.
-- T031 (`eb6ca27`): `app/src/features/screen_source/` (logic `ScreenSource` with one `Hold` per
-  consumer: target, stage `Casting`/`Opening(until)`/`Framing(until)`/`Ready`/`Failed`, size,
-  choices, token, resized, joined, session number, portal serial, cast ended; `OPEN_WAIT`,
-  `FRAME_WAIT`; the reopen at the size `Playing` gave, the minimized start, the hub's changes and
-  the portal's events decided there; `Edit::Token` saves the portal's token). `io.rs` keeps the
-  handles per consumer (the portal's session and stream, the feed's last frame, the precise
-  timers) and the hub's calls; `io/sessions.rs` is `app/src/app/screen_sessions.rs` (`git mv`),
-  whose first frame now goes straight to the feature (`Event::Frame`; `UserEvent::ScreenFrame` is
-  gone). `Handed` and `OpenCast` moved into `io.rs` (the Screen or window tab imports them until
-  T032). The screen hub stays `App`'s field, lent as `Shared::screens`. `app/src/app/screen_source.rs`
-  keeps `App`'s side, one method per action taking the consumer (`release_screen`,
-  `attach_screen`, `detach_screen`, `screen_waiting`, `screen_missing`, `held_screen_changed`, ...);
-  `Recordings::screen` and `Lives::screen` are gone: `App` reads the holds from the fact
-  `Facts::screen_source`. New note `HeldScreenChanged` (to `UserEvent::HeldScreen`). 18 logic tests
-  (the waits, the minimized start, the reopen once, joined and shared sessions, gone/missing/back,
-  minimized, the portal's answers, the wake), the two moved io tests, a route test. Clippy, fmt
-  and 1395 tests green; no app run (as T026-T030).
+- T031 moved to the handoff history.
+- T032: `app/src/features/source_tabs/` (logic `SourceTabs`: the card tab shown, the Screens and
+  Windows lists in their places, listing, the next list time, the thumbnails wanted, the windows
+  picked in this run; per panel the Screen or window tab shown, the portal asked (picker or
+  restore), the stream open, the card (name, window, size), restored once; `Edit::Token`).
+  `io.rs` keeps the list worker, `Thumbnails`, the images and icons, and per panel the portal
+  session asked, the open stream, the card image's session and image, a stream handed back.
+  `ui.rs` reads what the panels show (`view`), sets the tabs' start (`init`, both former `init`s)
+  and shows the cards. `Handed` and `OpenCast` moved to `app/src/services/cast.rs` (both features'
+  executors use them). `app/src/app/source_cards.rs` and `source_portal.rs` are gone;
+  `app/src/app/source_tabs.rs` keeps `App`'s side (the lock, the picks' effects, the Title bar
+  switches, take and hand back, the panels shown on their cast tab, the facts read). `App` fields
+  `cards` and `portals` gone. New notes `SourcePicked(Panel, Pick)` and `PanelCastChanged(Panel)`
+  (to `UserEvent::SourcePicked`, `PanelCastChanged`); new fact `Facts::source_tabs`
+  (`portal_source`, `panel_cast_open`); `UserEvent::SourceCards`/`SourceCast`/`CastImage` gone,
+  `UserEvent::SourceTabs(TabsUi)` in their place. Boundary test: `capture::Screen`, `Window`,
+  `Thumbnail`, `Rgba` added to the platform data a logic may name. 15 logic tests and a route
+  test. Clippy, fmt and 1411 tests green; no app run (as T026-T031).
 
 ## Decisions
+
+- The agent (T032): the logic keeps no serial or session number. The executor routes a portal
+  session's events by serial (`App::cast_news` asks `Io::cast`, which answers the tab's
+  `Event::Cast` with `asked` for the picker's answer, else hands the event back for the screen
+  source) and drops the events of a card image session already closed (`Io::current`, in
+  `features::Bound::handle`). The card image's session events and first frame go straight to the
+  feature (`Event::Shot`, `Event::ShotFrame`): `App`'s check between the tabs and the screen
+  source on `UserEvent::Screen` is gone.
+- The agent (T032): until the recording and the live move, `App` keeps the Record panel's lock
+  (it hands a pick, Choose or a card click to the logic only when the panel is free), the Title
+  bar switches, what a pick makes the source (the window picked in this run, its Audio list) and
+  the panels shown on their cast tab; it tells `Event::WindowsPicked` each time a picked window
+  changes, and `Event::Show` where it showed the cards before. Start and Go live take the
+  panel's stream through the executor (`Io::take`, then `Event::Taken`); an end hands it back
+  (`Io::hand_back`, then `Event::HandedBack`, the logic keeping or closing it at once).
+- The agent (T032), accepted differences (FR-001 behavior kept): a pick reaches `App` as a queued
+  note (same drain), so a card the picker just chose first shows with the choice before it and
+  shows chosen when `App` saves it; the card image's session opens before `App` saves the
+  portal source (before: after); a cast pick shows every card again, not only the cast card; the
+  restore's Devices tab follows a queued note; the shown tab's list is read again by the
+  features' wake, before `App`'s tick (before: every loop after it); the quit closes the
+  panels' portal sessions through the drain, at the same place in the sequence.
 
 - The agent (T031): the screen hub keeps the sessions' state, so its bookkeeping of an event
   (`playing`, `lost`, `first_frame`, the tick's window checks and missing screens) runs in the
@@ -210,16 +235,14 @@ for T026 to T031 (as T018: build, clippy and tests per step; the Linux run cover
 
 ## Next step
 
-T032, `source_tabs` in `app/src/features/source_tabs/` (`app/src/app/source_cards.rs` and
-`app/src/app/source_portal.rs`: card lists, list times, thumbnails wanted, the portal's ask and
-answer per panel in the logic, handles in `io.rs`). It takes `Handed` and `OpenCast` from
-`features::screen_source::io` (or moves them where both read them), and the `UserEvent::Screen`
-and `UserEvent::Cast` checks that `App` keeps between the tabs and the screen source. Follow
-T030's and T031's pattern where `App` still needs an answer at once (executor call, then
-`handle_now`). Then T033 (R8 case 1 is covered in the device source's logic test; T033 adds the
-router-level tests of cases 1 and 4) and T034, the step 8 Linux check: build and tests first (the
-portal paths of T031 were only compiled on Windows), then a run with the card for T030 (a recording
-and a live of the card, its wait, a missing device while recording and live) and for T031 (a
-recording and a live of a portal cast, the picker cancelled, the sharing stopped from the system).
-The card stays in the Linux PC (the regression pass later keeps its order: Linux half first, then
-the card moves once to Windows).
+T033: router-level tests of research R8 case 1 (a session event to the recording, then the live,
+then the preview; the device source's logic test already covers the order) and case 4 (a ready
+screen starts the recording or the live in the same drain, same end state). Then T034, the step 8
+Linux check: build and tests first (the portal paths of T031 and T032 were only compiled on
+Windows), then a run with the card for T030 (a recording and a live of the card, its wait, a
+missing device while recording and live), for T031 (a recording and a live of a portal cast, the
+picker cancelled, the sharing stopped from the system) and for T032 (the Screen or window tab:
+the saved source restored on first show, Choose and Change, the card's image and size, a cancel
+keeping the source, the stream taken by Start and handed back after Stop, the tab hidden closing
+the session). The card stays in the Linux PC (the regression pass later keeps its order: Linux
+half first, then the card moves once to Windows).

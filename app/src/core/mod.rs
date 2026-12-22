@@ -15,7 +15,7 @@ use settings::Settings;
 use crate::app::UserEvent;
 use crate::features::{
     appearance, backdrop, bubbles, device_source, hotkeys, inputs, notices, power, preview, preview_audio,
-    screen_source, screenshot, settings_panel, sounds, tray, view, window,
+    screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
 };
 
 pub mod proxy;
@@ -136,6 +136,9 @@ pub struct Facts {
     /// The screens, windows and casts the recording and the live hold, and where each is with them
     /// (screen source; read by `App` until the recording and the live move).
     pub screen_source: screen_source::logic::Holds,
+    /// The panels' portal sources: the card's name and size, whether the tab holds an open stream
+    /// (source tabs; read by `App` until the recording's and the live's panels move).
+    pub source_tabs: source_tabs::logic::Casts,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -235,6 +238,11 @@ pub enum Note {
     DeviceSignalLost(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
+    /// A panel's source tab picked a screen, a window or the portal's source (source tabs).
+    SourcePicked(crate::panel_common::Panel, source_tabs::logic::Pick),
+    /// A panel's portal source was restored, or its size is now known (source tabs): its Devices
+    /// tab and Quality show it again.
+    PanelCastChanged(crate::panel_common::Panel),
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -261,6 +269,7 @@ pub enum Msg {
     Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
     Sounds(sounds::Event),
+    SourceTabs(source_tabs::Event),
     Tray(tray::Event),
     View(view::Event),
     Window(window::Event),
@@ -373,5 +382,11 @@ impl From<inputs::Event> for Msg {
 impl From<sounds::Event> for Msg {
     fn from(event: sounds::Event) -> Self {
         Self::Sounds(event)
+    }
+}
+
+impl From<source_tabs::Event> for Msg {
+    fn from(event: source_tabs::Event) -> Self {
+        Self::SourceTabs(event)
     }
 }

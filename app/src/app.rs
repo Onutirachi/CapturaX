@@ -42,15 +42,13 @@ mod record_audio;
 mod record_quality;
 mod recorder;
 mod screen_source;
-mod source_cards;
-mod source_portal;
+mod source_tabs;
 mod stream_rows;
 mod streamer;
+use features::source_tabs::ui::TabsUi;
 use record_audio::AudioUi;
 use record_quality::QualityUi;
 use recorder::RecordUi;
-use source_cards::CardsUi;
-use source_portal::CastUi;
 use streamer::StreamUi;
 
 /// Exit code when no renderer could start (contracts/cli.md).
@@ -116,29 +114,28 @@ pub enum UserEvent {
     RecordQuality(QualityUi),
     /// The app watcher's list while the Record panel is open (recording FR-017, FR-020).
     RecordApps(Vec<platform::apps::App>),
-    /// The Record and Stream panels' Screens and Windows tabs (recording FR-008, FR-009; direct
-    /// link FR-007).
-    SourceCards(source_cards::CardsEvent),
-    /// A panel's Linux Screen or window tab (recording FR-010; direct link FR-007).
-    SourceCast(Panel, CastUi),
-    /// The first frame of the Screen or window card's image session with this number (T042).
-    CastImage {
-        number: u64,
-        still: Option<capture::Still>,
-    },
+    /// The Record and Stream panels' source tabs: the Screens and Windows tabs (recording FR-008,
+    /// FR-009; direct link FR-007) and the Linux Screen or window tab (recording FR-010).
+    SourceTabs(TabsUi),
+    /// A panel's source tab picked a screen, a window or the portal's source (the source tabs'
+    /// `SourcePicked`), until the recording and the live move.
+    SourcePicked(Panel, features::source_tabs::logic::Pick),
+    /// A panel's portal source was restored, or its size is now known (the source tabs'
+    /// `PanelCastChanged`).
+    PanelCastChanged(Panel),
     /// The encoders the probe validated (recording research R4).
     Encoders(Vec<record::encoders::Encoder>),
     /// An event of a screen session with this number: the recording's or the live's (recording T040,
-    /// direct link T046), or a Screen or window card's image session (T042).
+    /// direct link T046).
     Screen {
         number: u64,
         event: capture::ScreenEvent,
     },
-    /// An event of a portal session with this number: the recording's (Linux, recording T040) or
-    /// the Screen or window tab's (T042).
+    /// An event of a portal session with this number: the recording's or the live's (Linux,
+    /// recording T040), or a panel's Screen or window tab's (T042).
     Cast {
         serial: u64,
-        event: features::screen_source::io::Handed<platform::screencast::CastEvent>,
+        event: crate::services::cast::Handed<platform::screencast::CastEvent>,
     },
     /// An event of the recorder with this number.
     Recorder {
@@ -265,10 +262,6 @@ pub struct App {
     lives: streamer::Lives,
     /// The Stream panel's Access category (direct link T035).
     access: access::Access,
-    /// The Record and Stream panels' Screens and Windows tabs (recording T041, direct link T047).
-    cards: source_cards::Cards,
-    /// The Record and Stream panels' Screen or window tabs (recording T042, direct link T047; Linux).
-    portals: source_portal::Portals,
     /// The queue every message goes through (FR-008).
     router: Router<Msg>,
     /// The features that have moved out of `App`, with their executors.
@@ -386,8 +379,6 @@ impl App {
             recordings: Default::default(),
             lives: Default::default(),
             access: Default::default(),
-            cards: Default::default(),
-            portals: Default::default(),
             router: Router::new(route::route),
             features,
             proxy: sender,
@@ -988,32 +979,32 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     // Access (direct link T035): shown or hidden, a path picked, Copy and the card's button. The
     // panel opening or closing also starts or stops the Source category's cards (T047).
-    let cards = |ui: CardsUi| UserEvent::SourceCards(source_cards::CardsEvent::Ui(ui));
+    let cards = UserEvent::SourceTabs;
     let on = send.clone();
     stream.on_view_changed(move || {
         on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Shown)));
-        on(cards(CardsUi::ViewChanged));
+        on(cards(TabsUi::ViewChanged));
     });
     let on = send.clone();
-    stream.on_source_view_changed(move || on(cards(CardsUi::ViewChanged)));
+    stream.on_source_view_changed(move || on(cards(TabsUi::ViewChanged)));
     let on = send.clone();
     stream.on_screen_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(cards(CardsUi::Screen(Panel::Stream, index)));
+            on(cards(TabsUi::Screen(Panel::Stream, index)));
         }
     });
     let on = send.clone();
     stream.on_window_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(cards(CardsUi::Window(Panel::Stream, index)));
+            on(cards(TabsUi::Window(Panel::Stream, index)));
         }
     });
     let on = send.clone();
-    stream.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(Panel::Stream, on_))));
+    stream.on_title_bar_toggled(move |on_| on(cards(TabsUi::TitleBar(Panel::Stream, on_))));
     let on = send.clone();
-    stream.on_cast_choose(move || on(UserEvent::SourceCast(Panel::Stream, CastUi::Choose)));
+    stream.on_cast_choose(move || on(UserEvent::SourceTabs(TabsUi::Choose(Panel::Stream))));
     let on = send.clone();
-    stream.on_cast_picked(move || on(UserEvent::SourceCast(Panel::Stream, CastUi::Picked)));
+    stream.on_cast_picked(move || on(UserEvent::SourceTabs(TabsUi::CastPicked(Panel::Stream))));
     let on = send.clone();
     stream.on_link_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
@@ -1065,8 +1056,7 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
         on(UserEvent::Setting(SettingChange::RecordCategory(category)));
     });
     let stream = Stream::get(&ui.app);
-    source_cards::init(&record, &stream, &store.get());
-    source_portal::init(&record, &stream, &store.get());
+    features::source_tabs::ui::init(&record, &stream, &store.get());
     record_quality::init(&record, &send);
     let on = send.clone();
     record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
@@ -1132,26 +1122,26 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     let on = send.clone();
     record.on_app_excluded(move |text| on(UserEvent::RecordAudio(AudioUi::ExcludedApp(text.into()))));
-    let cards = |ui: CardsUi| UserEvent::SourceCards(source_cards::CardsEvent::Ui(ui));
+    let cards = UserEvent::SourceTabs;
     let on = send.clone();
-    record.on_view_changed(move || on(cards(CardsUi::ViewChanged)));
+    record.on_view_changed(move || on(cards(TabsUi::ViewChanged)));
     let on = send.clone();
     record.on_screen_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(cards(CardsUi::Screen(Panel::Record, index)));
+            on(cards(TabsUi::Screen(Panel::Record, index)));
         }
     });
     let on = send.clone();
     record.on_window_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            on(cards(CardsUi::Window(Panel::Record, index)));
+            on(cards(TabsUi::Window(Panel::Record, index)));
         }
     });
     let on = send.clone();
-    record.on_title_bar_toggled(move |on_| on(cards(CardsUi::TitleBar(Panel::Record, on_))));
+    record.on_title_bar_toggled(move |on_| on(cards(TabsUi::TitleBar(Panel::Record, on_))));
     let on = send.clone();
-    record.on_cast_choose(move || on(UserEvent::SourceCast(Panel::Record, CastUi::Choose)));
-    record.on_cast_picked(move || send(UserEvent::SourceCast(Panel::Record, CastUi::Picked)));
+    record.on_cast_choose(move || on(UserEvent::SourceTabs(TabsUi::Choose(Panel::Record))));
+    record.on_cast_picked(move || send(UserEvent::SourceTabs(TabsUi::CastPicked(Panel::Record))));
 }
 
 impl App {
@@ -1339,9 +1329,9 @@ impl App {
             UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
             UserEvent::RecordQuality(ui) => self.record_quality_ui(ui),
             UserEvent::RecordApps(running) => self.record_apps(running),
-            UserEvent::SourceCards(event) => self.source_cards_event(event),
-            UserEvent::SourceCast(panel, ui) => self.cast_ui(panel, ui),
-            UserEvent::CastImage { number, still } => self.cast_image(number, still),
+            UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
+            UserEvent::SourcePicked(panel, pick) => self.source_picked(panel, pick),
+            UserEvent::PanelCastChanged(panel) => self.show_devices(panel),
             UserEvent::Encoders(validated) => self.encoders_ready(validated),
             UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
@@ -1351,20 +1341,10 @@ impl App {
             UserEvent::Router(event) => self.router_event(event),
             UserEvent::RouterChecked { port, router } => self.router_checked(port, router),
             UserEvent::Stun(address) => self.stun_answered(address),
-            UserEvent::Screen { number, event } => {
-                if self.cast_shot(number) {
-                    self.cast_shot_event(number, event);
-                } else {
-                    self.screen_event(number, event);
-                }
-            }
+            UserEvent::Screen { number, event } => self.screen_event(number, event),
             UserEvent::Cast { serial, event } => {
                 if let Some(event) = event.take() {
-                    if self.panel_cast(serial) {
-                        self.panel_cast_event(serial, event);
-                    } else {
-                        self.cast_event(serial, event);
-                    }
+                    self.cast_news(serial, event);
                 }
             }
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
@@ -1589,11 +1569,6 @@ impl ApplicationHandler<Msg> for App {
             self.tick(now);
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
-        // The Record panel's shown card tab reads its list again (T041).
-        self.tick_cards(now);
-        if let Some(at) = self.cards_wake() {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
         // Start's "Starting…" (FR-003).
         self.show_record_starting();
         // A start with no first frame fails at its limit (FR-028).
@@ -1659,7 +1634,8 @@ impl ApplicationHandler<Msg> for App {
         self.dispatch(event_loop, preview::Event::Exiting.into());
         self.drop_recordings();
         self.drop_lives();
-        self.drop_panel_cast();
+        // The panels' portal sessions close.
+        self.dispatch(event_loop, features::source_tabs::Event::Exiting.into());
         self.screens.close_all();
         self.sources.close_all();
         // Every audio session and capture closes, at most `CLOSE_WAIT` (research R9): the audio

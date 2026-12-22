@@ -203,7 +203,7 @@ impl App {
             if icons.contains_key(&app.key) {
                 continue;
             }
-            let image = super::source_cards::image(&crate::panel_common::shrink_icon(icon, pixels));
+            let image = crate::features::source_tabs::ui::image(&crate::panel_common::shrink_icon(icon, pixels));
             icons.insert(app.key.clone(), (icon.clone(), image));
             changed = true;
         }

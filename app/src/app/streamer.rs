@@ -357,6 +357,7 @@ impl App {
     pub(super) fn pick_live_window(&mut self, handle: u64, app_key: &str) {
         let same = self.lives.window == Some(handle);
         self.lives.window = Some(handle);
+        self.windows_picked();
         self.store.update(|s| s.live.source = settings::RecordSource::Device);
         if !same {
             let name = self.running_app_name(app_key);
@@ -370,6 +371,7 @@ impl App {
     /// the saved Audio list shows again (FR-009, recording FR-018a).
     pub(super) fn drop_live_window(&mut self) {
         self.lives.window = None;
+        self.windows_picked();
         if self.lives.window_audio.take().is_some() {
             self.show_stream_audio();
         }

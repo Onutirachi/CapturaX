@@ -51,7 +51,7 @@ Shared code that is not a feature:
 |---|---|
 | `core` | the contract: `Ctx`, `Facts`, `Note`, `Out`, `Msg`, the router queue and its tests |
 | `panels` | what the Record and Stream panels share: device rows, audio list edits, quality rows, `typed_mbps`, `chosen_device`, one `QualitySource`/`QualityRows`, and one Slint binding macro for the shared callbacks (from `panel_common.rs` and the duplicates in research R2) |
-| `services` | the device hub (`sources.rs`), the screen hub (`screens.rs`), the audio platform monitor and bridge: executor-side services several executors share (research R1) |
+| `services` | the device hub (`sources.rs`), the screen hub (`screens.rs`), the portal cast handed between the source tabs and the screen source (`cast.rs`), the audio platform monitor and bridge: executor-side services several executors share (research R1) |
 | `render`, `log`, `cli`, `stats`, `present_log`, `ui` (generic Slint helpers; `shadows.rs`, the raised surfaces' images its `Theme.surface` makes)  | unchanged in role |
 
 The plan may merge or split features when a step shows a reason (FR-002); the reason goes in the

@@ -15,13 +15,13 @@ use std::time::Instant;
 
 use super::App;
 use super::device_source::Prepared;
-use crate::features::screen_source::io::OpenCast;
 use crate::features::screen_source::logic::{Change, Event as ScreenEvent, Hold, PORTAL_SIZE, Stage, Target};
 use crate::features::view::ViewSink;
 use crate::features::view::logic::{Shows, Viewed};
 use crate::live;
 use crate::panel_common::Panel;
 use crate::recording::{self, Event, Refusal, ShownName, VideoChoice};
+use crate::services::cast::OpenCast;
 use crate::services::screens::{self, Consumer, WindowState};
 use record::pipeline::InputMemory;
 

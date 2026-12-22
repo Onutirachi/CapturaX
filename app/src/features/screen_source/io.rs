@@ -19,55 +19,13 @@ use super::logic::{CastNews, Command, Event, Holds, Input, Probe, Report};
 use crate::app::UserEvent;
 use crate::features::Shared;
 use crate::features::view::ViewSink;
+use crate::services::cast::{Handed, OpenCast};
 use crate::services::screens::{self, Acquired, Consumer, Key, Slot, WindowState};
 use crate::services::sources::{self, Hub, Sessions, TAP_DEPTH};
 pub use sessions::{OnBuffer, ScreenSessions};
 
 /// The app's screen hub.
 pub type ScreenHub = screens::Hub<ScreenSessions>;
-
-/// A value handed once through a cloneable event (a portal cast owns its descriptor).
-pub struct Handed<T>(Arc<Mutex<Option<T>>>);
-
-impl<T> Clone for Handed<T> {
-    fn clone(&self) -> Self {
-        Handed(Arc::clone(&self.0))
-    }
-}
-
-impl<T> Handed<T> {
-    pub fn new(value: T) -> Self {
-        Handed(Arc::new(Mutex::new(Some(value))))
-    }
-
-    /// The value, the first time.
-    pub fn take(&self) -> Option<T> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
-    }
-}
-
-impl<T: std::fmt::Debug> std::fmt::Debug for Handed<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).fmt(f)
-    }
-}
-
-/// A portal session with its stream (the remote's descriptor stays open as long as the session).
-pub struct OpenCast {
-    /// The portal session's number: its events carry it.
-    pub serial: u64,
-    pub cast: ScreenCast,
-    pub stream: Cast,
-}
-
-impl OpenCast {
-    /// The stream's descriptor, then the portal session.
-    pub fn close(self) {
-        let OpenCast { mut cast, stream, .. } = self;
-        drop(stream);
-        cast.close();
-    }
-}
 
 /// The portal's open session and its taps.
 struct Open {
@@ -561,13 +519,5 @@ mod tests {
             events.recv_timeout(crate::recording::START_LIMIT).unwrap(),
             record::pipeline::RecordEvent::Started
         );
-    }
-
-    #[test]
-    fn a_handed_value_comes_out_once() {
-        let handed = Handed::new(7);
-        let copy = handed.clone();
-        assert_eq!(copy.take(), Some(7));
-        assert_eq!(handed.take(), None);
     }
 }

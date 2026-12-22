@@ -18,6 +18,7 @@ pub mod screen_source;
 pub mod screenshot;
 pub mod settings_panel;
 pub mod sounds;
+pub mod source_tabs;
 pub mod tray;
 pub mod view;
 pub mod window;
@@ -103,6 +104,8 @@ pub struct All {
     settings_panel_io: settings_panel::Io,
     sounds: sounds::Sounds,
     sounds_io: sounds::Io,
+    source_tabs: source_tabs::SourceTabs,
+    source_tabs_io: source_tabs::Io,
     tray: tray::Tray,
     tray_io: tray::Io,
     view: view::View,
@@ -154,6 +157,8 @@ impl All {
             settings_panel_io: settings_panel::Io,
             sounds: sounds::Sounds::new(audio, &sounds_io.lengths()),
             sounds_io,
+            source_tabs: source_tabs::SourceTabs::default(),
+            source_tabs_io: source_tabs::Io::default(),
             tray: tray::Tray::new(tray_available),
             tray_io: tray::Io::default(),
             view: view::View::default(),
@@ -180,6 +185,7 @@ impl All {
             sounds: self.sounds.next_wake(),
             device_source: self.device_source.next_wake(),
             screen_source: self.screen_source.next_wake(),
+            source_tabs: self.source_tabs.next_wake(),
         }
     }
 
@@ -203,6 +209,12 @@ impl All {
     /// The screen source's executor, read (the feed taps' drops, the portal's session).
     pub fn screen_source_ref(&self) -> &screen_source::Io {
         &self.screen_source_io
+    }
+
+    /// The source tabs' executor, where `App` routes a portal session's events by serial, and takes
+    /// and hands back a panel's stream for Start and Go live, until they move (plan steps 9 and 10).
+    pub fn source_tabs_io(&mut self) -> &mut source_tabs::Io {
+        &mut self.source_tabs_io
     }
 
     /// A tap's follower ratio, for the recording's and the live's `[record]` lines.
@@ -238,6 +250,7 @@ impl Features for Bound<'_> {
             | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
             | Msg::Sounds(_)
+            | Msg::SourceTabs(_)
             | Msg::Tray(_)
             | Msg::View(_)
             | Msg::Window(_)
@@ -370,6 +383,18 @@ impl Features for Bound<'_> {
                 |command| all.sounds_io.run(command, shared),
                 Msg::Sounds,
             ),
+            // An event of a closed image session is dropped.
+            Msg::SourceTabs(event) => {
+                if all.source_tabs_io.current(&event) {
+                    turn.step(
+                        &mut all.source_tabs,
+                        event,
+                        ctx,
+                        |command| all.source_tabs_io.run(command, shared),
+                        Msg::SourceTabs,
+                    );
+                }
+            }
             Msg::Tray(event) => turn.step(
                 &mut all.tray,
                 event,
@@ -410,6 +435,7 @@ impl Features for Bound<'_> {
         self.all.preview.publish(facts);
         self.all.preview_audio.publish(facts);
         self.all.screen_source.publish(facts);
+        self.all.source_tabs.publish(facts);
         self.all.tray.publish(facts);
         self.all.view.publish(facts);
         self.all.window.publish(facts);

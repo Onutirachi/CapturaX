@@ -328,3 +328,19 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `HeldDeviceChanged`, `PreviewSessionEvent`, `DeviceSignalLost`. R8 case 1 logic test:
   `a_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the_retry`. Clippy,
   fmt and 1378 tests green; no app run (as T026-T028).
+
+## 2026-12-22: step 8, screen source (T031)
+
+- T031 (`eb6ca27`): `app/src/features/screen_source/` (logic `ScreenSource` with one `Hold` per
+  consumer: target, stage `Casting`/`Opening(until)`/`Framing(until)`/`Ready`/`Failed`, size,
+  choices, token, resized, joined, session number, portal serial, cast ended; `OPEN_WAIT`,
+  `FRAME_WAIT`; the reopen at the size `Playing` gave, the minimized start, the hub's changes and
+  the portal's events decided there; `Edit::Token` saves the portal's token). `io.rs` keeps the
+  handles per consumer (the portal's session and stream, the feed's last frame, the precise
+  timers) and the hub's calls; `io/sessions.rs` is `app/src/app/screen_sessions.rs` (`git mv`),
+  whose first frame now goes straight to the feature (`Event::Frame`; `UserEvent::ScreenFrame` is
+  gone). The screen hub stays `App`'s field, lent as `Shared::screens`. `app/src/app/screen_source.rs`
+  keeps `App`'s side, one method per action taking the consumer; `Recordings::screen` and
+  `Lives::screen` are gone: `App` reads the holds from the fact `Facts::screen_source`. New note
+  `HeldScreenChanged`. 18 logic tests, the two moved io tests, a route test. Clippy, fmt and 1395
+  tests green; no app run (as T026-T030).

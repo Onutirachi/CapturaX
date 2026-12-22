@@ -121,6 +121,7 @@ impl App {
     /// the saved Audio list shows again (FR-018a).
     pub(super) fn drop_record_window(&mut self) {
         self.recordings.window = None;
+        self.windows_picked();
         if self.recordings.window_audio.take().is_some() {
             self.show_record_audio();
         }
