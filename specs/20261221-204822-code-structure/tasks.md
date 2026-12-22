@@ -94,7 +94,7 @@ the boundary test passes with a shorter `App` field list after each task.
 - [x] T014 [P] [US2] `settings_panel` in `app/src/features/settings_panel/`: `bind_prefs`,
   `SettingChange`, `Folder`, `folder_ui`, `show_folders`; `prefs.on_opened` sends an event and the
   executor reads autostart (FR-009)
-- [ ] T015 Linux check over SSH (bundle pull, build, tests, a short preview run with the card);
+- [x] T015 Linux check over SSH (bundle pull, build, tests, a short preview run with the card);
   write the result in the handoff
 
 ### Step 4: hotkeys and screenshot
