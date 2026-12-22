@@ -222,10 +222,10 @@ impl App {
     fn live_choices(&self) -> live::Choices {
         let live = self.live_settings();
         let portal = live.source == settings::RecordSource::Screen && platform::screencast::ScreenCast::available();
-        let preview = self
-            .preview
+        let facts = &self.router.facts().preview;
+        let preview = facts
             .device()
-            .or_else(|| self.preview.resting_device())
+            .or_else(|| facts.resting_device())
             .map(|device| device.id.as_str());
         let native = self
             .held(ScreenConsumer::Live)

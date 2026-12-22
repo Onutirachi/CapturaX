@@ -180,11 +180,12 @@ impl App {
     /// The device the recording takes (the chosen one, or the preview's) and the mode it records
     /// in; None when it is not listed.
     fn quality_device(&self, settings: &settings::Settings) -> Option<(QualitySource, Option<capture::Mode>)> {
-        let previews = self.preview.device().or_else(|| self.preview.resting_device());
+        let preview = &self.router.facts().preview;
+        let previews = preview.device().or_else(|| preview.resting_device());
         let device = if settings.recording.device.is_empty() {
             previews?
         } else {
-            capture::device::find(&settings.recording.device, self.preview.devices())?
+            capture::device::find(&settings.recording.device, preview.devices())?
         };
         let preview_s = previews.is_some_and(|p| p.id == device.id);
         Some(record_panel::device_quality(device, preview_s, settings))
@@ -216,7 +217,9 @@ impl App {
                 else {
                     return;
                 };
-                if let Some(crate::preview::Pick::Mode(choice)) = modes.get(index).and_then(|i| i.pick.as_ref()) {
+                if let Some(crate::features::preview::logic::Pick::Mode(choice)) =
+                    modes.get(index).and_then(|i| i.pick.as_ref())
+                {
                     log::info!("recording: {id} records in {choice}");
                     self.store
                         .update(|s| s.touch_device(id, name).record_mode = choice.to_string());

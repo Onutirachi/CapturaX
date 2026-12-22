@@ -19,6 +19,7 @@ use record::pipeline::InputMemory;
 
 use super::App;
 use super::device_source::{Prepared, TAP_DEPTH};
+use crate::features::preview::logic as preview;
 use crate::live::{self, Event};
 use crate::recording::SourceVideo;
 use crate::screens::Consumer as Who;
@@ -48,12 +49,10 @@ impl App {
     pub(super) fn live_device(&self) -> Option<(Device, Mode, RangeChoice)> {
         let settings = self.store.get();
         let device = if settings.live.device.is_empty() {
-            self.preview
-                .device()
-                .or_else(|| self.preview.resting_device())
-                .cloned()?
+            let preview = &self.router.facts().preview;
+            preview.device().or_else(|| preview.resting_device()).cloned()?
         } else {
-            capture::device::find(&settings.live.device, self.preview.devices())?.clone()
+            capture::device::find(&settings.live.device, self.router.facts().preview.devices())?.clone()
         };
         let previews = settings.live.device.is_empty() || self.previews_device() == Some(device.id.as_str());
         if let Some((mode, range)) = self.sources.opened_in(&device.id)
@@ -63,11 +62,11 @@ impl App {
         }
         let stored = settings.device(&device.id);
         let mode = if previews {
-            crate::preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?
+            preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?
         } else {
             live::open_mode(&device.modes, settings.live.resolution, settings.live.fps)?
         };
-        let range = crate::preview::range_choice(stored.map(|c| c.color_range).unwrap_or_default());
+        let range = preview::range_choice(stored.map(|c| c.color_range).unwrap_or_default());
         Some((device, mode, range))
     }
 
@@ -92,8 +91,8 @@ impl App {
         if !self.sources.holds(&device.id, Consumer::Live) {
             self.sources.acquire(&device, &mode, range, Consumer::Live);
         }
-        self.preview.set_streamed(Some(device.id.clone()));
-        self.show_locks();
+        self.router
+            .queue(preview::Event::Streamed(Some(device.id.clone())).into());
         let held = self.lives.device.get_or_insert_with(|| LiveDevice {
             id: device.id.clone(),
             waiting: None,
@@ -163,12 +162,17 @@ impl App {
     /// in, or its largest when the live alone holds it and opened it in a lower one.
     pub(super) fn live_device_native(&self) -> Option<live::Native> {
         let held = self.lives.device.as_ref()?;
-        let resting = self.preview.resting_device().map(|device| device.id.as_str());
+        let resting = self
+            .router
+            .facts()
+            .preview
+            .resting_device()
+            .map(|device| device.id.as_str());
         let previews = [self.previews_device(), resting].contains(&Some(held.id.as_str()));
         if previews || !self.sources.alone(&held.id, Consumer::Live) {
             return Some(held.native);
         }
-        let largest = capture::device::find(&held.id, self.preview.devices())
+        let largest = capture::device::find(&held.id, self.router.facts().preview.devices())
             .and_then(|device| crate::stream_panel::largest_mode(&device.modes));
         Some(largest.map_or(held.native, |mode| live::Native {
             height: mode.height,
@@ -233,8 +237,7 @@ impl App {
         self.sources.release(&held.id, Consumer::Live);
         log::info!("live: {} released", held.id);
         self.lives.lower = None;
-        self.preview.set_streamed(None);
-        self.show_locks();
+        self.router.queue(preview::Event::Streamed(None).into());
     }
 
     /// An event of the session of `device`, for the device the live holds: Go live's wait ends

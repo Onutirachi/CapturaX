@@ -23,12 +23,12 @@ slint::include_modules!();
 /// the state id of `main.slint`, the title and the detail. `name` is the state's device name;
 /// `windows` picks Blocked's texts (the privacy switch on Windows, the device node on Linux).
 pub fn state_message(
-    state: &crate::preview::PreviewState,
+    state: &crate::features::preview::logic::PreviewState,
     name: &str,
     windows: bool,
     texts: &Texts,
 ) -> (&'static str, String, String) {
-    use crate::preview::PreviewState as S;
+    use crate::features::preview::logic::PreviewState as S;
     let name = slint::SharedString::from(name);
     let (id, title, detail) = match state {
         S::Playing => ("playing", Default::default(), Default::default()),
@@ -94,8 +94,8 @@ pub fn viewed_message(shows: crate::app::Shows, name: &str, texts: &Texts) -> (&
 }
 
 /// A row of the device or mode menu as Slint shows it, its named texts read from the catalog.
-pub fn menu_item(item: &crate::preview::Item, texts: &Texts) -> MenuItem {
-    use crate::preview::Label;
+pub fn menu_item(item: &crate::features::preview::logic::Item, texts: &Texts) -> MenuItem {
+    use crate::features::preview::logic::Label;
     let text = match &item.text {
         Label::Plain(text) => text.as_str().into(),
         Label::NoDevices => texts.get_preview_no_devices(),

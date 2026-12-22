@@ -8,7 +8,7 @@ use capture::Device;
 use platform::capture::{Rgba, Screen, Thumbnail, Window};
 use settings::{AudioSource, AudioSourceKind, RECORD_SOURCES_LIMIT, RecordSource};
 
-use crate::preview::{self, Item};
+use crate::features::preview::logic::{self as preview, Item};
 use crate::recording::{self, SavedSource, ShownName};
 
 /// The device the panel's settings choose: its `device`, or the preview's when that is empty;

@@ -1,9 +1,9 @@
 //! The preview's sound: which audio session is open and what the Audio dropdown shows
 //! (data-model.md "Audio session", "Audio state", "Audio choice per video device", "Output
-//! choice"). Pure, as `preview.rs`: monitor events, session events, the user's picks and the
-//! video session's open and close go in, commands for the app come out. No platform call, no
-//! settings write: the choices are read from the settings, which the app writes before it sends
-//! the pick.
+//! choice"). Pure, as the preview's machine (`features/preview/logic/machine.rs`): monitor
+//! events, session events, the user's picks and the video session's open and close go in,
+//! commands for the app come out. No platform call, no settings write: the choices are read from
+//! the settings, which the app writes before it sends the pick.
 
 use std::collections::HashMap;
 

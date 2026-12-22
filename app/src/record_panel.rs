@@ -6,8 +6,8 @@ use platform::apps::{App, AppState};
 use platform::capture::Rgba;
 use settings::{AudioSource, AudioSourceKind, RECORD_SOURCES_LIMIT, Recording, Settings};
 
+use crate::features::preview::logic::{self as preview, Item};
 pub use crate::panel_common::{DeviceRow, device_choice};
-use crate::preview::{self, Item};
 use crate::recording::{self, ShownName};
 
 /// The **Devices** tab's rows: every listed device with the mode it will record in. The preview's

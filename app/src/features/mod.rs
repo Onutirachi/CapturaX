@@ -8,6 +8,7 @@ pub mod appearance;
 pub mod hotkeys;
 pub mod notices;
 pub mod power;
+pub mod preview;
 pub mod screenshot;
 pub mod settings_panel;
 pub mod tray;
@@ -39,6 +40,9 @@ pub struct Shared<'a> {
     pub video: Option<&'a VideoThread>,
     /// The event loop, in a message the loop handles (for what only it makes: custom cursors).
     pub event_loop: Option<&'a ActiveEventLoop>,
+    /// The capture sessions, shared by the preview, the recording and the live (recording research
+    /// R1); a service until the device source moves (plan step 8).
+    pub sources: &'a mut crate::sources::Hub<crate::sources::Sessions>,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
 }
@@ -63,6 +67,8 @@ pub struct All {
     notices_io: notices::Io,
     power: power::Power,
     power_io: power::Io,
+    preview: preview::Preview,
+    preview_io: preview::Io,
     screenshot: screenshot::Screenshot,
     screenshot_io: screenshot::Io,
     settings_panel: settings_panel::SettingsPanel,
@@ -76,12 +82,13 @@ pub struct All {
 impl All {
     /// The features as the app starts, the interface just created; `tray_available`: the system
     /// has a tray; `screenshot_every`: `--screenshot-every`; `backdrop`: what the video thread draws
-    /// around the video.
+    /// around the video; `preview_hidden`: the user hid the preview before.
     pub fn new(
         ui: &Ui,
         tray_available: bool,
         screenshot_every: Option<Duration>,
         backdrop: crate::app::Backdrop,
+        preview_hidden: bool,
     ) -> Self {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
@@ -92,6 +99,8 @@ impl All {
             notices_io: notices::Io,
             power: power::Power::default(),
             power_io: power::Io::default(),
+            preview: preview::Preview::new(preview_hidden, Instant::now()),
+            preview_io: preview::Io::default(),
             screenshot: screenshot::Screenshot::new(screenshot_every, Instant::now()),
             screenshot_io: screenshot::Io::default(),
             settings_panel: settings_panel::SettingsPanel::default(),
@@ -110,10 +119,14 @@ impl All {
 
     /// The earliest wake time of every feature.
     pub fn next_wake(&self) -> Option<Instant> {
-        [self.window.next_wake(), self.screenshot.next_wake()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.window.next_wake(),
+            self.screenshot.next_wake(),
+            self.preview.next_wake(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 }
 
@@ -135,6 +148,7 @@ impl Features for Bound<'_> {
                 [
                     due(self.all.window.next_wake()).then_some(Msg::Window(window::Event::Tick)),
                     due(self.all.screenshot.next_wake()).then_some(Msg::Screenshot(screenshot::Event::Tick)),
+                    due(self.all.preview.next_wake()).then_some(Msg::Preview(preview::Event::Tick)),
                 ]
                 .into_iter()
                 .flatten()
@@ -145,6 +159,7 @@ impl Features for Bound<'_> {
             | Msg::Hotkeys(_)
             | Msg::Notices(_)
             | Msg::Power(_)
+            | Msg::Preview(_)
             | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
             | Msg::Tray(_)
@@ -184,6 +199,15 @@ impl Features for Bound<'_> {
                 |command| all.power_io.run(command, shared),
                 Msg::Power,
             ),
+            // The camera access a decision reads, measured as the event is handled.
+            Msg::Preview(event) => {
+                let input = preview::Input {
+                    event,
+                    camera: preview::io::camera_access(),
+                };
+                let outs = all.preview.handle(input, ctx);
+                turn.perform(outs, |command| all.preview_io.run(command, shared), Msg::Preview);
+            }
             Msg::Screenshot(event) => turn.step(
                 &mut all.screenshot,
                 event,
@@ -220,6 +244,7 @@ impl Features for Bound<'_> {
 
     fn publish(&self, facts: &mut Facts) {
         self.all.hotkeys.publish(facts);
+        self.all.preview.publish(facts);
         self.all.tray.publish(facts);
         self.all.window.publish(facts);
     }

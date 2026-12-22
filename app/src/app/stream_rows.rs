@@ -149,7 +149,7 @@ impl App {
         self.show_stream_quality();
         self.show_pending();
         let rows = crate::stream_panel::device_rows(
-            self.preview.devices(),
+            self.router.facts().preview.devices(),
             self.previews_device(),
             self.lives.window.is_some(),
             &self.store.get(),

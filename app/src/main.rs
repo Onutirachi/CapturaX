@@ -17,7 +17,6 @@ mod live;
 mod log;
 mod panel_common;
 mod present_log;
-mod preview;
 mod record_panel;
 mod recording;
 mod render;

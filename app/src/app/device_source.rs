@@ -18,6 +18,7 @@ use record::pipeline::InputMemory;
 
 use super::App;
 use super::view::{Shows, Viewed};
+use crate::features::preview::logic as preview;
 use crate::recording::{Event, Refusal, SourceVideo};
 use crate::screens::Consumer as Who;
 use crate::sources::{Consumer, OnBuffer};
@@ -55,22 +56,22 @@ impl App {
     /// (`recording::video_choice`).
     fn record_device(&self) -> Option<(Device, Mode, RangeChoice)> {
         let settings = self.store.get();
-        let previews = self.preview.device().or_else(|| self.preview.resting_device());
+        let preview = &self.router.facts().preview;
+        let previews = preview.device().or_else(|| preview.resting_device());
         let device = if settings.recording.device.is_empty() {
             previews.cloned()?
         } else {
-            capture::device::find(&settings.recording.device, self.preview.devices())?.clone()
+            capture::device::find(&settings.recording.device, preview.devices())?.clone()
         };
-        if let (Some(previewed), Some(source)) = (&self.previewed, &self.source)
-            && previewed.device == device.id
+        if preview.previewed().is_some_and(|(held, _)| held == device.id)
+            && let Some(source) = preview.source().filter(|source| source.id == device.id)
         {
-            let range = self.preview.range(&settings).0;
-            return Some((device, source.mode.clone(), range));
+            return Some((device, source.mode, preview.range().0));
         }
         let preview_s = previews.is_some_and(|p| p.id == device.id);
         let (stored, range) = crate::recording::device_open_choice(settings.device(&device.id), preview_s);
-        let mode = crate::preview::mode_to_open(&device, stored)?;
-        Some((device, mode, crate::preview::range_choice(range)))
+        let mode = preview::mode_to_open(&device, stored)?;
+        Some((device, mode, preview::range_choice(range)))
     }
 
     /// The source-attach hook's video for Start: the device is held for the recording (a
@@ -86,8 +87,8 @@ impl App {
         if !self.sources.holds(&device.id, Consumer::Recording) {
             self.sources.acquire(&device, &mode, range, Consumer::Recording);
         }
-        self.preview.set_recorded(Some(device.id.clone()));
-        self.show_locks();
+        self.router
+            .queue(preview::Event::Recorded(Some(device.id.clone())).into());
         let held = self.recordings.device.get_or_insert_with(|| HeldDevice {
             id: device.id.clone(),
             waiting: None,
@@ -168,8 +169,7 @@ impl App {
         };
         self.sources.release(&held.id, Consumer::Recording);
         log::info!("recording: {} released", held.id);
-        self.preview.set_recorded(None);
-        self.show_locks();
+        self.router.queue(preview::Event::Recorded(None).into());
     }
 
     /// An event of session `number` of `device`, for the device the recording holds: the wait of
@@ -242,7 +242,7 @@ impl App {
     /// (recording FR-015, direct link FR-004).
     pub(super) fn device_viewable(&self, consumer: Who) -> Option<&str> {
         let id = self.held_device(consumer)?;
-        (self.preview.shown_device() != Some(id)).then_some(id)
+        (self.router.facts().preview.shown_device() != Some(id)).then_some(id)
     }
 
     /// What **View in preview** shows of the device the recording or the live holds: its
@@ -257,7 +257,7 @@ impl App {
             width,
             height,
             fps,
-            name: self.preview.name(id),
+            name: self.router.facts().preview.name(id),
             shows: if missing { Shows::Missing } else { Shows::Video },
         })
     }

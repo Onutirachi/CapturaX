@@ -1,10 +1,10 @@
-//! What the video area shows and which device is open (data-model.md "Preview state", FR-019).
-//! Pure: monitor events, session events, user choices and window visibility go in, commands for
-//! the app come out. No GStreamer call, no settings write.
+//! What the video area shows and which device is open (device preview data-model.md "Preview
+//! state", FR-019). Pure: monitor events, session events, user choices, window visibility and the
+//! camera access read for the event go in, commands come out. No GStreamer call, no settings write.
 
 use capture::mode::{self, ModeChoice, Tags};
 use capture::session::{DeviceError, SessionEvent};
-use capture::{Access, Device, Mode, MonitorEvent, Range, RangeChoice};
+use capture::{Access, Device, Matrix, Mode, MonitorEvent, PixelFormat, Range, RangeChoice};
 use settings::{ColorRange, Settings};
 
 /// What the video area shows; one at a time. The string is the device id.
@@ -30,12 +30,12 @@ pub enum PreviewState {
     Hidden,
 }
 
-/// What goes into [`Preview::handle`].
-#[derive(Debug, Clone)]
+/// What goes into [`Machine::handle`].
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Monitor(MonitorEvent),
     /// The devices listed now, read again ([`Command::Relist`], or the 3 s re-read while
-    /// [`Preview::waiting`], research R1, with `timer` set): what the monitor missed is added or
+    /// [`Machine::waiting`], research R1, with `timer` set): what the monitor missed is added or
     /// removed.
     Relisted {
         devices: Vec<Device>,
@@ -59,7 +59,7 @@ pub enum Event {
     ChooseRange(RangeChoice),
     /// The user pressed Try again.
     TryAgain,
-    /// Every 3 s while [`Preview::watches_access`]: camera access is read, and once it was read
+    /// Every 3 s while [`Machine::watches_access`]: camera access is read, and once it was read
     /// off and then on, the blocked device opens again (FR-021).
     AccessCheck,
     /// The window went to the tray: the device is closed.
@@ -104,7 +104,7 @@ impl Event {
 }
 
 /// What the app does for the preview.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Close the current session (if any), then open this one.
     Open {
@@ -134,9 +134,9 @@ pub enum Command {
         name: String,
         range: RangeChoice,
     },
-    /// The color range choice or the range in use changed: show [`Preview::range`].
+    /// The color range choice or the range in use changed: show [`Machine::range`].
     ShowRange,
-    /// The state changed: show [`Preview::state`].
+    /// The state changed: show [`Machine::state`].
     ShowState,
     /// Store whether the preview is hidden (`preview.hidden`, preview extras FR-011).
     SaveHidden(bool),
@@ -180,18 +180,14 @@ impl Again {
     }
 }
 
-/// Reads whether the system lets the app use cameras (`platform::camera_access()` in the app).
-struct AccessReader(Box<dyn Fn() -> Access + Send>);
+/// Whether the system lets the app use cameras, as the executor read it for the event being
+/// handled (Unknown until read).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CameraAccess(Access);
 
-impl Default for AccessReader {
+impl Default for CameraAccess {
     fn default() -> Self {
-        Self(Box::new(|| Access::Unknown))
-    }
-}
-
-impl std::fmt::Debug for AccessReader {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("AccessReader")
+        Self(Access::Unknown)
     }
 }
 
@@ -207,10 +203,14 @@ struct Open {
     range: RangeChoice,
     /// The range frames are converted with, once the session reports it.
     in_use: Option<Range>,
+    /// The device's name when it opened, for the `[source]` line and the bubbles.
+    name: String,
+    /// What the session plays, once the device accepted the format.
+    playing: Option<(PixelFormat, Matrix)>,
 }
 
-#[derive(Debug, Default)]
-pub struct Preview {
+#[derive(Debug, Clone, Default)]
+pub struct Machine {
     state: Option<PreviewState>,
     devices: Vec<Device>,
     /// The name of every device seen in this run, by id: a state names its device also after it
@@ -233,7 +233,7 @@ pub struct Preview {
     /// The device was opened again after a wake: until it plays, or the app says the time is over
     /// ([`Event::WakeOver`]), its errors are a disconnect.
     woke: bool,
-    access: AccessReader,
+    access: CameraAccess,
     /// Camera access read off since the blocked state showed: access read on then reopens once.
     access_was_denied: bool,
     /// The device the recording holds (recording FR-024), set by the app: while it is the
@@ -252,21 +252,36 @@ pub enum Lock {
     Live,
 }
 
-impl Preview {
+impl Machine {
     #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// A preview that reads camera access with `access` (only when a state depends on it), hidden
-    /// from the start when `preview_hidden` (`preview.hidden`, preview extras FR-011).
-    pub fn with_access(access: impl Fn() -> Access + Send + 'static, preview_hidden: bool) -> Self {
+    /// A preview hidden from the start when `preview_hidden` (`preview.hidden`, preview extras
+    /// FR-011).
+    pub fn starting(preview_hidden: bool) -> Self {
         Self {
-            access: AccessReader(Box::new(access)),
             preview_hidden,
             state: preview_hidden.then_some(PreviewState::Hidden),
             ..Self::default()
         }
+    }
+
+    /// The camera access read for the event about to be handled.
+    pub fn set_access(&mut self, access: Access) {
+        self.access = CameraAccess(access);
+    }
+
+    /// The open device's `[source]` line data: its name and mode when it opened, and what it plays.
+    pub fn source(&self) -> Option<crate::stats::Source> {
+        let open = self.open.as_ref()?;
+        Some(crate::stats::Source {
+            device: open.name.clone(),
+            id: open.device.clone(),
+            mode: open.mode.clone(),
+            playing: open.playing,
+        })
     }
 
     /// The device stays closed: the window is in the tray or the user hid the preview.
@@ -600,7 +615,7 @@ impl Preview {
                 }
             }
             Event::TryAgain => self.try_again(settings, &mut out),
-            Event::AccessCheck if self.watches_access() => match (self.access.0)() {
+            Event::AccessCheck if self.watches_access() => match self.access.0 {
                 Access::Denied => self.access_was_denied = true,
                 Access::Allowed if self.access_was_denied => {
                     self.access_was_denied = false;
@@ -639,7 +654,7 @@ impl Preview {
         if self.state != before {
             out.push(Command::ShowState);
             if matches!(self.state, Some(PreviewState::Blocked { .. })) {
-                self.access_was_denied = (self.access.0)() == Access::Denied;
+                self.access_was_denied = self.access.0 == Access::Denied;
             }
         }
         out
@@ -712,7 +727,7 @@ impl Preview {
     /// No device is listed: "No devices", or Blocked when camera access is denied (on Windows a
     /// denied device is not listed at all, research R6).
     fn none_listed(&mut self) {
-        self.state = Some(if (self.access.0)() == Access::Denied {
+        self.state = Some(if self.access.0 == Access::Denied {
             PreviewState::Blocked {
                 device: None,
                 node: None,
@@ -816,7 +831,7 @@ impl Preview {
 
     /// The state of a device that left: Blocked when camera access is denied, else Disconnected.
     fn lost(&self, id: &str) -> PreviewState {
-        if (self.access.0)() == Access::Denied {
+        if self.access.0 == Access::Denied {
             PreviewState::Blocked {
                 device: Some(id.to_string()),
                 node: None,
@@ -864,7 +879,7 @@ impl Preview {
         // Camera access turned off while a device is waited for: the blocked state takes over,
         // still waiting for it; back on with the device not listed, the wait shows again (spec
         // edge case). Listed again, it reopens above (a monitor started again lists it).
-        let denied = (self.access.0)() == Access::Denied;
+        let denied = self.access.0 == Access::Denied;
         match &self.state {
             Some(PreviewState::Disconnected(id)) if denied => {
                 self.state = Some(PreviewState::Blocked {
@@ -1068,6 +1083,8 @@ impl Preview {
             chosen,
             range,
             in_use: None,
+            name: device.name.clone(),
+            playing: None,
         });
         out.push(Command::ShowRange);
         self.state = Some(PreviewState::Opening(device.id.clone()));
@@ -1121,7 +1138,7 @@ impl Preview {
                 open.in_use = Some(range);
                 out.push(Command::ShowRange);
             }
-            SessionEvent::Playing { .. } => {}
+            SessionEvent::Playing { format, matrix } => open.playing = Some((format, matrix)),
         }
     }
 }
@@ -1439,7 +1456,7 @@ mod tests {
     #[test]
     fn start_without_devices_then_one_is_added() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         assert_eq!(p.state(), PreviewState::NoSource);
         let out = p.handle(listed(vec![]), &settings);
         assert_eq!(p.state(), PreviewState::NoDevices);
@@ -1454,7 +1471,7 @@ mod tests {
     #[test]
     fn start_opens_the_start_order_device_in_the_default_mode() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let out = p.handle(listed(vec![webcam(), card()]), &settings);
         let (id, mode, session) = opened(&out).unwrap();
         assert_eq!(id, "card");
@@ -1471,7 +1488,7 @@ mod tests {
         let entry = settings.touch_device("cam", "HD Pro Webcam C920");
         entry.mode = "640x480@30".into();
         entry.color_range = ColorRange::Full;
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let out = p.handle(listed(vec![card(), webcam()]), &settings);
         let Some(Command::Open {
             device, mode, range, ..
@@ -1504,7 +1521,7 @@ mod tests {
     fn first_frame_plays_and_a_fallback_is_not_saved() {
         let mut settings = Settings::default();
         settings.preview.device = Some("gone".into());
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let out = p.handle(listed(vec![card()]), &settings);
         let session = opened(&out).unwrap().2;
         let out = p.handle(first_frame(session), &settings);
@@ -1515,7 +1532,7 @@ mod tests {
     #[test]
     fn a_user_choice_is_saved_when_it_plays() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![card(), webcam()]), &settings);
         let out = p.handle(Event::ChooseDevice("cam".into()), &settings);
         let (id, _, session) = opened(&out).unwrap();
@@ -1535,7 +1552,7 @@ mod tests {
     #[test]
     fn choosing_the_open_device_again_does_not_reopen_it() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let out = p.handle(listed(vec![card(), webcam()]), &settings);
         let session = opened(&out).unwrap().2;
         let out = p.handle(Event::ChooseDevice("card".into()), &settings);
@@ -1546,7 +1563,7 @@ mod tests {
     #[test]
     fn menus_follow_the_devices_and_the_open_one() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let (devices, modes) = p.menus(&settings);
         assert_eq!(devices[0].text, Label::NoDevices);
         assert!(modes.is_empty(), "no mode menu without an open device");
@@ -1568,7 +1585,7 @@ mod tests {
     #[test]
     fn a_monitor_started_again_keeps_waiting_for_the_disconnected_device() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(Event::Monitor(MonitorEvent::Removed("card".into())), &settings);
         assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
@@ -1583,14 +1600,14 @@ mod tests {
     #[test]
     fn access_turned_back_on_reopens_the_blocked_device_once() {
         let settings = Settings::default();
-        let (mut p, access) = with_access(Access::Allowed);
+        let mut p = with_access(Access::Allowed);
         let session = playing_720(&mut p, &settings, vec![card()]);
-        *access.lock().unwrap() = Access::Denied;
+        p.set_access(Access::Denied);
         p.handle(error(session, DeviceError::Blocked { node: None }), &settings);
         assert_eq!(p.state(), blocked(Some("card"), None));
         assert!(p.watches_access() && !p.waiting());
         assert!(p.handle(Event::AccessCheck, &settings).is_empty(), "still off");
-        *access.lock().unwrap() = Access::Allowed;
+        p.set_access(Access::Allowed);
         let (_, mode, again) = opened(&p.handle(Event::AccessCheck, &settings)).unwrap();
         assert_eq!(mode, self::mode(1280, 720, 60));
         // It fails again with access on: no reopen loop, Try again stays.
@@ -1598,12 +1615,12 @@ mod tests {
         assert!(opened(&p.handle(Event::AccessCheck, &settings)).is_none());
         assert!(opened(&p.handle(Event::TryAgain, &settings)).is_some());
         // Unknown access never reopens by itself; a Linux node is not watched.
-        let (mut p, access) = with_access(Access::Denied);
+        let mut p = with_access(Access::Denied);
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(error(session, DeviceError::Blocked { node: None }), &settings);
-        *access.lock().unwrap() = Access::Unknown;
+        p.set_access(Access::Unknown);
         assert!(opened(&p.handle(Event::AccessCheck, &settings)).is_none());
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(
             error(
@@ -1620,22 +1637,22 @@ mod tests {
     #[test]
     fn access_turned_off_while_disconnected_is_blocked_until_back() {
         let settings = Settings::default();
-        let (mut p, access) = with_access(Access::Allowed);
+        let mut p = with_access(Access::Allowed);
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(removed("card"), &settings);
         assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
-        *access.lock().unwrap() = Access::Denied;
+        p.set_access(Access::Denied);
         p.handle(relisted(vec![], true), &settings);
         assert_eq!(p.state(), blocked(Some("card"), None));
         // Back on, the device still out: the wait shows again.
-        *access.lock().unwrap() = Access::Allowed;
+        p.set_access(Access::Allowed);
         p.handle(relisted(vec![], true), &settings);
         assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
         // Off again, then back on with the device plugged in meanwhile: the new monitor lists it
         // and it reopens in the same mode.
-        *access.lock().unwrap() = Access::Denied;
+        p.set_access(Access::Denied);
         p.handle(relisted(vec![], true), &settings);
-        *access.lock().unwrap() = Access::Allowed;
+        p.set_access(Access::Allowed);
         let out = p.handle(listed(vec![card()]), &settings);
         assert_eq!(opened(&out).unwrap().1, mode(1280, 720, 60));
     }
@@ -1643,7 +1660,7 @@ mod tests {
     #[test]
     fn an_error_state_keeps_its_device_in_the_menus() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card(), webcam()]);
         p.handle(error(session, DeviceError::NoSignal), &settings);
         assert_eq!(p.state(), PreviewState::NoSignal("card".into()));
@@ -1667,7 +1684,7 @@ mod tests {
     #[test]
     fn a_mode_picked_in_an_error_state_opens_it() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(error(session, DeviceError::NoSignal), &settings);
         let out = p.handle(Event::ChooseMode(choice("1920x1080@60")), &settings);
@@ -1685,7 +1702,7 @@ mod tests {
     #[test]
     fn a_session_error_fails_and_try_again_reopens() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let out = p.handle(listed(vec![card()]), &settings);
         let session = opened(&out).unwrap().2;
         let out = p.handle(
@@ -1732,15 +1749,15 @@ mod tests {
         }
     }
 
-    /// A preview whose camera access reads from the returned cell.
-    fn with_access(access: Access) -> (Preview, std::sync::Arc<std::sync::Mutex<Access>>) {
-        let cell = std::sync::Arc::new(std::sync::Mutex::new(access));
-        let read = std::sync::Arc::clone(&cell);
-        (Preview::with_access(move || *read.lock().unwrap(), false), cell)
+    /// A preview whose camera access reads `access` (changed with `set_access`).
+    fn with_access(access: Access) -> Machine {
+        let mut p = Machine::new();
+        p.set_access(access);
+        p
     }
 
     /// The card playing in 1280 × 720 (not its default mode); returns its session.
-    fn playing_720(p: &mut Preview, settings: &Settings, devices: Vec<Device>) -> u64 {
+    fn playing_720(p: &mut Machine, settings: &Settings, devices: Vec<Device>) -> u64 {
         p.handle(listed(devices), settings);
         let session = opened(&p.handle(Event::ChooseMode(choice("1280x720@60")), settings))
             .unwrap()
@@ -1767,7 +1784,7 @@ mod tests {
         ];
         for (err, state) in cases {
             let settings = Settings::default();
-            let mut p = Preview::new();
+            let mut p = Machine::new();
             let session = opened(&p.handle(listed(vec![card()]), &settings)).unwrap().2;
             let out = p.handle(error(session, err.clone()), &settings);
             assert_eq!(p.state(), state, "{err:?}");
@@ -1793,7 +1810,7 @@ mod tests {
             DeviceError::Failed("x".into()),
         ] {
             let settings = Settings::default();
-            let mut p = Preview::new();
+            let mut p = Machine::new();
             let session = playing_720(&mut p, &settings, vec![card()]);
             p.handle(error(session, err.clone()), &settings);
             let (id, mode, new) = opened(&p.handle(Event::TryAgain, &settings)).unwrap();
@@ -1806,7 +1823,7 @@ mod tests {
     #[test]
     fn no_signal_opens_the_device_again_until_frames_come() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         let out = p.handle(error(session, DeviceError::NoSignal), &settings);
         let (id, mode, retry) = opened(&out).unwrap();
@@ -1832,13 +1849,13 @@ mod tests {
     fn no_signal_of_a_device_that_left_or_of_a_hidden_preview_opens_nothing() {
         let settings = Settings::default();
         // Not listed any more: nothing to open; the list read then says Disconnected.
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(removed("card"), &settings);
         let out = p.handle(error(session, DeviceError::NoSignal), &settings);
         assert!(opened(&out).is_none());
         // In the tray: nothing opens until shown.
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(Event::Hidden, &settings);
         assert!(opened(&p.handle(error(session, DeviceError::NoSignal), &settings)).is_none());
@@ -1847,7 +1864,7 @@ mod tests {
     #[test]
     fn try_again_keeps_a_user_choice_to_save() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![card(), webcam()]), &settings);
         let session = opened(&p.handle(Event::ChooseDevice("cam".into()), &settings))
             .unwrap()
@@ -1860,7 +1877,7 @@ mod tests {
     #[test]
     fn try_again_does_nothing_where_not_offered() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![]), &settings);
         assert!(p.handle(Event::TryAgain, &settings).is_empty());
         let session = opened(&p.handle(added(card()), &settings)).unwrap().2;
@@ -1875,7 +1892,7 @@ mod tests {
     #[test]
     fn try_again_on_a_device_no_longer_listed_disconnects() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
         p.handle(error(session, DeviceError::Failed("x".into())), &settings);
         // The re-read after the error no longer lists it.
@@ -1887,7 +1904,7 @@ mod tests {
     #[test]
     fn disconnected_reopens_the_same_device_in_the_same_mode() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card(), webcam()]);
         let out = p.handle(removed("card"), &settings);
         assert!(closes(&out));
@@ -1908,7 +1925,7 @@ mod tests {
     #[test]
     fn a_device_that_comes_back_without_the_mode_opens_its_stored_choice() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(removed("card"), &settings);
         let back = Device::described("card", "ezcap Live GAMER ULTRA", vec![mode(1920, 1080, 60)]);
@@ -1921,7 +1938,7 @@ mod tests {
     #[test]
     fn gone_waits_and_the_user_can_pick_another_device() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
         p.handle(error(session, DeviceError::Gone), &settings);
         assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
@@ -1935,7 +1952,7 @@ mod tests {
     #[test]
     fn the_re_read_adds_and_removes_what_the_monitor_missed() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![]), &settings);
         assert!(p.waiting());
         // A missed add while waiting with no devices: the start device opens.
@@ -1958,7 +1975,7 @@ mod tests {
     #[test]
     fn a_device_of_an_error_state_that_leaves_disconnects() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
         p.handle(error(session, DeviceError::InUse), &settings);
         p.handle(removed("card"), &settings);
@@ -1969,7 +1986,7 @@ mod tests {
     #[test]
     fn no_devices_with_camera_access_denied_is_blocked() {
         let settings = Settings::default();
-        let (mut p, access) = with_access(Access::Denied);
+        let mut p = with_access(Access::Denied);
         p.handle(listed(vec![]), &settings);
         assert_eq!(p.state(), blocked(None, None));
         assert!(p.waiting());
@@ -1978,20 +1995,20 @@ mod tests {
         assert!(opened(&out).is_none());
         assert_eq!(p.state(), blocked(None, None));
         // Allowed again, still nothing listed: the re-read shows No devices.
-        *access.lock().unwrap() = Access::Allowed;
+        p.set_access(Access::Allowed);
         p.handle(relisted(vec![], true), &settings);
         assert_eq!(p.state(), PreviewState::NoDevices);
-        *access.lock().unwrap() = Access::Denied;
+        p.set_access(Access::Denied);
         p.handle(relisted(vec![], true), &settings);
         assert_eq!(p.state(), blocked(None, None));
         // The device listed once allowed opens.
-        *access.lock().unwrap() = Access::Allowed;
+        p.set_access(Access::Allowed);
         assert!(opened(&p.handle(added(card()), &settings)).is_some());
     }
 
     #[test]
     fn unknown_access_is_not_blocked() {
-        let (mut p, _) = with_access(Access::Unknown);
+        let mut p = with_access(Access::Unknown);
         p.handle(listed(vec![]), &Settings::default());
         assert_eq!(p.state(), PreviewState::NoDevices);
     }
@@ -2000,7 +2017,7 @@ mod tests {
     fn access_turned_off_while_playing_is_blocked() {
         let settings = Settings::default();
         // Windows: the session error is mapped to Blocked by the capture crate.
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card()]), &settings)).unwrap().2;
         p.handle(first_frame(session), &settings);
         p.handle(error(session, DeviceError::Blocked { node: None }), &settings);
@@ -2009,15 +2026,15 @@ mod tests {
 
         // The device leaves the list as access goes off: Blocked, not Disconnected, and it opens
         // again when it is listed again.
-        let (mut p, access) = with_access(Access::Allowed);
+        let mut p = with_access(Access::Allowed);
         let session = playing_720(&mut p, &settings, vec![card()]);
-        *access.lock().unwrap() = Access::Denied;
+        p.set_access(Access::Denied);
         let out = p.handle(removed("card"), &settings);
         assert!(closes(&out));
         assert_eq!(p.state(), blocked(Some("card"), None));
         assert!(p.waiting());
         assert!(opened(&p.handle(Event::TryAgain, &settings)).is_none());
-        *access.lock().unwrap() = Access::Allowed;
+        p.set_access(Access::Allowed);
         let (id, mode, new) = opened(&p.handle(added(card()), &settings)).unwrap();
         assert_eq!((id.as_str(), mode), ("card", self::mode(1280, 720, 60)));
         assert!(new > session);
@@ -2026,7 +2043,7 @@ mod tests {
     #[test]
     fn errors_after_a_wake_disconnect_and_reopen_once_listed() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         // The wake reopens the device at once.
         let out = p.handle(Event::Resumed, &settings);
@@ -2057,7 +2074,7 @@ mod tests {
             (DeviceError::NoSignal, PreviewState::NoSignal("card".into())),
         ] {
             let settings = Settings::default();
-            let mut p = Preview::new();
+            let mut p = Machine::new();
             playing_720(&mut p, &settings, vec![card()]);
             let mut session = opened(&p.handle(Event::Resumed, &settings)).unwrap().2;
             // Within the time: tried again each time it is read in the list.
@@ -2085,7 +2102,7 @@ mod tests {
     #[test]
     fn a_device_waited_for_when_the_wake_time_is_over_is_tried_once_more() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         let session = opened(&p.handle(Event::Resumed, &settings)).unwrap().2;
         p.handle(error(session, DeviceError::Failed("x".into())), &settings);
@@ -2099,7 +2116,7 @@ mod tests {
     #[test]
     fn an_error_just_before_the_wake_is_noticed_reopens() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(error(session, DeviceError::InUse), &settings);
         assert_eq!(p.state(), PreviewState::InUse("card".into()));
@@ -2112,11 +2129,11 @@ mod tests {
         assert!(p.waiting());
 
         // Blocked and Disconnected are left to access and the list.
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(error(session, DeviceError::Blocked { node: None }), &settings);
         assert!(opened(&p.handle(Event::Resumed, &settings)).is_none());
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(removed("card"), &settings);
         assert!(opened(&p.handle(Event::Resumed, &settings)).is_none());
@@ -2125,7 +2142,7 @@ mod tests {
     #[test]
     fn a_wake_with_nothing_open_does_nothing() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![]), &settings);
         assert!(p.handle(Event::Resumed, &settings).is_empty());
         let session = opened(&p.handle(added(card()), &settings)).unwrap().2;
@@ -2137,7 +2154,7 @@ mod tests {
     #[test]
     fn a_device_that_returns_while_hidden_opens_when_shown() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(removed("card"), &settings);
         p.handle(Event::Hidden, &settings);
@@ -2162,7 +2179,7 @@ mod tests {
     #[test]
     fn the_device_showing_would_open_is_known_in_the_tray() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         assert!(p.resting_device().is_none(), "open: the preview's device is `device()`");
         p.handle(Event::Hidden, &settings);
@@ -2176,7 +2193,7 @@ mod tests {
     #[test]
     fn hidden_and_shown_keep_the_mode() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(Event::Hidden, &settings);
         assert_eq!(
@@ -2188,7 +2205,7 @@ mod tests {
     #[test]
     fn stale_sessions_are_ignored() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let first = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
         let second = opened(&p.handle(Event::ChooseDevice("cam".into()), &settings))
             .unwrap()
@@ -2211,7 +2228,7 @@ mod tests {
     #[test]
     fn hidden_to_tray_closes_and_shown_opens_again() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card()]), &settings)).unwrap().2;
         p.handle(first_frame(session), &settings);
 
@@ -2232,7 +2249,7 @@ mod tests {
     #[test]
     fn a_user_choice_survives_the_tray() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![card(), webcam()]), &settings);
         let session = opened(&p.handle(Event::ChooseDevice("cam".into()), &settings))
             .unwrap()
@@ -2247,7 +2264,7 @@ mod tests {
     #[test]
     fn removing_the_open_device_disconnects() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![card(), webcam()]), &settings);
         let out = p.handle(
             Event::Monitor(MonitorEvent::Removed("webcam-not-open".into())),
@@ -2267,7 +2284,7 @@ mod tests {
     fn a_range_choice_applies_and_is_stored_without_reopening() {
         let mut settings = Settings::default();
         settings.touch_device("card", "ezcap Live GAMER ULTRA").color_range = ColorRange::Limited;
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let out = p.handle(listed(vec![card()]), &settings);
         let session = opened(&out).unwrap().2;
         assert_eq!(p.range(&settings), (RangeChoice::Limited, None));
@@ -2299,7 +2316,7 @@ mod tests {
     #[test]
     fn mode_and_range_are_locked_while_the_device_is_recorded() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
         p.handle(first_frame(session), &settings);
         // Another device recorded: the preview's own stays free.
@@ -2334,7 +2351,7 @@ mod tests {
     #[test]
     fn a_hidden_preview_locks_the_recorded_device_it_would_open() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![card()]), &settings);
         p.handle(Event::HidePreview, &settings);
         p.set_recorded(Some("card".into()));
@@ -2346,7 +2363,7 @@ mod tests {
     #[test]
     fn the_live_locks_its_device_and_the_recording_names_a_shared_lock() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
         p.handle(first_frame(session), &settings);
         p.set_streamed(Some("cam".into()));
@@ -2370,7 +2387,7 @@ mod tests {
 
     #[test]
     fn a_range_choice_without_a_device_does_nothing() {
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let settings = Settings::default();
         p.handle(listed(vec![]), &settings);
         assert!(p.handle(Event::ChooseRange(RangeChoice::Full), &settings).is_empty());
@@ -2396,7 +2413,7 @@ mod tests {
         let entry = settings.touch_device("cam", "HD Pro Webcam C920");
         entry.mode = "640x480@30".into();
         entry.color_range = ColorRange::Limited;
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![card(), webcam()]), &settings);
         let out = p.handle(Event::ChooseDevice("cam".into()), &settings);
         let (id, mode, _) = opened(&out).unwrap();
@@ -2412,7 +2429,7 @@ mod tests {
     #[test]
     fn picking_a_mode_reopens_the_device_and_stores_it() {
         let mut settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let first = opened(&p.handle(listed(vec![card(), webcam()]), &settings)).unwrap().2;
         p.handle(first_frame(first), &settings);
         let out = p.handle(Event::ChooseMode(choice("1280x720@60")), &settings);
@@ -2441,7 +2458,7 @@ mod tests {
     #[test]
     fn a_mode_that_opens_the_same_mode_is_stored_without_reopening() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![card()]), &settings);
         // The default opens 1080p60, as does this manual choice.
         let out = p.handle(Event::ChooseMode(choice("1920x1080@60")), &settings);
@@ -2453,7 +2470,7 @@ mod tests {
     fn a_stored_mode_the_device_lacks_is_replaced_only_by_a_pick() {
         let mut settings = Settings::default();
         settings.touch_device("card", "ezcap Live GAMER ULTRA").mode = "3840x2160@60".into();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let out = p.handle(listed(vec![card()]), &settings);
         // Opens the default and leaves the stored text alone.
         assert_eq!(opened(&out).unwrap().1, mode(1920, 1080, 60));
@@ -2467,7 +2484,7 @@ mod tests {
     #[test]
     fn a_mode_pick_without_a_device_or_offered_mode_does_nothing() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![]), &settings);
         assert!(
             p.handle(Event::ChooseMode(ModeChoice::AutoMaxFps), &settings)
@@ -2483,7 +2500,7 @@ mod tests {
     #[test]
     fn a_mode_pick_while_opening_reopens_and_ignores_the_old_session() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![card()]), &settings);
         let old = p.session().unwrap();
         let new = opened(&p.handle(Event::ChooseMode(choice("1280x720@60")), &settings))
@@ -2499,7 +2516,7 @@ mod tests {
     fn the_remembered_device_plugged_in_while_another_plays_does_not_switch() {
         let mut settings = Settings::default();
         settings.preview.device = Some("cam".into());
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card()]), &settings)).unwrap().2;
         p.handle(first_frame(session), &settings);
         let out = p.handle(Event::Monitor(MonitorEvent::Added(webcam())), &settings);
@@ -2514,11 +2531,13 @@ mod tests {
     }
 
     fn c920() -> Device {
-        recorded(include_str!("../../crates/capture/tests/data/c920-windows.txt"))
+        recorded(include_str!(
+            "../../../../../crates/capture/tests/data/c920-windows.txt"
+        ))
     }
 
     fn ezcap() -> Device {
-        recorded(include_str!("../../crates/capture/tests/data/ezcap-linux.txt"))
+        recorded(include_str!("../../../../../crates/capture/tests/data/ezcap-linux.txt"))
     }
 
     fn detail(automatic: Option<ModeChoice>, mode: &str) -> Option<Detail> {
@@ -2733,7 +2752,7 @@ mod tests {
     #[test]
     fn no_notice_before_or_for_the_first_list() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         // Monitor events before its first list are part of the start, not news.
         assert!(notices(&p.handle(added(card()), &settings)).is_empty());
         assert!(notices(&p.handle(removed("card"), &settings)).is_empty());
@@ -2743,7 +2762,7 @@ mod tests {
     #[test]
     fn a_device_plugged_in_is_connected() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         let out = p.handle(added(webcam()), &settings);
         assert_eq!(notices(&out), [(NoticeKind::Connected, "cam", "HD Pro Webcam C920")]);
@@ -2756,7 +2775,7 @@ mod tests {
     #[test]
     fn a_device_plugged_in_with_none_listed_is_connected() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         p.handle(listed(vec![]), &settings);
         let out = p.handle(added(card()), &settings);
         assert_eq!(
@@ -2771,7 +2790,7 @@ mod tests {
     #[test]
     fn the_device_waited_for_is_reconnected() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card(), webcam()]);
         let out = p.handle(removed("card"), &settings);
         assert_eq!(
@@ -2790,7 +2809,7 @@ mod tests {
     #[test]
     fn any_device_that_leaves_is_disconnected() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card(), webcam()]);
         let out = p.handle(removed("cam"), &settings);
         assert_eq!(notices(&out), [(NoticeKind::Disconnected, "cam", "HD Pro Webcam C920")]);
@@ -2802,7 +2821,7 @@ mod tests {
     #[test]
     fn notices_name_the_device_as_the_menu_does() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let twin = |id: &str| Device::described(id, "USB Video", vec![mode(1920, 1080, 60)]);
         p.handle(listed(vec![twin("a")]), &settings);
         let out = p.handle(added(twin("b")), &settings);
@@ -2816,7 +2835,7 @@ mod tests {
     #[test]
     fn the_re_read_gives_the_notices_the_monitor_missed() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         let out = p.handle(relisted(vec![card(), webcam()], true), &settings);
         assert_eq!(notices(&out), [(NoticeKind::Connected, "cam", "HD Pro Webcam C920")]);
@@ -2827,7 +2846,7 @@ mod tests {
     #[test]
     fn open_from_a_notice_is_picking_the_device() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(added(webcam()), &settings);
         let out = p.handle(Event::NoticeOpen("cam".into()), &settings);
@@ -2844,11 +2863,11 @@ mod tests {
         assert!(opened(&p.handle(Event::NoticeOpen("cam".into()), &settings)).is_none());
     }
 
-    // Hiding the preview (preview extras research R5, data-model.md "Preview state").
+    // Hiding the preview (preview extras research R5, data-model.md "Machine state").
 
     /// A preview started with `preview.hidden` true.
-    fn started_hidden() -> Preview {
-        Preview::with_access(|| Access::Unknown, true)
+    fn started_hidden() -> Machine {
+        Machine::starting(true)
     }
 
     /// The value of the commands' `SaveHidden`, if any.
@@ -2868,7 +2887,7 @@ mod tests {
         // A range chosen before is stored (SaveRange), so it opens with it again.
         let mut settings = Settings::default();
         settings.touch_device("card", "ezcap Live GAMER ULTRA").color_range = ColorRange::Full;
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
 
         let out = p.handle(Event::HidePreview, &settings);
@@ -2908,7 +2927,7 @@ mod tests {
     #[test]
     fn while_hidden_the_toolbar_follows_the_device_showing_would_open() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card(), webcam()]);
         p.handle(Event::HidePreview, &settings);
         assert_eq!(p.hidden_device().map(|d| d.id.as_str()), Some("card"));
@@ -2932,7 +2951,7 @@ mod tests {
     #[test]
     fn a_range_chosen_while_hidden_is_saved_for_that_device() {
         let mut settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(
             Event::Session {
@@ -2989,7 +3008,7 @@ mod tests {
     #[test]
     fn hiding_while_opening_cancels_and_its_late_events_are_ignored() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = opened(&p.handle(listed(vec![card()]), &settings)).unwrap().2;
         assert!(closes(&p.handle(Event::HidePreview, &settings)));
         assert!(p.handle(first_frame(session), &settings).is_empty());
@@ -3003,7 +3022,7 @@ mod tests {
     #[test]
     fn hiding_an_error_state_reopens_its_device_when_shown() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         let session = playing_720(&mut p, &settings, vec![card()]);
         p.handle(error(session, DeviceError::NoSignal), &settings);
         assert_eq!(p.state(), PreviewState::NoSignal("card".into()));
@@ -3021,7 +3040,7 @@ mod tests {
     #[test]
     fn hiding_while_disconnected_waits_again_when_shown() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(removed("card"), &settings);
         assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
@@ -3039,7 +3058,7 @@ mod tests {
     #[test]
     fn a_device_that_leaves_while_hidden_is_waited_for_when_shown() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card(), webcam()]);
         p.handle(Event::HidePreview, &settings);
         let out = p.handle(removed("card"), &settings);
@@ -3060,7 +3079,7 @@ mod tests {
     #[test]
     fn devices_come_and_go_while_hidden_with_notices_and_nothing_opens() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(Event::HidePreview, &settings);
 
@@ -3093,7 +3112,7 @@ mod tests {
     #[test]
     fn picking_a_device_while_hidden_keeps_it_hidden_and_opens_it_when_shown() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card(), webcam()]);
         p.handle(Event::HidePreview, &settings);
         // Remembered at once, as a device that played; nothing opens.
@@ -3118,7 +3137,7 @@ mod tests {
     #[test]
     fn hidden_survives_the_tray() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card(), webcam()]);
         p.handle(Event::HidePreview, &settings);
         p.handle(Event::Hidden, &settings);
@@ -3146,7 +3165,7 @@ mod tests {
     #[test]
     fn hiding_in_the_tray_keeps_the_device_to_resume() {
         let settings = Settings::default();
-        let mut p = Preview::new();
+        let mut p = Machine::new();
         playing_720(&mut p, &settings, vec![card()]);
         p.handle(Event::Hidden, &settings);
         let out = p.handle(Event::HidePreview, &settings);

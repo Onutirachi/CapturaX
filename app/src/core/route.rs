@@ -3,7 +3,7 @@
 
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::{appearance, hotkeys, notices, tray};
+use crate::features::{appearance, hotkeys, notices, preview, tray};
 
 /// The messages `note` becomes, in the order the listeners get them.
 pub fn route(note: Note) -> Vec<Msg> {
@@ -14,6 +14,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LanguageChanged => vec![
             Msg::Tray(tray::Event::LanguageChanged),
             Msg::Hotkeys(hotkeys::Event::LanguageChanged),
+            Msg::Preview(preview::Event::LanguageChanged),
             Msg::Legacy(UserEvent::LanguageChanged),
             Msg::Notices(notices::Event::LanguageChanged),
             Msg::Appearance(appearance::Event::LanguageShown),
@@ -35,12 +36,26 @@ pub fn route(note: Note) -> Vec<Msg> {
         }
         // Until the power's inputs, the preview and the quit move, `App` answers these.
         Note::WindowShown => vec![Msg::Legacy(UserEvent::WindowShown)],
-        Note::WindowHidden => vec![Msg::Legacy(UserEvent::WindowHidden)],
+        // The screens-on rule reads the preview before it closes its device, as before.
+        Note::WindowHidden => vec![
+            Msg::Legacy(UserEvent::WindowHidden),
+            Msg::Preview(preview::Event::WindowHidden),
+        ],
         Note::WindowGone => vec![
             Msg::Notices(notices::Event::Focus(false)),
             Msg::Legacy(UserEvent::WindowGone),
         ],
         Note::QuitAsked => vec![Msg::Legacy(UserEvent::Quit)],
+        // Until the view, the sound, the bubbles and the recording and live panels move, `App` answers
+        // what the preview tells.
+        Note::PreviewClosed { session, sound } => vec![Msg::Legacy(UserEvent::PreviewClosed { session, sound })],
+        Note::PreviewOpened { session, device, feed } => {
+            vec![Msg::Legacy(UserEvent::PreviewOpened { session, device, feed })]
+        }
+        Note::PreviewJoined { number, seen } => vec![Msg::Legacy(UserEvent::PreviewJoined { number, seen })],
+        Note::PreviewState { plays } => vec![Msg::Legacy(UserEvent::PreviewState { plays })],
+        Note::PreviewChanged => vec![Msg::Legacy(UserEvent::PreviewChanged)],
+        Note::MenusPicked => vec![Msg::Legacy(UserEvent::MenusPicked)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -63,6 +78,7 @@ mod tests {
             [
                 Msg::Tray(tray::Event::LanguageChanged),
                 Msg::Hotkeys(hotkeys::Event::LanguageChanged),
+                Msg::Preview(preview::Event::LanguageChanged),
                 Msg::Legacy(UserEvent::LanguageChanged),
                 Msg::Notices(notices::Event::LanguageChanged),
                 Msg::Appearance(appearance::Event::LanguageShown)
@@ -113,9 +129,13 @@ mod tests {
             route(Note::WindowShown).as_slice(),
             [Msg::Legacy(UserEvent::WindowShown)]
         ));
+        // Hidden: the screens-on rule reads the preview before it closes its device.
         assert!(matches!(
             route(Note::WindowHidden).as_slice(),
-            [Msg::Legacy(UserEvent::WindowHidden)]
+            [
+                Msg::Legacy(UserEvent::WindowHidden),
+                Msg::Preview(preview::Event::WindowHidden)
+            ]
         ));
         assert!(matches!(
             route(Note::QuitAsked).as_slice(),
@@ -137,6 +157,53 @@ mod tests {
         assert!(matches!(
             msgs.as_slice(),
             [Msg::Notices(notices::Event::Show(notices::EventNotice::NotLive))]
+        ));
+    }
+
+    #[test]
+    fn the_preview_s_notes_reach_the_app_in_order() {
+        assert!(matches!(
+            route(Note::PreviewClosed {
+                session: Some(3),
+                sound: false
+            })
+            .as_slice(),
+            [Msg::Legacy(UserEvent::PreviewClosed {
+                session: Some(3),
+                sound: false
+            })]
+        ));
+        let feed = crate::render::Feed {
+            session: 9,
+            fps: 60.0,
+            gpu_performance: true,
+        };
+        let device = capture::Device::described("v4l2:1", "Card", Vec::new());
+        assert!(matches!(
+            route(Note::PreviewOpened {
+                session: 3,
+                device,
+                feed
+            })
+            .as_slice(),
+            [Msg::Legacy(UserEvent::PreviewOpened { session: 3, .. })]
+        ));
+        let seen = crate::sources::Seen::default();
+        assert!(matches!(
+            route(Note::PreviewJoined { number: 9, seen }).as_slice(),
+            [Msg::Legacy(UserEvent::PreviewJoined { number: 9, .. })]
+        ));
+        assert!(matches!(
+            route(Note::PreviewState { plays: true }).as_slice(),
+            [Msg::Legacy(UserEvent::PreviewState { plays: true })]
+        ));
+        assert!(matches!(
+            route(Note::PreviewChanged).as_slice(),
+            [Msg::Legacy(UserEvent::PreviewChanged)]
+        ));
+        assert!(matches!(
+            route(Note::MenusPicked).as_slice(),
+            [Msg::Legacy(UserEvent::MenusPicked)]
         ));
     }
 }

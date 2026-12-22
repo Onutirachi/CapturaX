@@ -213,7 +213,7 @@ impl Logic for Notices {
 pub enum EventNotice {
     /// A device joined or left (device preview FR-027).
     Device {
-        kind: crate::preview::NoticeKind,
+        kind: crate::features::preview::logic::NoticeKind,
         device: String,
         /// The device's name as the menu shows it.
         name: String,
@@ -281,7 +281,7 @@ pub enum Reason {
 impl EventNotice {
     /// The balloon's kind (main.slint `event-notice-kind`): its icon and color.
     pub fn kind(&self) -> &'static str {
-        use crate::preview::NoticeKind;
+        use crate::features::preview::logic::NoticeKind;
         match self {
             Self::Device { kind, .. } => match kind {
                 NoticeKind::Connected => "connected",
@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn event_notices_have_their_kind_and_action() {
-        use crate::preview::NoticeKind;
+        use crate::features::preview::logic::NoticeKind;
         let device = |kind, open| EventNotice::Device {
             kind,
             device: "usb:1234".into(),

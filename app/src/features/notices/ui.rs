@@ -63,7 +63,7 @@ pub fn retext(app: &AppWindow, notice: &EventNotice) {
 
 /// The text in the current language ("C920 connected", "Screenshot saved").
 pub fn event_text(notice: &EventNotice, texts: &Texts<'_>) -> SharedString {
-    use crate::preview::NoticeKind;
+    use crate::features::preview::logic::NoticeKind;
     match notice {
         EventNotice::Device { kind, name, .. } => {
             let name = name.as_str().into();

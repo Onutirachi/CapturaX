@@ -7,12 +7,13 @@
 //! only turns callbacks into messages. The [`router`] queues the messages, hands each to its
 //! feature and carries out what it returns, in order.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::{appearance, hotkeys, notices, power, screenshot, settings_panel, tray, window};
+use crate::features::{appearance, hotkeys, notices, power, preview, screenshot, settings_panel, tray, window};
 
 pub mod proxy;
 pub mod route;
@@ -100,7 +101,7 @@ impl Os {
 
 /// What features may read of each other, rebuilt by the router after each `handle` from every
 /// feature's [`Logic::publish`]. A field is added only with a reader that needs it.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct Facts {
     /// The tray icon shows: closing the window hides it there (tray; read by the window).
     pub tray_shown: bool,
@@ -114,6 +115,9 @@ pub struct Facts {
     /// The refresh interval the window's monitor reports, `None` when unknown (window; read by
     /// the latency estimate).
     pub monitor_refresh: Option<Duration>,
+    /// What the video area shows, the devices and the open one (preview; read by `App` until the
+    /// readers move: the power, the bubbles, the screenshot, the recording, the live).
+    pub preview: Arc<preview::logic::Published>,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -147,6 +151,26 @@ pub enum Note {
     WindowGone,
     /// Closing the window quits: there is no tray (window).
     QuitAsked,
+    /// The preview let its session go, or is about to take another (preview): the video area lets
+    /// its frames go; the sound of `session` (one the hub gave) closes when `sound`.
+    PreviewClosed { session: Option<u64>, sound: bool },
+    /// The hub gave the preview its session (preview): the video thread takes its frames and the
+    /// sound opens the device's input.
+    PreviewOpened {
+        session: u64,
+        device: capture::Device,
+        feed: crate::render::Feed,
+    },
+    /// The preview joined a session the recording or the live kept (preview): what it reported
+    /// before reaches the session's listeners again.
+    PreviewJoined { number: u64, seen: crate::sources::Seen },
+    /// The preview's state changed (preview); `plays`: a device plays now (the bubbles wait for the
+    /// fade-in).
+    PreviewState { plays: bool },
+    /// The preview handled an event: its device, its devices or their choices may have changed.
+    PreviewChanged,
+    /// A toolbar menu pick was handled (preview): every menu is shown again even if unchanged.
+    MenusPicked,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -163,6 +187,7 @@ pub enum Msg {
     Hotkeys(hotkeys::Event),
     Notices(notices::Event),
     Power(power::Event),
+    Preview(preview::Event),
     Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
     Tray(tray::Event),
@@ -174,6 +199,12 @@ pub enum Msg {
 impl From<UserEvent> for Msg {
     fn from(event: UserEvent) -> Self {
         Self::Legacy(event)
+    }
+}
+
+impl From<preview::Event> for Msg {
+    fn from(event: preview::Event) -> Self {
+        Self::Preview(event)
     }
 }
 
