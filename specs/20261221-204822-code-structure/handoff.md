@@ -9,6 +9,21 @@ approved (2026-12-22). The plan is written ([plan.md](plan.md), [data-model.md](
 [contracts/feature.md](contracts/feature.md), [quickstart.md](quickstart.md), research R7-R9),
 approved (2026-12-22). Tasks written ([tasks.md](tasks.md), T001-T056). No code yet.
 
+## Baseline (T001, `8a2fa9d`)
+
+- `cargo test --workspace`: 1191 passed, 0 failed, 11 ignored (Windows).
+- `App` fields (81): options, process_start, store, ui, notices, window, video, inbox,
+  video_started, window_gone, reopen_fullscreen, awake, test_video, preview, menus, audio_menus,
+  record_devices, record_audio, record_quality, record_apps, stream_rows, monitor_devices,
+  monitor_access, relisting, relist_queued, tick_at, info_at, display_hold, info_ready, tick_wall,
+  screenshots, screenshot_at, screenshot_worker, hotkeys, picking_folder, relist_at, wake_over_at,
+  audio_access_at, sources, screens, previewed, preview_feed, viewing, source, second, scene,
+  backdrop, last_ui, refresh, monitor_refresh, monitor, resize, cursor, grab_cursors,
+  placement_changed, awaiting_size, leave_fullscreen_at, snapped_rect, instance, tray, activity,
+  tray_available, snap, snap_button, switch, language_stages, system_theme, focused,
+  event_notice, unseen_end, event_notice_serial, sound, volume_wheel, ambient_wheel, recordings,
+  lives, access, cards, portals, proxy, exit_code.
+
 ## Done in the last session
 
 - Six read-only reviews of `main` at `8a2fa9d`: architecture, hygiene, the two roadmap bugs
