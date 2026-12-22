@@ -239,10 +239,10 @@ pub enum Note {
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
     /// A panel's source tab picked a screen, a window or the portal's source (source tabs).
-    SourcePicked(crate::panel_common::Panel, source_tabs::logic::Pick),
+    SourcePicked(crate::panels::Panel, source_tabs::logic::Pick),
     /// A panel's portal source was restored, or its size is now known (source tabs): its Devices
     /// tab and Quality show it again.
-    PanelCastChanged(crate::panel_common::Panel),
+    PanelCastChanged(crate::panels::Panel),
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),

@@ -24,12 +24,12 @@ use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
 use crate::features::window::{self, logic::Action, logic::Showing};
 use crate::features::{backdrop, bubbles, preview_audio, view};
-use crate::panel_common::Panel;
+use crate::panels::{self, Panel};
 use crate::present_log::{self, Event as LogEvent};
 use crate::recording::{self, Recorded};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::services::screens::Consumer as ScreenConsumer;
-use crate::ui::{Category, MenuItem, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory, Texts, Ui};
+use crate::ui::{Category, Prefs, Record, RecordCategory, Stream, StreamCategory, Texts, Ui};
 use platform::audio::CaptureTarget;
 use platform::tray::{self, Activity, TrayEvent};
 use settings::AudioSourceKind;
@@ -45,9 +45,9 @@ mod screen_source;
 mod source_tabs;
 mod stream_rows;
 mod streamer;
+use crate::panels::audio::AudioUi;
+use crate::panels::quality::QualityUi;
 use features::source_tabs::ui::TabsUi;
-use record_audio::AudioUi;
-use record_quality::QualityUi;
 use recorder::RecordUi;
 use streamer::StreamUi;
 
@@ -235,11 +235,11 @@ pub struct App {
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
     /// The Record panel's device rows last shown, whose picks index them (recording FR-007).
-    record_devices: Option<Vec<crate::record_panel::DeviceRow>>,
+    record_devices: Option<Vec<crate::panels::DeviceRow>>,
     /// The Record panel's Audio category last shown, whose picks index it (recording FR-016).
-    record_audio: Option<crate::record_panel::AudioRows>,
+    record_audio: Option<crate::panels::audio::AudioRows>,
     /// The Quality rows last shown, while the category shows.
-    record_quality: Option<crate::record_panel::QualityRows>,
+    record_quality: Option<crate::panels::quality::QualityRows>,
     /// The apps the Audio category offers, while the Record panel is open (recording FR-017).
     record_apps: record_audio::RecordApps,
     /// The Stream panel's rows last shown (direct link T031–T033).
@@ -463,17 +463,7 @@ impl App {
             return;
         }
         let texts = Texts::get(&self.ui.app);
-        let model: Vec<RecordDevice> = rows
-            .iter()
-            .map(|row| RecordDevice {
-                item: MenuItem {
-                    checked: row.item.current,
-                    ..crate::ui::menu_item(&row.item, &texts)
-                },
-                preview: row.preview,
-            })
-            .collect();
-        Record::get(&self.ui.app).set_devices(slint::ModelRc::new(slint::VecModel::from(model)));
+        Record::get(&self.ui.app).set_devices(panels::ui::device_model(&rows, &texts));
         self.record_devices = Some(rows);
         self.request_redraw();
     }
@@ -492,7 +482,7 @@ impl App {
         else {
             return;
         };
-        let device = crate::record_panel::device_choice(&id, self.previews_device());
+        let device = panels::device_choice(&id, self.previews_device());
         self.drop_record_window();
         self.store.update(|s| {
             s.recording.source = settings::RecordSource::Device;
@@ -988,24 +978,6 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     let on = send.clone();
     stream.on_source_view_changed(move || on(cards(TabsUi::ViewChanged)));
     let on = send.clone();
-    stream.on_screen_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(cards(TabsUi::Screen(Panel::Stream, index)));
-        }
-    });
-    let on = send.clone();
-    stream.on_window_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(cards(TabsUi::Window(Panel::Stream, index)));
-        }
-    });
-    let on = send.clone();
-    stream.on_title_bar_toggled(move |on_| on(cards(TabsUi::TitleBar(Panel::Stream, on_))));
-    let on = send.clone();
-    stream.on_cast_choose(move || on(UserEvent::SourceTabs(TabsUi::Choose(Panel::Stream))));
-    let on = send.clone();
-    stream.on_cast_picked(move || on(UserEvent::SourceTabs(TabsUi::CastPicked(Panel::Stream))));
-    let on = send.clone();
     stream.on_link_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
             on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Path(index))));
@@ -1035,7 +1007,14 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     stream.set_password(store.get().live.password.into());
     let on = send.clone();
     stream.on_link_settings(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Settings))));
-    stream_rows::bind_audio(&stream, ui, send);
+    panels::ui::bind_shared!(
+        Stream,
+        &ui.app,
+        send,
+        audio: |ui| UserEvent::StreamUi(StreamUi::Audio(ui)),
+        quality: |ui| UserEvent::StreamUi(StreamUi::Quality(ui)),
+        tabs: UserEvent::SourceTabs,
+    );
 }
 
 /// The Record panel's state (recording FR-002): the last category used, its changes saved.
@@ -1070,78 +1049,16 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     record.on_stop(move || on(UserEvent::RecordUi(RecordUi::Stop)));
     let on = send.clone();
     record.on_view(move || on(UserEvent::RecordUi(RecordUi::View)));
-    let volume = |value: i32| u8::try_from(value.clamp(0, 100)).unwrap_or(100);
     let on = send.clone();
-    record.on_system_toggled(move |on_| on(UserEvent::RecordAudio(AudioUi::System(on_))));
-    let on = send.clone();
-    record.on_system_volume_changed(move |value| on(UserEvent::RecordAudio(AudioUi::SystemVolume(volume(value)))));
-    let on = send.clone();
-    record.on_source_volume_changed(move |index, value| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::RecordAudio(AudioUi::Volume(index, volume(value))));
-        }
-    });
-    let on = send.clone();
-    record.on_source_removed(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::RecordAudio(AudioUi::Remove(index)));
-        }
-    });
-    let on = send.clone();
-    let weak = ui.app.as_weak();
-    record.on_source_moved(move |from, to| {
-        let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
-            return;
-        };
-        if let Some(app) = weak.upgrade() {
-            record_audio::move_shown_source(&app.global::<Record>().get_audio_sources(), from, to);
-        }
-        on(UserEvent::RecordAudio(AudioUi::Move(from, to)));
-    });
-    let on = send.clone();
-    record.on_input_added(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::RecordAudio(AudioUi::AddInput(index)));
-        }
-    });
-    let on = send.clone();
-    record.on_app_added(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::RecordAudio(AudioUi::AddApp(index)));
-        }
-    });
-    let on = send.clone();
-    record.on_app_typed(move |text| on(UserEvent::RecordAudio(AudioUi::TypedApp(text.into()))));
-    let on = send.clone();
-    record.on_app_browse(move || on(UserEvent::RecordAudio(AudioUi::Browse)));
-    let on = send.clone();
-    record.on_app_switched(move |index, on_| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::RecordAudio(AudioUi::InSystem(index, on_)));
-        }
-    });
-    let on = send.clone();
-    record.on_app_excluded(move |text| on(UserEvent::RecordAudio(AudioUi::ExcludedApp(text.into()))));
-    let cards = UserEvent::SourceTabs;
-    let on = send.clone();
-    record.on_view_changed(move || on(cards(TabsUi::ViewChanged)));
-    let on = send.clone();
-    record.on_screen_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(cards(TabsUi::Screen(Panel::Record, index)));
-        }
-    });
-    let on = send.clone();
-    record.on_window_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(cards(TabsUi::Window(Panel::Record, index)));
-        }
-    });
-    let on = send.clone();
-    record.on_title_bar_toggled(move |on_| on(cards(TabsUi::TitleBar(Panel::Record, on_))));
-    let on = send.clone();
-    record.on_cast_choose(move || on(UserEvent::SourceTabs(TabsUi::Choose(Panel::Record))));
-    record.on_cast_picked(move || send(UserEvent::SourceTabs(TabsUi::CastPicked(Panel::Record))));
+    record.on_view_changed(move || on(UserEvent::SourceTabs(TabsUi::ViewChanged)));
+    panels::ui::bind_shared!(
+        Record,
+        &ui.app,
+        send,
+        audio: UserEvent::RecordAudio,
+        quality: UserEvent::RecordQuality,
+        tabs: UserEvent::SourceTabs,
+    );
 }
 
 impl App {

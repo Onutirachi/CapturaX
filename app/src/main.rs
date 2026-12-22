@@ -11,7 +11,7 @@ mod features;
 mod icon;
 mod live;
 mod log;
-mod panel_common;
+mod panels;
 mod present_log;
 mod record_panel;
 mod recording;

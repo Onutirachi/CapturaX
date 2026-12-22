@@ -1,18 +1,19 @@
 //! The Stream panel's rows (direct link T031–T033), the twin of the Record panel's wiring: the
 //! models of app/src/stream_panel.rs shown in the panel's global `Stream`, and the picks made
 //! there saved in `[live]`. Nothing locks during a live (FR-006): a pick is saved at once; Apply
-//! (US4) decides when it reaches a live that runs.
+//! (US4) decides when it reaches a live that runs. The callbacks are bound with the Record
+//! panel's (`panels::ui::bind_shared`).
 
-use slint::{ComponentHandle, Global};
+use slint::Global;
 
-use super::{App, UserEvent, streamer::StreamUi};
+use super::App;
 use crate::live::Mixed;
-use crate::panel_common::Panel;
-use crate::panel_common::{self, DeviceRow};
-use crate::record_panel::{self, AudioRows, InputChoice};
+use crate::panels::audio::{self as list, AudioRows, AudioUi, InputChoice};
+use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
+use crate::panels::{self, DeviceRow, Panel};
 use crate::recording::{self, ShownName, VideoChoice};
-use crate::stream_panel::{self, QualityFrom, QualityRows, QualitySource};
-use crate::ui::{AudioSheetRow, MenuItem, RecordDevice, RecordSheet, Stream, Texts, Ui};
+use crate::stream_panel;
+use crate::ui::{MenuItem, RecordSheet, Stream, Texts};
 
 /// The rows last shown, whose picks index them.
 #[derive(Default)]
@@ -27,118 +28,6 @@ impl StreamRows {
     pub(super) fn forget_audio(&mut self) {
         self.audio = None;
     }
-}
-
-/// A choice in the Quality category (FR-010).
-#[derive(Debug, Clone)]
-pub enum QualityUi {
-    /// An item of Resolution: 0 the source's, then the heights below it.
-    Resolution(usize),
-    /// An item of FPS: 0 the source's, then the rates below it.
-    Fps(usize),
-    Auto(bool),
-    /// The Mbps field's text.
-    Mbps(String),
-}
-
-/// A change asked in the Audio category (FR-009), as the Record panel's (recording FR-016 to
-/// FR-020).
-#[derive(Debug, Clone)]
-pub enum AudioUi {
-    System(bool),
-    SystemVolume(u8),
-    Volume(usize, u8),
-    Remove(usize),
-    /// A source dragged by its grip, or moved with Alt+Up/Alt+Down: from, to.
-    Move(usize, usize),
-    /// A row of the Add device sheet: added, or taken out when in the list.
-    AddInput(usize),
-    /// A row of the Add app sheet, as `AddInput`.
-    AddApp(usize),
-    /// Add app's field: an executable name or path.
-    TypedApp(String),
-    /// Choose apps' switch on a row of the apps: on = in System.
-    InSystem(usize, bool),
-    /// Choose apps' field: the app joins switched off.
-    ExcludedApp(String),
-    /// Browse… in Add app or Choose apps: the dialog opens.
-    Browse,
-    /// The dialog's answer: the executable picked, None when cancelled.
-    Picked(Option<std::path::PathBuf>),
-}
-
-/// The Audio category's callbacks; a moved row moves in the shown list at once, so the dropped
-/// row stays where it was dropped.
-pub(super) fn bind_audio(stream: &Stream<'_>, ui: &Ui, send: impl Fn(UserEvent) + Clone + 'static) {
-    let volume = |value: i32| u8::try_from(value.clamp(0, 100)).unwrap_or(100);
-    let audio = move |send: &dyn Fn(UserEvent), ui: AudioUi| send(UserEvent::StreamUi(StreamUi::Audio(ui)));
-    let on = send.clone();
-    stream.on_system_toggled(move |v| audio(&on, AudioUi::System(v)));
-    let on = send.clone();
-    stream.on_system_volume_changed(move |value| audio(&on, AudioUi::SystemVolume(volume(value))));
-    let on = send.clone();
-    stream.on_source_volume_changed(move |index, value| {
-        if let Ok(index) = usize::try_from(index) {
-            audio(&on, AudioUi::Volume(index, volume(value)));
-        }
-    });
-    let on = send.clone();
-    stream.on_source_removed(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            audio(&on, AudioUi::Remove(index));
-        }
-    });
-    let on = send.clone();
-    let weak = ui.app.as_weak();
-    stream.on_source_moved(move |from, to| {
-        let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
-            return;
-        };
-        if let Some(app) = weak.upgrade() {
-            super::record_audio::move_shown_source(&app.global::<Stream>().get_audio_sources(), from, to);
-        }
-        audio(&on, AudioUi::Move(from, to));
-    });
-    let on = send.clone();
-    stream.on_input_added(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            audio(&on, AudioUi::AddInput(index));
-        }
-    });
-    let on = send.clone();
-    stream.on_app_added(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            audio(&on, AudioUi::AddApp(index));
-        }
-    });
-    let on = send.clone();
-    stream.on_app_typed(move |text| audio(&on, AudioUi::TypedApp(text.into())));
-    let on = send.clone();
-    stream.on_app_browse(move || audio(&on, AudioUi::Browse));
-    let on = send.clone();
-    stream.on_app_switched(move |index, on_| {
-        if let Ok(index) = usize::try_from(index) {
-            audio(&on, AudioUi::InSystem(index, on_));
-        }
-    });
-    let on = send.clone();
-    stream.on_app_excluded(move |text| audio(&on, AudioUi::ExcludedApp(text.into())));
-    let quality = move |send: &dyn Fn(UserEvent), ui: QualityUi| send(UserEvent::StreamUi(StreamUi::Quality(ui)));
-    let on = send.clone();
-    stream.on_quality_resolution_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            quality(&on, QualityUi::Resolution(index));
-        }
-    });
-    let on = send.clone();
-    stream.on_quality_rate_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            quality(&on, QualityUi::Fps(index));
-        }
-    });
-    let on = send.clone();
-    stream.on_quality_auto_toggled(move |v| quality(&on, QualityUi::Auto(v)));
-    stream.on_quality_mbps_typed(move |text| quality(&send, QualityUi::Mbps(text.into())));
 }
 
 impl App {
@@ -158,17 +47,7 @@ impl App {
             return;
         }
         let texts = Texts::get(&self.ui.app);
-        let model: Vec<RecordDevice> = rows
-            .iter()
-            .map(|row| RecordDevice {
-                item: MenuItem {
-                    checked: row.item.current,
-                    ..crate::ui::menu_item(&row.item, &texts)
-                },
-                preview: row.preview,
-            })
-            .collect();
-        Stream::get(&self.ui.app).set_devices(slint::ModelRc::new(slint::VecModel::from(model)));
+        Stream::get(&self.ui.app).set_devices(panels::ui::device_model(&rows, &texts));
         self.stream_rows.devices = Some(rows);
         self.request_redraw();
     }
@@ -185,7 +64,7 @@ impl App {
         else {
             return;
         };
-        let device = panel_common::device_choice(&id, self.previews_device());
+        let device = panels::device_choice(&id, self.previews_device());
         self.drop_live_window();
         self.store.update(|s| {
             s.live.source = settings::RecordSource::Device;
@@ -212,63 +91,73 @@ impl App {
             .then(|| self.live_device())
             .flatten();
         let preview = self.previews_device().map(str::to_owned);
-        // The first items (FR-010): the preview's device as it runs, with the Preview tag; another
-        // device as a session runs it, else its largest mode (also while only the live holds it:
-        // Apply opens it again, FR-006).
-        let source = device.as_ref().map(|(device, mode, _)| {
-            let previews = settings.live.device.is_empty() || preview.as_deref() == Some(device.id.as_str());
-            if previews {
-                (device, mode.clone(), QualitySource::Preview)
-            } else if self.sources.opened_in(&device.id).is_some()
-                && !self.sources.alone(&device.id, crate::services::sources::Consumer::Live)
-            {
-                (device, mode.clone(), QualitySource::Device)
-            } else {
-                let largest = stream_panel::largest_mode(&device.modes)
-                    .cloned()
-                    .unwrap_or_else(|| mode.clone());
-                (device, largest, QualitySource::Device)
+        let source = match (device, &choice) {
+            // The first items (FR-010): the preview's device as it runs, with the Preview tag;
+            // another device as a session runs it, else its largest mode (also while only the
+            // live holds it: Apply opens it again, FR-006).
+            (Some((device, mode, _)), _) => {
+                let previews = settings.live.device.is_empty() || preview.as_deref() == Some(device.id.as_str());
+                let mode = if previews
+                    || (self.sources.opened_in(&device.id).is_some()
+                        && !self.sources.alone(&device.id, crate::services::sources::Consumer::Live))
+                {
+                    mode
+                } else {
+                    stream_panel::largest_mode(&device.modes).cloned().unwrap_or(mode)
+                };
+                QualitySource::Device {
+                    id: device.id.clone(),
+                    name: device.name.clone(),
+                    preview: previews,
+                    mode: Some(mode),
+                }
             }
-        });
-        // A screen or window: its own size and rate (T048), Native first.
-        let screen = match &choice {
-            Some(VideoChoice::Screen(screen)) => {
-                let name = screens
+            // A screen or window: its own size and rate (T048), Native first.
+            (None, Some(VideoChoice::Screen(screen))) => QualitySource::Screen {
+                name: screens
                     .iter()
                     .position(|s| s.path == screen.path)
                     .and_then(|i| recording::screen_names(&screens).into_iter().nth(i))
-                    .unwrap_or(ShownName::Screen);
-                Some((name, (screen.width, screen.height, screen.refresh_hz)))
-            }
-            Some(VideoChoice::Window(window)) => Some((
-                recording::window_name(window),
-                (window.width, window.height, recording::window_fps(window, &screens)),
-            )),
-            Some(VideoChoice::Portal) => {
-                let (name, (width, height)) = self.portal_source(Panel::Stream).unwrap_or((ShownName::Screen, (0, 0)));
-                Some((name, (width, height, 0)))
-            }
-            Some(VideoChoice::Device) | None => None,
-        };
-        let from = match (&source, &screen) {
-            (Some((device, mode, kind)), _) => QualityFrom::Device(device, mode, *kind),
-            (None, Some((name, (width, height, fps)))) => QualityFrom::Screen {
-                name,
-                width: *width,
-                height: *height,
-                fps: *fps,
+                    .unwrap_or(ShownName::Screen),
+                width: screen.width,
+                height: screen.height,
+                fps: screen.refresh_hz,
             },
-            (None, None) => QualityFrom::None,
+            (None, Some(VideoChoice::Window(window))) => QualitySource::Screen {
+                name: recording::window_name(window),
+                width: window.width,
+                height: window.height,
+                fps: recording::window_fps(window, &screens),
+            },
+            (None, Some(VideoChoice::Portal)) => {
+                let (name, (width, height)) = self.portal_source(Panel::Stream).unwrap_or((ShownName::Screen, (0, 0)));
+                QualitySource::Screen {
+                    name,
+                    width,
+                    height,
+                    fps: 0,
+                }
+            }
+            (None, Some(VideoChoice::Device) | None) => QualitySource::None,
         };
-        let rows = stream_panel::quality_rows(from, &settings.live);
+        let rows = stream_panel::quality_rows(source, &settings.live);
         if self.stream_rows.quality.as_ref() == Some(&rows) {
             return;
         }
         let stream = Stream::get(&self.ui.app);
         let texts = Texts::get(&self.ui.app);
+        let (preview, size) = match &rows.source {
+            QualitySource::Device {
+                preview,
+                mode: Some(mode),
+                ..
+            } => (*preview, Some((mode.width, mode.height))),
+            _ => (false, None),
+        };
+        let rate_text = rows.source.rate_text();
         let tagged = |text: String| MenuItem {
             text: text.into(),
-            tag: if rows.preview {
+            tag: if preview {
                 texts.get_preview_tag()
             } else {
                 Default::default()
@@ -276,58 +165,47 @@ impl App {
             tag_kind: "rate".into(),
             ..MenuItem::default()
         };
-        let plain = |text: String| MenuItem {
-            text: text.into(),
+        let plain = |text: slint::SharedString| MenuItem {
+            text,
             ..MenuItem::default()
         };
         let resolutions: Vec<MenuItem> = rows
             .resolutions
             .iter()
-            .map(|choice| match choice {
+            .map(|choice| match (choice, &rows.source, size) {
                 // A screen or window: "Native (1080p)", or "Native" while its size is not known.
-                None if rows.source == Some(QualitySource::Screen) => plain(if rows.height == 0 {
-                    texts.get_native().into()
-                } else {
-                    texts.invoke_native_height(rows.height.to_string().into()).into()
-                }),
-                None => tagged(format!("{} × {}", rows.width, rows.height)),
-                Some(height) => plain(format!("{height}p")),
+                (None, QualitySource::Screen { height, .. }, _) => plain(panels::ui::native_height(&texts, *height)),
+                (None, _, Some((width, height))) => tagged(format!("{width} × {height}")),
+                (None, _, None) => plain(Default::default()),
+                (Some(height), ..) => plain(format!("{height}p").into()),
             })
             .collect();
         let rates: Vec<MenuItem> = rows
             .rates
             .iter()
-            .map(|choice| match choice {
-                None if rows.source == Some(QualitySource::Screen) => plain(if rows.fps == 0 {
-                    texts.get_native().into()
-                } else {
-                    texts.invoke_native_fps(rows.fps_text.as_str().into()).into()
-                }),
-                None => tagged(rows.fps_text.clone()),
-                Some(fps) => plain(fps.to_string()),
+            .map(|choice| match (choice, &rows.source) {
+                (None, QualitySource::Screen { fps, .. }) => plain(panels::ui::native_fps(&texts, *fps, &rate_text)),
+                (None, _) => tagged(rate_text.clone()),
+                (Some(fps), _) => plain(fps.to_string().into()),
             })
             .collect();
         let index = |i: usize| i32::try_from(i).unwrap_or(0);
-        // The source's name; "Screen N", "Screen" and "Window" are translated in Slint.
-        let (name, number, kind) = match (&rows.name, &rows.screen) {
-            (Some(name), _) => (name.as_str().into(), 0, 0),
-            (None, Some(ShownName::Given(name))) => (name.as_str().into(), 0, 0),
-            (None, Some(ShownName::ScreenNumber(n))) => (Default::default(), index(*n), 0),
-            (None, Some(ShownName::Screen)) => (Default::default(), 0, 1),
-            (None, Some(ShownName::Window)) => (Default::default(), 0, 2),
-            (None, None) => (Default::default(), 0, -1),
+        let (name, number, kind) = panels::ui::source_name(&rows.source);
+        let per_viewer = match rows.panel {
+            PanelRows::Stream { per_viewer } => per_viewer,
+            PanelRows::Record { .. } => 0.0,
         };
         stream.set_quality_name(name);
         stream.set_quality_number(number);
         stream.set_quality_kind(kind);
-        stream.set_quality_preview(rows.preview);
+        stream.set_quality_preview(preview);
         stream.set_quality_resolutions(slint::ModelRc::new(slint::VecModel::from(resolutions)));
         stream.set_quality_resolution(index(rows.resolution));
         stream.set_quality_rates(slint::ModelRc::new(slint::VecModel::from(rates)));
         stream.set_quality_rate(index(rows.rate));
         stream.set_quality_auto(rows.auto);
-        stream.set_quality_mbps(crate::record_panel::mbps_text(rows.kbps).into());
-        stream.set_quality_per_viewer(format!("{:.1}", rows.per_viewer).into());
+        stream.set_quality_mbps(panels::quality::mbps_text(rows.kbps).into());
+        stream.set_quality_per_viewer(format!("{per_viewer:.1}").into());
         self.stream_rows.quality = Some(rows);
         self.request_redraw();
     }
@@ -355,11 +233,13 @@ impl App {
             }
             QualityUi::Mbps(text) => {
                 if let Some(mbps) =
-                    crate::panel_common::typed_mbps(&text, settings::LIVE_BITRATE_MBPS).filter(|_| !rows.auto)
+                    crate::panels::quality::typed_mbps(&text, settings::LIVE_BITRATE_MBPS).filter(|_| !rows.auto)
                 {
                     self.store.update(|s| s.live.bitrate = Some(mbps));
                 }
             }
+            // The Record panel's only: the Stream panel has no Mode, Color range or Codec.
+            QualityUi::Mode(_) | QualityUi::Range(_) | QualityUi::Codec(_) => return,
         }
         // A refused or changed choice: the rows again (a select marks the row picked itself).
         self.stream_rows.quality = None;
@@ -415,19 +295,9 @@ impl App {
             rows.apps.iter().map(|r| self.app_sheet_row(r)).collect(),
             |m| stream.set_app_rows(m),
         );
-        crate::ui::sync_rows(
-            &stream.get_input_rows(),
-            rows.inputs
-                .iter()
-                .map(|r| AudioSheetRow {
-                    name: r.input.name.as_str().into(),
-                    input: true,
-                    added: r.listed,
-                    ..Default::default()
-                })
-                .collect(),
-            |m| stream.set_input_rows(m),
-        );
+        crate::ui::sync_rows(&stream.get_input_rows(), panels::ui::input_sheet_rows(&rows), |m| {
+            stream.set_input_rows(m);
+        });
         self.stream_rows.audio = Some(rows);
         self.request_redraw();
     }
@@ -436,7 +306,6 @@ impl App {
     /// (FR-006). A volume also reaches a running live at once (FR-009); the rest waits for Apply.
     /// Any edit of the list counts as the user's: the paired input is not added by itself after.
     pub(super) fn stream_audio_ui(&mut self, ui: AudioUi) {
-        use record_panel as list;
         match ui {
             AudioUi::System(on) => self.edit_live_audio(false, |r| r.system = on),
             AudioUi::SystemVolume(volume) => {

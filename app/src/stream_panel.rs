@@ -1,16 +1,16 @@
 //! The Stream panel's models (direct link FR-007 to FR-010): what its rows show, built from the
 //! app's state and `[live]`, without Slint, as app/src/record_panel.rs for the Record panel; the
-//! rows both panels share come from app/src/panel_common.rs. app/src/app/stream_rows.rs turns
-//! them into the panel's models.
+//! rows both panels share come from app/src/panels/. app/src/app/stream_rows.rs turns them into
+//! the panel's models.
 
 use capture::Device;
 use live::links::{Card, Found, Path, Tag, links};
 use settings::{Live, LiveLink, Recording, Settings};
 
 use crate::live::Mixed;
-use crate::panel_common::{self, DeviceRow};
-use crate::record_panel::{self, AudioRows, InputChoice, KnownApp, WindowAudio};
-use crate::recording::ShownName;
+use crate::panels::audio::{self, AudioRows, InputChoice, KnownApp, WindowAudio};
+use crate::panels::quality::{PanelRows, QualityRows, QualitySource};
+use crate::panels::{self, DeviceRow};
 
 /// The **Devices** tab's rows (FR-007): every listed device with the mode the live would open it
 /// in, the preview's stored mode (the preview's device runs in it, FR-008; another device opens
@@ -26,9 +26,9 @@ pub fn device_rows(
     let chosen = if window_picked {
         None
     } else {
-        crate::panel_common::chosen_device(settings.live.source, &settings.live.device, preview)
+        panels::chosen_device(settings.live.source, &settings.live.device, preview)
     };
-    panel_common::device_rows(devices, preview, chosen, |device, _| {
+    panels::device_rows(devices, preview, chosen, |device, _| {
         settings.device(&device.id).map(|choices| choices.mode.as_str())
     })
 }
@@ -47,7 +47,7 @@ pub fn audio_view(settings: &Settings, window: Option<&WindowAudio>) -> Recordin
         apps: settings.recording.apps.clone(),
         ..Recording::default()
     };
-    record_panel::audio_in_effect(&view, window)
+    audio::audio_in_effect(&view, window)
 }
 
 /// Applies an Audio change made on [`audio_view`]: System, its volume and the sources go to
@@ -84,7 +84,7 @@ pub fn live_in_effect(live: &Live, window: Option<&WindowAudio>) -> Live {
     live
 }
 
-/// The Audio category's rows (FR-009): the Record panel's ([`record_panel::list_rows`]) from
+/// The Audio category's rows (FR-009): the Record panel's ([`audio::list_rows`]) from
 /// [`audio_view`]; the panel shows no Track column and no Mix (the live has one track, the mix of
 /// every source), so the rows' tracks go unused.
 pub fn audio_rows(
@@ -93,7 +93,7 @@ pub fn audio_rows(
     settings: &Settings,
     window: Option<&WindowAudio>,
 ) -> AudioRows {
-    record_panel::list_rows(inputs, known, &audio_view(settings, window))
+    audio::list_rows(inputs, known, &audio_view(settings, window))
 }
 
 /// The first time (US1 #1): the input the preview plays with its device (`paired`, its name
@@ -106,7 +106,7 @@ pub fn add_paired(live: &mut Live, paired: Option<&str>, inputs: &[InputChoice])
     let Some(input) = paired.and_then(|id| inputs.iter().find(|input| input.id == id)) else {
         return false;
     };
-    panel_common::add_input(&mut live.sources, &input.id, &input.name);
+    audio::push_input(&mut live.sources, &input.id, &input.name);
     live.paired_added = true;
     true
 }
@@ -115,70 +115,6 @@ pub fn add_paired(live: &mut Live, paired: Option<&str>, inputs: &[InputChoice])
 /// None when it is not in it (added since: it waits for Apply).
 pub fn mix_index(mixed: &[Mixed], source: &Mixed) -> Option<usize> {
     mixed.iter().position(|mixed| mixed == source)
-}
-
-/// The source the live's Resolution and FPS start from (FR-010).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum QualitySource {
-    /// The preview's device: its size and rate with the **Preview** tag.
-    Preview,
-    /// Another device: its largest mode, no tag.
-    Device,
-    /// A screen or window: **Native (Np)** and **Native (N)** (T048).
-    Screen,
-}
-
-/// What the live would stream, for the Quality rows (FR-010).
-#[derive(Debug, Clone, Copy)]
-pub enum QualityFrom<'a> {
-    /// Nothing to stream (no device listed, a picked window gone).
-    None,
-    /// A device with the mode its first items give.
-    Device(&'a Device, &'a capture::Mode, QualitySource),
-    /// A screen or window: its shown name, its size and rate (0 while not known: a portal source
-    /// before it plays, a window on a screen not listed).
-    Screen {
-        name: &'a ShownName,
-        width: u32,
-        height: u32,
-        fps: u32,
-    },
-}
-
-/// The Quality category (FR-010): the source, the live's **Resolution** and **FPS** (its output,
-/// never above the source) and the **Bitrate** with its "≈ X Mbps/viewer".
-#[derive(Debug, Clone, PartialEq)]
-pub struct QualityRows {
-    /// The device's name; None for a screen or window (`screen`) or without a source.
-    pub name: Option<String>,
-    /// A screen's or window's shown name ("Screen N", "Screen" and "Window" translated where
-    /// they show).
-    pub screen: Option<ShownName>,
-    /// The preview's device: the **Preview** tag.
-    pub preview: bool,
-    /// What the first items stand for; None without a device.
-    pub source: Option<QualitySource>,
-    /// The source's size and rate: the first items (0 for a screen or window not known yet: the
-    /// first items read "Native" alone).
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    /// The source's rate as the toolbar writes it (`60`, `59.94`).
-    pub fps_text: String,
-    /// The Resolution items: None (the source's) first, then the heights below it.
-    pub resolutions: Vec<Option<u32>>,
-    /// The FPS items: None (the source's) first, then the rates below it.
-    pub rates: Vec<Option<u32>>,
-    /// The chosen items; a saved choice not listed (above the source) is the first.
-    pub resolution: usize,
-    pub rate: usize,
-    /// **Automatic** is on (`live.bitrate` none).
-    pub auto: bool,
-    /// The video bitrate the live would use, kbit/s: the automatic one for the output's height and
-    /// rate, else `live.bitrate`.
-    pub kbps: u32,
-    /// "≈ X Mbps/viewer": the video plus the audio track.
-    pub per_viewer: f64,
 }
 
 /// The Resolution items for a source `native` pixels tall: the source's (None) first, then each
@@ -222,41 +158,23 @@ pub fn whole_fps(mode: &capture::Mode) -> u32 {
     mode.fps_f64().round().max(1.0) as u32
 }
 
-/// What the live would stream (a device with the mode its first items give, or a screen or
-/// window with its size and rate) and `[live]` as the Quality rows. Without a source, or while a
-/// screen's size or rate is not known, the bitrate counts 1080p60.
-pub fn quality_rows(from: QualityFrom<'_>, live: &Live) -> QualityRows {
-    let (name, screen, source, width, height, fps, fps_text) = match from {
-        QualityFrom::Device(device, mode, source) => (
-            Some(device.name.clone()),
-            None,
-            Some(source),
-            mode.width,
-            mode.height,
-            whole_fps(mode),
-            capture::mode::rate_text(mode.fps),
-        ),
-        QualityFrom::Screen {
-            name,
-            width,
-            height,
-            fps,
-        } => (
-            None,
-            Some(name.clone()),
-            Some(QualitySource::Screen),
-            width,
-            height,
-            fps,
-            fps.to_string(),
-        ),
-        QualityFrom::None => (None, None, None, 1920, 1080, 60, "60".to_string()),
+/// What the live would stream and `[live]` as the Quality rows (FR-010): a device with the mode
+/// its first items give (the preview's device as it runs, with the Preview tag; another as a
+/// session runs it, else its largest mode), or a screen or window with its size and rate, Native
+/// first; the live's **Resolution** and **FPS** never above the source, and the **Bitrate** with
+/// its "≈ X Mbps/viewer". Without a source, or while a screen's size or rate is not known, the
+/// bitrate counts 1080p60.
+pub fn quality_rows(source: QualitySource, live: &Live) -> QualityRows {
+    let size = match &source {
+        QualitySource::Device { mode: Some(mode), .. } => Some((mode.height, whole_fps(mode))),
+        QualitySource::Screen { height, fps, .. } => Some((*height, *fps)),
+        QualitySource::Device { mode: None, .. } | QualitySource::None => None,
     };
-    let (resolutions, rates) = if source.is_some() {
-        (live_heights(height), live_rates(fps))
-    } else {
-        (Vec::new(), Vec::new())
+    let (resolutions, rates) = match size {
+        Some((height, fps)) => (live_heights(height), live_rates(fps)),
+        None => (Vec::new(), Vec::new()),
     };
+    let (height, fps) = size.unwrap_or((1080, 60));
     let at = |items: &[Option<u32>], saved: Option<u32>| {
         saved
             .and_then(|v| items.iter().position(|&item| item == Some(v)))
@@ -279,21 +197,16 @@ pub fn quality_rows(from: QualityFrom<'_>, live: &Live) -> QualityRows {
         None => record::bitrate::live_auto_kbps(out_height, out_fps),
     };
     QualityRows {
-        name,
-        screen,
-        preview: source == Some(QualitySource::Preview),
         source,
-        width,
-        height,
-        fps,
-        fps_text,
         resolutions,
         rates,
         resolution,
         rate,
         auto: live.bitrate.is_none(),
         kbps,
-        per_viewer: record::bitrate::mbps_per_viewer(kbps),
+        panel: PanelRows::Stream {
+            per_viewer: record::bitrate::mbps_per_viewer(kbps),
+        },
     }
 }
 
@@ -499,10 +412,10 @@ mod tests {
     fn the_list_is_full_at_eight_sources_counting_system() {
         let mut live = Live::default();
         for n in 0..settings::RECORD_SOURCES_LIMIT {
-            assert!(panel_common::add_input(&mut live.sources, &format!("in{n}"), "In"));
+            assert!(audio::push_input(&mut live.sources, &format!("in{n}"), "In"));
         }
         assert!(audio_rows(&[], &[], &with_live(live.clone()), None).full);
-        assert!(!panel_common::add_input(&mut live.sources, "more", "In"));
+        assert!(!audio::push_input(&mut live.sources, "more", "In"));
         live.system = false;
         live.system_volume = 140;
         let rows = audio_rows(&[], &[], &with_live(live), None);
@@ -526,7 +439,7 @@ mod tests {
 
     #[test]
     fn the_live_keeps_its_own_list_and_exclusions_and_shares_the_known_apps() {
-        use crate::record_panel::{AppChoice, add_app, exclude_app, set_in_system};
+        use crate::panels::audio::{AppChoice, add_app, exclude_app, set_in_system};
         let app = |key: &str, name: &str| AppChoice {
             key: key.into(),
             name: name.into(),
@@ -558,10 +471,10 @@ mod tests {
 
     #[test]
     fn a_window_makes_its_app_the_lives_only_app_source_unsaved() {
-        use crate::record_panel::{InputChoice, add_input, exclude_app, window_audio};
+        use crate::panels::audio::{InputChoice, add_input, exclude_app, window_audio};
         let mut settings = Settings::default();
         settings.live.system_volume = 70;
-        panel_common::add_input(&mut settings.live.sources, "mic", "Microphone");
+        audio::push_input(&mut settings.live.sources, "mic", "Microphone");
         let mut window = window_audio(&audio_view(&settings, None), "game", Some("Game")).expect("a list");
         let live = live_in_effect(&settings.live, Some(&window));
         assert!(!live.system);
@@ -582,7 +495,7 @@ mod tests {
             );
             exclude_app(
                 r,
-                &crate::record_panel::AppChoice {
+                &crate::panels::audio::AppChoice {
                     key: "discord".into(),
                     name: "Discord".into(),
                 },
@@ -616,18 +529,24 @@ mod tests {
     fn quality_rows_follow_the_saved_choices_and_bitrate() {
         let card = ezcap();
         let running = card.modes.iter().find(|m| m.text() == "1920x1080@60").unwrap().clone();
+        let device = |mode: &capture::Mode, preview| QualitySource::Device {
+            id: card.id.clone(),
+            name: card.name.clone(),
+            preview,
+            mode: Some(mode.clone()),
+        };
         let mut live = Live::default();
-        let rows = quality_rows(QualityFrom::Device(&card, &running, QualitySource::Preview), &live);
-        assert_eq!(rows.name.as_deref(), Some(card.name.as_str()));
-        assert!(rows.preview && rows.auto);
-        assert_eq!((rows.width, rows.height, rows.fps), (1920, 1080, 60));
+        let rows = quality_rows(device(&running, true), &live);
+        assert_eq!(rows.source, device(&running, true));
+        assert_eq!(rows.source.rate_text(), "60");
+        assert!(rows.auto);
         assert_eq!((rows.resolution, rows.rate), (0, 0));
         assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
-        assert_eq!(rows.per_viewer, record::bitrate::mbps_per_viewer(rows.kbps));
+        assert_eq!(per_viewer(&rows), record::bitrate::mbps_per_viewer(rows.kbps));
         // Lower choices: their items, and the automatic bitrate for them.
         live.resolution = Some(720);
         live.fps = Some(30);
-        let rows = quality_rows(QualityFrom::Device(&card, &running, QualitySource::Preview), &live);
+        let rows = quality_rows(device(&running, true), &live);
         assert_eq!((rows.resolution, rows.rate), (1, 1));
         assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 30));
         // Above the source (the preview went down to 720p): the source's.
@@ -639,39 +558,41 @@ mod tests {
             .clone();
         live.resolution = Some(1080);
         live.fps = Some(60);
-        let rows = quality_rows(QualityFrom::Device(&card, &small, QualitySource::Preview), &live);
+        let rows = quality_rows(device(&small, true), &live);
         assert_eq!((rows.resolution, rows.rate), (0, 0));
         assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 60));
-        // Another device: no Preview tag.
-        let rows = quality_rows(QualityFrom::Device(&card, &running, QualitySource::Device), &live);
-        assert!(!rows.preview);
-        assert_eq!(rows.source, Some(QualitySource::Device));
         // A manual bitrate.
         live.bitrate = Some(8);
-        let rows = quality_rows(QualityFrom::Device(&card, &running, QualitySource::Device), &live);
+        let rows = quality_rows(device(&running, false), &live);
         assert!(!rows.auto);
-        assert_eq!((rows.kbps, rows.per_viewer), (8000, 8.1));
+        assert_eq!((rows.kbps, per_viewer(&rows)), (8000, 8.1));
         // No device: no items, 1080p60's automatic bitrate.
         live.bitrate = None;
-        let rows = quality_rows(QualityFrom::None, &live);
-        assert_eq!((rows.name, rows.source, rows.resolutions.len()), (None, None, 0));
+        let rows = quality_rows(QualitySource::None, &live);
+        assert_eq!((rows.source, rows.resolutions.len()), (QualitySource::None, 0));
         assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
+    }
+
+    fn per_viewer(rows: &QualityRows) -> f64 {
+        let PanelRows::Stream { per_viewer } = rows.panel else {
+            panic!("the Stream panel's rows: {rows:?}");
+        };
+        per_viewer
     }
 
     #[test]
     fn a_screen_offers_native_then_the_steps_below_it() {
-        let name = ShownName::Given("27G2G4".into());
-        let screen = |height, fps| QualityFrom::Screen {
-            name: &name,
+        let name = crate::recording::ShownName::Given("27G2G4".into());
+        let screen = |height, fps| QualitySource::Screen {
+            name: name.clone(),
             width: height * 16 / 9,
             height,
             fps,
         };
         let mut live = Live::default();
         let rows = quality_rows(screen(1080, 144), &live);
-        assert_eq!((rows.name, rows.screen.as_ref()), (None, Some(&name)));
-        assert_eq!(rows.source, Some(QualitySource::Screen));
-        assert!(!rows.preview);
+        assert_eq!(rows.source, screen(1080, 144));
+        assert_eq!(rows.source.rate_text(), "144");
         assert_eq!(rows.resolutions, [None, Some(720), Some(480)]);
         assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
         assert_eq!((rows.resolution, rows.rate), (0, 0));
@@ -716,33 +637,36 @@ mod tests {
     #[test]
     fn typed_mbps_stays_within_one_to_fifty() {
         assert_eq!(
-            crate::panel_common::typed_mbps("8", settings::LIVE_BITRATE_MBPS),
+            crate::panels::quality::typed_mbps("8", settings::LIVE_BITRATE_MBPS),
             Some(8)
         );
         assert_eq!(
-            crate::panel_common::typed_mbps(" 7,6 ", settings::LIVE_BITRATE_MBPS),
+            crate::panels::quality::typed_mbps(" 7,6 ", settings::LIVE_BITRATE_MBPS),
             Some(8)
         );
         assert_eq!(
-            crate::panel_common::typed_mbps("0", settings::LIVE_BITRATE_MBPS),
+            crate::panels::quality::typed_mbps("0", settings::LIVE_BITRATE_MBPS),
             Some(1)
         );
         assert_eq!(
-            crate::panel_common::typed_mbps("80", settings::LIVE_BITRATE_MBPS),
+            crate::panels::quality::typed_mbps("80", settings::LIVE_BITRATE_MBPS),
             Some(50)
         );
         assert_eq!(
-            crate::panel_common::typed_mbps("abc", settings::LIVE_BITRATE_MBPS),
+            crate::panels::quality::typed_mbps("abc", settings::LIVE_BITRATE_MBPS),
             None
         );
-        assert_eq!(crate::panel_common::typed_mbps("", settings::LIVE_BITRATE_MBPS), None);
+        assert_eq!(
+            crate::panels::quality::typed_mbps("", settings::LIVE_BITRATE_MBPS),
+            None
+        );
     }
 
     #[test]
     fn the_preview_device_saves_as_empty() {
-        assert_eq!(panel_common::device_choice("a", Some("a")), "");
-        assert_eq!(panel_common::device_choice("b", Some("a")), "b");
-        assert_eq!(panel_common::device_choice("b", None), "b");
+        assert_eq!(panels::device_choice("a", Some("a")), "");
+        assert_eq!(panels::device_choice("b", Some("a")), "b");
+        assert_eq!(panels::device_choice("b", None), "b");
     }
 
     fn found() -> Found {

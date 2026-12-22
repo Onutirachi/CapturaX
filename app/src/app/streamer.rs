@@ -45,9 +45,9 @@ pub enum StreamUi {
     /// A device picked in the Source category's Devices tab (FR-007).
     Device(usize),
     /// A change in the Audio category (FR-009).
-    Audio(super::stream_rows::AudioUi),
+    Audio(crate::panels::audio::AudioUi),
     /// A choice in the Quality category (FR-010).
-    Quality(super::stream_rows::QualityUi),
+    Quality(crate::panels::quality::QualityUi),
     /// A change in the Access category (FR-012).
     Access(super::access::AccessUi),
 }
@@ -86,7 +86,7 @@ pub struct Lives {
     pub(super) window: Option<u64>,
     /// The Audio list while that window is picked (FR-009, recording FR-018a): its app alone at
     /// first; never saved.
-    pub(super) window_audio: Option<crate::record_panel::WindowAudio>,
+    pub(super) window_audio: Option<crate::panels::audio::WindowAudio>,
     /// Where the last Go live was asked: a start that waits for its source comes back with it.
     pub(super) from: GoFrom,
     /// The live's taps of the Audio list's sources (inputs, System, apps), with their index in
@@ -249,7 +249,7 @@ impl App {
                 !held.is_some_and(|held| held.missing && held.id == device.id)
             }),
             Some(VideoChoice::Portal) => {
-                !settings.live.portal_token.is_empty() || self.panel_cast_open(crate::panel_common::Panel::Stream)
+                !settings.live.portal_token.is_empty() || self.panel_cast_open(crate::panels::Panel::Stream)
             }
             Some(VideoChoice::Screen(_) | VideoChoice::Window(_)) => true,
         }
@@ -362,7 +362,7 @@ impl App {
         if !same {
             let name = self.running_app_name(app_key);
             let view = crate::stream_panel::audio_view(&self.store.get(), None);
-            self.lives.window_audio = crate::record_panel::window_audio(&view, app_key, name.as_deref());
+            self.lives.window_audio = crate::panels::audio::window_audio(&view, app_key, name.as_deref());
             self.show_stream_audio();
         }
     }

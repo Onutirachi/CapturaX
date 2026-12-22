@@ -94,7 +94,7 @@ pub struct Recordings {
     /// The window picked on the Windows tab in this run (its `HWND`); never saved (FR-014).
     pub window: Option<u64>,
     /// The Audio list while that window is chosen (FR-018a): its app alone at first; never saved.
-    pub window_audio: Option<crate::record_panel::WindowAudio>,
+    pub window_audio: Option<crate::panels::audio::WindowAudio>,
     /// The recording taps of the Audio list's inputs, with their source number in the plan.
     inputs: Vec<(usize, TapId)>,
     serial: u64,
@@ -113,7 +113,7 @@ impl App {
     pub(super) fn recording_settings(&self) -> settings::Settings {
         let mut settings = self.store.get();
         settings.recording =
-            crate::record_panel::audio_in_effect(&settings.recording, self.recordings.window_audio.as_ref());
+            crate::panels::audio::audio_in_effect(&settings.recording, self.recordings.window_audio.as_ref());
         settings
     }
 

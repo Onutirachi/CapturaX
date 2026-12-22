@@ -170,9 +170,10 @@ the boundary test passes with a shorter `App` field list after each task.
 
 ### Step 9: recording
 
-- [ ] T035 [US3] `app/src/panels/` from `app/src/panel_common.rs`: device rows, audio list edits,
+- [x] T035 [US3] `app/src/panels/` from `app/src/panel_common.rs`: device rows, audio list edits,
   one `QualitySource`/`QualityRows`, `typed_mbps`, `chosen_device`, and one Slint binding macro for
-  the callbacks the Record and Stream panels share (hygiene B3); Record and Stream use it
+  the callbacks the Record and Stream panels share (hygiene B3); Record and Stream use it; results:
+  handoff, 2026-12-22 T035
 - [ ] T036 [US2] `recording` in `app/src/features/recording/`: the `Recording` machine from
   `app/src/recording.rs`, `app/src/record_panel.rs`, `app/src/app/recorder.rs`,
   `app/src/app/record_audio.rs`, `app/src/app/record_quality.rs`, `bind_record`; encoder table,

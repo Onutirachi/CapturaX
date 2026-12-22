@@ -18,7 +18,8 @@ use crate::app::UserEvent;
 use crate::core::Msg;
 use crate::features::Shared;
 use crate::features::screen_source::logic::CastNews;
-use crate::panel_common::{self, Panel, SourceTab};
+use crate::panels::Panel;
+use crate::panels::cards::{self, SourceTab};
 use crate::services::cast::{Handed, OpenCast};
 
 /// A picker open, or a saved source being restored.
@@ -138,8 +139,8 @@ impl Io {
             Command::Icons(windows) => self.keep_icons(windows, ui::scale(&shared.ui.app)),
             Command::KeepImage { item, mut rgba, panel } => {
                 let width = ui::card_image_width(&shared.ui.app, panel);
-                let radius = panel_common::image_radius(rgba.width, rgba.height, width, IMAGE_RADIUS);
-                panel_common::round_corners(&mut rgba, radius);
+                let radius = cards::image_radius(rgba.width, rgba.height, width, IMAGE_RADIUS);
+                cards::round_corners(&mut rgba, radius);
                 self.images.insert(item, ui::image(&rgba));
             }
             Command::ShowCards(cards) => {
@@ -194,8 +195,8 @@ impl Io {
                     height: still.height,
                     pixels: still.rgba(),
                 };
-                let radius = panel_common::image_radius(rgba.width, rgba.height, CAST_IMAGE, IMAGE_RADIUS);
-                panel_common::round_corners(&mut rgba, radius);
+                let radius = cards::image_radius(rgba.width, rgba.height, CAST_IMAGE, IMAGE_RADIUS);
+                cards::round_corners(&mut rgba, radius);
                 self.portal(panel).image = ui::image(&rgba);
             }
             Command::ClearCastImage(panel) => self.portal(panel).image = slint::Image::default(),
@@ -234,8 +235,8 @@ impl Io {
             match icon {
                 Some(icon) => {
                     if self.icons.get(&handle).is_none_or(|(old, ..)| *old != icon) {
-                        let small = ui::image(&panel_common::shrink_icon(&icon, pixels(NAME_ICON)));
-                        let large = ui::image(&panel_common::shrink_icon(&icon, pixels(MINIMIZED_ICON)));
+                        let small = ui::image(&cards::shrink_icon(&icon, pixels(NAME_ICON)));
+                        let large = ui::image(&cards::shrink_icon(&icon, pixels(MINIMIZED_ICON)));
                         self.icons.insert(handle, (icon, small, large));
                     }
                 }
@@ -283,7 +284,7 @@ impl Io {
             fd: open.stream.raw_fd(),
             node: open.stream.node,
         };
-        let (width, height) = panel_common::cast_image_size(CAST_IMAGE, ui::scale(&shared.ui.app));
+        let (width, height) = cards::cast_image_size(CAST_IMAGE, ui::scale(&shared.ui.app));
         let number = shared.sources.next_number();
         let events = shared.proxy.clone();
         let session = ScreenSession::open(

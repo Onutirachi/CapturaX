@@ -11,7 +11,8 @@ use super::App;
 use crate::features::source_tabs::logic::{Pick, Picked};
 use crate::features::source_tabs::ui::TabsUi;
 use crate::features::source_tabs::{self, Event};
-use crate::panel_common::{self, Panel};
+use crate::panels::Panel;
+use crate::panels::cards;
 use crate::recording::ShownName;
 use crate::services::cast::OpenCast;
 use crate::ui::{Record, RecordCategory, Stream, StreamCategory};
@@ -101,7 +102,7 @@ impl App {
                 if !same {
                     let name = self.running_app_name(&app);
                     self.recordings.window_audio =
-                        crate::record_panel::window_audio(&self.store.get().recording, &app, name.as_deref());
+                        crate::panels::audio::window_audio(&self.store.get().recording, &app, name.as_deref());
                     self.show_record_audio();
                 }
             }
@@ -172,7 +173,7 @@ impl App {
     pub(super) fn show_cast_tab(&mut self) {
         let record = Record::get(&self.ui.app);
         record.set_category(RecordCategory::Source);
-        record.set_source_tab(panel_common::CAST_TAB);
+        record.set_source_tab(cards::CAST_TAB);
         self.store
             .update(|s| s.recording.category = settings::RecordCategory::Source);
         if !self.ui.app.get_record_open() {
@@ -187,7 +188,7 @@ impl App {
     pub(super) fn show_live_cast_tab(&mut self) {
         let stream = Stream::get(&self.ui.app);
         stream.set_category(StreamCategory::Source);
-        stream.set_source_tab(panel_common::CAST_TAB);
+        stream.set_source_tab(cards::CAST_TAB);
         self.store.update(|s| s.live.category = settings::LiveCategory::Source);
         self.ui.app.set_stream_open(true);
         self.lives.show_window = true;

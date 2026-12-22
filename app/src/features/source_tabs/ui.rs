@@ -10,7 +10,8 @@ use platform::screencast::ScreenCast;
 use slint::{ComponentHandle, Global};
 
 use super::logic::{Cards, CastCard, PanelCards, View};
-use crate::panel_common::{self, Panel, ScreenCard, SourceTab, WindowCard};
+use crate::panels::Panel;
+use crate::panels::cards::{self, ScreenCard, SourceTab, WindowCard};
 use crate::recording::ShownName;
 use crate::ui::{AppWindow, Record, RecordCard, RecordCast, RecordCategory, Stream, StreamCategory};
 
@@ -54,7 +55,7 @@ pub fn view(app: &AppWindow) -> View {
 fn shown_card_tab(app: &AppWindow) -> Option<(Panel, SourceTab)> {
     let record = Record::get(app);
     if record.get_card_tabs()
-        && let Some(tab) = panel_common::shown_tab(
+        && let Some(tab) = cards::shown_tab(
             app.get_record_open(),
             record.get_category() == RecordCategory::Source,
             SourceTab::at(record.get_source_tab()),
@@ -64,7 +65,7 @@ fn shown_card_tab(app: &AppWindow) -> Option<(Panel, SourceTab)> {
     }
     let stream = Stream::get(app);
     if stream.get_card_tabs()
-        && let Some(tab) = panel_common::shown_tab(
+        && let Some(tab) = cards::shown_tab(
             app.get_stream_open(),
             stream.get_category() == StreamCategory::Source,
             SourceTab::at(stream.get_source_tab()),
@@ -85,7 +86,7 @@ fn cast_tab_shown(app: &AppWindow, panel: Panel) -> bool {
                 && record.get_cast_available()
                 && app.get_record_open()
                 && record.get_category() == RecordCategory::Source
-                && record.get_source_tab() == panel_common::CAST_TAB
+                && record.get_source_tab() == cards::CAST_TAB
         }
         Panel::Stream => {
             let stream = Stream::get(app);
@@ -93,7 +94,7 @@ fn cast_tab_shown(app: &AppWindow, panel: Panel) -> bool {
                 && stream.get_cast_available()
                 && app.get_stream_open()
                 && stream.get_category() == StreamCategory::Source
-                && stream.get_source_tab() == panel_common::CAST_TAB
+                && stream.get_source_tab() == cards::CAST_TAB
         }
     }
 }
@@ -109,8 +110,8 @@ pub fn init(record: &Record<'_>, stream: &Stream<'_>, settings: &settings::Setti
     stream.set_title_bar(settings.live.title_bar);
     if card_tabs {
         let screens = platform::capture::screens();
-        record.set_source_tab(panel_common::initial_tab(&settings.recording, &screens).index());
-        stream.set_source_tab(panel_common::initial_tab(&settings.live, &screens).index());
+        record.set_source_tab(cards::initial_tab(&settings.recording, &screens).index());
+        stream.set_source_tab(cards::initial_tab(&settings.live, &screens).index());
     }
     let cast_tab = !platform::IS_WINDOWS;
     record.set_cast_tab(cast_tab);
@@ -119,8 +120,8 @@ pub fn init(record: &Record<'_>, stream: &Stream<'_>, settings: &settings::Setti
         let available = ScreenCast::available();
         record.set_cast_available(available);
         stream.set_cast_available(available);
-        record.set_source_tab(panel_common::initial_cast_tab(&settings.recording, available));
-        stream.set_source_tab(panel_common::initial_cast_tab(&settings.live, available));
+        record.set_source_tab(cards::initial_cast_tab(&settings.recording, available));
+        stream.set_source_tab(cards::initial_cast_tab(&settings.live, available));
     }
 }
 

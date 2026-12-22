@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T034) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T035) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -15,7 +15,8 @@ Linux check passed (handoff history). Step 8 is done: the device and screen hubs
 and `screen_source` (T031), no interface, hold the recording's and the live's devices and screens,
 windows and casts; the eighteenth, `source_tabs` (T032), keeps the Record and Stream panels'
 Screens, Windows and Screen or window tabs; the router tests of R8 cases 1 and 4 are in (T033). Its
-Linux check passed (T034, handoff history). Step 9, the recording, is next.
+Linux check passed (T034, handoff history). Step 9 began: the panels' shared code is in
+`app/src/panels/` (T035); the `recording` feature is next.
 Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 [handoff-history.md](handoff-history.md).
 
@@ -43,6 +44,7 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 8 screen source (T031) | 1395 | 11 |
 | 8 source tabs (T032) | 1411 | 11 |
 | 8 router tests (T033) | 1414 | 11 |
+| 9 shared panel code (T035) | 1414 | 11 |
 
 Linux after steps 3, 4, 6, 7 and 8: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -56,14 +58,19 @@ to T032 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Done in the last session (2026-12-22)
 
-- T033 moved to the handoff history.
-- T034, the step 8 Linux check (details in the handoff history): fmt, clippy, 1395 tests and the
-  release build green on `a1fe286`; every item of the plan for T030, T031 and T032 passed with the
-  card in the Linux PC. The card made missing in software: its USB device (4-3) unbound and bound
-  on its own Fresco Logic controller, the way the C920 was before; the system stopping a sharing:
-  the KDE portal's `org.freedesktop.impl.portal.Session.Close` on the session's object (one
-  connection per portal session; the global hotkeys' session has the same object name, so check
-  the log before closing one). Nothing to fix.
+- T034's summary left this file (its details are in the handoff history).
+- T035, the shared panel code (hygiene B3): `app/src/panel_common.rs` became `app/src/panels/`:
+  `mod.rs` (`Panel`, `chosen_device`, `DeviceRow`, `device_rows`, `device_choice`), `cards.rs`
+  (the source tabs' cards and images, unchanged), `audio.rs` (the Audio list's rows and edits from
+  `record_panel.rs`, with their tests, and one `AudioUi`), `quality.rs` (one `QualitySource`,
+  `QualityRows` with the panel's own rows in `PanelRows::{Record, Stream}`, one `QualityUi`,
+  `typed_mbps`, `mbps_text`) and `ui.rs` (the `bind_shared!` macro for the 20 callbacks both panels
+  share: Audio, Resolution, FPS, Bitrate and the source tabs' cards and cast; the Devices tab's
+  model, the Add device rows, the source's name, the Native items, `move_shown_source`).
+  `record_panel.rs` and `stream_panel.rs` keep each panel's own builders; the two `AudioUi`, the
+  two `QualityUi` and `stream_rows::bind_audio` are gone. The Stream panel's Slint callback
+  `quality-rate-picked` is now `quality-fps-picked`, as the Record panel's. 1414 passed, 11
+  ignored; clippy clean.
 
 ## Decisions
 
@@ -231,9 +238,10 @@ to T032 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Next step
 
-T035, the first of step 9: `app/src/panels/` from `app/src/panel_common.rs` (device rows, audio
-list edits, one `QualitySource`/`QualityRows`, `typed_mbps`, `chosen_device`, one Slint binding
-macro for the callbacks the Record and Stream panels share; hygiene B3), Record and Stream on it;
-then T036, the `recording` feature. Build, clippy and tests per task on Windows; the step 9 Linux
-check comes with step 10's (T040). The card stays in the Linux PC (the regression pass later keeps
-its order: Linux half first, then the card moves once to Windows).
+T036, the `recording` feature in `app/src/features/recording/` (tasks.md T036): the Record panel
+moves on `app/src/panels/` (its Audio and Quality handling, `record_audio.rs`,
+`record_quality.rs`, `bind_record`; `record.on_source_moved` sends an event and the logic edits
+the model, FR-009, so `bind_shared!`'s `move_shown_source` call moves with it for both panels).
+Build, clippy and tests per task on Windows; the step 9 Linux check comes with step 10's (T040).
+The card stays in the Linux PC (the regression pass later keeps its order: Linux half first, then
+the card moves once to Windows).

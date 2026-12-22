@@ -2,27 +2,17 @@
 //! Mode and Color range (the preview's locked to the preview's, another remembered per device), a
 //! screen's or window's Resolution and FPS, the Codec from the encoder table and the Bitrate with
 //! its estimate. Every choice is saved and refused while recording (FR-004). The rows come from
-//! app/src/record_panel.rs; they are built while the category shows.
+//! app/src/record_panel.rs; they are built while the category shows. The callbacks are bound with
+//! the Stream panel's (`panels::ui::bind_shared`), Mode, Color range and Codec in `init`.
 
 use slint::Global;
 
 use super::App;
-use crate::record_panel::{self, QualityRows, QualitySource};
+use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
+use crate::panels::{self, Panel};
+use crate::record_panel::{self, SourceQuality};
 use crate::recording::{self, ShownName, VideoChoice};
 use crate::ui::{MenuItem, Record, RecordCategory, RecordQuality, Texts};
-
-/// What the Quality category asks (indexes into the rows last shown).
-#[derive(Debug, Clone)]
-pub enum QualityUi {
-    Mode(usize),
-    Range(usize),
-    Resolution(usize),
-    Fps(usize),
-    Codec(usize),
-    Auto(bool),
-    /// The Mbps field's text.
-    Mbps(String),
-}
 
 impl App {
     /// The Quality category shows (the panel open on it).
@@ -40,25 +30,30 @@ impl App {
         if self.record_quality.as_ref() == Some(&rows) {
             return;
         }
+        let PanelRows::Record {
+            modes,
+            range,
+            codecs,
+            codec,
+            gb_per_hour,
+        } = &rows.panel
+        else {
+            return;
+        };
         let record = Record::get(&self.ui.app);
         let texts = Texts::get(&self.ui.app);
         let index = |i: usize| i32::try_from(i).unwrap_or(0);
+        let (source_name, source_number, source_kind) = panels::ui::source_name(&rows.source);
         let mut quality = RecordQuality {
-            source_kind: -1,
-            mbps: record_panel::mbps_text(rows.kbps).into(),
-            estimate: format!("{:.1}", rows.gb_per_hour).into(),
+            source_name,
+            source_number,
+            source_kind,
+            mbps: panels::quality::mbps_text(rows.kbps).into(),
+            estimate: format!("{gb_per_hour:.1}").into(),
             ..RecordQuality::default()
         };
         match &rows.source {
-            QualitySource::Device {
-                name,
-                preview,
-                modes,
-                range,
-                ..
-            } => {
-                quality.source_kind = 0;
-                quality.source_name = name.as_str().into();
+            QualitySource::Device { preview, .. } => {
                 quality.preview = *preview;
                 quality.preview_lock = *preview;
                 quality.device = true;
@@ -71,20 +66,14 @@ impl App {
                     capture::RangeChoice::Limited => 2,
                 });
             }
-            QualitySource::Screen { name, height, fps } => {
-                (quality.source_name, quality.source_number, quality.source_kind) = match name {
-                    ShownName::Given(name) => (name.as_str().into(), 0, 0),
-                    ShownName::ScreenNumber(n) => (Default::default(), i32::try_from(*n).unwrap_or(0), 0),
-                    ShownName::Screen => (Default::default(), 0, 1),
-                    ShownName::Window => (Default::default(), 0, 2),
-                };
+            QualitySource::Screen { height, fps, .. } => {
+                let rate_text = rows.source.rate_text();
                 quality.resolutions = model(
                     rows.resolutions
                         .iter()
                         .map(|choice| {
                             plain(match choice {
-                                None if *height == 0 => texts.get_native(),
-                                None => texts.invoke_native_height(height.to_string().into()),
+                                None => panels::ui::native_height(&texts, *height),
                                 Some(h) => format!("{h}p").into(),
                             })
                         })
@@ -95,8 +84,7 @@ impl App {
                         .iter()
                         .map(|choice| {
                             plain(match choice {
-                                None if *fps == 0 => texts.get_native(),
-                                None => texts.invoke_native_fps(fps.to_string().into()),
+                                None => panels::ui::native_fps(&texts, *fps, &rate_text),
                                 Some(f) => f.to_string().into(),
                             })
                         })
@@ -108,7 +96,7 @@ impl App {
             QualitySource::None => {}
         }
         quality.codecs = model(
-            rows.codecs
+            codecs
                 .iter()
                 .map(|e| MenuItem {
                     tag: match e.vendor {
@@ -120,7 +108,7 @@ impl App {
                 })
                 .collect(),
         );
-        record.set_quality_codec(index(rows.codec));
+        record.set_quality_codec(index(*codec));
         record.set_quality_auto(rows.auto);
         record.set_quality(quality);
         self.record_quality = Some(rows);
@@ -144,16 +132,25 @@ impl App {
             let (w, h) = if height == 0 { (1920, 1080) } else { (width, height) };
             let own = recording::screen_video(w, h, fps, record::pipeline::InputMemory::System);
             let out = recording::narrowed(own, settings.recording.resolution, settings.recording.fps);
-            (QualitySource::Screen { name, height, fps }, (out.height, out.fps))
+            let source = QualitySource::Screen {
+                name,
+                width,
+                height,
+                fps,
+            };
+            (source.into(), (out.height, out.fps))
         };
-        let (source, size) = match choice {
-            None => (QualitySource::None, (1080, 60)),
+        let (source, size): (SourceQuality, _) = match choice {
+            None => (QualitySource::None.into(), (1080, 60)),
             Some(VideoChoice::Device) => match self.quality_device(&settings) {
-                Some((source, mode)) => {
-                    let size = mode.map_or((1080, 60), |m| (m.height, m.fps_f64().round().max(1.0) as u32));
-                    (source, size)
+                Some(quality) => {
+                    let size = match &quality.source {
+                        QualitySource::Device { mode: Some(m), .. } => (m.height, m.fps_f64().round().max(1.0) as u32),
+                        _ => (1080, 60),
+                    };
+                    (quality, size)
                 }
-                None => (QualitySource::None, (1080, 60)),
+                None => (QualitySource::None.into(), (1080, 60)),
             },
             Some(VideoChoice::Screen(screen)) => {
                 let name = screens
@@ -168,18 +165,16 @@ impl App {
                 screen_source(recording::window_name(&window), (window.width, window.height, fps))
             }
             Some(VideoChoice::Portal) => {
-                let (name, (width, height)) = self
-                    .portal_source(crate::panel_common::Panel::Record)
-                    .unwrap_or((ShownName::Screen, (0, 0)));
+                let (name, (width, height)) = self.portal_source(Panel::Record).unwrap_or((ShownName::Screen, (0, 0)));
                 screen_source(name, (width, height, 0))
             }
         };
         record_panel::quality_rows(source, &settings.recording, size, &table)
     }
 
-    /// The device the recording takes (the chosen one, or the preview's) and the mode it records
+    /// The device the recording takes (the chosen one, or the preview's) with the mode it records
     /// in; None when it is not listed.
-    fn quality_device(&self, settings: &settings::Settings) -> Option<(QualitySource, Option<capture::Mode>)> {
+    fn quality_device(&self, settings: &settings::Settings) -> Option<SourceQuality> {
         let preview = &self.router.facts().preview;
         let previews = preview.device().or_else(|| preview.resting_device());
         let device = if settings.recording.device.is_empty() {
@@ -205,13 +200,15 @@ impl App {
     }
 
     fn apply_quality(&mut self, rows: &QualityRows, ui: QualityUi) {
+        let PanelRows::Record { modes, codecs, .. } = &rows.panel else {
+            return;
+        };
         match ui {
             QualityUi::Mode(index) => {
                 let QualitySource::Device {
                     id,
                     name,
                     preview: false,
-                    modes,
                     ..
                 } = &rows.source
                 else {
@@ -253,7 +250,7 @@ impl App {
                 }
             }
             QualityUi::Codec(index) => {
-                if let Some(encoder) = rows.codecs.get(index) {
+                if let Some(encoder) = codecs.get(index) {
                     let codec = match encoder.codec {
                         record::encoders::Codec::H264 => settings::RecordCodec::H264,
                         record::encoders::Codec::Hevc => settings::RecordCodec::Hevc,
@@ -268,7 +265,7 @@ impl App {
             }
             QualityUi::Mbps(text) => {
                 if !rows.auto
-                    && let Some(mbps) = crate::panel_common::typed_mbps(&text, settings::RECORD_BITRATE_MBPS)
+                    && let Some(mbps) = crate::panels::quality::typed_mbps(&text, settings::RECORD_BITRATE_MBPS)
                 {
                     self.store.update(|s| s.recording.bitrate = Some(mbps));
                 }
@@ -307,7 +304,7 @@ fn vendor_name(vendor: record::encoders::Vendor) -> &'static str {
     }
 }
 
-/// Wires the Quality category's callbacks.
+/// Wires the Quality category's callbacks only the Record panel has: Mode, Color range and Codec.
 pub(super) fn init(record: &Record<'_>, send: &(impl Fn(super::UserEvent) + Clone + 'static)) {
     use super::UserEvent::RecordQuality as Q;
     let index = |i: i32| usize::try_from(i).ok();
@@ -316,13 +313,5 @@ pub(super) fn init(record: &Record<'_>, send: &(impl Fn(super::UserEvent) + Clon
     let on = send.clone();
     record.on_quality_range_picked(move |i| index(i).into_iter().for_each(|i| on(Q(QualityUi::Range(i)))));
     let on = send.clone();
-    record.on_quality_resolution_picked(move |i| index(i).into_iter().for_each(|i| on(Q(QualityUi::Resolution(i)))));
-    let on = send.clone();
-    record.on_quality_fps_picked(move |i| index(i).into_iter().for_each(|i| on(Q(QualityUi::Fps(i)))));
-    let on = send.clone();
     record.on_quality_codec_picked(move |i| index(i).into_iter().for_each(|i| on(Q(QualityUi::Codec(i)))));
-    let on = send.clone();
-    record.on_quality_auto_toggled(move |on_| on(Q(QualityUi::Auto(on_))));
-    let on = send.clone();
-    record.on_quality_mbps_typed(move |text| on(Q(QualityUi::Mbps(text.into()))));
 }

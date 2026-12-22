@@ -32,7 +32,8 @@ use platform::capture::Window;
 
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
 use crate::features::screen_source::logic::CastNews;
-use crate::panel_common::{self, Panel, ScreenCard, SourceTab, WindowCard};
+use crate::panels::Panel;
+use crate::panels::cards::{self, ScreenCard, SourceTab, WindowCard};
 use crate::recording::ShownName;
 use crate::services::screens::Consumer;
 
@@ -418,7 +419,7 @@ impl SourceTabs {
     /// Hands the shown tab's items to the preview images' worker, empty when no card tab shows
     /// (FR-009).
     fn sync_thumbnails(&mut self, outs: &mut Outs) {
-        let items = panel_common::thumbnail_items(self.shown.map(|(_, tab)| tab), &self.screens, &self.windows);
+        let items = cards::thumbnail_items(self.shown.map(|(_, tab)| tab), &self.screens, &self.windows);
         if items == self.items {
             return;
         }
@@ -446,12 +447,12 @@ impl SourceTabs {
         let (record, live) = (self.picked.record, self.picked.live);
         outs.push(Out::Do(Command::ShowCards(Cards {
             record: PanelCards {
-                screens: panel_common::screen_cards(&self.screens, record.is_some(), &ctx.settings.recording),
-                windows: panel_common::window_cards(&self.windows, record),
+                screens: cards::screen_cards(&self.screens, record.is_some(), &ctx.settings.recording),
+                windows: cards::window_cards(&self.windows, record),
             },
             stream: PanelCards {
-                screens: panel_common::screen_cards(&self.screens, live.is_some(), &ctx.settings.live),
-                windows: panel_common::window_cards(&self.windows, live),
+                screens: cards::screen_cards(&self.screens, live.is_some(), &ctx.settings.live),
+                windows: cards::window_cards(&self.windows, live),
             },
         })));
         for panel in PANELS {
@@ -654,13 +655,13 @@ impl Logic for SourceTabs {
             }
             Event::Screens(screens) => {
                 self.listing = false;
-                let screens = panel_common::by_place(screens);
-                self.screens = panel_common::keep_places(&self.screens, screens, |s| s.path.clone());
+                let screens = cards::by_place(screens);
+                self.screens = cards::keep_places(&self.screens, screens, |s| s.path.clone());
                 self.listed(ctx, &mut outs);
             }
             Event::Windows(windows) => {
                 self.listing = false;
-                self.windows = panel_common::keep_places(&self.windows, windows, |w| w.handle);
+                self.windows = cards::keep_places(&self.windows, windows, |w| w.handle);
                 let icons = self.windows.iter().map(|w| (w.handle, w.icon.clone())).collect();
                 outs.push(Out::Do(Command::Icons(icons)));
                 self.listed(ctx, &mut outs);

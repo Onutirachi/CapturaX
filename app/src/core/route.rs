@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn the_source_tabs_picks_reach_the_app() {
         use crate::features::source_tabs::logic::Pick;
-        use crate::panel_common::Panel;
+        use crate::panels::Panel;
         assert!(matches!(
             route(Note::SourcePicked(Panel::Stream, Pick::Cast)).as_slice(),
             [Msg::Legacy(UserEvent::SourcePicked(Panel::Stream, Pick::Cast))]

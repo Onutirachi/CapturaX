@@ -19,7 +19,7 @@ use crate::features::screen_source::logic::{Change, Event as ScreenEvent, Hold, 
 use crate::features::view::ViewSink;
 use crate::features::view::logic::{Shows, Viewed};
 use crate::live;
-use crate::panel_common::Panel;
+use crate::panels::Panel;
 use crate::recording::{self, Event, Refusal, ShownName, VideoChoice};
 use crate::services::cast::OpenCast;
 use crate::services::screens::{self, Consumer, WindowState};
