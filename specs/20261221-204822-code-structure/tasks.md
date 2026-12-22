@@ -154,10 +154,11 @@ the boundary test passes with a shorter `App` field list after each task.
   native mode), one `START_WAIT`; the live's reset of `missing` on prepare (live_device.rs:104)
   kept for the live consumer only, with a `// #10c:` note; tests for both consumers
   (results: handoff, then handoff-history.md "step 8, device source")
-- [ ] T031 [US3] `screen_source` in `app/src/features/screen_source/`:
+- [x] T031 [US3] `screen_source` in `app/src/features/screen_source/`:
   `app/src/app/screen_source.rs` and `app/src/app/screen_sessions.rs`, the paired per-consumer
   methods (`recording_screen_gone`/`live_screen_gone`, ...) as one method taking the consumer;
   stages and deadlines in the logic, handles in `io.rs`; the screen waiting tested
+  (results: handoff, then handoff-history.md "step 8, screen source")
 - [ ] T032 [US2] `source_tabs` in `app/src/features/source_tabs/`: `app/src/app/source_cards.rs`
   and `app/src/app/source_portal.rs`; card lists, list times, thumbnails wanted, portal ask/answer
   per panel in the logic, handles in `io.rs`

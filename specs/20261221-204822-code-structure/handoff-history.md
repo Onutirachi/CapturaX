@@ -315,3 +315,16 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `app/src/services/`, their tests with them; only the paths changed (`crate::services::sources`,
   `crate::services::screens`). Their callers stay `App` and its `app/` files until each consumer
   moves (T030-T032). 1365 passed, 11 ignored.
+
+## 2026-12-22: step 8, device source (T030)
+
+- T030 (`1e0bb43`): `app/src/features/device_source/` (logic `DeviceSource` with one `Hold` per
+  consumer: id, waiting until, missing, native; one `START_WAIT`; `io.rs` with the hub's calls:
+  `hold`, `release`, `tap`, `untap`, `tap_dropped`, and `Command::RetrySignal`).
+  `app/src/app/live_device.rs` is gone; `app/src/app/device_source.rs` keeps only `App`'s side for
+  both consumers (the device each chooses, `Prepared`, and `held_device_changed`), consumer-generic.
+  `Recordings::device` and `Lives::device` are gone: `App` reads the holds from the fact
+  `Facts::device_source`. `TAP_DEPTH` moved to `services/sources.rs`. New notes: `DeviceHeld`,
+  `HeldDeviceChanged`, `PreviewSessionEvent`, `DeviceSignalLost`. R8 case 1 logic test:
+  `a_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the_retry`. Clippy,
+  fmt and 1378 tests green; no app run (as T026-T028).
