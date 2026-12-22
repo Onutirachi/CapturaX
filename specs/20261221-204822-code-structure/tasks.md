@@ -140,9 +140,9 @@ the boundary test passes with a shorter `App` field list after each task.
   event that uses it) (decisions: handoff, T026)
 - [x] T027 [P] [US2] `inputs` in `app/src/features/inputs/`: `InputHub` from `app/src/inputs.rs`,
   the inputs part of `app/src/sound.rs`, `app/src/sound/tap.rs` in `io.rs` (decisions: handoff, T027)
-- [ ] T028 [P] [US2] `sounds` in `app/src/features/sounds/`: `Router` and `Queue` from
+- [x] T028 [P] [US2] `sounds` in `app/src/features/sounds/`: `Router` and `Queue` from
   `app/src/sounds.rs` in the logic, `Sounds` as its executor; reads the preview audio output fact;
-  `Note::PlaySound(Effect)` as the way in; `app/src/sound.rs` gone
+  `Note::PlaySound(Effect)` as the way in; `app/src/sound.rs` gone (decisions: handoff, T028)
 
 ### Step 8: sources
 

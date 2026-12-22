@@ -1,68 +1,28 @@
-//! The sound player (screenshot research R10, data-model.md "Sound player"): where the app's event
-//! sounds play. A sound plays on the output chosen for the preview audio: mixed into the preview
-//! session's output when that one is open, otherwise through an output-only session on the same
-//! output, opened on the first play and closed [`IDLE_CLOSE`] after the sound ends. A play waits at
-//! most [`OPEN_WAIT`] for an output that is opening (FR-010), then it is dropped and logged.
+//! Where an event sound plays (screenshot research R10, data-model.md "Sound player"): on the
+//! output chosen for the preview audio, mixed into the preview session's output when that one is
+//! open, otherwise through an output-only session on the same output, opened on the first play and
+//! closed [`IDLE_CLOSE`] after the sound ends. A play waits at most [`OPEN_WAIT`] for an output that
+//! is opening (FR-010), then it is dropped and logged.
 //!
 //! The viewer sounds of a live wait their turn (direct link FR-025a): [`Queue`] hands each to the
 //! router once the sound before it has ended, none dropped and none on top; any other sound
 //! replaces them and empties the queue.
 //!
-//! [`Router`] and [`Queue`] make the decisions and are pure (tested here); [`Sounds`] carries them out with the
-//! platform session. [`crate::sound::Sound`] owns the player and tells it how the preview's output
-//! is; a session of the player that closes holds a new preview session back as an older preview
-//! session does, so a device the preview asks exclusive is free.
+//! [`Router`] and [`Queue`] are pure (tested here); the executor ([`crate::features::sounds::io`])
+//! plays and opens what they decide. A session of the player that closes holds a new preview
+//! session back as an older preview session does, so a device the preview asks exclusive is free.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ::audio::resample;
-use ::audio::sound::{self, Decoded, Prepared, Sound as Effect, Voice};
-use platform::audio::{Session, SessionEvent, SessionRequest};
+use ::audio::sound::Sound as Effect;
 
-use crate::app::UserEvent;
-use crate::services::audio::{Closed, Closing, ClosingKind, Feed};
-
-/// The capture sound, made by the maintainer (screenshot tasks T040); later sounds come from the
-/// same instrument and pattern.
-const SCREENSHOT_WAV: &[u8] = include_bytes!("../sounds/screenshot.wav");
-/// A recording's start and stop sounds, made by the maintainer (recording FR-035a).
-const RECORD_START_WAV: &[u8] = include_bytes!("../sounds/record-on.wav");
-const RECORD_STOP_WAV: &[u8] = include_bytes!("../sounds/record-off.wav");
-/// A live's start and stop sounds, made by the maintainer (direct link FR-035).
-const LIVE_START_WAV: &[u8] = include_bytes!("../sounds/live-on.wav");
-const LIVE_STOP_WAV: &[u8] = include_bytes!("../sounds/live-off.wav");
-/// A viewer joining and leaving a live, made by the maintainer (direct link FR-025a).
-const VIEWER_IN_WAV: &[u8] = include_bytes!("../sounds/viewer-in.wav");
-const VIEWER_OUT_WAV: &[u8] = include_bytes!("../sounds/viewer-out.wav");
-
-/// Every sound with its embedded file.
-const FILES: [(Effect, &[u8]); 7] = [
-    (Effect::Screenshot, SCREENSHOT_WAV),
-    (Effect::RecordStart, RECORD_START_WAV),
-    (Effect::RecordStop, RECORD_STOP_WAV),
-    (Effect::LiveStart, LIVE_START_WAV),
-    (Effect::LiveStop, LIVE_STOP_WAV),
-    (Effect::ViewerIn, VIEWER_IN_WAV),
-    (Effect::ViewerOut, VIEWER_OUT_WAV),
-];
+use crate::features::preview_audio::logic::OutputState;
 
 /// The longest a play waits for an output that is opening (FR-010).
 pub const OPEN_WAIT: Duration = Duration::from_millis(300);
 /// How long an output-only session stays open after its sound ends.
 pub const IDLE_CLOSE: Duration = Duration::from_secs(3);
-
-/// How the preview session's output side is, as [`crate::sound::Sound`] sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewOutput {
-    /// No preview session, or its output side failed and nothing reopens it.
-    Closed,
-    /// The session or its output side is opening (open, queued or reopening).
-    Opening,
-    /// The output side opened: its `fill` runs.
-    Open,
-}
 
 /// What the router asks of the player.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +61,7 @@ struct Pending {
 /// the [`Action`]s.
 #[derive(Debug)]
 pub struct Router {
-    preview: PreviewOutput,
+    preview: OutputState,
     own: Option<Own>,
     pending: Option<Pending>,
     /// Output-only session numbers handed out so far.
@@ -113,7 +73,7 @@ pub struct Router {
 impl Router {
     pub fn new(length: Duration) -> Self {
         Self {
-            preview: PreviewOutput::Closed,
+            preview: OutputState::Closed,
             own: None,
             pending: None,
             sessions: 0,
@@ -126,7 +86,7 @@ impl Router {
     pub fn play(&mut self, output: Option<String>, now: Instant) -> Vec<Action> {
         let mut out = Vec::new();
         // The output choice changed since the session opened: it opens on the new one.
-        if self.preview == PreviewOutput::Closed && self.own.as_ref().is_some_and(|own| own.output != output) {
+        if self.preview == OutputState::Closed && self.own.as_ref().is_some_and(|own| own.output != output) {
             self.close_own(&mut out);
         }
         self.pending = Some(Pending {
@@ -139,10 +99,10 @@ impl Router {
 
     /// The preview's output changed state. While the preview opens or plays, the output-only
     /// session closes: the preview takes over its sounds.
-    pub fn preview(&mut self, state: PreviewOutput, now: Instant) -> Vec<Action> {
+    pub fn preview(&mut self, state: OutputState, now: Instant) -> Vec<Action> {
         let mut out = Vec::new();
         self.preview = state;
-        if state != PreviewOutput::Closed {
+        if state != OutputState::Closed {
             self.close_own(&mut out);
         }
         self.settle(now, &mut out);
@@ -166,7 +126,7 @@ impl Router {
         let mut out = Vec::new();
         if self.own.as_ref().is_some_and(|own| own.number == number) {
             self.close_own(&mut out);
-            if self.preview == PreviewOutput::Closed && self.pending.take().is_some() {
+            if self.preview == OutputState::Closed && self.pending.take().is_some() {
                 out.push(Action::Dropped);
             }
         }
@@ -215,17 +175,17 @@ impl Router {
         }
         if let Some(pending) = &self.pending {
             match (self.preview, &mut self.own) {
-                (PreviewOutput::Open, _) => {
+                (OutputState::Open, _) => {
                     self.pending = None;
                     out.push(Action::PlayPreview);
                 }
-                (PreviewOutput::Opening, _) | (PreviewOutput::Closed, Some(Own { opened: false, .. })) => {}
-                (PreviewOutput::Closed, Some(own)) => {
+                (OutputState::Opening, _) | (OutputState::Closed, Some(Own { opened: false, .. })) => {}
+                (OutputState::Closed, Some(own)) => {
                     own.close_at = Some(now + self.length + IDLE_CLOSE);
                     self.pending = None;
                     out.push(Action::PlayOwn);
                 }
-                (PreviewOutput::Closed, None) => {
+                (OutputState::Closed, None) => {
                     self.sessions += 1;
                     let output = pending.output.clone();
                     self.own = Some(Own {
@@ -348,267 +308,6 @@ impl Queue {
     }
 }
 
-/// The preview session's output as the player plays on it: its feed, and the format its `Opened`
-/// said (used until the feed's first `fill` tells the real one).
-pub type PreviewFeed<'a> = Option<(&'a Feed, Option<resample::Format>)>;
-
-/// The open output-only session.
-struct OwnSession {
-    number: u64,
-    session: Session,
-    feed: Arc<Feed>,
-    closed: Arc<Closed>,
-    /// The format its `Opened` said.
-    opened: Option<resample::Format>,
-}
-
-/// A sound the player has: its file's samples, and those converted to the last output format it
-/// played on.
-struct Loaded {
-    effect: Effect,
-    decoded: Decoded,
-    prepared: Option<Prepared>,
-}
-
-/// The sound player: the queue, the router, the sounds, and the output-only session.
-pub struct Sounds {
-    queue: Queue,
-    router: Router,
-    /// The sounds whose embedded file reads (one that does not is logged at start and never
-    /// plays).
-    loaded: Vec<Loaded>,
-    /// The sound of the play the router holds; a new play replaces it, as in the router.
-    pending: Option<Effect>,
-    own: Option<OwnSession>,
-    proxy: crate::core::Proxy,
-}
-
-/// A decoded sound's length.
-fn length(decoded: &Decoded) -> Duration {
-    let frames = decoded.samples.len() / usize::from(decoded.format.channels);
-    Duration::from_secs_f64(frames as f64 / f64::from(decoded.format.rate))
-}
-
-impl Sounds {
-    pub fn new(proxy: crate::core::Proxy) -> Self {
-        let loaded: Vec<Loaded> = FILES
-            .iter()
-            .filter_map(|&(effect, bytes)| match sound::decode(bytes) {
-                Ok(decoded) => Some(Loaded {
-                    effect,
-                    decoded,
-                    prepared: None,
-                }),
-                Err(err) => {
-                    log::error!("{effect:?} sound unreadable: {err}");
-                    None
-                }
-            })
-            .collect();
-        let longest = loaded.iter().map(|l| length(&l.decoded)).max().unwrap_or_default();
-        Self {
-            queue: Queue::default(),
-            router: Router::new(longest),
-            loaded,
-            pending: None,
-            own: None,
-            proxy,
-        }
-    }
-
-    /// Plays `effect` on `output` (as the preview audio resolves it). Returns the sessions it
-    /// asked to close.
-    pub fn play(&mut self, effect: Effect, output: Option<String>, preview: PreviewFeed<'_>) -> Vec<Closing> {
-        if !self.loaded.iter().any(|l| l.effect == effect) {
-            log::warn!("sound: {effect:?} not loaded");
-            return Vec::new();
-        }
-        log::info!(
-            "sound: {effect:?} asked on {}",
-            output.as_deref().unwrap_or("the default output")
-        );
-        let now = Instant::now();
-        match self.queue.ask(Play { effect, output }, now) {
-            Some(play) => self.route(play, now, preview),
-            None => {
-                log::info!("sound: {effect:?} waits for the sound before it");
-                Vec::new()
-            }
-        }
-    }
-
-    /// Hands a sound to the router.
-    fn route(&mut self, play: Play, now: Instant, preview: PreviewFeed<'_>) -> Vec<Closing> {
-        self.pending = Some(play.effect);
-        let actions = self.router.play(play.output, now);
-        self.run(actions, preview)
-    }
-
-    /// The preview's output changed state.
-    pub fn preview(&mut self, state: PreviewOutput, preview: PreviewFeed<'_>) -> Vec<Closing> {
-        let actions = self.router.preview(state, Instant::now());
-        self.run(actions, preview)
-    }
-
-    /// An event of an output-only session.
-    pub fn event(&mut self, event: SessionEvent, preview: PreviewFeed<'_>) -> Vec<Closing> {
-        let now = Instant::now();
-        let actions = match event {
-            SessionEvent::Opened { number, format, .. } => {
-                log::info!("sound session {number}: opened {format}");
-                if let Some(own) = self.own.as_mut().filter(|own| own.number == number) {
-                    own.opened = Some(resample::Format {
-                        rate: format.rate,
-                        channels: format.channels,
-                    });
-                }
-                self.router.opened(number, now)
-            }
-            SessionEvent::Error { number, error, .. } => {
-                log::warn!("sound session {number}: {error}");
-                self.router.failed(number)
-            }
-            SessionEvent::Closed { number } => {
-                if self.own.as_ref().is_some_and(|own| own.number == number) {
-                    self.own = None;
-                }
-                self.router.closed(number);
-                Vec::new()
-            }
-        };
-        self.run(actions, preview)
-    }
-
-    pub fn tick(&mut self, now: Instant, preview: PreviewFeed<'_>) -> Vec<Closing> {
-        let actions = self.router.tick(now);
-        let mut closing = self.run(actions, preview);
-        if let Some(play) = self.queue.tick(now) {
-            closing.extend(self.route(play, now, preview));
-        }
-        closing
-    }
-
-    pub fn next_wake(&self) -> Option<Instant> {
-        self.router.next_wake().into_iter().chain(self.queue.next_wake()).min()
-    }
-
-    /// The quit: the output-only session closes.
-    pub fn quit(&mut self) -> Vec<Closing> {
-        self.pending = None;
-        self.queue.quit();
-        let actions = self.router.quit();
-        self.run(actions, None)
-    }
-
-    fn run(&mut self, actions: Vec<Action>, preview: PreviewFeed<'_>) -> Vec<Closing> {
-        let mut closing = Vec::new();
-        for action in actions {
-            match action {
-                Action::PlayPreview => {
-                    let length = match preview {
-                        Some((feed, opened)) => self.play_on(feed, opened),
-                        None => {
-                            log::warn!("sound: the preview output is gone");
-                            None
-                        }
-                    };
-                    self.played(length);
-                }
-                Action::PlayOwn => {
-                    let length = self.own.as_ref().map(|own| (Arc::clone(&own.feed), own.opened));
-                    let length = length.and_then(|(feed, opened)| self.play_on(&feed, opened));
-                    self.played(length);
-                }
-                Action::Open { number, output } => self.open(number, output),
-                Action::Close { number } => {
-                    if let Some(mut own) = self.own.take_if(|own| own.number == number) {
-                        own.session.close();
-                        closing.push(Closing {
-                            number,
-                            kind: ClosingKind::Sound,
-                            closed: own.closed,
-                            asked: Instant::now(),
-                        });
-                    }
-                }
-                Action::Dropped => {
-                    self.pending = None;
-                    self.queue.dropped();
-                    log::warn!("sound: no output opened within {OPEN_WAIT:?}; dropped");
-                }
-            }
-        }
-        closing
-    }
-
-    /// The queue learns whether the sound began and for how long.
-    fn played(&mut self, length: Option<Duration>) {
-        match length {
-            Some(length) => self.queue.started(Instant::now(), length),
-            None => self.queue.dropped(),
-        }
-    }
-
-    fn open(&mut self, number: u64, output: Option<String>) {
-        log::info!("sound session {number}: open {output:?}");
-        let feed = Arc::new(Feed::new(1.0));
-        let closed = Arc::new(Closed::default());
-        let on_closed = Arc::clone(&closed);
-        let proxy = self.proxy.clone();
-        let request = SessionRequest {
-            number,
-            input: None,
-            output,
-            input_exclusive: false,
-            output_exclusive: false,
-        };
-        let session = Session::open(request, Arc::clone(&feed) as _, move |event| {
-            if matches!(event, SessionEvent::Closed { .. }) {
-                on_closed.set();
-            }
-            let _ = proxy.send_event(UserEvent::SoundSession(event));
-        });
-        self.own = Some(OwnSession {
-            number,
-            session,
-            feed,
-            closed,
-            opened: None,
-        });
-    }
-
-    /// Plays the waiting sound on `feed`, prepared for the format its output runs in (the last
-    /// `fill`'s, else `opened`); a voice of another sound or format is replaced (a sound still
-    /// playing is cut). Returns the sound's length when it began.
-    fn play_on(&mut self, feed: &Feed, opened: Option<resample::Format>) -> Option<Duration> {
-        let effect = self.pending.take()?;
-        let loaded = self.loaded.iter_mut().find(|l| l.effect == effect)?;
-        let Some(format) = feed.output_format().or(opened) else {
-            log::warn!("sound: the output's format is unknown; dropped");
-            return None;
-        };
-        let prepared = match &loaded.prepared {
-            Some(prepared) if prepared.format == format => prepared.clone(),
-            _ => {
-                let prepared = sound::prepare(&loaded.decoded, format);
-                loaded.prepared = Some(prepared.clone());
-                prepared
-            }
-        };
-        let voice = match feed.voice() {
-            Some(voice) if voice.plays(&prepared) => voice,
-            _ => {
-                let voice = Arc::new(Voice::new(prepared));
-                feed.set_voice(Arc::clone(&voice));
-                voice
-            }
-        };
-        log::info!("sound: {effect:?} playing at {} Hz", format.rate);
-        voice.play();
-        Some(length(&loaded.decoded))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,7 +330,7 @@ mod tests {
     fn plays_on_the_preview_when_its_output_is_open() {
         let mut router = Router::new(LENGTH);
         let t = Instant::now();
-        assert!(router.preview(PreviewOutput::Open, t).is_empty());
+        assert!(router.preview(OutputState::Open, t).is_empty());
         assert_eq!(router.play(None, t), [Action::PlayPreview]);
         assert_eq!(router.next_wake(), None);
     }
@@ -679,32 +378,32 @@ mod tests {
         let t = Instant::now();
         router.play(None, t);
         assert_eq!(
-            router.preview(PreviewOutput::Opening, t + ms(10)),
+            router.preview(OutputState::Opening, t + ms(10)),
             [Action::Close { number: 1 }]
         );
         // An Opened of the closed session changes nothing.
         assert!(router.opened(1, t + ms(20)).is_empty());
-        assert_eq!(router.preview(PreviewOutput::Open, t + ms(50)), [Action::PlayPreview]);
+        assert_eq!(router.preview(OutputState::Open, t + ms(50)), [Action::PlayPreview]);
     }
 
     #[test]
     fn a_play_waits_for_the_preview_output_opening_or_reopening() {
         let mut router = Router::new(LENGTH);
         let t = Instant::now();
-        router.preview(PreviewOutput::Opening, t);
+        router.preview(OutputState::Opening, t);
         assert!(router.play(None, t).is_empty());
         assert_eq!(router.tick(t + OPEN_WAIT), [Action::Dropped]);
-        assert!(router.preview(PreviewOutput::Open, t + ms(400)).is_empty());
+        assert!(router.preview(OutputState::Open, t + ms(400)).is_empty());
     }
 
     #[test]
     fn the_preview_closing_with_a_waiting_play_opens_an_output_only_session() {
         let mut router = Router::new(LENGTH);
         let t = Instant::now();
-        router.preview(PreviewOutput::Opening, t);
+        router.preview(OutputState::Opening, t);
         router.play(Some(HEADSET.into()), t);
         assert_eq!(
-            router.preview(PreviewOutput::Closed, t + ms(50)),
+            router.preview(OutputState::Closed, t + ms(50)),
             [open(1, Some(HEADSET))]
         );
         assert_eq!(router.opened(1, t + ms(80)), [Action::PlayOwn]);
@@ -822,13 +521,5 @@ mod tests {
         queue.ask(play(Effect::ViewerOut), t);
         queue.quit();
         assert_eq!(queue.tick(t + LENGTH), None);
-    }
-
-    #[test]
-    fn the_embedded_sounds_read() {
-        for (effect, bytes) in FILES {
-            let decoded = sound::decode(bytes).unwrap_or_else(|err| panic!("{effect:?}: {err}"));
-            assert!(!decoded.samples.is_empty(), "{effect:?}");
-        }
     }
 }

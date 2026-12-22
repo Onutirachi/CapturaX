@@ -224,18 +224,21 @@ fn the_session_s_sides_reach_the_inputs_and_the_event_sounds() {
         rate: 48000,
         channels: 2,
     };
-    assert_eq!(commands(&outs)[0], &Command::OutputOpen(format));
+    assert!(outs.contains(&Out::Tell(Note::PreviewOutput(OutputState::Open))));
     assert_eq!(run.facts.preview_audio.output(), Some(format));
     // An older session's sides are not heard.
     let outs = run.send(opened(9, Side::Output));
-    assert!(!commands(&outs).contains(&&Command::OutputOpen(format)));
+    assert!(!outs.contains(&Out::Tell(Note::PreviewOutput(OutputState::Open))));
     // The output failing on the default: the sounds go elsewhere.
     let failed = Event::Session(SessionEvent::Error {
         number: 1,
         side: Side::Output,
         error: AudioError::InUse,
     });
-    assert_eq!(commands(&run.send(failed))[0], &Command::OutputClosed);
+    assert!(
+        run.send(failed)
+            .contains(&Out::Tell(Note::PreviewOutput(OutputState::Closed)))
+    );
     // The input leaving: the inputs lose it, the session closes.
     let gone = Event::Session(SessionEvent::Error {
         number: 1,
@@ -496,9 +499,9 @@ fn a_queued_session_opens_on_its_wake_or_on_a_release() {
 }
 
 #[test]
-fn the_inputs_hear_an_open_before_the_executor_tries_it() {
-    // Research R8: `Sound` gave up an exclusive input its capture stream held before the executor
-    // decided whether the session waits. The notes are queued before the executor's `Queued`
+fn the_inputs_and_the_event_sounds_hear_an_open_before_the_executor_tries_it() {
+    // Research R8: `Sound` gave up an exclusive input its capture stream held, and closed its own
+    // output-only session, before the executor decided whether the session waits. The notes are queued before the executor's `Queued`
     // answer, which tries the session only then.
     let mut run = Run::playing_card();
     let menus = Run::shown(&run.send(Event::MenusReset)).expect("shown again").clone();
@@ -520,6 +523,7 @@ fn the_inputs_hear_an_open_before_the_executor_tries_it() {
         "the closing session was asked to close just before (the Close above)"
     );
     assert!(outs[..open].contains(&Out::Tell(Note::PreviewAudioClosing(Some(1)))));
+    assert!(outs[..open].contains(&Out::Tell(Note::PreviewOutput(OutputState::Opening))));
     assert!(
         !commands(&outs).contains(&&Command::OpenQueued),
         "no try before the answer"

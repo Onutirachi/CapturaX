@@ -6,7 +6,7 @@ use std::time::Instant;
 use super::{Msg, Note};
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, bubbles, hotkeys, inputs, notices, preview, preview_audio, screenshot, tray, view, window,
+    appearance, bubbles, hotkeys, inputs, notices, preview, preview_audio, screenshot, sounds, tray, view, window,
 };
 
 /// When each feature with a wake asks for its next tick ([`super::Logic::next_wake`]).
@@ -18,6 +18,7 @@ pub struct Wakes {
     pub bubbles: Option<Instant>,
     pub preview_audio: Option<Instant>,
     pub inputs: Option<Instant>,
+    pub sounds: Option<Instant>,
 }
 
 impl Wakes {
@@ -30,6 +31,7 @@ impl Wakes {
             self.bubbles,
             self.preview_audio,
             self.inputs,
+            self.sounds,
         ]
         .into_iter()
         .flatten()
@@ -41,9 +43,9 @@ impl Wakes {
 /// (research R8 case 7). The window first: its fullscreen leave came after the UI update and
 /// before the screenshot's time in the loop's old order. The preview's relist, wake and access
 /// checks, the preview audio's microphone access check, `[audio]` line and queued session, and the
-/// audio inputs' retries and release waits come before `App`'s recording and live ticks, display
-/// hold and event sounds, which run after the features' ticks until they move (accepted
-/// differences, T019, T026, T027).
+/// audio inputs' retries and release waits, and the event sounds' timers come before `App`'s
+/// recording and live ticks and display hold, which run after the features' ticks until they move
+/// (accepted differences, T019, T026, T027, T028).
 pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
     [
@@ -53,6 +55,7 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
         due(wakes.bubbles).then_some(Msg::Bubbles(bubbles::Event::Tick)),
         due(wakes.preview_audio).then_some(Msg::PreviewAudio(preview_audio::Event::Tick)),
         due(wakes.inputs).then_some(Msg::Inputs(inputs::Event::Tick)),
+        due(wakes.sounds).then_some(Msg::Sounds(sounds::Event::Tick)),
     ]
     .into_iter()
     .flatten()
@@ -77,8 +80,8 @@ pub fn route(note: Note) -> Vec<Msg> {
         // Until the preview, the recording and the live move, `App` runs the actions: it tells the
         // screenshot what they show.
         Note::HotkeyPressed(action) => vec![Msg::Legacy(UserEvent::HotkeyPressed(action))],
-        // Until the event sounds and the preview move, `App` answers these.
-        Note::PlaySound(sound) => vec![Msg::Legacy(UserEvent::PlaySound(sound))],
+        Note::PlaySound(sound) => vec![Msg::Sounds(sounds::Event::Play(sound))],
+        // Until the preview moves, `App` answers this.
         Note::ScreenshotDue => vec![Msg::Legacy(UserEvent::ScreenshotDue)],
         // The notices first, as the window's focus reached them before the hotkeys.
         Note::WindowFocus(focused) => {
@@ -142,6 +145,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::PreviewInputLost => vec![Msg::Inputs(inputs::Event::PreviewLost)],
         Note::PreviewAudioClosing(session) => vec![Msg::Inputs(inputs::Event::PreviewClosing(session))],
         Note::PreviewAudioClosed(number) => vec![Msg::Inputs(inputs::Event::PreviewClosed(number))],
+        Note::PreviewOutput(state) => vec![Msg::Sounds(sounds::Event::PreviewOutput(state))],
         Note::AudioReleased => vec![Msg::PreviewAudio(preview_audio::Event::Released)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
@@ -189,11 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn the_screenshot_s_asks_reach_the_app() {
+    fn a_sound_reaches_the_event_sounds_and_a_due_screenshot_the_app() {
         let sound = audio::sound::Sound::Screenshot;
         assert!(matches!(
             route(Note::PlaySound(sound)).as_slice(),
-            [Msg::Legacy(UserEvent::PlaySound(audio::sound::Sound::Screenshot))]
+            [Msg::Sounds(sounds::Event::Play(audio::sound::Sound::Screenshot))]
         ));
         assert!(matches!(
             route(Note::ScreenshotDue).as_slice(),
@@ -381,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs() {
+    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds() {
         // Research R8 case 7, the part moved so far.
         let now = Instant::now();
         let all = Wakes {
@@ -391,6 +395,7 @@ mod tests {
             bubbles: Some(now),
             preview_audio: Some(now),
             inputs: Some(now),
+            sounds: Some(now),
         };
         assert!(matches!(
             ticks(all, now).as_slice(),
@@ -400,7 +405,8 @@ mod tests {
                 Msg::Preview(preview::Event::Tick),
                 Msg::Bubbles(bubbles::Event::Tick),
                 Msg::PreviewAudio(preview_audio::Event::Tick),
-                Msg::Inputs(inputs::Event::Tick)
+                Msg::Inputs(inputs::Event::Tick),
+                Msg::Sounds(sounds::Event::Tick)
             ]
         ));
         assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
@@ -413,6 +419,7 @@ mod tests {
             bubbles: Some(now - Duration::from_millis(1)),
             preview_audio: Some(now + Duration::from_millis(1)),
             inputs: None,
+            sounds: None,
         };
         assert!(matches!(
             ticks(some, now).as_slice(),

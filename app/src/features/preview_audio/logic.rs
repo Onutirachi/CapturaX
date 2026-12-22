@@ -8,9 +8,8 @@
 //! (the executor reads them as the event is handled, [`Input`]). The audio inputs hear the monitor
 //! and the preview's session as notes; a session to open is first queued by the executor and
 //! opens on the answer, after the inputs heard of it and gave up an input it takes exclusive
-//! (research R8). Until the event sounds move (T028), the executor tells them at once what the
-//! output does: [`Command::OutputOpen`] and [`Command::OutputClosed`] stand for what become a fact
-//! then.
+//! (research R8). The event sounds hear how the output is as notes ([`OutputState`]) and read the
+//! output they play on and its format from the published facts.
 
 pub mod controller;
 
@@ -132,10 +131,6 @@ pub enum Command {
     OpenQueued,
     /// Preview session `number` reported `Closed`: it holds no new session back.
     SessionClosed(u64),
-    /// The open session's output opened in this format: the event sounds play on it (T028).
-    OutputOpen(resample::Format),
-    /// The open session's output failed: the event sounds go elsewhere unless a reopen follows.
-    OutputClosed,
     /// The Audio select and the settings panel's Audio category.
     Show(Menus),
     /// The wheel moved the volume: the button shows the level, unmuted.
@@ -246,6 +241,28 @@ impl Published {
     pub fn output(&self) -> Option<resample::Format> {
         self.output
     }
+
+    /// What the event sounds read, for their tests.
+    #[cfg(test)]
+    pub fn for_sounds(sound_output: Option<&str>, output: Option<resample::Format>) -> Self {
+        Self {
+            sound_output: sound_output.map(str::to_owned),
+            output,
+            ..Self::default()
+        }
+    }
+}
+
+/// How the preview session's output side is, told to the event sounds (`Note::PreviewOutput`):
+/// they play on it once it is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputState {
+    /// No preview session, or its output side failed and nothing reopens it.
+    Closed,
+    /// The session or its output side is opening (open, queued or reopening).
+    Opening,
+    /// The output side opened: its `fill` runs.
+    Open,
 }
 
 /// The open session's sides, for the `[audio-source]` line: the endpoints asked for (None: the
@@ -374,7 +391,9 @@ impl PreviewAudio {
                 let gain = ::audio::volume::gain(audio.volume, audio.muted);
                 // The inputs hear the old session close and the new one ask before the executor
                 // tries to open it (on its `Queued`): an input they hold exclusive is given up and
-                // waited for as an older session (research R8).
+                // waited for as an older session (research R8). The event sounds close their own
+                // session the same way: the preview takes their sounds.
+                step.tell(Note::PreviewOutput(OutputState::Opening));
                 step.tell(Note::PreviewAudioClosing(self.asked.take()));
                 step.tell(Note::PreviewInputAsked {
                     input: request.input.clone(),
@@ -398,6 +417,7 @@ impl PreviewAudio {
                 if let Some(sides) = &mut self.sides {
                     sides.output_id.clone_from(&output);
                 }
+                step.tell(Note::PreviewOutput(OutputState::Opening));
                 step.act(Command::ReopenOutput { output, exclusive });
             }
             controller::Command::Close => {
@@ -405,6 +425,7 @@ impl PreviewAudio {
                 self.stop_stats();
                 step.tell(Note::PreviewAudioClosing(self.asked.take()));
                 step.act(Command::Close);
+                step.tell(Note::PreviewOutput(OutputState::Closed));
             }
             controller::Command::SetGain(gain) => step.act(Command::SetGain(gain)),
         }
@@ -428,9 +449,7 @@ impl PreviewAudio {
                 step.act(Command::SessionClosed(*number));
                 step.tell(Note::PreviewAudioClosed(*number));
             }
-            SessionEvent::Opened {
-                number, side, format, ..
-            } if current(number) => {
+            SessionEvent::Opened { number, side, .. } if current(number) => {
                 log::info!("audio: {event:?}");
                 match side {
                     Side::Input => {
@@ -438,17 +457,16 @@ impl PreviewAudio {
                             step.tell(Note::PreviewInputLive(sides.input_id.clone()));
                         }
                     }
-                    Side::Output => step.act(Command::OutputOpen(resample::Format {
-                        rate: format.rate,
-                        channels: format.channels,
-                    })),
+                    // The event sounds read its format from the facts, published with it.
+                    Side::Output => step.tell(Note::PreviewOutput(OutputState::Open)),
                 }
                 self.side_opened(&event, step);
             }
             SessionEvent::Opened { .. } => log::info!("audio: {event:?}"),
             SessionEvent::Error { number, side, .. } if current(number) => match side {
                 Side::Input => step.tell(Note::PreviewInputLost),
-                Side::Output => step.act(Command::OutputClosed),
+                // The event sounds go elsewhere unless a reopen follows.
+                Side::Output => step.tell(Note::PreviewOutput(OutputState::Closed)),
             },
             SessionEvent::Error { .. } => {}
         }

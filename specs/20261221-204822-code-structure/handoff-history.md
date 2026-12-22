@@ -264,3 +264,16 @@ Finished sessions moved out of [handoff.md](handoff.md).
   output format) and the note `PreviewAudioChanged`. R8 case 5:
   `an_audio_pick_is_saved_before_the_open_it_leads_to` (router) and
   `a_picked_input_is_saved_before_the_controller_hears_it` (logic). 1344 passed, 11 ignored.
+
+## 2026-12-22: step 7, inputs (T027)
+
+- T027 (`6448148`): `app/src/features/inputs/` (logic `Inputs` around the `InputHub`, moved to
+  `logic/hub.rs` from `app/src/inputs.rs`; `io.rs` with the capture streams, the taps and
+  System's and the apps' captures from `sound.rs`; `io/tap.rs` from `app/src/sound/tap.rs`, its
+  `Taps` imported by `services/audio.rs`). The preview audio's bridge commands `MonitorHeard`,
+  `InputLive`, `InputLost` and its calls into `Sound` became notes: `AudioMonitor`,
+  `PreviewInputAsked`, `PreviewInputLive`, `PreviewInputLost`, `PreviewAudioClosing`,
+  `PreviewAudioClosed` (to the inputs) and `AudioReleased` (a capture stream's `Closed`, to the
+  preview audio's `Released`). `UserEvent::Capture` and `AppsCapture` are gone: the captures send
+  `inputs::Event`s. R8 test: `the_inputs_hear_an_open_before_the_executor_tries_it` (logic).
+  1356 passed, 11 ignored.

@@ -15,6 +15,7 @@ pub mod preview;
 pub mod preview_audio;
 pub mod screenshot;
 pub mod settings_panel;
+pub mod sounds;
 pub mod tray;
 pub mod view;
 pub mod window;
@@ -52,9 +53,6 @@ pub struct Shared<'a> {
     /// The audio platform's shared part: the monitor, the preview's bridge and the sessions closing
     /// (plan step 7).
     pub audio: &'a mut crate::services::audio::Audio,
-    /// What is left of the sound (the event sounds), told at once what the preview's output does
-    /// until they move (T028); None without sound.
-    pub sound: Option<&'a mut crate::sound::Sound>,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
 }
@@ -93,6 +91,8 @@ pub struct All {
     screenshot_io: screenshot::Io,
     settings_panel: settings_panel::SettingsPanel,
     settings_panel_io: settings_panel::Io,
+    sounds: sounds::Sounds,
+    sounds_io: sounds::Io,
     tray: tray::Tray,
     tray_io: tray::Io,
     view: view::View,
@@ -114,6 +114,7 @@ impl All {
         audio: bool,
         stats: bool,
     ) -> Self {
+        let sounds_io = sounds::Io::new(audio);
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
@@ -137,6 +138,8 @@ impl All {
             screenshot_io: screenshot::Io::default(),
             settings_panel: settings_panel::SettingsPanel::default(),
             settings_panel_io: settings_panel::Io,
+            sounds: sounds::Sounds::new(audio, &sounds_io.lengths()),
+            sounds_io,
             tray: tray::Tray::new(tray_available),
             tray_io: tray::Io::default(),
             view: view::View::default(),
@@ -160,6 +163,7 @@ impl All {
             bubbles: self.bubbles.next_wake(),
             preview_audio: self.preview_audio.next_wake(),
             inputs: self.inputs.next_wake(),
+            sounds: self.sounds.next_wake(),
         }
     }
 
@@ -204,6 +208,7 @@ impl Features for Bound<'_> {
             | Msg::PreviewAudio(_)
             | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
+            | Msg::Sounds(_)
             | Msg::Tray(_)
             | Msg::View(_)
             | Msg::Window(_)
@@ -316,6 +321,13 @@ impl Features for Bound<'_> {
                 ctx,
                 |command| all.settings_panel_io.run(command, shared),
                 Msg::SettingsPanel,
+            ),
+            Msg::Sounds(event) => turn.step(
+                &mut all.sounds,
+                event,
+                ctx,
+                |command| all.sounds_io.run(command, shared),
+                Msg::Sounds,
             ),
             Msg::Tray(event) => turn.step(
                 &mut all.tray,

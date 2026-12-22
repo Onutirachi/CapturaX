@@ -6,23 +6,19 @@
 //! session").
 //!
 //! A session asked to open is always queued first and tried on [`Command::OpenQueued`], so the audio
-//! inputs hear of it (and give up an input it takes exclusive) before the held decision. Until the
-//! event sounds move (T028), it tells them at once what the output does, through what is left of
-//! [`Sound`].
+//! inputs hear of it (and give up an input it takes exclusive) before the held decision; the event
+//! sounds, told by the logic that the output opens, close their own session before it too.
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use ::audio::resample;
 use platform::Access;
 use platform::audio::{Samples, Session, SessionEvent, SessionRequest};
 
 use super::logic::{Command, Event};
 use super::ui;
 use crate::features::Shared;
-use crate::services::audio::{Audio, CLOSE_WAIT, Closed, Closing, ClosingKind, Feed};
-use crate::sound::Sound;
-use crate::sounds::PreviewOutput;
+use crate::services::audio::{CLOSE_WAIT, Closed, Closing, ClosingKind, Feed};
 
 /// The microphone privacy switch (research R6), read for each preview audio event.
 pub fn microphone_access() -> Access {
@@ -40,8 +36,6 @@ struct Open {
     number: u64,
     session: Session,
     closed: Arc<Closed>,
-    /// The format the output opened in, as its last `Opened` said.
-    output: Option<resample::Format>,
 }
 
 /// A session waiting for the older ones to close, with what was asked of it meanwhile.
@@ -90,12 +84,6 @@ impl std::fmt::Debug for Io {
     }
 }
 
-/// What is left of the sound (the event sounds) with the audio service, while the app plays sound.
-fn sound<'s>(shared: &'s mut Shared) -> Option<(&'s mut Sound, &'s mut Audio)> {
-    let audio = &mut *shared.audio;
-    shared.sound.as_deref_mut().map(|sound| (sound, audio))
-}
-
 impl Io {
     pub fn run(&mut self, command: Command, shared: &mut Shared) -> Vec<Event> {
         let mut answers = Vec::new();
@@ -106,12 +94,10 @@ impl Io {
                     let _ = proxy.send_event(Event::Monitor(event));
                 });
             }
-            // Queued even when nothing holds it back: the inputs hear of it first (their notes are
-            // queued before this answer), then the answer tries it.
+            // Queued even when nothing holds it back: the inputs and the event sounds hear of it
+            // first (their notes are queued before this answer), then the answer tries it.
             Command::Open { request, gain } => {
                 self.close(shared);
-                // The sound player's session closes, and is waited for as an older one.
-                self.output_state(PreviewOutput::Opening, shared);
                 self.queued = Some(Queued {
                     request,
                     gain,
@@ -122,9 +108,6 @@ impl Io {
             command @ (Command::ReopenInput { .. } | Command::ReopenOutput { .. } | Command::SetGain(_))
                 if self.queued.is_some() =>
             {
-                if matches!(command, Command::ReopenOutput { .. }) {
-                    self.output_state(PreviewOutput::Opening, shared);
-                }
                 self.queued.as_mut().expect("checked").apply(&command);
             }
             Command::ReopenInput { input, exclusive } => {
@@ -138,13 +121,9 @@ impl Io {
             Command::ReopenOutput { output, exclusive } => {
                 if let Some(open) = &mut self.open {
                     open.session.reopen_output(output, exclusive);
-                    self.output_state(PreviewOutput::Opening, shared);
                 }
             }
-            Command::Close => {
-                self.close(shared);
-                self.output_state(PreviewOutput::Closed, shared);
-            }
+            Command::Close => self.close(shared),
             Command::SetGain(gain) => {
                 if let Some(feed) = shared.audio.preview() {
                     feed.set_gain(gain);
@@ -156,14 +135,6 @@ impl Io {
                 }
             }
             Command::SessionClosed(number) => shared.audio.closed(number, ClosingKind::Preview),
-            Command::OutputOpen(format) => {
-                if let Some(open) = &mut self.open {
-                    open.output = Some(format);
-                    self.output_state(PreviewOutput::Open, shared);
-                }
-            }
-            // The preview's output stopped: sounds go elsewhere unless a reopen follows.
-            Command::OutputClosed => self.output_state(PreviewOutput::Closed, shared),
             Command::Show(menus) => {
                 ui::show(&shared.ui.app, &menus);
                 shared.request_redraw();
@@ -196,14 +167,6 @@ impl Io {
             answers.push(Event::Queued(wake));
         }
         answers
-    }
-
-    /// The preview's output changed state: the sound player follows it.
-    fn output_state(&self, state: PreviewOutput, shared: &mut Shared) {
-        let format = self.open.as_ref().and_then(|open| open.output);
-        if let Some((sound, audio)) = sound(shared) {
-            sound.preview_output(state, format, audio);
-        }
     }
 
     /// Opens the queued session once no older one is closing, or once they had [`CLOSE_WAIT`];
@@ -262,7 +225,6 @@ impl Io {
             number,
             session,
             closed,
-            output: None,
         });
     }
 
@@ -285,14 +247,11 @@ impl Io {
         }
     }
 
-    /// Quit (research R9): the session and the sound player's are asked to close (the audio
-    /// inputs' captures were before), then the audio service gives them at most [`CLOSE_WAIT`] to
+    /// Quit (research R9): the session is asked to close (the audio inputs' captures and the event
+    /// sounds' session were before), then the audio service gives them at most [`CLOSE_WAIT`] to
     /// release their devices and stops the monitor.
     fn quit(&mut self, shared: &mut Shared) {
         self.close(shared);
-        if let Some((sound, audio)) = sound(shared) {
-            sound.quit(audio);
-        }
         shared.audio.quit();
     }
 }

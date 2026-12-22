@@ -15,7 +15,7 @@ use settings::Settings;
 use crate::app::UserEvent;
 use crate::features::{
     appearance, backdrop, bubbles, hotkeys, inputs, notices, power, preview, preview_audio, screenshot, settings_panel,
-    tray, view, window,
+    sounds, tray, view, window,
 };
 
 pub mod proxy;
@@ -127,8 +127,8 @@ pub struct Facts {
     /// bubbles, and by `App` until the power and the live move).
     pub view: view::logic::Published,
     /// The computer's audio inputs, the preview's input, and the output the event sounds play on
-    /// (preview audio; read by `App` until the recording's and the live's panels and the event
-    /// sounds move).
+    /// (preview audio; read by the event sounds, and by `App` until the recording's and the live's
+    /// panels move).
     pub preview_audio: Arc<preview_audio::logic::Published>,
     /// A value the router's tests publish and read.
     #[cfg(test)]
@@ -208,7 +208,10 @@ pub enum Note {
     PreviewAudioClosing(Option<u64>),
     /// Preview audio session `number` reported `Closed` (preview audio).
     PreviewAudioClosed(u64),
-    /// A session of the audio inputs closed (inputs): a queued preview audio session may open.
+    /// How the preview session's output is (preview audio): the event sounds play on it once open.
+    PreviewOutput(preview_audio::logic::OutputState),
+    /// A session of the audio inputs or of the event sounds closed (inputs, sounds): a queued
+    /// preview audio session may open.
     AudioReleased,
     /// A note the router's tests send.
     #[cfg(test)]
@@ -233,6 +236,7 @@ pub enum Msg {
     PreviewAudio(preview_audio::Event),
     Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
+    Sounds(sounds::Event),
     Tray(tray::Event),
     View(view::Event),
     Window(window::Event),
@@ -327,5 +331,11 @@ impl From<preview_audio::Event> for Msg {
 impl From<inputs::Event> for Msg {
     fn from(event: inputs::Event) -> Self {
         Self::Inputs(event)
+    }
+}
+
+impl From<sounds::Event> for Msg {
+    fn from(event: sounds::Event) -> Self {
+        Self::Sounds(event)
     }
 }

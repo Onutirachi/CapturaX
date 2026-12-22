@@ -29,7 +29,6 @@ use crate::present_log::{self, Event as LogEvent};
 use crate::recording::{self, Recorded};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::screens::Consumer as ScreenConsumer;
-use crate::sound::Sound;
 use crate::ui::{Category, MenuItem, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory, Texts, Ui};
 use platform::audio::CaptureTarget;
 use platform::tray::{self, Activity, TrayEvent};
@@ -107,10 +106,6 @@ pub enum UserEvent {
     /// What the preview audio publishes changed: the Stream panel's Audio list follows (until the
     /// live's panel moves).
     PreviewAudioChanged,
-    /// An event of the sound player's output-only session (screenshot research R10).
-    SoundSession(platform::audio::SessionEvent),
-    /// An event sound to play, until the event sounds move (screenshot FR-010).
-    PlaySound(::audio::sound::Sound),
     /// `--screenshot-every`'s time came, until the preview moves.
     ScreenshotDue,
     /// A hotkey's action (screenshot FR-012), until the features it runs move.
@@ -256,9 +251,6 @@ pub struct App {
     screens: screen_source::ScreenHub,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
     instance: Option<platform::Serving>,
-    /// The event sounds (until T028); None with `--no-audio` or the test video. Lent to the
-    /// preview audio's executor through `features::Shared`.
-    sound: Option<Sound>,
     /// The audio platform's shared part (the monitor, the preview's bridge, the sessions closing);
     /// lent to the executors through `features::Shared`.
     audio: crate::services::audio::Audio,
@@ -301,7 +293,6 @@ impl App {
         );
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
-        let sound = options.audio().then(|| Sound::new(proxy.clone()));
         let send = move |event: UserEvent| {
             let _ = proxy.send_event(event);
         };
@@ -383,7 +374,6 @@ impl App {
             screens: crate::screens::Hub::new(screen_sessions::ScreenSessions::new(sender.clone(), sources.numbers())),
             sources,
             instance,
-            sound,
             audio: crate::services::audio::Audio::default(),
             recordings: Default::default(),
             lives: Default::default(),
@@ -679,14 +669,10 @@ impl App {
         self.handle_now(view::Event::ShowState(self.view_sources()).into());
     }
 
-    /// Plays an event sound on the output the preview audio chose for it (screenshot FR-010),
-    /// until the event sounds move (T028).
+    /// Plays an event sound at once (screenshot FR-010), for the recording and the live until they
+    /// move (plan steps 9 and 10): the event sounds decide where.
     pub(super) fn play_sound(&mut self, effect: ::audio::sound::Sound) {
-        let fact = Arc::clone(&self.router.facts().preview_audio);
-        if let Some(sound) = &mut self.sound {
-            let output = fact.sound_output().map(str::to_string);
-            sound.play(effect, output, fact.output(), &mut self.audio);
-        }
+        self.handle_now(features::sounds::Event::Play(effect).into());
     }
 
     /// Starts a recording's or the live's tap on `recorded` into `input`, from the recording's or
@@ -1197,7 +1183,6 @@ impl App {
             stats: self.options.stats,
             sources: &mut self.sources,
             audio: &mut self.audio,
-            sound: self.sound.as_mut(),
         };
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
@@ -1377,16 +1362,7 @@ impl App {
             }
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::Session { session, event } => self.session_event(session, event),
-            // A closed session may let a queued preview session open.
-            UserEvent::SoundSession(event) => {
-                let format = self.router.facts().preview_audio.output();
-                if let Some(sound) = &mut self.sound {
-                    sound.sound_session(event, format, &mut self.audio);
-                    self.router.queue(preview_audio::Event::Released.into());
-                }
-            }
             UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
-            UserEvent::PlaySound(sound) => self.play_sound(sound),
             UserEvent::ScreenshotDue => self.request_screenshot(),
             // The bubbles show after the window read its monitor's refresh, while unknown: the
             // window's answer is queued before the bubbles' show.
@@ -1670,14 +1646,6 @@ impl ApplicationHandler<Msg> for App {
             event_loop.exit();
             return;
         }
-        // The event sounds' timers, until they move (T028).
-        let format = self.router.facts().preview_audio.output();
-        if let Some(sound) = &mut self.sound {
-            sound.tick_sounds(now, format, &mut self.audio);
-            if let Some(at) = sound.next_sounds() {
-                wake = Some(wake.map_or(at, |w| w.min(at)));
-            }
-        }
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -1696,8 +1664,10 @@ impl ApplicationHandler<Msg> for App {
         self.screens.close_all();
         self.sources.close_all();
         // Every audio session and capture closes, at most `CLOSE_WAIT` (research R9): the audio
-        // inputs' captures are asked first, the preview audio waits for them all.
+        // inputs' captures and the event sounds' session are asked first, the preview audio waits
+        // for them all.
         self.dispatch(event_loop, features::inputs::Event::Exiting.into());
+        self.dispatch(event_loop, features::sounds::Event::Exiting.into());
         self.dispatch(event_loop, preview_audio::Event::Exiting.into());
         if let Some((test_video, _timers)) = self.test_video.take() {
             test_video.close();

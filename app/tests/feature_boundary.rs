@@ -104,7 +104,6 @@ const APP_FIELDS: &[&str] = &[
     "sources",
     "screens",
     "instance",
-    "sound",
     "recordings",
     "lives",
     "access",
