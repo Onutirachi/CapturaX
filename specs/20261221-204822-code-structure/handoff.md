@@ -7,7 +7,7 @@
 The diagnosis is done ([diagnosis/](diagnosis/), [research.md](research.md)) and the spec is
 approved (2026-12-22). The plan is written ([plan.md](plan.md), [data-model.md](data-model.md),
 [contracts/feature.md](contracts/feature.md), [quickstart.md](quickstart.md), research R7-R9),
-approved (2026-12-22). No code yet.
+approved (2026-12-22). Tasks written ([tasks.md](tasks.md), T001-T056). No code yet.
 
 ## Done in the last session
 
@@ -18,6 +18,7 @@ approved (2026-12-22). No code yet.
 - spec.md, research.md, checklists/requirements.md.
 - 2026-12-22: spec approved; clarifications on latency and the regression pass; card location;
   plan, data model, contract, quickstart, research R7-R9 (router sources checked).
+- 2026-12-22: tasks.md from the plan's 15 steps (56 tasks).
 
 ## Decisions
 
@@ -32,6 +33,8 @@ approved (2026-12-22). No code yet.
   accepted (research R9).
 - The agent: order #10b → #10c → #10d → #10e (the fixes build on the new structure; the design
   system is independent).
+- The agent (tasks): `QUIT_LIMIT` stays two values (recording 5 s, live 3 s; one would change
+  behavior); only `START_LIMIT` (5 s in both) becomes one.
 - The agent: device and screen hubs stay executor-side services (research R1); behavior,
   faults included, stays as on `main` (FR-001).
 
@@ -41,6 +44,6 @@ approved (2026-12-22). No code yet.
 
 ## Next step
 
-`/speckit-tasks` from plan.md "Steps" (15 steps; each one builds and tests green).
-Measurements compare `main` and the branch back to back at the end, per system (quickstart §3),
-Linux half first with the card where it is.
+`/speckit-implement` from T001 (baseline test count and `App` field list), then Phase 2
+(T002-T009). Measurements and the regression pass come at the end, Linux half first with the card
+where it is (T046-T049), then the card moves once (T050), then the Windows half (T051-T053).
