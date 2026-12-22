@@ -142,25 +142,10 @@ pub enum UserEvent {
         tap: u64,
         event: platform::audio::CaptureEvent,
     },
-    /// The video thread's answer to screenshot `serial`, asked at `asked`: its frame, or none.
-    Still {
-        serial: u64,
-        asked: Instant,
-        frame: Option<Arc<crate::render::Frame>>,
-    },
-    /// The `output`'s frame for screenshot `serial`, none when it gave none (recording FR-036,
-    /// direct link FR-036).
-    OutputStill {
-        serial: u64,
-        asked: Instant,
-        output: ScreenConsumer,
-        still: Option<capture::Still>,
-    },
-    /// The screenshot worker is done with screenshot `serial` (screenshot FR-008).
-    Written {
-        serial: u64,
-        written: crate::screenshot::Written,
-    },
+    /// An event sound to play, until the event sounds move (screenshot FR-010).
+    PlaySound(::audio::sound::Sound),
+    /// `--screenshot-every`'s time came, until the preview moves.
+    ScreenshotDue,
     /// A hotkey's action (screenshot FR-012), until the features it runs move.
     HotkeyPressed(hotkeys::Action),
     /// The wheel over the volume button, in logical pixels (preview audio FR-011).
@@ -410,12 +395,6 @@ pub struct App {
     /// The source's first second with frames came: its bubbles show, all four together.
     info_ready: bool,
     tick_wall: Option<SystemTime>,
-    /// The screenshots under way (data-model.md "Screenshot request").
-    screenshots: crate::screenshot::Screenshots,
-    /// The next `--screenshot-every` screenshot.
-    screenshot_at: Option<Instant>,
-    /// The `screenshot` thread, started at the first screenshot (research R5).
-    screenshot_worker: Option<crate::screenshot::Worker>,
     /// The next 3 s re-read while the preview waits for a device.
     relist_at: Instant,
     /// When a wake's reopening tries end ([`WAKE_TRIES`]).
@@ -506,10 +485,9 @@ impl App {
         instance: Option<platform::Serving>,
     ) -> Self {
         let state = ui.app.global::<WindowState>();
-        let screenshot_at = options.screenshot_every.map(|every| Instant::now() + every);
         let tray_available = tray::available();
         let backdrop = Backdrop::from(&store.get().preview);
-        let features = features::All::new(&ui, tray_available);
+        let features = features::All::new(&ui, tray_available, options.screenshot_every);
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
         let sound = options.audio().then(|| Sound::new(proxy.clone(), options.stats));
@@ -688,9 +666,6 @@ impl App {
             tick_at: Instant::now(),
             info_at: None,
             info_ready: false,
-            screenshots: Default::default(),
-            screenshot_at,
-            screenshot_worker: None,
             tick_wall: None,
             relist_at: Instant::now(),
             wake_over_at: None,
@@ -1274,38 +1249,20 @@ impl App {
     }
 
     /// A screenshot is asked for (screenshot FR-001; by the hotkey, the dock button and
-    /// `--screenshot-every`): the video thread hands over the next frame it presents, which a
-    /// short-lived thread passes back to the event loop.
+    /// `--screenshot-every`). Handed to the screenshot at once, so a shared key's Record or Live,
+    /// queued behind it, runs after its frame is asked for (recording FR-036).
     fn request_screenshot(&mut self) {
         // Hidden to the tray the device is closed, though the state still reads Playing.
         let shows_image =
             !self.preview.hidden() && (self.test_video.is_some() || self.preview.state() == PreviewState::Playing);
-        match self.screenshots.request(shows_image) {
-            // No sound and no notice: the missing click tells it (FR-008).
-            Err(refused) => log::info!("screenshot: not taken ({refused:?})"),
-            Ok(crate::screenshot::Command::Take(serial)) => {
-                let (reply, answer) = std::sync::mpsc::channel();
-                let asked = Instant::now();
-                self.inbox.request_still(serial, reply);
-                let proxy = self.proxy.clone();
-                let spawned = std::thread::Builder::new()
-                    .name("screenshot wait".into())
-                    .spawn(move || {
-                        let frame = answer.recv().ok().flatten().map(Arc::new);
-                        let _ = proxy.send_event(UserEvent::Still { serial, asked, frame });
-                    });
-                if let Err(err) = spawned {
-                    log::warn!("screenshot {serial}: cannot wait for its frame: {err}");
-                    self.screenshots.not_taken(serial);
-                }
-            }
-            Ok(command) => log::warn!("screenshot: unexpected {command:?}"),
-        }
+        self.handle_now(features::screenshot::Event::Take { shows_image }.into());
     }
 
     /// The recording or live screenshot (recording FR-036, direct link FR-036): the output's next
     /// frame at its own size, saved as a screenshot is (PNG, clipboard, notice, flash, sound);
-    /// "Not recording" or "Not live" when that output does not run.
+    /// "Not recording" or "Not live" when that output does not run. A running pipeline is asked
+    /// for its frame at once, before a shared key's Record or Live stops it; the screenshot pairs
+    /// the answer with its request, or drops it when the request is refused.
     fn request_output_screenshot(&mut self, output: ScreenConsumer) {
         let (runs, recorder) = match output {
             ScreenConsumer::Recording => (
@@ -1314,128 +1271,14 @@ impl App {
             ),
             ScreenConsumer::Live => (self.lives.machine.is_live(), self.lives.recorder()),
         };
-        if !runs {
-            log::info!("screenshot: {output:?} does not run");
-            self.event_notice(match output {
-                ScreenConsumer::Recording => EventNotice::NotRecording,
-                ScreenConsumer::Live => EventNotice::NotLive,
-            });
-            return;
-        }
-        let Some(recorder) = recorder else {
-            // An Apply is between its two pipelines: no frame, and as for any other missing one
-            // the missing click tells it (screenshot FR-008).
-            log::info!("screenshot: {output:?} has no pipeline now");
-            return;
-        };
-        match self.screenshots.request(true) {
-            Err(refused) => log::info!("screenshot: {output:?} not taken ({refused:?})"),
-            Ok(crate::screenshot::Command::Take(serial)) => {
-                let asked = Instant::now();
-                let proxy = self.proxy.clone();
-                recorder.still(move |still| {
-                    let _ = proxy.send_event(UserEvent::OutputStill {
-                        serial,
-                        asked,
-                        output,
-                        still,
-                    });
-                });
-            }
-            Ok(command) => log::warn!("screenshot: unexpected {command:?}"),
-        }
-    }
-
-    /// The `output`'s recorder answered screenshot `serial`.
-    fn output_still(&mut self, serial: u64, asked: Instant, output: ScreenConsumer, still: Option<capture::Still>) {
-        let Some(still) = still else {
-            log::info!("screenshot {serial}: no {output:?} frame");
-            self.screenshots.not_taken(serial);
-            return;
-        };
-        self.inbox.flash();
-        self.shot_taken(serial, asked, crate::screenshot::Image::Still(still, output));
-    }
-
-    /// The video thread answered screenshot `serial`.
-    fn still(&mut self, serial: u64, asked: Instant, frame: Option<Arc<crate::render::Frame>>) {
-        let Some(frame) = frame else {
-            log::info!("screenshot {serial}: no frame");
-            self.screenshots.not_taken(serial);
-            return;
-        };
-        self.shot_taken(serial, asked, crate::screenshot::Image::Frame(frame));
-    }
-
-    /// Screenshot `serial`'s image came: the sound now, then the worker writes and copies it.
-    fn shot_taken(&mut self, serial: u64, asked: Instant, image: crate::screenshot::Image) {
-        let mut image = Some(image);
-        // Until the answer reached the event loop; the worker logs it with the rest.
-        let taken = asked.elapsed();
-        // The folder and the file name's time are the ones at the frame's arrival.
-        let time = crate::screenshot::LocalTime::at(SystemTime::now());
-        let folder = crate::screenshot::folder(&self.store.get().screenshot.folder);
-        for command in self.screenshots.taken(serial) {
-            match command {
-                // FR-010: the sound starts when the frame is taken.
-                crate::screenshot::Command::PlaySound => {
-                    if let Some(sound) = &mut self.sound {
-                        sound.play(::audio::sound::Sound::Screenshot, &self.store.get());
-                    }
-                }
-                crate::screenshot::Command::Write(serial) => {
-                    let Some(frame) = image.take() else {
-                        continue;
-                    };
-                    let job = crate::screenshot::Job {
-                        serial,
-                        frame,
-                        taken,
-                        folder: folder.clone(),
-                        time,
-                    };
-                    self.write_screenshot(job);
-                }
-                crate::screenshot::Command::Take(_) => {}
-            }
-        }
-    }
-
-    /// Hands a taken frame to the `screenshot` thread, started at the first screenshot with the
-    /// clipboard (research R4, R5); its outcome comes back as [`UserEvent::Written`].
-    fn write_screenshot(&mut self, job: crate::screenshot::Job) {
-        if self.screenshot_worker.is_none() {
-            let clipboard = platform::Clipboard::start();
+        let pipeline = recorder.is_some();
+        if let (true, Some(recorder)) = (runs, recorder) {
             let proxy = self.proxy.clone();
-            let started = crate::screenshot::Worker::start(
-                Box::new(move |width, height, rgba, timeout| clipboard.set_image(width, height, rgba, timeout)),
-                move |serial, written| {
-                    let _ = proxy.send_event(UserEvent::Written { serial, written });
-                },
-            );
-            match started {
-                Ok(worker) => self.screenshot_worker = Some(worker),
-                Err(err) => log::warn!("screenshot: cannot start its thread: {err}"),
-            }
+            recorder.still(move |still| {
+                let _ = proxy.send_event(features::screenshot::Event::Still { output, still });
+            });
         }
-        let serial = job.serial;
-        let queued = match &self.screenshot_worker {
-            Some(worker) => worker.write(job),
-            None => false,
-        };
-        if !queued {
-            // The sound already played: the notice tells that nothing came of it.
-            log::warn!("screenshot {serial}: no worker to write it");
-            self.screenshot_worker = None;
-            let notice = self.screenshots.written(
-                serial,
-                crate::screenshot::Written {
-                    saved: Err(crate::features::notices::logic::Reason::WriteError),
-                    copied: false,
-                },
-            );
-            self.event_notice(notice);
-        }
+        self.handle_now(features::screenshot::Event::TakeOutput { output, runs, pipeline }.into());
     }
 
     /// Shows the preview's state in the video area, in the current language.
@@ -2523,17 +2366,22 @@ impl App {
         while let Some(msg) = self.router.pop() {
             match msg {
                 Msg::Legacy(event) => self.legacy_event(event_loop, event),
-                msg => {
-                    let shared = features::Shared {
-                        ui: &mut self.ui,
-                        window: self.window.as_ref(),
-                        proxy: &self.proxy,
-                        stats: self.options.stats,
-                    };
-                    self.router.handle(msg, &mut self.features.bind(shared), &self.store);
-                }
+                msg => self.handle_now(msg),
             }
         }
+    }
+
+    /// Hands a moved feature's message to the router now. Besides the drain, only where today's
+    /// code must keep an order the queue would change, until that code moves.
+    fn handle_now(&mut self, msg: Msg) {
+        let shared = features::Shared {
+            ui: &mut self.ui,
+            window: self.window.as_ref(),
+            inbox: &self.inbox,
+            proxy: &self.proxy,
+            stats: self.options.stats,
+        };
+        self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
 
     /// Today's handling of an event whose code has not moved into a feature yet.
@@ -2828,17 +2676,12 @@ impl App {
                 }
                 self.reset_menus();
             }
-            UserEvent::Still { serial, asked, frame } => self.still(serial, asked, frame),
-            UserEvent::OutputStill {
-                serial,
-                asked,
-                output,
-                still,
-            } => self.output_still(serial, asked, output, still),
-            UserEvent::Written { serial, written } => {
-                let notice = self.screenshots.written(serial, written);
-                self.event_notice(notice);
+            UserEvent::PlaySound(sound) => {
+                if let Some(player) = &mut self.sound {
+                    player.play(sound, &self.store.get());
+                }
             }
+            UserEvent::ScreenshotDue => self.request_screenshot(),
             UserEvent::Second(summary) => {
                 self.second = summary;
                 // On Wayland the window has no monitor yet when it is created and no `Moved`
@@ -3147,15 +2990,6 @@ impl ApplicationHandler<Msg> for App {
             self.ui.update_timers();
             self.tick(now);
         }
-        if let (Some(at), Some(every)) = (self.screenshot_at, self.options.screenshot_every)
-            && now >= at
-        {
-            self.request_screenshot();
-            self.screenshot_at = Some(now + every);
-        }
-        if let Some(at) = self.screenshot_at {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
         // Start waiting for the recorded device to play gives up at its limit (recording T026).
         self.tick_device(now);
@@ -3266,9 +3100,7 @@ impl ApplicationHandler<Msg> for App {
             video.stop();
         }
         // The screenshots already taken are written and copied first (research R5).
-        if let Some(mut worker) = self.screenshot_worker.take() {
-            worker.stop(crate::screenshot::QUIT_WAIT);
-        }
+        self.dispatch(event_loop, features::screenshot::Event::Exiting.into());
         self.store.flush();
         // Releasing the name before the window is destroyed lets a start during the rest of the
         // quit become the new instance.

@@ -197,7 +197,7 @@ impl Logic for SettingsPanel {
                     );
                     return Vec::new();
                 };
-                let text = crate::screenshot::picked_folder(text);
+                let text = crate::features::screenshot::logic::picked_folder(text);
                 log::info!("{name} folder: {text}");
                 save_folder(folder, text, ctx)
             }

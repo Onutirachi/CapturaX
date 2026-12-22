@@ -1,5 +1,5 @@
-//! Screenshots (spec 20261121-134830-screenshot): the requests' state (data-model.md "Screenshot
-//! request"), the file writing (research R3, data-model.md "File name") and the worker (research R5).
+//! Screenshots: the executor (spec 20261121-134830-screenshot): the frame asked of the video thread,
+//! the file writing (research R3, data-model.md "File name") and the worker (research R5).
 
 use std::fs::{self, File};
 use std::io::{self, Write as _};
@@ -7,86 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::features::notices::logic::{EventNotice, Reason};
-use crate::render::Frame;
+use super::logic::{Command, Event, Image, Written};
+use crate::features::Shared;
+use crate::features::notices::logic::Reason;
 use crate::screens::Consumer;
-
-/// At most this many screenshots wait for a frame or for their file (FR-007).
-pub const MAX_WAITING: u32 = 4;
-
-/// The screenshots under way (data-model.md "Screenshot request").
-#[derive(Debug, Default)]
-pub struct Screenshots {
-    /// Requests sent or being written, 0 to [`MAX_WAITING`].
-    waiting: u32,
-    /// The number of the next request.
-    serial: u64,
-}
-
-/// What a request or a taken frame asks of the app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
-    /// Ask the video thread for the next frame for this screenshot.
-    Take(u64),
-    PlaySound,
-    /// Hand the screenshot's frame to the worker.
-    Write(u64),
-}
-
-/// Why a request takes no frame. Only logged: the missing capture sound tells the user (FR-008).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refused {
-    /// The video area shows a state, or the window is hidden to the tray.
-    NoImage,
-    /// [`MAX_WAITING`] screenshots are already under way.
-    Busy,
-}
-
-/// What the worker did with a screenshot's image.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Written {
-    /// The file, or why there is none.
-    pub saved: Result<PathBuf, Reason>,
-    pub copied: bool,
-}
-
-impl Screenshots {
-    /// The key, the button or the debug flag asks for a screenshot; `shows_image` tells whether
-    /// the video area shows an image (not a state). The command to take it, or why not.
-    pub fn request(&mut self, shows_image: bool) -> Result<Command, Refused> {
-        if !shows_image {
-            return Err(Refused::NoImage);
-        }
-        if self.waiting >= MAX_WAITING {
-            return Err(Refused::Busy);
-        }
-        self.waiting += 1;
-        self.serial += 1;
-        Ok(Command::Take(self.serial))
-    }
-
-    /// The video thread handed over screenshot `serial`'s frame: the sound and the flash start
-    /// now (FR-010), the file is written next.
-    pub fn taken(&self, serial: u64) -> [Command; 2] {
-        [Command::PlaySound, Command::Write(serial)]
-    }
-
-    /// No frame came for screenshot `serial` (500 ms, or the source closed); no notice (FR-008).
-    pub fn not_taken(&mut self, _serial: u64) {
-        self.waiting = self.waiting.saturating_sub(1);
-    }
-
-    /// The worker is done with screenshot `serial`: its notice (FR-008).
-    pub fn written(&mut self, _serial: u64, written: Written) -> EventNotice {
-        self.waiting = self.waiting.saturating_sub(1);
-        match (written.saved, written.copied) {
-            (Ok(path), true) => EventNotice::Saved(path),
-            (Ok(path), false) => EventNotice::SavedNotCopied(path),
-            (Err(reason), true) => EventNotice::CopiedNotSaved(reason),
-            (Err(reason), false) => EventNotice::Failed(reason),
-        }
-    }
-}
 
 /// A local date and time to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,18 +182,6 @@ pub fn make_folder(folder: &Path) -> Result<(), WriteError> {
         })
 }
 
-/// A picked folder as kept in the settings (FR-022): without a trailing separator, except a root
-/// (`/`, `C:\`).
-pub fn picked_folder(text: &str) -> &str {
-    let trimmed = text.trim_end_matches(['/', '\\']);
-    if trimmed.is_empty() || trimmed.ends_with(':') {
-        // A root: keep its first separator.
-        &text[..(trimmed.len() + 1).min(text.len())]
-    } else {
-        trimmed
-    }
-}
-
 /// The folder for `[screenshot] folder` (data-model.md "Screenshots folder"): the path, or the
 /// system's Pictures folder plus `CapturaX`.
 pub fn folder(setting: &str) -> PathBuf {
@@ -280,51 +192,94 @@ pub fn folder(setting: &str) -> PathBuf {
     }
 }
 
-/// Folders longer than this, in characters, are shortened in the settings (FR-020).
-const SHORT_FOLDER: usize = 40;
-
-/// The folder as the settings show it (FR-020): whole when short, else its start (the drive or
-/// root and its first folder), "…" and as many of its last folders as fit in [`SHORT_FOLDER`]
-/// characters, the last one always.
-pub fn short_folder(path: &Path) -> String {
-    shorten(&path.display().to_string(), std::path::MAIN_SEPARATOR)
+/// The screenshots' executor: asks the video thread for frames and holds the `screenshot` thread,
+/// started at the first screenshot with the clipboard (research R4, R5).
+#[derive(Default)]
+pub struct Io {
+    worker: Option<Worker>,
 }
 
-fn shorten(text: &str, sep: char) -> String {
-    let len = |s: &str| s.chars().count();
-    if len(text) <= SHORT_FOLDER {
-        return text.to_string();
+impl std::fmt::Debug for Io {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Io").field("worker", &self.worker.is_some()).finish()
     }
-    let sep_text = sep.to_string();
-    let parts: Vec<&str> = text.split(sep).collect();
-    // The start ends with its second named part: `C:\Users`, `/home/me`, `\\server\share`.
-    let Some(head_end) = parts
-        .iter()
-        .enumerate()
-        .filter(|(_, part)| !part.is_empty())
-        .nth(1)
-        .map(|(i, _)| i)
-    else {
-        return text.to_string();
-    };
-    let head = parts[..=head_end].join(&sep_text);
-    // The start, "…" between two separators, then the tail.
-    let fits = |start: usize| len(&head) + 3 + len(&parts[start..].join(&sep_text)) <= SHORT_FOLDER;
-    let mut tail_start = parts.len() - 1;
-    while tail_start > head_end + 2 && fits(tail_start - 1) {
-        tail_start -= 1;
-    }
-    if tail_start <= head_end + 1 {
-        return text.to_string();
-    }
-    format!("{head}{sep}…{sep}{}", parts[tail_start..].join(&sep_text))
 }
 
-/// What a screenshot took: a frame the preview presents, or a recording's or live's frame already
-/// in sRGB (recording FR-036, research R18; direct link FR-036).
-pub enum Image {
-    Frame(Arc<Frame>),
-    Still(capture::Still, Consumer),
+impl Io {
+    pub fn run(&mut self, command: Command, shared: &mut Shared) -> Vec<Event> {
+        match command {
+            // The video thread hands over the next frame it presents, which a short-lived thread
+            // passes back to the event loop.
+            Command::Take(serial) => {
+                let (reply, answer) = mpsc::channel();
+                shared.inbox.request_still(serial, reply);
+                let proxy = shared.proxy.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("screenshot wait".into())
+                    .spawn(move || {
+                        let frame = answer.recv().ok().flatten().map(Arc::new);
+                        let _ = proxy.send_event(Event::Frame { serial, frame });
+                    });
+                if let Err(err) = spawned {
+                    log::warn!("screenshot {serial}: cannot wait for its frame: {err}");
+                    return vec![Event::Frame { serial, frame: None }];
+                }
+            }
+            Command::Flash => shared.inbox.flash(),
+            Command::Write {
+                serial,
+                image,
+                taken,
+                wall,
+                folder: setting,
+            } => {
+                let job = Job {
+                    serial,
+                    frame: image,
+                    taken,
+                    folder: folder(&setting),
+                    time: LocalTime::at(wall),
+                };
+                return self.write(job, shared);
+            }
+            Command::Stop => {
+                if let Some(mut worker) = self.worker.take() {
+                    worker.stop(QUIT_WAIT);
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// Hands a taken frame to the `screenshot` thread; its outcome comes back as
+    /// [`Event::Written`].
+    fn write(&mut self, job: Job, shared: &Shared) -> Vec<Event> {
+        if self.worker.is_none() {
+            let clipboard = platform::Clipboard::start();
+            let proxy = shared.proxy.clone();
+            let started = Worker::start(
+                Box::new(move |width, height, rgba, timeout| clipboard.set_image(width, height, rgba, timeout)),
+                move |_serial, written| {
+                    let _ = proxy.send_event(Event::Written(written));
+                },
+            );
+            match started {
+                Ok(worker) => self.worker = Some(worker),
+                Err(err) => log::warn!("screenshot: cannot start its thread: {err}"),
+            }
+        }
+        let serial = job.serial;
+        if self.worker.as_ref().is_some_and(|worker| worker.write(job)) {
+            return Vec::new();
+        }
+        // The sound already played: the notice tells that nothing came of it.
+        log::warn!("screenshot {serial}: no worker to write it");
+        self.worker = None;
+        vec![Event::Written(Written {
+            saved: Err(Reason::WriteError),
+            copied: false,
+        })]
+    }
 }
 
 /// A taken frame for the worker (research R5).
@@ -462,6 +417,7 @@ fn process(job: Job, copy: &dyn Fn(u32, u32, Arc<[u8]>, Duration) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::Frame;
     use std::sync::Mutex;
 
     /// A 2 × 2 RGBA frame: red, green, blue, white.
@@ -619,38 +575,6 @@ mod tests {
     }
 
     #[test]
-    fn short_folders_stay_whole() {
-        let windows = r"C:\Users\clandini\Pictures\CapturaX";
-        assert_eq!(shorten(windows, '\\'), windows);
-        assert_eq!(shorten("/home/me/Pictures/CapturaX", '/'), "/home/me/Pictures/CapturaX");
-    }
-
-    #[test]
-    fn long_folders_keep_their_start_and_end() {
-        assert_eq!(
-            shorten(r"D:\Arquivos\Mídia\Capturas de tela\Jogos\2026\PlayStation 5", '\\'),
-            r"D:\Arquivos\…\Jogos\2026\PlayStation 5"
-        );
-        assert_eq!(
-            shorten("/home/carlos/Documentos/Projetos/Vídeos/Capturas/CapturaX", '/'),
-            "/home/carlos/…/Vídeos/Capturas/CapturaX"
-        );
-        assert_eq!(
-            shorten(r"\\server\share\equipe\mídia\capturas\CapturaX 2026", '\\'),
-            r"\\server\share\…\capturas\CapturaX 2026"
-        );
-        // A last folder too long to fit is kept whole; the panel elides what does not fit.
-        let long = "/home/me/a/b/a folder whose name alone is longer than the limit";
-        assert_eq!(
-            shorten(long, '/'),
-            "/home/me/…/a folder whose name alone is longer than the limit"
-        );
-        // Nothing to take out between the start and the last folder.
-        let two = "/home/me/a folder whose name alone is longer than the limit";
-        assert_eq!(shorten(two, '/'), two);
-    }
-
-    #[test]
     fn the_default_folder_is_the_systems() {
         assert_eq!(folder("default"), platform::default_screenshots_folder());
         let own = std::env::temp_dir().join("shots");
@@ -750,19 +674,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_folder_loses_its_trailing_separator_but_a_root_keeps_it() {
-        assert_eq!(picked_folder("/mnt/capxusb/"), "/mnt/capxusb");
-        assert_eq!(picked_folder("/mnt/capxusb//"), "/mnt/capxusb");
-        assert_eq!(picked_folder("/home/me/Shots"), "/home/me/Shots");
-        assert_eq!(picked_folder("/"), "/");
-        assert_eq!(picked_folder("//"), "/");
-        assert_eq!(picked_folder(r"D:\Shots\"), r"D:\Shots");
-        assert_eq!(picked_folder(r"C:\"), r"C:\");
-        assert_eq!(picked_folder("C:"), "C:");
-        assert_eq!(picked_folder(r"\\server\share\"), r"\\server\share");
-    }
-
-    #[test]
     fn parts_left_by_a_crash_go_after_a_minute() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path();
@@ -796,100 +707,9 @@ mod tests {
         assert_eq!(kind(io::ErrorKind::StorageFull), WriteError::DiskFull);
         assert_eq!(kind(io::ErrorKind::Interrupted), WriteError::Other);
         assert_eq!(kind(io::ErrorKind::QuotaExceeded), WriteError::DiskFull);
+        assert_eq!(Reason::from(WriteError::FolderNotFound), Reason::FolderNotFound);
+        assert_eq!(Reason::from(WriteError::NoPermission), Reason::NoPermission);
         assert_eq!(Reason::from(WriteError::Other), Reason::WriteError);
         assert_eq!(Reason::from(WriteError::DiskFull), Reason::DiskFull);
-    }
-
-    #[test]
-    fn every_failure_has_its_notice() {
-        use crate::features::notices::logic::NoticeAction;
-        // A write error (data-model.md "Outcome") and the conversion's.
-        let reasons = [
-            (WriteError::FolderNotFound.into(), Reason::FolderNotFound),
-            (WriteError::NoPermission.into(), Reason::NoPermission),
-            (WriteError::DiskFull.into(), Reason::DiskFull),
-            (WriteError::Other.into(), Reason::WriteError),
-            (Reason::ImageError, Reason::ImageError),
-        ];
-        let mut shots = Screenshots::default();
-        for (reason, expected) in reasons {
-            assert_eq!(reason, expected);
-            for copied in [true, false] {
-                let Ok(Command::Take(serial)) = shots.request(true) else {
-                    panic!("refused");
-                };
-                let notice = shots.written(
-                    serial,
-                    Written {
-                        saved: Err(reason),
-                        copied,
-                    },
-                );
-                if copied {
-                    assert_eq!(notice, EventNotice::CopiedNotSaved(expected));
-                    assert_eq!(notice.kind(), "copied-not-saved");
-                    assert_eq!(notice.action(), Some(NoticeAction::Settings));
-                } else {
-                    assert_eq!(notice, EventNotice::Failed(expected));
-                    assert_eq!(notice.kind(), "failed");
-                    assert_eq!(notice.action(), None);
-                }
-            }
-        }
-        assert_eq!(shots.waiting, 0);
-    }
-
-    #[test]
-    fn requests_follow_the_rules() {
-        let mut shots = Screenshots::default();
-        assert_eq!(shots.request(false), Err(Refused::NoImage));
-        assert_eq!(shots.request(true), Ok(Command::Take(1)));
-        assert_eq!(shots.taken(1), [Command::PlaySound, Command::Write(1)]);
-        let file = PathBuf::from("a.png");
-        let written = |saved: Result<PathBuf, Reason>, copied| Written { saved, copied };
-        assert_eq!(
-            shots.written(1, written(Ok(file.clone()), true)),
-            EventNotice::Saved(file.clone())
-        );
-        assert_eq!(shots.request(true), Ok(Command::Take(2)));
-        shots.not_taken(2);
-        assert_eq!(shots.waiting, 0);
-        // Every outcome.
-        for (saved, copied, notice) in [
-            (Ok(file.clone()), false, EventNotice::SavedNotCopied(file.clone())),
-            (
-                Err(Reason::DiskFull),
-                true,
-                EventNotice::CopiedNotSaved(Reason::DiskFull),
-            ),
-            (Err(Reason::ImageError), false, EventNotice::Failed(Reason::ImageError)),
-        ] {
-            let Ok(Command::Take(serial)) = shots.request(true) else {
-                panic!("refused");
-            };
-            assert_eq!(shots.written(serial, written(saved, copied)), notice);
-        }
-        assert_eq!(shots.waiting, 0);
-    }
-
-    #[test]
-    fn a_burst_of_6_takes_4_and_refuses_2() {
-        let mut shots = Screenshots::default();
-        let answers: Vec<_> = (0..6).map(|_| shots.request(true)).collect();
-        assert_eq!(
-            answers,
-            [
-                Ok(Command::Take(1)),
-                Ok(Command::Take(2)),
-                Ok(Command::Take(3)),
-                Ok(Command::Take(4)),
-                Err(Refused::Busy),
-                Err(Refused::Busy),
-            ]
-        );
-        // One done makes room for one more, with the next number.
-        shots.not_taken(1);
-        assert_eq!(shots.request(true), Ok(Command::Take(5)));
-        assert_eq!(shots.request(true), Err(Refused::Busy));
     }
 }

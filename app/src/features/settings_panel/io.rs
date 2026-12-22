@@ -15,7 +15,7 @@ use crate::ui::Prefs;
 /// The folder a setting names: the path, or the system's default for it.
 pub fn path(folder: Folder, setting: &str) -> PathBuf {
     match folder {
-        Folder::Screenshots => crate::screenshot::folder(setting),
+        Folder::Screenshots => crate::features::screenshot::io::folder(setting),
         Folder::Recordings => crate::recording::folder(setting),
     }
 }
@@ -51,7 +51,9 @@ impl Io {
             Command::OpenFolder { folder, current } => {
                 let current = path(folder, &current);
                 let made = match folder {
-                    Folder::Screenshots => crate::screenshot::make_folder(&current).map_err(|e| format!("{e:?}")),
+                    Folder::Screenshots => {
+                        crate::features::screenshot::io::make_folder(&current).map_err(|e| format!("{e:?}"))
+                    }
                     Folder::Recordings => std::fs::create_dir_all(&current).map_err(|e| e.to_string()),
                 };
                 if let Err(err) = made {

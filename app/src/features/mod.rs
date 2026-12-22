@@ -8,16 +8,18 @@ pub mod appearance;
 pub mod hotkeys;
 pub mod notices;
 pub mod power;
+pub mod screenshot;
 pub mod settings_panel;
 pub mod tray;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use winit::window::Window;
 
 use crate::core::router::{Features, Turn};
 use crate::core::{Ctx, Facts, Logic as _, Msg, Proxy};
+use crate::render::Inbox;
 use crate::ui::Ui;
 
 /// What more than one executor uses, lent by `App` for one message (contracts/feature.md
@@ -27,6 +29,8 @@ pub struct Shared<'a> {
     pub ui: &'a mut Ui,
     /// The window, once open.
     pub window: Option<&'a Arc<Window>>,
+    /// The video thread's inbox.
+    pub inbox: &'a Inbox,
     /// The way into the main loop, for answers that come later.
     pub proxy: &'a Proxy,
     /// `--stats`: the timed stages are printed too.
@@ -53,6 +57,8 @@ pub struct All {
     notices_io: notices::Io,
     power: power::Power,
     power_io: power::Io,
+    screenshot: screenshot::Screenshot,
+    screenshot_io: screenshot::Io,
     settings_panel: settings_panel::SettingsPanel,
     settings_panel_io: settings_panel::Io,
     tray: tray::Tray,
@@ -61,8 +67,8 @@ pub struct All {
 
 impl All {
     /// The features as the app starts, the interface just created; `tray_available`: the system
-    /// has a tray.
-    pub fn new(ui: &Ui, tray_available: bool) -> Self {
+    /// has a tray; `screenshot_every`: `--screenshot-every`.
+    pub fn new(ui: &Ui, tray_available: bool, screenshot_every: Option<Duration>) -> Self {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
@@ -72,6 +78,8 @@ impl All {
             notices_io: notices::Io,
             power: power::Power::default(),
             power_io: power::Io::default(),
+            screenshot: screenshot::Screenshot::new(screenshot_every, Instant::now()),
+            screenshot_io: screenshot::Io::default(),
             settings_panel: settings_panel::SettingsPanel::default(),
             settings_panel_io: settings_panel::Io,
             tray: tray::Tray::new(tray_available),
@@ -86,7 +94,7 @@ impl All {
 
     /// The earliest wake time of every feature.
     pub fn next_wake(&self) -> Option<Instant> {
-        None
+        self.screenshot.next_wake()
     }
 }
 
@@ -99,13 +107,21 @@ pub struct Bound<'a> {
 impl Features for Bound<'_> {
     type Msg = Msg;
 
-    fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
+    fn spread(&self, msg: &Msg, now: Instant) -> Option<Vec<Msg>> {
+        let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
         match msg {
-            Msg::Tick | Msg::Quit => Some(Vec::new()),
+            Msg::Tick => Some(
+                due(self.all.screenshot.next_wake())
+                    .then_some(Msg::Screenshot(screenshot::Event::Tick))
+                    .into_iter()
+                    .collect(),
+            ),
+            Msg::Quit => Some(Vec::new()),
             Msg::Appearance(_)
             | Msg::Hotkeys(_)
             | Msg::Notices(_)
             | Msg::Power(_)
+            | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
             | Msg::Tray(_)
             | Msg::Legacy(_) => None,
@@ -142,6 +158,13 @@ impl Features for Bound<'_> {
                 ctx,
                 |command| all.power_io.run(command, shared),
                 Msg::Power,
+            ),
+            Msg::Screenshot(event) => turn.step(
+                &mut all.screenshot,
+                event,
+                ctx,
+                |command| all.screenshot_io.run(command, shared),
+                Msg::Screenshot,
             ),
             Msg::SettingsPanel(event) => turn.step(
                 &mut all.settings_panel,

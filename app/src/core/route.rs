@@ -19,8 +19,12 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Appearance(appearance::Event::LanguageShown),
         ],
         Note::ShowNotice(notice) => vec![Msg::Notices(notices::Event::Show(notice))],
-        // Until the screenshot, the recording and the live move, their actions run in `App`.
+        // Until the preview, the recording and the live move, `App` runs the actions: it tells the
+        // screenshot what they show.
         Note::HotkeyPressed(action) => vec![Msg::Legacy(UserEvent::HotkeyPressed(action))],
+        // Until the event sounds and the preview move, `App` answers these.
+        Note::PlaySound(sound) => vec![Msg::Legacy(UserEvent::PlaySound(sound))],
+        Note::ScreenshotDue => vec![Msg::Legacy(UserEvent::ScreenshotDue)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -56,6 +60,19 @@ mod tests {
         assert!(matches!(
             msgs.as_slice(),
             [Msg::Legacy(UserEvent::HotkeyPressed(hotkeys::Action::Record))]
+        ));
+    }
+
+    #[test]
+    fn the_screenshot_s_asks_reach_the_app() {
+        let sound = audio::sound::Sound::Screenshot;
+        assert!(matches!(
+            route(Note::PlaySound(sound)).as_slice(),
+            [Msg::Legacy(UserEvent::PlaySound(audio::sound::Sound::Screenshot))]
+        ));
+        assert!(matches!(
+            route(Note::ScreenshotDue).as_slice(),
+            [Msg::Legacy(UserEvent::ScreenshotDue)]
         ));
     }
 

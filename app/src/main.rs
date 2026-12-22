@@ -26,7 +26,6 @@ mod recording;
 mod render;
 mod router;
 mod screens;
-mod screenshot;
 mod shadows;
 mod sound;
 mod sounds;

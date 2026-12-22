@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::{appearance, hotkeys, notices, power, settings_panel, tray};
+use crate::features::{appearance, hotkeys, notices, power, screenshot, settings_panel, tray};
 
 pub mod proxy;
 pub mod route;
@@ -122,6 +122,11 @@ pub enum Note {
     /// A hotkey was pressed: its action runs (hotkeys; screenshot FR-012, recording FR-035, direct
     /// link FR-032).
     HotkeyPressed(hotkeys::Action),
+    /// An event sound to play (screenshot FR-010).
+    PlaySound(audio::sound::Sound),
+    /// `--screenshot-every`'s time came (screenshot): a screenshot is asked for as the dock
+    /// button does.
+    ScreenshotDue,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -138,6 +143,7 @@ pub enum Msg {
     Hotkeys(hotkeys::Event),
     Notices(notices::Event),
     Power(power::Event),
+    Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
     Tray(tray::Event),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
@@ -159,6 +165,12 @@ impl From<appearance::Event> for Msg {
 impl From<hotkeys::Event> for Msg {
     fn from(event: hotkeys::Event) -> Self {
         Self::Hotkeys(event)
+    }
+}
+
+impl From<screenshot::Event> for Msg {
+    fn from(event: screenshot::Event) -> Self {
+        Self::Screenshot(event)
     }
 }
 

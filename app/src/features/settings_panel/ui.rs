@@ -6,7 +6,7 @@ use slint::ComponentHandle;
 use super::io::path;
 use super::logic::{Event, Folder, Folders};
 use crate::core::Proxy;
-use crate::screenshot::short_folder;
+use crate::features::screenshot::logic::short_folder;
 use crate::ui::{AppWindow, Prefs};
 
 /// Shows the saved values in the panel's own rows and binds their callbacks (FR-025, FR-029).

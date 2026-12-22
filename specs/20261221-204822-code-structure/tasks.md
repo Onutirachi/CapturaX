@@ -102,7 +102,7 @@ the boundary test passes with a shorter `App` field list after each task.
 - [x] T016 [US2] `hotkeys` in `app/src/features/hotkeys/`: bindings and recorder from
   `app/src/hotkeys.rs` in the logic, actions as an enum sent as `Note`s, `platform::Hotkeys` in
   `io.rs`, the hotkey methods of `app/src/app.rs`
-- [ ] T017 [US2] `screenshot` in `app/src/features/screenshot/`: counters and every-N time pure
+- [x] T017 [US2] `screenshot` in `app/src/features/screenshot/`: counters and every-N time pure
   from `app/src/screenshot.rs`, PNG writing and the worker in `io.rs`, the screenshot methods of
   `app/src/app.rs`; whether a screenshot can be taken during a recording or a live decided from
   facts, tested
