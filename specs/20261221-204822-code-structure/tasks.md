@@ -123,7 +123,7 @@ the boundary test passes with a shorter `App` field list after each task.
   `app/src/latency.rs`, `show_info`; when the info bubbles appear, tested
 - [x] T021 [P] [US2] `backdrop` in `app/src/features/backdrop/`: `Backdrop`, `watermark`,
   `shadow_strength`, `set_ambient`, the wheel accumulator (`shadows.rs` stays: handoff history)
-- [ ] T022 [P] [US2] `view` in `app/src/features/view/`: `app/src/app/view.rs`; publishes who the
+- [x] T022 [P] [US2] `view` in `app/src/features/view/`: `app/src/app/view.rs`; publishes who the
   preview shows
 - [ ] T023 [US2] Router tests for R8 case 2 (device list to the hub before the preview), case 3
   (the preview joining a session handles its event at once, same end state) and the tick part of

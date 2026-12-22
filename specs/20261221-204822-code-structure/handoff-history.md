@@ -159,3 +159,22 @@ Finished sessions moved out of [handoff.md](handoff.md).
 - Accepted differences (same end state, FR-001): the fade-in's end and a display pick show the
   bubbles through a queued note in the same drain instead of at once.
 - Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
+
+## 2026-12-22: step 6, backdrop (T021)
+- T021 `backdrop`: `Backdrop` became `features/backdrop/logic.rs` `Look` (watermark and shadow
+  strength, from `settings::Preview`); the logic saves Background, Watermark, Shadow and the ambient
+  light (slider and wheel, `crate::audio::Wheel` until the preview audio moves) as `Edit`s and
+  shows the look it leaves (`Command::Show`: `video_black`, the ambient button, a redraw). `ui.rs`
+  binds the three settings rows and the ambient button; `SettingChange` lost Background,
+  Watermark, Shadow and Ambient, `UserEvent::AmbientWheel` and `App::ambient_wheel` are gone.
+- The window keeps no copy of the backdrop: its `Draw` reads `Look::from(&ctx.settings.preview)`;
+  `window::Event::Backdrop` and `Window::new`'s backdrop are gone.
+- `app/src/shadows.rs` stays where it is: it makes the raised surfaces' images for Slint's
+  `Theme.surface` (menus, selects, notices), not the video's shadow; it is a generic Slint helper
+  beside `ui.rs` (data-model.md updated).
+- Tests: 4 logic tests (every event and edit, the wheel's notches and clamp, watermark tone,
+  shadow strength); the window's draw test reads the saved backdrop.
+- Accepted differences (same end state, FR-001): a backdrop change reaches the next draw through
+  the settings instead of a queued window event; a Background or Watermark change also sets the
+  ambient button to its saved values (unchanged).
+- Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).

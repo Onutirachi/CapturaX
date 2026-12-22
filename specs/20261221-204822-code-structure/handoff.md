@@ -1,12 +1,12 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T021) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T022) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-2, plan steps 3-5 and T019-T021 are done: eleven features live in `app/src/features/`
+Phases 1-2, plan steps 3-5 and T019-T022 are done: twelve features live in `app/src/features/`
 (`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`, `preview`,
-`bubbles`, `backdrop`),
+`bubbles`, `backdrop`, `view`),
 each with its logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
 Earlier sessions: [handoff-history.md](handoff-history.md).
 
@@ -23,28 +23,44 @@ Earlier sessions: [handoff-history.md](handoff-history.md).
 | 6 preview (T019) | 1297 | 11 |
 | 6 bubbles (T020) | 1307 | 11 |
 | 6 backdrop (T021) | 1311 | 11 |
+| 6 view (T022) | 1320 | 11 |
 
 Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run with the card
 (handoff history). Linux after step 4: handoff history. Linux not checked after steps 5 and 6 (next check T024).
 
 ## Done in the last session (2026-12-22)
 
-- T021 `backdrop`: `Backdrop` became `features/backdrop/logic.rs` `Look` (watermark and shadow
-  strength, from `settings::Preview`); the logic saves Background, Watermark, Shadow and the ambient
-  light (slider and wheel, `crate::audio::Wheel` until the preview audio moves) as `Edit`s and
-  shows the look it leaves (`Command::Show`: `video_black`, the ambient button, a redraw). `ui.rs`
-  binds the three settings rows and the ambient button; `SettingChange` lost Background,
-  Watermark, Shadow and Ambient, `UserEvent::AmbientWheel` and `App::ambient_wheel` are gone.
-- The window keeps no copy of the backdrop: its `Draw` reads `Look::from(&ctx.settings.preview)`;
-  `window::Event::Backdrop` and `Window::new`'s backdrop are gone.
-- `app/src/shadows.rs` stays where it is: it makes the raised surfaces' images for Slint's
-  `Theme.surface` (menus, selects, notices), not the video's shadow; it is a generic Slint helper
-  beside `ui.rs` (data-model.md updated).
-- Tests: 4 logic tests (every event and edit, the wheel's notches and clamp, watermark tone,
-  shadow strength); the window's draw test reads the saved backdrop.
-- Accepted differences (same end state, FR-001): a backdrop change reaches the next draw through
-  the settings instead of a queued window event; a Background or Watermark change also sets the
-  ambient button to its saved values (unchanged).
+- T022 `view`: `app/view.rs` became `features/view/logic.rs` (`View`: who is viewed, the
+  preview's feed, what the bubbles describe of the viewed source). It decides **View in preview**
+  (`can_view`, the last pressed wins, back to preview), the video thread's session, the hub's
+  viewed device (`Command::MarkDevice` through `Shared::sources`), the footers' buttons and the
+  toolbar (`Controls`) and the video area's state message (`State`: the preview's state with its
+  device's name and the waiting rule, or the viewed source's; "Recording continues"). `ui.rs`
+  shows them and names screens (`screen_name`); `io.rs` holds `ViewSink` and the inbox sink.
+- It publishes `Facts::view` (`viewing`, `shown`); `view::logic::shown(facts)` says what the
+  video area shows (the viewed source, else the preview's playing device). The bubbles read it on
+  `bubbles::Event::Show` (no payload now); `Note::InfoDue` routes to them directly.
+  `App::show_info`, `UserEvent::ShowInfo`, `App::new_source_info`, `App::device_viewable` and
+  the `preview_feed`/`viewing` fields are gone.
+- New notes: `NewSource` (→ bubbles) and `StateShown` (→ `UserEvent::StateShown`: `App` shows
+  the audio state and runs `update_power`, until the sound and the power move).
+  `Note::PreviewClosed`/`PreviewOpened` reach the view first (feed), then `App` (sound);
+  `UserEvent::PreviewOpened` lost its feed. The test video hands its feed to the view.
+- `App` keeps thin wrappers (`view_sources`, `start_view`, `end_view`, `toggle_view`,
+  `view_changed`, `show_view`, `show_preview_state`, `device_plays`): it builds the recording's
+  and the live's `Sources` payload for every view event and makes and removes the screens' view
+  taps itself (`view_screen`), since the screen hub and the held screens stay in `App` until
+  step 8. `end_view` removes the tap before the view's `End`, so a release still untaps before
+  it closes the screen.
+- Tests: 10 logic tests (every event; can view; last pressed wins with the device marks; back to
+  preview with the feed kept while viewing; minimized; footers; the preview's state; a closed
+  preview), 2 route tests; the bubbles' tests publish the shown source as the view does.
+- Accepted differences (same end state, FR-001): the bubbles describe the viewed source as
+  reported at the last view event, not read again at each second (every change of it reaches the
+  view through `view_changed`, the language through the state message); a new source reaches
+  the bubbles through a queued note in the same drain; on a start that replaces the other
+  consumer's source, its screen tap goes after the new session is set (the inbox drops frames of
+  another session); the footers, toolbar and state message are set before the new screen tap.
 - Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
 
 ## Decisions
@@ -53,6 +69,10 @@ Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run 
   publishes no shown/focused fact yet (no reader). When the power reads facts (steps 6, 9, 10),
   the window must report shown on every change, or a minimize with no window event (X11) is seen
   late, where today the 1 s tick reads it.
+- The agent (T022): until the recording, the live and the screen source move (steps 8-10), `App`
+  hands the view their sources as a payload with each event (`view::logic::Sources`, as the
+  screenshot's T017 payloads) and makes the screens' view taps around the view's events; the
+  view decides everything else. They become facts and executor commands when those move.
 - The agent (T021): the window's draw reads the backdrop from the settings, not from a fact (the
   T018 plan): the settings are its only source and are saved before the next event, so there is
   no copy, and no wrong first frame while the facts are still empty before the first `handle`.
@@ -95,9 +115,7 @@ Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run 
 
 ## Next step
 
-Plan step 6: T022 `view` (with the preview state message from
-`App::show_preview_state`; the view publishes what the video area shows, the bubbles read it on
-`InfoDue` themselves, and `App::show_info` and `UserEvent::ShowInfo` go), T023 router tests (R8 cases 2, 3 and the tick part of 7), then the Linux check
-T024 (card still on the Linux PC; include a run that hides the window in the tray and shows
-it again under Wayland, the T018 destroy and reopen path). Ask the maintainer
-for a go before any foreground run.
+Plan step 6: T023 router tests (R8 cases 2, 3 and the tick part of 7), then the Linux check T024
+(card still on the Linux PC; include a run that hides the window in the tray and shows it again
+under Wayland, the T018 destroy and reopen path, and a recording with **View in preview** and
+**Back to preview** for the moved view). Ask the maintainer for a go before any foreground run.
