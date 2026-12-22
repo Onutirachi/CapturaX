@@ -1,7 +1,6 @@
 //! CapturaX: watch and hear capture cards with the lowest possible latency.
 
 mod app;
-mod audio;
 mod cli;
 #[expect(
     dead_code,

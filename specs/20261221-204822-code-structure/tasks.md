@@ -134,10 +134,10 @@ the boundary test passes with a shorter `App` field list after each task.
 
 - [x] T025 [US2] `app/src/services/audio.rs`: the audio platform monitor and bridge out of
   `app/src/sound.rs`, given to executors through `Shared` (decision: handoff, T025)
-- [ ] T026 [US2] `preview_audio` in `app/src/features/preview_audio/`: `AudioController` from
+- [x] T026 [US2] `preview_audio` in `app/src/features/preview_audio/`: `AudioController` from
   `app/src/audio.rs`, the preview part of `app/src/sound.rs`, `show_audio`, `audio_picked`,
   `exclusive_changed`, `set_volume`; publishes its output; R8 case 5 test (pick saved, then the
-  event that uses it)
+  event that uses it) (decisions: handoff, T026)
 - [ ] T027 [P] [US2] `inputs` in `app/src/features/inputs/`: `InputHub` from `app/src/inputs.rs`,
   the inputs part of `app/src/sound.rs`, `app/src/sound/tap.rs` in `io.rs`
 - [ ] T028 [P] [US2] `sounds` in `app/src/features/sounds/`: `Router` and `Queue` from

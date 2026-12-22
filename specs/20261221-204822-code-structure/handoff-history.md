@@ -243,3 +243,14 @@ Finished sessions moved out of [handoff.md](handoff.md).
     1920x1080@60, 3 AAC tracks, 54.7 s, copied in 175 ms) and the Saved notice.
   - No warning or error of ours in the log. Settings, the virtual camera and the test file were
     removed after the run (helpers: `~/capx/t024.sh` on the Linux PC).
+
+## 2026-12-22: step 7, audio service (T025)
+
+- T025 (`eeeebbd`): `app/src/services/audio.rs` (`Audio`: the monitor, the preview's `Feed`, the
+  sessions closing, `CLOSE_WAIT`, the quit wait; `Feed`, `Closed`, `Closing` with their tests).
+  `App` owns it and lends it through `Shared::audio`; `Sound` took it as a parameter until
+  T026-T028. 1324 passed, 11 ignored.
+- Decision: the service keeps one closing list; an apps capture (`ClosingKind::Apps`) holds no
+  device, so it never holds a new preview session back (`Audio::held`), only the quit waits for
+  it, as before with its own list. The preview's `Feed` lives in the service, not in the session:
+  the inputs route taps to it and the sounds mix their voice over it.

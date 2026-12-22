@@ -22,7 +22,7 @@ use crate::features::hotkeys;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
 use crate::features::window::{self, logic::Action, logic::Showing};
-use crate::features::{backdrop, bubbles, view};
+use crate::features::{backdrop, bubbles, preview_audio, view};
 use crate::panel_common::Panel;
 use crate::present_log::{self, Event as LogEvent};
 use crate::recording;
@@ -98,11 +98,12 @@ pub enum UserEvent {
     },
     /// The video thread's summary of the last second (FR-016).
     Second(crate::stats::Summary),
-    /// The view showed the video area's state message: the audio state and the screens-on rule
-    /// follow (until the sound and the power move).
+    /// The view showed the video area's state message: the screens-on rule follows (until the
+    /// power moves).
     StateShown,
-    /// The audio monitor's and audio session's events.
-    Audio(crate::audio::Event),
+    /// What the preview audio publishes changed: the Stream panel's Audio list follows (until the
+    /// live's panel moves).
+    PreviewAudioChanged,
     /// An event of the sound player's output-only session (screenshot research R10).
     SoundSession(platform::audio::SessionEvent),
     /// An event of a recording's capture stream (recording research R12).
@@ -121,15 +122,6 @@ pub enum UserEvent {
     ScreenshotDue,
     /// A hotkey's action (screenshot FR-012), until the features it runs move.
     HotkeyPressed(hotkeys::Action),
-    /// The wheel over the volume button, in logical pixels (preview audio FR-011).
-    VolumeWheel(f32),
-    /// A row of the Audio menu, by index (preview audio FR-008, FR-009).
-    AudioPicked(i32),
-    /// An endpoint's Exclusive box in the settings panel (preview audio FR-014).
-    Exclusive {
-        id: String,
-        on: bool,
-    },
     /// The Record panel's Start and Stop (recording FR-003).
     RecordUi(RecordUi),
     /// The Record panel's Audio category (recording FR-016).
@@ -199,17 +191,6 @@ pub enum UserEvent {
     },
     /// The STUN lookup's answer (direct link FR-013).
     Stun(Option<std::net::Ipv4Addr>),
-    /// The preview let its session go or takes another (preview): the video area and the sound,
-    /// until the view and the sound move.
-    PreviewClosed {
-        session: Option<u64>,
-        sound: bool,
-    },
-    /// The hub gave the preview its session: the sound follows (the view took its frames).
-    PreviewOpened {
-        session: u64,
-        device: capture::Device,
-    },
     /// The preview joined a running session: what it reported before reaches its listeners.
     PreviewJoined {
         number: u64,
@@ -223,17 +204,6 @@ pub enum UserEvent {
     MenusPicked,
 }
 
-/// The Audio select's menu and value last shown, whose rows the picks index.
-#[derive(Debug, PartialEq)]
-struct AudioMenus {
-    menu: Vec<crate::audio::Item>,
-    value: Option<crate::audio::Label>,
-    /// The state's tag before the value.
-    tag: Option<crate::audio::StateTag>,
-    /// The settings panel's Audio category: the inputs and the outputs.
-    endpoints: (Vec<crate::audio::ExclusiveRow>, Vec<crate::audio::ExclusiveRow>),
-}
-
 /// A change made in the settings panel.
 #[derive(Debug, Clone)]
 pub enum SettingChange {
@@ -242,11 +212,6 @@ pub enum SettingChange {
     RecordingDisplay(settings::RecordingDisplay),
     /// The live bubble's display (direct link FR-038).
     LiveDisplay(settings::LiveDisplay),
-    /// The preview's volume (0–100) and mute, from the volume button (preview audio FR-011).
-    Volume {
-        level: u8,
-        muted: bool,
-    },
     /// The Record panel's category, opened next time (recording FR-002).
     RecordCategory(settings::RecordCategory),
     /// The Stream panel's category, opened next time (direct link FR-003).
@@ -279,7 +244,6 @@ pub struct App {
     video_started: bool,
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
-    audio_menus: Option<AudioMenus>,
     /// The Record panel's device rows last shown, whose picks index them (recording FR-007).
     record_devices: Option<Vec<crate::record_panel::DeviceRow>>,
     /// The Record panel's Audio category last shown, whose picks index it (recording FR-016).
@@ -292,8 +256,6 @@ pub struct App {
     stream_rows: stream_rows::StreamRows,
     /// The next tick.
     tick_at: Instant,
-    /// When microphone access is read next while the audio input is Blocked.
-    audio_access_at: Instant,
     /// The capture sessions, shared by the preview, the recording and the live (recording research
     /// R1); lent to the executors through `features::Shared`.
     sources: crate::sources::Hub<crate::sources::Sessions>,
@@ -301,13 +263,12 @@ pub struct App {
     screens: screen_source::ScreenHub,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
     instance: Option<platform::Serving>,
-    /// The preview's sound; None with `--no-audio` or the test video.
+    /// The recording's inputs and the event sounds (until T027, T028); None with `--no-audio` or the
+    /// test video. Lent to the preview audio's executor through `features::Shared`.
     sound: Option<Sound>,
     /// The audio platform's shared part (the monitor, the preview's bridge, the sessions closing);
     /// lent to the executors through `features::Shared`.
     audio: crate::services::audio::Audio,
-    /// The wheel's moves over the volume button not yet a whole notch.
-    volume_wheel: crate::audio::Wheel,
     /// The recording, its recorder, encoders and copies (recording T020).
     recordings: recorder::Recordings,
     /// The live (direct link T026).
@@ -337,10 +298,17 @@ impl App {
     ) -> Self {
         let tray_available = tray::available();
         let preview_hidden = store.get().preview.hidden;
-        let features = features::All::new(&ui, tray_available, options.screenshot_every, preview_hidden);
+        let features = features::All::new(
+            &ui,
+            tray_available,
+            options.screenshot_every,
+            preview_hidden,
+            options.audio(),
+            options.stats,
+        );
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
-        let sound = options.audio().then(|| Sound::new(proxy.clone(), options.stats));
+        let sound = options.audio().then(|| Sound::new(proxy.clone()));
         let send = move |event: UserEvent| {
             let _ = proxy.send_event(event);
         };
@@ -370,23 +338,6 @@ impl App {
                 crate::live::bubble_display(index),
             )));
         });
-        // The saved volume shows at start; the session's bridge reads it when it opens.
-        let audio = &store.get().audio;
-        ui.app.set_volume(i32::from(audio.volume));
-        ui.app.set_muted(audio.muted);
-        ui.app
-            .set_volume_icon(crate::audio::icon_name(audio.volume, audio.muted).into());
-        let on = send.clone();
-        ui.app.on_volume_changed(move |level, muted| {
-            on(UserEvent::Setting(SettingChange::Volume {
-                level: level.clamp(0, 100) as u8,
-                muted,
-            }));
-        });
-        let on = send.clone();
-        ui.app.on_volume_wheel(move |delta| on(UserEvent::VolumeWheel(delta)));
-        let on = send.clone();
-        ui.app.on_audio_picked(move |index| on(UserEvent::AudioPicked(index)));
         let on = send.clone();
         bind_record(&ui, &store, on);
         let on = send.clone();
@@ -401,6 +352,7 @@ impl App {
         preview::ui::bind(&ui.app, &sender);
         bubbles::ui::bind(&ui.app, &sender, &settings);
         backdrop::ui::bind(&ui.app, &sender, &settings);
+        preview_audio::ui::bind(&ui.app, &sender, &settings);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -429,20 +381,17 @@ impl App {
             inbox,
             video_started: false,
             test_video: None,
-            audio_menus: None,
             record_devices: None,
             stream_rows: stream_rows::StreamRows::default(),
             record_audio: None,
             record_quality: None,
             record_apps: record_audio::RecordApps::default(),
             tick_at: Instant::now(),
-            audio_access_at: Instant::now(),
             screens: crate::screens::Hub::new(screen_sessions::ScreenSessions::new(sender.clone(), sources.numbers())),
             sources,
             instance,
             sound,
             audio: crate::services::audio::Audio::default(),
-            volume_wheel: crate::audio::Wheel::default(),
             recordings: Default::default(),
             lives: Default::default(),
             access: Default::default(),
@@ -462,8 +411,8 @@ impl App {
         self.router.queue(features::tray::Event::Activity(activity).into());
     }
 
-    /// The main loop's tick: the recording's and the live's footers, the screens-on rule, and
-    /// microphone access while the audio input is Blocked. The preview has its own wake.
+    /// The main loop's tick: the recording's and the live's footers and the screens-on rule. The
+    /// preview and the preview audio have their own wakes.
     fn tick(&mut self, now: Instant) {
         self.tick_at = now + TICK;
         // The footer's time and size; a quit gives up waiting for the file (recording T020).
@@ -471,15 +420,6 @@ impl App {
         // The live's footer time (direct link T026).
         self.live_event(crate::live::Event::Tick);
         self.update_power();
-        // The audio input is Blocked: microphone access is read (preview audio data-model.md).
-        if let Some(sound) = &mut self.sound
-            && sound.controller().watches_access()
-            && now >= self.audio_access_at
-        {
-            self.audio_access_at = now + preview::logic::RELIST_EVERY;
-            sound.handle(crate::audio::Event::AccessCheck, &mut self.audio, &self.store.get());
-            self.show_audio();
-        }
     }
 
     /// Tells the screens-on rule what the app shows and runs now (device preview FR-035, hardening
@@ -510,10 +450,8 @@ impl App {
     /// for the preview's device (recording FR-015, direct link FR-004).
     fn preview_changed(&mut self) {
         let chosen = self.router.facts().preview.hidden_device().cloned();
-        if let Some(sound) = &mut self.sound {
-            sound.video_chosen(chosen.as_ref(), &mut self.audio, &self.store.get());
-        }
-        self.show_audio();
+        // The Audio select shows its choices (preview extras FR-010a).
+        self.handle_now(preview_audio::Event::VideoChosen(chosen).into());
         self.show_record_audio();
         self.show_record_devices();
         self.show_view();
@@ -586,158 +524,13 @@ impl App {
     /// the preview shows again itself, and after a language change): a select marks the row picked
     /// itself, which the choices may not follow.
     fn reset_menus(&mut self) {
-        self.audio_menus = None;
+        self.handle_now(preview_audio::Event::MenusReset.into());
         self.record_devices = None;
         self.record_audio = None;
         self.record_quality = None;
         self.stream_rows = stream_rows::StreamRows::default();
         self.show_stream_audio();
         self.preview_changed();
-    }
-
-    /// Shows the Audio select's menu and value when they changed (an
-    /// audio device came or left, the default output changed, a video device opened or closed, a
-    /// choice changed). The select's row is the input in use: none without a video device, so its
-    /// value stays empty then.
-    fn show_audio(&mut self) {
-        // The live's Audio list takes the preview's input the first time one plays (US1 #1).
-        self.show_stream_audio();
-        let menus = {
-            let Some(sound) = &self.sound else {
-                return;
-            };
-            let settings = self.store.get();
-            let controller = sound.controller();
-            let mut menu = controller.menu(&settings);
-            let mut tag = controller.tag();
-            // A video state shows in the video area: the audio says nothing of it (FR-018), also
-            // when its input left a moment before the video did.
-            if !matches!(
-                self.router.facts().preview.state(),
-                PreviewState::Opening(_) | PreviewState::Playing | PreviewState::NoSignal(_)
-            ) {
-                use crate::audio::Label;
-                menu.retain(|i| !matches!(i.text, Label::Notice(_) | Label::Action(_)));
-                tag = None;
-            }
-            AudioMenus {
-                menu,
-                value: controller.value(&settings),
-                tag,
-                endpoints: controller.exclusive_rows(&settings),
-            }
-        };
-        if self.audio_menus.as_ref() == Some(&menus) {
-            return;
-        }
-        let app = &self.ui.app;
-        let texts = Texts::get(app);
-        let model = |items: &[crate::audio::Item]| {
-            let rows: Vec<MenuItem> = crate::ui::audio_items(items, &texts);
-            slint::ModelRc::new(slint::VecModel::from(rows))
-        };
-        let current = menus
-            .menu
-            .iter()
-            .position(|i| i.current && matches!(i.pick, Some(crate::audio::Pick::Input(_))))
-            .map_or(-1, |i| i32::try_from(i).unwrap_or(-1));
-        app.set_audio_current(current);
-        app.set_audio_items(model(&menus.menu));
-        app.set_audio_value(
-            menus
-                .value
-                .as_ref()
-                .map_or_else(Default::default, |label| crate::ui::audio_label(label, &texts)),
-        );
-        app.set_audio_off(menus.value == Some(crate::audio::Label::NoAudio));
-        let (tag, tag_kind) = crate::ui::audio_tag(menus.tag, &texts);
-        app.set_audio_tag(tag);
-        app.set_audio_tag_kind(tag_kind.into());
-        let prefs = app.global::<Prefs>();
-        crate::ui::sync_rows(
-            &prefs.get_audio_inputs(),
-            crate::ui::endpoint_rows(&menus.endpoints.0),
-            |m| prefs.set_audio_inputs(m),
-        );
-        crate::ui::sync_rows(
-            &prefs.get_audio_outputs(),
-            crate::ui::endpoint_rows(&menus.endpoints.1),
-            |m| prefs.set_audio_outputs(m),
-        );
-        self.audio_menus = Some(menus);
-        self.request_redraw();
-    }
-
-    /// Stores an Audio menu pick and hands it to the sound (FR-008, FR-009): the input choice per
-    /// video device (`[devices."<id>"] audio`), the output for the app (`[audio] output`).
-    fn audio_picked(&mut self, index: i32) {
-        let pick = self
-            .audio_menus
-            .as_ref()
-            .and_then(|menus| menus.menu.get(usize::try_from(index).ok()?)?.pick.clone());
-        let Some(sound) = &mut self.sound else {
-            return;
-        };
-        let event = match pick {
-            Some(crate::audio::Pick::Input(choice)) => {
-                let Some(video) = sound.controller().video().cloned() else {
-                    log::warn!("audio menu: input {choice} picked without a video device");
-                    return;
-                };
-                log::info!("audio input {choice} chosen for {}", video.id);
-                let name = match &choice {
-                    ::audio::choice::AudioChoice::Input(id) => {
-                        sound.controller().known_name(id).map(|n| (id.clone(), n.to_string()))
-                    }
-                    _ => None,
-                };
-                self.store.update(|s| {
-                    s.touch_device(&video.id, &video.base_name).audio = choice.to_string();
-                    if let Some((id, name)) = &name {
-                        s.touch_audio_device(id, name);
-                    }
-                });
-                crate::audio::Event::Input(choice)
-            }
-            Some(crate::audio::Pick::Output(choice)) => {
-                log::info!("audio output {choice} chosen");
-                let name = match &choice {
-                    ::audio::choice::OutputChoice::Device(id) => {
-                        sound.controller().known_name(id).map(|n| (id.clone(), n.to_string()))
-                    }
-                    _ => None,
-                };
-                self.store.update(|s| {
-                    s.audio.output = choice.to_string();
-                    if let Some((id, name)) = &name {
-                        s.touch_audio_device(id, name);
-                    }
-                });
-                crate::audio::Event::Output(choice)
-            }
-            Some(crate::audio::Pick::Action(crate::audio::Action::TryAgain)) => crate::audio::Event::TryAgain,
-            Some(crate::audio::Pick::Action(crate::audio::Action::OpenPrivacy)) => {
-                platform::open_privacy(platform::Capability::Microphone);
-                return;
-            }
-            None => {
-                log::warn!("audio menu: row {index} picks nothing");
-                return;
-            }
-        };
-        sound.handle(event, &mut self.audio, &self.store.get());
-    }
-
-    /// Stores an endpoint's Exclusive box (`[audio_devices."<id>"] exclusive`, FR-014) and hands
-    /// it to the sound, which reopens the side playing on it (FR-005).
-    fn exclusive_changed(&mut self, id: String, on: bool) {
-        let Some(sound) = &mut self.sound else {
-            return;
-        };
-        log::info!("audio endpoint {id} exclusive {on}");
-        let name = sound.controller().known_name(&id).unwrap_or(&id).to_string();
-        self.store.update(|s| s.touch_audio_device(&id, &name).exclusive = on);
-        sound.handle(crate::audio::Event::Exclusive(id), &mut self.audio, &self.store.get());
     }
 
     /// Tells the user of an event, a device joining or leaving (FR-027) or a screenshot's outcome
@@ -893,30 +686,14 @@ impl App {
         self.handle_now(view::Event::ShowState(self.view_sources()).into());
     }
 
-    /// The view showed the video area's state (`Note::StateShown`): the audio state hides behind a
-    /// video state (FR-018), and the screens-on rule reads what shows.
-    fn state_shown(&mut self) {
-        self.show_audio();
-        self.update_power();
-    }
-
-    /// The preview let its session go, or takes another (`Note::PreviewClosed`, after the view let
-    /// its frames go): the sound of `session` closes with it when `sound` (not when the same device
-    /// opens again at once, where the next open hands the sound on; FR-018).
-    fn preview_closed(&mut self, session: Option<u64>, sound: bool) {
-        if sound && let (Some(session), Some(player)) = (session, &mut self.sound) {
-            player.video_closed(session, &mut self.audio, &self.store.get());
-        }
-        self.show_audio();
-    }
-
-    /// The hub gave the preview its session (`Note::PreviewOpened`, after the view took its
-    /// frames): the sound opens the device's input (FR-018).
-    fn preview_opened(&mut self, session: u64, device: &capture::Device) {
+    /// Plays an event sound on the output the preview audio chose for it (screenshot FR-010),
+    /// until the event sounds move (T028).
+    pub(super) fn play_sound(&mut self, effect: ::audio::sound::Sound) {
+        let fact = Arc::clone(&self.router.facts().preview_audio);
         if let Some(sound) = &mut self.sound {
-            sound.video_opened(session, device, &mut self.audio, &self.store.get());
+            let output = fact.sound_output().map(str::to_string);
+            sound.play(effect, output, fact.output(), &mut self.audio);
         }
-        self.show_audio();
     }
 
     /// The preview joined a session that was already open (kept by the recording): it gets the
@@ -1036,25 +813,6 @@ impl App {
         }
     }
 
-    /// Keeps the preview's volume (FR-012), shows its icon and gives the open bridge its gain at
-    /// once, without reopening anything (FR-011).
-    fn set_volume(&mut self, level: u8, muted: bool) {
-        self.store.update(|s| {
-            s.audio.volume = level;
-            s.audio.muted = muted;
-        });
-        self.ui
-            .app
-            .set_volume_icon(crate::audio::icon_name(level, muted).into());
-        if let Some(sound) = &mut self.sound {
-            sound.handle(
-                crate::audio::Event::Volume { level, muted },
-                &mut self.audio,
-                &self.store.get(),
-            );
-        }
-    }
-
     /// Creates the window, hidden, at the saved placement and starts its video thread (plan.md,
     /// start sequence step 5). On failure the loop exits with its exit code and None returns.
     fn open_window(&mut self, event_loop: &ActiveEventLoop) -> Option<Arc<Window>> {
@@ -1077,9 +835,8 @@ impl App {
             present: self.options.present,
         };
         let first = (!self.video_started).then_some(self.process_start);
-        if let Some(sound) = &mut self.sound {
-            sound.stats_origin(Instant::now());
-        }
+        // The `[audio]` line's `t` counts from here, as the `[loop]` line's.
+        self.handle_now(preview_audio::Event::VideoStarted.into());
         let proxy = self.proxy.clone();
         let on_second = Box::new(move |summary| {
             let _ = proxy.send_event(UserEvent::Second(summary));
@@ -1114,12 +871,6 @@ impl App {
 /// (FR-025, FR-029).
 fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
     let prefs = ui.app.global::<Prefs>();
-    // Exclusive mode is Windows only (preview audio FR-014, FR-016).
-    prefs.set_exclusive_available(platform::IS_WINDOWS);
-    let on = send.clone();
-    prefs.on_exclusive_changed(move |id, v| {
-        on(UserEvent::Exclusive { id: id.into(), on: v });
-    });
     // Preview (F58): the segments' order is the enums' order.
     let preview = store.get().preview;
     prefs.set_presentation(match preview.presentation {
@@ -1403,6 +1154,7 @@ impl App {
             stats: self.options.stats,
             sources: &mut self.sources,
             audio: &mut self.audio,
+            sound: self.sound.as_mut(),
         };
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
@@ -1526,7 +1278,6 @@ impl App {
                     self.store.update(|s| s.overlay.live = display);
                     self.show_live();
                 }
-                SettingChange::Volume { level, muted } => self.set_volume(level, muted),
                 SettingChange::RecordCategory(category) => {
                     self.store.update(|s| s.recording.category = category);
                     self.show_record_quality();
@@ -1583,15 +1334,12 @@ impl App {
             }
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::Session { session, event } => self.session_event(session, event),
-            UserEvent::Audio(event) => {
-                if let Some(sound) = &mut self.sound {
-                    sound.handle(event, &mut self.audio, &self.store.get());
-                }
-                self.show_audio();
-            }
+            // A closed session may let a queued preview session open.
             UserEvent::SoundSession(event) => {
+                let format = self.router.facts().preview_audio.output();
                 if let Some(sound) = &mut self.sound {
-                    sound.sound_session(event, &mut self.audio);
+                    sound.sound_session(event, format, &mut self.audio);
+                    self.router.queue(preview_audio::Event::Released.into());
                 }
             }
             UserEvent::AppsCapture { tap, event } => {
@@ -1602,37 +1350,11 @@ impl App {
             UserEvent::Capture { number, event } => {
                 if let Some(sound) = &mut self.sound {
                     sound.capture_event(number, event, &mut self.audio);
+                    self.router.queue(preview_audio::Event::Released.into());
                 }
-            }
-            // A select marks the row picked itself: the menus are shown again from the choices.
-            UserEvent::AudioPicked(index) => {
-                self.audio_picked(index);
-                self.audio_menus = None;
-                self.show_audio();
-            }
-            // The box shows the saved value (it does not flip itself).
-            UserEvent::Exclusive { id, on } => {
-                self.exclusive_changed(id, on);
-                self.audio_menus = None;
-                self.show_audio();
             }
             UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
-            // The level moves and the sound plays again, as with the slider.
-            UserEvent::VolumeWheel(delta) => {
-                let notches = self.volume_wheel.notches(delta);
-                let level = self.store.get().audio.volume;
-                let moved = ::audio::volume::wheel(level, notches);
-                if notches != 0 {
-                    self.ui.app.set_volume(i32::from(moved));
-                    self.ui.app.set_muted(false);
-                    self.set_volume(moved, false);
-                }
-            }
-            UserEvent::PlaySound(sound) => {
-                if let Some(player) = &mut self.sound {
-                    player.play(sound, &mut self.audio, &self.store.get());
-                }
-            }
+            UserEvent::PlaySound(sound) => self.play_sound(sound),
             UserEvent::ScreenshotDue => self.request_screenshot(),
             // The bubbles show after the window read its monitor's refresh, while unknown: the
             // window's answer is queued before the bubbles' show.
@@ -1640,9 +1362,9 @@ impl App {
                 self.handle_now(window::Event::MonitorCheck.into());
                 self.handle_now(bubbles::Event::Second(summary).into());
             }
-            UserEvent::StateShown => self.state_shown(),
-            UserEvent::PreviewClosed { session, sound } => self.preview_closed(session, sound),
-            UserEvent::PreviewOpened { session, device } => self.preview_opened(session, &device),
+            // The preview audio heard it first (FR-018); the screens-on rule reads what shows.
+            UserEvent::StateShown => self.update_power(),
+            UserEvent::PreviewAudioChanged => self.show_stream_audio(),
             UserEvent::PreviewJoined { number, seen } => self.joined(number, seen),
             // The bubbles heard it first and wait for the video's fade-in (preview extras FR-017).
             UserEvent::PreviewState => self.show_preview_state(),
@@ -1702,9 +1424,7 @@ impl ApplicationHandler<Msg> for App {
             // (preview extras FR-011).
             self.dispatch(event_loop, preview::Event::Started.into());
             // After the video monitor (plan "Startup and quit").
-            if self.sound.is_some() {
-                self.audio.start(&self.proxy);
-            }
+            self.dispatch(event_loop, preview_audio::Event::Started.into());
         }
         // The test video plays at once; else the video area waits as when opening until the
         // monitor's first list (main.slint's initial state).
@@ -1918,20 +1638,12 @@ impl ApplicationHandler<Msg> for App {
             event_loop.exit();
             return;
         }
+        // The event sounds' and the recording inputs' timers, until they move (T027, T028).
+        let format = self.router.facts().preview_audio.output();
         if let Some(sound) = &mut self.sound {
-            sound.print_stats(now, &self.audio);
-            sound.open_queued(now, &mut self.audio);
-            sound.tick_sounds(now, &mut self.audio);
+            sound.tick_sounds(now, format, &mut self.audio);
             sound.tick_inputs(now, &mut self.audio);
-            for at in [
-                sound.next_stats(),
-                sound.next_open(&self.audio),
-                sound.next_sounds(),
-                sound.next_inputs(),
-            ]
-            .into_iter()
-            .flatten()
-            {
+            for at in [sound.next_sounds(), sound.next_inputs()].into_iter().flatten() {
                 wake = Some(wake.map_or(at, |w| w.min(at)));
             }
         }
@@ -1952,9 +1664,8 @@ impl ApplicationHandler<Msg> for App {
         self.drop_panel_cast();
         self.screens.close_all();
         self.sources.close_all();
-        if let Some(sound) = &mut self.sound {
-            sound.quit(&mut self.audio);
-        }
+        // Every audio session and capture closes, at most `CLOSE_WAIT` (research R9).
+        self.dispatch(event_loop, preview_audio::Event::Exiting.into());
         if let Some((test_video, _timers)) = self.test_video.take() {
             test_video.close();
         }

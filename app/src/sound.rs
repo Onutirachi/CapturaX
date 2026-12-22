@@ -1,70 +1,24 @@
-//! Runs the preview audio's commands (plan "Startup and quit", research R9): the preview's platform
-//! session, opened on the shared audio service ([`crate::services::audio`]: the monitor, the
-//! bridge and the sessions closing). The decisions are [`AudioController`]'s; this module only
-//! carries them out. A session asked to open while an older one is still closing is queued until
-//! that one's `Closed` (at most [`CLOSE_WAIT`]), so a device the older one held exclusive is free
-//! (data-model.md "Audio session").
-//!
-//! It also runs the recording's audio inputs (recording data-model.md "Audio routing"): the
-//! [`InputHub`]'s capture streams and routes, System's and the apps' captures, and the recording
-//! taps ([`tap`]).
+//! What is left of the sound until its split ends (plan step 7, T027-T028): the recording's audio
+//! inputs (recording data-model.md "Audio routing": the [`InputHub`]'s capture streams and
+//! routes, System's and the apps' captures, and the recording taps, [`tap`]) and the app's event
+//! sounds, played on the preview's output. The preview audio's executor
+//! ([`crate::features::preview_audio::io`]) tells it at once what they hear of the preview's
+//! session; `App` runs the rest.
 
 pub(crate) mod tap;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ::audio::resample;
-use platform::audio::{
-    Capture, CaptureEvent, CaptureSamples, CaptureTarget, Format, Samples, Session, SessionEvent, SessionRequest, Side,
-};
+use platform::audio::{AudioEvent, Capture, CaptureEvent, CaptureSamples, CaptureTarget, Format, SessionEvent};
 
 use crate::app::UserEvent;
-use crate::audio::{AudioController, Command, Event, VideoDevice};
 use crate::inputs::{self, InputHub, Route, TapId};
-use crate::services::audio::{Audio, CLOSE_WAIT, Closed, Closing, ClosingKind, Feed};
+use crate::services::audio::{Audio, Closed, Closing, ClosingKind};
 use crate::sounds::{PreviewFeed, PreviewOutput, Sounds};
-use crate::stats::AudioSide;
 use tap::{RecordTap, TapSender, Taps};
-
-/// The open platform session (its feed is the audio service's preview feed).
-struct Open {
-    number: u64,
-    session: Session,
-    closed: Arc<Closed>,
-    /// The endpoints asked for (None: the system default output), as the last open or reopen said.
-    input_id: String,
-    output_id: Option<String>,
-    /// Each side as its last `Opened` said, for the `[audio-source]` line.
-    input: Option<AudioSide>,
-    output: Option<AudioSide>,
-}
-
-/// A session waiting for the older ones to close, with what was asked of it meanwhile.
-#[derive(Debug, Clone, PartialEq)]
-struct Queued {
-    request: SessionRequest,
-    gain: f32,
-}
-
-impl Queued {
-    /// Applies a reopen or a gain asked while queued (an open or a close replaces or drops it).
-    fn apply(&mut self, command: &Command) {
-        match command {
-            Command::ReopenInput { input, exclusive } => {
-                self.request.input = Some(input.clone());
-                self.request.input_exclusive = *exclusive;
-            }
-            Command::ReopenOutput { output, exclusive } => {
-                self.request.output.clone_from(output);
-                self.request.output_exclusive = *exclusive;
-            }
-            Command::SetGain(gain) => self.gain = *gain,
-            Command::Open(_) | Command::Close => {}
-        }
-    }
-}
 
 /// A capture stream's samples, handed to the taps routed to it.
 #[derive(Default)]
@@ -98,25 +52,10 @@ struct OpenCapture {
     closed: Arc<Closed>,
 }
 
-/// The `--stats` lines' clock (contracts/stats.md).
-struct StatsClock {
-    /// Where `t` counts from: the video thread's start, so `[audio] t` matches `[loop] t`.
-    origin: Instant,
-    /// When the next `[audio]` line is due; None while no session is open.
-    next: Option<Instant>,
-}
-
-/// The preview's sound in the app: the controller and the open session.
+/// The recording's inputs and the app's event sounds.
 pub struct Sound {
-    controller: AudioController,
-    open: Option<Open>,
     /// The app's event sounds, played on the preview's output.
     sounds: Sounds,
-    /// The session that opens once no older one holds it back ([`Audio::held`]) or they have
-    /// waited [`CLOSE_WAIT`].
-    queued: Option<Queued>,
-    /// Some with `--stats`.
-    stats: Option<StatsClock>,
     /// The recording's inputs (data-model.md "Audio routing"): the hub, its capture streams by
     /// number and the taps.
     inputs: InputHub,
@@ -127,18 +66,17 @@ pub struct Sound {
     proxy: crate::core::Proxy,
 }
 
+/// The preview session's output as the sound player plays on it: the preview's feed, once its
+/// output opened in `format` (the preview audio's fact).
+fn preview_feed(format: Option<resample::Format>, audio: &Audio) -> PreviewFeed<'_> {
+    let format = format?;
+    audio.preview().map(|feed| (&**feed, Some(format)))
+}
+
 impl Sound {
-    /// `stats`: print the `--stats` lines.
-    pub fn new(proxy: crate::core::Proxy, stats: bool) -> Self {
+    pub fn new(proxy: crate::core::Proxy) -> Self {
         Self {
-            controller: AudioController::new(),
-            open: None,
             sounds: Sounds::new(proxy.clone()),
-            queued: None,
-            stats: stats.then(|| StatsClock {
-                origin: Instant::now(),
-                next: None,
-            }),
             inputs: InputHub::new(),
             captures: HashMap::new(),
             taps: HashMap::new(),
@@ -147,222 +85,76 @@ impl Sound {
         }
     }
 
-    /// What the Audio select shows (its menu, value and the open video device).
-    pub fn controller(&self) -> &AudioController {
-        &self.controller
+    /// The audio monitor's event: the inputs' capture streams follow their endpoints.
+    pub fn monitor(&mut self, event: &AudioEvent, audio: &mut Audio) {
+        let commands = self.inputs.monitor(event, Instant::now());
+        self.run_inputs(commands, audio);
     }
 
-    /// The video thread started at `origin`: the `[audio]` line's `t` counts from there, as the
-    /// `[loop]` line's.
-    pub fn stats_origin(&mut self, origin: Instant) {
-        if let Some(clock) = &mut self.stats {
-            clock.origin = origin;
-        }
+    /// Preview session `number` reported `Closed`: the inputs waiting for its device go on.
+    pub fn session_closed(&mut self, number: u64, audio: &mut Audio) {
+        let commands = self.inputs.session_closed(number, Instant::now());
+        self.run_inputs(commands, audio);
     }
 
-    /// When the next `[audio]` line is due (`--stats` and a session open).
-    pub fn next_stats(&self) -> Option<Instant> {
-        self.stats.as_ref().and_then(|clock| clock.next)
+    /// The preview session's input `input_id` opened: taps on it may route to it.
+    pub fn preview_live(&mut self, input_id: &str, audio: &mut Audio) {
+        let commands = self.inputs.preview_live(input_id, Instant::now());
+        self.run_inputs(commands, audio);
     }
 
-    /// Prints the `[audio]` line once its second has passed, with what the bridge did in it
-    /// (`wait_ms=-/-` while no bridge plays).
-    pub fn print_stats(&mut self, now: Instant, audio: &Audio) {
-        let (Some(clock), Some(_)) = (&mut self.stats, &self.open) else {
-            return;
-        };
-        if clock.next.is_none_or(|next| now < next) {
-            return;
-        }
-        clock.next = Some(now + Duration::from_secs(1));
-        let t = now.saturating_duration_since(clock.origin).as_secs();
-        let stats = audio
-            .preview()
-            .and_then(|feed| feed.current())
-            .map(|bridge| bridge.take_stats());
-        crate::render::print_stats(&crate::stats::audio_line(t, stats));
+    /// The preview session's input failed.
+    pub fn preview_lost(&mut self, audio: &mut Audio) {
+        let commands = self.inputs.preview_lost(Instant::now());
+        self.run_inputs(commands, audio);
     }
 
-    /// A side of the open session opened: kept for the `[audio-source]` line, printed with
-    /// `--stats` once both sides have opened (again at each reopen).
-    fn side_opened(&mut self, event: &SessionEvent) {
-        let SessionEvent::Opened {
-            number,
-            side,
-            mode,
-            format,
-            period_ms,
-            reported_latency_ms,
-        } = event
-        else {
-            return;
-        };
-        // Events of an older session are dropped (the open one is the controller's).
-        if self.controller.session() != Some(*number) {
-            return;
-        }
-        let Some(open) = self.open.as_mut() else {
-            return;
-        };
-        let id = match side {
-            platform::audio::Side::Input => Some(open.input_id.as_str()),
-            platform::audio::Side::Output => open.output_id.as_deref(),
-        };
-        let name = self
-            .controller
-            .endpoint_name(id)
-            .or(id)
-            .unwrap_or("system default")
-            .to_owned();
-        let opened = Some(AudioSide {
-            name,
-            mode: *mode,
-            format: *format,
-            period_ms: *period_ms,
-            latency_ms: *reported_latency_ms,
-        });
-        match side {
-            platform::audio::Side::Input => open.input = opened,
-            platform::audio::Side::Output => open.output = opened,
-        }
-        if self.stats.is_some()
-            && let (Some(input), Some(output)) = (&open.input, &open.output)
-        {
-            crate::render::print_stats(&crate::stats::audio_source(open.number, input, output));
-        }
+    /// A preview session asks for `input` (exclusive or not): a capture stream holding it gives
+    /// it up, and is waited for as an older session.
+    pub fn preview_asked(&mut self, input: Option<&str>, exclusive: bool, audio: &mut Audio) {
+        let commands = self.inputs.preview_asked(input, exclusive, Instant::now());
+        self.run_inputs(commands, audio);
     }
 
-    /// A video session opened on `device` (preview states Opening, Playing, No signal follow).
-    pub fn video_opened(
-        &mut self,
-        session: u64,
-        device: &capture::Device,
-        audio: &mut Audio,
-        settings: &settings::Settings,
-    ) {
-        let device = VideoDevice {
-            id: device.id.clone(),
-            base_name: device.base_name.clone(),
-            link: platform::audio::video_link(&device.id),
-        };
-        log::info!("video device {} audio link {:?}", device.id, device.link);
-        self.handle(Event::VideoOpened { session, device }, audio, settings);
+    /// The preview session `number` closes (None: none was open).
+    pub fn preview_closed(&mut self, number: Option<u64>, audio: &mut Audio) {
+        let commands = self.inputs.preview_closed(number, Instant::now());
+        self.run_inputs(commands, audio);
     }
 
-    /// While no video session is open, the device whose audio choices the Audio select shows (the
-    /// one showing the preview would open, preview extras FR-010a); None otherwise. Its link is
-    /// read only when the device changes.
-    pub fn video_chosen(&mut self, device: Option<&capture::Device>, audio: &mut Audio, settings: &settings::Settings) {
-        if self.controller.chosen().map(|d| d.id.as_str()) == device.map(|d| d.id.as_str()) {
-            return;
-        }
-        let device = device.map(|device| VideoDevice {
-            id: device.id.clone(),
-            base_name: device.base_name.clone(),
-            link: platform::audio::video_link(&device.id),
-        });
-        self.handle(Event::VideoChosen(device), audio, settings);
-    }
-
-    pub fn video_closed(&mut self, session: u64, audio: &mut Audio, settings: &settings::Settings) {
-        self.handle(Event::VideoClosed { session }, audio, settings);
-    }
-
-    /// Hands an event to the controller and runs its commands; a state change is logged with the
-    /// event that caused it.
-    pub fn handle(&mut self, event: Event, audio: &mut Audio, settings: &settings::Settings) {
-        let now = Instant::now();
-        let current = |number: &u64| self.controller.session() == Some(*number);
-        let inputs = match &event {
-            Event::Monitor(event) => self.inputs.monitor(event, now),
-            Event::Session(SessionEvent::Closed { number }) => self.inputs.session_closed(*number, now),
-            Event::Session(SessionEvent::Opened {
-                number,
-                side: Side::Input,
-                ..
-            }) if current(number) => match &self.open {
-                Some(open) => self.inputs.preview_live(&open.input_id, now),
-                None => Vec::new(),
-            },
-            Event::Session(SessionEvent::Error {
-                number,
-                side: Side::Input,
-                ..
-            }) if current(number) => self.inputs.preview_lost(now),
-            _ => Vec::new(),
-        };
-        self.run_inputs(inputs, audio);
-        match &event {
-            Event::Session(SessionEvent::Closed { number }) => audio.closed(*number, ClosingKind::Preview),
-            Event::Session(event @ SessionEvent::Opened { number, side, .. }) => {
-                log::info!("audio: {event:?}");
-                self.side_opened(event);
-                if *side == Side::Output && self.controller.session() == Some(*number) {
-                    self.preview_output(PreviewOutput::Open, audio);
-                }
-            }
-            // The preview's output stopped: sounds go elsewhere unless a reopen follows.
-            Event::Session(SessionEvent::Error {
-                number,
-                side: Side::Output,
-                ..
-            }) if self.controller.session() == Some(*number) => self.preview_output(PreviewOutput::Closed, audio),
-            _ => {}
-        }
-        let reason = event.reason();
-        let before = self.controller.state();
-        let commands = self.controller.handle(event, settings);
-        let after = self.controller.state();
-        if after != before {
-            log::info!("audio state {before:?} -> {after:?} ({reason})");
-        }
-        for command in commands {
-            self.run(command, audio, settings);
-        }
-        self.open_queued(Instant::now(), audio);
-    }
-
-    /// The preview session's output as the sound player plays on it.
-    fn preview_feed<'a>(open: Option<&Open>, audio: &'a Audio) -> PreviewFeed<'a> {
-        let opened = open.and_then(|open| open.output.as_ref())?;
-        let format = resample::Format {
-            rate: opened.format.rate,
-            channels: opened.format.channels,
-        };
-        audio.preview().map(|feed| (&**feed, Some(format)))
-    }
-
-    /// The preview's output changed state: the sound player follows it.
-    fn preview_output(&mut self, state: PreviewOutput, audio: &mut Audio) {
-        let closing = self
-            .sounds
-            .preview(state, Self::preview_feed(self.open.as_ref(), audio));
+    /// The preview's output changed state: the sound player follows it; `format`: the format its
+    /// output opened in.
+    pub fn preview_output(&mut self, state: PreviewOutput, format: Option<resample::Format>, audio: &mut Audio) {
+        let closing = self.sounds.preview(state, preview_feed(format, audio));
         audio.closing(closing);
     }
 
-    /// Plays an event sound on the output chosen for the preview audio (screenshot FR-010).
-    pub fn play(&mut self, effect: ::audio::sound::Sound, audio: &mut Audio, settings: &settings::Settings) {
-        let output = self.controller.sound_output(settings);
-        let closing = self
-            .sounds
-            .play(effect, output, Self::preview_feed(self.open.as_ref(), audio));
+    /// Plays an event sound on the output chosen for the preview audio (screenshot FR-010):
+    /// `output`, or the preview's own once it opened in `format`.
+    pub fn play(
+        &mut self,
+        effect: ::audio::sound::Sound,
+        output: Option<String>,
+        format: Option<resample::Format>,
+        audio: &mut Audio,
+    ) {
+        let closing = self.sounds.play(effect, output, preview_feed(format, audio));
         audio.closing(closing);
     }
 
     /// An event of the sound player's output-only session.
-    pub fn sound_session(&mut self, event: SessionEvent, audio: &mut Audio) {
+    pub fn sound_session(&mut self, event: SessionEvent, format: Option<resample::Format>, audio: &mut Audio) {
         if let SessionEvent::Closed { number } = event {
             audio.closed(number, ClosingKind::Sound);
         }
-        let closing = self.sounds.event(event, Self::preview_feed(self.open.as_ref(), audio));
+        let closing = self.sounds.event(event, preview_feed(format, audio));
         audio.closing(closing);
-        self.open_queued(Instant::now(), audio);
     }
 
     /// The sound player's timers: a play that waited too long, a session to close.
-    pub fn tick_sounds(&mut self, now: Instant, audio: &mut Audio) {
+    pub fn tick_sounds(&mut self, now: Instant, format: Option<resample::Format>, audio: &mut Audio) {
         if self.sounds.next_wake().is_some_and(|at| now >= at) {
-            let closing = self.sounds.tick(now, Self::preview_feed(self.open.as_ref(), audio));
+            let closing = self.sounds.tick(now, preview_feed(format, audio));
             audio.closing(closing);
         }
     }
@@ -370,159 +162,6 @@ impl Sound {
     /// When [`Sound::tick_sounds`] has something to do.
     pub fn next_sounds(&self) -> Option<Instant> {
         self.sounds.next_wake()
-    }
-
-    /// When the queued session opens even if the older ones have not closed; None: nothing queued.
-    pub fn next_open(&self, audio: &Audio) -> Option<Instant> {
-        self.queued.as_ref()?;
-        audio.held_until()
-    }
-
-    /// Opens the queued session once no older one is closing, or once they had [`CLOSE_WAIT`].
-    pub fn open_queued(&mut self, now: Instant, audio: &mut Audio) {
-        if self.queued.is_none() {
-            return;
-        }
-        if !audio.held() {
-            let queued = self.queued.take().expect("checked");
-            self.open_now(queued, audio);
-        } else if audio.held_until().is_some_and(|at| now >= at) {
-            let queued = self.queued.take().expect("checked");
-            log::warn!(
-                "audio session {}: an older session did not close within {CLOSE_WAIT:?}; opening anyway",
-                queued.request.number
-            );
-            self.open_now(queued, audio);
-        }
-    }
-
-    fn run(&mut self, command: Command, audio: &mut Audio, settings: &settings::Settings) {
-        match command {
-            Command::Open(request) => {
-                self.close(audio);
-                let inputs =
-                    self.inputs
-                        .preview_asked(request.input.as_deref(), request.input_exclusive, Instant::now());
-                // An exclusive input a capture stream holds is waited for as an older session.
-                self.run_inputs(inputs, audio);
-                // The sound player's session closes, and is waited for as an older one.
-                self.preview_output(PreviewOutput::Opening, audio);
-                let gain = ::audio::volume::gain(settings.audio.volume, settings.audio.muted);
-                let queued = Queued { request, gain };
-                // A close that never came holds nothing back after CLOSE_WAIT.
-                let held = audio.held_until();
-                if held.is_none_or(|at| Instant::now() >= at) {
-                    self.open_now(queued, audio);
-                } else {
-                    log::info!(
-                        "audio session {}: waits for {:?} to close",
-                        queued.request.number,
-                        audio.holding()
-                    );
-                    self.queued = Some(queued);
-                }
-            }
-            command @ (Command::ReopenInput { .. } | Command::ReopenOutput { .. } | Command::SetGain(_))
-                if self.queued.is_some() =>
-            {
-                if matches!(command, Command::ReopenOutput { .. }) {
-                    self.preview_output(PreviewOutput::Opening, audio);
-                }
-                if let Command::ReopenInput { input, exclusive } = &command {
-                    let inputs = self.inputs.preview_asked(Some(input), *exclusive, Instant::now());
-                    self.run_inputs(inputs, audio);
-                }
-                self.queued.as_mut().expect("checked").apply(&command);
-            }
-            Command::ReopenInput { input, exclusive } => {
-                let inputs = self.inputs.preview_asked(Some(&input), exclusive, Instant::now());
-                self.run_inputs(inputs, audio);
-                if let Some(open) = &mut self.open {
-                    if let Some(feed) = audio.preview() {
-                        feed.restart_input();
-                    }
-                    open.input_id.clone_from(&input);
-                    open.session.reopen_input(input, exclusive);
-                }
-            }
-            Command::ReopenOutput { output, exclusive } => {
-                if let Some(open) = &mut self.open {
-                    open.output_id.clone_from(&output);
-                    open.session.reopen_output(output, exclusive);
-                    self.preview_output(PreviewOutput::Opening, audio);
-                }
-            }
-            Command::Close => {
-                self.close(audio);
-                self.preview_output(PreviewOutput::Closed, audio);
-            }
-            Command::SetGain(gain) => {
-                if let Some(feed) = audio.preview() {
-                    feed.set_gain(gain);
-                }
-            }
-        }
-    }
-
-    /// Opens the session now (no older one holds its devices).
-    fn open_now(&mut self, queued: Queued, audio: &mut Audio) {
-        let Queued { request, gain } = queued;
-        let number = request.number;
-        let feed = Arc::new(Feed::new(gain));
-        let closed = Arc::new(Closed::default());
-        let proxy = self.proxy.clone();
-        log::info!(
-            "audio session {number}: open {:?} -> {:?}",
-            request.input,
-            request.output
-        );
-        let on_closed = Arc::clone(&closed);
-        let (input_id, output_id) = (request.input.clone().unwrap_or_default(), request.output.clone());
-        let session = Session::open(request, Arc::clone(&feed) as Arc<dyn Samples>, move |event| {
-            // Set here, not on the main thread: the quit waits for it there.
-            if matches!(event, SessionEvent::Closed { .. }) {
-                on_closed.set();
-            }
-            let _ = proxy.send_event(UserEvent::Audio(Event::Session(event)));
-        });
-        audio.set_preview(Some(feed));
-        self.open = Some(Open {
-            number,
-            session,
-            closed,
-            input_id,
-            output_id,
-            input: None,
-            output: None,
-        });
-        if let Some(clock) = &mut self.stats {
-            clock.next = Some(Instant::now() + Duration::from_secs(1));
-        }
-    }
-
-    /// Asks the open session to close and drops a queued one; returns at once (its `Closed` comes
-    /// later).
-    fn close(&mut self, audio: &mut Audio) {
-        self.queued = None;
-        let number = self.open.as_ref().map(|open| open.number);
-        if let Some(mut open) = self.open.take() {
-            if let Some(feed) = audio.preview() {
-                feed.taps().clear();
-            }
-            audio.set_preview(None);
-            open.session.close();
-            audio.closing([Closing {
-                number: open.number,
-                kind: ClosingKind::Preview,
-                closed: open.closed,
-                asked: Instant::now(),
-            }]);
-        }
-        let inputs = self.inputs.preview_closed(number, Instant::now());
-        self.run_inputs(inputs, audio);
-        if let Some(clock) = &mut self.stats {
-            clock.next = None;
-        }
     }
 
     /// Records input `endpoint` into `input` (one source of the recording that started at
@@ -640,7 +279,7 @@ impl Sound {
         self.run_inputs(commands, audio);
     }
 
-    /// An event of capture stream `number`.
+    /// An event of capture stream `number` (`App` then lets a queued preview session open).
     pub fn capture_event(&mut self, number: u64, event: CaptureEvent, audio: &mut Audio) {
         let now = Instant::now();
         match event {
@@ -653,7 +292,6 @@ impl Sound {
             CaptureEvent::Closed => audio.closed(number, ClosingKind::Capture),
             CaptureEvent::PartAdded(_) | CaptureEvent::PartRemoved(_) => {}
         }
-        self.open_queued(now, audio);
     }
 
     /// The hub's retries and release waits.
@@ -742,10 +380,9 @@ impl Sound {
         }
     }
 
-    /// Quit (research R9): every session and capture is asked to close, then the audio service
-    /// gives them at most [`CLOSE_WAIT`] to release their devices and stops the monitor.
+    /// Quit (research R9): every capture and the sound player's session are asked to close; the
+    /// preview audio's executor then gives them at most `CLOSE_WAIT` to release their devices.
     pub fn quit(&mut self, audio: &mut Audio) {
-        self.close(audio);
         let apps: Vec<TapId> = self.apps.keys().copied().collect();
         for tap in apps {
             self.close_apps(tap, audio);
@@ -755,47 +392,5 @@ impl Sound {
         self.run_inputs(inputs, audio);
         let closing = self.sounds.quit();
         audio.closing(closing);
-        audio.quit();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_queued_session_takes_the_reopens_and_the_gain_asked_meanwhile() {
-        let mut queued = Queued {
-            request: SessionRequest {
-                number: 2,
-                input: Some("card".into()),
-                output: None,
-                input_exclusive: true,
-                output_exclusive: false,
-            },
-            gain: 1.0,
-        };
-        queued.apply(&Command::ReopenInput {
-            input: "mic".into(),
-            exclusive: false,
-        });
-        queued.apply(&Command::ReopenOutput {
-            output: Some("headset".into()),
-            exclusive: true,
-        });
-        queued.apply(&Command::SetGain(0.25));
-        assert_eq!(
-            queued,
-            Queued {
-                request: SessionRequest {
-                    number: 2,
-                    input: Some("mic".into()),
-                    output: Some("headset".into()),
-                    input_exclusive: false,
-                    output_exclusive: true,
-                },
-                gain: 0.25,
-            }
-        );
     }
 }

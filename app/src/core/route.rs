@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::{appearance, bubbles, hotkeys, notices, preview, screenshot, tray, view, window};
+use crate::features::{appearance, bubbles, hotkeys, notices, preview, preview_audio, screenshot, tray, view, window};
 
 /// When each feature with a wake asks for its next tick ([`super::Logic::next_wake`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -14,23 +14,31 @@ pub struct Wakes {
     pub screenshot: Option<Instant>,
     pub preview: Option<Instant>,
     pub bubbles: Option<Instant>,
+    pub preview_audio: Option<Instant>,
 }
 
 impl Wakes {
     /// The earliest of them.
     pub fn earliest(&self) -> Option<Instant> {
-        [self.window, self.screenshot, self.preview, self.bubbles]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.window,
+            self.screenshot,
+            self.preview,
+            self.bubbles,
+            self.preview_audio,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 }
 
 /// The ticks a [`Msg::Tick`] at `now` becomes: each feature whose wake came, in a fixed order
 /// (research R8 case 7). The window first: its fullscreen leave came after the UI update and
 /// before the screenshot's time in the loop's old order. The preview's relist, wake and access
-/// checks come before `App`'s recording and live ticks, display hold and audio access check,
-/// which run after the features' ticks until they move (an accepted difference, T019).
+/// checks, and the preview audio's microphone access check, `[audio]` line and queued session,
+/// come before `App`'s recording and live ticks and display hold, which run after the features'
+/// ticks until they move (accepted differences, T019, T026).
 pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
     [
@@ -38,6 +46,7 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
         due(wakes.screenshot).then_some(Msg::Screenshot(screenshot::Event::Tick)),
         due(wakes.preview).then_some(Msg::Preview(preview::Event::Tick)),
         due(wakes.bubbles).then_some(Msg::Bubbles(bubbles::Event::Tick)),
+        due(wakes.preview_audio).then_some(Msg::PreviewAudio(preview_audio::Event::Tick)),
     ]
     .into_iter()
     .flatten()
@@ -85,16 +94,20 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Legacy(UserEvent::WindowGone),
         ],
         Note::QuitAsked => vec![Msg::Legacy(UserEvent::Quit)],
-        // The video area's feed first, then the sound, which `App` answers until it moves.
-        Note::PreviewClosed { session, sound } => vec![
-            Msg::View(view::Event::PreviewClosed),
-            Msg::Legacy(UserEvent::PreviewClosed { session, sound }),
-        ],
+        // The video area's feed first, then the sound: it closes with a session the hub gave, not
+        // when the same device opens again at once, where the next open hands it on (FR-018).
+        Note::PreviewClosed { session, sound } => {
+            let mut msgs = vec![Msg::View(view::Event::PreviewClosed)];
+            if let (Some(session), true) = (session, sound) {
+                msgs.push(Msg::PreviewAudio(preview_audio::Event::VideoClosed { session }));
+            }
+            msgs
+        }
         Note::PreviewOpened { session, device, feed } => vec![
             Msg::View(view::Event::PreviewOpened(feed)),
-            Msg::Legacy(UserEvent::PreviewOpened { session, device }),
+            Msg::PreviewAudio(preview_audio::Event::VideoOpened { session, device }),
         ],
-        // Until the sound and the recording and live panels move, `App` answers these.
+        // Until the recording and live panels move, `App` answers these.
         Note::PreviewJoined { number, seen } => vec![Msg::Legacy(UserEvent::PreviewJoined { number, seen })],
         // The bubbles' wait first: the state message shows them (or not) at once. Until the
         // recording and the live move, `App` hands the view their sources with the state message.
@@ -107,8 +120,13 @@ pub fn route(note: Note) -> Vec<Msg> {
         // The bubbles read what the video area shows themselves.
         Note::InfoDue => vec![Msg::Bubbles(bubbles::Event::Show)],
         Note::NewSource => vec![Msg::Bubbles(bubbles::Event::NewSource)],
-        // Until the sound and the power move, `App` shows the audio state and tells the power.
-        Note::StateShown => vec![Msg::Legacy(UserEvent::StateShown)],
+        // The audio state first, as before; until the power moves, `App` tells it.
+        Note::StateShown => vec![
+            Msg::PreviewAudio(preview_audio::Event::StateShown),
+            Msg::Legacy(UserEvent::StateShown),
+        ],
+        // Until the recording's and the live's panels move, `App` shows their Audio lists again.
+        Note::PreviewAudioChanged => vec![Msg::Legacy(UserEvent::PreviewAudioChanged)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -220,21 +238,25 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_s_notes_reach_the_view_and_the_app_in_order() {
+    fn the_preview_s_notes_reach_the_view_the_sound_and_the_app_in_order() {
+        // The sound closes with a session the hub gave, not when the same device opens again.
         assert!(matches!(
             route(Note::PreviewClosed {
                 session: Some(3),
-                sound: false
+                sound: true
             })
             .as_slice(),
             [
                 Msg::View(view::Event::PreviewClosed),
-                Msg::Legacy(UserEvent::PreviewClosed {
-                    session: Some(3),
-                    sound: false
-                })
+                Msg::PreviewAudio(preview_audio::Event::VideoClosed { session: 3 })
             ]
         ));
+        for (session, sound) in [(Some(3), false), (None, true)] {
+            assert!(matches!(
+                route(Note::PreviewClosed { session, sound }).as_slice(),
+                [Msg::View(view::Event::PreviewClosed)]
+            ));
+        }
         let feed = crate::render::Feed {
             session: 9,
             fps: 60.0,
@@ -250,7 +272,7 @@ mod tests {
             .as_slice(),
             [
                 Msg::View(view::Event::PreviewOpened(crate::render::Feed { session: 9, .. })),
-                Msg::Legacy(UserEvent::PreviewOpened { session: 3, .. })
+                Msg::PreviewAudio(preview_audio::Event::VideoOpened { session: 3, .. })
             ]
         ));
         let seen = crate::sources::Seen::default();
@@ -288,15 +310,26 @@ mod tests {
     }
 
     #[test]
-    fn the_view_s_state_message_reaches_the_app() {
+    fn the_view_s_state_message_reaches_the_audio_state_then_the_app() {
         assert!(matches!(
             route(Note::StateShown).as_slice(),
-            [Msg::Legacy(UserEvent::StateShown)]
+            [
+                Msg::PreviewAudio(preview_audio::Event::StateShown),
+                Msg::Legacy(UserEvent::StateShown)
+            ]
         ));
     }
 
     #[test]
-    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles() {
+    fn the_preview_audio_s_changes_reach_the_app() {
+        assert!(matches!(
+            route(Note::PreviewAudioChanged).as_slice(),
+            [Msg::Legacy(UserEvent::PreviewAudioChanged)]
+        ));
+    }
+
+    #[test]
+    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio() {
         // Research R8 case 7, the part moved so far.
         let now = Instant::now();
         let all = Wakes {
@@ -304,6 +337,7 @@ mod tests {
             screenshot: Some(now - Duration::from_secs(1)),
             preview: Some(now),
             bubbles: Some(now),
+            preview_audio: Some(now),
         };
         assert!(matches!(
             ticks(all, now).as_slice(),
@@ -311,7 +345,8 @@ mod tests {
                 Msg::Window(window::Event::Tick),
                 Msg::Screenshot(screenshot::Event::Tick),
                 Msg::Preview(preview::Event::Tick),
-                Msg::Bubbles(bubbles::Event::Tick)
+                Msg::Bubbles(bubbles::Event::Tick),
+                Msg::PreviewAudio(preview_audio::Event::Tick)
             ]
         ));
         assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
@@ -322,6 +357,7 @@ mod tests {
             screenshot: Some(now + Duration::from_secs(1)),
             preview: Some(now),
             bubbles: Some(now - Duration::from_millis(1)),
+            preview_audio: Some(now + Duration::from_millis(1)),
         };
         assert!(matches!(
             ticks(some, now).as_slice(),
@@ -474,7 +510,7 @@ mod tests {
         assert!(
             run.others
                 .iter()
-                .any(|msg| matches!(msg, Msg::Legacy(UserEvent::PreviewOpened { .. })))
+                .any(|msg| matches!(msg, Msg::PreviewAudio(preview_audio::Event::VideoOpened { .. })))
         );
     }
 
@@ -503,18 +539,125 @@ mod tests {
             matches!(
                 msg,
                 Msg::View(view::Event::PreviewOpened(_))
-                    | Msg::Legacy(UserEvent::PreviewOpened { .. } | UserEvent::PreviewJoined { .. })
+                    | Msg::PreviewAudio(preview_audio::Event::VideoOpened { .. })
+                    | Msg::Legacy(UserEvent::PreviewJoined { .. })
             )
         });
         assert!(matches!(
             session.collect::<Vec<_>>().as_slice(),
             [
                 Msg::View(view::Event::PreviewOpened(crate::render::Feed { session: 4, .. })),
-                Msg::Legacy(UserEvent::PreviewOpened { session: 1, .. }),
+                Msg::PreviewAudio(preview_audio::Event::VideoOpened { session: 1, .. }),
                 Msg::Legacy(UserEvent::PreviewJoined { number: 4, seen: s })
             ] if *s == seen
         ));
         // The same end state: the preview holds the joined session as its own.
         assert_eq!(router.facts().preview.previews_device(), Some("card"));
+    }
+
+    /// The real router with the preview audio's real logic; its executor records, for each open,
+    /// the input choice the store held as it ran, and the menus last shown.
+    struct AudioRun<'s> {
+        audio: preview_audio::PreviewAudio,
+        store: &'s Store,
+        /// The card's input choice in the store at each open.
+        opened_with: Vec<Option<String>>,
+        shown: Option<preview_audio::logic::Menus>,
+    }
+
+    impl Features for AudioRun<'_> {
+        type Msg = Msg;
+
+        fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
+            matches!(msg, Msg::Tick | Msg::Quit).then(Vec::new)
+        }
+
+        fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+            let Msg::PreviewAudio(event) = msg else {
+                return;
+            };
+            let input = preview_audio::Input {
+                event,
+                microphone: platform::Access::Allowed,
+                link: Some("link".into()),
+            };
+            let outs = self.audio.handle(input, ctx);
+            let (store, opened_with, shown) = (self.store, &mut self.opened_with, &mut self.shown);
+            turn.perform(
+                outs,
+                |command| {
+                    match command {
+                        preview_audio::logic::Command::Open { .. } => {
+                            opened_with.push(store.get().device("card").map(|d| d.audio.clone()));
+                        }
+                        preview_audio::logic::Command::Show(menus) => *shown = Some(menus),
+                        _ => {}
+                    }
+                    Vec::new()
+                },
+                Msg::PreviewAudio,
+            );
+        }
+
+        fn publish(&self, facts: &mut Facts) {
+            self.audio.publish(facts);
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            self.audio.next_wake()
+        }
+
+        fn quit_ready(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn an_audio_pick_is_saved_before_the_open_it_leads_to() {
+        // Research R8 case 5: `audio_picked` wrote the settings, then handed the pick to the
+        // sound; now a `Save` the router applies before the logic's next `Do`.
+        use platform::audio::{AudioEvent, Endpoint, Flow};
+        let input = |id: &str, link: Option<&str>| Endpoint {
+            id: id.into(),
+            name: id.into(),
+            base_name: id.into(),
+            flow: Flow::Input,
+            link: link.map(Into::into),
+            format: None,
+        };
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = AudioRun {
+            audio: preview_audio::PreviewAudio::new(true, false, crate::core::Os::Windows, Instant::now()),
+            store: &store,
+            opened_with: Vec::new(),
+            shown: None,
+        };
+        let listed = AudioEvent::Listed {
+            inputs: vec![input("mic", None), input("card-in", Some("link"))],
+            outputs: Vec::new(),
+            default_output: None,
+        };
+        for event in [
+            preview_audio::Event::Monitor(listed),
+            preview_audio::Event::VideoOpened {
+                session: 1,
+                device: card(),
+            },
+        ] {
+            router.queue(Msg::PreviewAudio(event));
+        }
+        router.drain(&mut run, &store);
+        assert_eq!(run.opened_with, [None], "Auto opens the paired input");
+        let mic = preview_audio::logic::Pick::Input(::audio::choice::AudioChoice::Input("mic".into()));
+        let row = run
+            .shown
+            .as_ref()
+            .and_then(|menus| menus.menu.iter().position(|item| item.pick.as_ref() == Some(&mic)))
+            .expect("the mic's row");
+        router.queue(Msg::PreviewAudio(preview_audio::Event::Picked(row as i32)));
+        router.drain(&mut run, &store);
+        assert_eq!(run.opened_with, [None, Some("mic".to_string())]);
+        assert_eq!(router.facts().preview_audio.preview_input(), Some("mic"));
     }
 }

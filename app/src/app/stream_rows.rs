@@ -366,22 +366,18 @@ impl App {
         self.show_stream_quality();
     }
 
-    /// The inputs of the computer now, for the Audio lists.
+    /// The inputs of the computer now, for the Audio lists (none without sound).
     pub(super) fn input_choices(&self) -> Vec<InputChoice> {
-        self.sound
-            .as_ref()
-            .map(|sound| {
-                sound
-                    .controller()
-                    .inputs()
-                    .iter()
-                    .map(|e| InputChoice {
-                        id: e.id.clone(),
-                        name: e.name.clone(),
-                    })
-                    .collect()
+        self.router
+            .facts()
+            .preview_audio
+            .inputs()
+            .iter()
+            .map(|e| InputChoice {
+                id: e.id.clone(),
+                name: e.name.clone(),
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// Shows the Audio category when it changed: an input came or left, a choice was saved. The
@@ -389,10 +385,7 @@ impl App {
     /// Called with the Record panel's audio, which changes on the same events.
     pub(super) fn show_stream_audio(&mut self) {
         let inputs = self.input_choices();
-        let paired = self
-            .sound
-            .as_ref()
-            .and_then(|sound| sound.controller().preview_input(&self.store.get()));
+        let paired = self.router.facts().preview_audio.preview_input().map(str::to_string);
         if !self.store.get().live.paired_added && paired.is_some() {
             let mut live = self.store.get().live;
             if stream_panel::add_paired(&mut live, paired.as_deref(), &inputs) {

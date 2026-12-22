@@ -11,6 +11,7 @@ pub mod hotkeys;
 pub mod notices;
 pub mod power;
 pub mod preview;
+pub mod preview_audio;
 pub mod screenshot;
 pub mod settings_panel;
 pub mod tray;
@@ -25,7 +26,7 @@ use winit::window::Window;
 
 use crate::core::route::{self, Wakes};
 use crate::core::router::{Features, Turn};
-use crate::core::{Ctx, Facts, Logic as _, Msg, Proxy};
+use crate::core::{Ctx, Facts, Logic as _, Msg, Os, Proxy};
 use crate::render::{Inbox, VideoThread};
 use crate::ui::Ui;
 
@@ -49,11 +50,10 @@ pub struct Shared<'a> {
     pub sources: &'a mut crate::sources::Hub<crate::sources::Sessions>,
     /// The audio platform's shared part: the monitor, the preview's bridge and the sessions closing
     /// (plan step 7).
-    #[expect(
-        dead_code,
-        reason = "read by the preview audio, inputs and sounds executors (T026-T028)"
-    )]
     pub audio: &'a mut crate::services::audio::Audio,
+    /// What is left of the sound (the recording's inputs and the event sounds), told at once what
+    /// they hear of the preview's session until they move (T027, T028); None without sound.
+    pub sound: Option<&'a mut crate::sound::Sound>,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
 }
@@ -84,6 +84,8 @@ pub struct All {
     power_io: power::Io,
     preview: preview::Preview,
     preview_io: preview::Io,
+    preview_audio: preview_audio::PreviewAudio,
+    preview_audio_io: preview_audio::Io,
     screenshot: screenshot::Screenshot,
     screenshot_io: screenshot::Io,
     settings_panel: settings_panel::SettingsPanel,
@@ -99,8 +101,16 @@ pub struct All {
 impl All {
     /// The features as the app starts, the interface just created; `tray_available`: the system
     /// has a tray; `screenshot_every`: `--screenshot-every`; `preview_hidden`:
-    /// the user hid the preview before.
-    pub fn new(ui: &Ui, tray_available: bool, screenshot_every: Option<Duration>, preview_hidden: bool) -> Self {
+    /// the user hid the preview before; `audio`: the app plays sound (not `--no-audio`, not the
+    /// test video); `stats`: `--stats`.
+    pub fn new(
+        ui: &Ui,
+        tray_available: bool,
+        screenshot_every: Option<Duration>,
+        preview_hidden: bool,
+        audio: bool,
+        stats: bool,
+    ) -> Self {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
@@ -116,6 +126,8 @@ impl All {
             power_io: power::Io::default(),
             preview: preview::Preview::new(preview_hidden, Instant::now()),
             preview_io: preview::Io::default(),
+            preview_audio: preview_audio::PreviewAudio::new(audio, stats, Os::CURRENT, Instant::now()),
+            preview_audio_io: preview_audio::Io::default(),
             screenshot: screenshot::Screenshot::new(screenshot_every, Instant::now()),
             screenshot_io: screenshot::Io::default(),
             settings_panel: settings_panel::SettingsPanel::default(),
@@ -141,6 +153,7 @@ impl All {
             screenshot: self.screenshot.next_wake(),
             preview: self.preview.next_wake(),
             bubbles: self.bubbles.next_wake(),
+            preview_audio: self.preview_audio.next_wake(),
         }
     }
 
@@ -170,6 +183,7 @@ impl Features for Bound<'_> {
             | Msg::Notices(_)
             | Msg::Power(_)
             | Msg::Preview(_)
+            | Msg::PreviewAudio(_)
             | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
             | Msg::Tray(_)
@@ -233,6 +247,25 @@ impl Features for Bound<'_> {
                 let outs = all.preview.handle(input, ctx);
                 turn.perform(outs, |command| all.preview_io.run(command, shared), Msg::Preview);
             }
+            // The microphone access, and the video device's audio link when the event needs it,
+            // read as the event is handled.
+            Msg::PreviewAudio(event) => {
+                let link = all
+                    .preview_audio
+                    .wants_link(&event)
+                    .and_then(preview_audio::io::video_link);
+                let input = preview_audio::Input {
+                    event,
+                    microphone: preview_audio::io::microphone_access(),
+                    link,
+                };
+                let outs = all.preview_audio.handle(input, ctx);
+                turn.perform(
+                    outs,
+                    |command| all.preview_audio_io.run(command, shared),
+                    Msg::PreviewAudio,
+                );
+            }
             Msg::Screenshot(event) => turn.step(
                 &mut all.screenshot,
                 event,
@@ -277,6 +310,7 @@ impl Features for Bound<'_> {
     fn publish(&self, facts: &mut Facts) {
         self.all.hotkeys.publish(facts);
         self.all.preview.publish(facts);
+        self.all.preview_audio.publish(facts);
         self.all.tray.publish(facts);
         self.all.view.publish(facts);
         self.all.window.publish(facts);

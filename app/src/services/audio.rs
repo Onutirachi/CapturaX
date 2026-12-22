@@ -13,9 +13,8 @@ use std::time::{Duration, Instant};
 use ::audio::bridge::Bridge;
 use ::audio::resample;
 use ::audio::sound::Voice;
-use platform::audio::{Format, Monitor, Samples};
+use platform::audio::{AudioEvent, Format, Monitor, Samples};
 
-use crate::app::UserEvent;
 use crate::sound::tap::Taps;
 
 /// The longest a new preview session, and the quit, wait for a session's `Closed` (research R9).
@@ -243,13 +242,10 @@ pub struct Audio {
 }
 
 impl Audio {
-    /// Starts the audio monitor; its events come back as [`UserEvent::Audio`]. Without it the
-    /// video plays without sound.
-    pub fn start(&mut self, proxy: &crate::core::Proxy) {
-        let proxy = proxy.clone();
-        match Monitor::start(move |event| {
-            let _ = proxy.send_event(UserEvent::Audio(crate::audio::Event::Monitor(event)));
-        }) {
+    /// Starts the audio monitor; its events go to `on_event`, on the monitor's thread. Without it
+    /// the video plays without sound.
+    pub fn start(&mut self, on_event: impl Fn(AudioEvent) + Send + Sync + 'static) {
+        match Monitor::start(on_event) {
             Ok(monitor) => self.monitor = Some(monitor),
             Err(err) => log::error!("audio monitor unavailable: {err}"),
         }

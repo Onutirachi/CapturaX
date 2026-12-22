@@ -69,7 +69,7 @@ impl From<&settings::Preview> for Look {
 /// The wheel's moves over the ambient light button not yet a whole notch.
 #[derive(Debug, Default)]
 pub struct Backdrop {
-    wheel: crate::audio::Wheel,
+    wheel: crate::core::Wheel,
 }
 
 #[derive(Debug, Clone, PartialEq)]

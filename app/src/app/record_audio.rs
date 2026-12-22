@@ -17,7 +17,7 @@ use slint::{ComponentHandle, Global};
 
 use super::{App, UserEvent};
 use crate::panel_common::Panel;
-use crate::record_panel::{self, AppChoice, InputChoice, KnownApp, KnownState};
+use crate::record_panel::{self, AppChoice, KnownApp, KnownState};
 use crate::ui::{AudioSheetRow, Record, RecordAudioSource, RecordSheet};
 
 /// An app's icon in its source row and in the sheets, in logical pixels (audio-sheets.slint
@@ -223,21 +223,7 @@ impl App {
     /// saved.
     pub(super) fn show_record_audio(&mut self) {
         self.show_stream_audio();
-        let inputs: Vec<InputChoice> = self
-            .sound
-            .as_ref()
-            .map(|sound| {
-                sound
-                    .controller()
-                    .inputs()
-                    .iter()
-                    .map(|e| InputChoice {
-                        id: e.id.clone(),
-                        name: e.name.clone(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let inputs = self.input_choices();
         let settings = self.recording_settings();
         let (known, _) = self.known_app_lists();
         let rows = record_panel::audio_rows(&inputs, &known, &settings);

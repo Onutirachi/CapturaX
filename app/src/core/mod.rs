@@ -14,14 +14,17 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, backdrop, bubbles, hotkeys, notices, power, preview, screenshot, settings_panel, tray, view, window,
+    appearance, backdrop, bubbles, hotkeys, notices, power, preview, preview_audio, screenshot, settings_panel, tray,
+    view, window,
 };
 
 pub mod proxy;
 pub mod route;
 pub mod router;
+pub mod wheel;
 
 pub use proxy::Proxy;
+pub use wheel::Wheel;
 
 /// A feature's decisions: its state, what it does on each event, when it needs a [`Msg::Tick`],
 /// what it tells others through [`Facts`], and whether the app may exit.
@@ -123,6 +126,10 @@ pub struct Facts {
     /// Whose source the video area shows and what the bubbles describe of it (view; read by the
     /// bubbles, and by `App` until the power and the live move).
     pub view: view::logic::Published,
+    /// The computer's audio inputs, the preview's input, and the output the event sounds play on
+    /// (preview audio; read by `App` until the recording's and the live's panels and the event
+    /// sounds move).
+    pub preview_audio: Arc<preview_audio::logic::Published>,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -184,6 +191,8 @@ pub enum Note {
     /// The video area's state message was shown (view): what follows it outside the view (the
     /// audio state, the screens-on rule) is shown again.
     StateShown,
+    /// What the preview audio publishes changed (preview audio): the inputs, the preview's input.
+    PreviewAudioChanged,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -203,6 +212,7 @@ pub enum Msg {
     Notices(notices::Event),
     Power(power::Event),
     Preview(preview::Event),
+    PreviewAudio(preview_audio::Event),
     Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
     Tray(tray::Event),
@@ -287,5 +297,11 @@ impl From<view::Event> for Msg {
 impl From<backdrop::Event> for Msg {
     fn from(event: backdrop::Event) -> Self {
         Self::Backdrop(event)
+    }
+}
+
+impl From<preview_audio::Event> for Msg {
+    fn from(event: preview_audio::Event) -> Self {
+        Self::PreviewAudio(event)
     }
 }

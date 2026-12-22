@@ -595,11 +595,7 @@ impl App {
                 self.lives.show_window = true;
             }
             Command::ClosePanel => self.ui.app.set_stream_open(false),
-            Command::PlaySound(effect) => {
-                if let Some(sound) = &mut self.sound {
-                    sound.play(effect, &mut self.audio, &self.store.get());
-                }
-            }
+            Command::PlaySound(effect) => self.play_sound(effect),
             Command::Quit => self.lives.quit = true,
         }
         None

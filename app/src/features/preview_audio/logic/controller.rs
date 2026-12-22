@@ -2,16 +2,19 @@
 //! (data-model.md "Audio session", "Audio state", "Audio choice per video device", "Output
 //! choice"). Pure, as the preview's machine (`features/preview/logic/machine.rs`): monitor
 //! events, session events, the user's picks and the video session's open and close go in,
-//! commands for the app come out. No platform call, no settings write: the choices are read from
-//! the settings, which the app writes before it sends the pick.
+//! commands for the executor come out. No platform call, no settings write: the choices are read
+//! from the settings, which the feature's logic edits before it hands over the pick, and the
+//! microphone access comes with each event ([`AudioController::set_access`]).
 
 use std::collections::HashMap;
 
 use ::audio::choice::{self, AudioChoice, OutputChoice, Resolved};
 use ::audio::pairing::{self, VideoKey};
 use ::audio::volume::VolumeIcon;
-use platform::Access;
-use platform::audio::{AudioError, AudioEvent, Endpoint, Flow, SessionEvent, SessionRequest, Side, StreamMode};
+use platform::{
+    Access, audio::AudioError, audio::AudioEvent, audio::Endpoint, audio::Flow, audio::SessionEvent,
+    audio::SessionRequest, audio::Side, audio::StreamMode,
+};
 use settings::Settings;
 
 /// What the Audio dropdown shows (data-model.md "Audio state"); never shown while no video device
@@ -221,30 +224,6 @@ pub fn icon_name(level: u8, muted: bool) -> &'static str {
     }
 }
 
-/// Logical pixels of wheel move per notch, as Slint counts a mouse wheel line.
-const WHEEL_NOTCH: f32 = 60.0;
-
-/// Turns the wheel's moves over the volume button into notches, keeping the remainder so a
-/// touchpad's small moves add up.
-#[derive(Debug, Default)]
-pub struct Wheel {
-    rest: f32,
-}
-
-impl Wheel {
-    /// Whole notches in this move plus what the last ones left; positive is up (louder).
-    pub fn notches(&mut self, delta: f32) -> i32 {
-        // A turn the other way drops what the last direction left.
-        if delta * self.rest < 0.0 {
-            self.rest = 0.0;
-        }
-        self.rest += delta / WHEEL_NOTCH;
-        let notches = self.rest.trunc();
-        self.rest -= notches;
-        notches as i32
-    }
-}
-
 /// The audio session asked for.
 #[derive(Debug, Clone)]
 struct Open {
@@ -287,15 +266,6 @@ pub struct ExclusiveRow {
     pub in_use: bool,
 }
 
-/// Reads the microphone privacy switch (`platform::access`; tests set it).
-struct AccessReader(Box<dyn Fn() -> Access + Send>);
-
-impl std::fmt::Debug for AccessReader {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("AccessReader")
-    }
-}
-
 #[derive(Debug)]
 pub struct AudioController {
     state: Option<AudioState>,
@@ -320,30 +290,18 @@ pub struct AudioController {
     reopens_on_default: bool,
     /// Audio session numbers handed out so far.
     sessions: u64,
-    access: AccessReader,
+    /// The microphone privacy switch, read for the event being handled ([`Self::set_access`]).
+    access: Access,
     /// Microphone access was read off since the state became Blocked: the input opens once it no
     /// longer is.
     access_was_denied: bool,
 }
 
-impl Default for AudioController {
-    fn default() -> Self {
-        Self::with(platform::IS_WINDOWS, || {
-            platform::access(platform::Capability::Microphone)
-        })
-    }
-}
-
 impl AudioController {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// `reopens_on_default`: the system leaves an output on the old default (Windows); `access`
-    /// reads the microphone privacy switch.
-    fn with(reopens_on_default: bool, access: impl Fn() -> Access + Send + 'static) -> Self {
+    /// `reopens_on_default`: the system leaves an output on the old default (Windows).
+    pub fn new(reopens_on_default: bool) -> Self {
         Self {
-            access: AccessReader(Box::new(access)),
+            access: Access::Unknown,
             access_was_denied: false,
             state: None,
             listed: false,
@@ -358,6 +316,11 @@ impl AudioController {
             reopens_on_default,
             sessions: 0,
         }
+    }
+
+    /// The microphone access read for the event about to be handled.
+    pub fn set_access(&mut self, access: Access) {
+        self.access = access;
     }
 
     /// What the Audio dropdown shows.
@@ -737,7 +700,7 @@ impl AudioController {
             }
             Event::AccessCheck => {
                 if self.watches_access() {
-                    if (self.access.0)() == Access::Denied {
+                    if self.access == Access::Denied {
                         self.access_was_denied = true;
                     } else if self.access_was_denied {
                         log::info!("audio: microphone access is back, opening the input again");
@@ -788,7 +751,7 @@ impl AudioController {
         }
         match self.resolved(video, settings) {
             // Windows refuses every input while the switch is off: no open (research R6).
-            Resolved::Play(_) if (self.access.0)() == Access::Denied => {
+            Resolved::Play(_) if self.access == Access::Denied => {
                 self.state = Some(AudioState::Blocked);
                 self.access_was_denied = true;
             }
@@ -1027,7 +990,7 @@ impl AudioController {
                 self.state = Some(match error {
                     AudioError::Gone => AudioState::Disconnected(name),
                     AudioError::Blocked => {
-                        self.access_was_denied = (self.access.0)() == Access::Denied;
+                        self.access_was_denied = self.access == Access::Denied;
                         AudioState::Blocked
                     }
                     AudioError::InUse => AudioState::Held(name),
@@ -1041,7 +1004,6 @@ impl AudioController {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
 
     use platform::audio::{AudioError, Flow, Format, SampleFormat, StreamMode};
 
@@ -1126,7 +1088,7 @@ mod tests {
         audio: AudioController,
         settings: Settings,
         /// What the microphone privacy switch reads.
-        access: Arc<Mutex<Access>>,
+        access: Access,
     }
 
     impl Run {
@@ -1136,20 +1098,19 @@ mod tests {
 
         /// `windows`: an output on the default reopens when the default changes.
         fn on(windows: bool) -> Self {
-            let access = Arc::new(Mutex::new(Access::Unknown));
-            let reader = Arc::clone(&access);
             Self {
-                audio: AudioController::with(windows, move || *reader.lock().unwrap()),
+                audio: AudioController::new(windows),
                 settings: Settings::default(),
-                access,
+                access: Access::Unknown,
             }
         }
 
-        fn set_access(&self, access: Access) {
-            *self.access.lock().unwrap() = access;
+        fn set_access(&mut self, access: Access) {
+            self.access = access;
         }
 
         fn send(&mut self, event: Event) -> Vec<Command> {
+            self.audio.set_access(self.access);
             self.audio.handle(event, &self.settings)
         }
     }
@@ -1204,20 +1165,6 @@ mod tests {
         run.send(Event::VideoChosen(None));
         assert_eq!(run.audio.value(&run.settings), None);
         assert_eq!(run.audio.menu(&run.settings)[0].text, Label::Outputs);
-    }
-
-    #[test]
-    fn wheel_counts_notches_and_keeps_the_rest() {
-        let mut wheel = Wheel::default();
-        assert_eq!(wheel.notches(60.0), 1);
-        assert_eq!(wheel.notches(-120.0), -2);
-        // A touchpad: small moves add up to a notch.
-        assert_eq!(wheel.notches(25.0), 0);
-        assert_eq!(wheel.notches(25.0), 0);
-        assert_eq!(wheel.notches(25.0), 1);
-        // Turning back drops the rest of the other way.
-        assert_eq!(wheel.notches(-50.0), 0);
-        assert_eq!(wheel.notches(-20.0), -1);
     }
 
     #[test]

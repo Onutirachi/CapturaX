@@ -484,11 +484,7 @@ impl App {
                 self.recordings.show_window = true;
             }
             Command::ClosePanel => self.ui.app.set_record_open(false),
-            Command::PlaySound(effect) => {
-                if let Some(sound) = &mut self.sound {
-                    sound.play(effect, &mut self.audio, &self.store.get());
-                }
-            }
+            Command::PlaySound(effect) => self.play_sound(effect),
             Command::Quit => self.recordings.quit = true,
         }
         None
