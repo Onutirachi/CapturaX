@@ -4,7 +4,7 @@
 use capture::Device;
 use platform::apps::{App, AppState};
 use platform::capture::Rgba;
-use settings::{AudioSource, AudioSourceKind, RECORD_SOURCES_LIMIT, RecordSource, Recording, Settings};
+use settings::{AudioSource, AudioSourceKind, RECORD_SOURCES_LIMIT, Recording, Settings};
 
 pub use crate::panel_common::{DeviceRow, device_choice};
 use crate::preview::{self, Item};
@@ -27,24 +27,12 @@ pub fn device_rows(
         if window_picked {
             None
         } else {
-            chosen_device(preview, settings)
+            crate::panel_common::chosen_device(settings.recording.source, &settings.recording.device, preview)
         }
     });
     crate::panel_common::device_rows(devices, preview, chosen, |device, previews| {
         crate::recording::device_open_choice(settings.device(&device.id), previews).0
     })
-}
-
-/// The device the settings choose: `recording.device`, or the preview's when it is empty.
-fn chosen_device<'a>(preview: Option<&'a str>, settings: &'a Settings) -> Option<&'a str> {
-    if settings.recording.source != RecordSource::Device {
-        return None;
-    }
-    if settings.recording.device.is_empty() {
-        preview
-    } else {
-        Some(&settings.recording.device)
-    }
 }
 
 /// An audio input of the computer, as **Add device** lists it.
@@ -578,17 +566,6 @@ fn native_choices(choices: Vec<Option<u32>>, native: u32, steps: &[u32]) -> Vec<
     }
 }
 
-/// The manual bitrate typed in the field, in Mbit/s: a whole number kept within 1–150 (FR-026);
-/// none when it is not a number.
-pub fn typed_mbps(text: &str) -> Option<u32> {
-    let value: f64 = text.trim().replace(',', ".").parse().ok()?;
-    if !value.is_finite() {
-        return None;
-    }
-    let range = settings::RECORD_BITRATE_MBPS;
-    Some((value.round().max(0.0) as u32).clamp(*range.start(), *range.end()))
-}
-
 /// The manual bitrate **Automatic** switched off starts from: the automatic value, whole, within
 /// 1–150.
 pub fn manual_from_auto(kbps: u32) -> u32 {
@@ -694,7 +671,7 @@ mod tests {
         assert!(!shown[0].2);
         // A screen chosen: no device row is.
         settings.recording.device.clear();
-        settings.recording.source = RecordSource::Screen;
+        settings.recording.source = settings::RecordSource::Screen;
         let shown = rows(&device_rows(&list, Some(&card.id), None, false, &settings));
         assert!(shown.iter().all(|r| !r.2));
     }
@@ -860,16 +837,43 @@ mod tests {
 
     #[test]
     fn the_typed_bitrate_is_a_whole_number_within_its_range() {
-        assert_eq!(typed_mbps("8"), Some(8));
-        assert_eq!(typed_mbps(" 12 "), Some(12));
-        assert_eq!(typed_mbps("8,6"), Some(9));
-        assert_eq!(typed_mbps("8.4"), Some(8));
-        assert_eq!(typed_mbps("0"), Some(1));
-        assert_eq!(typed_mbps("-5"), Some(1));
-        assert_eq!(typed_mbps("400"), Some(150));
-        assert_eq!(typed_mbps(""), None);
-        assert_eq!(typed_mbps("fast"), None);
-        assert_eq!(typed_mbps("inf"), None);
+        assert_eq!(
+            crate::panel_common::typed_mbps("8", settings::RECORD_BITRATE_MBPS),
+            Some(8)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps(" 12 ", settings::RECORD_BITRATE_MBPS),
+            Some(12)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("8,6", settings::RECORD_BITRATE_MBPS),
+            Some(9)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("8.4", settings::RECORD_BITRATE_MBPS),
+            Some(8)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("0", settings::RECORD_BITRATE_MBPS),
+            Some(1)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("-5", settings::RECORD_BITRATE_MBPS),
+            Some(1)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("400", settings::RECORD_BITRATE_MBPS),
+            Some(150)
+        );
+        assert_eq!(crate::panel_common::typed_mbps("", settings::RECORD_BITRATE_MBPS), None);
+        assert_eq!(
+            crate::panel_common::typed_mbps("fast", settings::RECORD_BITRATE_MBPS),
+            None
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("inf", settings::RECORD_BITRATE_MBPS),
+            None
+        );
         assert_eq!(manual_from_auto(12_000), 12);
         assert_eq!(manual_from_auto(8_500), 9);
         assert_eq!(manual_from_auto(200_000), 150);

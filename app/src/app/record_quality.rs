@@ -265,7 +265,7 @@ impl App {
             }
             QualityUi::Mbps(text) => {
                 if !rows.auto
-                    && let Some(mbps) = record_panel::typed_mbps(&text)
+                    && let Some(mbps) = crate::panel_common::typed_mbps(&text, settings::RECORD_BITRATE_MBPS)
                 {
                     self.store.update(|s| s.recording.bitrate = Some(mbps));
                 }

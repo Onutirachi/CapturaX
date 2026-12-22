@@ -379,14 +379,6 @@ impl HeldScreen {
     }
 }
 
-/// A consumer's name in the log.
-fn who(consumer: Consumer) -> &'static str {
-    match consumer {
-        Consumer::Recording => "recording",
-        Consumer::Live => "live",
-    }
-}
-
 /// The panel whose Source category chooses the consumer's source.
 fn panel(consumer: Consumer) -> Panel {
     match consumer {
@@ -490,7 +482,7 @@ impl App {
                 self.release_held_screen(consumer);
             }
         }
-        let who = who(consumer);
+        let who = consumer.name();
         let mut held = HeldScreen::new(target, name, size, memory, choices);
         held.token.clone_from(&token);
         let out = held.video();
@@ -694,8 +686,8 @@ impl App {
         };
         if !Self::screen_framed(&self.screens, held) {
             match recorder.push_blank() {
-                Ok(()) => log::info!("{}: no frame yet; starting black", who(consumer)),
-                Err(e) => log::warn!("{}: no black frame: {e}", who(consumer)),
+                Ok(()) => log::info!("{}: no frame yet; starting black", consumer.name()),
+                Err(e) => log::warn!("{}: no black frame: {e}", consumer.name()),
             }
         }
         held.sink().feed(recorder.video());
@@ -740,7 +732,7 @@ impl App {
     /// and a portal session still alive is returned.
     fn take_held_screen(&mut self, consumer: Consumer) -> Option<Option<OpenCast>> {
         let held = self.held_slot(consumer).take()?;
-        log::info!("{}: {:?} released", who(consumer), held.target);
+        log::info!("{}: {:?} released", consumer.name(), held.target);
         *held.sink() = Sink::default();
         if let Some(key) = held.target.key() {
             self.screens.release(&key, consumer);
@@ -794,7 +786,7 @@ impl App {
             return;
         };
         if held.stage != Stage::Ready {
-            log::warn!("{}: {:?} gone before it gave frames", who(consumer), held.target);
+            log::warn!("{}: {:?} gone before it gave frames", consumer.name(), held.target);
             self.screen_not_ready(consumer);
             return;
         }
@@ -812,11 +804,11 @@ impl App {
             return;
         };
         if held.stage != Stage::Ready {
-            log::warn!("{}: {:?} lost before it gave frames", who(consumer), held.target);
+            log::warn!("{}: {:?} lost before it gave frames", consumer.name(), held.target);
             self.screen_not_ready(consumer);
             return;
         }
-        log::warn!("{}: {:?} missing; the last frame holds", who(consumer), held.target);
+        log::warn!("{}: {:?} missing; the last frame holds", consumer.name(), held.target);
         match consumer {
             Consumer::Recording if self.recordings.machine.is_idle() => self.release_screen(),
             Consumer::Recording => {
@@ -913,12 +905,12 @@ impl App {
         for consumer in holders {
             match event.clone() {
                 ScreenEvent::Playing { width, height, fps } => {
-                    log::info!("{}: session {number} plays {width}x{height}@{fps}", who(consumer));
+                    log::info!("{}: session {number} plays {width}x{height}@{fps}", consumer.name());
                     self.screen_playing(consumer, (width, height, fps));
                 }
                 ScreenEvent::Lost => self.screen_gone(consumer),
                 ScreenEvent::Error(text) => {
-                    log::warn!("{}: session {number}: {text}", who(consumer));
+                    log::warn!("{}: session {number}: {text}", consumer.name());
                     self.screen_gone(consumer);
                 }
             }
@@ -966,7 +958,7 @@ impl App {
             {
                 log::info!(
                     "{}: the source is {}x{}, not {}x{}: opening it at its size",
-                    who(consumer),
+                    consumer.name(),
                     own.width,
                     own.height,
                     held.width,
@@ -1097,7 +1089,7 @@ impl App {
         let out = held.video();
         log::info!(
             "{}: {:?} ready at {}x{}@{}",
-            who(consumer),
+            consumer.name(),
             held.target,
             out.width,
             out.height,
@@ -1118,7 +1110,7 @@ impl App {
             log::debug!("screens: {event:?} of an old portal session left out");
             return;
         };
-        let who = who(consumer);
+        let who = consumer.name();
         match event {
             CastEvent::Started { cast, token } => {
                 log::info!(
@@ -1187,19 +1179,23 @@ impl App {
                 Stage::Opening(_) if minimized => {
                     log::info!(
                         "{}: {:?} minimized; starting without its picture",
-                        who(consumer),
+                        consumer.name(),
                         held.target
                     );
                     self.screen_ready(consumer);
                 }
                 Stage::Opening(at) if now >= at => {
-                    log::warn!("{}: {:?} did not play within {OPEN_WAIT:?}", who(consumer), held.target);
+                    log::warn!(
+                        "{}: {:?} did not play within {OPEN_WAIT:?}",
+                        consumer.name(),
+                        held.target
+                    );
                     self.screen_not_ready(consumer);
                 }
                 Stage::Framing(at) if now >= at => {
                     log::info!(
                         "{}: no frame within {FRAME_WAIT:?}; starting without one",
-                        who(consumer)
+                        consumer.name()
                     );
                     self.screen_ready(consumer);
                 }

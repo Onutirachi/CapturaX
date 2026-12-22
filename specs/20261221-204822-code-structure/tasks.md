@@ -23,7 +23,7 @@ leave the allowed list in `app/tests/feature_boundary.rs`; tests next to the log
 
 ## Phase 1: Setup
 
-- [ ] T001 Record the baseline in `specs/20261221-204822-code-structure/handoff.md`: test count of
+- [x] T001 Record the baseline in `specs/20261221-204822-code-structure/handoff.md`: test count of
   `cargo test --workspace` at `8a2fa9d`, and `App`'s field list (81) for the boundary test
 
 ## Phase 2: Foundational (plan steps 1-2)
@@ -31,10 +31,10 @@ leave the allowed list in `app/tests/feature_boundary.rs`; tests next to the log
 **Purpose**: hygiene with no structure change, then the contract and the router every feature
 moves onto. Blocks every later phase.
 
-- [ ] T002 [P] [US4] Remove the four stale `cfg_attr(not(test), allow(dead_code))` in
+- [x] T002 [P] [US4] Remove the four stale `cfg_attr(not(test), allow(dead_code))` in
   `app/src/screens.rs` (141, 442, 448, 459: mark the functions `#[cfg(test)]` or move them into
   the tests) and the unused `Theme.text-xl` and `Theme.radius-l` in `app/ui/theme.slint` (185, 189)
-- [ ] T003 [P] [US3] One copy of each helper and constant (R2): `typed_mbps` and `chosen_device`
+- [x] T003 [P] [US3] One copy of each helper and constant (R2): `typed_mbps` and `chosen_device`
   (today in `app/src/record_panel.rs` and `app/src/stream_panel.rs`) once in
   `app/src/panel_common.rs`; `START_LIMIT` (5 s in both `app/src/recording.rs` and
   `app/src/live.rs`) once; `QUIT_LIMIT` stays two values (recording 5 s, live 3 s: merging would

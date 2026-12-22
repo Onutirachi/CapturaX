@@ -78,13 +78,6 @@ fn name_text(name: &ShownName, texts: &Texts) -> String {
     }
 }
 
-fn who(consumer: Consumer) -> &'static str {
-    match consumer {
-        Consumer::Recording => "recording",
-        Consumer::Live => "live",
-    }
-}
-
 impl App {
     /// **View in preview** shows in `consumer`'s footer (recording FR-015, direct link FR-004):
     /// recording or streaming a screen, window or cast, or a device that is not the preview's.
@@ -113,7 +106,7 @@ impl App {
         if let Some(other) = self.viewing {
             self.stop_viewing(other);
         }
-        log::info!("{}: view in preview", who(consumer));
+        log::info!("{}: view in preview", consumer.name());
         self.viewing = Some(consumer);
         if let Some(id) = self.device_viewable(consumer).map(str::to_string) {
             self.sources.set_viewed(&id, true);
@@ -123,7 +116,7 @@ impl App {
 
     /// Lets `consumer`'s viewed source go: its device no longer viewed, its view tap removed.
     fn stop_viewing(&mut self, consumer: Consumer) {
-        log::info!("{}: back to preview", who(consumer));
+        log::info!("{}: back to preview", consumer.name());
         self.viewing = None;
         if let Some(id) = self.held_device(consumer).map(str::to_string) {
             self.sources.set_viewed(&id, false);
@@ -172,7 +165,7 @@ impl App {
         };
         log::info!(
             "{}: viewing session {} ({:?}, {}x{}@{})",
-            who(consumer),
+            consumer.name(),
             viewed.number,
             viewed.shows,
             viewed.width,

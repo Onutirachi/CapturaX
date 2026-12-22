@@ -26,13 +26,14 @@ use audio::sound::Sound;
 use record::encoders::Encoder;
 use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, Track, Tracks};
 
+/// A start without the first key chunk served fails at [`START_LIMIT`] with **Try again**
+/// (FR-033); a pipeline built by an Apply that serves none by then ends the live.
+pub use crate::recording::START_LIMIT;
 use crate::recording::{Recorded, SourceVideo};
 
-/// A start without the first key chunk served fails at this limit with **Try again** (FR-033); a
-/// pipeline built by an Apply that serves none by then ends the live.
-pub const START_LIMIT: Duration = Duration::from_secs(5);
 /// Tray **Quit** or the window closed while live: the app quits when the live has ended, or at
-/// this limit (FR-020).
+/// this limit (FR-020). Shorter than [`crate::recording::QUIT_LIMIT`] on purpose: a file must be
+/// finished, a live only ended.
 pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
 /// After an Apply the viewers reconnect: no viewer sound until this long after the live resumes
 /// (FR-025a).

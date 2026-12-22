@@ -20,7 +20,8 @@ use settings::{RecordCodec, RecordingDisplay};
 pub const MIN_FREE: u64 = 1_000_000_000;
 /// How long a quit waits for the file to be finished (data-model.md "Recording", `Quit`).
 pub const QUIT_LIMIT: Duration = Duration::from_secs(5);
-/// How long a start waits for its first frame out of the encoder before it fails (FR-028).
+/// How long a start waits for its first frame out of the encoder (recording FR-028), or a live
+/// for its first key chunk served (direct link FR-033), before it fails.
 pub const START_LIMIT: Duration = Duration::from_secs(5);
 /// The System track's title (FR-021).
 pub const SYSTEM_TITLE: &str = "System";

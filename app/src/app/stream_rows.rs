@@ -354,7 +354,9 @@ impl App {
                 self.store.update(|s| s.live.bitrate = mbps);
             }
             QualityUi::Mbps(text) => {
-                if let Some(mbps) = stream_panel::typed_mbps(&text).filter(|_| !rows.auto) {
+                if let Some(mbps) =
+                    crate::panel_common::typed_mbps(&text, settings::LIVE_BITRATE_MBPS).filter(|_| !rows.auto)
+                {
                     self.store.update(|s| s.live.bitrate = Some(mbps));
                 }
             }

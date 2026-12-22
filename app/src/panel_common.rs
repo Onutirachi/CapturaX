@@ -11,6 +11,26 @@ use settings::{AudioSource, AudioSourceKind, RECORD_SOURCES_LIMIT, RecordSource}
 use crate::preview::{self, Item};
 use crate::recording::{self, SavedSource, ShownName};
 
+/// The device the panel's settings choose: its `device`, or the preview's when that is empty;
+/// none when the panel's source is not a device.
+pub fn chosen_device<'a>(source: RecordSource, device: &'a str, preview: Option<&'a str>) -> Option<&'a str> {
+    if source != RecordSource::Device {
+        return None;
+    }
+    if device.is_empty() { preview } else { Some(device) }
+}
+
+/// The manual bitrate typed in the field, in Mbit/s: a whole number kept within `range`
+/// ([`settings::RECORD_BITRATE_MBPS`], recording FR-026, or [`settings::LIVE_BITRATE_MBPS`]);
+/// none when it is not a number.
+pub fn typed_mbps(text: &str, range: std::ops::RangeInclusive<u32>) -> Option<u32> {
+    let value: f64 = text.trim().replace(',', ".").parse().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    Some((value.round().max(0.0) as u32).clamp(*range.start(), *range.end()))
+}
+
 /// One row of the Source category's **Devices** tab (recording FR-007, direct link FR-007).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceRow {

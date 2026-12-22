@@ -30,6 +30,16 @@ pub enum Consumer {
     Live,
 }
 
+impl Consumer {
+    /// The consumer's name in the log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Recording => "recording",
+            Self::Live => "live",
+        }
+    }
+}
+
 /// What identifies a session: a screen by its device path (its handle changes when it comes
 /// back, recording FR-014), a window by its handle.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

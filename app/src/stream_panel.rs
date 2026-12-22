@@ -5,7 +5,7 @@
 
 use capture::Device;
 use live::links::{Card, Found, Path, Tag, links};
-use settings::{Live, LiveLink, RecordSource, Recording, Settings};
+use settings::{Live, LiveLink, Recording, Settings};
 
 use crate::live::Mixed;
 use crate::panel_common::{self, DeviceRow};
@@ -26,7 +26,7 @@ pub fn device_rows(
     let chosen = if window_picked {
         None
     } else {
-        chosen_device(preview, settings)
+        crate::panel_common::chosen_device(settings.live.source, &settings.live.device, preview)
     };
     panel_common::device_rows(devices, preview, chosen, |device, _| {
         settings.device(&device.id).map(|choices| choices.mode.as_str())
@@ -297,29 +297,6 @@ pub fn quality_rows(from: QualityFrom<'_>, live: &Live) -> QualityRows {
     }
 }
 
-/// The Mbps typed in the Bitrate field, kept within [`settings::LIVE_BITRATE_MBPS`]; None when it
-/// is not a number.
-pub fn typed_mbps(text: &str) -> Option<u32> {
-    let value: f64 = text.trim().replace(',', ".").parse().ok()?;
-    if !value.is_finite() {
-        return None;
-    }
-    let range = settings::LIVE_BITRATE_MBPS;
-    Some((value.round().max(0.0) as u32).clamp(*range.start(), *range.end()))
-}
-
-/// The device the settings choose: `live.device`, or the preview's when it is empty.
-fn chosen_device<'a>(preview: Option<&'a str>, settings: &'a Settings) -> Option<&'a str> {
-    if settings.live.source != RecordSource::Device {
-        return None;
-    }
-    if settings.live.device.is_empty() {
-        preview
-    } else {
-        Some(&settings.live.device)
-    }
-}
-
 /// The Access category's **Link** row (FR-012 to FR-014): the segmented control's paths, the
 /// chosen one, the field's link and its tag, card and Copy. The tag and the card are codes the
 /// panel turns into its texts.
@@ -445,15 +422,15 @@ mod tests {
         settings.live.device = cam.id.clone();
         let shown = rows(&device_rows(&list, Some(&card.id), false, &settings));
         assert_eq!(shown, [(cam.id.clone(), true, false), (card.id.clone(), false, true)]);
-        settings.live.source = RecordSource::Screen;
+        settings.live.source = settings::RecordSource::Screen;
         let shown = rows(&device_rows(&list, Some(&card.id), false, &settings));
         assert!(shown.iter().all(|(_, chosen, _)| !chosen));
         // A window picked in this run: none chosen, the Preview tag stays.
-        settings.live.source = RecordSource::Device;
+        settings.live.source = settings::RecordSource::Device;
         let shown = rows(&device_rows(&list, Some(&card.id), true, &settings));
         assert_eq!(shown, [(cam.id.clone(), false, false), (card.id.clone(), false, true)]);
         // A saved device not listed: none chosen.
-        settings.live.source = RecordSource::Device;
+        settings.live.source = settings::RecordSource::Device;
         settings.live.device = "gone".into();
         let shown = rows(&device_rows(&list, Some(&card.id), false, &settings));
         assert!(shown.iter().all(|(_, chosen, _)| !chosen));
@@ -738,12 +715,27 @@ mod tests {
 
     #[test]
     fn typed_mbps_stays_within_one_to_fifty() {
-        assert_eq!(typed_mbps("8"), Some(8));
-        assert_eq!(typed_mbps(" 7,6 "), Some(8));
-        assert_eq!(typed_mbps("0"), Some(1));
-        assert_eq!(typed_mbps("80"), Some(50));
-        assert_eq!(typed_mbps("abc"), None);
-        assert_eq!(typed_mbps(""), None);
+        assert_eq!(
+            crate::panel_common::typed_mbps("8", settings::LIVE_BITRATE_MBPS),
+            Some(8)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps(" 7,6 ", settings::LIVE_BITRATE_MBPS),
+            Some(8)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("0", settings::LIVE_BITRATE_MBPS),
+            Some(1)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("80", settings::LIVE_BITRATE_MBPS),
+            Some(50)
+        );
+        assert_eq!(
+            crate::panel_common::typed_mbps("abc", settings::LIVE_BITRATE_MBPS),
+            None
+        );
+        assert_eq!(crate::panel_common::typed_mbps("", settings::LIVE_BITRATE_MBPS), None);
     }
 
     #[test]
