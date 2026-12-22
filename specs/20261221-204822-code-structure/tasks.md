@@ -128,7 +128,7 @@ the boundary test passes with a shorter `App` field list after each task.
 - [x] T023 [US2] Router tests for R8 case 2 (device list to the hub before the preview), case 3
   (the preview joining a session handles its event at once, same end state) and the tick part of
   case 7 moved so far, in `app/src/core/route.rs` tests
-- [ ] T024 Linux check over SSH (as T015)
+- [x] T024 Linux check over SSH (as T015); results: handoff history, 2026-12-22 T023-T024
 
 ### Step 7: sound split (FR-013)
 

@@ -1,10 +1,10 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T023) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T024) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-2, plan steps 3-5 and T019-T023 are done: twelve features live in `app/src/features/`
+Phases 1-2 and plan steps 3-6 (T001-T024) are done: twelve features live in `app/src/features/`
 (`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`, `preview`,
 `bubbles`, `backdrop`, `view`),
 each with its logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
@@ -26,22 +26,14 @@ Earlier sessions: [handoff-history.md](handoff-history.md).
 | 6 view (T022) | 1320 | 11 |
 | 6 router tests (T023) | 1323 | 11 |
 
-Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run with the card
-(handoff history). Linux after step 4: handoff history. Linux not checked after steps 5 and 6 (next check T024).
+Linux after steps 3, 4 and 6: handoff history (T024: 1304 passed, 10 ignored, and a run with the
+card: tray hide and show, a recording with View in preview and Back to preview). Linux not
+checked after step 5 alone (covered by the step 6 run).
 
 ## Done in the last session (2026-12-22)
 
-- T023 (`d8a9f3f`): three router tests in `core/route.rs`, with the real router, routing table
-  and preview logic and a fake hub (`PreviewRun`): R8 case 2 (the `Added` command runs before the
-  preview's `Open` in the same turn), case 3 (a join gives, in the same drain, the view's feed,
-  the sound's `PreviewOpened`, then `PreviewJoined` for `App` to replay the session's events; the
-  preview holds the session), and the tick part of case 7 (window, screenshot, preview, bubbles;
-  only the due ones).
-- The tick order moved from `features::Bound::spread` into the routing table:
-  `route::ticks(Wakes, now)`; `All::wakes()` gives the wakes, `All::next_wake` their earliest.
-  No behavior change. The recording and live ticks, display hold and audio access check still run
-  in `App::tick` after the features' ticks (T019 accepted difference).
-- Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
+- T024 (no code change): Linux check of steps 5 and 6 over SSH, all green; details and the run
+  in the handoff history (2026-12-22, T023-T024). T023 moved there too.
 
 ## Decisions
 
@@ -95,6 +87,7 @@ Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run 
 
 ## Next step
 
-Plan step 6: the Linux check T024 (card still on the Linux PC; build, clippy and tests over SSH;
-include a run that hides the window in the tray and shows it again under Wayland, the T018 destroy and reopen path, and a recording with **View in preview** and
-**Back to preview** for the moved view). Ask the maintainer for a go before any foreground run.
+Plan step 7, the sound split (FR-013): T025 (`app/src/services/audio.rs`, the audio platform
+monitor and bridge out of `app/src/sound.rs`), then T026-T028. Built and tested on Windows;
+the card stays in the Linux PC (Linux check after the step, as T024; the regression pass
+later keeps its order: Linux half first, then the card moves once to Windows).

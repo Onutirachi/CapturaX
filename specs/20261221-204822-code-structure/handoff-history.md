@@ -214,3 +214,32 @@ Finished sessions moved out of [handoff.md](handoff.md).
   another session); the footers, toolbar and state message are set before the new screen tap.
 - Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
 
+
+## 2026-12-22: step 6, router tests and Linux check (T023-T024)
+
+- T023 (`d8a9f3f`): three router tests in `core/route.rs`, with the real router, routing table
+  and preview logic and a fake hub (`PreviewRun`): R8 case 2 (the `Added` command runs before the
+  preview's `Open` in the same turn), case 3 (a join gives, in the same drain, the view's feed,
+  the sound's `PreviewOpened`, then `PreviewJoined` for `App` to replay the session's events; the
+  preview holds the session), and the tick part of case 7 (window, screenshot, preview, bubbles;
+  only the due ones).
+- The tick order moved from `features::Bound::spread` into the routing table:
+  `route::ticks(Wakes, now)`; `All::wakes()` gives the wakes, `All::next_wake` their earliest.
+  No behavior change. The recording and live ticks, display hold and audio access check still run
+  in `App::tick` after the features' ticks (T019 accepted difference).
+- T024 Linux (`932b4af`, CachyOS, KDE Wayland, card in the Linux PC): fmt and clippy clean, 1304
+  passed, 0 failed, 10 ignored (Windows 1323: the same 19 Windows-only tests as at T015), release
+  build green. A release run with `--stats`, card in the preview, Keep in tray on for the run:
+  - Tray (T018 destroy and reopen): closing the window hides it in the tray (window gone, GPU
+    performance released, card and its audio closed, idle rules back); the icon's Activate makes
+    the window again at its placement and reopens the card (first frame 443-449 ms); twice in a
+    row. The preview state stays `Playing` while hidden, as on `main` (the machine's `Hidden`
+    is unchanged).
+  - Recording (Ctrl+Shift+F10) of a v4l2loopback test camera (`/dev/video10`) while the card
+    plays: **View in preview** (Record footer's eye) shows the camera in the video area, the
+    toolbar and the bubbles; hiding and showing the window during it keeps the view and the
+    recording (record tap 2 goes to capture while the preview is closed, back to the preview
+    after); **Back to preview** shows the card again; the stop saves a plain MP4 (H.264
+    1920x1080@60, 3 AAC tracks, 54.7 s, copied in 175 ms) and the Saved notice.
+  - No warning or error of ours in the log. Settings, the virtual camera and the test file were
+    removed after the run (helpers: `~/capx/t024.sh` on the Linux PC).
