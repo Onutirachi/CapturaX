@@ -121,8 +121,8 @@ the boundary test passes with a shorter `App` field list after each task.
   relist queue and times and wake times out of `tick` (FR-007); publishes state, device, hidden
 - [x] T020 [P] [US2] `bubbles` in `app/src/features/bubbles/`: `app/src/bubbles.rs`,
   `app/src/latency.rs`, `show_info`; when the info bubbles appear, tested
-- [ ] T021 [P] [US2] `backdrop` in `app/src/features/backdrop/`: `Backdrop`, `watermark`,
-  `shadow_strength`, `set_ambient`, `app/src/shadows.rs`, the wheel accumulator
+- [x] T021 [P] [US2] `backdrop` in `app/src/features/backdrop/`: `Backdrop`, `watermark`,
+  `shadow_strength`, `set_ambient`, the wheel accumulator (`shadows.rs` stays: handoff history)
 - [ ] T022 [P] [US2] `view` in `app/src/features/view/`: `app/src/app/view.rs`; publishes who the
   preview shows
 - [ ] T023 [US2] Router tests for R8 case 2 (device list to the hub before the preview), case 3

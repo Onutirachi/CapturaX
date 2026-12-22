@@ -30,7 +30,7 @@ feature with no interface has no `ui.rs`.
 | Notices | `notices` | `notices.rs`, `event_notice`, `notify`, `show_notice` | queue, last event notice and serial, unseen live end |
 | Preview | `preview` | `preview.rs`, app.rs preview methods, `tick` relist/wake/access logic | the `Preview` machine, menus cache, monitor access, relist queue and times, wake times, previewed session, source |
 | Info bubbles | `bubbles` | `bubbles.rs`, `latency.rs`, `show_info` | info time, info ready, last second's summary |
-| Ambient light and backdrop | `backdrop` | `Backdrop`, `watermark`, `shadow_strength`, `set_ambient`, `shadows.rs` | backdrop values, wheel accumulator |
+| Ambient light and backdrop | `backdrop` | `Backdrop`, `watermark`, `shadow_strength`, `set_ambient` | wheel accumulator (the backdrop is read from the settings at each draw) |
 | View in preview | `view` | `app/view.rs` | who is viewed, preview feed |
 | Preview audio | `preview_audio` | `audio.rs`, the preview part of `sound.rs`, `show_audio`, `audio_picked`, `exclusive_changed`, `set_volume` | the `AudioController`, menu cache, access time, volume wheel |
 | Audio inputs (recordings, lives) | `inputs` | `inputs.rs`, the inputs part of `sound.rs`, `sound/tap.rs` | the `InputHub` |
@@ -52,7 +52,7 @@ Shared code that is not a feature:
 | `core` | the contract: `Ctx`, `Facts`, `Note`, `Out`, `Msg`, the router queue and its tests |
 | `panels` | what the Record and Stream panels share: device rows, audio list edits, quality rows, `typed_mbps`, `chosen_device`, one `QualitySource`/`QualityRows`, and one Slint binding macro for the shared callbacks (from `panel_common.rs` and the duplicates in research R2) |
 | `services` | the device hub (`sources.rs`), the screen hub (`screens.rs`), the audio platform monitor and bridge: executor-side services several executors share (research R1) |
-| `render`, `log`, `cli`, `stats`, `present_log`, `ui` (generic Slint helpers) | unchanged in role |
+| `render`, `log`, `cli`, `stats`, `present_log`, `ui` (generic Slint helpers; `shadows.rs`, the raised surfaces' images its `Theme.surface` makes)  | unchanged in role |
 
 The plan may merge or split features when a step shows a reason (FR-002); the reason goes in the
 handoff and this table.

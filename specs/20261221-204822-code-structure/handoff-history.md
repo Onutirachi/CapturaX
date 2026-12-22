@@ -135,3 +135,27 @@ Finished sessions moved out of [handoff.md](handoff.md).
   without opening and closing sound and feed; the device monitor stops at the start of quit,
   before the recordings are dropped.
 - Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
+
+## 2026-12-22: step 6, bubbles (T020)
+
+- T020 `bubbles` (`939dc97`): `bubbles.rs` and `latency.rs` became
+  `features/bubbles/logic/arrangement.rs` and `logic/latency.rs` (`latency::Platform` gone: the
+  estimate and calibration take `core::Os`; `arrangement::reset` gone: Reset saves
+  `Arrangement::default()`). The logic holds the fade-in time, ready and the last second's
+  summary, decides when the bubbles appear and builds their texts (`Info`, the mode tag as
+  `Tag::Named`/`Custom`; the Custom text is read by `ui.rs`); displays and arrangement are
+  `Edit`s. `ui.rs` binds the display menus, drag, Pin and the settings panel's Reset;
+  `SettingChange` lost its six bubble rows (recording and live displays stay in `App`).
+- What the video area shows still comes from `App::show_info` as `Event::Show(Option<Shown>)`
+  (the viewed source or the preview fact) until the view moves (T022); the bubbles ask for it
+  with `Note::InfoDue` (→ `UserEvent::ShowInfo`) after a second, the fade-in's end (their
+  `Tick`) and a latency or fps display pick. `Note::PreviewState` reaches the bubbles (their wait)
+  before `App`'s state message; `UserEvent::PreviewState` has no field now.
+- `UserEvent::Second` stays in `App`: the window's `MonitorCheck` first, then the bubbles'
+  `Second`, so the window's `Refresh` answer is queued before the show (as before).
+- Tests: 10 logic tests (every event; the wait for the fade-in and the first second; a new
+  source; Custom; the estimate per system and monitor; displays; pin, move, reset keeping the
+  displays), the `InfoDue` route.
+- Accepted differences (same end state, FR-001): the fade-in's end and a display pick show the
+  bubbles through a queued note in the same drain instead of at once.
+- Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
