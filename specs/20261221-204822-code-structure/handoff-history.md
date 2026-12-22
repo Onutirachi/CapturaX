@@ -178,3 +178,39 @@ Finished sessions moved out of [handoff.md](handoff.md).
   the settings instead of a queued window event; a Background or Watermark change also sets the
   ambient button to its saved values (unchanged).
 - Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
+
+## 2026-12-22: step 6, view (T022)
+
+- T022 `view` (`4364358`): `app/view.rs` became `features/view/logic.rs` (`View`: who is viewed, the
+  preview's feed, what the bubbles describe of the viewed source). It decides **View in preview**
+  (`can_view`, the last pressed wins, back to preview), the video thread's session, the hub's
+  viewed device (`Command::MarkDevice` through `Shared::sources`), the footers' buttons and the
+  toolbar (`Controls`) and the video area's state message (`State`: the preview's state with its
+  device's name and the waiting rule, or the viewed source's; "Recording continues"). `ui.rs`
+  shows them and names screens (`screen_name`); `io.rs` holds `ViewSink` and the inbox sink.
+- It publishes `Facts::view` (`viewing`, `shown`); `view::logic::shown(facts)` says what the
+  video area shows (the viewed source, else the preview's playing device). The bubbles read it on
+  `bubbles::Event::Show` (no payload now); `Note::InfoDue` routes to them directly.
+  `App::show_info`, `UserEvent::ShowInfo`, `App::new_source_info`, `App::device_viewable` and
+  the `preview_feed`/`viewing` fields are gone.
+- New notes: `NewSource` (→ bubbles) and `StateShown` (→ `UserEvent::StateShown`: `App` shows
+  the audio state and runs `update_power`, until the sound and the power move).
+  `Note::PreviewClosed`/`PreviewOpened` reach the view first (feed), then `App` (sound);
+  `UserEvent::PreviewOpened` lost its feed. The test video hands its feed to the view.
+- `App` keeps thin wrappers (`view_sources`, `start_view`, `end_view`, `toggle_view`,
+  `view_changed`, `show_view`, `show_preview_state`, `device_plays`): it builds the recording's
+  and the live's `Sources` payload for every view event and makes and removes the screens' view
+  taps itself (`view_screen`), since the screen hub and the held screens stay in `App` until
+  step 8. `end_view` removes the tap before the view's `End`, so a release still untaps before
+  it closes the screen.
+- Tests: 10 logic tests (every event; can view; last pressed wins with the device marks; back to
+  preview with the feed kept while viewing; minimized; footers; the preview's state; a closed
+  preview), 2 route tests; the bubbles' tests publish the shown source as the view does.
+- Accepted differences (same end state, FR-001): the bubbles describe the viewed source as
+  reported at the last view event, not read again at each second (every change of it reaches the
+  view through `view_changed`, the language through the state message); a new source reaches
+  the bubbles through a queued note in the same drain; on a start that replaces the other
+  consumer's source, its screen tap goes after the new session is set (the inbox drops frames of
+  another session); the footers, toolbar and state message are set before the new screen tap.
+- Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
+

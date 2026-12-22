@@ -1,10 +1,10 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T022) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T023) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-2, plan steps 3-5 and T019-T022 are done: twelve features live in `app/src/features/`
+Phases 1-2, plan steps 3-5 and T019-T023 are done: twelve features live in `app/src/features/`
 (`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`, `preview`,
 `bubbles`, `backdrop`, `view`),
 each with its logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
@@ -24,43 +24,23 @@ Earlier sessions: [handoff-history.md](handoff-history.md).
 | 6 bubbles (T020) | 1307 | 11 |
 | 6 backdrop (T021) | 1311 | 11 |
 | 6 view (T022) | 1320 | 11 |
+| 6 router tests (T023) | 1323 | 11 |
 
 Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run with the card
 (handoff history). Linux after step 4: handoff history. Linux not checked after steps 5 and 6 (next check T024).
 
 ## Done in the last session (2026-12-22)
 
-- T022 `view`: `app/view.rs` became `features/view/logic.rs` (`View`: who is viewed, the
-  preview's feed, what the bubbles describe of the viewed source). It decides **View in preview**
-  (`can_view`, the last pressed wins, back to preview), the video thread's session, the hub's
-  viewed device (`Command::MarkDevice` through `Shared::sources`), the footers' buttons and the
-  toolbar (`Controls`) and the video area's state message (`State`: the preview's state with its
-  device's name and the waiting rule, or the viewed source's; "Recording continues"). `ui.rs`
-  shows them and names screens (`screen_name`); `io.rs` holds `ViewSink` and the inbox sink.
-- It publishes `Facts::view` (`viewing`, `shown`); `view::logic::shown(facts)` says what the
-  video area shows (the viewed source, else the preview's playing device). The bubbles read it on
-  `bubbles::Event::Show` (no payload now); `Note::InfoDue` routes to them directly.
-  `App::show_info`, `UserEvent::ShowInfo`, `App::new_source_info`, `App::device_viewable` and
-  the `preview_feed`/`viewing` fields are gone.
-- New notes: `NewSource` (→ bubbles) and `StateShown` (→ `UserEvent::StateShown`: `App` shows
-  the audio state and runs `update_power`, until the sound and the power move).
-  `Note::PreviewClosed`/`PreviewOpened` reach the view first (feed), then `App` (sound);
-  `UserEvent::PreviewOpened` lost its feed. The test video hands its feed to the view.
-- `App` keeps thin wrappers (`view_sources`, `start_view`, `end_view`, `toggle_view`,
-  `view_changed`, `show_view`, `show_preview_state`, `device_plays`): it builds the recording's
-  and the live's `Sources` payload for every view event and makes and removes the screens' view
-  taps itself (`view_screen`), since the screen hub and the held screens stay in `App` until
-  step 8. `end_view` removes the tap before the view's `End`, so a release still untaps before
-  it closes the screen.
-- Tests: 10 logic tests (every event; can view; last pressed wins with the device marks; back to
-  preview with the feed kept while viewing; minimized; footers; the preview's state; a closed
-  preview), 2 route tests; the bubbles' tests publish the shown source as the view does.
-- Accepted differences (same end state, FR-001): the bubbles describe the viewed source as
-  reported at the last view event, not read again at each second (every change of it reaches the
-  view through `view_changed`, the language through the state message); a new source reaches
-  the bubbles through a queued note in the same drain; on a start that replaces the other
-  consumer's source, its screen tap goes after the new session is set (the inbox drops frames of
-  another session); the footers, toolbar and state message are set before the new screen tap.
+- T023 (`d8a9f3f`): three router tests in `core/route.rs`, with the real router, routing table
+  and preview logic and a fake hub (`PreviewRun`): R8 case 2 (the `Added` command runs before the
+  preview's `Open` in the same turn), case 3 (a join gives, in the same drain, the view's feed,
+  the sound's `PreviewOpened`, then `PreviewJoined` for `App` to replay the session's events; the
+  preview holds the session), and the tick part of case 7 (window, screenshot, preview, bubbles;
+  only the due ones).
+- The tick order moved from `features::Bound::spread` into the routing table:
+  `route::ticks(Wakes, now)`; `All::wakes()` gives the wakes, `All::next_wake` their earliest.
+  No behavior change. The recording and live ticks, display hold and audio access check still run
+  in `App::tick` after the features' ticks (T019 accepted difference).
 - Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
 
 ## Decisions
@@ -115,7 +95,6 @@ Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run 
 
 ## Next step
 
-Plan step 6: T023 router tests (R8 cases 2, 3 and the tick part of 7), then the Linux check T024
-(card still on the Linux PC; include a run that hides the window in the tray and shows it again
-under Wayland, the T018 destroy and reopen path, and a recording with **View in preview** and
+Plan step 6: the Linux check T024 (card still on the Linux PC; build, clippy and tests over SSH;
+include a run that hides the window in the tray and shows it again under Wayland, the T018 destroy and reopen path, and a recording with **View in preview** and
 **Back to preview** for the moved view). Ask the maintainer for a go before any foreground run.
