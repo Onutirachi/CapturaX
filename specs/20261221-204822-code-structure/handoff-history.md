@@ -111,3 +111,27 @@ Finished sessions moved out of [handoff.md](handoff.md).
 - Built, clippy and tests only: the app was not run on screen after T018 (no foreground run asked
   yet). The window's paths (fullscreen and its leave, snap, resize edges, grab hands, tray hide and
   show) are checked by the regression pass (steps 13, 14), and on Linux at T024.
+
+## 2026-12-22: step 6, preview (T019)
+- T019 `preview` (`7025013`): `preview.rs` became `features/preview/logic/machine.rs` (`Machine`;
+  camera access is a value set by the logic, no reader closure; `Open` keeps the device name and
+  the playing format). The logic (`logic.rs`) holds the machine, the menus cache, the held session
+  (device, session, fps, number), monitor and its access, the relist queue, the 1 s tick and the
+  wake gap; it publishes `Facts::preview` (`Published`: state, device, hidden, menus' range,
+  previewed session, stats source). `io.rs` holds the `capture::Monitor`, the camera access read
+  and the hub calls (`Shared` lends the source hub until it becomes a service in step 8); `ui.rs`
+  binds the toolbar, menus, Try again and the toggle.
+- Notes to `App` (until their readers move): `PreviewClosed` (sound and feed), `PreviewOpened`
+  (feed, sound, bubbles), `PreviewJoined`, `PreviewState` (the state message, still composed in
+  `App::show_preview_state` until the view moves, T022), `PreviewChanged` (audio, record and
+  stream rows, view), `MenusPicked`. Recording and live tell the preview with
+  `Event::Recorded`/`Streamed` (its locks).
+- Tests: 17 logic tests (every event, R8 cases 2 and 3, the edits). `capture::Device` compares
+  without its GStreamer handle (manual `PartialEq`).
+- Accepted differences (same end state, FR-001): the camera access is read for each preview
+  event (four registry reads on Windows) instead of on demand; the preview's 1 s tick runs as the
+  features' `Tick`, before the recording and live ticks still in `App`; sound, feed and bubbles
+  after a join arrive through queued notes (R8 case 3); a session acquired too late is dropped
+  without opening and closing sound and feed; the device monitor stops at the start of quit,
+  before the recordings are dropped.
+- Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).

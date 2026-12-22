@@ -1,11 +1,12 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T019) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T020) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-2, plan steps 3-5 and T019 are done: nine features live in `app/src/features/`
-(`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`, `preview`),
+Phases 1-2, plan steps 3-5, T019 and T020 are done: ten features live in `app/src/features/`
+(`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`, `preview`,
+`bubbles`),
 each with its logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
 Earlier sessions: [handoff-history.md](handoff-history.md).
 
@@ -20,33 +21,33 @@ Earlier sessions: [handoff-history.md](handoff-history.md).
 | 4 hotkeys, screenshot (T016-T017) | 1254 | 11 |
 | 5 window (T018) | 1279 | 11 |
 | 6 preview (T019) | 1297 | 11 |
+| 6 bubbles (T020) | 1307 | 11 |
 
 Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run with the card
 (handoff history). Linux after step 4: handoff history. Linux not checked after steps 5 and 6 (next check T024).
 
 ## Done in the last session (2026-12-22)
 
-- T019 `preview` (`7025013`): `preview.rs` became `features/preview/logic/machine.rs` (`Machine`;
-  camera access is a value set by the logic, no reader closure; `Open` keeps the device name and
-  the playing format). The logic (`logic.rs`) holds the machine, the menus cache, the held session
-  (device, session, fps, number), monitor and its access, the relist queue, the 1 s tick and the
-  wake gap; it publishes `Facts::preview` (`Published`: state, device, hidden, menus' range,
-  previewed session, stats source). `io.rs` holds the `capture::Monitor`, the camera access read
-  and the hub calls (`Shared` lends the source hub until it becomes a service in step 8); `ui.rs`
-  binds the toolbar, menus, Try again and the toggle.
-- Notes to `App` (until their readers move): `PreviewClosed` (sound and feed), `PreviewOpened`
-  (feed, sound, bubbles), `PreviewJoined`, `PreviewState` (the state message, still composed in
-  `App::show_preview_state` until the view moves, T022), `PreviewChanged` (audio, record and
-  stream rows, view), `MenusPicked`. Recording and live tell the preview with
-  `Event::Recorded`/`Streamed` (its locks).
-- Tests: 17 logic tests (every event, R8 cases 2 and 3, the edits). `capture::Device` compares
-  without its GStreamer handle (manual `PartialEq`).
-- Accepted differences (same end state, FR-001): the camera access is read for each preview
-  event (four registry reads on Windows) instead of on demand; the preview's 1 s tick runs as the
-  features' `Tick`, before the recording and live ticks still in `App`; sound, feed and bubbles
-  after a join arrive through queued notes (R8 case 3); a session acquired too late is dropped
-  without opening and closing sound and feed; the device monitor stops at the start of quit,
-  before the recordings are dropped.
+- T020 `bubbles` (`939dc97`): `bubbles.rs` and `latency.rs` became
+  `features/bubbles/logic/arrangement.rs` and `logic/latency.rs` (`latency::Platform` gone: the
+  estimate and calibration take `core::Os`; `arrangement::reset` gone: Reset saves
+  `Arrangement::default()`). The logic holds the fade-in time, ready and the last second's
+  summary, decides when the bubbles appear and builds their texts (`Info`, the mode tag as
+  `Tag::Named`/`Custom`; the Custom text is read by `ui.rs`); displays and arrangement are
+  `Edit`s. `ui.rs` binds the display menus, drag, Pin and the settings panel's Reset;
+  `SettingChange` lost its six bubble rows (recording and live displays stay in `App`).
+- What the video area shows still comes from `App::show_info` as `Event::Show(Option<Shown>)`
+  (the viewed source or the preview fact) until the view moves (T022); the bubbles ask for it
+  with `Note::InfoDue` (→ `UserEvent::ShowInfo`) after a second, the fade-in's end (their
+  `Tick`) and a latency or fps display pick. `Note::PreviewState` reaches the bubbles (their wait)
+  before `App`'s state message; `UserEvent::PreviewState` has no field now.
+- `UserEvent::Second` stays in `App`: the window's `MonitorCheck` first, then the bubbles'
+  `Second`, so the window's `Refresh` answer is queued before the show (as before).
+- Tests: 10 logic tests (every event; the wait for the fade-in and the first second; a new
+  source; Custom; the estimate per system and monitor; displays; pin, move, reset keeping the
+  displays), the `InfoDue` route.
+- Accepted differences (same end state, FR-001): the fade-in's end and a display pick show the
+  bubbles through a queued note in the same drain instead of at once.
 - Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
 
 ## Decisions
@@ -97,8 +98,9 @@ Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run 
 
 ## Next step
 
-Plan step 6: T020 `bubbles`, T021 `backdrop`, T022 `view` (with the preview state message from
-`App::show_preview_state`), T023 router tests (R8 cases 2, 3 and the tick part of 7), then the Linux check
+Plan step 6: T021 `backdrop`, T022 `view` (with the preview state message from
+`App::show_preview_state`; the view publishes what the video area shows, the bubbles read it on
+`InfoDue` themselves, and `App::show_info` and `UserEvent::ShowInfo` go), T023 router tests (R8 cases 2, 3 and the tick part of 7), then the Linux check
 T024 (card still on the Linux PC; include a run that hides the window in the tray and shows
 it again under Wayland, the T018 destroy and reopen path). Ask the maintainer
 for a go before any foreground run.
