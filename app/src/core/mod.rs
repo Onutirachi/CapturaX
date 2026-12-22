@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::{appearance, notices, power, tray};
+use crate::features::{appearance, notices, power, settings_panel, tray};
 
 pub mod proxy;
 pub mod route;
@@ -132,6 +132,7 @@ pub enum Msg {
     Appearance(appearance::Event),
     Notices(notices::Event),
     Power(power::Event),
+    SettingsPanel(settings_panel::Event),
     Tray(tray::Event),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
     Legacy(UserEvent),
@@ -164,5 +165,11 @@ impl From<power::Event> for Msg {
 impl From<notices::Event> for Msg {
     fn from(event: notices::Event) -> Self {
         Self::Notices(event)
+    }
+}
+
+impl From<settings_panel::Event> for Msg {
+    fn from(event: settings_panel::Event) -> Self {
+        Self::SettingsPanel(event)
     }
 }

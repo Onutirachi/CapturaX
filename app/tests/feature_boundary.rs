@@ -83,7 +83,6 @@ const APP_FIELDS: &[&str] = &[
     "screenshot_at",
     "screenshot_worker",
     "hotkeys",
-    "picking_folder",
     "relist_at",
     "wake_over_at",
     "audio_access_at",

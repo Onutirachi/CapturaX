@@ -20,8 +20,8 @@ use crate::core::router::Router;
 use crate::core::{Msg, Proxy, route};
 use crate::cursor::GrabCursors;
 use crate::features;
-use crate::features::appearance::logic::theme::{self, SystemTheme};
-use crate::features::appearance::{self, logic::i18n};
+use crate::features::appearance;
+use crate::features::appearance::logic::theme::SystemTheme;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::frame::{self, Escape};
 use crate::latency;
@@ -38,7 +38,6 @@ use crate::ui::{
     Category, HotkeyRowData, MenuItem, Menus, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory,
     Texts, Theme as UiTheme, Ui, WindowState,
 };
-use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
 use platform::tray::{self, Activity, TrayEvent};
 
@@ -165,8 +164,6 @@ pub enum UserEvent {
     Hotkey(platform::HotkeyEvent),
     /// The Hotkeys category's controls (screenshot FR-016).
     HotkeyUi(HotkeyUi),
-    /// The Folders category's rows (screenshot FR-020, recording FR-033).
-    FolderUi(Folder, FolderUi),
     /// The wheel over the volume button, in logical pixels (preview audio FR-011).
     VolumeWheel(f32),
     /// The wheel over the ambient light button, in logical pixels (preview extras FR-001a).
@@ -312,80 +309,9 @@ pub enum HotkeyUi {
     Reset(String),
 }
 
-/// A folder of the Folders category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Folder {
-    /// `[screenshot] folder` (screenshot FR-020).
-    Screenshots,
-    /// `[recording] folder` (recording FR-033).
-    Recordings,
-}
-
-impl Folder {
-    /// The setting's value.
-    fn setting(self, s: &settings::Settings) -> &str {
-        match self {
-            Folder::Screenshots => &s.screenshot.folder,
-            Folder::Recordings => &s.recording.folder,
-        }
-    }
-
-    /// The setting itself, to change it.
-    fn setting_mut(self, s: &mut settings::Settings) -> &mut String {
-        match self {
-            Folder::Screenshots => &mut s.screenshot.folder,
-            Folder::Recordings => &mut s.recording.folder,
-        }
-    }
-
-    /// The folder the setting names.
-    fn path(self, setting: &str) -> std::path::PathBuf {
-        match self {
-            Folder::Screenshots => crate::screenshot::folder(setting),
-            Folder::Recordings => crate::recording::folder(setting),
-        }
-    }
-
-    /// Its row in the settings panel (`Prefs.folder-picker-row`).
-    fn row(self) -> i32 {
-        match self {
-            Folder::Screenshots => 0,
-            Folder::Recordings => 1,
-        }
-    }
-
-    /// Its name in the log.
-    fn name(self) -> &'static str {
-        match self {
-            Folder::Screenshots => "screenshot",
-            Folder::Recordings => "recording",
-        }
-    }
-}
-
-/// What a folder row asks for (screenshot FR-020, recording FR-033).
-#[derive(Debug, Clone)]
-pub enum FolderUi {
-    /// **Change**: the system's folder dialog.
-    Change,
-    /// The dialog's answer: the folder chosen, None when cancelled.
-    Picked(Option<std::path::PathBuf>),
-    /// **Open**: the file manager on the folder.
-    Open,
-    /// **Reset**: the default folder again.
-    Reset,
-}
-
 /// A change made in the settings panel.
 #[derive(Debug, Clone)]
 pub enum SettingChange {
-    /// `auto` or a code from `i18n::LANGUAGES`.
-    Language(&'static str),
-    Theme(settings::ThemeSetting),
-    StartFullscreen(bool),
-    KeepInTray(bool),
-    StartWithSystem(bool),
-    NotificationPosition(settings::NotificationPosition),
     Background(settings::Background),
     Watermark(bool),
     Shadow(settings::Shadow),
@@ -504,8 +430,6 @@ pub struct App {
     screenshot_worker: Option<crate::screenshot::Worker>,
     /// The hotkeys, started once the window exists (screenshot T018).
     hotkeys: Option<crate::hotkeys::AppHotkeys>,
-    /// The folder dialog is open: another **Change** is ignored until its answer.
-    picking_folder: bool,
     /// The next 3 s re-read while the preview waits for a device.
     relist_at: Instant,
     /// When a wake's reopening tries end ([`WAKE_TRIES`]).
@@ -600,7 +524,6 @@ impl App {
         let tray_available = tray::available();
         let backdrop = Backdrop::from(&store.get().preview);
         let features = features::All::new(&ui, tray_available);
-        ui.app.global::<Prefs>().set_tray_available(tray_available);
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
         let sound = options.audio().then(|| Sound::new(proxy.clone(), options.stats));
@@ -727,6 +650,10 @@ impl App {
         let on = send.clone();
         bind_stream(&ui, &store, on);
         bind_prefs(&ui, &store, send);
+        let settings = store.get();
+        appearance::ui::bind(&ui.app, &sender, &settings);
+        features::tray::ui::bind(&ui.app, &sender, &settings, tray_available);
+        features::settings_panel::ui::bind(&ui.app, &sender, &settings);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -778,7 +705,6 @@ impl App {
             screenshot_at,
             screenshot_worker: None,
             hotkeys: None,
-            picking_folder: false,
             tick_wall: None,
             relist_at: Instant::now(),
             wake_over_at: None,
@@ -1461,67 +1387,6 @@ impl App {
             }
         }
         self.show_hotkeys();
-        self.request_redraw();
-    }
-
-    /// The Folders category's rows (screenshot FR-020, FR-022, recording FR-033): the dialog's
-    /// answer is kept as an absolute path, Reset keeps `"default"`. One folder dialog at a time.
-    fn folder_ui(&mut self, folder: Folder, ui: FolderUi) {
-        let current = folder.path(folder.setting(&self.store.get()));
-        let name = folder.name();
-        match ui {
-            FolderUi::Change => {
-                let Some(window) = self.window.clone() else {
-                    return;
-                };
-                if self.picking_folder {
-                    return;
-                }
-                let proxy = self.proxy.clone();
-                let shown = platform::pick_folder(&window, &current, move |picked| {
-                    let _ = proxy.send_event(UserEvent::FolderUi(folder, FolderUi::Picked(picked)));
-                });
-                self.picking_folder = shown;
-                let prefs = self.ui.app.global::<Prefs>();
-                prefs.set_folder_picker_row(folder.row());
-                prefs.set_folder_picker_missing(!shown);
-            }
-            FolderUi::Picked(picked) => {
-                self.picking_folder = false;
-                let Some(path) = picked else {
-                    return;
-                };
-                let Some(text) = path.is_absolute().then(|| path.to_str()).flatten() else {
-                    log::warn!(
-                        "{name} folder {} cannot be kept (not absolute or not UTF-8)",
-                        path.display()
-                    );
-                    return;
-                };
-                let text = crate::screenshot::picked_folder(text);
-                log::info!("{name} folder: {text}");
-                self.store.update(|s| *folder.setting_mut(s) = text.to_string());
-            }
-            // The folder is made at the first screenshot or recording: Open makes it too, as they
-            // would, so the file manager has something to show (screenshot FR-021; a recording's
-            // Start makes it with its parents).
-            FolderUi::Open => {
-                let made = match folder {
-                    Folder::Screenshots => crate::screenshot::make_folder(&current).map_err(|e| format!("{e:?}")),
-                    Folder::Recordings => std::fs::create_dir_all(&current).map_err(|e| e.to_string()),
-                };
-                if let Err(err) = made {
-                    log::warn!("{name} folder {}: {err}", current.display());
-                }
-                platform::open_folder(&current);
-            }
-            FolderUi::Reset => {
-                log::info!("{name} folder: default");
-                self.store
-                    .update(|s| *folder.setting_mut(s) = settings::DEFAULT_FOLDER.to_string());
-            }
-        }
-        show_folders(&self.ui, &self.store.get());
         self.request_redraw();
     }
 
@@ -2479,42 +2344,10 @@ impl App {
     }
 }
 
-/// The Folders category's rows: `[screenshot] folder` (screenshot FR-020) and `[recording]
-/// folder` (recording FR-033).
-fn show_folders(ui: &Ui, settings: &settings::Settings) {
-    use crate::screenshot::short_folder;
-    let prefs = ui.app.global::<Prefs>();
-    let setting = &settings.screenshot.folder;
-    let folder = crate::screenshot::folder(setting);
-    prefs.set_screenshot_folder(short_folder(&folder).into());
-    prefs.set_screenshot_folder_path(folder.display().to_string().into());
-    prefs.set_screenshot_default_folder(short_folder(&platform::default_screenshots_folder()).into());
-    prefs.set_screenshot_folder_is_default(setting == settings::DEFAULT_FOLDER);
-    let setting = &settings.recording.folder;
-    let folder = crate::recording::folder(setting);
-    prefs.set_recording_folder(short_folder(&folder).into());
-    prefs.set_recording_folder_path(folder.display().to_string().into());
-    prefs.set_recording_default_folder(short_folder(&crate::recording::default_folder()).into());
-    prefs.set_recording_folder_is_default(setting == settings::DEFAULT_FOLDER);
-}
-
-/// Shows the saved settings in the settings panel and saves each change from it (FR-025, FR-029).
+/// The settings panel's rows of features not moved yet: shown from the settings, each change sent
+/// (FR-025, FR-029).
 fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
     let prefs = ui.app.global::<Prefs>();
-    let general = store.get().general;
-    prefs.set_start_fullscreen(general.start_fullscreen);
-    prefs.set_keep_in_tray(general.keep_in_tray);
-    prefs.set_notification_position(position_index(general.notification_position));
-    set_notification_position(ui, general.notification_position);
-    // Read from the system each time the panel opens: the user may change it in the system's
-    // own tools (FR-014b).
-    let app = ui.app.as_weak();
-    prefs.on_opened(move || {
-        if let Some(app) = app.upgrade() {
-            app.global::<Prefs>().set_start_with_system(autostart::state());
-        }
-    });
-    prefs.set_version(env!("CARGO_PKG_VERSION").into());
     // Exclusive mode is Windows only (preview audio FR-014, FR-016).
     prefs.set_exclusive_available(platform::IS_WINDOWS);
     let on = send.clone();
@@ -2529,44 +2362,6 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     prefs.on_hotkey_clear(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Clear(action.into()))));
     let on = send.clone();
     prefs.on_hotkey_reset(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Reset(action.into()))));
-    show_folders(ui, &store.get());
-    let folder_ui = |folder: Folder, ui: FolderUi| {
-        let on = send.clone();
-        move || on(UserEvent::FolderUi(folder, ui.clone()))
-    };
-    prefs.on_screenshot_folder_change(folder_ui(Folder::Screenshots, FolderUi::Change));
-    prefs.on_screenshot_folder_open(folder_ui(Folder::Screenshots, FolderUi::Open));
-    prefs.on_screenshot_folder_reset(folder_ui(Folder::Screenshots, FolderUi::Reset));
-    prefs.on_recording_folder_change(folder_ui(Folder::Recordings, FolderUi::Change));
-    prefs.on_recording_folder_open(folder_ui(Folder::Recordings, FolderUi::Open));
-    prefs.on_recording_folder_reset(folder_ui(Folder::Recordings, FolderUi::Reset));
-    appearance::ui::show_languages(&ui.app);
-    prefs.set_language(i18n::choice_index(&general.language));
-    prefs.set_theme(theme::choice_index(general.theme));
-    let on = send.clone();
-    prefs.on_language_changed(move |index| {
-        if let Some(choice) = i18n::choice(index) {
-            on(UserEvent::Setting(SettingChange::Language(choice)));
-        }
-    });
-    let on = send.clone();
-    prefs.on_theme_changed(move |index| {
-        if let Some(theme) = theme::choice(index) {
-            on(UserEvent::Setting(SettingChange::Theme(theme)));
-        }
-    });
-    let on = send.clone();
-    prefs.on_start_fullscreen_changed(move |v| on(UserEvent::Setting(SettingChange::StartFullscreen(v))));
-    let on = send.clone();
-    prefs.on_keep_in_tray_changed(move |v| on(UserEvent::Setting(SettingChange::KeepInTray(v))));
-    let on = send.clone();
-    prefs.on_start_with_system_changed(move |v| on(UserEvent::Setting(SettingChange::StartWithSystem(v))));
-    let on = send.clone();
-    prefs.on_notification_position_changed(move |index| {
-        on(UserEvent::Setting(SettingChange::NotificationPosition(
-            position_choice(index),
-        )));
-    });
     // Preview (F56–F58): the segments' order is the enums' order.
     let preview = store.get().preview;
     prefs.set_background(match preview.background {
@@ -2848,35 +2643,6 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     record.on_cast_picked(move || send(UserEvent::SourceCast(Panel::Record, CastUi::Picked)));
 }
 
-/// The notification position's cell in the settings panel's grid (FR-032): top left, top right,
-/// bottom left, bottom right.
-fn position_index(position: settings::NotificationPosition) -> i32 {
-    use settings::NotificationPosition as P;
-    match position {
-        P::TopLeft => 0,
-        P::TopRight => 1,
-        P::BottomLeft => 2,
-        P::BottomRight => 3,
-    }
-}
-
-fn position_choice(index: i32) -> settings::NotificationPosition {
-    use settings::NotificationPosition as P;
-    match index {
-        0 => P::TopLeft,
-        1 => P::TopRight,
-        3 => P::BottomRight,
-        _ => P::BottomLeft,
-    }
-}
-
-/// Places the in-app notices in their corner, at once for one on screen (FR-032).
-fn set_notification_position(ui: &Ui, position: settings::NotificationPosition) {
-    ui.app.set_notification_position(position.as_str().into());
-}
-
-/// The settings panel's Language entries (FR-024): Automatic in the interface's language, then
-/// each language's name in itself. Set again after a language switch.
 /// A hotkey action's name in the current language, for the desktop's shortcut list.
 fn hotkey_description(texts: &Texts<'_>, action: &str) -> String {
     match action {
@@ -3050,9 +2816,6 @@ impl App {
             UserEvent::LanguageChanged => self.language_changed(),
             UserEvent::DismissNotice => self.router.queue(features::notices::Event::Dismiss.into()),
             UserEvent::Setting(change) => match change {
-                SettingChange::Language(choice) => self.router.queue(appearance::Event::LanguagePicked(choice).into()),
-                SettingChange::Theme(theme) => self.router.queue(appearance::Event::ThemePicked(theme).into()),
-                SettingChange::StartFullscreen(on) => self.store.update(|s| s.general.start_fullscreen = on),
                 SettingChange::StreamingPort(port) => {
                     self.store.update(|s| s.streaming.port = port);
                     self.ui.app.global::<Prefs>().set_streaming_port(i32::from(port));
@@ -3069,10 +2832,6 @@ impl App {
                         .set_public_address(address.as_str().into());
                     self.store.update(|s| s.streaming.public_address = address);
                     self.access_settings_changed();
-                }
-                SettingChange::NotificationPosition(position) => {
-                    self.store.update(|s| s.general.notification_position = position);
-                    set_notification_position(&self.ui, position);
                 }
                 SettingChange::Background(background) => {
                     self.store.update(|s| s.preview.background = background);
@@ -3134,15 +2893,6 @@ impl App {
                     self.store.update(|s| s.live.category = category);
                     self.show_stream_quality();
                     self.access_ui(access::AccessUi::Shown);
-                }
-                SettingChange::KeepInTray(on) => self.router.queue(features::tray::Event::KeepInTrayPicked(on).into()),
-                // The system's autostart entry holds it, not the settings file (FR-014b).
-                SettingChange::StartWithSystem(on) => {
-                    let set = autostart::executable().and_then(|exe| autostart::set(on, &exe));
-                    if let Err(err) = set {
-                        log::warn!("start with the system: {err}");
-                    }
-                    self.ui.app.global::<Prefs>().set_start_with_system(autostart::state());
                 }
             },
             UserEvent::ShowWindow | UserEvent::Tray(TrayEvent::Open) => self.show_window(event_loop),
@@ -3243,7 +2993,6 @@ impl App {
                 }
             }
             UserEvent::HotkeyUi(ui) => self.hotkey_ui(ui),
-            UserEvent::FolderUi(folder, ui) => self.folder_ui(folder, ui),
             // The level moves and the sound plays again, as with the slider.
             UserEvent::VolumeWheel(delta) => {
                 let notches = self.volume_wheel.notches(delta);

@@ -1,8 +1,10 @@
 //! Theme and language: what the interface shows of them.
 
+use settings::Settings;
 use slint::{ComponentHandle, Global};
 
-use super::logic::i18n;
+use super::logic::{Event, i18n, theme};
+use crate::core::Proxy;
 use crate::ui::{AppWindow, MenuItem, Prefs, Texts, Theme};
 
 /// Whether the dark theme shows now.
@@ -33,4 +35,24 @@ pub fn show_languages(app: &AppWindow) {
         .collect();
     app.global::<Prefs>()
         .set_languages(slint::ModelRc::new(slint::VecModel::from(items)));
+}
+
+/// Shows the saved theme and language in the settings panel and binds their selects.
+pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
+    let prefs = app.global::<Prefs>();
+    show_languages(app);
+    prefs.set_language(i18n::choice_index(&settings.general.language));
+    prefs.set_theme(theme::choice_index(settings.general.theme));
+    let on = proxy.clone();
+    prefs.on_language_changed(move |index| {
+        if let Some(choice) = i18n::choice(index) {
+            let _ = on.send_event(Event::LanguagePicked(choice));
+        }
+    });
+    let on = proxy.clone();
+    prefs.on_theme_changed(move |index| {
+        if let Some(setting) = theme::choice(index) {
+            let _ = on.send_event(Event::ThemePicked(setting));
+        }
+    });
 }
