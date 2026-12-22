@@ -18,7 +18,6 @@ mod inputs;
 mod latency;
 mod live;
 mod log;
-mod notices;
 mod panel_common;
 mod placement;
 mod present_log;
@@ -44,6 +43,7 @@ use winit::event_loop::EventLoop;
 
 use crate::features::appearance;
 use crate::features::appearance::logic::i18n;
+use crate::features::notices::logic as notices;
 
 fn main() {
     std::process::exit(run());

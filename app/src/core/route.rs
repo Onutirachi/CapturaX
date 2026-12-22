@@ -3,7 +3,7 @@
 
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::{appearance, tray};
+use crate::features::{appearance, notices, tray};
 
 /// The messages `note` becomes, in the order the listeners get them.
 pub fn route(note: Note) -> Vec<Msg> {
@@ -14,8 +14,10 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LanguageChanged => vec![
             Msg::Tray(tray::Event::LanguageChanged),
             Msg::Legacy(UserEvent::LanguageChanged),
+            Msg::Notices(notices::Event::LanguageChanged),
             Msg::Appearance(appearance::Event::LanguageShown),
         ],
+        Note::ShowNotice(notice) => vec![Msg::Notices(notices::Event::Show(notice))],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -38,8 +40,18 @@ mod tests {
             [
                 Msg::Tray(tray::Event::LanguageChanged),
                 Msg::Legacy(UserEvent::LanguageChanged),
+                Msg::Notices(notices::Event::LanguageChanged),
                 Msg::Appearance(appearance::Event::LanguageShown)
             ]
+        ));
+    }
+
+    #[test]
+    fn a_notice_reaches_the_notices() {
+        let msgs = route(Note::ShowNotice(notices::EventNotice::NotLive));
+        assert!(matches!(
+            msgs.as_slice(),
+            [Msg::Notices(notices::Event::Show(notices::EventNotice::NotLive))]
         ));
     }
 }

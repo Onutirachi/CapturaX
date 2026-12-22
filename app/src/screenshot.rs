@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::notices::{EventNotice, Reason};
+use crate::features::notices::logic::{EventNotice, Reason};
 use crate::render::Frame;
 use crate::screens::Consumer;
 
@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn every_failure_has_its_notice() {
-        use crate::notices::NoticeAction;
+        use crate::features::notices::logic::NoticeAction;
         // A write error (data-model.md "Outcome") and the conversion's.
         let reasons = [
             (WriteError::FolderNotFound.into(), Reason::FolderNotFound),

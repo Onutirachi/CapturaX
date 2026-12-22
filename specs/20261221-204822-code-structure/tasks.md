@@ -89,7 +89,7 @@ the boundary test passes with a shorter `App` field list after each task.
   `crates/platform/src/awake.rs` into `crates/platform/src/power.rs` (`DisplayHold` takes the
   window to hold the Wayland surface inhibitor while the preview plays in sight; one Windows crate,
   `windows`); tests of the rule for every case of both old rules
-- [ ] T013 [P] [US2] `notices` in `app/src/features/notices/`: `app/src/notices.rs`,
+- [x] T013 [P] [US2] `notices` in `app/src/features/notices/`: `app/src/notices.rs`,
   `event_notice`, `notify`, `show_notice`; `Note::ShowNotice(EventNotice)` as the way in
 - [ ] T014 [P] [US2] `settings_panel` in `app/src/features/settings_panel/`: `bind_prefs`,
   `SettingChange`, `Folder`, `folder_ui`, `show_folders`; `prefs.on_opened` sends an event and the

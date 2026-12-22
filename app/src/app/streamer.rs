@@ -21,9 +21,9 @@ use super::device_source::Prepared;
 use super::live_device::LiveDevice;
 use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
+use crate::features::notices::EventNotice;
 use crate::inputs::TapId;
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
-use crate::notices::EventNotice;
 use crate::recording::{self, Recorded, SourceVideo, VideoChoice};
 use crate::router;
 use crate::screens::Consumer as ScreenConsumer;
@@ -555,7 +555,7 @@ impl App {
                 });
             }
             Command::StartServer => {
-                self.unseen_end.started();
+                self.router.queue(crate::features::notices::Event::LiveStarted.into());
                 return Some(self.start_server());
             }
             Command::OpenSources => {
@@ -587,8 +587,8 @@ impl App {
             Command::Release => self.release_live(),
             Command::ShowStatus => self.show_live(),
             Command::ShowEnded(reason) => {
-                self.unseen_end.ended(reason, self.focused);
-                self.event_notice(EventNotice::LiveEnded(reason));
+                self.router
+                    .queue(crate::features::notices::Event::LiveEnded(reason).into());
             }
             Command::OpenPanel => {
                 self.ui.app.set_stream_open(true);

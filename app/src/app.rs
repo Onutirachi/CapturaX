@@ -15,15 +15,16 @@ use winit::window::{CursorIcon, Fullscreen, ResizeDirection, Window, WindowId};
 
 use crate::bubbles;
 use crate::cli::StartupOptions;
+use crate::core::Note;
 use crate::core::router::Router;
 use crate::core::{Msg, Proxy, route};
 use crate::cursor::GrabCursors;
 use crate::features;
 use crate::features::appearance::logic::theme::{self, SystemTheme};
 use crate::features::appearance::{self, logic::i18n};
+use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::frame::{self, Escape};
 use crate::latency;
-use crate::notices::{EventNotice, Kind, NoticeAction, Notices};
 use crate::panel_common::Panel;
 use crate::placement::{self, Rect};
 use crate::present_log::{self, Event as LogEvent, Stage};
@@ -34,8 +35,8 @@ use crate::screens::Consumer as ScreenConsumer;
 use crate::sound::Sound;
 use crate::sources::Consumer;
 use crate::ui::{
-    Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, RecordDevice, Stream,
-    StreamCategory, Texts, Theme as UiTheme, Ui, WindowState,
+    Category, HotkeyRowData, MenuItem, Menus, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory,
+    Texts, Theme as UiTheme, Ui, WindowState,
 };
 use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
@@ -451,7 +452,6 @@ pub struct App {
     process_start: Instant,
     store: settings::Store,
     ui: Ui,
-    notices: Notices,
     window: Option<Arc<Window>>,
     video: Option<VideoThread>,
     /// The video thread's inbox, kept across windows: the source sends to it (research R11).
@@ -562,15 +562,6 @@ pub struct App {
     /// rectangle it was last given.
     snap: Option<Snap>,
     snap_button: Option<ButtonRect>,
-    /// The window has the keyboard focus: event notices show in the app, else as system
-    /// notifications (FR-027).
-    focused: bool,
-    /// The last event notice shown in the app, its text redone on a language switch, and the
-    /// number that shows each one.
-    event_notice: Option<EventNotice>,
-    /// A live's end the window had no focus to show (direct link FR-033).
-    unseen_end: crate::notices::UnseenEnd,
-    event_notice_serial: i32,
     /// The preview's sound; None with `--no-audio` or the test video.
     sound: Option<Sound>,
     /// The wheel's moves over the volume button not yet a whole notch.
@@ -760,11 +751,6 @@ impl App {
             process_start,
             store,
             ui,
-            notices: Notices::default(),
-            focused: false,
-            event_notice: None,
-            unseen_end: Default::default(),
-            event_notice_serial: 0,
             window: None,
             video: None,
             inbox,
@@ -1356,46 +1342,11 @@ impl App {
     }
 
     /// Tells the user of an event, a device joining or leaving (FR-027) or a screenshot's outcome
-    /// (screenshot FR-008): in the app's balloon while the window has focus, else as a system
-    /// notification, with the same texts.
+    /// (screenshot FR-008): told to the notices, which show it in the app's balloon while the
+    /// window has focus, else as a system notification.
     fn event_notice(&mut self, notice: EventNotice) {
-        let texts = Texts::get(&self.ui.app);
-        let text = notice.text(&texts);
-        let action = notice.action();
-        let summary = match &notice {
-            EventNotice::Device {
-                kind,
-                device,
-                name,
-                open,
-            } => format!("{name} ({device}) {kind:?}, open {open}"),
-            other => format!("{other:?}"),
-        };
-        let label = action.as_ref().map(|a| a.label(&texts)).unwrap_or_default();
-        let tag = action.as_ref().map(NoticeAction::tag).unwrap_or_default();
-        if self.focused && self.window.is_some() {
-            log::info!("notice: {summary} -> app");
-            self.event_notice_serial += 1;
-            let app = &self.ui.app;
-            app.set_event_notice_kind(notice.kind().into());
-            app.set_event_notice_text(text);
-            app.set_event_notice_action_label(label);
-            app.set_event_notice_tag(tag.into());
-            app.set_event_notice_serial(self.event_notice_serial);
-            self.event_notice = Some(notice);
-            self.request_redraw();
-        } else {
-            let shown = platform::notify(&platform::Notice {
-                title: text.into(),
-                action: action.is_some().then(|| label.into()),
-                tag,
-            });
-            let to = if shown {
-                "system"
-            } else {
-                "nowhere (system notifications unavailable)"
-            };
-            log::info!("notice: {summary} -> {to}");
+        for msg in route::route(Note::ShowNotice(notice)) {
+            self.router.queue(msg);
         }
     }
 
@@ -1757,7 +1708,7 @@ impl App {
             let notice = self.screenshots.written(
                 serial,
                 crate::screenshot::Written {
-                    saved: Err(crate::notices::Reason::WriteError),
+                    saved: Err(crate::features::notices::logic::Reason::WriteError),
                     copied: false,
                 },
             );
@@ -2028,6 +1979,8 @@ impl App {
         self.snap = None;
         self.snap_button = None;
         self.window = None;
+        // Gone, so event notices go to the system.
+        self.router.queue(features::notices::Event::Focus(false).into());
         // The hold lets go of the window's surface; it keeps the window alive until then.
         self.update_power();
         drop(window);
@@ -2054,34 +2007,14 @@ impl App {
         &self.options
     }
 
-    /// Queues a notice; it shows at once if none is on screen.
-    pub fn notify(&mut self, notice: crate::notices::Notice) {
-        if self.notices.push(notice) {
-            self.show_notice();
-        }
-    }
-
-    fn show_notice(&mut self) {
-        let app = &self.ui.app;
-        match self.notices.current() {
-            Some(n) => {
-                app.set_notice_kind(match n.kind {
-                    Kind::Info => NoticeKind::Info,
-                    Kind::Warning => NoticeKind::Warning,
-                });
-                let texts = Texts::get(app);
-                app.set_notice_title((n.title)(&texts));
-                app.set_notice_text((n.text)(&texts, &n.arg));
-                app.set_notice_visible(true);
-            }
-            None => app.set_notice_visible(false),
-        }
-        self.request_redraw();
+    /// Queues a settings notice; it shows at once if none is on screen.
+    pub fn notify(&mut self, notice: Notice) {
+        self.router.queue(features::notices::Event::Settings(notice).into());
     }
 
     /// The interface language changed (appearance's `Note::LanguageChanged`, FR-022): the texts
-    /// Rust handed out are read again from the new catalog (tray menu, hotkeys, menus, the notices
-    /// on screen, the preview's state), within this main loop turn.
+    /// Rust handed out are read again from the new catalog (hotkeys, menus, the preview's state),
+    /// within this main loop turn.
     fn language_changed(&mut self) {
         if let Some(hotkeys) = &mut self.hotkeys {
             let texts = Texts::get(&self.ui.app);
@@ -2090,13 +2023,6 @@ impl App {
         self.show_hotkeys();
         // The menus' named texts are read again from the new catalog.
         self.reset_menus();
-        self.show_notice();
-        if let Some(notice) = &self.event_notice {
-            let texts = Texts::get(&self.ui.app);
-            self.ui.app.set_event_notice_text(notice.text(&texts));
-            let label = notice.action().map(|a| a.label(&texts)).unwrap_or_default();
-            self.ui.app.set_event_notice_action_label(label);
-        }
         self.show_preview_state();
     }
 
@@ -3122,10 +3048,7 @@ impl App {
                 NoticeAction::RetryLive => self.go_live(crate::live::GoFrom::Panel),
             },
             UserEvent::LanguageChanged => self.language_changed(),
-            UserEvent::DismissNotice => {
-                self.notices.dismiss();
-                self.show_notice();
-            }
+            UserEvent::DismissNotice => self.router.queue(features::notices::Event::Dismiss.into()),
             UserEvent::Setting(change) => match change {
                 SettingChange::Language(choice) => self.router.queue(appearance::Event::LanguagePicked(choice).into()),
                 SettingChange::Theme(theme) => self.router.queue(appearance::Event::ThemePicked(theme).into()),
@@ -3519,13 +3442,10 @@ impl ApplicationHandler<Msg> for App {
                 present_log::event(LogEvent::Focus(focused));
                 // Where event notices go (FR-027): the app's balloon while focused.
                 log::info!("window focus {focused}");
-                self.focused = focused;
+                self.router.queue(features::notices::Event::Focus(focused).into());
                 // Where minimizing cannot be read (Wayland), focus is the sign the window is back.
                 if focused {
                     self.update_shown();
-                    if let Some(reason) = self.unseen_end.focused() {
-                        self.event_notice(EventNotice::LiveEnded(reason));
-                    }
                 } else if let Some(hotkeys) = &mut self.hotkeys
                     && hotkeys.recording().is_some()
                 {

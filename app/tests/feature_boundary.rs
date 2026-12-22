@@ -59,7 +59,6 @@ const APP_FIELDS: &[&str] = &[
     // Not moved yet.
     "options",
     "process_start",
-    "notices",
     "video_started",
     "window_gone",
     "reopen_fullscreen",
@@ -111,10 +110,6 @@ const APP_FIELDS: &[&str] = &[
     "instance",
     "snap",
     "snap_button",
-    "focused",
-    "event_notice",
-    "unseen_end",
-    "event_notice_serial",
     "sound",
     "volume_wheel",
     "ambient_wheel",

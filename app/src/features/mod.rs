@@ -5,6 +5,7 @@
 //! their events reach it as `Msg::Legacy`.
 
 pub mod appearance;
+pub mod notices;
 pub mod power;
 pub mod tray;
 
@@ -44,6 +45,8 @@ impl Shared<'_> {
 pub struct All {
     appearance: appearance::Appearance,
     appearance_io: appearance::Io,
+    notices: notices::Notices,
+    notices_io: notices::Io,
     power: power::Power,
     power_io: power::Io,
     tray: tray::Tray,
@@ -57,6 +60,8 @@ impl All {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
+            notices: notices::Notices::default(),
+            notices_io: notices::Io,
             power: power::Power::default(),
             power_io: power::Io::default(),
             tray: tray::Tray::new(tray_available),
@@ -87,7 +92,7 @@ impl Features for Bound<'_> {
     fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
         match msg {
             Msg::Tick | Msg::Quit => Some(Vec::new()),
-            Msg::Appearance(_) | Msg::Power(_) | Msg::Tray(_) | Msg::Legacy(_) => None,
+            Msg::Appearance(_) | Msg::Notices(_) | Msg::Power(_) | Msg::Tray(_) | Msg::Legacy(_) => None,
         }
     }
 
@@ -100,6 +105,13 @@ impl Features for Bound<'_> {
                 ctx,
                 |command| all.appearance_io.run(command, shared),
                 Msg::Appearance,
+            ),
+            Msg::Notices(event) => turn.step(
+                &mut all.notices,
+                event,
+                ctx,
+                |command| all.notices_io.run(command, shared),
+                Msg::Notices,
             ),
             Msg::Power(event) => turn.step(
                 &mut all.power,

@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::{appearance, power, tray};
+use crate::features::{appearance, notices, power, tray};
 
 pub mod proxy;
 pub mod route;
@@ -115,6 +115,8 @@ pub struct Facts {
 pub enum Note {
     /// The interface language changed: its catalog is selected (appearance).
     LanguageChanged,
+    /// An event notice to show (notices; FR-027).
+    ShowNotice(notices::EventNotice),
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -128,6 +130,7 @@ pub enum Msg {
     /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
     Quit,
     Appearance(appearance::Event),
+    Notices(notices::Event),
     Power(power::Event),
     Tray(tray::Event),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
@@ -155,5 +158,11 @@ impl From<tray::Event> for Msg {
 impl From<power::Event> for Msg {
     fn from(event: power::Event) -> Self {
         Self::Power(event)
+    }
+}
+
+impl From<notices::Event> for Msg {
+    fn from(event: notices::Event) -> Self {
+        Self::Notices(event)
     }
 }

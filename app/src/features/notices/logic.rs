@@ -1,17 +1,20 @@
+//! The notices (code structure data-model.md "Feature").
+//!
 //! The settings notices' queue (app shell FR-034, here FR-033; data-model.md "State message and
 //! notice"): one notice shown at a time in the notice balloon, in the corner of the Notification
 //! position setting, the rest waiting; each id is shown at most once per run.
 //!
 //! And the event notices (device preview FR-027, screenshot FR-008, research R13; recording
-//! FR-032): one at a time, the latest replacing the one shown, in the event notice balloon or as a
-//! system notification.
+//! FR-032): one at a time, the latest replacing the one shown, in the event notice balloon while
+//! the window has the focus, else as a system notification. Other features send one with
+//! [`Note::ShowNotice`](crate::core::Note::ShowNotice).
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use record::pipeline::RecordError;
 
-use crate::ui::Texts;
+use crate::core::{Ctx, Logic, NoEdit, Out};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -19,70 +22,67 @@ pub enum Kind {
     Warning,
 }
 
-#[derive(Debug, Clone)]
-pub struct Notice {
+/// A settings notice; its title and text are read from the catalog when shown, again after a
+/// language change (FR-022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// `settings-fallback` (FR-027): the app's folder is read-only, settings go to this folder.
+    Fallback(String),
+    /// `settings-not-kept` (FR-028): no folder is writable, settings live in memory.
+    NotKept,
+    /// `settings-damaged` (FR-030): defaults are in use; the damaged file was kept under this name
+    /// (beside the settings file), or could not be set aside (`None`).
+    Damaged(Option<String>),
+}
+
+impl Notice {
     /// Identifier, for example `settings-damaged`.
-    pub id: &'static str,
-    pub kind: Kind,
-    /// Reads the title from `Texts`, again after a language change.
-    pub title: fn(&Texts<'_>) -> slint::SharedString,
-    /// Reads the text from `Texts` (research R7), again after a language change (FR-022), with
-    /// `arg` (a folder or file it names; empty when it names none).
-    pub text: fn(&Texts<'_>, &str) -> slint::SharedString,
-    pub arg: String,
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Fallback(_) => "settings-fallback",
+            Self::NotKept => "settings-not-kept",
+            Self::Damaged(_) => "settings-damaged",
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Fallback(_) => Kind::Info,
+            Self::NotKept | Self::Damaged(_) => Kind::Warning,
+        }
+    }
 }
 
-/// `settings-fallback` (FR-027): the app's folder is read-only, settings go to `folder`.
+/// `settings-fallback`: settings go to `folder`.
 pub fn settings_fallback(folder: &Path) -> Notice {
-    Notice {
-        id: "settings-fallback",
-        kind: Kind::Info,
-        title: |texts| texts.get_settings_fallback_title(),
-        text: |texts, folder| texts.invoke_settings_fallback(folder.into()),
-        arg: folder.display().to_string(),
-    }
+    Notice::Fallback(folder.display().to_string())
 }
 
-/// `settings-not-kept` (FR-028): no folder is writable, settings live in memory.
+/// `settings-not-kept`.
 pub fn settings_not_kept() -> Notice {
-    Notice {
-        id: "settings-not-kept",
-        kind: Kind::Warning,
-        title: |texts| texts.get_settings_not_kept_title(),
-        text: |texts, _| texts.invoke_settings_not_kept(),
-        arg: String::new(),
-    }
+    Notice::NotKept
 }
 
-/// `settings-damaged` (FR-030): defaults are in use; the damaged file was kept as `kept_as`
-/// (beside the settings file, so only its name is shown), or could not be set aside.
+/// `settings-damaged`: the damaged file was kept as `kept_as`, or could not be set aside.
 pub fn settings_damaged(kept_as: Option<&Path>) -> Notice {
     let name = kept_as
         .and_then(Path::file_name)
         .map(|name| name.to_string_lossy().into_owned());
-    Notice {
-        id: "settings-damaged",
-        kind: Kind::Warning,
-        title: |texts| texts.get_settings_damaged_title(),
-        text: |texts, name| match name {
-            "" => texts.invoke_settings_unreadable(),
-            name => texts.invoke_settings_damaged(name.into()),
-        },
-        arg: name.unwrap_or_default(),
-    }
+    Notice::Damaged(name)
 }
 
-#[derive(Default)]
-pub struct Notices {
+/// The settings notices: the one shown and the ones waiting.
+#[derive(Debug, Default)]
+pub struct Queue {
     seen: HashSet<&'static str>,
     current: Option<Notice>,
     waiting: VecDeque<Notice>,
 }
 
-impl Notices {
+impl Queue {
     /// Queues a notice; false if its id was already queued or shown in this run.
     pub fn push(&mut self, notice: Notice) -> bool {
-        if !self.seen.insert(notice.id) {
+        if !self.seen.insert(notice.id()) {
             return false;
         }
         if self.current.is_none() {
@@ -101,6 +101,110 @@ impl Notices {
     /// Closes the notice on screen; the next one waiting, if any, takes its place.
     pub fn dismiss(&mut self) {
         self.current = self.waiting.pop_front();
+    }
+}
+
+/// The notices: the settings notices' queue, the event notice shown in the app, and where the
+/// next one goes.
+#[derive(Debug, Default)]
+pub struct Notices {
+    queue: Queue,
+    /// The last event notice shown in the app, its text redone on a language switch.
+    shown: Option<EventNotice>,
+    /// Counts the event notices shown in the app, so the same one twice still shows again.
+    serial: i32,
+    /// A live that ended unseen.
+    unseen: UnseenEnd,
+    /// The window is open and has the keyboard focus: event notices show in the app, else as
+    /// system notifications (FR-027).
+    focused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// A settings notice to queue.
+    Settings(Notice),
+    /// The settings notice's close button.
+    Dismiss,
+    /// An event notice to show.
+    Show(EventNotice),
+    /// The window got or lost the keyboard focus (lost too when it is destroyed).
+    Focus(bool),
+    /// A live started: the end of an earlier one is old news.
+    LiveStarted,
+    /// A live ended by itself (direct link FR-033).
+    LiveEnded(crate::live::Reason),
+    /// The interface language changed: the notices on screen are read again.
+    LanguageChanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// The settings notice balloon: this notice, or hidden.
+    ShowSettings(Option<Notice>),
+    /// The event notice balloon in the app, with its serial.
+    ShowInApp(EventNotice, i32),
+    /// A system notification.
+    ShowSystem(EventNotice),
+    /// The event notice balloon's texts in the language shown.
+    Retext(EventNotice),
+}
+
+type Outs = Vec<Out<Command, NoEdit>>;
+
+impl Notices {
+    fn show(&mut self, notice: EventNotice) -> Outs {
+        if self.focused {
+            self.serial += 1;
+            self.shown = Some(notice.clone());
+            vec![Out::Do(Command::ShowInApp(notice, self.serial))]
+        } else {
+            vec![Out::Do(Command::ShowSystem(notice))]
+        }
+    }
+}
+
+impl Logic for Notices {
+    type Event = Event;
+    type Command = Command;
+    type Edit = NoEdit;
+
+    fn handle(&mut self, event: Event, _ctx: &Ctx) -> Outs {
+        match event {
+            Event::Settings(notice) => {
+                if self.queue.push(notice) {
+                    vec![Out::Do(Command::ShowSettings(self.queue.current().cloned()))]
+                } else {
+                    Vec::new()
+                }
+            }
+            Event::Dismiss => {
+                self.queue.dismiss();
+                vec![Out::Do(Command::ShowSettings(self.queue.current().cloned()))]
+            }
+            Event::Show(notice) => self.show(notice),
+            Event::Focus(focused) => {
+                self.focused = focused;
+                // A live that ended unseen shows once the window has the focus again.
+                match focused.then(|| self.unseen.focused()).flatten() {
+                    Some(reason) => self.show(EventNotice::LiveEnded(reason)),
+                    None => Vec::new(),
+                }
+            }
+            Event::LiveStarted => {
+                self.unseen.started();
+                Vec::new()
+            }
+            Event::LiveEnded(reason) => {
+                self.unseen.ended(reason, self.focused);
+                self.show(EventNotice::LiveEnded(reason))
+            }
+            Event::LanguageChanged => {
+                let mut outs = vec![Out::Do(Command::ShowSettings(self.queue.current().cloned()))];
+                outs.extend(self.shown.clone().map(|notice| Out::Do(Command::Retext(notice))));
+                outs
+            }
+        }
     }
 }
 
@@ -144,7 +248,7 @@ pub enum EventNotice {
 
 /// A live that ended by itself while the window had no focus (direct link FR-033): its system
 /// notification is easy to miss, so the app shows it too, once, when the window gets focus.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct UnseenEnd(Option<crate::live::Reason>);
 
 impl UnseenEnd {
@@ -197,45 +301,6 @@ impl EventNotice {
         }
     }
 
-    /// The text in the current language ("C920 connected", "Screenshot saved").
-    pub fn text(&self, texts: &Texts<'_>) -> slint::SharedString {
-        use crate::preview::NoticeKind;
-        match self {
-            Self::Device { kind, name, .. } => {
-                let name = name.as_str().into();
-                match kind {
-                    NoticeKind::Connected => texts.invoke_notice_connected(name),
-                    NoticeKind::Reconnected => texts.invoke_notice_reconnected(name),
-                    NoticeKind::Disconnected => texts.invoke_notice_disconnected(name),
-                }
-            }
-            Self::Saved(_) => texts.get_notice_screenshot_saved(),
-            Self::SavedNotCopied(_) => texts.get_notice_screenshot_saved_not_copied(),
-            Self::CopiedNotSaved(reason) => texts.invoke_notice_screenshot_copied_not_saved(reason.text(texts)),
-            Self::Failed(reason) => texts.invoke_notice_screenshot_failed(reason.text(texts)),
-            Self::RecordingSaved(saved) => saved_text(texts, saved),
-            Self::RecordingRefused(refusal) => refusal_text(texts, refusal),
-            Self::RecordingNotStarted(error) => match error {
-                RecordError::EncoderFailed => texts.get_recording_encoder_failed(),
-                other => texts.invoke_recording_not_started(error_text(texts, other)),
-            },
-            Self::NotRecording => texts.get_notice_not_recording(),
-            Self::NotLive => texts.get_notice_not_live(),
-            Self::LiveRefused { refusal, port } => live_refusal_text(texts, refusal, *port),
-            Self::LiveEnded(reason) => {
-                use crate::live::Reason as R;
-                let reason = match reason {
-                    R::WindowClosed => texts.get_recording_window_closed(),
-                    R::SourceError => texts.get_live_source_error(),
-                    R::EncoderFailed => texts.get_live_encoder_failure(),
-                    R::Sleep => texts.get_live_sleep(),
-                    R::SharingStopped => texts.get_recording_sharing_stopped(),
-                };
-                format!("{} · {reason}", texts.get_live_ended()).into()
-            }
-        }
-    }
-
     /// What its button does, if it has one.
     pub fn action(&self) -> Option<NoticeAction> {
         match self {
@@ -266,75 +331,6 @@ impl EventNotice {
                 crate::live::Action::TryAgain => NoticeAction::RetryLive,
             }),
             Self::LiveEnded(_) => None,
-        }
-    }
-}
-
-/// Why Go live did not start a live (direct link FR-033).
-fn live_refusal_text(texts: &Texts<'_>, refusal: &crate::live::Refusal, port: u16) -> slint::SharedString {
-    use crate::live::Refusal as R;
-    match refusal {
-        R::PortInUse | R::PortRefused => texts.invoke_live_port_unavailable(port.to_string().into()),
-        R::NoSource => texts.get_live_no_source(),
-        R::EncoderFailed => texts.get_recording_encoder_failed(),
-        R::Other(reason) => texts.invoke_live_not_started(reason.as_str().into()),
-    }
-}
-
-/// "Recording saved: <file>", then " · " and the reason when it ended by itself, then " · Source
-/// missing for 2 min 10 s" when it was (FR-013a, FR-032).
-fn saved_text(texts: &Texts<'_>, saved: &crate::recording::Saved) -> slint::SharedString {
-    use crate::recording::Reason as R;
-    let file = saved
-        .path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut parts = vec![texts.invoke_notice_recording_saved(file.into())];
-    parts.extend(saved.reason.map(|reason| match reason {
-        R::WindowClosed => texts.get_recording_window_closed(),
-        R::SharingStopped => texts.get_recording_sharing_stopped(),
-        R::DiskFull => texts.get_recording_disk_full(),
-        R::NotWritable => texts.get_recording_folder_not_writable(),
-        R::User | R::Quit | R::Error => texts.get_recording_error(),
-    }));
-    if !saved.missing.is_zero() {
-        let time = crate::recording::missing_text(saved.missing);
-        parts.push(texts.invoke_recording_source_missing(time.into()));
-    }
-    parts.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(" · ").into()
-}
-
-/// Why Start was refused (recording edge cases).
-fn refusal_text(texts: &Texts<'_>, refusal: &crate::recording::Refusal) -> slint::SharedString {
-    use crate::recording::Refusal as R;
-    match refusal {
-        R::FolderNotCreatable(folder) => {
-            texts.invoke_recording_folder_not_creatable(folder.display().to_string().into())
-        }
-        R::LowSpace(folder) => texts.invoke_recording_low_space(folder.display().to_string().into()),
-        R::NoSource => texts.get_recording_no_source(),
-        R::NoEncoder => texts.get_recording_no_encoder(),
-    }
-}
-
-/// A pipeline error in a few words.
-fn error_text(texts: &Texts<'_>, error: &RecordError) -> slint::SharedString {
-    match error {
-        RecordError::DiskFull => texts.get_recording_disk_full(),
-        RecordError::NotWritable => texts.get_recording_folder_not_writable(),
-        RecordError::EncoderFailed | RecordError::Other(_) => texts.get_recording_error(),
-    }
-}
-
-impl Reason {
-    fn text(self, texts: &Texts<'_>) -> slint::SharedString {
-        match self {
-            Self::FolderNotFound => texts.get_screenshot_folder_not_found(),
-            Self::NoPermission => texts.get_screenshot_no_permission(),
-            Self::DiskFull => texts.get_screenshot_disk_full(),
-            Self::WriteError => texts.get_screenshot_write_error(),
-            Self::ImageError => texts.get_screenshot_image_error(),
         }
     }
 }
@@ -407,17 +403,6 @@ impl NoticeAction {
             Self::Show(PathBuf::from(path))
         } else {
             Self::Open(tag.to_owned())
-        }
-    }
-
-    /// The button's label in the current language.
-    pub fn label(&self, texts: &Texts<'_>) -> slint::SharedString {
-        match self {
-            Self::Open(_) => texts.get_notice_open(),
-            Self::Show(_) => texts.get_notice_show(),
-            Self::Settings | Self::RecordingFolder | Self::LiveSettings => texts.get_notice_settings(),
-            Self::RecordSource | Self::LiveSource => texts.get_notice_choose_source(),
-            Self::RetryRecording | Self::RetryLive => texts.get_try_again(),
         }
     }
 }
@@ -579,26 +564,24 @@ mod tests {
         assert_eq!(NoticeAction::Show(PathBuf::from("/a.png")).tag(), "show:/a.png");
     }
 
+    /// The settings notices by a short name: `a` is the info one.
     fn notice(id: &'static str) -> Notice {
-        let kind = if id == "a" { Kind::Info } else { Kind::Warning };
-        Notice {
-            id,
-            kind,
-            title: |texts| texts.get_app_name(),
-            text: |texts, _| texts.get_app_name(),
-            arg: String::new(),
+        match id {
+            "a" => Notice::Fallback("D:/Settings".into()),
+            "b" => Notice::NotKept,
+            _ => Notice::Damaged(None),
         }
     }
 
     #[test]
     fn shows_one_at_a_time_in_order() {
-        let mut n = Notices::default();
+        let mut n = Queue::default();
         assert!(n.current().is_none());
         assert!(n.push(notice("a")));
         assert!(n.push(notice("b")));
-        assert_eq!(n.current().map(|c| c.id), Some("a"));
+        assert_eq!(n.current(), Some(&notice("a")));
         n.dismiss();
-        assert_eq!(n.current().map(|c| c.id), Some("b"));
+        assert_eq!(n.current(), Some(&notice("b")));
         n.dismiss();
         assert!(n.current().is_none());
         n.dismiss();
@@ -607,11 +590,136 @@ mod tests {
 
     #[test]
     fn each_id_once_per_run() {
-        let mut n = Notices::default();
+        let mut n = Queue::default();
         assert!(n.push(notice("a")));
         assert!(!n.push(notice("a")), "while shown");
         n.dismiss();
         assert!(!n.push(notice("a")), "after dismissal");
         assert!(n.current().is_none());
+    }
+
+    #[test]
+    fn settings_notices_have_their_id_and_kind() {
+        let damaged = settings_damaged(Some(Path::new("D:/CapturaX/settings.damaged.toml")));
+        assert_eq!(damaged, Notice::Damaged(Some("settings.damaged.toml".into())));
+        assert_eq!(damaged.id(), "settings-damaged");
+        assert_eq!(damaged.kind(), Kind::Warning);
+        assert_eq!(settings_damaged(None), Notice::Damaged(None));
+        let fallback = settings_fallback(Path::new("D:/Settings"));
+        assert_eq!((fallback.id(), fallback.kind()), ("settings-fallback", Kind::Info));
+        let not_kept = settings_not_kept();
+        assert_eq!((not_kept.id(), not_kept.kind()), ("settings-not-kept", Kind::Warning));
+    }
+
+    fn handle(notices: &mut Notices, event: Event) -> Outs {
+        use std::time::{Instant, SystemTime};
+
+        use crate::core::{Facts, Os};
+        let settings = settings::Settings::default();
+        let facts = Facts::default();
+        let ctx = Ctx {
+            now: Instant::now(),
+            wall: SystemTime::now(),
+            settings: &settings,
+            facts: &facts,
+            os: Os::Windows,
+        };
+        notices.handle(event, &ctx)
+    }
+
+    #[test]
+    fn the_settings_notice_shows_its_queue_and_closes() {
+        let mut notices = Notices::default();
+        assert_eq!(
+            handle(&mut notices, Event::Settings(notice("a"))),
+            [Out::Do(Command::ShowSettings(Some(notice("a"))))]
+        );
+        // Waiting: the balloon shows the first still; the same id again is dropped.
+        assert_eq!(
+            handle(&mut notices, Event::Settings(notice("b"))),
+            [Out::Do(Command::ShowSettings(Some(notice("a"))))]
+        );
+        assert!(handle(&mut notices, Event::Settings(notice("a"))).is_empty());
+        assert_eq!(
+            handle(&mut notices, Event::Dismiss),
+            [Out::Do(Command::ShowSettings(Some(notice("b"))))]
+        );
+        assert_eq!(
+            handle(&mut notices, Event::Dismiss),
+            [Out::Do(Command::ShowSettings(None))]
+        );
+    }
+
+    #[test]
+    fn event_notices_show_in_the_app_while_focused_else_in_the_system() {
+        let mut notices = Notices::default();
+        assert_eq!(
+            handle(&mut notices, Event::Show(EventNotice::NotLive)),
+            [Out::Do(Command::ShowSystem(EventNotice::NotLive))]
+        );
+        assert!(handle(&mut notices, Event::Focus(true)).is_empty());
+        assert_eq!(
+            handle(&mut notices, Event::Show(EventNotice::NotLive)),
+            [Out::Do(Command::ShowInApp(EventNotice::NotLive, 1))]
+        );
+        // The same notice again still shows: a new serial.
+        assert_eq!(
+            handle(&mut notices, Event::Show(EventNotice::NotLive)),
+            [Out::Do(Command::ShowInApp(EventNotice::NotLive, 2))]
+        );
+        assert!(handle(&mut notices, Event::Focus(false)).is_empty());
+        assert_eq!(
+            handle(&mut notices, Event::Show(EventNotice::NotRecording)),
+            [Out::Do(Command::ShowSystem(EventNotice::NotRecording))]
+        );
+    }
+
+    #[test]
+    fn a_live_ended_unseen_shows_again_at_the_next_focus() {
+        use crate::live::Reason;
+        let ended = EventNotice::LiveEnded(Reason::Sleep);
+        let mut notices = Notices::default();
+        assert_eq!(
+            handle(&mut notices, Event::LiveEnded(Reason::Sleep)),
+            [Out::Do(Command::ShowSystem(ended.clone()))]
+        );
+        // Losing the focus again does not use it up.
+        assert!(handle(&mut notices, Event::Focus(false)).is_empty());
+        assert_eq!(
+            handle(&mut notices, Event::Focus(true)),
+            [Out::Do(Command::ShowInApp(ended.clone(), 1))]
+        );
+        assert!(handle(&mut notices, Event::Focus(true)).is_empty(), "once");
+        // Another live started before the focus came back: nothing.
+        handle(&mut notices, Event::Focus(false));
+        handle(&mut notices, Event::LiveEnded(Reason::Sleep));
+        assert!(handle(&mut notices, Event::LiveStarted).is_empty());
+        assert!(handle(&mut notices, Event::Focus(true)).is_empty());
+        // Seen in the app: not again.
+        assert_eq!(
+            handle(&mut notices, Event::LiveEnded(Reason::Sleep)),
+            [Out::Do(Command::ShowInApp(ended, 2))]
+        );
+        handle(&mut notices, Event::Focus(false));
+        assert!(handle(&mut notices, Event::Focus(true)).is_empty());
+    }
+
+    #[test]
+    fn a_language_change_reads_the_notices_on_screen_again() {
+        let mut notices = Notices::default();
+        assert_eq!(
+            handle(&mut notices, Event::LanguageChanged),
+            [Out::Do(Command::ShowSettings(None))]
+        );
+        handle(&mut notices, Event::Settings(notice("b")));
+        handle(&mut notices, Event::Focus(true));
+        handle(&mut notices, Event::Show(EventNotice::NotLive));
+        assert_eq!(
+            handle(&mut notices, Event::LanguageChanged),
+            [
+                Out::Do(Command::ShowSettings(Some(notice("b")))),
+                Out::Do(Command::Retext(EventNotice::NotLive))
+            ]
+        );
     }
 }
