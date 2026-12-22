@@ -6,40 +6,32 @@ use std::time::{Duration, Instant, SystemTime};
 
 use slint::{ComponentHandle, Global};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::keyboard::{Key, NamedKey};
-use winit::monitor::MonitorHandle;
-use winit::window::{CursorIcon, Fullscreen, ResizeDirection, Window, WindowId};
+use winit::keyboard::Key;
+use winit::window::{Window, WindowId};
 
 use crate::bubbles;
 use crate::cli::StartupOptions;
 use crate::core::Note;
 use crate::core::router::Router;
 use crate::core::{Msg, Proxy, route};
-use crate::cursor::GrabCursors;
 use crate::features;
 use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
 use crate::features::hotkeys;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
-use crate::frame::{self, Escape};
+use crate::features::window::{self, logic::Action, logic::Showing};
 use crate::latency;
 use crate::panel_common::Panel;
-use crate::placement::{self, Rect};
-use crate::present_log::{self, Event as LogEvent, Stage};
+use crate::present_log::{self, Event as LogEvent};
 use crate::preview::{self, Command, Preview, PreviewState};
 use crate::recording;
-use crate::render::{Inbox, Presentation, Scene, VideoThread};
+use crate::render::{Inbox, Presentation, VideoThread};
 use crate::screens::Consumer as ScreenConsumer;
 use crate::sound::Sound;
 use crate::sources::Consumer;
-use crate::ui::{
-    Category, MenuItem, Menus, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory, Texts,
-    Theme as UiTheme, Ui, WindowState,
-};
-use platform::snap::{self, ButtonRect, Snap, SnapEvent};
+use crate::ui::{Category, MenuItem, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory, Texts, Ui};
 use platform::tray::{self, Activity, TrayEvent};
 
 use streamer::StreamingRow;
@@ -84,15 +76,20 @@ const RELIST_EVERY: Duration = Duration::from_secs(3);
 /// crate's threads.
 #[derive(Debug, Clone)]
 pub enum UserEvent {
-    Window(WindowAction),
     DismissNotice,
     Setting(SettingChange),
     /// Another start asked for the window (FR-013): show it, also from the tray, and focus it.
     ShowWindow,
     /// A click or a menu entry of the tray icon (FR-014a).
     Tray(TrayEvent),
-    /// The pointer on the maximize button while the system owns it (FR-011).
-    Snap(SnapEvent),
+    /// Closing the window quits (window), until the quit moves.
+    Quit,
+    /// The window came on screen, or may have (window): the screens-on rule reads it again.
+    WindowShown,
+    /// The window was hidden in the tray (window): the preview lets its device go.
+    WindowHidden,
+    /// The window was destroyed to hide it (window, research R11): its video thread stops.
+    WindowGone,
     /// The interface language changed (appearance): its texts handed out by Rust are read again.
     LanguageChanged,
     /// The device monitor's events.
@@ -123,6 +120,8 @@ pub enum UserEvent {
     },
     /// The video thread's summary of the last second (FR-016).
     Second(crate::stats::Summary),
+    /// The info bubbles shown again, once the window read its monitor (until the bubbles move).
+    ShowInfo,
     /// The device list read again ([`capture::Monitor::relist`]); `timer` for the 3 s re-read.
     Relisted {
         devices: Vec<capture::Device>,
@@ -253,20 +252,48 @@ struct AudioMenus {
 /// The watermark's opacity over the background (data-model.md "Video backdrop").
 const WATERMARK_OPACITY: f32 = 0.06;
 
-/// What the video thread draws around the video, from the settings (F56, F57).
+/// What the video thread draws around the video, from the settings (F56, F57); held by the window,
+/// which draws it, until the backdrop moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Backdrop {
-    black: bool,
-    watermark: bool,
+pub struct Backdrop {
+    pub black: bool,
+    pub watermark: bool,
     /// The shadow is drawn: Always, or With ambient light (the video thread fades it with the
     /// ambient light, preview extras FR-005).
-    shadow: bool,
+    pub shadow: bool,
     /// The shadow is With ambient light.
-    shadow_ambient: bool,
+    pub shadow_ambient: bool,
     /// The ambient light is on (preview extras FR-001).
-    ambient: bool,
+    pub ambient: bool,
     /// The ambient light's intensity in percent (FR-001a).
-    ambient_intensity: u8,
+    pub ambient_intensity: u8,
+}
+
+impl Backdrop {
+    /// The watermark's color and opacity for the scene: the ground's text tone (white on the dark
+    /// theme and on black, black on the light theme) at 6%, none when off (data-model.md "Video
+    /// backdrop"). `dark`: the dark theme shows.
+    pub fn watermark(&self, dark: bool) -> [f32; 4] {
+        if !self.watermark {
+            return [0.0; 4];
+        }
+        let light = !self.black && !dark;
+        let tone = if light { 0.0 } else { 1.0 };
+        [tone, tone, tone, WATERMARK_OPACITY]
+    }
+
+    /// The shadow's strength: half on the light theme's ground, where a black shadow looks dirty;
+    /// none when off. With ambient light it is the full strength: the video thread multiplies it
+    /// by the ambient light's toggle fade (`Scene.shadow_ambient`, preview extras FR-005).
+    pub fn shadow_strength(&self, dark: bool) -> f32 {
+        if !self.shadow {
+            0.0
+        } else if !self.black && !dark {
+            0.5
+        } else {
+            1.0
+        }
+    }
 }
 
 impl From<&settings::Preview> for Backdrop {
@@ -336,16 +363,6 @@ pub fn public_address_valid(text: &str) -> bool {
     text.is_empty() || (::live::links::valid_public_address(text) && settings::is_public_address(text))
 }
 
-/// What the UI asks the window to do.
-#[derive(Debug, Clone, Copy)]
-pub enum WindowAction {
-    Minimize,
-    ToggleMaximize,
-    Close,
-    ToggleFullscreen,
-    StartMove,
-}
-
 pub struct App {
     options: StartupOptions,
     process_start: Instant,
@@ -357,10 +374,6 @@ pub struct App {
     inbox: Arc<Inbox>,
     /// A video thread was started: only the first one logs the time to its first present.
     video_started: bool,
-    /// Hidden in the tray on Wayland, the window was destroyed; showing makes a new one, back in
-    /// fullscreen if it was (research R11).
-    window_gone: bool,
-    reopen_fullscreen: bool,
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
     /// What the video area shows and which device is open (data-model.md "Preview state").
@@ -417,40 +430,8 @@ pub struct App {
     source: Option<crate::stats::Source>,
     /// The video thread's summary of the last second, for the bubbles.
     second: crate::stats::Summary,
-    /// The scene last handed to the video thread.
-    scene: Option<Scene>,
-    /// The video background and watermark settings (F56, F57), for the scene.
-    backdrop: Backdrop,
-    /// When the UI was last handed over and the monitor's refresh interval: animations redraw at
-    /// most once per refresh.
-    last_ui: Instant,
-    refresh: Duration,
-    /// The refresh interval the monitor reports, for the latency estimate; `None` when unknown.
-    monitor_refresh: Option<Duration>,
-    /// The monitor the refresh interval was read from.
-    monitor: Option<MonitorHandle>,
-    /// The edge or corner under the pointer, where a press resizes the window.
-    resize: Option<ResizeDirection>,
-    /// The pointer's shape last set on the window; None after the window or the hands changed.
-    cursor: Option<CursorIcon>,
-    /// The app's own grab hands for the window's scale, where the system has none.
-    grab_cursors: Option<GrabCursors>,
-    /// The window moved or resized since the placement was last saved.
-    placement_changed: bool,
-    /// The video thread holds its presents until the next size reaches it
-    /// ([`Inbox::hold_for_resize`](crate::render::Inbox::hold_for_resize)).
-    awaiting_size: bool,
-    /// When to ask the system to leave fullscreen ([`Self::set_fullscreen`]).
-    leave_fullscreen_at: Option<Instant>,
-    /// Where the window was snapped when it entered fullscreen: leaving puts it back there, since
-    /// winit restores the place before the snap (FR-025, research R10).
-    snapped_rect: Option<platform::Rect>,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
     instance: Option<platform::Serving>,
-    /// The snap layouts flyout's hold on the window (FR-011, Windows 11) and the maximize button's
-    /// rectangle it was last given.
-    snap: Option<Snap>,
-    snap_button: Option<ButtonRect>,
     /// The preview's sound; None with `--no-audio` or the test video.
     sound: Option<Sound>,
     /// The wheel's moves over the volume button not yet a whole notch.
@@ -484,26 +465,15 @@ impl App {
         proxy: Proxy,
         instance: Option<platform::Serving>,
     ) -> Self {
-        let state = ui.app.global::<WindowState>();
         let tray_available = tray::available();
         let backdrop = Backdrop::from(&store.get().preview);
-        let features = features::All::new(&ui, tray_available, options.screenshot_every);
+        let features = features::All::new(&ui, tray_available, options.screenshot_every, backdrop);
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
         let sound = options.audio().then(|| Sound::new(proxy.clone(), options.stats));
         let send = move |event: UserEvent| {
             let _ = proxy.send_event(event);
         };
-        let on = send.clone();
-        state.on_minimize(move || on(UserEvent::Window(WindowAction::Minimize)));
-        let on = send.clone();
-        state.on_toggle_maximize(move || on(UserEvent::Window(WindowAction::ToggleMaximize)));
-        let on = send.clone();
-        state.on_close(move || on(UserEvent::Window(WindowAction::Close)));
-        let on = send.clone();
-        state.on_toggle_fullscreen(move || on(UserEvent::Window(WindowAction::ToggleFullscreen)));
-        let on = send.clone();
-        state.on_start_move(move || on(UserEvent::Window(WindowAction::StartMove)));
         let on = send.clone();
         ui.app.on_dismiss_notice(move || on(UserEvent::DismissNotice));
         let on = send.clone();
@@ -619,6 +589,7 @@ impl App {
         features::tray::ui::bind(&ui.app, &sender, &settings, tray_available);
         features::settings_panel::ui::bind(&ui.app, &sender, &settings);
         hotkeys::ui::bind(&ui.app, &sender);
+        window::ui::bind(&ui.app, &sender);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -647,8 +618,6 @@ impl App {
             video: None,
             inbox,
             video_started: false,
-            window_gone: false,
-            reopen_fullscreen: false,
             test_video: None,
             // Hidden by the user before: no device opens until shown (preview extras FR-011).
             preview: Preview::with_access(camera_access, preview_hidden),
@@ -677,22 +646,7 @@ impl App {
             viewing: None,
             source: None,
             second: crate::stats::Summary::EMPTY,
-            scene: None,
-            backdrop,
-            last_ui: Instant::now(),
-            refresh: Duration::from_millis(16),
-            monitor_refresh: None,
-            monitor: None,
-            resize: None,
-            cursor: None,
-            grab_cursors: None,
-            placement_changed: false,
-            awaiting_size: false,
-            leave_fullscreen_at: None,
-            snapped_rect: None,
             instance,
-            snap: None,
-            snap_button: None,
             sound,
             volume_wheel: crate::audio::Wheel::default(),
             ambient_wheel: crate::audio::Wheel::default(),
@@ -834,7 +788,7 @@ impl App {
     /// recording's or live's device included, not a screen or window, which is this PC's own), a
     /// recording, a live.
     fn update_power(&mut self) {
-        let window_shown = self.window.as_ref().is_some_and(|w| on_screen(w));
+        let window_shown = self.window.as_ref().is_some_and(|w| window::ui::on_screen(w));
         let playing = self.preview.state() == PreviewState::Playing;
         let seen = features::power::Seen {
             window_shown,
@@ -1380,7 +1334,10 @@ impl App {
                 let estimated = latency::estimate(
                     platform,
                     Duration::from_secs_f64(1.0 / mode.fps_f64()),
-                    self.monitor_refresh.unwrap_or(Duration::from_secs_f64(1.0 / 60.0)),
+                    self.router
+                        .facts()
+                        .monitor_refresh
+                        .unwrap_or(Duration::from_secs_f64(1.0 / 60.0)),
                     false,
                     platform.calibration(),
                 );
@@ -1509,57 +1466,6 @@ impl App {
         }
     }
 
-    /// Closing the window: hidden in the tray while there is one, else the app quits (FR-014,
-    /// FR-014a). Hidden, the video thread stops presenting.
-    fn close(&mut self) {
-        let (Some(window), true) = (self.window.clone(), self.router.facts().tray_shown) else {
-            // A recording is finished first (recording T020).
-            self.quit();
-            return;
-        };
-        window.set_visible(false);
-        self.inbox.set_shown(false);
-        self.update_power();
-        if let Some(video) = &self.video {
-            video.set_visible(false);
-        }
-        self.preview_event(preview::Event::Hidden);
-        // Wayland cannot hide a window: it stayed on screen, frozen. It goes instead (research R11).
-        if window.is_visible().is_none() {
-            self.destroy_window(window);
-        }
-        log::info!("window hidden in the tray");
-    }
-
-    /// Destroys the window to hide it where it cannot be hidden: its placement is saved, the video
-    /// thread stops before the window goes (it holds the surface), and the UI forgets the pointer.
-    fn destroy_window(&mut self, window: Arc<Window>) {
-        if std::mem::take(&mut self.placement_changed) {
-            self.save_placement(&window);
-        }
-        self.reopen_fullscreen = window.fullscreen().is_some() && self.leave_fullscreen_at.is_none();
-        if let Some(mut video) = self.video.take() {
-            video.stop();
-        }
-        self.snap = None;
-        self.snap_button = None;
-        self.window = None;
-        // Gone, so event notices go to the system.
-        self.router.queue(features::notices::Event::Focus(false).into());
-        // The hold lets go of the window's surface; it keeps the window alive until then.
-        self.update_power();
-        drop(window);
-        self.monitor = None;
-        self.resize = None;
-        self.awaiting_size = false;
-        self.leave_fullscreen_at = None;
-        self.snapped_rect = None;
-        self.scene = None;
-        self.ui.app.global::<WindowState>().set_fullscreen(false);
-        self.ui.window_gone();
-        self.window_gone = true;
-    }
-
     /// The system message `renderer-unavailable` (FR-036): its title and text in the resolved
     /// language.
     pub fn renderer_unavailable(&self) -> (slint::SharedString, slint::SharedString) {
@@ -1586,36 +1492,12 @@ impl App {
         self.show_preview_state();
     }
 
-    /// The watermark's color and opacity for the scene: the ground's text tone (white on the dark
-    /// theme and on black, black on the light theme) at 6%, none when off (data-model.md "Video
-    /// backdrop").
-    fn watermark(&self) -> [f32; 4] {
-        if !self.backdrop.watermark {
-            return [0.0; 4];
-        }
-        let light = !self.backdrop.black && !self.ui.app.global::<UiTheme>().get_dark();
-        let tone = if light { 0.0 } else { 1.0 };
-        [tone, tone, tone, WATERMARK_OPACITY]
-    }
-
-    /// The shadow's strength: half on the light theme's ground, where a black shadow looks dirty;
-    /// none when off. With ambient light it is the full strength: the video thread multiplies it
-    /// by the ambient light's toggle fade (`Scene.shadow_ambient`, preview extras FR-005).
-    fn shadow_strength(&self) -> f32 {
-        if !self.backdrop.shadow {
-            0.0
-        } else if !self.backdrop.black && !self.ui.app.global::<UiTheme>().get_dark() {
-            0.5
-        } else {
-            1.0
-        }
-    }
-
     /// Applies the video background and watermark settings: the scene and the state messages'
     /// tones (light text on black in both themes).
     fn apply_backdrop(&mut self) {
-        self.backdrop = Backdrop::from(&self.store.get().preview);
-        self.ui.app.set_video_black(self.backdrop.black);
+        let backdrop = Backdrop::from(&self.store.get().preview);
+        self.ui.app.set_video_black(backdrop.black);
+        self.router.queue(window::Event::Backdrop(backdrop).into());
         self.request_redraw();
     }
 
@@ -1637,274 +1519,47 @@ impl App {
         }
     }
 
-    /// Shows the window for another start (FR-013): out of the tray or the taskbar, then to the
-    /// front where the platform allows it (winit's focus needs a visible, restored window; on
-    /// Wayland the activation token of the click that asked for it, research R15). Before
-    /// the window exists there is nothing to do: it is about to be shown. A window destroyed to
-    /// hide it is made again (research R11).
+    /// Shows the window for another start (FR-013), out of the tray or the taskbar. Before the
+    /// window exists there is nothing to do: it is about to be shown. A window destroyed to hide
+    /// it is made again (research R11).
     fn show_window(&mut self, event_loop: &ActiveEventLoop) {
         self.preview_event(preview::Event::Shown);
-        if self.window.is_none() && std::mem::take(&mut self.window_gone) {
-            let Some(window) = self.open_window(event_loop) else {
+        if self.window.is_none() && self.router.facts().window_gone {
+            if self.open_window(event_loop).is_none() {
                 return;
-            };
-            self.window = Some(window.clone());
-            if std::mem::take(&mut self.reopen_fullscreen) {
-                self.set_fullscreen(&window, true);
             }
-            self.update_ui();
-            window.set_visible(true);
-            self.update_shown();
-            platform::raise_window(&window);
+            self.handle_now(window::Event::Show(Showing::Reopen).into());
             log::info!("window made again out of the tray");
             return;
         }
-        let Some(window) = self.window.clone() else {
-            return;
-        };
-        if let Some(video) = &self.video {
-            video.set_visible(true);
+        if self.window.is_some() {
+            self.handle_now(window::Event::Show(Showing::Again).into());
         }
-        window.set_visible(true);
-        window.set_minimized(false);
-        self.update_shown();
-        platform::raise_window(&window);
-        self.request_redraw();
-    }
-
-    /// Tells the video thread whether the window is on screen, for Follow the monitor (research
-    /// R9). Where the system does not say, it counts as on screen.
-    fn update_shown(&mut self) {
-        if let Some(w) = &self.window {
-            self.inbox.set_shown(on_screen(w));
-        }
-        self.update_power();
-    }
-
-    /// Reads the refresh interval of the monitor the window is on, when it is another monitor:
-    /// reading it is slow on Windows, and a window move sends many events.
-    fn update_refresh(&mut self, window: &Window) {
-        let monitor = window.current_monitor();
-        if monitor == self.monitor {
-            return;
-        }
-        self.monitor = monitor;
-        if let Some(mhz) = self
-            .monitor
-            .as_ref()
-            .and_then(|m| m.refresh_rate_millihertz())
-            .filter(|r| *r > 0)
-        {
-            self.refresh = Duration::from_secs_f64(1000.0 / f64::from(mhz));
-            self.monitor_refresh = Some(self.refresh);
-        } else {
-            self.monitor_refresh = None;
-        }
-        // The video thread presents UI changes between slow video frames when a refresh fits
-        // (research R16).
-        self.inbox.set_refresh(self.refresh);
-    }
-
-    /// Advances timers and animations, draws the UI if Slint says it changed, and hands it to the
-    /// video thread with the scene when either changed.
-    fn update_ui(&mut self) {
-        let Some(video) = &self.video else { return };
-        self.ui.update_timers();
-        let image = self.ui.draw_if_needed();
-        if let Some(image) = &image
-            && image.language
-        {
-            present_log::stage(Stage::Draw, image.draw_ms, self.options.stats);
-        }
-        let size = self.ui.size();
-        let scene = Scene {
-            video: self.ui.video_area(),
-            backdrop: if self.backdrop.black {
-                [0.0; 3]
-            } else {
-                self.ui.backdrop()
-            },
-            watermark: self.watermark(),
-            shadow: [self.ui.scale(), self.shadow_strength()],
-            shadow_ambient: self.backdrop.shadow_ambient,
-            ambient: self.backdrop.ambient,
-            ambient_intensity: f32::from(self.backdrop.ambient_intensity) / 100.0,
-            size: (size.width, size.height),
-        };
-        if image.is_some() || self.scene != Some(scene) {
-            if image.is_some()
-                && let Some((label, started)) = self.ui.take_switch()
-            {
-                log::info!("{label} {:.1} ms", started.elapsed().as_secs_f64() * 1e3);
-            }
-            video.inbox().send_ui(image, scene);
-            self.scene = Some(scene);
-            self.last_ui = Instant::now();
-        }
-        self.sync_snap_button();
-        if let Some(w) = self.window.clone() {
-            self.update_cursor(&w);
-        }
-    }
-
-    /// Hands the maximize button's rectangle, as just laid out, to the snap layouts flyout
-    /// (FR-011). None in fullscreen (no title bar) and while a menu is open (it takes every click).
-    fn sync_snap_button(&mut self) {
-        let (Some(snap), Some(w)) = (&self.snap, &self.window) else {
-            return;
-        };
-        let app = &self.ui.app;
-        let shown = w.fullscreen().is_none() && !app.global::<Menus>().get_open();
-        let button = shown
-            .then(|| {
-                let position = PhysicalPosition::new(app.get_max_button_x(), app.get_max_button_y());
-                let size = PhysicalSize::new(
-                    u32::try_from(app.get_max_button_width()).unwrap_or(0),
-                    u32::try_from(app.get_max_button_height()).unwrap_or(0),
-                );
-                frame::snap_button(position, size, w.scale_factor(), !w.is_maximized())
-            })
-            .flatten();
-        if button == self.snap_button {
-            return;
-        }
-        snap.set_button(button);
-        self.snap_button = button;
-        if button.is_none() {
-            let state = app.global::<WindowState>();
-            state.set_max_hover(false);
-            state.set_max_pressed(false);
-        }
-    }
-
-    fn act(&mut self, action: WindowAction) {
-        let Some(w) = self.window.clone() else { return };
-        match action {
-            WindowAction::Close => self.close(),
-            WindowAction::Minimize => w.set_minimized(true),
-            WindowAction::ToggleMaximize => w.set_maximized(!w.is_maximized()),
-            WindowAction::ToggleFullscreen => self.set_fullscreen(&w, w.fullscreen().is_none()),
-            WindowAction::StartMove => {
-                // A maximized window restores under the pointer: the system does it.
-                if let Err(err) = w.drag_window() {
-                    log::warn!("window move: {err}");
-                }
-            }
-        }
-        self.request_redraw();
-    }
-
-    /// Borderless fullscreen on the monitor the window is on (research R5); leaving it returns to
-    /// the window's state before, maximized, snapped or neither.
-    ///
-    /// Leaving waits two refreshes with the video thread holding its presents, so a frame of the
-    /// fullscreen size already queued by the driver reaches the compositor before the change: on
-    /// Wayland a frame of the old size after it made KWin put the window off its place.
-    fn set_fullscreen(&mut self, w: &Window, on: bool) {
-        if !on && let Some(video) = &self.video {
-            if self.leave_fullscreen_at.is_none() {
-                video.inbox().hold_for_resize();
-                self.leave_fullscreen_at = Some(Instant::now() + 2 * self.refresh);
-            }
-            return;
-        }
-        self.apply_fullscreen(w, on);
-    }
-
-    /// Asks the system for the change; see [`Self::set_fullscreen`].
-    fn apply_fullscreen(&mut self, w: &Window, on: bool) {
-        present_log::event(LogEvent::Fullscreen(on));
-        self.leave_fullscreen_at = None;
-        if on {
-            if w.fullscreen().is_none() {
-                self.snapped_rect = platform::arranged_rect(w);
-            }
-            platform::set_fullscreen_frame(w, true);
-        } else if let Some(video) = &self.video {
-            // Held again from here: the first present after the change must have the new size.
-            video.inbox().hold_for_resize();
-            self.awaiting_size = true;
-        }
-        w.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
-        if !on {
-            platform::set_fullscreen_frame(w, false);
-            // After winit's own restore, which ran inside set_fullscreen on this thread.
-            if let Some(rect) = self.snapped_rect.take() {
-                platform::set_outer_rect(w, rect);
-            }
-        }
-        self.ui.app.global::<WindowState>().set_fullscreen(on);
-        self.set_resize(w, None);
-    }
-
-    fn set_resize(&mut self, w: &Window, direction: Option<ResizeDirection>) {
-        self.resize = direction;
-        self.update_cursor(w);
-    }
-
-    /// Sets the pointer's shape from the resize edge and the UI's `pointer-cursor` (the bubbles'
-    /// grab hands, research R8), which Slint does not pass to the window. After each pointer event
-    /// and each UI update, so a change from a timer (the chrome hiding) is seen too.
-    fn update_cursor(&mut self, w: &Window) {
-        let cursor = frame::cursor(self.resize, self.ui.app.get_pointer_cursor());
-        if Some(cursor) != self.cursor {
-            self.cursor = Some(cursor);
-            match self.grab_cursors.as_ref().and_then(|c| c.pick(cursor)) {
-                Some(own) => w.set_cursor(own),
-                None => w.set_cursor(cursor),
-            }
-        }
-    }
-
-    /// Makes the app's grab hands for the window's scale when it changed (none where the system
-    /// draws its own), so the next `update_cursor` sets the shape again.
-    fn make_grab_cursors(&mut self, event_loop: &ActiveEventLoop, scale: f64) {
-        if self.grab_cursors.as_ref().is_some_and(|c| c.scale() == scale) {
-            return;
-        }
-        self.grab_cursors = GrabCursors::new(event_loop, scale);
-        self.cursor = None;
     }
 
     /// The window's own keys, before Slint sees them: F11 and Esc (FR-007). Returns true when the
     /// key was used here.
-    fn window_key(&mut self, w: &Window, key: &Key) -> bool {
-        match key {
-            Key::Named(NamedKey::F11) => {
-                self.set_fullscreen(w, w.fullscreen().is_none());
+    fn window_key(&mut self, event_loop: &ActiveEventLoop, w: &Window, key: &Key) -> bool {
+        let Some(key) = window::ui::own_key(key) else {
+            return false;
+        };
+        let (menu_open, panel_open) = window::ui::open(&self.ui.app);
+        // A sheet over the Record or Stream panel closes before the panel (recording FR-017).
+        if key == window::logic::OwnKey::Escape
+            && !menu_open
+            && (self.close_record_sheet() || self.close_stream_sheet())
+        {
+            return true;
+        }
+        match window::logic::own_key(key, menu_open, panel_open, w.fullscreen().is_some()) {
+            Some(event) => {
+                self.dispatch(event_loop, event.into());
                 true
             }
-            Key::Named(NamedKey::Escape) => {
-                let open = self.ui.app.global::<Menus>().get_open();
-                // A sheet over the Record or Stream panel closes before the panel (recording
-                // FR-017).
-                if !open && (self.close_record_sheet() || self.close_stream_sheet()) {
-                    return true;
-                }
-                let panel =
-                    self.ui.app.get_settings_open() || self.ui.app.get_record_open() || self.ui.app.get_stream_open();
-                match frame::escape(open, panel, w.fullscreen().is_some()) {
-                    Escape::ToSlint | Escape::Nothing => false,
-                    Escape::ClosePanel => {
-                        self.ui.app.set_settings_open(false);
-                        self.ui.app.set_record_open(false);
-                        self.ui.app.set_stream_open(false);
-                        true
-                    }
-                    Escape::LeaveFullscreen => {
-                        self.set_fullscreen(w, false);
-                        true
-                    }
-                }
-            }
-            _ => false,
+            None => false,
         }
     }
 
-    /// Saves where the window is (FR-012, data-model.md "Window placement"): not while fullscreen
-    /// or minimized; while maximized only the flag, so the size to restore to is kept. Called once
-    /// the events of a change are handled: on Windows, maximizing sends `Moved` before winit's
-    /// `is_maximized` turns true.
     /// Keeps the preview's volume (FR-012), shows its icon and gives the open bridge its gain at
     /// once, without reopening anything (FR-011).
     fn set_volume(&mut self, level: u8, muted: bool) {
@@ -1920,42 +1575,11 @@ impl App {
         }
     }
 
-    fn save_placement(&mut self, w: &Window) {
-        let size = w.inner_size();
-        if w.fullscreen().is_some() || w.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
-            return;
-        }
-        self.update_refresh(w);
-        let monitor = self.monitor.as_ref().and_then(MonitorHandle::name);
-        let maximized = w.is_maximized();
-        let scale = w.scale_factor();
-        // None where the OS does not give it (Wayland).
-        let position = w.outer_position().ok();
-        let logical = |physical: u32| (f64::from(physical) / scale).round() as u32;
-        self.store.update(|s| {
-            let saved = &mut s.window;
-            saved.maximized = maximized;
-            if maximized {
-                // Maximized on another monitor: restore centered there.
-                if monitor != saved.monitor {
-                    saved.monitor = monitor;
-                    saved.x = None;
-                    saved.y = None;
-                }
-                return;
-            }
-            saved.width = logical(size.width).max(settings::MIN_WIDTH);
-            saved.height = logical(size.height).max(settings::MIN_HEIGHT);
-            saved.x = position.map(|p| p.x);
-            saved.y = position.map(|p| p.y);
-            saved.monitor = monitor;
-        });
-    }
-
     /// Creates the window, hidden, at the saved placement and starts its video thread (plan.md,
     /// start sequence step 5). On failure the loop exits with its exit code and None returns.
     fn open_window(&mut self, event_loop: &ActiveEventLoop) -> Option<Arc<Window>> {
-        let window = match self.create_window(event_loop) {
+        let title = Texts::get(&self.ui.app).get_app_name();
+        let window = match window::io::create_window(event_loop, &self.store.get().window, &title) {
             Ok(w) => w,
             Err(err) => {
                 log::error!("window: {err:#}");
@@ -1964,16 +1588,10 @@ impl App {
                 return None;
             }
         };
-        self.ui.set_scale(window.scale_factor() as f32);
-        self.ui.set_size(platform::drawn_size(&window));
-        platform::follow_dpi_rect(&window);
-        self.cursor = None;
-        self.make_grab_cursors(event_loop, window.scale_factor());
-        let proxy = self.proxy.clone();
-        self.snap = Some(snap::attach(&window, move |event| {
-            let _ = proxy.send_event(UserEvent::Snap(event));
-        }));
-        self.update_refresh(&window);
+        // The window's executor attaches to it before its video thread starts (the monitor's
+        // refresh reaches the thread's inbox first).
+        self.window = Some(window.clone());
+        self.handle_with(window::Event::Opened.into(), Some(event_loop));
         let presentation = Presentation {
             backend: self.options.backend,
             present: self.options.present,
@@ -2009,33 +1627,6 @@ impl App {
         }
         self.video_started = true;
         Some(window)
-    }
-
-    fn create_window(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<Arc<Window>> {
-        let handles: Vec<MonitorHandle> = event_loop.available_monitors().collect();
-        let primary = event_loop
-            .primary_monitor()
-            .and_then(|p| handles.iter().position(|m| *m == p))
-            .unwrap_or(0);
-        let monitors: Vec<placement::Monitor> = handles.iter().map(describe).collect();
-        let placed = placement::fit(&self.store.get().window, &monitors, primary);
-        log::info!("window placement {placed:?}");
-        // Logical size at the chosen monitor's scale: winit converts it with the scale of the
-        // monitor the window is created on, also on Wayland where the scale is not known yet.
-        let scale = placed.monitor.map_or(1.0, |i| monitors[i].scale);
-        let size = LogicalSize::new(f64::from(placed.size.0) / scale, f64::from(placed.size.1) / scale);
-        let mut attrs = Window::default_attributes()
-            .with_title(Texts::get(&self.ui.app).get_app_name().as_str())
-            .with_visible(false)
-            .with_decorations(false)
-            .with_inner_size(size)
-            .with_maximized(placed.maximized)
-            .with_min_inner_size(LogicalSize::new(settings::MIN_WIDTH, settings::MIN_HEIGHT))
-            .with_window_icon(crate::icon::window_icon());
-        if let Some((x, y)) = placed.position {
-            attrs = attrs.with_position(PhysicalPosition::new(x, y));
-        }
-        Ok(Arc::new(event_loop.create_window(platform::window_attributes(attrs))?))
     }
 }
 
@@ -2330,29 +1921,6 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     record.on_cast_picked(move || send(UserEvent::SourceCast(Panel::Record, CastUi::Picked)));
 }
 
-/// A connected monitor for [`placement::fit`].
-fn describe(m: &MonitorHandle) -> placement::Monitor {
-    let rect = |p: PhysicalPosition<i32>, s: winit::dpi::PhysicalSize<u32>| Rect {
-        x: p.x,
-        y: p.y,
-        width: s.width,
-        height: s.height,
-    };
-    let bounds = rect(m.position(), m.size());
-    placement::Monitor {
-        name: m.name(),
-        bounds,
-        work_area: platform::work_area(m).map_or(bounds, |(p, s)| rect(p, s)),
-        scale: m.scale_factor(),
-    }
-}
-
-/// The window is neither hidden nor minimized; where the system does not say (minimized on
-/// Wayland), it counts as on screen.
-fn on_screen(window: &Window) -> bool {
-    window.is_visible() != Some(false) && window.is_minimized() != Some(true)
-}
-
 impl App {
     /// Queues `msg` and drains the queue.
     fn dispatch(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {
@@ -2366,7 +1934,7 @@ impl App {
         while let Some(msg) = self.router.pop() {
             match msg {
                 Msg::Legacy(event) => self.legacy_event(event_loop, event),
-                msg => self.handle_now(msg),
+                msg => self.handle_with(msg, Some(event_loop)),
             }
         }
     }
@@ -2374,11 +1942,18 @@ impl App {
     /// Hands a moved feature's message to the router now. Besides the drain, only where today's
     /// code must keep an order the queue would change, until that code moves.
     fn handle_now(&mut self, msg: Msg) {
+        self.handle_with(msg, None);
+    }
+
+    /// [`Self::handle_now`], with the event loop when the caller has it.
+    fn handle_with(&mut self, msg: Msg, event_loop: Option<&ActiveEventLoop>) {
         let shared = features::Shared {
             ui: &mut self.ui,
             window: self.window.as_ref(),
             inbox: &self.inbox,
             proxy: &self.proxy,
+            video: self.video.as_ref(),
+            event_loop,
             stats: self.options.stats,
         };
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
@@ -2391,7 +1966,23 @@ impl App {
         // here would start an animation already partly or fully over. Move it to now first.
         self.ui.update_timers();
         match event {
-            UserEvent::Window(action) => self.act(action),
+            // A recording is finished first (recording T020).
+            UserEvent::Quit => self.quit(),
+            UserEvent::WindowShown => self.update_power(),
+            UserEvent::WindowHidden => {
+                self.update_power();
+                self.preview_event(preview::Event::Hidden);
+                log::info!("window hidden in the tray");
+            }
+            // The video thread holds the surface: it stops before the window goes. The hold lets go
+            // of the window's surface; it keeps the window alive until then.
+            UserEvent::WindowGone => {
+                if let Some(mut video) = self.video.take() {
+                    video.stop();
+                }
+                self.window = None;
+                self.update_power();
+            }
             UserEvent::TryAgain => self.preview_event(preview::Event::TryAgain),
             UserEvent::Screenshot => {
                 log::info!("screenshot: dock button");
@@ -2684,15 +2275,11 @@ impl App {
             UserEvent::ScreenshotDue => self.request_screenshot(),
             UserEvent::Second(summary) => {
                 self.second = summary;
-                // On Wayland the window has no monitor yet when it is created and no `Moved`
-                // event follows, so the refresh is read again while it is unknown.
-                if self.monitor.is_none()
-                    && let Some(window) = self.window.clone()
-                {
-                    self.update_refresh(&window);
-                }
-                self.show_info();
+                // The bubbles show after the window read its monitor's refresh, while unknown.
+                self.handle_now(window::Event::MonitorCheck.into());
+                self.router.queue(UserEvent::ShowInfo.into());
             }
+            UserEvent::ShowInfo => self.show_info(),
             UserEvent::Relisted { devices, timer } => {
                 self.relisting = None;
                 let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
@@ -2705,15 +2292,6 @@ impl App {
                 if let Some(timer) = self.relist_queued.take() {
                     self.relist(timer);
                 }
-            }
-            UserEvent::Snap(event) => {
-                let state = self.ui.app.global::<WindowState>();
-                match event {
-                    SnapEvent::Hover(on) => state.set_max_hover(on),
-                    SnapEvent::Press(on) => state.set_max_pressed(on),
-                    SnapEvent::Click => self.act(WindowAction::ToggleMaximize),
-                }
-                self.request_redraw();
             }
         }
     }
@@ -2776,7 +2354,6 @@ impl ApplicationHandler<Msg> for App {
         } else if self.preview.preview_hidden() {
             self.show_preview_state();
         }
-        self.window = Some(window.clone());
         self.dispatch(event_loop, hotkeys::Event::Started.into());
         self.dispatch(event_loop, features::tray::Event::Started.into());
         // Started by the system with Keep in tray on: only the tray icon, whatever Start in
@@ -2796,11 +2373,10 @@ impl ApplicationHandler<Msg> for App {
             .options
             .starts_fullscreen(self.store.get().general.start_fullscreen)
         {
-            self.set_fullscreen(&window, true);
+            self.handle_with(window::Event::Fullscreen(true).into(), Some(event_loop));
         }
-        self.update_ui();
-        window.set_visible(true);
-        self.update_shown();
+        // Drawn first, so the window shows with its first image.
+        self.handle_with(window::Event::Show(Showing::Start).into(), Some(event_loop));
         log::info!(
             "window shown {:.0} ms after start",
             self.process_start.elapsed().as_secs_f64() * 1e3
@@ -2817,59 +2393,21 @@ impl ApplicationHandler<Msg> for App {
         // here would start an animation already partly or fully over. Move it to now first.
         self.ui.update_timers();
         match event {
-            WindowEvent::CloseRequested => self.close(),
+            WindowEvent::CloseRequested => self.dispatch(event_loop, window::Event::Action(Action::Close).into()),
             WindowEvent::Focused(focused) => {
                 present_log::event(LogEvent::Focus(focused));
-                // Where event notices go (FR-027): the app's balloon while focused.
-                log::info!("window focus {focused}");
-                self.router.queue(features::notices::Event::Focus(focused).into());
-                // Where minimizing cannot be read (Wayland), focus is the sign the window is back.
-                if focused {
-                    self.update_shown();
-                } else {
-                    // A key being recorded is left as it was (screenshot FR-016).
-                    self.router.queue(hotkeys::Event::FocusLost.into());
-                }
+                self.dispatch(event_loop, window::Event::Focused(focused).into());
             }
-            WindowEvent::Resized(_) => {
-                self.update_shown();
-                if let Some(w) = self.window.clone() {
-                    self.ui.set_size(platform::drawn_size(&w));
-                    self.ui.app.global::<WindowState>().set_maximized(w.is_maximized());
-                }
-                self.placement_changed = true;
-                // Paced as other UI images: each size is a new image, texture and surface setup.
-                // Not when the video thread holds its presents for this size.
-                if std::mem::take(&mut self.awaiting_size) || Instant::now() >= self.last_ui + self.refresh {
-                    self.update_ui();
-                } else {
-                    self.request_redraw();
-                }
-            }
+            WindowEvent::Resized(_) => self.dispatch(event_loop, window::Event::Resized.into()),
             WindowEvent::ThemeChanged(theme) => {
                 let system = Some(SystemTheme::from(theme));
                 self.dispatch(event_loop, appearance::Event::SystemTheme(system).into());
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.ui.set_scale(scale_factor as f32);
-                self.make_grab_cursors(event_loop, scale_factor);
-                self.request_redraw();
+                self.dispatch(event_loop, window::Event::Scale(scale_factor).into());
             }
-            WindowEvent::Moved(_) => {
-                if let Some(video) = &self.video {
-                    video.inbox().window_moved();
-                }
-                if let Some(window) = self.window.clone() {
-                    self.update_refresh(&window);
-                }
-                self.placement_changed = true;
-            }
-            // Paced to the refresh as in `about_to_wait`, which draws it later when not due yet.
-            WindowEvent::RedrawRequested => {
-                if Instant::now() >= self.last_ui + self.refresh {
-                    self.update_ui();
-                }
-            }
+            WindowEvent::Moved(_) => self.dispatch(event_loop, window::Event::Moved.into()),
+            WindowEvent::RedrawRequested => self.dispatch(event_loop, window::Event::Redraw.into()),
             // A key being recorded (screenshot FR-016, research R14), or where global keys do not
             // work a bound key (research R8): neither Slint nor the window's own keys see it.
             WindowEvent::KeyboardInput { ref event, .. }
@@ -2891,7 +2429,7 @@ impl ApplicationHandler<Msg> for App {
                     && self
                         .window
                         .clone()
-                        .is_some_and(|w| self.window_key(&w, &event.logical_key)) =>
+                        .is_some_and(|w| self.window_key(event_loop, &w, &event.logical_key)) =>
             {
                 self.request_redraw();
             }
@@ -2900,21 +2438,22 @@ impl ApplicationHandler<Msg> for App {
                     self.request_redraw();
                 }
                 if let Some(w) = self.window.clone() {
-                    let resizable = !w.is_maximized() && w.fullscreen().is_none();
-                    let direction = frame::resize_direction(self.ui.size(), w.scale_factor(), position, resizable);
-                    self.set_resize(&w, direction);
+                    let size = self.ui.size();
+                    let pointer = window::Event::Pointer {
+                        position: (position.x, position.y),
+                        size: (size.width, size.height),
+                        scale: w.scale_factor(),
+                        resizable: window::ui::resizable(&w),
+                    };
+                    self.dispatch(event_loop, pointer.into());
                 }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } if self.resize.is_some() => {
-                if let (Some(w), Some(direction)) = (&self.window, self.resize)
-                    && let Err(err) = w.drag_resize_window(direction)
-                {
-                    log::warn!("window resize: {err}");
-                }
+            } if self.router.facts().window_edge => {
+                self.dispatch(event_loop, window::Event::ResizePress.into());
             }
             other => {
                 let pointer = matches!(
@@ -2924,8 +2463,8 @@ impl ApplicationHandler<Msg> for App {
                 if self.ui.window_event(&other) {
                     self.request_redraw();
                 }
-                if pointer && let Some(w) = self.window.clone() {
-                    self.update_cursor(&w);
+                if pointer && self.window.is_some() {
+                    self.dispatch(event_loop, window::Event::PointerSeen.into());
                 }
             }
         }
@@ -2938,44 +2477,18 @@ impl ApplicationHandler<Msg> for App {
         if std::mem::take(&mut self.lives.show_window) || recording_panel {
             self.show_window(event_loop);
         }
-        if std::mem::take(&mut self.placement_changed)
-            && let Some(w) = self.window.clone()
-        {
-            // Read again once the change's events are handled: the shadow's hidden row comes and
-            // goes with a maximize after its `Resized` (research R5).
-            self.ui.set_size(platform::drawn_size(&w));
-            self.save_placement(&w);
-        }
         // Keep Slint timers and animations running between video frames, so they do not step at
         // the video's frame rate. Read before updating: an update clears the flag until the next
-        // draw reads the animated properties again.
-        let mut animating = self.ui.has_active_animations();
-        // At most one UI image per refresh (research R3), also for input: each image is uploaded
-        // by the video thread, and pointer moves alone asked for hundreds a second.
-        let due = Instant::now() >= self.last_ui + self.refresh;
-        if due {
-            self.update_ui();
-            // A timer fired in this update may have started an animation (the chrome hiding):
-            // its first frame was just drawn, so the flag is set again.
-            animating |= self.ui.has_active_animations();
-        }
-        if let (Some(at), Some(w)) = (self.leave_fullscreen_at, self.window.clone())
-            && Instant::now() >= at
-        {
-            self.apply_fullscreen(&w, false);
-        }
-        // The features whose wake time came get their tick (FR-007).
+        // draw reads the animated properties again. The window saves a changed placement and
+        // draws when a refresh came (research R3).
+        let animating = self.ui.has_active_animations();
+        self.handle_with(window::Event::Idle { animating }.into(), Some(event_loop));
+        // The features whose wake time came get their tick (FR-007): the window's fullscreen leave
+        // first.
         if self.features.next_wake().is_some_and(|at| Instant::now() >= at) {
             self.dispatch(event_loop, Msg::Tick);
         }
         let mut wake = self.ui.next_timer();
-        if animating || !due {
-            let next = (self.last_ui + self.refresh).max(Instant::now() + Duration::from_millis(1));
-            wake = Some(wake.map_or(next, |w| w.min(next)));
-        }
-        if let Some(at) = self.leave_fullscreen_at {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
         let now = Instant::now();
         if let Some(at) = self.info_at {
             if now >= at {
@@ -3046,7 +2559,10 @@ impl ApplicationHandler<Msg> for App {
         // What was queued outside a drain (window events, the timers above) is handled before the
         // loop waits, and the features' wake times read after it.
         self.drain(event_loop);
+        // A wake already past (the UI's next refresh when an update sent nothing) comes 1 ms on,
+        // not at once.
         if let Some(at) = self.features.next_wake() {
+            let at = at.max(Instant::now() + Duration::from_millis(1));
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         // Quit once the recording's file is finished and the live has ended.
@@ -3106,7 +2622,7 @@ impl ApplicationHandler<Msg> for App {
         // quit become the new instance.
         self.dispatch(event_loop, features::tray::Event::Exiting.into());
         self.instance = None;
-        self.snap = None;
+        self.dispatch(event_loop, window::Event::Exiting.into());
         self.window = None;
         log::info!("quit");
     }

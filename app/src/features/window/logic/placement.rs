@@ -1,5 +1,6 @@
-//! Where the window opens (spec FR-012, data-model.md "Window placement"): the saved placement
-//! fitted to the monitors connected now. Pure, so the rules are tested without a display.
+//! Where the window opens and what is saved of it (spec FR-012, data-model.md "Window placement"):
+//! the saved placement fitted to the monitors connected now, and the window's place as the system
+//! reports it written back. Pure, so the rules are tested without a display.
 
 use settings::{MIN_HEIGHT, MIN_WIDTH, WindowSettings};
 
@@ -82,6 +83,49 @@ pub fn fit(saved: &WindowSettings, monitors: &[Monitor], primary: usize) -> Plac
         maximized: saved.maximized,
         monitor: Some(index),
     }
+}
+
+/// Where the window is, as the system reports it when the placement is saved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub fullscreen: bool,
+    /// `None` where the system does not say (Wayland).
+    pub minimized: Option<bool>,
+    pub maximized: bool,
+    /// Inner size, physical pixels.
+    pub size: (u32, u32),
+    pub scale: f64,
+    /// Outer position, physical pixels; `None` where the system does not give it (Wayland).
+    pub position: Option<(i32, i32)>,
+    /// The monitor the window is on.
+    pub monitor: Option<String>,
+}
+
+impl Placed {
+    /// Whether this placement is saved: not while fullscreen or minimized, nor with no size.
+    pub fn savable(&self) -> bool {
+        !self.fullscreen && self.minimized != Some(true) && self.size.0 != 0 && self.size.1 != 0
+    }
+}
+
+/// Writes `placed` into `saved` (FR-012): while maximized only the flag, so the size to restore to
+/// is kept, and the monitor when it is another one (the window then restores centered there).
+pub fn save(placed: &Placed, saved: &mut WindowSettings) {
+    saved.maximized = placed.maximized;
+    if placed.maximized {
+        if placed.monitor != saved.monitor {
+            saved.monitor.clone_from(&placed.monitor);
+            saved.x = None;
+            saved.y = None;
+        }
+        return;
+    }
+    let logical = |physical: u32| (f64::from(physical) / placed.scale).round() as u32;
+    saved.width = logical(placed.size.0).max(MIN_WIDTH);
+    saved.height = logical(placed.size.1).max(MIN_HEIGHT);
+    saved.x = placed.position.map(|p| p.0);
+    saved.y = placed.position.map(|p| p.1);
+    saved.monitor.clone_from(&placed.monitor);
 }
 
 /// The monitor to open on, and whether it is the saved one (so the saved position applies).
@@ -271,5 +315,72 @@ mod tests {
     fn a_primary_index_out_of_range_means_the_first() {
         let placement = fit(&saved(1280, 720, None, None), &two_monitors(), 9);
         assert_eq!(placement.monitor, Some(0));
+    }
+
+    fn placed(maximized: bool, monitor: &str) -> Placed {
+        Placed {
+            fullscreen: false,
+            minimized: Some(false),
+            maximized,
+            size: (1500, 900),
+            scale: 1.5,
+            position: Some((30, 40)),
+            monitor: Some(monitor.into()),
+        }
+    }
+
+    #[test]
+    fn a_placement_is_saved_in_logical_pixels() {
+        let mut window = saved(1280, 720, None, Some("DISPLAY1"));
+        save(&placed(false, "DISPLAY2"), &mut window);
+        assert_eq!(window, saved(1000, 600, Some((30, 40)), Some("DISPLAY2")));
+    }
+
+    #[test]
+    fn a_maximized_window_keeps_the_size_to_restore_to() {
+        let mut window = saved(1280, 720, Some((5, 5)), Some("DISPLAY1"));
+        save(&placed(true, "DISPLAY1"), &mut window);
+        assert!(window.maximized);
+        assert_eq!((window.width, window.height, window.x), (1280, 720, Some(5)));
+        // Maximized on another monitor: restored centered there.
+        save(&placed(true, "DISPLAY2"), &mut window);
+        assert_eq!((window.x, window.monitor.as_deref()), (None, Some("DISPLAY2")));
+    }
+
+    #[test]
+    fn a_saved_size_never_goes_below_the_minimum() {
+        let mut window = saved(1280, 720, None, None);
+        let small = Placed {
+            size: (100, 100),
+            ..placed(false, "DISPLAY1")
+        };
+        save(&small, &mut window);
+        assert_eq!((window.width, window.height), (MIN_WIDTH, MIN_HEIGHT));
+    }
+
+    #[test]
+    fn fullscreen_minimized_or_empty_placements_are_not_saved() {
+        assert!(placed(false, "A").savable());
+        // Where minimizing cannot be read it counts as shown.
+        let unknown = Placed {
+            minimized: None,
+            ..placed(false, "A")
+        };
+        assert!(unknown.savable());
+        let fullscreen = Placed {
+            fullscreen: true,
+            ..placed(false, "A")
+        };
+        assert!(!fullscreen.savable());
+        let minimized = Placed {
+            minimized: Some(true),
+            ..placed(false, "A")
+        };
+        assert!(!minimized.savable());
+        let empty = Placed {
+            size: (0, 600),
+            ..placed(false, "A")
+        };
+        assert!(!empty.savable());
     }
 }

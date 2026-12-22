@@ -9,16 +9,13 @@ mod cli;
     reason = "the contract's parts are used as features move in (code structure plan steps 3 to 11)"
 )]
 mod core;
-mod cursor;
 mod features;
-mod frame;
 mod icon;
 mod inputs;
 mod latency;
 mod live;
 mod log;
 mod panel_common;
-mod placement;
 mod present_log;
 mod preview;
 mod record_panel;

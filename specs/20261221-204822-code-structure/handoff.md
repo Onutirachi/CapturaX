@@ -1,12 +1,12 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T016-T017) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T018) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-2 and plan steps 3-4 are done (T001-T017): seven features live in `app/src/features/`
-(`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`), each with
-its logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
+Phases 1-2 and plan steps 3-5 are done (T001-T018): eight features live in `app/src/features/`
+(`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`),
+each with its logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
 Earlier sessions: [handoff-history.md](handoff-history.md).
 
 ## Test count per step (Windows; never drops)
@@ -18,33 +18,53 @@ Earlier sessions: [handoff-history.md](handoff-history.md).
 | 2 core, router, boundary (T006-T009) | 1207 | 11 |
 | 3 leaf features (T010-T014) | 1234 | 11 |
 | 4 hotkeys, screenshot (T016-T017) | 1254 | 11 |
+| 5 window (T018) | 1279 | 11 |
 
 Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run with the card
-(handoff history). Linux after step 4 (`7850cc0`, build and tests only, no run): clippy clean,
-1235 passed, 10 ignored.
+(handoff history). Linux after step 4: handoff history. Linux not checked after step 5 (next check T024, after
+step 6).
 
 ## Done in the last session (2026-12-22)
 
-- T016 `hotkeys` (`02b1cc5`): actions are `hotkeys::Action` (an enum; its `name()` is the
-  platform's and Slint's string); bindings, recorder, modifiers held and the desktop's reported
-  keys in the logic; `platform::Hotkeys` in `io.rs`; the Hotkeys category, the tooltips and the
-  winit key conversion in `ui.rs`. A press tells `Note::HotkeyPressed(action)`, routed to
-  `Msg::Legacy(UserEvent::HotkeyPressed)` (App runs the action). The window's key handling reads
-  `Facts::window_keys` (`WindowKeys::takes`) to keep a recorded key, or a window-only bound key,
-  from Slint, then dispatches `hotkeys::Event::WindowKey`; `ModifiersChanged` dispatches
-  `Event::Modifiers` at once so the next key sees them.
-- Platform: `HotkeyEvent::DesktopOwned` (sent by the Linux portal when its session exists)
-  replaces `Hotkeys::changed_by_desktop()`, which the logic could not read; a later `WindowOnly`
-  ends it. Built and tested on Linux, not run under Wayland yet (step 13 regression pass).
-- T017 `screenshot` (`7850cc0`): `screenshot.rs` became `features/screenshot/io.rs` (worker, PNG,
-  folder, `LocalTime`); requests under way, the output rule (not running → "Not recording"/"Not
-  live", no pipeline → nothing), the notices and `--screenshot-every` (a `Tick` with
-  `next_wake`, the router's first) in the logic; `picked_folder` and `short_folder` in the logic.
-  `Shared` gained the video thread's `inbox`. The sound is `Note::PlaySound(Sound)` (to App until
-  #7 sounds moves); `--screenshot-every` tells `Note::ScreenshotDue` (App answers with the
-  preview's state). Quit: `screenshot::Event::Exiting` stops the worker where the old code did.
+- T018 `window`: `placement.rs` and `frame.rs` became `features/window/logic/` (frame's types are
+  the logic's own: `Edge`, `Pointer`, `Rect`; saving the placement is `placement::save`, applied
+  as `Edit::Placement`), `cursor.rs` became `features/window/io/cursor.rs`. The logic holds the
+  open/gone/reopen flags, the backdrop, placement changed, awaiting size, the fullscreen leave
+  deadline, the resize edge, the UI pacing (last image, refresh, `ui_waits`) and publishes
+  `window_gone`, `window_edge`, `monitor_refresh`. The executor holds the snap flyout, the grab
+  hands, the monitor handle and its refresh, the snapped rect, the last cursor, snap button and
+  scene (caches of what the system or the video thread was last given), draws the UI
+  (`Command::Draw`) and makes the window (`io::create_window`). `ui.rs` binds the title bar and
+  converts winit (own keys, edges, cursors, monitors, `on_screen`).
+- `App` keeps making and dropping the window and its video thread (`open_window`, and
+  `UserEvent::WindowGone` stops the thread and drops the window); `Shared` gained `video` and
+  `event_loop` (custom cursors need it; `App::handle_with` passes it from the drain). `App` sets
+  `self.window` inside `open_window`, before the video thread starts, so the executor attaches
+  first as before.
+- Every window event is dispatched (drained at once), as the hotkeys' keys already were;
+  `about_to_wait` hands `window::Event::Idle { animating }` (placement save, draw when due) and
+  the window's fullscreen leave and UI refresh are its `next_wake` (the `Tick` comes before the
+  screenshot's). A feature wake already past is moved 1 ms on, as the UI's was.
+- New notes: `WindowFocus` (notices, and on a loss the hotkeys), `WindowShown` (App's
+  `update_power`), `WindowHidden` (App: power, preview hidden), `WindowGone` (notices, then App),
+  `QuitAsked` (App's `quit`). `UserEvent::Window` and `Snap` are gone; `ShowInfo` is queued
+  after `window::Event::MonitorCheck` so the bubbles read a refresh just read (Wayland).
+- Built, clippy and tests only: the app was not run on screen after T018 (no foreground run asked
+  yet). The window's paths (fullscreen and its leave, snap, resize edges, grab hands, tray hide and
+  show) are checked by the regression pass (steps 13, 14), and on Linux at T024.
 
 ## Decisions
+
+- The agent (T018): `App::update_power` still reads `on_screen` from the window live; the window
+  publishes no shown/focused fact yet (no reader). When the power reads facts (steps 6, 9, 10),
+  the window must report shown on every change, or a minimize with no window event (X11) is seen
+  late, where today the 1 s tick reads it.
+- The agent (T018): the `Backdrop` and its watermark and shadow values stay in app.rs; `App`
+  sends `window::Event::Backdrop` when it changes. They move to the backdrop feature (T021),
+  which publishes it as a fact for the window's draw.
+- The agent (T018): what the system reports (fullscreen, sizes, the monitor) comes as payloads
+  or executor answers, never as a copy kept in the logic: the compositor may change fullscreen
+  itself. The title bar's fullscreen toggle reads it first (`Command::ReadFullscreen`).
 
 - The maintainer (2026-12-21): #10b is the structure only; the faults in our own code go to #10c,
   the other-PC problems to #10d (written in the roadmap with their decisions).
@@ -81,7 +101,8 @@ Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run 
 
 ## Next step
 
-Plan step 5: T018 `window` (placement, fullscreen and its leave deadline, snap, resize edge,
-cursor, refresh, monitor, focus, gone/reopen, UI pacing; publishes visible, minimized, focused).
-Then step 6 (T019-T023) and the Linux check T024 (card still on the Linux PC). Ask the maintainer
+Plan step 6: T019 `preview` (the `Preview` machine, the preview methods of app.rs, the menus
+cache, monitor access, relist queue and wake times out of `tick`), then T020-T023 and the Linux
+check T024 (card still on the Linux PC; include a run that hides the window in the tray and shows
+it again under Wayland, the T018 destroy and reopen path). Ask the maintainer
 for a go before any foreground run.

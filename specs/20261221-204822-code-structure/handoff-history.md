@@ -60,3 +60,26 @@ Finished sessions moved out of [handoff.md](handoff.md).
   12 s release run with the card: system theme read by `appearance`, the card playing (first
   frame 0.45 s after open), `display: kept on (preview)` and the screen saver's hold taken
   (`power`), no warning or error of ours (the usual `sctk_adwaita` line only).
+
+## 2026-12-22: step 4, hotkeys and screenshot (T016-T017)
+
+- T016 `hotkeys` (`02b1cc5`): actions are `hotkeys::Action` (an enum; its `name()` is the
+  platform's and Slint's string); bindings, recorder, modifiers held and the desktop's reported
+  keys in the logic; `platform::Hotkeys` in `io.rs`; the Hotkeys category, the tooltips and the
+  winit key conversion in `ui.rs`. A press tells `Note::HotkeyPressed(action)`, routed to
+  `Msg::Legacy(UserEvent::HotkeyPressed)` (App runs the action). The window's key handling reads
+  `Facts::window_keys` (`WindowKeys::takes`) to keep a recorded key, or a window-only bound key,
+  from Slint, then dispatches `hotkeys::Event::WindowKey`; `ModifiersChanged` dispatches
+  `Event::Modifiers` at once so the next key sees them.
+- Platform: `HotkeyEvent::DesktopOwned` (sent by the Linux portal when its session exists)
+  replaces `Hotkeys::changed_by_desktop()`, which the logic could not read; a later `WindowOnly`
+  ends it. Built and tested on Linux, not run under Wayland yet (step 13 regression pass).
+- T017 `screenshot` (`7850cc0`): `screenshot.rs` became `features/screenshot/io.rs` (worker, PNG,
+  folder, `LocalTime`); requests under way, the output rule (not running → "Not recording"/"Not
+  live", no pipeline → nothing), the notices and `--screenshot-every` (a `Tick` with
+  `next_wake`, the router's first) in the logic; `picked_folder` and `short_folder` in the logic.
+  `Shared` gained the video thread's `inbox`. The sound is `Note::PlaySound(Sound)` (to App until
+  #7 sounds moves); `--screenshot-every` tells `Note::ScreenshotDue` (App answers with the
+  preview's state). Quit: `screenshot::Event::Exiting` stops the worker where the old code did.
+- Linux after step 4 (`7850cc0`, build and tests only, no run): clippy clean, 1235 passed, 10
+  ignored.

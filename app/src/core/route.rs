@@ -25,6 +25,22 @@ pub fn route(note: Note) -> Vec<Msg> {
         // Until the event sounds and the preview move, `App` answers these.
         Note::PlaySound(sound) => vec![Msg::Legacy(UserEvent::PlaySound(sound))],
         Note::ScreenshotDue => vec![Msg::Legacy(UserEvent::ScreenshotDue)],
+        // The notices first, as the window's focus reached them before the hotkeys.
+        Note::WindowFocus(focused) => {
+            let mut msgs = vec![Msg::Notices(notices::Event::Focus(focused))];
+            if !focused {
+                msgs.push(Msg::Hotkeys(hotkeys::Event::FocusLost));
+            }
+            msgs
+        }
+        // Until the power's inputs, the preview and the quit move, `App` answers these.
+        Note::WindowShown => vec![Msg::Legacy(UserEvent::WindowShown)],
+        Note::WindowHidden => vec![Msg::Legacy(UserEvent::WindowHidden)],
+        Note::WindowGone => vec![
+            Msg::Notices(notices::Event::Focus(false)),
+            Msg::Legacy(UserEvent::WindowGone),
+        ],
+        Note::QuitAsked => vec![Msg::Legacy(UserEvent::Quit)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -73,6 +89,45 @@ mod tests {
         assert!(matches!(
             route(Note::ScreenshotDue).as_slice(),
             [Msg::Legacy(UserEvent::ScreenshotDue)]
+        ));
+    }
+
+    #[test]
+    fn the_window_s_focus_reaches_the_notices_and_its_loss_the_hotkeys() {
+        assert!(matches!(
+            route(Note::WindowFocus(true)).as_slice(),
+            [Msg::Notices(notices::Event::Focus(true))]
+        ));
+        assert!(matches!(
+            route(Note::WindowFocus(false)).as_slice(),
+            [
+                Msg::Notices(notices::Event::Focus(false)),
+                Msg::Hotkeys(hotkeys::Event::FocusLost)
+            ]
+        ));
+    }
+
+    #[test]
+    fn the_window_s_changes_reach_the_app() {
+        assert!(matches!(
+            route(Note::WindowShown).as_slice(),
+            [Msg::Legacy(UserEvent::WindowShown)]
+        ));
+        assert!(matches!(
+            route(Note::WindowHidden).as_slice(),
+            [Msg::Legacy(UserEvent::WindowHidden)]
+        ));
+        assert!(matches!(
+            route(Note::QuitAsked).as_slice(),
+            [Msg::Legacy(UserEvent::Quit)]
+        ));
+        // Gone: event notices go to the system before the window is dropped.
+        assert!(matches!(
+            route(Note::WindowGone).as_slice(),
+            [
+                Msg::Notices(notices::Event::Focus(false)),
+                Msg::Legacy(UserEvent::WindowGone)
+            ]
         ));
     }
 

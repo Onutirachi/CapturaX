@@ -109,7 +109,7 @@ the boundary test passes with a shorter `App` field list after each task.
 
 ### Step 5: window
 
-- [ ] T018 [US2] `window` in `app/src/features/window/`: placement, fullscreen and its leave
+- [x] T018 [US2] `window` in `app/src/features/window/`: placement, fullscreen and its leave
   deadline, snap, resize edge, cursor, refresh, monitor, focus, gone/reopen, UI pacing from
   `app/src/app.rs`, `app/src/placement.rs`, `app/src/frame.rs`, `app/src/cursor.rs`; publishes
   visible, minimized, focused

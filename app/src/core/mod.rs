@@ -7,12 +7,12 @@
 //! only turns callbacks into messages. The [`router`] queues the messages, hands each to its
 //! feature and carries out what it returns, in order.
 
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::{appearance, hotkeys, notices, power, screenshot, settings_panel, tray};
+use crate::features::{appearance, hotkeys, notices, power, screenshot, settings_panel, tray, window};
 
 pub mod proxy;
 pub mod route;
@@ -106,6 +106,14 @@ pub struct Facts {
     pub tray_shown: bool,
     /// Which window key events the hotkeys take (hotkeys; read by the window's key handling).
     pub window_keys: hotkeys::WindowKeys,
+    /// The window was destroyed to hide it in the tray (window; read by `App` to make it again).
+    pub window_gone: bool,
+    /// The pointer is on an edge where a press resizes the window (window; read by `App` to keep
+    /// the press from Slint).
+    pub window_edge: bool,
+    /// The refresh interval the window's monitor reports, `None` when unknown (window; read by
+    /// the latency estimate).
+    pub monitor_refresh: Option<Duration>,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -127,6 +135,18 @@ pub enum Note {
     /// `--screenshot-every`'s time came (screenshot): a screenshot is asked for as the dock
     /// button does.
     ScreenshotDue,
+    /// The window gained or lost the focus (window): where event notices go (FR-027); a key being
+    /// recorded is left as it was (screenshot FR-016).
+    WindowFocus(bool),
+    /// The window came on screen, or may have (window): the screens-on rule reads it again.
+    WindowShown,
+    /// The window was hidden in the tray (window): the preview lets its device go.
+    WindowHidden,
+    /// The window was destroyed to hide it (window, research R11): its video thread stops and it
+    /// goes; event notices go to the system.
+    WindowGone,
+    /// Closing the window quits: there is no tray (window).
+    QuitAsked,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -146,6 +166,7 @@ pub enum Msg {
     Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
     Tray(tray::Event),
+    Window(window::Event),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
     Legacy(UserEvent),
 }
@@ -195,5 +216,11 @@ impl From<notices::Event> for Msg {
 impl From<settings_panel::Event> for Msg {
     fn from(event: settings_panel::Event) -> Self {
         Self::SettingsPanel(event)
+    }
+}
+
+impl From<window::Event> for Msg {
+    fn from(event: window::Event) -> Self {
+        Self::Window(event)
     }
 }

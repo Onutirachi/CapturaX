@@ -11,15 +11,17 @@ pub mod power;
 pub mod screenshot;
 pub mod settings_panel;
 pub mod tray;
+pub mod window;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use crate::core::router::{Features, Turn};
 use crate::core::{Ctx, Facts, Logic as _, Msg, Proxy};
-use crate::render::Inbox;
+use crate::render::{Inbox, VideoThread};
 use crate::ui::Ui;
 
 /// What more than one executor uses, lent by `App` for one message (contracts/feature.md
@@ -33,6 +35,10 @@ pub struct Shared<'a> {
     pub inbox: &'a Inbox,
     /// The way into the main loop, for answers that come later.
     pub proxy: &'a Proxy,
+    /// The video thread, while the window is open.
+    pub video: Option<&'a VideoThread>,
+    /// The event loop, in a message the loop handles (for what only it makes: custom cursors).
+    pub event_loop: Option<&'a ActiveEventLoop>,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
 }
@@ -63,12 +69,20 @@ pub struct All {
     settings_panel_io: settings_panel::Io,
     tray: tray::Tray,
     tray_io: tray::Io,
+    window: window::Window,
+    window_io: window::Io,
 }
 
 impl All {
     /// The features as the app starts, the interface just created; `tray_available`: the system
-    /// has a tray; `screenshot_every`: `--screenshot-every`.
-    pub fn new(ui: &Ui, tray_available: bool, screenshot_every: Option<Duration>) -> Self {
+    /// has a tray; `screenshot_every`: `--screenshot-every`; `backdrop`: what the video thread draws
+    /// around the video.
+    pub fn new(
+        ui: &Ui,
+        tray_available: bool,
+        screenshot_every: Option<Duration>,
+        backdrop: crate::app::Backdrop,
+    ) -> Self {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
@@ -84,6 +98,8 @@ impl All {
             settings_panel_io: settings_panel::Io,
             tray: tray::Tray::new(tray_available),
             tray_io: tray::Io::default(),
+            window: window::Window::new(backdrop, Instant::now()),
+            window_io: window::Io::default(),
         }
     }
 
@@ -94,7 +110,10 @@ impl All {
 
     /// The earliest wake time of every feature.
     pub fn next_wake(&self) -> Option<Instant> {
-        self.screenshot.next_wake()
+        [self.window.next_wake(), self.screenshot.next_wake()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 }
 
@@ -110,11 +129,16 @@ impl Features for Bound<'_> {
     fn spread(&self, msg: &Msg, now: Instant) -> Option<Vec<Msg>> {
         let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
         match msg {
+            // The window first: its fullscreen leave came after the UI update and before the
+            // screenshot's time in the loop's old order.
             Msg::Tick => Some(
-                due(self.all.screenshot.next_wake())
-                    .then_some(Msg::Screenshot(screenshot::Event::Tick))
-                    .into_iter()
-                    .collect(),
+                [
+                    due(self.all.window.next_wake()).then_some(Msg::Window(window::Event::Tick)),
+                    due(self.all.screenshot.next_wake()).then_some(Msg::Screenshot(screenshot::Event::Tick)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
             ),
             Msg::Quit => Some(Vec::new()),
             Msg::Appearance(_)
@@ -124,6 +148,7 @@ impl Features for Bound<'_> {
             | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
             | Msg::Tray(_)
+            | Msg::Window(_)
             | Msg::Legacy(_) => None,
         }
     }
@@ -180,6 +205,13 @@ impl Features for Bound<'_> {
                 |command| all.tray_io.run(command, shared),
                 Msg::Tray,
             ),
+            Msg::Window(event) => turn.step(
+                &mut all.window,
+                event,
+                ctx,
+                |command| all.window_io.run(command, shared),
+                Msg::Window,
+            ),
             // `App::dispatch` hands these to today's code; none reaches the features.
             Msg::Legacy(event) => log::error!("router: {event:?} reached the features"),
             Msg::Tick | Msg::Quit => {}
@@ -189,6 +221,7 @@ impl Features for Bound<'_> {
     fn publish(&self, facts: &mut Facts) {
         self.all.hotkeys.publish(facts);
         self.all.tray.publish(facts);
+        self.all.window.publish(facts);
     }
 
     fn next_wake(&self) -> Option<Instant> {
