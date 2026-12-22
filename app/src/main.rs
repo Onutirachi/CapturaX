@@ -12,7 +12,6 @@ mod core;
 mod cursor;
 mod features;
 mod frame;
-mod hotkeys;
 mod icon;
 mod inputs;
 mod latency;

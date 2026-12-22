@@ -19,6 +19,9 @@ pub enum HotkeyEvent {
     /// Global keys cannot work here (Wayland without the portal): the app matches key events in
     /// its window (research R8).
     WindowOnly,
+    /// The desktop owns the keys (Wayland portal session): they are changed in its settings, not
+    /// in the app, and it reports each action's press itself. A later `WindowOnly` ends it.
+    DesktopOwned,
 }
 
 /// One action's binding: its name (`screenshot`), its key (None: no key) and its description for
@@ -57,11 +60,6 @@ impl Hotkeys {
     /// otherwise.
     pub fn configure(&self) -> bool {
         self.os.configure()
-    }
-
-    /// True when keys are changed in the desktop, not in the app (Wayland portal).
-    pub fn changed_by_desktop(&self) -> bool {
-        self.os.changed_by_desktop()
     }
 }
 

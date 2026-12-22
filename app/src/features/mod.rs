@@ -5,6 +5,7 @@
 //! their events reach it as `Msg::Legacy`.
 
 pub mod appearance;
+pub mod hotkeys;
 pub mod notices;
 pub mod power;
 pub mod settings_panel;
@@ -46,6 +47,8 @@ impl Shared<'_> {
 pub struct All {
     appearance: appearance::Appearance,
     appearance_io: appearance::Io,
+    hotkeys: hotkeys::Hotkeys,
+    hotkeys_io: hotkeys::Io,
     notices: notices::Notices,
     notices_io: notices::Io,
     power: power::Power,
@@ -63,6 +66,8 @@ impl All {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
+            hotkeys: hotkeys::Hotkeys::default(),
+            hotkeys_io: hotkeys::Io::default(),
             notices: notices::Notices::default(),
             notices_io: notices::Io,
             power: power::Power::default(),
@@ -98,6 +103,7 @@ impl Features for Bound<'_> {
         match msg {
             Msg::Tick | Msg::Quit => Some(Vec::new()),
             Msg::Appearance(_)
+            | Msg::Hotkeys(_)
             | Msg::Notices(_)
             | Msg::Power(_)
             | Msg::SettingsPanel(_)
@@ -115,6 +121,13 @@ impl Features for Bound<'_> {
                 ctx,
                 |command| all.appearance_io.run(command, shared),
                 Msg::Appearance,
+            ),
+            Msg::Hotkeys(event) => turn.step(
+                &mut all.hotkeys,
+                event,
+                ctx,
+                |command| all.hotkeys_io.run(command, shared),
+                Msg::Hotkeys,
             ),
             Msg::Notices(event) => turn.step(
                 &mut all.notices,
@@ -151,6 +164,7 @@ impl Features for Bound<'_> {
     }
 
     fn publish(&self, facts: &mut Facts) {
+        self.all.hotkeys.publish(facts);
         self.all.tray.publish(facts);
     }
 

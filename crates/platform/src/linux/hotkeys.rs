@@ -73,11 +73,4 @@ impl Hotkeys {
             _ => false,
         }
     }
-
-    pub(crate) fn changed_by_desktop(&self) -> bool {
-        match self {
-            Hotkeys::Portal(portal) => portal.changed_by_desktop(),
-            _ => false,
-        }
-    }
 }

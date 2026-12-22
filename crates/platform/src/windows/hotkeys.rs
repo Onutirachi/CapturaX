@@ -61,10 +61,6 @@ impl Hotkeys {
         false
     }
 
-    pub(crate) fn changed_by_desktop(&self) -> bool {
-        false
-    }
-
     fn send(&self, command: Command) {
         if self.commands.send(command).is_ok() {
             self.post(WM_APP);

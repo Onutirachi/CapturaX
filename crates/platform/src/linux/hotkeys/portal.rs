@@ -81,10 +81,6 @@ impl Portal {
             && self.shared.version.load(Ordering::Relaxed) >= 2
             && self.inputs.send(Input::Configure).is_ok()
     }
-
-    pub(crate) fn changed_by_desktop(&self) -> bool {
-        self.shared.session.load(Ordering::Relaxed)
-    }
 }
 
 impl Drop for Portal {
@@ -340,6 +336,7 @@ impl State<'_> {
                             .ok_or_else(|| zbus::Error::Failure("no session handle".into()))?;
                         self.session = Some(session);
                         self.shared.session.store(true, Ordering::Relaxed);
+                        (self.on_event)(HotkeyEvent::DesktopOwned);
                     }
                     Some(Pending::Bind(_, sent)) => {
                         self.bound = Some(sent);

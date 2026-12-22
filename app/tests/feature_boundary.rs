@@ -37,10 +37,17 @@ const DENIED: &[&str] = &[
 
 /// The `platform` data types a logic may name (`platform::<path>`, the whole path), each with why:
 /// plain data that does no input or output. Added as features move in.
-const PLATFORM_DATA: &[(&str, &str)] = &[(
-    "tray::Activity",
-    "what runs (idle, recording, live, both): an enum the tray and the taskbar button show",
-)];
+const PLATFORM_DATA: &[(&str, &str)] = &[
+    (
+        "tray::Activity",
+        "what runs (idle, recording, live, both): an enum the tray and the taskbar button show",
+    ),
+    ("Hotkey", "a key with its modifiers: parsed, compared and shown, pure"),
+    ("Key", "a hotkey's key: an enum"),
+    ("Modifier", "a hotkey's modifier: an enum"),
+    ("Modifiers", "the modifiers held: a bit set"),
+    ("HotkeyEvent", "what the `hotkeys` thread reports: an enum of strings"),
+];
 
 /// The fields `App` may hold. The router's own (the window, the video thread, the shared services,
 /// the features, the executors, the queue, the facts, the store), and until plan step 11 the fields
@@ -82,7 +89,6 @@ const APP_FIELDS: &[&str] = &[
     "screenshots",
     "screenshot_at",
     "screenshot_worker",
-    "hotkeys",
     "relist_at",
     "wake_over_at",
     "audio_access_at",

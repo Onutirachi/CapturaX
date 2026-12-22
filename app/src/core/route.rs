@@ -3,7 +3,7 @@
 
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::{appearance, notices, tray};
+use crate::features::{appearance, hotkeys, notices, tray};
 
 /// The messages `note` becomes, in the order the listeners get them.
 pub fn route(note: Note) -> Vec<Msg> {
@@ -13,11 +13,14 @@ pub fn route(note: Note) -> Vec<Msg> {
         // language (FR-022, FR-024).
         Note::LanguageChanged => vec![
             Msg::Tray(tray::Event::LanguageChanged),
+            Msg::Hotkeys(hotkeys::Event::LanguageChanged),
             Msg::Legacy(UserEvent::LanguageChanged),
             Msg::Notices(notices::Event::LanguageChanged),
             Msg::Appearance(appearance::Event::LanguageShown),
         ],
         Note::ShowNotice(notice) => vec![Msg::Notices(notices::Event::Show(notice))],
+        // Until the screenshot, the recording and the live move, their actions run in `App`.
+        Note::HotkeyPressed(action) => vec![Msg::Legacy(UserEvent::HotkeyPressed(action))],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -33,16 +36,26 @@ mod tests {
     }
 
     #[test]
-    fn a_language_change_reaches_the_tray_first_and_the_appearance_last() {
+    fn a_language_change_reaches_the_tray_and_the_hotkeys_first_and_the_appearance_last() {
         let msgs = route(Note::LanguageChanged);
         assert!(matches!(
             msgs.as_slice(),
             [
                 Msg::Tray(tray::Event::LanguageChanged),
+                Msg::Hotkeys(hotkeys::Event::LanguageChanged),
                 Msg::Legacy(UserEvent::LanguageChanged),
                 Msg::Notices(notices::Event::LanguageChanged),
                 Msg::Appearance(appearance::Event::LanguageShown)
             ]
+        ));
+    }
+
+    #[test]
+    fn a_hotkey_press_runs_its_action_in_the_app() {
+        let msgs = route(Note::HotkeyPressed(hotkeys::Action::Record));
+        assert!(matches!(
+            msgs.as_slice(),
+            [Msg::Legacy(UserEvent::HotkeyPressed(hotkeys::Action::Record))]
         ));
     }
 

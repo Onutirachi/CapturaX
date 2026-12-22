@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::{appearance, notices, power, settings_panel, tray};
+use crate::features::{appearance, hotkeys, notices, power, settings_panel, tray};
 
 pub mod proxy;
 pub mod route;
@@ -104,6 +104,8 @@ impl Os {
 pub struct Facts {
     /// The tray icon shows: closing the window hides it there (tray; read by the window).
     pub tray_shown: bool,
+    /// Which window key events the hotkeys take (hotkeys; read by the window's key handling).
+    pub window_keys: hotkeys::WindowKeys,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -117,6 +119,9 @@ pub enum Note {
     LanguageChanged,
     /// An event notice to show (notices; FR-027).
     ShowNotice(notices::EventNotice),
+    /// A hotkey was pressed: its action runs (hotkeys; screenshot FR-012, recording FR-035, direct
+    /// link FR-032).
+    HotkeyPressed(hotkeys::Action),
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -130,6 +135,7 @@ pub enum Msg {
     /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
     Quit,
     Appearance(appearance::Event),
+    Hotkeys(hotkeys::Event),
     Notices(notices::Event),
     Power(power::Event),
     SettingsPanel(settings_panel::Event),
@@ -147,6 +153,12 @@ impl From<UserEvent> for Msg {
 impl From<appearance::Event> for Msg {
     fn from(event: appearance::Event) -> Self {
         Self::Appearance(event)
+    }
+}
+
+impl From<hotkeys::Event> for Msg {
+    fn from(event: hotkeys::Event) -> Self {
+        Self::Hotkeys(event)
     }
 }
 

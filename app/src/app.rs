@@ -22,6 +22,7 @@ use crate::cursor::GrabCursors;
 use crate::features;
 use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
+use crate::features::hotkeys;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::frame::{self, Escape};
 use crate::latency;
@@ -35,8 +36,8 @@ use crate::screens::Consumer as ScreenConsumer;
 use crate::sound::Sound;
 use crate::sources::Consumer;
 use crate::ui::{
-    Category, HotkeyRowData, MenuItem, Menus, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory,
-    Texts, Theme as UiTheme, Ui, WindowState,
+    Category, MenuItem, Menus, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory, Texts,
+    Theme as UiTheme, Ui, WindowState,
 };
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
 use platform::tray::{self, Activity, TrayEvent};
@@ -160,10 +161,8 @@ pub enum UserEvent {
         serial: u64,
         written: crate::screenshot::Written,
     },
-    /// The `hotkeys` thread's events (screenshot FR-012).
-    Hotkey(platform::HotkeyEvent),
-    /// The Hotkeys category's controls (screenshot FR-016).
-    HotkeyUi(HotkeyUi),
+    /// A hotkey's action (screenshot FR-012), until the features it runs move.
+    HotkeyPressed(hotkeys::Action),
     /// The wheel over the volume button, in logical pixels (preview audio FR-011).
     VolumeWheel(f32),
     /// The wheel over the ambient light button, in logical pixels (preview extras FR-001a).
@@ -298,17 +297,6 @@ impl From<&settings::Preview> for Backdrop {
     }
 }
 
-/// What the Hotkeys category asks for (screenshot FR-016), by action.
-#[derive(Debug, Clone)]
-pub enum HotkeyUi {
-    /// A click on the key: starts recording it, or stops when it is recording.
-    Record(String),
-    /// Another category, or the panel closed: a recording ends without a change.
-    Cancel,
-    Clear(String),
-    Reset(String),
-}
-
 /// A change made in the settings panel.
 #[derive(Debug, Clone)]
 pub enum SettingChange {
@@ -428,8 +416,6 @@ pub struct App {
     screenshot_at: Option<Instant>,
     /// The `screenshot` thread, started at the first screenshot (research R5).
     screenshot_worker: Option<crate::screenshot::Worker>,
-    /// The hotkeys, started once the window exists (screenshot T018).
-    hotkeys: Option<crate::hotkeys::AppHotkeys>,
     /// The next 3 s re-read while the preview waits for a device.
     relist_at: Instant,
     /// When a wake's reopening tries end ([`WAKE_TRIES`]).
@@ -654,6 +640,7 @@ impl App {
         appearance::ui::bind(&ui.app, &sender, &settings);
         features::tray::ui::bind(&ui.app, &sender, &settings, tray_available);
         features::settings_panel::ui::bind(&ui.app, &sender, &settings);
+        hotkeys::ui::bind(&ui.app, &sender);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -704,7 +691,6 @@ impl App {
             screenshots: Default::default(),
             screenshot_at,
             screenshot_worker: None,
-            hotkeys: None,
             tick_wall: None,
             relist_at: Instant::now(),
             wake_over_at: None,
@@ -1276,143 +1262,14 @@ impl App {
         }
     }
 
-    /// Starts the hotkeys with the settings' keys (screenshot T018): after the window exists, and
-    /// also when the app starts hidden in the tray (FR-015).
-    fn start_hotkeys(&mut self) {
-        let proxy = self.proxy.clone();
-        let texts = Texts::get(&self.ui.app);
-        let hotkeys = crate::hotkeys::AppHotkeys::start(
-            &self.store.get().hotkeys,
-            |action| hotkey_description(&texts, action),
-            move |event| {
-                let _ = proxy.send_event(UserEvent::Hotkey(event));
-            },
-        );
-        self.hotkeys = Some(hotkeys);
-        self.show_hotkeys();
-    }
-
-    /// Shows the keys: the Hotkeys category's rows (FR-016) and the buttons' tooltips, which
-    /// name the key the user set, also when the system refused it (FR-011); where the desktop
-    /// owns the keys (Wayland portal), the desktop's keys as it names them. Called after every
-    /// change, after every hotkey event but a press, and after a language switch (the key names
-    /// are the locale's).
-    fn show_hotkeys(&self) {
-        let Some(hotkeys) = &self.hotkeys else {
-            return;
-        };
-        let texts = Texts::get(&self.ui.app);
-        let by_desktop = hotkeys.by_desktop();
-        let setting = |key: Option<platform::Hotkey>| key.map(|key| key_text(&texts, key)).unwrap_or_default();
-        let shown = |action: &str, key: Option<platform::Hotkey>| {
-            if by_desktop {
-                hotkeys.desktop_key(action).unwrap_or_default().to_string()
-            } else {
-                setting(key)
-            }
-        };
-        let recording = hotkeys.recording();
-        let rows: Vec<HotkeyRowData> = hotkeys
-            .bindings()
-            .iter()
-            .map(|&(action, key)| {
-                let default = crate::hotkeys::default_key(action);
-                let refusal = match recording {
-                    Some((recorded, refusal)) if recorded == action => refusal,
-                    _ => None,
-                };
-                HotkeyRowData {
-                    action: action.into(),
-                    name: hotkey_description(&texts, action).into(),
-                    key: shown(action, key).into(),
-                    default_key: setting(default).into(),
-                    is_default: key == default,
-                    recording: recording.is_some_and(|(recorded, _)| recorded == action),
-                    refusal: refusal
-                        .map(|refusal| refusal_text(&texts, refusal))
-                        .unwrap_or_default()
-                        .into(),
-                }
-            })
-            .collect();
-        let prefs = self.ui.app.global::<Prefs>();
-        prefs.set_hotkeys(slint::ModelRc::new(slint::VecModel::from(rows)));
-        prefs.set_hotkeys_window_only(hotkeys.window_only());
-        prefs.set_hotkeys_by_desktop(by_desktop);
-        self.ui
-            .app
-            .set_screenshot_key(shown(crate::hotkeys::SCREENSHOT, hotkeys.key(crate::hotkeys::SCREENSHOT)).into());
-        self.ui
-            .app
-            .set_record_key(shown(crate::hotkeys::RECORD, hotkeys.key(crate::hotkeys::RECORD)).into());
-        self.ui
-            .app
-            .set_live_key(shown(crate::hotkeys::LIVE, hotkeys.key(crate::hotkeys::LIVE)).into());
-    }
-
-    /// Saves `action`'s key in the settings file (FR-018).
-    fn save_hotkey(&self, action: &str, key: Option<platform::Hotkey>) {
-        self.store
-            .update(|s| crate::hotkeys::set_setting(&mut s.hotkeys, action, key));
-    }
-
-    /// A control of the Hotkeys category (FR-016).
-    fn hotkey_ui(&mut self, ui: HotkeyUi) {
-        let Some(hotkeys) = &mut self.hotkeys else {
-            return;
-        };
-        match ui {
-            HotkeyUi::Record(_) if hotkeys.by_desktop() => {
-                let opened = hotkeys.configure();
-                self.ui
-                    .app
-                    .global::<Prefs>()
-                    .set_hotkeys_desktop_dialog_missing(!opened);
-            }
-            HotkeyUi::Record(action) => {
-                if hotkeys.recording().is_some_and(|(recorded, _)| recorded == action) {
-                    hotkeys.cancel_recording();
-                } else {
-                    hotkeys.start_recording(&action);
-                }
-            }
-            HotkeyUi::Cancel => hotkeys.cancel_recording(),
-            HotkeyUi::Clear(action) => {
-                hotkeys.clear(&action);
-                self.save_hotkey(&action, None);
-            }
-            HotkeyUi::Reset(action) => {
-                let key = hotkeys.reset(&action);
-                self.save_hotkey(&action, key);
-            }
-        }
-        self.show_hotkeys();
-        self.request_redraw();
-    }
-
-    /// A key event of the window while a key is being recorded (FR-016, FR-017): it goes to the
-    /// recorder, not to Slint (Esc cancels the recording, it does not close the panel).
-    fn record_hotkey(&mut self, event: &winit::event::KeyEvent) {
-        let Some(hotkeys) = &mut self.hotkeys else {
-            return;
-        };
-        if let Some(crate::hotkeys::Recorded::Accepted { action, key }) = hotkeys.record(event) {
-            self.save_hotkey(action, Some(key));
-        }
-        self.show_hotkeys();
-        self.request_redraw();
-    }
-
     /// Runs a hotkey's action.
-    fn hotkey_action(&mut self, action: &str) {
-        log::info!("hotkeys: {action} pressed");
+    fn hotkey_action(&mut self, action: hotkeys::Action) {
         match action {
-            crate::hotkeys::SCREENSHOT => self.request_screenshot(),
-            crate::hotkeys::RECORDING_SCREENSHOT => self.request_output_screenshot(ScreenConsumer::Recording),
-            crate::hotkeys::LIVE_SCREENSHOT => self.request_output_screenshot(ScreenConsumer::Live),
-            crate::hotkeys::RECORD => self.record_key_pressed(),
-            crate::hotkeys::LIVE => self.go_live(crate::live::GoFrom::Hotkey),
-            _ => {}
+            hotkeys::Action::Screenshot => self.request_screenshot(),
+            hotkeys::Action::RecordingScreenshot => self.request_output_screenshot(ScreenConsumer::Recording),
+            hotkeys::Action::LiveScreenshot => self.request_output_screenshot(ScreenConsumer::Live),
+            hotkeys::Action::Record => self.record_key_pressed(),
+            hotkeys::Action::Live => self.go_live(crate::live::GoFrom::Hotkey),
         }
     }
 
@@ -1878,14 +1735,9 @@ impl App {
     }
 
     /// The interface language changed (appearance's `Note::LanguageChanged`, FR-022): the texts
-    /// Rust handed out are read again from the new catalog (hotkeys, menus, the preview's state),
-    /// within this main loop turn.
+    /// Rust handed out are read again from the new catalog (menus, the preview's state), within
+    /// this main loop turn.
     fn language_changed(&mut self) {
-        if let Some(hotkeys) = &mut self.hotkeys {
-            let texts = Texts::get(&self.ui.app);
-            hotkeys.register(|action| hotkey_description(&texts, action));
-        }
-        self.show_hotkeys();
         // The menus' named texts are read again from the new catalog.
         self.reset_menus();
         self.show_preview_state();
@@ -2354,14 +2206,6 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     prefs.on_exclusive_changed(move |id, v| {
         on(UserEvent::Exclusive { id: id.into(), on: v });
     });
-    let on = send.clone();
-    prefs.on_hotkey_record(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Record(action.into()))));
-    let on = send.clone();
-    prefs.on_hotkey_cancel(move || on(UserEvent::HotkeyUi(HotkeyUi::Cancel)));
-    let on = send.clone();
-    prefs.on_hotkey_clear(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Clear(action.into()))));
-    let on = send.clone();
-    prefs.on_hotkey_reset(move |action| on(UserEvent::HotkeyUi(HotkeyUi::Reset(action.into()))));
     // Preview (F56–F58): the segments' order is the enums' order.
     let preview = store.get().preview;
     prefs.set_background(match preview.background {
@@ -2641,51 +2485,6 @@ fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     let on = send.clone();
     record.on_cast_choose(move || on(UserEvent::SourceCast(Panel::Record, CastUi::Choose)));
     record.on_cast_picked(move || send(UserEvent::SourceCast(Panel::Record, CastUi::Picked)));
-}
-
-/// A hotkey action's name in the current language, for the desktop's shortcut list.
-fn hotkey_description(texts: &Texts<'_>, action: &str) -> String {
-    match action {
-        crate::hotkeys::SCREENSHOT => texts.get_hotkey_screenshot().into(),
-        crate::hotkeys::RECORDING_SCREENSHOT => texts.get_hotkey_recording_screenshot().into(),
-        crate::hotkeys::RECORD => texts.get_hotkey_record().into(),
-        crate::hotkeys::LIVE_SCREENSHOT => texts.get_hotkey_live_screenshot().into(),
-        crate::hotkeys::LIVE => texts.get_hotkey_live().into(),
-        other => other.to_string(),
-    }
-}
-
-/// A key as the UI shows it, with the platform's modifier names and the locale's key names.
-fn key_text(texts: &Texts<'_>, key: platform::Hotkey) -> String {
-    use platform::Key;
-    crate::hotkeys::shown(key, platform::IS_WINDOWS, |key| {
-        match key {
-            Key::Space => texts.get_key_space(),
-            Key::Insert => texts.get_key_insert(),
-            Key::Delete => texts.get_key_delete(),
-            Key::Home => texts.get_key_home(),
-            Key::End => texts.get_key_end(),
-            Key::PageUp => texts.get_key_page_up(),
-            Key::PageDown => texts.get_key_page_down(),
-            Key::Up => texts.get_key_up(),
-            Key::Down => texts.get_key_down(),
-            Key::Left => texts.get_key_left(),
-            Key::Right => texts.get_key_right(),
-            Key::Pause => texts.get_key_pause(),
-            Key::PrintScreen => texts.get_key_print_screen(),
-            other => other.name().into(),
-        }
-        .into()
-    })
-}
-
-/// Why a key was refused, for its row (FR-016).
-fn refusal_text(texts: &Texts<'_>, refusal: crate::hotkeys::Refusal) -> String {
-    match refusal {
-        crate::hotkeys::Refusal::NotAllowed => texts
-            .invoke_hotkey_not_allowed(if platform::IS_WINDOWS { "Win" } else { "Super" }.into())
-            .into(),
-    }
 }
 
 /// A connected monitor for [`placement::fit`].
@@ -2981,18 +2780,7 @@ impl App {
                 self.audio_menus = None;
                 self.show_audio();
             }
-            UserEvent::Hotkey(event) => {
-                let pressed = matches!(event, platform::HotkeyEvent::Pressed(_));
-                let actions = self.hotkeys.as_mut().map(|h| h.event(event)).unwrap_or_default();
-                for action in actions {
-                    self.hotkey_action(action);
-                }
-                // `WindowOnly` changes the category's line; `Bound` the desktop's keys.
-                if !pressed {
-                    self.show_hotkeys();
-                }
-            }
-            UserEvent::HotkeyUi(ui) => self.hotkey_ui(ui),
+            UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
             // The level moves and the sound plays again, as with the slider.
             UserEvent::VolumeWheel(delta) => {
                 let notches = self.volume_wheel.notches(delta);
@@ -3146,7 +2934,7 @@ impl ApplicationHandler<Msg> for App {
             self.show_preview_state();
         }
         self.window = Some(window.clone());
-        self.start_hotkeys();
+        self.dispatch(event_loop, hotkeys::Event::Started.into());
         self.dispatch(event_loop, features::tray::Event::Started.into());
         // Started by the system with Keep in tray on: only the tray icon, whatever Start in
         // fullscreen says (FR-014b). Without a tray the window opens as usual.
@@ -3195,13 +2983,9 @@ impl ApplicationHandler<Msg> for App {
                 // Where minimizing cannot be read (Wayland), focus is the sign the window is back.
                 if focused {
                     self.update_shown();
-                } else if let Some(hotkeys) = &mut self.hotkeys
-                    && hotkeys.recording().is_some()
-                {
+                } else {
                     // A key being recorded is left as it was (screenshot FR-016).
-                    hotkeys.cancel_recording();
-                    self.show_hotkeys();
-                    self.request_redraw();
+                    self.router.queue(hotkeys::Event::FocusLost.into());
                 }
             }
             WindowEvent::Resized(_) => {
@@ -3243,26 +3027,17 @@ impl ApplicationHandler<Msg> for App {
                     self.update_ui();
                 }
             }
-            // A key being recorded (screenshot FR-016, research R14): neither Slint nor the
-            // window's own keys see it.
+            // A key being recorded (screenshot FR-016, research R14), or where global keys do not
+            // work a bound key (research R8): neither Slint nor the window's own keys see it.
             WindowEvent::KeyboardInput { ref event, .. }
-                if self.hotkeys.as_ref().is_some_and(|h| h.recording().is_some()) =>
+                if self.router.facts().window_keys.takes(hotkeys::ui::window_key(event)) =>
             {
-                self.record_hotkey(event);
-            }
-            // Only where global keys do not work (research R8); the key does not reach Slint.
-            WindowEvent::KeyboardInput { ref event, .. }
-                if self.hotkeys.as_ref().is_some_and(|h| !h.window_key(event).is_empty()) =>
-            {
-                let actions = self.hotkeys.as_ref().map(|h| h.window_key(event)).unwrap_or_default();
-                for action in actions {
-                    self.hotkey_action(action);
-                }
+                let key = hotkeys::ui::window_key(event);
+                self.dispatch(event_loop, hotkeys::Event::WindowKey(key).into());
             }
             WindowEvent::ModifiersChanged(ref modifiers) => {
-                if let Some(hotkeys) = &mut self.hotkeys {
-                    hotkeys.set_modifiers(modifiers.state());
-                }
+                let held = hotkeys::ui::modifiers(modifiers.state());
+                self.dispatch(event_loop, hotkeys::Event::Modifiers(held).into());
                 if self.ui.window_event(&event) {
                     self.request_redraw();
                 }
