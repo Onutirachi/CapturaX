@@ -5,6 +5,7 @@
 //! their events reach it as `Msg::Legacy`.
 
 pub mod appearance;
+pub mod bubbles;
 pub mod hotkeys;
 pub mod notices;
 pub mod power;
@@ -61,6 +62,8 @@ impl Shared<'_> {
 pub struct All {
     appearance: appearance::Appearance,
     appearance_io: appearance::Io,
+    bubbles: bubbles::Bubbles,
+    bubbles_io: bubbles::Io,
     hotkeys: hotkeys::Hotkeys,
     hotkeys_io: hotkeys::Io,
     notices: notices::Notices,
@@ -93,6 +96,8 @@ impl All {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
+            bubbles: bubbles::Bubbles::default(),
+            bubbles_io: bubbles::Io,
             hotkeys: hotkeys::Hotkeys::default(),
             hotkeys_io: hotkeys::Io::default(),
             notices: notices::Notices::default(),
@@ -123,6 +128,7 @@ impl All {
             self.window.next_wake(),
             self.screenshot.next_wake(),
             self.preview.next_wake(),
+            self.bubbles.next_wake(),
         ]
         .into_iter()
         .flatten()
@@ -149,6 +155,7 @@ impl Features for Bound<'_> {
                     due(self.all.window.next_wake()).then_some(Msg::Window(window::Event::Tick)),
                     due(self.all.screenshot.next_wake()).then_some(Msg::Screenshot(screenshot::Event::Tick)),
                     due(self.all.preview.next_wake()).then_some(Msg::Preview(preview::Event::Tick)),
+                    due(self.all.bubbles.next_wake()).then_some(Msg::Bubbles(bubbles::Event::Tick)),
                 ]
                 .into_iter()
                 .flatten()
@@ -156,6 +163,7 @@ impl Features for Bound<'_> {
             ),
             Msg::Quit => Some(Vec::new()),
             Msg::Appearance(_)
+            | Msg::Bubbles(_)
             | Msg::Hotkeys(_)
             | Msg::Notices(_)
             | Msg::Power(_)
@@ -177,6 +185,13 @@ impl Features for Bound<'_> {
                 ctx,
                 |command| all.appearance_io.run(command, shared),
                 Msg::Appearance,
+            ),
+            Msg::Bubbles(event) => turn.step(
+                &mut all.bubbles,
+                event,
+                ctx,
+                |command| all.bubbles_io.run(command, shared),
+                Msg::Bubbles,
             ),
             Msg::Hotkeys(event) => turn.step(
                 &mut all.hotkeys,

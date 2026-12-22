@@ -13,7 +13,9 @@ use std::time::{Duration, Instant, SystemTime};
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::{appearance, hotkeys, notices, power, preview, screenshot, settings_panel, tray, window};
+use crate::features::{
+    appearance, bubbles, hotkeys, notices, power, preview, screenshot, settings_panel, tray, window,
+};
 
 pub mod proxy;
 pub mod route;
@@ -171,6 +173,9 @@ pub enum Note {
     PreviewChanged,
     /// A toolbar menu pick was handled (preview): every menu is shown again even if unchanged.
     MenusPicked,
+    /// What the info bubbles show may have changed: a second's summary, the fade-in's end, a
+    /// display (bubbles); they are shown again for what the video area shows.
+    InfoDue,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -184,6 +189,7 @@ pub enum Msg {
     /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
     Quit,
     Appearance(appearance::Event),
+    Bubbles(bubbles::Event),
     Hotkeys(hotkeys::Event),
     Notices(notices::Event),
     Power(power::Event),
@@ -253,5 +259,11 @@ impl From<settings_panel::Event> for Msg {
 impl From<window::Event> for Msg {
     fn from(event: window::Event) -> Self {
         Self::Window(event)
+    }
+}
+
+impl From<bubbles::Event> for Msg {
+    fn from(event: bubbles::Event) -> Self {
+        Self::Bubbles(event)
     }
 }

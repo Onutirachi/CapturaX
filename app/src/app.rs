@@ -11,7 +11,6 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::Key;
 use winit::window::{Window, WindowId};
 
-use crate::bubbles;
 use crate::cli::StartupOptions;
 use crate::core::Note;
 use crate::core::router::Router;
@@ -19,11 +18,11 @@ use crate::core::{Msg, Proxy, route};
 use crate::features;
 use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
+use crate::features::bubbles;
 use crate::features::hotkeys;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
 use crate::features::window::{self, logic::Action, logic::Showing};
-use crate::latency;
 use crate::panel_common::Panel;
 use crate::present_log::{self, Event as LogEvent};
 use crate::recording;
@@ -101,7 +100,7 @@ pub enum UserEvent {
     },
     /// The video thread's summary of the last second (FR-016).
     Second(crate::stats::Summary),
-    /// The info bubbles shown again, once the window read its monitor (until the bubbles move).
+    /// The info bubbles shown again for what the video area shows (until the view moves).
     ShowInfo,
     /// The audio monitor's and audio session's events.
     Audio(crate::audio::Event),
@@ -220,10 +219,8 @@ pub enum UserEvent {
         number: u64,
         seen: crate::sources::Seen,
     },
-    /// The preview's state changed: the state message, and the bubbles' wait when it plays.
-    PreviewState {
-        plays: bool,
-    },
+    /// The preview's state changed: the state message.
+    PreviewState,
     /// The preview handled an event: what follows its device elsewhere is shown again.
     PreviewChanged,
     /// A toolbar menu pick was handled: every menu is shown again even if unchanged.
@@ -308,23 +305,10 @@ pub enum SettingChange {
     Watermark(bool),
     Shadow(settings::Shadow),
     Presentation(settings::Presentation),
-    /// A bubble's display (FR-016a, FR-017), chosen from its menu.
-    LatencyDisplay(settings::LatencyDisplay),
-    FpsDisplay(settings::FpsDisplay),
-    ModeDisplay(settings::ModeDisplay),
+    /// The recording bubble's display, chosen from its menu.
     RecordingDisplay(settings::RecordingDisplay),
     /// The live bubble's display (direct link FR-038).
     LiveDisplay(settings::LiveDisplay),
-    /// A bubble pinned or unpinned (preview extras FR-015), from its Pin toggle or menu item.
-    BubblePin(settings::BubbleKind),
-    /// A bubble dragged to a corner, at an index of that corner's list (preview extras FR-015).
-    BubbleMoved {
-        kind: settings::BubbleKind,
-        corner: usize,
-        index: usize,
-    },
-    /// The Info bubbles row's Reset (preview extras FR-016).
-    BubblesReset,
     /// The preview's volume (0–100) and mute, from the volume button (preview audio FR-011).
     Volume {
         level: u8,
@@ -381,10 +365,6 @@ pub struct App {
     stream_rows: stream_rows::StreamRows,
     /// The next tick.
     tick_at: Instant,
-    /// When a new source's bubbles may show: after the video's fade-in (preview extras FR-017).
-    info_at: Option<Instant>,
-    /// The source's first second with frames came: its bubbles show, all four together.
-    info_ready: bool,
     /// When microphone access is read next while the audio input is Blocked.
     audio_access_at: Instant,
     /// The capture sessions, shared by the preview, the recording and the live (recording research
@@ -398,8 +378,6 @@ pub struct App {
     /// Whose source **View in preview** shows instead of the preview's: the recording's or the
     /// live's, the last pressed (recording FR-015, direct link FR-004; app/src/app/view.rs).
     viewing: Option<ScreenConsumer>,
-    /// The video thread's summary of the last second, for the bubbles.
-    second: crate::stats::Summary,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
     instance: Option<platform::Serving>,
     /// The preview's sound; None with `--no-audio` or the test video.
@@ -457,46 +435,8 @@ impl App {
             })
         });
         let overlay = store.get().overlay;
-        ui.app.set_latency_display(latency::latency_index(overlay.latency));
-        ui.app.set_fps_display(latency::fps_index(overlay.fps));
-        ui.app.set_mode_display(latency::mode_index(overlay.mode));
         ui.app.set_recording_display(recording::bubble_index(overlay.recording));
         ui.app.set_live_display(crate::live::bubble_index(overlay.live));
-        show_arrangement(&ui.app, &overlay.bubbles);
-        let on = send.clone();
-        ui.app.on_bubble_pin_toggled(move |index| {
-            if let Some(kind) = bubbles::kind_at(index) {
-                on(UserEvent::Setting(SettingChange::BubblePin(kind)));
-            }
-        });
-        let on = send.clone();
-        ui.app.on_bubble_moved(move |kind, corner, index| {
-            let (Some(kind), Ok(corner), Ok(index)) =
-                (bubbles::kind_at(kind), usize::try_from(corner), usize::try_from(index))
-            else {
-                log::warn!("bubble move to corner {corner} at {index} ignored");
-                return;
-            };
-            on(UserEvent::Setting(SettingChange::BubbleMoved { kind, corner, index }));
-        });
-        let on = send.clone();
-        ui.app.on_latency_display_changed(move |index| {
-            on(UserEvent::Setting(SettingChange::LatencyDisplay(
-                latency::latency_display(index),
-            )));
-        });
-        let on = send.clone();
-        ui.app.on_fps_display_changed(move |index| {
-            on(UserEvent::Setting(SettingChange::FpsDisplay(latency::fps_display(
-                index,
-            ))));
-        });
-        let on = send.clone();
-        ui.app.on_mode_display_changed(move |index| {
-            on(UserEvent::Setting(SettingChange::ModeDisplay(latency::mode_display(
-                index,
-            ))));
-        });
         let on = send.clone();
         ui.app.on_recording_display_changed(move |index| {
             on(UserEvent::Setting(SettingChange::RecordingDisplay(
@@ -551,6 +491,7 @@ impl App {
         hotkeys::ui::bind(&ui.app, &sender);
         window::ui::bind(&ui.app, &sender);
         preview::ui::bind(&ui.app, &sender);
+        bubbles::ui::bind(&ui.app, &sender, &settings);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -586,14 +527,11 @@ impl App {
             record_quality: None,
             record_apps: record_audio::RecordApps::default(),
             tick_at: Instant::now(),
-            info_at: None,
-            info_ready: false,
             audio_access_at: Instant::now(),
             screens: crate::screens::Hub::new(screen_sessions::ScreenSessions::new(sender.clone(), sources.numbers())),
             sources,
             preview_feed: None,
             viewing: None,
-            second: crate::stats::Summary::EMPTY,
             instance,
             sound,
             volume_wheel: crate::audio::Wheel::default(),
@@ -994,85 +932,31 @@ impl App {
         self.update_power();
     }
 
-    /// Shows the info bubbles (FR-016) while a device plays: its name and mode, and the frame rate
-    /// and latency of the video thread's last second once one with frames came; empty (hidden)
-    /// otherwise.
+    /// Shows the info bubbles (FR-016) for what the video area shows: the preview's device while
+    /// it plays, or the source **View in preview** shows (recording FR-015). The bubbles decide
+    /// when they appear; this says what shows until the view moves.
     fn show_info(&mut self) {
-        let app = &self.ui.app;
-        let texts = Texts::get(app);
-        // After the video's fade-in, and with the first second's frame rate and latency, so the
-        // four bubbles slide in together (preview extras FR-017).
-        // View in preview: the recording's source (recording FR-015).
         let viewed = self.viewed();
-        let shown = match &viewed {
+        let shown = match viewed {
             Some(viewed) => viewed
                 .mode()
                 .filter(|_| viewed.shows == view::Shows::Video)
-                .map(|mode| (viewed.name.clone(), mode)),
+                .map(|mode| bubbles::logic::Shown {
+                    name: viewed.name,
+                    mode,
+                }),
             None => {
                 let preview = &self.router.facts().preview;
                 preview
                     .source()
                     .filter(|_| preview.state() == PreviewState::Playing)
-                    .map(|s| (s.device, s.mode))
+                    .map(|s| bubbles::logic::Shown {
+                        name: s.device,
+                        mode: s.mode,
+                    })
             }
         };
-        let playing = shown.is_some() && self.info_at.is_none();
-        self.info_ready |= playing && self.second.latency_ms.is_some();
-        let source = shown.as_ref().filter(|_| playing && self.info_ready);
-        let (name, size, tag, tag_kind, aspect) = source.map_or_else(Default::default, |(device, mode)| {
-            let tags = mode.tags();
-            let (tag, kind) = match tags.name {
-                Some(name) => (
-                    name.into(),
-                    tags.family.map_or_else(|| "custom".into(), |f| f.to_string().into()),
-                ),
-                None => (texts.get_custom_resolution(), "custom".into()),
-            };
-            let aspect = tags.aspect.to_string().into();
-            (device.as_str().into(), mode.size_text().into(), tag, kind, aspect)
-        });
-        let (fps, latency, parts) = match (source, self.second.latency_ms) {
-            (Some((_, mode)), Some(measured)) => {
-                let overlay = self.store.get().overlay;
-                // The estimate (data-model.md "Latency estimate"): no platform call reports
-                // variable refresh in this spec, so `vrr` is false; the calibration absorbs it.
-                let platform = latency::Platform::current();
-                let estimated = latency::estimate(
-                    platform,
-                    Duration::from_secs_f64(1.0 / mode.fps_f64()),
-                    self.router
-                        .facts()
-                        .monitor_refresh
-                        .unwrap_or(Duration::from_secs_f64(1.0 / 60.0)),
-                    false,
-                    platform.calibration(),
-                );
-                let measured = Duration::from_secs_f64(measured / 1e3);
-                (
-                    latency::fps_text(overlay.fps, self.second.presented, mode.fps),
-                    latency::latency_text(overlay.latency, measured, estimated),
-                    Some(latency::LatencyParts::new(measured, estimated)),
-                )
-            }
-            _ => Default::default(),
-        };
-        app.set_info_source(name);
-        app.set_info_mode(size);
-        app.set_info_mode_tag(tag);
-        app.set_info_mode_tag_kind(tag_kind);
-        app.set_info_mode_aspect(aspect);
-        app.set_info_fps(fps.into());
-        app.set_info_latency(latency.into());
-        let parts = parts.unwrap_or(latency::LatencyParts {
-            measured: String::new(),
-            estimated: String::new(),
-            total: String::new(),
-        });
-        app.set_info_latency_measured(parts.measured.into());
-        app.set_info_latency_estimated(parts.estimated.into());
-        app.set_info_latency_total(parts.total.into());
-        self.request_redraw();
+        self.handle_now(bubbles::Event::Show(shown).into());
     }
 
     /// The preview let its session go, or takes another (`Note::PreviewClosed`): the video thread
@@ -1103,8 +987,7 @@ impl App {
 
     /// The next source's bubbles wait for its own first second (preview extras FR-017).
     fn new_source_info(&mut self) {
-        self.second = crate::stats::Summary::EMPTY;
-        self.info_ready = false;
+        self.handle_now(bubbles::Event::NewSource.into());
     }
 
     /// The preview joined a session that was already open (kept by the recording): it gets the
@@ -1354,8 +1237,6 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     });
     let on = send.clone();
     prefs.on_watermark_changed(move |v| on(UserEvent::Setting(SettingChange::Watermark(v))));
-    let on = send.clone();
-    prefs.on_bubbles_reset(move || on(UserEvent::Setting(SettingChange::BubblesReset)));
     let on = send.clone();
     prefs.on_shadow_changed(move |index| {
         let shadow = match index {
@@ -1770,16 +1651,6 @@ impl App {
                     self.store.update(|s| s.preview.presentation = presentation);
                     self.inbox.set_presentation(presentation);
                 }
-                SettingChange::LatencyDisplay(display) => {
-                    self.store.update(|s| s.overlay.latency = display);
-                    self.show_info();
-                }
-                SettingChange::FpsDisplay(display) => {
-                    self.store.update(|s| s.overlay.fps = display);
-                    self.show_info();
-                }
-                // The bubble shows its tags itself; only the setting is stored.
-                SettingChange::ModeDisplay(display) => self.store.update(|s| s.overlay.mode = display),
                 SettingChange::RecordingDisplay(display) => {
                     self.store.update(|s| s.overlay.recording = display);
                     self.show_recording();
@@ -1787,20 +1658,6 @@ impl App {
                 SettingChange::LiveDisplay(display) => {
                     self.store.update(|s| s.overlay.live = display);
                     self.show_live();
-                }
-                // Saved at once; the layout takes the new arrays (FR-016).
-                SettingChange::BubblePin(kind) => {
-                    self.store.update(|s| bubbles::toggle_pin(&mut s.overlay.bubbles, kind));
-                    show_arrangement(&self.ui.app, &self.store.get().overlay.bubbles);
-                }
-                SettingChange::BubbleMoved { kind, corner, index } => {
-                    self.store
-                        .update(|s| bubbles::move_to(&mut s.overlay.bubbles, kind, corner, index));
-                    show_arrangement(&self.ui.app, &self.store.get().overlay.bubbles);
-                }
-                SettingChange::BubblesReset => {
-                    self.store.update(|s| bubbles::reset(&mut s.overlay));
-                    show_arrangement(&self.ui.app, &self.store.get().overlay.bubbles);
                 }
                 SettingChange::Volume { level, muted } => self.set_volume(level, muted),
                 SettingChange::RecordCategory(category) => {
@@ -1918,21 +1775,18 @@ impl App {
                 }
             }
             UserEvent::ScreenshotDue => self.request_screenshot(),
+            // The bubbles show after the window read its monitor's refresh, while unknown: the
+            // window's answer is queued before the bubbles' show.
             UserEvent::Second(summary) => {
-                self.second = summary;
-                // The bubbles show after the window read its monitor's refresh, while unknown.
                 self.handle_now(window::Event::MonitorCheck.into());
-                self.router.queue(UserEvent::ShowInfo.into());
+                self.handle_now(bubbles::Event::Second(summary).into());
             }
             UserEvent::ShowInfo => self.show_info(),
             UserEvent::PreviewClosed { session, sound } => self.preview_closed(session, sound),
             UserEvent::PreviewOpened { session, device, feed } => self.preview_opened(session, &device, feed),
             UserEvent::PreviewJoined { number, seen } => self.joined(number, seen),
-            // The bubbles wait for the video's fade-in (preview extras FR-017).
-            UserEvent::PreviewState { plays } => {
-                self.info_at = plays.then(|| Instant::now() + crate::render::FADE);
-                self.show_preview_state();
-            }
+            // The bubbles heard it first and wait for the video's fade-in (preview extras FR-017).
+            UserEvent::PreviewState => self.show_preview_state(),
             UserEvent::PreviewChanged => self.preview_changed(),
             UserEvent::MenusPicked => self.reset_menus(),
         }
@@ -2131,15 +1985,6 @@ impl ApplicationHandler<Msg> for App {
         }
         let mut wake = self.ui.next_timer();
         let now = Instant::now();
-        if let Some(at) = self.info_at {
-            if now >= at {
-                self.info_at = None;
-                self.ui.update_timers();
-                self.show_info();
-            } else {
-                wake = Some(wake.map_or(at, |w| w.min(at)));
-            }
-        }
         if now >= self.tick_at {
             self.ui.update_timers();
             self.tick(now);
@@ -2265,15 +2110,6 @@ impl ApplicationHandler<Msg> for App {
         self.window = None;
         log::info!("quit");
     }
-}
-
-/// Hands the bubbles' arrangement to the layout (preview extras research R6), at start and after
-/// each change.
-fn show_arrangement(app: &crate::ui::AppWindow, arrangement: &settings::Arrangement) {
-    let arrays = bubbles::slint_arrays(arrangement);
-    app.set_bubble_corner(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.corner)));
-    app.set_bubble_rank(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.rank)));
-    app.set_bubble_pinned(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.pinned)));
 }
 
 #[cfg(test)]

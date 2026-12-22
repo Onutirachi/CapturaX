@@ -1,19 +1,13 @@
 //! The latency estimate and the bubble texts (data-model.md "Latency estimate" and "Bubble
-//! displays"). Pure: the platform is passed in, so `app` keeps no platform conditions (research
-//! R12).
+//! displays"). Pure: the system is passed in as an [`Os`], so `app` keeps no platform conditions
+//! (research R12).
 
 use std::time::Duration;
 
 use capture::mode;
 use settings::{FpsDisplay, LatencyDisplay, ModeDisplay};
 
-/// The platform the estimate is for: on Linux the frame's arrival from the card is already inside
-/// the measured part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Platform {
-    Windows,
-    Linux,
-}
+use crate::core::Os;
 
 /// Card processing and the monitor's own delay on Windows: from the L1 run (T040,
 /// measurements/latency.md), 28.7 − 2.2 measured − 16.7 − 3.5 = 6.3 ms.
@@ -23,29 +17,19 @@ pub const C_WINDOWS: Duration = Duration::from_micros(6_300);
 /// measurements/latency.md) and a `--stats` run in its setup, 30.1 − 9.6 measured − 4.2 = 16.3 ms.
 pub const C_LINUX: Duration = Duration::from_micros(16_300);
 
-impl Platform {
-    /// The platform this build runs on.
-    pub fn current() -> Self {
-        if platform::IS_WINDOWS {
-            Platform::Windows
-        } else {
-            Platform::Linux
-        }
-    }
-
-    /// The calibrated constant of this platform.
-    pub fn calibration(self) -> Duration {
-        match self {
-            Platform::Windows => C_WINDOWS,
-            Platform::Linux => C_LINUX,
-        }
+/// The calibrated constant of `os`.
+pub fn calibration(os: Os) -> Duration {
+    match os {
+        Os::Windows => C_WINDOWS,
+        Os::Linux => C_LINUX,
     }
 }
 
 /// The part of glass-to-glass latency the app cannot measure:
-/// `(Windows ? F : 0) + C_platform + (vrr ? 0 : R / 2)`.
+/// `(Windows ? F : 0) + C_platform + (vrr ? 0 : R / 2)`. On Linux the frame's arrival from the card
+/// is already inside the measured part.
 pub fn estimate(
-    platform: Platform,
+    os: Os,
     source_period: Duration,
     refresh_period: Duration,
     vrr: bool,
@@ -55,7 +39,7 @@ pub fn estimate(
     // whole frame is at the host one frame period after it starts. On Windows the measured part
     // starts after that; on Linux it starts at the first packet and already holds it.
     let mut total = c_platform;
-    if platform == Platform::Windows {
+    if os == Os::Windows {
         total += source_period;
     }
     // The average wait for the next refresh.
@@ -179,26 +163,26 @@ mod tests {
 
     #[test]
     fn windows_counts_the_frame_arriving() {
-        let e = estimate(Platform::Windows, F60, R60, false, ms(5));
+        let e = estimate(Os::Windows, F60, R60, false, ms(5));
         assert_eq!(e, F60 + ms(5) + R60 / 2);
     }
 
     #[test]
     fn linux_leaves_the_frame_arriving_to_the_measured_part() {
-        let e = estimate(Platform::Linux, F60, R60, false, ms(5));
+        let e = estimate(Os::Linux, F60, R60, false, ms(5));
         assert_eq!(e, ms(5) + R60 / 2);
     }
 
     #[test]
     fn variable_refresh_has_no_refresh_wait() {
-        assert_eq!(estimate(Platform::Windows, F60, R60, true, ms(5)), F60 + ms(5));
-        assert_eq!(estimate(Platform::Linux, F60, R60, true, ms(5)), ms(5));
+        assert_eq!(estimate(Os::Windows, F60, R60, true, ms(5)), F60 + ms(5));
+        assert_eq!(estimate(Os::Linux, F60, R60, true, ms(5)), ms(5));
     }
 
     #[test]
     fn the_constant_is_added_as_given() {
-        let base = estimate(Platform::Linux, F60, R60, false, Duration::ZERO);
-        assert_eq!(estimate(Platform::Linux, F60, R60, false, ms(12)), base + ms(12));
+        let base = estimate(Os::Linux, F60, R60, false, Duration::ZERO);
+        assert_eq!(estimate(Os::Linux, F60, R60, false, ms(12)), base + ms(12));
     }
 
     #[test]
@@ -206,7 +190,7 @@ mod tests {
         // L1 (measurements/latency.md, T028): 1080p60 on a 143.98 Hz monitor, camera median
         // 28.7 ms, measured part 2.2 ms (T039).
         let refresh = Duration::from_secs_f64(1.0 / 143.98);
-        let e = estimate(Platform::Windows, F60, refresh, false, C_WINDOWS);
+        let e = estimate(Os::Windows, F60, refresh, false, C_WINDOWS);
         assert_eq!(
             latency_text(LatencyDisplay::Total, Duration::from_micros(2_200), e),
             "~29 ms"
@@ -218,7 +202,7 @@ mod tests {
         // L4 (measurements/latency.md, T028): 1080p60 fullscreen on a 120 Hz monitor, camera
         // median 30.1 ms, measured part 9.6 ms (T040).
         let refresh = Duration::from_secs_f64(1.0 / 120.0);
-        let e = estimate(Platform::Linux, F60, refresh, false, C_LINUX);
+        let e = estimate(Os::Linux, F60, refresh, false, C_LINUX);
         assert_eq!(
             latency_text(LatencyDisplay::Total, Duration::from_micros(9_600), e),
             "~30 ms"
@@ -226,9 +210,9 @@ mod tests {
     }
 
     #[test]
-    fn calibration_follows_the_platform() {
-        assert_eq!(Platform::Windows.calibration(), C_WINDOWS);
-        assert_eq!(Platform::Linux.calibration(), C_LINUX);
+    fn calibration_follows_the_system() {
+        assert_eq!(calibration(Os::Windows), C_WINDOWS);
+        assert_eq!(calibration(Os::Linux), C_LINUX);
     }
 
     #[test]

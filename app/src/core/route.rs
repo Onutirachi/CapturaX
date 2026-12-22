@@ -3,7 +3,7 @@
 
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::{appearance, hotkeys, notices, preview, tray};
+use crate::features::{appearance, bubbles, hotkeys, notices, preview, tray};
 
 /// The messages `note` becomes, in the order the listeners get them.
 pub fn route(note: Note) -> Vec<Msg> {
@@ -53,9 +53,15 @@ pub fn route(note: Note) -> Vec<Msg> {
             vec![Msg::Legacy(UserEvent::PreviewOpened { session, device, feed })]
         }
         Note::PreviewJoined { number, seen } => vec![Msg::Legacy(UserEvent::PreviewJoined { number, seen })],
-        Note::PreviewState { plays } => vec![Msg::Legacy(UserEvent::PreviewState { plays })],
+        // The bubbles' wait first: the state message shows them (or not) at once.
+        Note::PreviewState { plays } => vec![
+            Msg::Bubbles(bubbles::Event::PreviewState { plays }),
+            Msg::Legacy(UserEvent::PreviewState),
+        ],
         Note::PreviewChanged => vec![Msg::Legacy(UserEvent::PreviewChanged)],
         Note::MenusPicked => vec![Msg::Legacy(UserEvent::MenusPicked)],
+        // Until the view moves, `App` says what the video area shows.
+        Note::InfoDue => vec![Msg::Legacy(UserEvent::ShowInfo)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -195,7 +201,10 @@ mod tests {
         ));
         assert!(matches!(
             route(Note::PreviewState { plays: true }).as_slice(),
-            [Msg::Legacy(UserEvent::PreviewState { plays: true })]
+            [
+                Msg::Bubbles(bubbles::Event::PreviewState { plays: true }),
+                Msg::Legacy(UserEvent::PreviewState)
+            ]
         ));
         assert!(matches!(
             route(Note::PreviewChanged).as_slice(),
@@ -204,6 +213,14 @@ mod tests {
         assert!(matches!(
             route(Note::MenusPicked).as_slice(),
             [Msg::Legacy(UserEvent::MenusPicked)]
+        ));
+    }
+
+    #[test]
+    fn the_bubbles_ask_the_app_what_the_video_area_shows() {
+        assert!(matches!(
+            route(Note::InfoDue).as_slice(),
+            [Msg::Legacy(UserEvent::ShowInfo)]
         ));
     }
 }

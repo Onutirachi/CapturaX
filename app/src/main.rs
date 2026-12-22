@@ -2,7 +2,6 @@
 
 mod app;
 mod audio;
-mod bubbles;
 mod cli;
 #[expect(
     dead_code,
@@ -12,7 +11,6 @@ mod core;
 mod features;
 mod icon;
 mod inputs;
-mod latency;
 mod live;
 mod log;
 mod panel_common;

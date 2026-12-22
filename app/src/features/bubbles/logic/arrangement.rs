@@ -1,8 +1,8 @@
 //! The info bubbles' arrangement (preview extras data-model.md "Bubble arrangement"): moving a
-//! bubble to a corner, pinning, resetting, and the arrays the Slint layout reads. Pure; every
+//! bubble to a corner, pinning, and the arrays the Slint layout reads. Pure; every
 //! operation keeps the invariant that each kind is in exactly one corner list.
 
-use settings::{Arrangement, BubbleKind, Overlay};
+use settings::{Arrangement, BubbleKind};
 
 /// The number of bubble kinds; the Slint arrays have one entry per kind.
 const KINDS: usize = BubbleKind::ALL.len();
@@ -69,12 +69,6 @@ pub fn toggle_pin(arrangement: &mut Arrangement, kind: BubbleKind) {
     }
 }
 
-/// Returns the bubbles to the defaults; the display choices (`latency`, `fps`, `mode`,
-/// `recording`) stay.
-pub fn reset(overlay: &mut Overlay) {
-    overlay.bubbles = Arrangement::default();
-}
-
 /// The arrays the Slint layout reads.
 pub fn slint_arrays(arrangement: &Arrangement) -> SlintArrays {
     let mut arrays = SlintArrays {
@@ -98,7 +92,6 @@ pub fn slint_arrays(arrangement: &Arrangement) -> SlintArrays {
 mod tests {
     use super::*;
     use BubbleKind::{Fps, Latency, Live, Mode, Recording, Source};
-    use settings::{FpsDisplay, LatencyDisplay, LiveDisplay, ModeDisplay, RecordingDisplay};
 
     const TOP_LEFT: usize = 0;
     const TOP_RIGHT: usize = 1;
@@ -191,34 +184,6 @@ mod tests {
         // Moving keeps the pin.
         let b = moved(&a, Latency, TOP_LEFT, 0);
         assert_eq!(b.pinned, [Source, Latency, Live]);
-    }
-
-    #[test]
-    fn reset_keeps_the_display_choices() {
-        let mut overlay = Overlay {
-            latency: LatencyDisplay::Total,
-            fps: FpsDisplay::Nominal,
-            mode: ModeDisplay::Size,
-            recording: RecordingDisplay::Time,
-            live: LiveDisplay::Viewers,
-            bubbles: moved(&Arrangement::default(), Recording, TOP_LEFT, 0),
-        };
-        toggle_pin(&mut overlay.bubbles, Fps);
-        toggle_pin(&mut overlay.bubbles, Recording);
-        let before = overlay.clone();
-        reset(&mut overlay);
-        // The recording bubble back last at the bottom right, pinned.
-        assert_eq!(overlay.bubbles, Arrangement::default());
-        assert_eq!(
-            (
-                overlay.latency,
-                overlay.fps,
-                overlay.mode,
-                overlay.recording,
-                overlay.live
-            ),
-            (before.latency, before.fps, before.mode, before.recording, before.live)
-        );
     }
 
     #[test]
