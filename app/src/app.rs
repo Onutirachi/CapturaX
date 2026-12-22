@@ -28,7 +28,7 @@ use crate::panel_common::Panel;
 use crate::present_log::{self, Event as LogEvent};
 use crate::recording::{self, Recorded};
 use crate::render::{Inbox, Presentation, VideoThread};
-use crate::screens::Consumer as ScreenConsumer;
+use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, MenuItem, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory, Texts, Ui};
 use platform::audio::CaptureTarget;
 use platform::tray::{self, Activity, TrayEvent};
@@ -182,7 +182,7 @@ pub enum UserEvent {
     /// The preview joined a running session: what it reported before reaches its listeners.
     PreviewJoined {
         number: u64,
-        seen: crate::sources::Seen,
+        seen: crate::services::sources::Seen,
     },
     /// The preview's state changed: the state message.
     PreviewState,
@@ -246,7 +246,7 @@ pub struct App {
     tick_at: Instant,
     /// The capture sessions, shared by the preview, the recording and the live (recording research
     /// R1); lent to the executors through `features::Shared`.
-    sources: crate::sources::Hub<crate::sources::Sessions>,
+    sources: crate::services::sources::Hub<crate::services::sources::Sessions>,
     /// The screen and window sessions, shared by the recording and the live (direct link T045).
     screens: screen_source::ScreenHub,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
@@ -343,7 +343,7 @@ impl App {
         let sources = {
             let inbox = Arc::clone(&inbox);
             let proxy = sender.clone();
-            crate::sources::Hub::new(crate::sources::Sessions {
+            crate::services::sources::Hub::new(crate::services::sources::Sessions {
                 context: Box::new(|| capture::ErrorContext {
                     windows: platform::IS_WINDOWS,
                     access: Box::new(preview::io::camera_access),
@@ -371,7 +371,10 @@ impl App {
             record_quality: None,
             record_apps: record_audio::RecordApps::default(),
             tick_at: Instant::now(),
-            screens: crate::screens::Hub::new(screen_sessions::ScreenSessions::new(sender.clone(), sources.numbers())),
+            screens: crate::services::screens::Hub::new(screen_sessions::ScreenSessions::new(
+                sender.clone(),
+                sources.numbers(),
+            )),
             sources,
             instance,
             audio: crate::services::audio::Audio::default(),
@@ -727,7 +730,7 @@ impl App {
 
     /// The preview joined a session that was already open (kept by the recording): it gets the
     /// events the session sent before, under its own number.
-    fn joined(&mut self, number: u64, seen: crate::sources::Seen) {
+    fn joined(&mut self, number: u64, seen: crate::services::sources::Seen) {
         log::info!("preview: joined the running session {number}");
         if let Some((format, matrix)) = seen.playing {
             self.session_event(number, capture::SessionEvent::Playing { format, matrix });

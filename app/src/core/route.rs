@@ -295,7 +295,7 @@ mod tests {
                 Msg::PreviewAudio(preview_audio::Event::VideoOpened { session: 3, .. })
             ]
         ));
-        let seen = crate::sources::Seen::default();
+        let seen = crate::services::sources::Seen::default();
         assert!(matches!(
             route(Note::PreviewJoined { number: 9, seen }).as_slice(),
             [Msg::Legacy(UserEvent::PreviewJoined { number: 9, .. })]
@@ -438,11 +438,11 @@ mod tests {
         /// Every message for another feature, in the order it came.
         others: Vec<Msg>,
         /// What the fake hub answers to an open: the session was running, with what it reported.
-        joined: Option<crate::sources::Seen>,
+        joined: Option<crate::services::sources::Seen>,
     }
 
     impl PreviewRun {
-        fn new(joined: Option<crate::sources::Seen>) -> Self {
+        fn new(joined: Option<crate::services::sources::Seen>) -> Self {
             Self {
                 preview: preview::Preview::new(false, Instant::now()),
                 ran: Vec::new(),
@@ -581,7 +581,7 @@ mod tests {
         // Research R8 case 3: once nested (`joined` → `session_event` → `preview_event`), now
         // queued notes in the same drain, in the old order: the video area's feed, the sound, then
         // the session's earlier events, which `App` hands back to the preview.
-        let seen = crate::sources::Seen {
+        let seen = crate::services::sources::Seen {
             playing: Some((capture::PixelFormat::Nv12, capture::Matrix::Bt709)),
             range: Some(capture::Range::Full),
             first_frame: true,

@@ -220,7 +220,7 @@ impl App {
             if previews {
                 (device, mode.clone(), QualitySource::Preview)
             } else if self.sources.opened_in(&device.id).is_some()
-                && !self.sources.alone(&device.id, crate::sources::Consumer::Live)
+                && !self.sources.alone(&device.id, crate::services::sources::Consumer::Live)
             {
                 (device, mode.clone(), QualitySource::Device)
             } else {

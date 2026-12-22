@@ -155,7 +155,7 @@ impl App {
         match ui {
             RecordUi::Start => self.start_recording(),
             RecordUi::Stop => self.recording_event(Event::Stop(recording::StopFrom::Button)),
-            RecordUi::View => self.toggle_view(crate::screens::Consumer::Recording),
+            RecordUi::View => self.toggle_view(crate::services::screens::Consumer::Recording),
             RecordUi::Device(index) => self.pick_record_device(index),
         }
     }
@@ -243,7 +243,7 @@ impl App {
             }
             Some(choice) => {
                 self.release_device();
-                self.prepare_screen(crate::screens::Consumer::Recording, choice, &screens)
+                self.prepare_screen(crate::services::screens::Consumer::Recording, choice, &screens)
             }
         }
     }
@@ -266,7 +266,7 @@ impl App {
 
     /// The `[record]` line's `src` (contracts/stats.md).
     fn recording_kind(&self) -> &'static str {
-        self.screen_kind(crate::screens::Consumer::Recording)
+        self.screen_kind(crate::services::screens::Consumer::Recording)
             .unwrap_or("device")
     }
 
@@ -281,7 +281,7 @@ impl App {
         }
         let dropped = self
             .device_tap_dropped()
-            .or_else(|| self.screen_tap_dropped(crate::screens::Consumer::Recording));
+            .or_else(|| self.screen_tap_dropped(crate::services::screens::Consumer::Recording));
         (dropped.unwrap_or(0), ratios)
     }
 
@@ -517,7 +517,7 @@ impl App {
         if changed {
             // The recording's end returns to the preview (FR-015).
             if !recording {
-                self.end_view(crate::screens::Consumer::Recording);
+                self.end_view(crate::services::screens::Consumer::Recording);
             }
             self.show_view();
             // "Recording continues" under a hidden preview.

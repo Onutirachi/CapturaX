@@ -3,7 +3,7 @@
 //! Start until the recording stops, as a session scaled with borders into the plan's fixed size
 //! (FR-012); a tap of depth 2 feeds the recorder's video feeder once it exists.
 //!
-//! A screen or window session belongs to the screen hub (`crate::screens`, direct link T045,
+//! A screen or window session belongs to the screen hub (`crate::services::screens`, direct link T045,
 //! research R12), shared with the live; the recording is its `Recording` consumer. The hub polls
 //! the window and the missing screen and tells the recording what changed. A portal cast is the
 //! recording's own (R12: casts are not shared).
@@ -47,7 +47,7 @@ use crate::features::view::logic::{Shows, Viewed};
 use crate::live;
 use crate::panel_common::Panel;
 use crate::recording::{self, Event, Refusal, ShownName, VideoChoice};
-use crate::screens::{self, Acquired, Change, Consumer, Slot, What, WindowState};
+use crate::services::screens::{self, Acquired, Change, Consumer, Slot, What, WindowState};
 
 /// How long Start waits for the session to play.
 const OPEN_WAIT: Duration = Duration::from_secs(5);
@@ -272,7 +272,7 @@ impl HeldScreen {
     }
 
     /// What the feed tap does: keep the frame, and push it into the recorder's video once attached.
-    fn on_buffer(&self) -> crate::sources::OnBuffer {
+    fn on_buffer(&self) -> crate::services::sources::OnBuffer {
         let sink = Arc::clone(&self.sink);
         Arc::new(move |buffer, captured| {
             let video = sink.lock().unwrap_or_else(|e| e.into_inner()).frame(&buffer);

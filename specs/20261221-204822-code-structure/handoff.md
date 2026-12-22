@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (step 7 Linux check) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T029) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -10,7 +10,8 @@ Phases 1-2 and plan steps 3-7 (T001-T028) are built: fifteen features live in `a
 and interface (`inputs` and `sounds` have no interface). Step 7, the sound split, is done on
 Windows: the shared audio service in `app/src/services/audio.rs` (T025), `preview_audio` (T026),
 `inputs` (T027) and `sounds` (T028); `app/src/sound.rs` and `app/src/sounds.rs` are gone. Its
-Linux check passed (handoff history). Everything else still runs in `App` through `Msg::Legacy`. Earlier
+Linux check passed (handoff history). Step 8 has begun: the device and screen hubs are in
+`app/src/services/` (T029), unchanged. Everything else still runs in `App` through `Msg::Legacy`. Earlier
 sessions: [handoff-history.md](handoff-history.md).
 
 ## Test count per step (Windows; never drops)
@@ -32,6 +33,7 @@ sessions: [handoff-history.md](handoff-history.md).
 | 7 preview audio (T026) | 1344 | 11 |
 | 7 inputs (T027) | 1356 | 11 |
 | 7 event sounds (T028) | 1365 | 11 |
+| 8 hubs to services (T029) | 1365 | 11 |
 
 Linux after steps 3, 4, 6 and 7: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -44,6 +46,10 @@ for T026 to T028 (as T018: build, clippy and tests per step; the Linux run cover
 
 - Step 7 Linux check over SSH (card in the Linux PC): all green, no behavior difference found;
   results in the handoff history ("step 7, Linux check"). T028's notes moved there too.
+- T029: `git mv` of `app/src/sources.rs` and `app/src/screens.rs` into `app/src/services/`, their
+  tests with them; only the paths changed (`crate::services::sources`, `crate::services::screens`).
+  Their callers are still `App` and its `app/` files: executors call them, and their synchronous
+  answers become events, as each consumer moves (T030-T032). Clippy, fmt and tests green.
 
 ## Decisions
 
@@ -151,6 +157,8 @@ for T026 to T028 (as T018: build, clippy and tests per step; the Linux run cover
 
 ## Next step
 
-Plan step 8: T029, the hubs to `app/src/services/` (`git mv` `app/src/sources.rs` and
-`app/src/screens.rs` with their tests, unchanged in design, R1). The card stays in the Linux PC (the regression pass later keeps its order:
-Linux half first, then the card moves once to Windows).
+T030, `device_source` in `app/src/features/device_source/` (`app/src/app/device_source.rs` and
+`app/src/app/live_device.rs` merged, one hold per consumer, one `START_WAIT`, the live's reset of
+`missing` on prepare kept for the live only with a `// #10c:` note). The card stays in the Linux
+PC (the regression pass later keeps its order: Linux half first, then the card moves once to
+Windows).

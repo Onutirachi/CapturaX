@@ -6,7 +6,7 @@ use capture::Access;
 use super::logic::{Command, Event};
 use super::ui;
 use crate::features::Shared;
-use crate::sources::{Acquired, Consumer};
+use crate::services::sources::{Acquired, Consumer};
 
 /// The camera privacy switch (research R6): read for each preview event, and by the sessions for
 /// their error mapping.

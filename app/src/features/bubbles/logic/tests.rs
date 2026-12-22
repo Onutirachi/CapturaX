@@ -70,7 +70,7 @@ impl Run {
     fn show(&mut self, shown: Option<Shown>) -> Info {
         // The view publishes a viewed source as it does the preview's playing device.
         self.facts.view = crate::features::view::logic::Published {
-            viewing: shown.is_some().then_some(crate::screens::Consumer::Recording),
+            viewing: shown.is_some().then_some(crate::services::screens::Consumer::Recording),
             shown,
         };
         match self.handle(Event::Show).as_slice() {

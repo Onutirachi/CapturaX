@@ -20,8 +20,8 @@ use super::App;
 use crate::features::preview::logic as preview;
 use crate::features::view::logic::{Shows, Viewed};
 use crate::recording::{Event, Refusal, SourceVideo};
-use crate::screens::Consumer as Who;
-use crate::sources::{Consumer, OnBuffer};
+use crate::services::screens::Consumer as Who;
+use crate::services::sources::{Consumer, OnBuffer};
 
 /// How long Start waits for a device opened for the recording to play.
 const START_WAIT: Duration = Duration::from_secs(5);

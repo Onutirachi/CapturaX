@@ -28,7 +28,7 @@ use super::screen_source::Handed;
 use super::{App, UserEvent};
 use crate::panel_common::{self, Panel};
 use crate::recording::{self, ShownName};
-use crate::screens::Consumer;
+use crate::services::screens::Consumer;
 use crate::ui::{Record, RecordCast, RecordCategory, Stream, StreamCategory};
 
 /// The card's image box width, logical pixels (source-cards.slint `Cards.cast-image`).

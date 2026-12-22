@@ -24,7 +24,7 @@ use crate::features::notices::EventNotice;
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
 use crate::recording::{self, SourceVideo, VideoChoice};
 use crate::router;
-use crate::screens::Consumer as ScreenConsumer;
+use crate::services::screens::Consumer as ScreenConsumer;
 use crate::stats::{LiveClock, LiveSample, RecordPlan};
 use crate::ui::{Category, Prefs, Stream};
 
@@ -144,7 +144,7 @@ impl App {
             StreamUi::GoLive(from) => self.go_live(from),
             StreamUi::Stop(from) => self.live_event(Event::Stop(from)),
             StreamUi::Apply => self.apply_live(),
-            StreamUi::View => self.toggle_view(crate::screens::Consumer::Live),
+            StreamUi::View => self.toggle_view(crate::services::screens::Consumer::Live),
             StreamUi::Device(index) => self.pick_stream_device(index),
             StreamUi::Audio(ui) => self.stream_audio_ui(ui),
             StreamUi::Quality(ui) => self.stream_quality_ui(ui),

@@ -17,7 +17,7 @@ use crate::core::{Ctx, Facts, Logic, NoEdit, Note, Out};
 use crate::features::bubbles::logic::Shown;
 use crate::features::preview::logic::{PreviewState, Published as PreviewFact};
 use crate::render::Feed;
-use crate::screens::Consumer;
+use crate::services::screens::Consumer;
 
 /// What the video area shows of the viewed source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

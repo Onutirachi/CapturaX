@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::logic::{Command, Event, Image, Written};
 use crate::features::Shared;
 use crate::features::notices::logic::Reason;
-use crate::screens::Consumer;
+use crate::services::screens::Consumer;
 
 /// A local date and time to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -175,7 +175,10 @@ pub enum Note {
     },
     /// The preview joined a session the recording or the live kept (preview): what it reported
     /// before reaches the session's listeners again.
-    PreviewJoined { number: u64, seen: crate::sources::Seen },
+    PreviewJoined {
+        number: u64,
+        seen: crate::services::sources::Seen,
+    },
     /// The preview's state changed (preview); `plays`: a device plays now (the bubbles wait for the
     /// fade-in).
     PreviewState { plays: bool },

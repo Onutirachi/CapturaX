@@ -22,8 +22,8 @@ use super::device_source::{Prepared, TAP_DEPTH};
 use crate::features::preview::logic as preview;
 use crate::live::{self, Event};
 use crate::recording::SourceVideo;
-use crate::screens::Consumer as Who;
-use crate::sources::{Consumer, OnBuffer};
+use crate::services::screens::Consumer as Who;
+use crate::services::sources::{Consumer, OnBuffer};
 
 /// How long Go live waits for a device opened for the live to play.
 const START_WAIT: Duration = Duration::from_secs(5);
@@ -220,7 +220,7 @@ impl App {
     pub(super) fn live_tap_dropped(&self) -> Option<u64> {
         match &self.lives.device {
             Some(held) => Some(self.sources.tap_dropped(&held.id, Consumer::Live)),
-            None => self.screen_tap_dropped(crate::screens::Consumer::Live),
+            None => self.screen_tap_dropped(crate::services::screens::Consumer::Live),
         }
     }
 

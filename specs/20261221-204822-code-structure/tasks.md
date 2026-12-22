@@ -146,7 +146,7 @@ the boundary test passes with a shorter `App` field list after each task.
 
 ### Step 8: sources
 
-- [ ] T029 [US2] Hubs to `app/src/services/`: `git mv` `app/src/sources.rs` and
+- [x] T029 [US2] Hubs to `app/src/services/`: `git mv` `app/src/sources.rs` and
   `app/src/screens.rs` with their tests, unchanged in design (R1); executors call them, synchronous
   answers return as events
 - [ ] T030 [US3] `device_source` in `app/src/features/device_source/`: `app/src/app/device_source.rs`

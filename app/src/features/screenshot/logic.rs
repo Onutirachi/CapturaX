@@ -12,7 +12,7 @@ use audio::sound::Sound;
 use crate::core::{Ctx, Logic, NoEdit, Note, Out};
 use crate::features::notices::logic::{EventNotice, Reason};
 use crate::render::Frame;
-use crate::screens::Consumer;
+use crate::services::screens::Consumer;
 
 /// At most this many screenshots wait for a frame or for their file (FR-007).
 pub const MAX_WAITING: u32 = 4;

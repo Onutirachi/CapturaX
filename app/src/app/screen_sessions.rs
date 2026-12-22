@@ -17,14 +17,14 @@ use platform::capture::{GpuCapture, GpuTarget};
 use super::UserEvent;
 use super::device_source::TAP_DEPTH;
 use crate::features::view::ViewSink;
-use crate::screens::{Backend, Size, Source};
-use crate::sources::Numbers;
+use crate::services::screens::{Backend, Size, Source};
+use crate::services::sources::Numbers;
 
 /// What a consumer's tap does: feed its pipeline (a tap of depth [`TAP_DEPTH`]), or give
 /// **View in preview** its frames (`ScreenSession::view`).
 #[derive(Clone)]
 pub enum OnBuffer {
-    Feed(crate::sources::OnBuffer),
+    Feed(crate::services::sources::OnBuffer),
     View(ViewSink),
 }
 

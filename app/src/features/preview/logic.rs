@@ -27,7 +27,7 @@ pub use machine::{
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
 use crate::features::notices::logic::EventNotice;
 use crate::render::Feed;
-use crate::sources::Seen;
+use crate::services::sources::Seen;
 
 /// How often the preview's wake comes: a wake from sleep is noticed, and the waits below are read.
 pub const TICK: Duration = Duration::from_secs(1);
