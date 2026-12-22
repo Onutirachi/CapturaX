@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T033) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T034) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -10,11 +10,12 @@ Phases 1-2 and plan steps 3-7 (T001-T028) are built: fifteen features live in `a
 and interface (`inputs` and `sounds` have no interface). Step 7, the sound split, is done on
 Windows: the shared audio service in `app/src/services/audio.rs` (T025), `preview_audio` (T026),
 `inputs` (T027) and `sounds` (T028); `app/src/sound.rs` and `app/src/sounds.rs` are gone. Its
-Linux check passed (handoff history). Step 8 is under way: the device and screen hubs are in
+Linux check passed (handoff history). Step 8 is done: the device and screen hubs are in
 `app/src/services/` (T029), unchanged; the sixteenth and seventeenth features, `device_source` (T030)
 and `screen_source` (T031), no interface, hold the recording's and the live's devices and screens,
 windows and casts; the eighteenth, `source_tabs` (T032), keeps the Record and Stream panels'
-Screens, Windows and Screen or window tabs; the router tests of R8 cases 1 and 4 are in (T033).
+Screens, Windows and Screen or window tabs; the router tests of R8 cases 1 and 4 are in (T033). Its
+Linux check passed (T034, handoff history). Step 9, the recording, is next.
 Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 [handoff-history.md](handoff-history.md).
 
@@ -43,28 +44,26 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 8 source tabs (T032) | 1411 | 11 |
 | 8 router tests (T033) | 1414 | 11 |
 
-Linux after steps 3, 4, 6 and 7: handoff history (T024: 1304 passed, 10 ignored, and a run with
+Linux after steps 3, 4, 6, 7 and 8: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
 passed, 10 ignored, and a run with the card: the event sounds, the output-only session, a
 recording with the card's input, System and an app track, a preview input switch while it
-records). Linux not checked after step 5 alone (covered by the step 6 run). No app run on Windows
-for T026 to T032 (as T018: build, clippy and tests per step; the Linux run covered them).
+records; step 8: 1395 passed, 10 ignored, and runs with the card: the card shared and on its own
+for a recording and a live, missing and back; the portal's picker, cancel, saved token, the system
+stopping each sharing; the Screen or window tab's restore, Change, take and hand back, close).
+Linux not checked after step 5 alone (covered by the step 6 run). No app run on Windows for T026
+to T032 (as T018: build, clippy and tests per step; the Linux runs covered them).
 
 ## Done in the last session (2026-12-22)
 
-- T032 moved to the handoff history.
-- T033: three router tests in `app/src/core/route.rs` with the real router and routing table and
-  the real logic (fake executors, as T023). Case 1
-  (`a_device_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the_retry`):
-  both consumers wait for the card; `Playing` reaches `App` as the recording's `Plays`, then the
-  live's, then the preview's session event, both holds no longer waiting; No signal: the
-  recording's `Missing`, the live's, the preview's event, then the executor's retry. Case 4
-  (`a_screen_s_first_frame_starts_the_recording_then_the_live_in_the_same_drain`,
-  `a_screen_that_plays_with_a_frame_starts_the_live_in_the_same_drain`): a shared session's first
-  frame tells the recording's `Ready` then the live's in the same drain, and a session that already
-  gave a frame is ready as it plays; when `App` handles each `Ready`, the fact it reads
-  (`Facts::screen_source`) already shows the hold `Ready` with its size, the same end state as the
-  nested `start_recording`/`live_source_ready` on `main`. Clippy, fmt and 1414 tests green.
+- T033 moved to the handoff history.
+- T034, the step 8 Linux check (details in the handoff history): fmt, clippy, 1395 tests and the
+  release build green on `a1fe286`; every item of the plan for T030, T031 and T032 passed with the
+  card in the Linux PC. The card made missing in software: its USB device (4-3) unbound and bound
+  on its own Fresco Logic controller, the way the C920 was before; the system stopping a sharing:
+  the KDE portal's `org.freedesktop.impl.portal.Session.Close` on the session's object (one
+  connection per portal session; the global hotkeys' session has the same object name, so check
+  the log before closing one). Nothing to fix.
 
 ## Decisions
 
@@ -232,11 +231,9 @@ for T026 to T032 (as T018: build, clippy and tests per step; the Linux run cover
 
 ## Next step
 
-T034, the step 8 Linux check over SSH: build and tests first (the portal paths of T031 and T032
-were only compiled on Windows), then a run with the card for T030 (a recording and a live of the
-card, its wait, a missing device while recording and live), for T031 (a recording and a live of a
-portal cast, the picker cancelled, the sharing stopped from the system) and for T032 (the Screen or
-window tab: the saved source restored on first show, Choose and Change, the card's image and size, a
-cancel keeping the source, the stream taken by Start and handed back after Stop, the tab hidden
-closing the session). The card stays in the Linux PC (the regression pass later keeps its order:
-Linux half first, then the card moves once to Windows).
+T035, the first of step 9: `app/src/panels/` from `app/src/panel_common.rs` (device rows, audio
+list edits, one `QualitySource`/`QualityRows`, `typed_mbps`, `chosen_device`, one Slint binding
+macro for the callbacks the Record and Stream panels share; hygiene B3), Record and Stream on it;
+then T036, the `recording` feature. Build, clippy and tests per task on Windows; the step 9 Linux
+check comes with step 10's (T040). The card stays in the Linux PC (the regression pass later keeps
+its order: Linux half first, then the card moves once to Windows).

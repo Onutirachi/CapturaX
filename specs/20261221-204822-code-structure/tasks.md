@@ -166,7 +166,7 @@ the boundary test passes with a shorter `App` field list after each task.
 - [x] T033 [US2] Router tests for R8 case 1 (a session event to recording, then live, then
   preview) and case 4 (a ready screen starts the recording or the live in the same drain, same end
   state); results: handoff, 2026-12-22 T033
-- [ ] T034 Linux check over SSH (as T015)
+- [x] T034 Linux check over SSH (as T015); results: handoff history, 2026-12-22 step 8 Linux check
 
 ### Step 9: recording
 

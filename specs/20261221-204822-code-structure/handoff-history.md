@@ -362,3 +362,45 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `SourceCast`, `CastImage` replaced by `UserEvent::SourceTabs(TabsUi)`. Boundary test:
   `capture::Screen`, `Window`, `Thumbnail`, `Rgba` added to the platform data a logic may name. 15
   logic tests and a route test. Clippy, fmt and 1411 tests green; no app run (as T026-T031).
+
+## 2026-12-22: step 8, router tests (T033)
+
+- T033 (`a1fe286`): three router tests in `app/src/core/route.rs` with the real router, routing
+  table and logic (fake executors, as T023). Case 1
+  (`a_device_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the_retry`):
+  `Playing` reaches `App` as the recording's `Plays`, then the live's, then the preview's session
+  event; No signal: the recording's `Missing`, the live's, the preview's event, then the
+  executor's retry. Case 4 (`a_screen_s_first_frame_starts_the_recording_then_the_live_in_the_same_drain`,
+  `a_screen_that_plays_with_a_frame_starts_the_live_in_the_same_drain`): a shared session's first
+  frame tells the recording's `Ready` then the live's in the same drain; when `App` handles each
+  `Ready`, `Facts::screen_source` already shows the hold `Ready` with its size (same end state as
+  `main`). 1414 passed, 11 ignored.
+
+## 2026-12-22: step 8, Linux check (T034)
+
+- On `a1fe286` (CachyOS, KDE Wayland, card in the Linux PC): fmt and clippy (workspace) clean,
+  1395 passed, 0 failed, 10 ignored (Windows 1414: the same 19 Windows-only tests), release build
+  green. Release runs with `--stats` (script `~/capx/t034a.sh` for the card; the portal part by
+  hand over SSH, with screenshots):
+  - T030, the card: a recording and a live that follow the preview join its session; with the
+    preview on a virtual camera, the recording opens the card itself (`waiting for ... to play`,
+    plays at once) and the live joins it. The card made missing in software during both (its USB
+    device 4-3 unbound on its own controller, nothing touched): the recording's `missing` then
+    the live's, the last frame held (the viewer kept getting bytes), the preview audio
+    Disconnected; bound again: the session reopened for both, the recording's `back` then the
+    live's. Files: H.264 1920x1080@60 with 3 AAC tracks, 12.0 s and 38.3 s (missing 10.5 s noted).
+  - T031, the portal: the live with no token opens the Stream panel on Screen or window; the
+    picker cancelled (`the picker was closed; the source stays as it was`); a recording of the
+    screen through its saved token (no picker) while the live runs; the system stopping each
+    sharing (the KDE portal's `Session.Close` on its session object): `recording: the sharing
+    stopped`, file saved with reason SharingStopped (70.4 s), then `live: the sharing stopped`,
+    notice "Transmissão encerrada · Compartilhamento encerrado". The GStreamer errors of the
+    PipeWire source as its node goes are expected.
+  - T032, the tab: Choose shows the screen's image and "1920 × 1080"; Change then cancel keeps the
+    source and the session; Go live takes the panel's session (no second picker); after a restart
+    the saved source is restored on the tab's first show (no picker); Stop from the open panel
+    hands the session back (`keeps portal session 2`); the Devices tab closes it. The restore runs
+    once per run (`restored`, as on `main`): shown again, the card keeps the choice without a
+    session and Go live opens one from the token. Quit leaves no portal session.
+  - No warning or error of ours beyond the expected ones of the card's removal. Settings
+    restored, test files removed.
