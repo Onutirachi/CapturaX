@@ -83,3 +83,31 @@ Finished sessions moved out of [handoff.md](handoff.md).
   preview's state). Quit: `screenshot::Event::Exiting` stops the worker where the old code did.
 - Linux after step 4 (`7850cc0`, build and tests only, no run): clippy clean, 1235 passed, 10
   ignored.
+
+## 2026-12-22: step 5, window (T018)
+- T018 `window`: `placement.rs` and `frame.rs` became `features/window/logic/` (frame's types are
+  the logic's own: `Edge`, `Pointer`, `Rect`; saving the placement is `placement::save`, applied
+  as `Edit::Placement`), `cursor.rs` became `features/window/io/cursor.rs`. The logic holds the
+  open/gone/reopen flags, the backdrop, placement changed, awaiting size, the fullscreen leave
+  deadline, the resize edge, the UI pacing (last image, refresh, `ui_waits`) and publishes
+  `window_gone`, `window_edge`, `monitor_refresh`. The executor holds the snap flyout, the grab
+  hands, the monitor handle and its refresh, the snapped rect, the last cursor, snap button and
+  scene (caches of what the system or the video thread was last given), draws the UI
+  (`Command::Draw`) and makes the window (`io::create_window`). `ui.rs` binds the title bar and
+  converts winit (own keys, edges, cursors, monitors, `on_screen`).
+- `App` keeps making and dropping the window and its video thread (`open_window`, and
+  `UserEvent::WindowGone` stops the thread and drops the window); `Shared` gained `video` and
+  `event_loop` (custom cursors need it; `App::handle_with` passes it from the drain). `App` sets
+  `self.window` inside `open_window`, before the video thread starts, so the executor attaches
+  first as before.
+- Every window event is dispatched (drained at once), as the hotkeys' keys already were;
+  `about_to_wait` hands `window::Event::Idle { animating }` (placement save, draw when due) and
+  the window's fullscreen leave and UI refresh are its `next_wake` (the `Tick` comes before the
+  screenshot's). A feature wake already past is moved 1 ms on, as the UI's was.
+- New notes: `WindowFocus` (notices, and on a loss the hotkeys), `WindowShown` (App's
+  `update_power`), `WindowHidden` (App: power, preview hidden), `WindowGone` (notices, then App),
+  `QuitAsked` (App's `quit`). `UserEvent::Window` and `Snap` are gone; `ShowInfo` is queued
+  after `window::Event::MonitorCheck` so the bubbles read a refresh just read (Wayland).
+- Built, clippy and tests only: the app was not run on screen after T018 (no foreground run asked
+  yet). The window's paths (fullscreen and its leave, snap, resize edges, grab hands, tray hide and
+  show) are checked by the regression pass (steps 13, 14), and on Linux at T024.

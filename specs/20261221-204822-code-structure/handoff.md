@@ -1,11 +1,11 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T018) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T019) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-2 and plan steps 3-5 are done (T001-T018): eight features live in `app/src/features/`
-(`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`),
+Phases 1-2, plan steps 3-5 and T019 are done: nine features live in `app/src/features/`
+(`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`, `preview`),
 each with its logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
 Earlier sessions: [handoff-history.md](handoff-history.md).
 
@@ -19,39 +19,35 @@ Earlier sessions: [handoff-history.md](handoff-history.md).
 | 3 leaf features (T010-T014) | 1234 | 11 |
 | 4 hotkeys, screenshot (T016-T017) | 1254 | 11 |
 | 5 window (T018) | 1279 | 11 |
+| 6 preview (T019) | 1297 | 11 |
 
 Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run with the card
-(handoff history). Linux after step 4: handoff history. Linux not checked after step 5 (next check T024, after
-step 6).
+(handoff history). Linux after step 4: handoff history. Linux not checked after steps 5 and 6 (next check T024).
 
 ## Done in the last session (2026-12-22)
 
-- T018 `window`: `placement.rs` and `frame.rs` became `features/window/logic/` (frame's types are
-  the logic's own: `Edge`, `Pointer`, `Rect`; saving the placement is `placement::save`, applied
-  as `Edit::Placement`), `cursor.rs` became `features/window/io/cursor.rs`. The logic holds the
-  open/gone/reopen flags, the backdrop, placement changed, awaiting size, the fullscreen leave
-  deadline, the resize edge, the UI pacing (last image, refresh, `ui_waits`) and publishes
-  `window_gone`, `window_edge`, `monitor_refresh`. The executor holds the snap flyout, the grab
-  hands, the monitor handle and its refresh, the snapped rect, the last cursor, snap button and
-  scene (caches of what the system or the video thread was last given), draws the UI
-  (`Command::Draw`) and makes the window (`io::create_window`). `ui.rs` binds the title bar and
-  converts winit (own keys, edges, cursors, monitors, `on_screen`).
-- `App` keeps making and dropping the window and its video thread (`open_window`, and
-  `UserEvent::WindowGone` stops the thread and drops the window); `Shared` gained `video` and
-  `event_loop` (custom cursors need it; `App::handle_with` passes it from the drain). `App` sets
-  `self.window` inside `open_window`, before the video thread starts, so the executor attaches
-  first as before.
-- Every window event is dispatched (drained at once), as the hotkeys' keys already were;
-  `about_to_wait` hands `window::Event::Idle { animating }` (placement save, draw when due) and
-  the window's fullscreen leave and UI refresh are its `next_wake` (the `Tick` comes before the
-  screenshot's). A feature wake already past is moved 1 ms on, as the UI's was.
-- New notes: `WindowFocus` (notices, and on a loss the hotkeys), `WindowShown` (App's
-  `update_power`), `WindowHidden` (App: power, preview hidden), `WindowGone` (notices, then App),
-  `QuitAsked` (App's `quit`). `UserEvent::Window` and `Snap` are gone; `ShowInfo` is queued
-  after `window::Event::MonitorCheck` so the bubbles read a refresh just read (Wayland).
-- Built, clippy and tests only: the app was not run on screen after T018 (no foreground run asked
-  yet). The window's paths (fullscreen and its leave, snap, resize edges, grab hands, tray hide and
-  show) are checked by the regression pass (steps 13, 14), and on Linux at T024.
+- T019 `preview` (`7025013`): `preview.rs` became `features/preview/logic/machine.rs` (`Machine`;
+  camera access is a value set by the logic, no reader closure; `Open` keeps the device name and
+  the playing format). The logic (`logic.rs`) holds the machine, the menus cache, the held session
+  (device, session, fps, number), monitor and its access, the relist queue, the 1 s tick and the
+  wake gap; it publishes `Facts::preview` (`Published`: state, device, hidden, menus' range,
+  previewed session, stats source). `io.rs` holds the `capture::Monitor`, the camera access read
+  and the hub calls (`Shared` lends the source hub until it becomes a service in step 8); `ui.rs`
+  binds the toolbar, menus, Try again and the toggle.
+- Notes to `App` (until their readers move): `PreviewClosed` (sound and feed), `PreviewOpened`
+  (feed, sound, bubbles), `PreviewJoined`, `PreviewState` (the state message, still composed in
+  `App::show_preview_state` until the view moves, T022), `PreviewChanged` (audio, record and
+  stream rows, view), `MenusPicked`. Recording and live tell the preview with
+  `Event::Recorded`/`Streamed` (its locks).
+- Tests: 17 logic tests (every event, R8 cases 2 and 3, the edits). `capture::Device` compares
+  without its GStreamer handle (manual `PartialEq`).
+- Accepted differences (same end state, FR-001): the camera access is read for each preview
+  event (four registry reads on Windows) instead of on demand; the preview's 1 s tick runs as the
+  features' `Tick`, before the recording and live ticks still in `App`; sound, feed and bubbles
+  after a join arrive through queued notes (R8 case 3); a session acquired too late is dropped
+  without opening and closing sound and feed; the device monitor stops at the start of quit,
+  before the recordings are dropped.
+- Built, clippy and tests only on Windows; no run on screen; Linux not built yet (T024).
 
 ## Decisions
 
@@ -101,8 +97,8 @@ step 6).
 
 ## Next step
 
-Plan step 6: T019 `preview` (the `Preview` machine, the preview methods of app.rs, the menus
-cache, monitor access, relist queue and wake times out of `tick`), then T020-T023 and the Linux
-check T024 (card still on the Linux PC; include a run that hides the window in the tray and shows
+Plan step 6: T020 `bubbles`, T021 `backdrop`, T022 `view` (with the preview state message from
+`App::show_preview_state`), T023 router tests (R8 cases 2, 3 and the tick part of 7), then the Linux check
+T024 (card still on the Linux PC; include a run that hides the window in the tray and shows
 it again under Wayland, the T018 destroy and reopen path). Ask the maintainer
 for a go before any foreground run.

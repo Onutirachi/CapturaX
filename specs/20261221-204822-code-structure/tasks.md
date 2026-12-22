@@ -116,7 +116,7 @@ the boundary test passes with a shorter `App` field list after each task.
 
 ### Step 6: preview and its extras
 
-- [ ] T019 [US2] `preview` in `app/src/features/preview/`: the `Preview` machine from
+- [x] T019 [US2] `preview` in `app/src/features/preview/`: the `Preview` machine from
   `app/src/preview.rs`, the preview methods of `app/src/app.rs`, the menus cache, monitor access,
   relist queue and times and wake times out of `tick` (FR-007); publishes state, device, hidden
 - [ ] T020 [P] [US2] `bubbles` in `app/src/features/bubbles/`: `app/src/bubbles.rs`,
