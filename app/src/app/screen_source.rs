@@ -38,7 +38,7 @@ use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::screencast::{Cast, CastEvent, CastKind, ScreenCast};
 use record::pipeline::{InputMemory, Recorder, VideoInput};
 
-use super::device_source::{Prepared, TAP_DEPTH};
+use super::device_source::Prepared;
 use super::screen_sessions::{OnBuffer, ScreenSessions};
 use super::source_portal::OpenCast;
 use super::{App, UserEvent};
@@ -48,6 +48,7 @@ use crate::live;
 use crate::panel_common::Panel;
 use crate::recording::{self, Event, Refusal, ShownName, VideoChoice};
 use crate::services::screens::{self, Acquired, Change, Consumer, Slot, What, WindowState};
+use crate::services::sources::TAP_DEPTH;
 
 /// How long Start waits for the session to play.
 const OPEN_WAIT: Duration = Duration::from_secs(5);

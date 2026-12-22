@@ -410,7 +410,11 @@ impl<B: Backend> Hub<B> {
     }
 }
 
-/// A tap's buffer callback in the app: the buffer and its capture time (research R1, R2).
+/// A recording's or a live's tap queue, on a device or a screen: a frame waiting while the next
+/// comes; older ones are dropped (recording research R1).
+pub const TAP_DEPTH: u32 = 2;
+
+/// A tap's buffer callback in the app:the buffer and its capture time (research R1, R2).
 pub type OnBuffer = Arc<dyn Fn(gst::Buffer, Instant) + Send + Sync>;
 
 /// The app's backend: [`capture::Session`]s whose frames go to `on_frame` and whose events go to

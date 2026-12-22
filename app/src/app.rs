@@ -38,7 +38,6 @@ use streamer::StreamingRow;
 
 mod access;
 mod device_source;
-mod live_device;
 mod record_audio;
 mod record_quality;
 mod recorder;
@@ -190,6 +189,11 @@ pub enum UserEvent {
     PreviewChanged,
     /// A toolbar menu pick was handled: every menu is shown again even if unchanged.
     MenusPicked,
+    /// What changed for the recording's or the live's held device (device source).
+    HeldDevice {
+        consumer: ScreenConsumer,
+        change: features::device_source::logic::Change,
+    },
 }
 
 /// A change made in the settings panel.
@@ -453,7 +457,7 @@ impl App {
     /// or ended.
     fn show_record_devices(&mut self) {
         self.show_stream_devices();
-        let recorded = self.recordings.device.as_ref().map(|held| held.id.as_str());
+        let recorded = self.held_device(ScreenConsumer::Recording);
         let preview = &self.router.facts().preview;
         let rows = crate::record_panel::device_rows(
             preview.devices(),
@@ -743,33 +747,32 @@ impl App {
         }
     }
 
-    /// A session event: the hub keeps what it reports; the recording and the live get it, then
-    /// the preview for its own session, under its own session number (at once: what it opens
-    /// again comes before the hub's own retry). Events of other sessions (a closed one, one only
-    /// the recording holds) do not reach the preview. A session lost to No signal that no preview
-    /// opened again opens again for the recording or the live (hardening FR-002).
+    /// A session event: the hub keeps what it reports, and the device source hands it to the
+    /// recording and the live, then to the preview for its own session, under its own session
+    /// number (what it opens again comes before the hub's own retry), in that order (research R8
+    /// case 1). Events of other sessions (a closed one, one only the recording holds) do not reach
+    /// the preview. A session lost to No signal that no preview opened again opens again for the
+    /// recording or the live (hardening FR-002). What the hub knows is read here, as the event
+    /// comes, until the recording and the live move.
     fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
-        let signal = event == capture::SessionEvent::Error(capture::DeviceError::NoSignal);
         let device = self.sources.event(number, &event).map(str::to_string);
-        if let Some(device) = &device {
-            self.recorded_session_event(device, &event);
-            self.streamed_session_event(device, &event);
-        }
-        self.previewed_session_event(number, event);
-        if signal && let Some(device) = device {
-            self.sources.retry_signal(&device);
-        }
-    }
-
-    /// [`Self::session_event`] for the preview's session.
-    fn previewed_session_event(&mut self, number: u64, event: capture::SessionEvent) {
-        let Some((device, session)) = self.router.facts().preview.previewed().map(|(d, s)| (d.to_string(), s)) else {
-            return;
+        let plays = device
+            .as_deref()
+            .is_some_and(|device| self.sources.playing(device).is_some());
+        let preview = self
+            .router
+            .facts()
+            .preview
+            .previewed()
+            .and_then(|(device, session)| (self.sources.number(device) == Some(number)).then_some(session));
+        let session = features::device_source::Event::Session {
+            device,
+            event,
+            plays,
+            recording: self.recordings.machine.is_recording(),
+            preview,
         };
-        if self.sources.number(&device) != Some(number) {
-            return;
-        }
-        self.handle_now(preview::Event::Session { session, event }.into());
+        self.handle_now(session.into());
     }
 
     /// The system message `renderer-unavailable` (FR-036): its title and text in the resolved
@@ -1365,6 +1368,7 @@ impl App {
             }
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::Session { session, event } => self.session_event(session, event),
+            UserEvent::HeldDevice { consumer, change } => self.held_device_changed(consumer, change),
             UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
             UserEvent::ScreenshotDue => self.request_screenshot(),
             // The bubbles show after the window read its monitor's refresh, while unknown: the
@@ -1583,12 +1587,7 @@ impl ApplicationHandler<Msg> for App {
             self.tick(now);
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
-        // Start waiting for the recorded device to play gives up at its limit (recording T026).
-        self.tick_device(now);
-        if let Some(at) = self.device_wait_until() {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
-        // The same for a screen, window or cast, and the recorded window's check (T040).
+        // Start waiting for a screen, window or cast, and the recorded window's check (T040).
         self.tick_screen(now);
         if let Some(at) = self.screen_wake() {
             wake = Some(wake.map_or(at, |w| w.min(at)));

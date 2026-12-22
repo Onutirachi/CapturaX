@@ -6,8 +6,10 @@ use std::time::Instant;
 use super::{Msg, Note};
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, bubbles, hotkeys, inputs, notices, preview, preview_audio, screenshot, sounds, tray, view, window,
+    appearance, bubbles, device_source, hotkeys, inputs, notices, preview, preview_audio, screenshot, sounds, tray,
+    view, window,
 };
+use crate::services::screens::Consumer;
 
 /// When each feature with a wake asks for its next tick ([`super::Logic::next_wake`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -19,6 +21,7 @@ pub struct Wakes {
     pub preview_audio: Option<Instant>,
     pub inputs: Option<Instant>,
     pub sounds: Option<Instant>,
+    pub device_source: Option<Instant>,
 }
 
 impl Wakes {
@@ -32,6 +35,7 @@ impl Wakes {
             self.preview_audio,
             self.inputs,
             self.sounds,
+            self.device_source,
         ]
         .into_iter()
         .flatten()
@@ -43,9 +47,10 @@ impl Wakes {
 /// (research R8 case 7). The window first: its fullscreen leave came after the UI update and
 /// before the screenshot's time in the loop's old order. The preview's relist, wake and access
 /// checks, the preview audio's microphone access check, `[audio]` line and queued session, and the
-/// audio inputs' retries and release waits, and the event sounds' timers come before `App`'s
-/// recording and live ticks and display hold, which run after the features' ticks until they move
-/// (accepted differences, T019, T026, T027, T028).
+/// audio inputs' retries and release waits, the event sounds' timers, and the recording's then the
+/// live's wait for a device to play come before `App`'s recording and live ticks and display hold,
+/// which run after the features' ticks until they move (accepted differences, T019, T026, T027,
+/// T028, T030).
 pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
     [
@@ -56,6 +61,7 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
         due(wakes.preview_audio).then_some(Msg::PreviewAudio(preview_audio::Event::Tick)),
         due(wakes.inputs).then_some(Msg::Inputs(inputs::Event::Tick)),
         due(wakes.sounds).then_some(Msg::Sounds(sounds::Event::Tick)),
+        due(wakes.device_source).then_some(Msg::DeviceSource(device_source::Event::Tick)),
     ]
     .into_iter()
     .flatten()
@@ -147,6 +153,13 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::PreviewAudioClosed(number) => vec![Msg::Inputs(inputs::Event::PreviewClosed(number))],
         Note::PreviewOutput(state) => vec![Msg::Sounds(sounds::Event::PreviewOutput(state))],
         Note::AudioReleased => vec![Msg::PreviewAudio(preview_audio::Event::Released)],
+        // The preview locks its toolbar while its device is held.
+        Note::DeviceHeld(Consumer::Recording, device) => vec![Msg::Preview(preview::Event::Recorded(device))],
+        Note::DeviceHeld(Consumer::Live, device) => vec![Msg::Preview(preview::Event::Streamed(device))],
+        // Until the recording and the live move, `App` acts on their held device's changes.
+        Note::HeldDeviceChanged(consumer, change) => vec![Msg::Legacy(UserEvent::HeldDevice { consumer, change })],
+        Note::PreviewSessionEvent { session, event } => vec![Msg::Preview(preview::Event::Session { session, event })],
+        Note::DeviceSignalLost(device) => vec![Msg::DeviceSource(device_source::Event::RetrySignal(device))],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -377,6 +390,41 @@ mod tests {
     }
 
     #[test]
+    fn the_device_source_reaches_the_preview_the_app_and_itself() {
+        use crate::features::device_source::logic::Change;
+        assert!(matches!(
+            route(Note::DeviceHeld(Consumer::Recording, Some("v4l2:1".into()))).as_slice(),
+            [Msg::Preview(preview::Event::Recorded(Some(id)))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::DeviceHeld(Consumer::Live, None)).as_slice(),
+            [Msg::Preview(preview::Event::Streamed(None))]
+        ));
+        assert!(matches!(
+            route(Note::HeldDeviceChanged(Consumer::Live, Change::Plays)).as_slice(),
+            [Msg::Legacy(UserEvent::HeldDevice {
+                consumer: Consumer::Live,
+                change: Change::Plays
+            })]
+        ));
+        assert!(matches!(
+            route(Note::PreviewSessionEvent {
+                session: 4,
+                event: capture::SessionEvent::FirstFrame
+            })
+            .as_slice(),
+            [Msg::Preview(preview::Event::Session {
+                session: 4,
+                event: capture::SessionEvent::FirstFrame
+            })]
+        ));
+        assert!(matches!(
+            route(Note::DeviceSignalLost("v4l2:1".into())).as_slice(),
+            [Msg::DeviceSource(device_source::Event::RetrySignal(id))] if id == "v4l2:1"
+        ));
+    }
+
+    #[test]
     fn the_preview_audio_s_changes_reach_the_app() {
         assert!(matches!(
             route(Note::PreviewAudioChanged).as_slice(),
@@ -385,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds() {
+    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds_devices() {
         // Research R8 case 7, the part moved so far.
         let now = Instant::now();
         let all = Wakes {
@@ -396,6 +444,7 @@ mod tests {
             preview_audio: Some(now),
             inputs: Some(now),
             sounds: Some(now),
+            device_source: Some(now),
         };
         assert!(matches!(
             ticks(all, now).as_slice(),
@@ -406,7 +455,8 @@ mod tests {
                 Msg::Bubbles(bubbles::Event::Tick),
                 Msg::PreviewAudio(preview_audio::Event::Tick),
                 Msg::Inputs(inputs::Event::Tick),
-                Msg::Sounds(sounds::Event::Tick)
+                Msg::Sounds(sounds::Event::Tick),
+                Msg::DeviceSource(device_source::Event::Tick)
             ]
         ));
         assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
@@ -420,6 +470,7 @@ mod tests {
             preview_audio: Some(now + Duration::from_millis(1)),
             inputs: None,
             sounds: None,
+            device_source: None,
         };
         assert!(matches!(
             ticks(some, now).as_slice(),

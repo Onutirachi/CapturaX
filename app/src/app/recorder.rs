@@ -13,7 +13,7 @@ use record::encoders::{self, Codec, Encoder, Vendor};
 use record::pipeline::{CopyHandle, RecordError, RecordEvent, Recorder};
 use slint::Global;
 
-use super::device_source::{HeldDevice, Prepared};
+use super::device_source::Prepared;
 use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
 use crate::features::inputs::TapId;
@@ -92,8 +92,6 @@ pub struct Recordings {
     pub machine: recording::Recording,
     pub encoders: Encoders,
     pub running: Option<Running>,
-    /// The device held for the recording, from Start (or its wait) to the end of stream.
-    pub device: Option<HeldDevice>,
     /// The screen, window or portal cast held for the recording, from Start (or its wait) to the
     /// end of stream.
     pub screen: Option<HeldScreen>,
@@ -242,7 +240,7 @@ impl App {
                 self.prepare_device()
             }
             Some(choice) => {
-                self.release_device();
+                self.release_device(crate::services::screens::Consumer::Recording);
                 self.prepare_screen(crate::services::screens::Consumer::Recording, choice, &screens)
             }
         }
@@ -250,7 +248,7 @@ impl App {
 
     /// Whether Start waits for its video source to open.
     pub(super) fn source_waiting(&self) -> bool {
-        self.device_waiting() || self.screen_waiting()
+        self.device_waiting(crate::services::screens::Consumer::Recording) || self.screen_waiting()
     }
 
     /// **Start** reads "Starting…" while a start is under way: the source opening, or the
@@ -280,7 +278,7 @@ impl App {
             }
         }
         let dropped = self
-            .device_tap_dropped()
+            .device_tap_dropped(crate::services::screens::Consumer::Recording)
             .or_else(|| self.screen_tap_dropped(crate::services::screens::Consumer::Recording));
         (dropped.unwrap_or(0), ratios)
     }
@@ -317,7 +315,7 @@ impl App {
     /// the video source, and each of the plan's audio sources into its input: an input through
     /// the hub, System and the apps through captures of their own.
     fn attach_sources(&mut self) {
-        self.attach_device();
+        self.attach_device(crate::services::screens::Consumer::Recording);
         self.attach_screen();
         let Some(running) = &self.recordings.running else {
             return;
@@ -343,7 +341,7 @@ impl App {
         for (_, tap) in std::mem::take(&mut self.recordings.inputs) {
             self.drop_tap(tap);
         }
-        self.release_device();
+        self.release_device(crate::services::screens::Consumer::Recording);
         self.release_screen();
     }
 

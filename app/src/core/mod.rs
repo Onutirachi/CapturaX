@@ -14,8 +14,8 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, backdrop, bubbles, hotkeys, inputs, notices, power, preview, preview_audio, screenshot, settings_panel,
-    sounds, tray, view, window,
+    appearance, backdrop, bubbles, device_source, hotkeys, inputs, notices, power, preview, preview_audio, screenshot,
+    settings_panel, sounds, tray, view, window,
 };
 
 pub mod proxy;
@@ -130,6 +130,9 @@ pub struct Facts {
     /// (preview audio; read by the event sounds, and by `App` until the recording's and the live's
     /// panels move).
     pub preview_audio: Arc<preview_audio::logic::Published>,
+    /// The devices the recording and the live hold, whether they wait or are missing (device
+    /// source; read by `App` until the recording and the live move).
+    pub device_source: device_source::logic::Holds,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -216,6 +219,17 @@ pub enum Note {
     /// A session of the audio inputs or of the event sounds closed (inputs, sounds): a queued
     /// preview audio session may open.
     AudioReleased,
+    /// The recording or the live holds this device, or none any more (device source): the preview
+    /// locks its toolbar while its own device is held (recording FR-024, direct link FR-008).
+    DeviceHeld(crate::services::screens::Consumer, Option<String>),
+    /// What changed for the recording's or the live's held device (device source).
+    HeldDeviceChanged(crate::services::screens::Consumer, device_source::logic::Change),
+    /// An event of the preview's own session, under the preview's number (device source, after
+    /// the recording and the live; research R8 case 1).
+    PreviewSessionEvent { session: u64, event: capture::SessionEvent },
+    /// A held session was lost to No signal (device source, after every listener): it opens again
+    /// unless the preview opened it again (hardening FR-002).
+    DeviceSignalLost(String),
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -231,6 +245,7 @@ pub enum Msg {
     Appearance(appearance::Event),
     Backdrop(backdrop::Event),
     Bubbles(bubbles::Event),
+    DeviceSource(device_source::Event),
     Hotkeys(hotkeys::Event),
     Inputs(inputs::Event),
     Notices(notices::Event),
@@ -328,6 +343,12 @@ impl From<backdrop::Event> for Msg {
 impl From<preview_audio::Event> for Msg {
     fn from(event: preview_audio::Event) -> Self {
         Self::PreviewAudio(event)
+    }
+}
+
+impl From<device_source::Event> for Msg {
+    fn from(event: device_source::Event) -> Self {
+        Self::DeviceSource(event)
     }
 }
 

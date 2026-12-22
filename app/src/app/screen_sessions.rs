@@ -15,10 +15,10 @@ use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::capture::{GpuCapture, GpuTarget};
 
 use super::UserEvent;
-use super::device_source::TAP_DEPTH;
 use crate::features::view::ViewSink;
 use crate::services::screens::{Backend, Size, Source};
 use crate::services::sources::Numbers;
+use crate::services::sources::TAP_DEPTH;
 
 /// What a consumer's tap does: feed its pipeline (a tap of depth [`TAP_DEPTH`]), or give
 /// **View in preview** its frames (`ScreenSession::view`).

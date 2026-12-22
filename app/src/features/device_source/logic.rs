@@ -1,0 +1,280 @@
+//! The device source (recording T026, direct link T030; code structure FR-012): a capture device
+//! the recording or the live holds in the source hub, one session shared with the preview and the
+//! other consumer (recording research R1, direct link research R12). One hold per consumer, from
+//! Start or Go live until the end: Start and Go live need the session's format and range, so a
+//! device the hub has playing is ready at once and any other opens and is waited for, at most
+//! [`START_WAIT`]. A held session that reports an error is the source missing (recording FR-013a,
+//! direct link FR-007): the feeder repeats the last frame, the hub reopens the session with its tap
+//! when the device is listed again, and its next first frame is the source back.
+//!
+//! A session event reaches the recording, then the live, then the preview's own session, and a
+//! session lost to No signal is retried last (research R8 case 1). `App` chooses the device and
+//! acts on what changed until the recording and the live move (plan steps 9 and 10).
+
+use std::time::{Duration, Instant};
+
+use capture::{Range, SessionEvent};
+
+use crate::core::{Ctx, Facts, Logic, NoEdit, Note, Out};
+use crate::live::Native;
+use crate::services::screens::Consumer;
+
+/// How long Start and Go live wait for a device opened for them to play.
+pub const START_WAIT: Duration = Duration::from_secs(5);
+
+/// The consumers, in the order a session event reaches them (research R8 case 1).
+const CONSUMERS: [Consumer; 2] = [Consumer::Recording, Consumer::Live];
+
+/// The device a consumer holds in the source hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hold {
+    pub id: String,
+    /// Start or Go live waits for the session to play until then.
+    pub waiting: Option<Instant>,
+    /// The session reported an error while held; its next first frame is the device back.
+    pub missing: bool,
+    /// The height and rate of the mode it last played in (0 before it played).
+    pub native: Native,
+}
+
+/// The recording's and the live's holds: what the device source publishes (read by `App` until
+/// the recording and the live move).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Holds {
+    pub recording: Option<Hold>,
+    pub live: Option<Hold>,
+}
+
+impl Holds {
+    /// The device `consumer` holds.
+    pub fn get(&self, consumer: Consumer) -> Option<&Hold> {
+        match consumer {
+            Consumer::Recording => self.recording.as_ref(),
+            Consumer::Live => self.live.as_ref(),
+        }
+    }
+
+    fn slot(&mut self, consumer: Consumer) -> &mut Option<Hold> {
+        match consumer {
+            Consumer::Recording => &mut self.recording,
+            Consumer::Live => &mut self.live,
+        }
+    }
+}
+
+/// What changed for the consumer of a held device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// The device it waited for plays: Start or Go live goes on.
+    Plays,
+    /// The device it waited for failed to open, or did not play in time: Start or Go live is
+    /// refused (an Apply ends the live).
+    Failed,
+    /// The range in use, inferred when Auto, after `Playing` and on each change (recording
+    /// FR-027).
+    Range(Range),
+    /// The session reported an error: the last frame holds.
+    Missing,
+    /// The session's first frame after an error.
+    Back,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// `consumer` holds device `id` in the hub (Start, Go live, an Apply); `native`: the mode its
+    /// session plays in, none while it opens.
+    Held {
+        consumer: Consumer,
+        id: String,
+        native: Option<Native>,
+    },
+    /// `consumer` let its device go.
+    Released(Consumer),
+    /// A session event the hub kept, for `device` when the session is one it holds; `plays`: the
+    /// hub has its format and range; `recording`: the recording records (a held device's errors
+    /// count only then); `preview`: the preview's own session number when the event is its
+    /// session's.
+    Session {
+        device: Option<String>,
+        event: SessionEvent,
+        plays: bool,
+        recording: bool,
+        preview: Option<u64>,
+    },
+    /// A held session lost to No signal opens again unless the preview opened it again (hardening
+    /// FR-002).
+    RetrySignal(String),
+    Tick,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    RetrySignal(String),
+}
+
+type Outs = Vec<Out<Command, NoEdit>>;
+
+#[derive(Debug, Default)]
+pub struct DeviceSource {
+    holds: Holds,
+}
+
+impl DeviceSource {
+    fn held(&mut self, consumer: Consumer, id: String, native: Option<Native>, now: Instant) -> Outs {
+        let slot = self.holds.slot(consumer);
+        if slot.as_ref().is_some_and(|hold| hold.id != id) {
+            *slot = None;
+        }
+        let hold = slot.get_or_insert_with(|| Hold {
+            id: id.clone(),
+            waiting: None,
+            missing: false,
+            native: Native { height: 0, fps: 0 },
+        });
+        hold.waiting = None;
+        // #10c: only the live forgets a missing device when it prepares again (an Apply), the
+        // recording keeps it (#10b diagnosis/architecture.md, "device_source.rs vs
+        // live_device.rs"). Kept as on `main` (FR-001).
+        if consumer == Consumer::Live {
+            hold.missing = false;
+        }
+        match native {
+            Some(native) => hold.native = native,
+            None => {
+                log::info!("{}: waiting for {id} to play", consumer.name());
+                hold.waiting = Some(now + START_WAIT);
+            }
+        }
+        vec![Out::Tell(Note::DeviceHeld(consumer, Some(id)))]
+    }
+
+    fn released(&mut self, consumer: Consumer) -> Outs {
+        let Some(hold) = self.holds.slot(consumer).take() else {
+            return Vec::new();
+        };
+        log::info!("{}: {} released", consumer.name(), hold.id);
+        vec![Out::Tell(Note::DeviceHeld(consumer, None))]
+    }
+
+    /// What `event` of `device` changes for `consumer`'s hold, if it holds `device`.
+    fn session_change(
+        &mut self,
+        consumer: Consumer,
+        device: &str,
+        event: &SessionEvent,
+        plays: bool,
+        recording: bool,
+    ) -> Option<Change> {
+        let name = consumer.name();
+        let hold = self.holds.slot(consumer).as_mut().filter(|hold| hold.id == device)?;
+        if hold.waiting.is_some() {
+            return match event {
+                SessionEvent::Playing { .. } | SessionEvent::Range(_) if plays => {
+                    hold.waiting = None;
+                    Some(Change::Plays)
+                }
+                SessionEvent::Error(error) => {
+                    log::warn!("{name}: {device} did not open: {error:?}");
+                    Some(Change::Failed)
+                }
+                _ => None,
+            };
+        }
+        // The recording follows errors only while it records; the live always.
+        let follows = consumer == Consumer::Live || recording;
+        match event {
+            SessionEvent::Range(range) => Some(Change::Range(*range)),
+            SessionEvent::Error(error) if follows && !hold.missing => {
+                log::warn!("{name}: {device} missing: {error:?}; the last frame holds");
+                hold.missing = true;
+                Some(Change::Missing)
+            }
+            SessionEvent::FirstFrame if follows && hold.missing => {
+                log::info!("{name}: {device} back");
+                hold.missing = false;
+                Some(Change::Back)
+            }
+            _ => None,
+        }
+    }
+
+    fn session(
+        &mut self,
+        device: Option<String>,
+        event: SessionEvent,
+        plays: bool,
+        recording: bool,
+        preview: Option<u64>,
+    ) -> Outs {
+        let mut outs = Vec::new();
+        if let Some(device) = &device {
+            for consumer in CONSUMERS {
+                if let Some(change) = self.session_change(consumer, device, &event, plays, recording) {
+                    outs.push(Out::Tell(Note::HeldDeviceChanged(consumer, change)));
+                }
+            }
+        }
+        let signal = event == SessionEvent::Error(capture::DeviceError::NoSignal);
+        if let Some(session) = preview {
+            outs.push(Out::Tell(Note::PreviewSessionEvent { session, event }));
+        }
+        if signal && let Some(device) = device {
+            outs.push(Out::Tell(Note::DeviceSignalLost(device)));
+        }
+        outs
+    }
+
+    /// A wait that ran out: Start or Go live is refused, the recording's first (research R8 case
+    /// 7). The hold keeps waiting until the consumer lets it go, as on `main`.
+    fn tick(&self, now: Instant) -> Outs {
+        CONSUMERS
+            .into_iter()
+            .filter(|consumer| {
+                self.holds
+                    .get(*consumer)
+                    .and_then(|hold| hold.waiting)
+                    .is_some_and(|at| now >= at)
+            })
+            .map(|consumer| {
+                log::warn!("{}: the device did not play within {START_WAIT:?}", consumer.name());
+                Out::Tell(Note::HeldDeviceChanged(consumer, Change::Failed))
+            })
+            .collect()
+    }
+}
+
+impl Logic for DeviceSource {
+    type Event = Event;
+    type Command = Command;
+    type Edit = NoEdit;
+
+    fn handle(&mut self, event: Event, ctx: &Ctx) -> Outs {
+        match event {
+            Event::Held { consumer, id, native } => self.held(consumer, id, native, ctx.now),
+            Event::Released(consumer) => self.released(consumer),
+            Event::Session {
+                device,
+                event,
+                plays,
+                recording,
+                preview,
+            } => self.session(device, event, plays, recording, preview),
+            Event::RetrySignal(device) => vec![Out::Do(Command::RetrySignal(device))],
+            Event::Tick => self.tick(ctx.now),
+        }
+    }
+
+    fn next_wake(&self) -> Option<Instant> {
+        CONSUMERS
+            .into_iter()
+            .filter_map(|consumer| self.holds.get(consumer)?.waiting)
+            .min()
+    }
+
+    fn publish(&self, facts: &mut Facts) {
+        facts.device_source = self.holds.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests;

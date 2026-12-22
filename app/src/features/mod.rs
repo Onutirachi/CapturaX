@@ -7,6 +7,7 @@
 pub mod appearance;
 pub mod backdrop;
 pub mod bubbles;
+pub mod device_source;
 pub mod hotkeys;
 pub mod inputs;
 pub mod notices;
@@ -48,7 +49,8 @@ pub struct Shared<'a> {
     /// The event loop, in a message the loop handles (for what only it makes: custom cursors).
     pub event_loop: Option<&'a ActiveEventLoop>,
     /// The capture sessions, shared by the preview, the recording and the live (recording research
-    /// R1); a service until the device source moves (plan step 8).
+    /// R1); a service the preview's, the view's and the device source's executors call (research
+    /// R1 of code structure).
     pub sources: &'a mut crate::services::sources::Hub<crate::services::sources::Sessions>,
     /// The audio platform's shared part: the monitor, the preview's bridge and the sessions closing
     /// (plan step 7).
@@ -75,6 +77,8 @@ pub struct All {
     backdrop_io: backdrop::Io,
     bubbles: bubbles::Bubbles,
     bubbles_io: bubbles::Io,
+    device_source: device_source::DeviceSource,
+    device_source_io: device_source::Io,
     hotkeys: hotkeys::Hotkeys,
     hotkeys_io: hotkeys::Io,
     inputs: inputs::Inputs,
@@ -122,6 +126,8 @@ impl All {
             backdrop_io: backdrop::Io,
             bubbles: bubbles::Bubbles::default(),
             bubbles_io: bubbles::Io,
+            device_source: device_source::DeviceSource::default(),
+            device_source_io: device_source::Io,
             hotkeys: hotkeys::Hotkeys::default(),
             hotkeys_io: hotkeys::Io::default(),
             inputs: inputs::Inputs::default(),
@@ -164,6 +170,7 @@ impl All {
             preview_audio: self.preview_audio.next_wake(),
             inputs: self.inputs.next_wake(),
             sounds: self.sounds.next_wake(),
+            device_source: self.device_source.next_wake(),
         }
     }
 
@@ -200,6 +207,7 @@ impl Features for Bound<'_> {
             Msg::Appearance(_)
             | Msg::Backdrop(_)
             | Msg::Bubbles(_)
+            | Msg::DeviceSource(_)
             | Msg::Hotkeys(_)
             | Msg::Inputs(_)
             | Msg::Notices(_)
@@ -343,6 +351,13 @@ impl Features for Bound<'_> {
                 |command| all.view_io.run(command, shared),
                 Msg::View,
             ),
+            Msg::DeviceSource(event) => turn.step(
+                &mut all.device_source,
+                event,
+                ctx,
+                |command| all.device_source_io.run(command, shared),
+                Msg::DeviceSource,
+            ),
             Msg::Window(event) => turn.step(
                 &mut all.window,
                 event,
@@ -357,6 +372,7 @@ impl Features for Bound<'_> {
     }
 
     fn publish(&self, facts: &mut Facts) {
+        self.all.device_source.publish(facts);
         self.all.hotkeys.publish(facts);
         self.all.preview.publish(facts);
         self.all.preview_audio.publish(facts);

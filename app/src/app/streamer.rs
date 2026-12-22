@@ -16,7 +16,6 @@ use record::pipeline::{RecordError, RecordEvent, Recorder};
 use slint::Global;
 
 use super::device_source::Prepared;
-use super::live_device::LiveDevice;
 use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
 use crate::features::inputs::TapId;
@@ -83,8 +82,6 @@ pub struct Lives {
     shown_pending: live::Pending,
     /// **View in preview** showed the live when an Apply began: it shows the new source.
     viewed: bool,
-    /// The device the live holds in the source hub.
-    pub(super) device: Option<LiveDevice>,
     /// The screen, window or portal cast the live holds (T046).
     pub(super) screen: Option<HeldScreen>,
     /// The window picked for the live in this run, never saved (FR-007, recording FR-014); set
@@ -251,7 +248,7 @@ impl App {
         match self.live_choice(&platform::capture::screens()) {
             None => false,
             Some(VideoChoice::Device) => self.live_device().is_some_and(|(device, _, _)| {
-                let held = self.lives.device.as_ref();
+                let held = self.device_hold(ScreenConsumer::Live);
                 !held.is_some_and(|held| held.missing && held.id == device.id)
             }),
             Some(VideoChoice::Portal) => {
@@ -299,7 +296,7 @@ impl App {
         match self.live_choice(&screens) {
             None => {
                 log::info!("live: the chosen window is gone");
-                self.release_live_device();
+                self.release_device(ScreenConsumer::Live);
                 self.release_live_screen();
                 Prepared::None
             }
@@ -308,7 +305,7 @@ impl App {
                 self.prepare_live_device()
             }
             Some(choice) => {
-                self.release_live_device();
+                self.release_device(ScreenConsumer::Live);
                 self.prepare_live_screen(choice, &screens)
             }
         }
@@ -417,7 +414,7 @@ impl App {
     /// captures of their own, per output as the recording's (process loopback per app on Windows,
     /// CapturaX's own sink on Linux), System leaving out `live.exclude` and the live's app sources.
     fn attach_live_sources(&mut self) {
-        self.attach_live_device();
+        self.attach_device(ScreenConsumer::Live);
         self.attach_live_screen();
         self.drop_live_inputs();
         let in_effect = self.live_settings();
@@ -484,7 +481,7 @@ impl App {
     /// and when a start does not become a live.
     fn release_live_sources(&mut self) {
         self.drop_live_inputs();
-        self.release_live_device();
+        self.release_device(ScreenConsumer::Live);
         self.release_live_screen();
     }
 
@@ -886,22 +883,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// When the main loop must wake for the live: the device's wait, a start's limit or a quit's.
+    /// When the main loop must wake for the live: a start's limit or a quit's (the device's wait
+    /// is the device source's).
     pub(super) fn live_wake(&self) -> Option<Instant> {
         let machine = &self.lives.machine;
-        [self.live_device_wait_until(), machine.start_by(), machine.quit_by()]
-            .into_iter()
-            .flatten()
-            .min()
+        [machine.start_by(), machine.quit_by()].into_iter().flatten().min()
     }
 
-    /// The device's wait ran out (Go live refused), or a start's or a quit's limit reached (a
-    /// `Tick` hands it to the machine).
+    /// A start's or a quit's limit reached (a `Tick` hands it to the machine).
     pub(super) fn tick_live(&mut self, now: Instant) {
-        if self.live_device_wait_until().is_some_and(|at| now >= at) {
-            log::warn!("live: the device did not play in time");
-            self.live_source_not_playing();
-        }
         let machine = &self.lives.machine;
         let due = [machine.start_by(), machine.quit_by()].into_iter().flatten().min();
         if due.is_some_and(|at| now >= at) {

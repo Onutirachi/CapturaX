@@ -149,10 +149,11 @@ the boundary test passes with a shorter `App` field list after each task.
 - [x] T029 [US2] Hubs to `app/src/services/`: `git mv` `app/src/sources.rs` and
   `app/src/screens.rs` with their tests, unchanged in design (R1); executors call them, synchronous
   answers return as events
-- [ ] T030 [US3] `device_source` in `app/src/features/device_source/`: `app/src/app/device_source.rs`
+- [x] T030 [US3] `device_source` in `app/src/features/device_source/`: `app/src/app/device_source.rs`
   and `app/src/app/live_device.rs` merged, one hold per consumer (id, waiting since, missing,
   native mode), one `START_WAIT`; the live's reset of `missing` on prepare (live_device.rs:104)
   kept for the live consumer only, with a `// #10c:` note; tests for both consumers
+  (results: handoff, then handoff-history.md "step 8, device source")
 - [ ] T031 [US3] `screen_source` in `app/src/features/screen_source/`:
   `app/src/app/screen_source.rs` and `app/src/app/screen_sessions.rs`, the paired per-consumer
   methods (`recording_screen_gone`/`live_screen_gone`, ...) as one method taking the consumer;

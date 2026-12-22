@@ -308,3 +308,10 @@ Finished sessions moved out of [handoff.md](handoff.md).
     else played).
   - No warning or error of ours in the log (only `sctk_adwaita` button warnings, a library's).
     Settings restored, test files removed (scripts: `~/capx/s7.sh`, `~/capx/s7b.sh`).
+
+## 2026-12-22: step 8, hubs to services (T029)
+
+- T029 (`0a97ef4`): `git mv` of `app/src/sources.rs` and `app/src/screens.rs` into
+  `app/src/services/`, their tests with them; only the paths changed (`crate::services::sources`,
+  `crate::services::screens`). Their callers stay `App` and its `app/` files until each consumer
+  moves (T030-T032). 1365 passed, 11 ignored.

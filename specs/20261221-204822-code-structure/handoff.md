@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T029) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T030) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -10,9 +10,10 @@ Phases 1-2 and plan steps 3-7 (T001-T028) are built: fifteen features live in `a
 and interface (`inputs` and `sounds` have no interface). Step 7, the sound split, is done on
 Windows: the shared audio service in `app/src/services/audio.rs` (T025), `preview_audio` (T026),
 `inputs` (T027) and `sounds` (T028); `app/src/sound.rs` and `app/src/sounds.rs` are gone. Its
-Linux check passed (handoff history). Step 8 has begun: the device and screen hubs are in
-`app/src/services/` (T029), unchanged. Everything else still runs in `App` through `Msg::Legacy`. Earlier
-sessions: [handoff-history.md](handoff-history.md).
+Linux check passed (handoff history). Step 8 is under way: the device and screen hubs are in
+`app/src/services/` (T029), unchanged; the sixteenth feature, `device_source` (T030, no interface),
+holds the recording's and the live's devices. Everything else still runs in `App` through
+`Msg::Legacy`. Earlier sessions: [handoff-history.md](handoff-history.md).
 
 ## Test count per step (Windows; never drops)
 
@@ -34,6 +35,7 @@ sessions: [handoff-history.md](handoff-history.md).
 | 7 inputs (T027) | 1356 | 11 |
 | 7 event sounds (T028) | 1365 | 11 |
 | 8 hubs to services (T029) | 1365 | 11 |
+| 8 device source (T030) | 1378 | 11 |
 
 Linux after steps 3, 4, 6 and 7: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -44,14 +46,39 @@ for T026 to T028 (as T018: build, clippy and tests per step; the Linux run cover
 
 ## Done in the last session (2026-12-22)
 
-- Step 7 Linux check over SSH (card in the Linux PC): all green, no behavior difference found;
-  results in the handoff history ("step 7, Linux check"). T028's notes moved there too.
-- T029: `git mv` of `app/src/sources.rs` and `app/src/screens.rs` into `app/src/services/`, their
-  tests with them; only the paths changed (`crate::services::sources`, `crate::services::screens`).
-  Their callers are still `App` and its `app/` files: executors call them, and their synchronous
-  answers become events, as each consumer moves (T030-T032). Clippy, fmt and tests green.
+- T029 moved to the handoff history.
+- T030: `app/src/features/device_source/` (logic `DeviceSource` with one `Hold` per consumer: id,
+  waiting until, missing, native; one `START_WAIT`; `io.rs` with the hub's calls: `hold`,
+  `release`, `tap`, `untap`, `tap_dropped`, and `Command::RetrySignal`). `app/src/app/live_device.rs`
+  is gone; `app/src/app/device_source.rs` keeps only `App`'s side for both consumers (the device
+  each chooses, `Prepared`, and `held_device_changed`, what each does on a change), consumer-generic
+  (`release_device(consumer)`, `attach_device(consumer)`, `device_waiting(consumer)`, ...).
+  `Recordings::device` and `Lives::device` are gone: `App` reads the holds from the fact
+  `Facts::device_source`. `TAP_DEPTH` moved to `services/sources.rs` (device and screen taps).
+  New notes: `DeviceHeld` (to the preview's `Recorded`/`Streamed`), `HeldDeviceChanged` (to
+  `UserEvent::HeldDevice`), `PreviewSessionEvent` (to the preview's `Session`), `DeviceSignalLost`
+  (to the device source's `RetrySignal`). R8 case 1 test:
+  `a_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the_retry` (logic).
+  Clippy, fmt and 1378 tests green; no app run (as T026-T028).
 
 ## Decisions
+
+- The agent (T030): `App` still chooses the device (record_device, live_device, the live's reopen
+  in another mode) and needs Start's and Go live's answer at once, so it holds the device through
+  the executor's `hold` and tells the logic at once (`handle_now(Held)`, with the native mode when
+  it plays), as T027 does for the taps; a release tells `Released`. `App::session_event` reads the
+  hub (the device, whether it plays, the preview's own session number) and whether the recording
+  records, and hands one `device_source::Event::Session`; the logic tells the recording's change,
+  the live's, the preview's session event, then the No signal retry, in that order (R8 case 1).
+- The agent (T030), accepted differences (FR-001 behavior kept): a device that plays, fails,
+  changes range, goes missing or comes back reaches the recording and the live as a queued note,
+  not inside the session event (same drain, same order between them); the preview's session event
+  is queued after them instead of handled at once, also when the preview joins a running session
+  (R8 case 3: same end state); the waits tick with the features by their wake, the recording's
+  then the live's, before `App`'s recording and live ticks (before: the recording's every loop
+  after `App::tick`, the live's in `tick_live`). As on `main`, a wait that ran out keeps failing on
+  each tick until the consumer releases the device, and only the live forgets `missing` when it
+  prepares again (`// #10c:`).
 
 - The agent (T028): the event sounds read the output a sound plays on (`sound_output`) and the
   format the preview's output opened in (`output`) from the preview audio's fact as each event is
@@ -157,8 +184,12 @@ for T026 to T028 (as T018: build, clippy and tests per step; the Linux run cover
 
 ## Next step
 
-T030, `device_source` in `app/src/features/device_source/` (`app/src/app/device_source.rs` and
-`app/src/app/live_device.rs` merged, one hold per consumer, one `START_WAIT`, the live's reset of
-`missing` on prepare kept for the live only with a `// #10c:` note). The card stays in the Linux
-PC (the regression pass later keeps its order: Linux half first, then the card moves once to
-Windows).
+T031, `screen_source` in `app/src/features/screen_source/` (`app/src/app/screen_source.rs` and
+`app/src/app/screen_sessions.rs`; the paired per-consumer methods as one taking the consumer;
+stages and deadlines in the logic, handles in `io.rs`; the screen waiting tested). Follow T030's
+pattern where `App` still needs an answer at once (executor call, then `handle_now`). Then T032,
+T033 (R8 case 1 is already covered in the device source's logic test; T033 adds the router-level
+test) and T034, the step 8 Linux check, where T030's run with the card belongs (a recording and a
+live of the card, its wait, a missing device while recording and live). The card stays in the
+Linux PC (the regression pass later keeps its order: Linux half first, then the card moves once
+to Windows).
