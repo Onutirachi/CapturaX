@@ -140,7 +140,7 @@ pub struct Frame {
 
 impl Frame {
     /// A frame with the given planes (at most three; extra ones are ignored).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "one argument per field of the planes")]
     pub fn new(
         width: u32,
         height: u32,

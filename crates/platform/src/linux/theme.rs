@@ -15,7 +15,7 @@ const KEY: &str = "color-scheme";
 /// A missing portal may be started by the bus first: the window waits for this at most.
 const TIMEOUT: Duration = Duration::from_millis(500);
 
-pub fn current(_window: &Window) -> Option<Theme> {
+pub(crate) fn current(_window: &Window) -> Option<Theme> {
     let read = || -> zbus::Result<Option<Theme>> {
         let connection = zbus::blocking::connection::Builder::session()?
             .method_timeout(TIMEOUT)
@@ -33,7 +33,7 @@ pub fn current(_window: &Window) -> Option<Theme> {
     })
 }
 
-pub fn watch(on_change: impl Fn(Option<Theme>) + Send + 'static) {
+pub(crate) fn watch(on_change: impl Fn(Option<Theme>) + Send + 'static) {
     let run = move || -> zbus::Result<()> {
         let connection = Connection::session()?;
         let proxy = settings(&connection)?;

@@ -215,14 +215,14 @@ enum End {
 }
 
 /// The running capture: the manager thread.
-pub struct Loopback {
+pub(crate) struct Loopback {
     shared: Arc<Shared>,
     wake: Sender<Wake>,
 }
 
 impl Loopback {
     /// Starts the manager; `Opened` comes first, then the parts. Only `System` and `App` targets.
-    pub fn open(
+    pub(crate) fn open(
         target: CaptureTarget,
         samples: Arc<dyn CaptureSamples>,
         on_event: Arc<dyn Fn(CaptureEvent) + Send + Sync>,
@@ -247,7 +247,7 @@ impl Loopback {
     }
 
     /// Asks every stream to end; `Closed` follows once they did. Returns at once.
-    pub fn close(&self) {
+    pub(crate) fn close(&self) {
         self.shared.closing.store(true, Ordering::Release);
         let _ = self.wake.send(Wake::Stop);
     }

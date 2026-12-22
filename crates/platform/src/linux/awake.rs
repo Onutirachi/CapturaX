@@ -15,7 +15,7 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::Zwp
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use winit::window::Window;
 
-pub enum DisplayGuard {
+pub(crate) enum DisplayGuard {
     Wayland {
         _inhibitor: Inhibitor,
     },
@@ -26,7 +26,7 @@ pub enum DisplayGuard {
 }
 
 impl DisplayGuard {
-    pub fn new(window: &Window) -> Self {
+    pub(crate) fn new(window: &Window) -> Self {
         match Inhibitor::new(window) {
             Ok(Some(inhibitor)) => return Self::Wayland { _inhibitor: inhibitor },
             Ok(None) => {}
@@ -57,7 +57,7 @@ fn inhibit() -> zbus::Result<zbus::blocking::Connection> {
     Ok(connection)
 }
 
-pub struct Inhibitor {
+pub(crate) struct Inhibitor {
     inhibitor: ZwpIdleInhibitorV1,
     connection: Connection,
 }

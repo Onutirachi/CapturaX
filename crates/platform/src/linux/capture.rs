@@ -3,29 +3,29 @@
 
 use crate::capture::{Screen, Window, WindowState};
 
-pub fn screens() -> Vec<Screen> {
+pub(crate) fn screens() -> Vec<Screen> {
     Vec::new()
 }
 
-pub fn windows() -> Vec<Window> {
+pub(crate) fn windows() -> Vec<Window> {
     Vec::new()
 }
 
-pub fn window_state(_handle: u64) -> Option<WindowState> {
+pub(crate) fn window_state(_handle: u64) -> Option<WindowState> {
     None
 }
 
 /// No preview images on Linux: the portal card shows the stream's first frame (research R21).
-pub mod thumbnails {
+pub(crate) mod thumbnails {
     use crate::capture::{Rgba, Thumbnail};
 
-    pub struct Thumbnails;
+    pub(crate) struct Thumbnails;
 
     impl Thumbnails {
-        pub fn start(_on_image: impl Fn(Thumbnail, Rgba) + Send + Sync + 'static) -> Self {
+        pub(crate) fn start(_on_image: impl Fn(Thumbnail, Rgba) + Send + Sync + 'static) -> Self {
             Thumbnails
         }
 
-        pub fn set(&self, _items: Vec<Thumbnail>) {}
+        pub(crate) fn set(&self, _items: Vec<Thumbnail>) {}
     }
 }

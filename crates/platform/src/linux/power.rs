@@ -10,10 +10,10 @@ use zbus::blocking::{Connection, Proxy};
 /// How long the screen saver may take to answer.
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-pub struct Hold(Option<mpsc::Sender<()>>);
+pub(crate) struct Hold(Option<mpsc::Sender<()>>);
 
 impl Hold {
-    pub fn new(reason: &str) -> Hold {
+    pub(crate) fn new(reason: &str) -> Hold {
         let (stop, stopped) = mpsc::channel::<()>();
         let reason = reason.to_string();
         let spawned = std::thread::Builder::new().name("display-hold".into()).spawn(move || {

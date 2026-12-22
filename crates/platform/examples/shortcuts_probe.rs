@@ -48,7 +48,7 @@ mod portal {
     type Results = HashMap<String, OwnedValue>;
     type Shortcuts = Vec<(String, Results)>;
 
-    pub fn main() -> zbus::Result<()> {
+    pub(crate) fn main() -> zbus::Result<()> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let configure = args.iter().any(|a| a == "--configure");
         let trigger = args

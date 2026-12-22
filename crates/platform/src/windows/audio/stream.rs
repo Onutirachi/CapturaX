@@ -96,7 +96,7 @@ impl Shared {
     }
 }
 
-pub struct Session {
+pub(crate) struct Session {
     shared: Arc<Shared>,
     /// None for an output-only session.
     input: Option<Sender<Open>>,
@@ -105,7 +105,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(request: SessionRequest, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
+    pub(crate) fn open(request: SessionRequest, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
         let input = request.input.map(|input| Open {
             device: Some(input),
             exclusive: request.input_exclusive,
@@ -118,7 +118,7 @@ impl Session {
     }
 
     /// An input alone, shared (recording research R12): only the `audio-in` thread runs.
-    pub fn open_input(number: u64, input: String, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
+    pub(crate) fn open_input(number: u64, input: String, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
         let input = Open {
             device: Some(input),
             exclusive: false,
@@ -147,7 +147,7 @@ impl Session {
     }
 
     /// Ignored by an output-only session.
-    pub fn reopen_input(&self, input: String, exclusive: bool) {
+    pub(crate) fn reopen_input(&self, input: String, exclusive: bool) {
         if let Some(sender) = &self.input {
             let _ = sender.send(Open {
                 device: Some(input),
@@ -157,7 +157,7 @@ impl Session {
     }
 
     /// Ignored by an input-only session.
-    pub fn reopen_output(&self, output: Option<String>, exclusive: bool) {
+    pub(crate) fn reopen_output(&self, output: Option<String>, exclusive: bool) {
         if let Some(sender) = &self.output {
             let _ = sender.send(Open {
                 device: output,
@@ -166,7 +166,7 @@ impl Session {
         }
     }
 
-    pub fn close(&self) {
+    pub(crate) fn close(&self) {
         self.shared.stop.store(true, Ordering::Release);
     }
 }

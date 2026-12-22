@@ -47,7 +47,7 @@ type Button = Rc<Cell<Option<ButtonRect>>>;
 /// How far the DWM frame is extended into the client, physical pixels; 0 while not extended.
 type Extended = Rc<Cell<i32>>;
 
-pub struct Snap {
+pub(crate) struct Snap {
     button: Button,
     extended: Extended,
     /// None when the subclass could not be set: then nothing is extended either.
@@ -57,7 +57,7 @@ pub struct Snap {
 impl Snap {
     /// Without a button (fullscreen, a menu open) only the hit test stops: the frame stays
     /// extended, since it now gives the window its shadow.
-    pub fn set_button(&self, rect: Option<ButtonRect>) {
+    pub(crate) fn set_button(&self, rect: Option<ButtonRect>) {
         self.button.set(rect);
         let (Some(hwnd), Some((pos, size))) = (self.hwnd, rect) else {
             return;
@@ -112,7 +112,7 @@ impl State {
     }
 }
 
-pub fn attach(window: &Window, on_event: Box<dyn Fn(SnapEvent)>) -> Snap {
+pub(crate) fn attach(window: &Window, on_event: Box<dyn Fn(SnapEvent)>) -> Snap {
     let button = Button::default();
     let extended = Extended::default();
     let mut snap = Snap {
@@ -148,7 +148,7 @@ pub fn attach(window: &Window, on_event: Box<dyn Fn(SnapEvent)>) -> Snap {
 }
 
 /// The outer rectangle of a snapped window (research R10).
-pub fn arranged_rect(window: &Window) -> Option<Rect> {
+pub(crate) fn arranged_rect(window: &Window) -> Option<Rect> {
     let hwnd = super::hwnd(window)?;
     let mut r = RECT::default();
     // SAFETY: the handle is valid for the window's life; the out pointer is to a local.
@@ -163,7 +163,7 @@ pub fn arranged_rect(window: &Window) -> Option<Rect> {
     Some((PhysicalPosition::new(r.left, r.top), size))
 }
 
-pub fn set_outer_rect(window: &Window, (pos, size): Rect) {
+pub(crate) fn set_outer_rect(window: &Window, (pos, size): Rect) {
     let Some(hwnd) = super::hwnd(window) else {
         return;
     };

@@ -18,7 +18,7 @@ use windows_sys::Win32::Networking::WinSock::{
 
 /// `SO_EXCLUSIVEADDRUSE`, before `bind`: the bind then fails with `AddrInUse` when any other
 /// socket holds the port, whatever address it took.
-pub fn make_exclusive(socket: &Socket) -> io::Result<()> {
+pub(crate) fn make_exclusive(socket: &Socket) -> io::Result<()> {
     let on: i32 = 1;
     // SAFETY: the socket is open for the call; the value is a local `i32` of the given length.
     let result = unsafe {
@@ -39,7 +39,7 @@ pub fn make_exclusive(socket: &Socket) -> io::Result<()> {
 
 /// The default route interface's IPv4 address (research R13): `GetBestRoute2` to `0.0.0.0`, then
 /// that interface's unicast addresses.
-pub fn local_ipv4() -> Option<Ipv4Addr> {
+pub(crate) fn local_ipv4() -> Option<Ipv4Addr> {
     let interface = default_route_interface()?;
     let mut addresses = Vec::new();
     for_each_unicast(AF_INET, |adapter, unicast| {
@@ -55,7 +55,7 @@ pub fn local_ipv4() -> Option<Ipv4Addr> {
 }
 
 /// A global IPv6 address of an interface that is up and not a tunnel (research R13).
-pub fn global_ipv6() -> Option<Ipv6Addr> {
+pub(crate) fn global_ipv6() -> Option<Ipv6Addr> {
     let mut entries = Vec::new();
     for_each_unicast(AF_INET6, |adapter, unicast| {
         if adapter.OperStatus != IfOperStatusUp || adapter.IfType == IF_TYPE_TUNNEL {

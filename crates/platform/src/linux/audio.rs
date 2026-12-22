@@ -9,14 +9,14 @@ use super::pipewire::{self, Command, Sides};
 use crate::audio::{AudioError, OnAudioEvent, OnSessionEvent, Samples, SessionEvent, SessionRequest, Side};
 
 /// The running monitor: a watcher of the `pipewire` thread, removed when this is dropped.
-pub struct Monitor {
+pub(crate) struct Monitor {
     watcher: u64,
 }
 
 impl Monitor {
     /// Starts the `pipewire` thread when it is not running, waiting only for its connection to
     /// PipeWire; the first list follows as an event.
-    pub fn start(on_event: OnAudioEvent) -> Result<Self, AudioError> {
+    pub(crate) fn start(on_event: OnAudioEvent) -> Result<Self, AudioError> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let watcher = NEXT.fetch_add(1, Ordering::Relaxed);
         pipewire::send(Command::Watch(watcher, on_event))?;
@@ -49,7 +49,7 @@ pub(super) fn usb_key(bus_path: &str) -> &str {
 
 /// The key of a V4L2 device, from the bus path its id ends with
 /// (`v4l2:<vid>:<pid>:<serial>@<bus path>`). None for other ids.
-pub fn video_link(video_id: &str) -> Option<String> {
+pub(crate) fn video_link(video_id: &str) -> Option<String> {
     let (_, bus_path) = video_id.strip_prefix("v4l2:")?.rsplit_once('@')?;
     (!bus_path.is_empty()).then(|| usb_key(bus_path).to_owned())
 }
@@ -57,12 +57,12 @@ pub fn video_link(video_id: &str) -> Option<String> {
 /// A System or app capture (recording T050, research R11): the `pipewire` thread's own sink with
 /// the apps' ports linked to it, recorded as one stream. An app's capture is one part (the sink
 /// sums its nodes), as the recorder takes an app in parts on every system.
-pub struct Loopback {
+pub(crate) struct Loopback {
     number: u64,
 }
 
 impl Loopback {
-    pub fn open(
+    pub(crate) fn open(
         target: crate::audio::CaptureTarget,
         samples: Arc<dyn crate::audio::CaptureSamples>,
         on_event: Arc<dyn Fn(crate::audio::CaptureEvent) + Send + Sync>,
@@ -84,7 +84,7 @@ impl Loopback {
         Ok(Self { number })
     }
 
-    pub fn close(&self) {
+    pub(crate) fn close(&self) {
         pipewire::post(Command::CloseLoop(self.number));
     }
 }
@@ -94,7 +94,7 @@ impl Loopback {
 /// inputs), each from 1, while the thread keeps every session in one list: with the caller's
 /// numbers a recording's microphone replaced the preview's audio (recording, the Linux block).
 /// The events carry the caller's number back.
-pub struct Session {
+pub(crate) struct Session {
     /// The `pipewire` thread's key.
     number: u64,
     /// The caller's number, carried by the events it gets.
@@ -106,12 +106,12 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(request: SessionRequest, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
+    pub(crate) fn open(request: SessionRequest, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
         Self::start(Sides::of(&request), request, samples, on_event)
     }
 
     /// An input alone (recording research R12).
-    pub fn open_input(number: u64, input: String, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
+    pub(crate) fn open_input(number: u64, input: String, samples: Arc<dyn Samples>, on_event: OnSessionEvent) -> Self {
         let request = SessionRequest {
             number,
             input: Some(input),
@@ -159,19 +159,19 @@ impl Session {
     }
 
     /// The exclusive flag is ignored: PipeWire has no such mode.
-    pub fn reopen_input(&self, input: String, _exclusive: bool) {
+    pub(crate) fn reopen_input(&self, input: String, _exclusive: bool) {
         if self.sides.has(Side::Input) {
             self.reopen(Side::Input, Some(input));
         }
     }
 
-    pub fn reopen_output(&self, output: Option<String>, _exclusive: bool) {
+    pub(crate) fn reopen_output(&self, output: Option<String>, _exclusive: bool) {
         if self.sides.has(Side::Output) {
             self.reopen(Side::Output, output);
         }
     }
 
-    pub fn close(&self) {
+    pub(crate) fn close(&self) {
         if self.sent {
             pipewire::post(Command::Close(self.number));
         } else {

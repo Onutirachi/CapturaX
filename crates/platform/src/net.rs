@@ -98,7 +98,10 @@ pub(crate) fn pick_ipv4(addresses: impl IntoIterator<Item = Ipv4Addr>) -> Option
 /// The interface of the default route in `/proc/net/route` (columns `Iface Destination Gateway
 /// Flags RefCnt Use Metric Mask …`, hexadecimal): destination and mask `00000000`, the route up
 /// (flag `0x1`); the lowest metric when there are several.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux calls it; tested on every system")
+)]
 pub(crate) fn default_route_interface(route: &str) -> Option<&str> {
     route
         .lines()
@@ -120,7 +123,10 @@ pub(crate) fn default_route_interface(route: &str) -> Option<&str> {
 /// length, scope, flags, name). Usable: scope `00` (global) and none of the flags duplicate found
 /// (`0x08`), deprecated (`0x20`) or tentative (`0x40`). The file has no lifetimes; the deprecated
 /// flag stands for an ended preferred lifetime.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux calls it; tested on every system")
+)]
 pub(crate) fn parse_if_inet6(text: &str) -> Vec<Ipv6Entry> {
     const TEMPORARY: u32 = 0x01;
     const DAD_FAILED: u32 = 0x08;
@@ -149,7 +155,10 @@ pub(crate) fn parse_if_inet6(text: &str) -> Vec<Ipv6Entry> {
 
 /// An IPv6 address from `GetAdaptersAddresses`: temporary when its suffix is random, usable only
 /// in the Preferred duplicate check state with a preferred lifetime left.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn windows_ipv6_entry(
     address: Ipv6Addr,
     random_suffix: bool,

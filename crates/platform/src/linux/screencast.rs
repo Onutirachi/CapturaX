@@ -35,7 +35,7 @@ fn offer(connection: &Connection) -> zbus::Result<(u32, u32, u32)> {
     Ok((version, types, cursors))
 }
 
-pub fn available() -> bool {
+pub(crate) fn available() -> bool {
     let offered = Connection::session().and_then(|connection| offer(&connection));
     match offered {
         Ok((version, types, cursors)) => selection(version, types, cursors, None).is_some(),
@@ -56,12 +56,12 @@ struct Shared {
     session: Mutex<Option<OwnedObjectPath>>,
 }
 
-pub struct ScreenCast {
+pub(crate) struct ScreenCast {
     shared: Arc<Shared>,
 }
 
 impl ScreenCast {
-    pub fn start(token: Option<String>, on_event: OnEvent) -> ScreenCast {
+    pub(crate) fn start(token: Option<String>, on_event: OnEvent) -> ScreenCast {
         let shared = Arc::new(Shared::default());
         let state = shared.clone();
         let on_event = Arc::new(on_event);
@@ -93,7 +93,7 @@ impl ScreenCast {
         ScreenCast { shared }
     }
 
-    pub fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         if self.shared.closed.swap(true, Ordering::AcqRel) {
             return;
         }

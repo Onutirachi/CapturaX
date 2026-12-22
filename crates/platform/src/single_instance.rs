@@ -17,7 +17,7 @@ use crate::os::instance as os;
 
 /// How long a second start waits for the running instance's answer, and how long the running
 /// instance waits for a request line once connected (where the OS allows it).
-pub const TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The only request the listener accepts.
 const SHOW: &[u8] = b"show";

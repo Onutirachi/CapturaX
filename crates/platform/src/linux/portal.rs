@@ -6,16 +6,16 @@ use std::collections::HashMap;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::Value;
 
-pub const DESTINATION: &str = "org.freedesktop.portal.Desktop";
-pub const PATH: &str = "/org/freedesktop/portal/desktop";
-pub const REQUEST: &str = "org.freedesktop.portal.Request";
-pub const SESSION: &str = "org.freedesktop.portal.Session";
+pub(super) const DESTINATION: &str = "org.freedesktop.portal.Desktop";
+pub(super) const PATH: &str = "/org/freedesktop/portal/desktop";
+pub(super) const REQUEST: &str = "org.freedesktop.portal.Request";
+pub(super) const SESSION: &str = "org.freedesktop.portal.Session";
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 
 /// Registers the app id (an unsandboxed app has none otherwise); must come before any other
 /// portal call on this connection. Older portals have no registry: the call then decides.
 /// `who` names the caller in the log.
-pub fn register(connection: &Connection, who: &str) {
+pub(super) fn register(connection: &Connection, who: &str) {
     let result = Proxy::new(connection, DESTINATION, PATH, REGISTRY).and_then(|registry| {
         let options: HashMap<&str, Value> = HashMap::new();
         registry.call_method("Register", &(super::APP_ID, options)).map(|_| ())
@@ -26,7 +26,7 @@ pub fn register(connection: &Connection, who: &str) {
 }
 
 /// The connection's unique name as a request path element (`1_42`).
-pub fn sender(connection: &Connection) -> String {
+pub(super) fn sender(connection: &Connection) -> String {
     connection
         .unique_name()
         .map(|name| name.trim_start_matches(':').replace('.', "_"))
@@ -34,7 +34,7 @@ pub fn sender(connection: &Connection) -> String {
 }
 
 /// The `Request` path a call with `handle_token = token` answers on.
-pub fn request_path(sender: &str, token: &str) -> String {
+pub(super) fn request_path(sender: &str, token: &str) -> String {
     format!("{PATH}/request/{sender}/{token}")
 }
 

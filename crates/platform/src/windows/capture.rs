@@ -46,7 +46,7 @@ const ICON_SIZE: u32 = 64;
 /// How long a window may take to answer `WM_GETICON`, ms; a hung window is skipped at once.
 const ICON_TIMEOUT_MS: u32 = 100;
 
-pub fn screens() -> Vec<Screen> {
+pub(crate) fn screens() -> Vec<Screen> {
     let Some((paths, modes)) = display_config() else {
         return Vec::new();
     };
@@ -82,7 +82,7 @@ pub fn screens() -> Vec<Screen> {
         .collect()
 }
 
-pub fn windows() -> Vec<Window> {
+pub(crate) fn windows() -> Vec<Window> {
     let mut handles: Vec<HWND> = Vec::new();
     // SAFETY: the callback only pushes into the vector behind `lparam`, which outlives the call.
     unsafe { EnumWindows(Some(collect_window), &mut handles as *mut Vec<HWND> as LPARAM) };
@@ -111,7 +111,7 @@ pub(crate) fn window_processes() -> Vec<u32> {
         .collect()
 }
 
-pub fn window_state(handle: u64) -> Option<WindowState> {
+pub(crate) fn window_state(handle: u64) -> Option<WindowState> {
     let hwnd = handle as usize as HWND;
     // SAFETY: both calls accept any value and answer false for a handle that is not a window.
     unsafe {

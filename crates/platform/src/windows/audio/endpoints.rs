@@ -34,14 +34,14 @@ enum Message {
 }
 
 /// The running monitor; its thread stops when this is dropped, without being waited for.
-pub struct Monitor {
+pub(crate) struct Monitor {
     messages: Sender<Message>,
 }
 
 impl Monitor {
     /// Starts the monitor's thread and waits only for its setup (the enumerator and the
     /// notification registration, no device); the first list follows as an event.
-    pub fn start(on_event: OnAudioEvent) -> Result<Self, AudioError> {
+    pub(crate) fn start(on_event: OnAudioEvent) -> Result<Self, AudioError> {
         let (messages, receiver) = mpsc::channel();
         let (ready, setup) = mpsc::sync_channel(1);
         let notifications = messages.clone();

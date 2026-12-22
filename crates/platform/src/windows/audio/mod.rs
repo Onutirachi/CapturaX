@@ -14,11 +14,11 @@ mod loopback;
 mod packet;
 mod stream;
 
-pub use container::video_link;
-pub use endpoints::Monitor;
+pub(crate) use container::video_link;
+pub(crate) use endpoints::Monitor;
 pub(crate) use endpoints::device_id;
-pub use loopback::Loopback;
-pub use stream::Session;
+pub(crate) use loopback::Loopback;
+pub(crate) use stream::Session;
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 

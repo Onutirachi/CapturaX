@@ -94,10 +94,10 @@ fn show(item: &mut Item, event: TrayEvent) {
     (item.handler)(event);
 }
 
-pub struct Tray(Handle<Item>);
+pub(crate) struct Tray(Handle<Item>);
 
 impl Tray {
-    pub fn create(icons: &[Vec<IconImage<'_>>; 4], labels: &Labels, handler: Handler) -> io::Result<Self> {
+    pub(crate) fn create(icons: &[Vec<IconImage<'_>>; 4], labels: &Labels, handler: Handler) -> io::Result<Self> {
         let pixmaps = icons.each_ref().map(|icons| {
             icons
                 .iter()
@@ -117,12 +117,12 @@ impl Tray {
         item.spawn().map(Tray).map_err(|e| io::Error::other(e.to_string()))
     }
 
-    pub fn set_labels(&self, labels: &Labels) {
+    pub(crate) fn set_labels(&self, labels: &Labels) {
         let labels = labels.clone();
         self.0.update(move |item| item.labels = labels);
     }
 
-    pub fn set_activity(&self, activity: Activity) {
+    pub(crate) fn set_activity(&self, activity: Activity) {
         self.0.update(move |item| item.activity = activity);
     }
 }
@@ -133,7 +133,7 @@ impl Drop for Tray {
     }
 }
 
-pub fn available() -> bool {
+pub(crate) fn available() -> bool {
     let has_owner = || -> zbus::Result<bool> {
         let connection = zbus::blocking::Connection::session()?;
         let bus = zbus::blocking::fdo::DBusProxy::new(&connection)?;

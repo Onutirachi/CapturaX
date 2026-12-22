@@ -12,3 +12,9 @@ getrandom.workspace = true
 log.workspace = true
 # Each stream viewer's send buffer (research R6, T088): a portable socket option.
 socket2.workspace = true
+
+[lints.rust]
+unreachable_pub = "warn"
+
+[lints.clippy]
+allow_attributes_without_reason = "warn"

@@ -46,7 +46,7 @@ struct State {
     stop: bool,
 }
 
-pub struct Thumbnails {
+pub(crate) struct Thumbnails {
     shared: Arc<(Mutex<State>, Condvar)>,
 }
 
@@ -66,7 +66,7 @@ enum Target {
 unsafe impl Send for Target {}
 
 impl Thumbnails {
-    pub fn start(on_image: impl Fn(Thumbnail, Rgba) + Send + Sync + 'static) -> Self {
+    pub(crate) fn start(on_image: impl Fn(Thumbnail, Rgba) + Send + Sync + 'static) -> Self {
         let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let on_image: Arc<OnImage> = Arc::new(on_image);
         let scheduler = Arc::clone(&shared);
@@ -79,7 +79,7 @@ impl Thumbnails {
         Self { shared }
     }
 
-    pub fn set(&self, items: Vec<Thumbnail>) {
+    pub(crate) fn set(&self, items: Vec<Thumbnail>) {
         let (state, wake) = &*self.shared;
         state.lock().unwrap_or_else(|poison| poison.into_inner()).items = items;
         wake.notify_all();

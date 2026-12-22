@@ -28,7 +28,7 @@ fn wide(path: &Path) -> Vec<u16> {
 }
 
 /// `GetDiskFreeSpaceExW`'s bytes available to the caller (quotas counted).
-pub fn free_space(folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     let path = wide(folder);
     let mut available = 0u64;
     // SAFETY: `path` is NUL-terminated and outlives the call; the two other outputs may be null.
@@ -43,7 +43,7 @@ pub fn free_space(folder: &Path) -> Option<u64> {
     (ok != 0).then_some(available)
 }
 
-pub fn show_file(file: &Path) {
+pub(crate) fn show_file(file: &Path) {
     let path = wide(file);
     // SAFETY: COM is set up on this short-lived thread and torn down at its end; `path` is
     // NUL-terminated and outlives the calls; the item list is freed once, after its last use.
@@ -71,7 +71,7 @@ pub fn show_file(file: &Path) {
     }
 }
 
-pub fn open_folder(folder: &Path) {
+pub(crate) fn open_folder(folder: &Path) {
     let (verb, path) = (wide(Path::new("open")), wide(folder));
     // SAFETY: NUL-terminated strings that outlive the call; no owner window, no parameters.
     let result = unsafe {
@@ -96,12 +96,12 @@ pub fn open_folder(folder: &Path) {
 
 /// The dialog runs on its own STA thread, modal to the main window (which it disables while
 /// open); the event loop keeps running. Always true: Windows always has the dialog.
-pub fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
+pub(crate) fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
     open_dialog(owner, Pick::Folder(start.to_path_buf()), done)
 }
 
 /// As [`pick_folder`], for an `.exe` file.
-pub fn pick_executable(owner: &Window, done: FolderPicked) -> bool {
+pub(crate) fn pick_executable(owner: &Window, done: FolderPicked) -> bool {
     open_dialog(owner, Pick::Executable, done)
 }
 

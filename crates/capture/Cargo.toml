@@ -12,3 +12,9 @@ gst-app.workspace = true
 gst-video.workspace = true
 log.workspace = true
 png.workspace = true
+
+[lints.rust]
+unreachable_pub = "warn"
+
+[lints.clippy]
+allow_attributes_without_reason = "warn"

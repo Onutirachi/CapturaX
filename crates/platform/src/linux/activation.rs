@@ -12,7 +12,7 @@ use winit::window::Window;
 
 /// Activates `window` with `token`. False when the window is not a Wayland one (X11 raises with
 /// `focus_window`).
-pub fn activate(window: &Window, token: &str) -> Result<bool, String> {
+pub(crate) fn activate(window: &Window, token: &str) -> Result<bool, String> {
     let display = window.display_handle().map_err(|e| e.to_string())?;
     let handle = window.window_handle().map_err(|e| e.to_string())?;
     let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(handle)) = (display.as_raw(), handle.as_raw())

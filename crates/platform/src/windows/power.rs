@@ -9,13 +9,13 @@ use windows::Win32::System::SystemServices::POWER_REQUEST_CONTEXT_VERSION;
 use windows::Win32::System::Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0};
 use windows::core::PWSTR;
 
-pub struct Hold(Option<HANDLE>);
+pub(crate) struct Hold(Option<HANDLE>);
 
 // SAFETY: a power request handle is a plain kernel handle, usable from any thread.
 unsafe impl Send for Hold {}
 
 impl Hold {
-    pub fn new(reason: &str) -> Hold {
+    pub(crate) fn new(reason: &str) -> Hold {
         let mut text: Vec<u16> = reason.encode_utf16().chain(std::iter::once(0)).collect();
         let context = REASON_CONTEXT {
             Version: POWER_REQUEST_CONTEXT_VERSION,

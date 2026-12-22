@@ -43,7 +43,7 @@ fn log_once(why: std::fmt::Arguments<'_>) {
     }
 }
 
-pub fn init() {
+pub(crate) fn init() {
     let id = registry::wide(APP_ID);
     // SAFETY: a NUL-terminated string that outlives the call.
     let result = unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
@@ -52,7 +52,7 @@ pub fn init() {
     }
 }
 
-pub fn show(notice: &Notice, icon: NoticeIcon) -> bool {
+pub(crate) fn show(notice: &Notice, icon: NoticeIcon) -> bool {
     let mut toaster = TOASTER.lock().unwrap_or_else(|e| e.into_inner());
     if toaster.is_none() {
         register(icon);

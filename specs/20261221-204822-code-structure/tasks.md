@@ -42,7 +42,7 @@ moves onto. Blocks every later phase.
   `app/src/app/view.rs`; the `who(Panel)` in `source_portal.rs` is a different function)
 - [x] T004 [P] [US3] Glow values check in `app/tests/glow_values.rs`: parse the constants of
   `viewer/src/glow.ts` and compare with `app/src/render/glow.rs`; fails naming the constant
-- [ ] T005 [US4] `[lints]` in each library crate's `Cargo.toml` (`crates/{audio,capture,live,platform,record,settings}`):
+- [x] T005 [US4] `[lints]` in each library crate's `Cargo.toml` (`crates/{audio,capture,live,platform,record,settings}`):
   `rust.unreachable_pub = "warn"`, `clippy.allow_attributes_without_reason = "warn"`; turn the
   `pub` items used only inside their crate into `pub(crate)` (hygiene.md list, 124 items) and give
   every remaining `allow` a `reason`

@@ -7,12 +7,12 @@ use windows_sys::Win32::System::SystemServices::POWER_REQUEST_CONTEXT_VERSION;
 use windows_sys::Win32::System::Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0};
 use winit::window::Window;
 
-pub struct DisplayGuard {
+pub(crate) struct DisplayGuard {
     _request: Option<Request>,
 }
 
 impl DisplayGuard {
-    pub fn new(_window: &Window) -> Self {
+    pub(crate) fn new(_window: &Window) -> Self {
         let request = Request::new();
         if let Err(e) = &request {
             log::warn!("cannot keep the displays on: {e}");

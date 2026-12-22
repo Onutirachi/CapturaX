@@ -12,12 +12,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The entry's file name: the app id plus `.desktop` (the Wayland app id, research R12).
-pub const FILE: &str = "capturax.desktop";
+pub(super) const FILE: &str = "capturax.desktop";
 /// The key that marks an entry the app wrote itself.
 const MARK: &str = "X-CapturaX-Written";
 
 /// The entry's `[Desktop Entry]` keys and values, in order.
-pub fn keys(text: &str) -> impl Iterator<Item = (&str, &str)> {
+pub(super) fn keys(text: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut in_group = false;
     text.lines().filter_map(move |line| {
         let line = line.trim();
@@ -36,7 +36,7 @@ pub fn keys(text: &str) -> impl Iterator<Item = (&str, &str)> {
 /// The `Exec` value for `exe` followed by `args` (none when empty): quoted as the Desktop Entry
 /// spec asks (`"`, `` ` ``, `$` and `\` escaped inside the quotes, then `\` escaped again as a
 /// string value, `%` doubled).
-pub fn exec(exe: &Path, args: &str) -> String {
+pub(super) fn exec(exe: &Path, args: &str) -> String {
     let mut quoted = String::from("\"");
     for c in exe.to_string_lossy().chars() {
         match c {
@@ -58,7 +58,7 @@ pub fn exec(exe: &Path, args: &str) -> String {
 }
 
 /// The program an `Exec` value starts: its first argument, unescaped.
-pub fn program(value: &str) -> Option<PathBuf> {
+pub(super) fn program(value: &str) -> Option<PathBuf> {
     // String-value escapes first (`\\` → `\`), then the argument quoting.
     let mut unescaped = String::new();
     let mut chars = value.chars();
@@ -103,7 +103,7 @@ pub fn executable() -> io::Result<PathBuf> {
 
 /// What [`ensure`] found or did, with the entry's path.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Ensured {
+pub(super) enum Ensured {
     /// An entry the app did not write (a package's or the user's): used as it is.
     Installed(PathBuf),
     /// The app's own entry, already naming this executable.
@@ -115,7 +115,7 @@ pub enum Ensured {
 }
 
 /// Makes sure an applications entry for the app exists (see the module's rules), for `exe`.
-pub fn ensure(exe: &Path) -> io::Result<Ensured> {
+pub(super) fn ensure(exe: &Path) -> io::Result<Ensured> {
     let home = dirs::data_dir().ok_or_else(|| io::Error::other("no HOME or XDG_DATA_HOME"))?;
     ensure_in(&home, &data_dirs(), exe)
 }

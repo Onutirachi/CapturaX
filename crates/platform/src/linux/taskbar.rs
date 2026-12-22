@@ -4,4 +4,4 @@ use winit::window::Window;
 
 use crate::tray::IconImage;
 
-pub fn set_icon(_window: &Window, _icon: IconImage<'_>) {}
+pub(crate) fn set_icon(_window: &Window, _icon: IconImage<'_>) {}

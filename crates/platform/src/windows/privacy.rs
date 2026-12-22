@@ -82,7 +82,7 @@ fn decide(values: &[Option<String>]) -> Access {
     }
 }
 
-pub fn access(capability: Capability) -> Access {
+pub(crate) fn access(capability: Capability) -> Access {
     let [store, desktop_apps] = keys(capability);
     let values = [
         read_value(HKEY_CURRENT_USER, &store),
@@ -95,7 +95,7 @@ pub fn access(capability: Capability) -> Access {
     access
 }
 
-pub fn open_privacy(capability: Capability) {
+pub(crate) fn open_privacy(capability: Capability) {
     let page_name = names(capability).1;
     let (verb, page) = (wide("open"), wide(page_name));
     // SAFETY: NUL-terminated strings that outlive the call; no owner window, no parameters.

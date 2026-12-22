@@ -6,7 +6,7 @@ use winit::window::{Icon, Window};
 
 use crate::tray::IconImage;
 
-pub fn set_icon(window: &Window, icon: IconImage<'_>) {
+pub(crate) fn set_icon(window: &Window, icon: IconImage<'_>) {
     match Icon::from_rgba(icon.rgba.to_vec(), icon.size, icon.size) {
         Ok(icon) => {
             window.set_window_icon(Some(icon.clone()));

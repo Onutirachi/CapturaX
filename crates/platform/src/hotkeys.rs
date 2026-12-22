@@ -83,7 +83,7 @@ pub(crate) struct Wanted {
 
 impl Wanted {
     /// Applies a command; true when the keys held must change.
-    pub fn apply(&mut self, command: Command) -> bool {
+    pub(crate) fn apply(&mut self, command: Command) -> bool {
         match command {
             Command::Set(bindings) => {
                 self.bindings = bindings;
@@ -94,7 +94,7 @@ impl Wanted {
     }
 
     /// The keys to take now: the bindings that have one, unless suspended.
-    pub fn active(&self) -> impl Iterator<Item = (usize, &str, Hotkey)> {
+    pub(crate) fn active(&self) -> impl Iterator<Item = (usize, &str, Hotkey)> {
         self.bindings
             .iter()
             .enumerate()
@@ -103,7 +103,7 @@ impl Wanted {
     }
 
     /// Logs a refused key the first time it is refused (FR-019).
-    pub fn refused(&mut self, key: Hotkey, why: &str) {
+    pub(crate) fn refused(&mut self, key: Hotkey, why: &str) {
         if self.refused.insert(key) {
             log::warn!("hotkeys: {key} refused by the system: {why}");
         }
@@ -111,7 +111,7 @@ impl Wanted {
 
     /// Reports every action's key as bound now (`taken[index]`), shown with the platform's
     /// names. Nothing is reported while suspended: the keys come back after the recording.
-    pub fn report(&self, taken: &[bool], on_event: &OnHotkeyEvent) {
+    pub(crate) fn report(&self, taken: &[bool], on_event: &OnHotkeyEvent) {
         if self.suspended {
             return;
         }

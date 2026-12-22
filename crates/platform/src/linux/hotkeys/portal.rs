@@ -43,13 +43,13 @@ struct Shared {
     version: AtomicU32,
 }
 
-pub struct Portal {
+pub(crate) struct Portal {
     inputs: mpsc::Sender<Input>,
     shared: Arc<Shared>,
 }
 
 impl Portal {
-    pub fn start(on_event: OnHotkeyEvent) -> Portal {
+    pub(crate) fn start(on_event: OnHotkeyEvent) -> Portal {
         let (inputs, received) = mpsc::channel();
         let shared = Arc::new(Shared::default());
         let (sender, state) = (inputs.clone(), shared.clone());
@@ -67,22 +67,22 @@ impl Portal {
         Portal { inputs, shared }
     }
 
-    pub fn set(&self, bindings: Vec<Binding>) {
+    pub(crate) fn set(&self, bindings: Vec<Binding>) {
         let _ = self.inputs.send(Input::Command(Command::Set(bindings)));
     }
 
-    pub fn suspend(&self, suspended: bool) {
+    pub(crate) fn suspend(&self, suspended: bool) {
         let _ = self.inputs.send(Input::Command(Command::Suspend(suspended)));
     }
 
     /// Opens the desktop's shortcut settings (portal version 2); false when it cannot.
-    pub fn configure(&self) -> bool {
+    pub(crate) fn configure(&self) -> bool {
         self.shared.session.load(Ordering::Relaxed)
             && self.shared.version.load(Ordering::Relaxed) >= 2
             && self.inputs.send(Input::Configure).is_ok()
     }
 
-    pub fn changed_by_desktop(&self) -> bool {
+    pub(crate) fn changed_by_desktop(&self) -> bool {
         self.shared.session.load(Ordering::Relaxed)
     }
 }

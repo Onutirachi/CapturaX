@@ -31,10 +31,10 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// The pipe's only instance, owned as a file so reads and writes go through `std`.
-pub struct Listener(File);
+pub(crate) struct Listener(File);
 
 /// Creates the pipe; None when another process already has it.
-pub fn bind(name: &str) -> io::Result<Option<Listener>> {
+pub(crate) fn bind(name: &str) -> io::Result<Option<Listener>> {
     let path = wide(&path(name));
     // SAFETY: `path` is a NUL-terminated UTF-16 string that outlives the call; no security
     // attributes (the default descriptor lets only the owner, SYSTEM and administrators write).
@@ -65,7 +65,7 @@ pub fn bind(name: &str) -> io::Result<Option<Listener>> {
 
 impl Listener {
     /// Waits for a client. The connection disconnects it when dropped.
-    pub fn accept(&self) -> io::Result<Connection<'_>> {
+    pub(crate) fn accept(&self) -> io::Result<Connection<'_>> {
         // SAFETY: the pipe handle lives as long as `self`; synchronous call, no OVERLAPPED.
         let connected = unsafe { ConnectNamedPipe(self.0.as_raw_handle(), std::ptr::null_mut()) } != 0;
         if !connected {
@@ -80,7 +80,7 @@ impl Listener {
 }
 
 /// A connected client on the pipe's instance.
-pub struct Connection<'a>(&'a File);
+pub(crate) struct Connection<'a>(&'a File);
 
 impl Read for Connection<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -110,7 +110,7 @@ impl Drop for Connection<'_> {
 }
 
 /// Connects to a running instance, waiting up to `timeout` while its pipe serves someone else.
-pub fn connect(name: &str, timeout: Duration) -> io::Result<File> {
+pub(crate) fn connect(name: &str, timeout: Duration) -> io::Result<File> {
     let path = path(name);
     let wide_path = wide(&path);
     let deadline = Instant::now() + timeout;
