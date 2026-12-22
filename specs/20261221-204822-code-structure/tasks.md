@@ -40,7 +40,7 @@ moves onto. Blocks every later phase.
   `app/src/live.rs`) once; `QUIT_LIMIT` stays two values (recording 5 s, live 3 s: merging would
   change behavior, FR-001), named as such; `who(Consumer)` once (`app/src/app/screen_source.rs`,
   `app/src/app/view.rs`; the `who(Panel)` in `source_portal.rs` is a different function)
-- [ ] T004 [P] [US3] Glow values check in `app/tests/glow_values.rs`: parse the constants of
+- [x] T004 [P] [US3] Glow values check in `app/tests/glow_values.rs`: parse the constants of
   `viewer/src/glow.ts` and compare with `app/src/render/glow.rs`; fails naming the constant
 - [ ] T005 [US4] `[lints]` in each library crate's `Cargo.toml` (`crates/{audio,capture,live,platform,record,settings}`):
   `rust.unreachable_pub = "warn"`, `clippy.allow_attributes_without_reason = "warn"`; turn the
