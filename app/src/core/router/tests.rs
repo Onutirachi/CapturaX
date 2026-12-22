@@ -226,6 +226,7 @@ impl Features for Fakes<'_> {
 fn route(note: Note) -> Vec<M> {
     match note {
         Note::Probe(n) => vec![M::Listener(ListenerEvent::Heard(n))],
+        _ => Vec::new(),
     }
 }
 
@@ -378,6 +379,7 @@ fn a_cycle_between_features_panics_naming_the_notes() {
     fn echo_forever(note: Note) -> Vec<M> {
         match note {
             Note::Probe(n) => vec![M::Speaker(SpeakerEvent::Say(n + 1))],
+            _ => Vec::new(),
         }
     }
     let store = store();

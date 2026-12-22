@@ -185,10 +185,6 @@ impl<M> Turn<'_, M> {
                     let answers = run(command);
                     self.queue.extend(answers.into_iter().map(&wrap));
                 }
-                #[cfg_attr(
-                    not(test),
-                    expect(unreachable_code, reason = "no note exists until a feature tells one")
-                )]
                 Out::Tell(note) => {
                     if self.notes.len() == NOTES_KEPT {
                         self.notes.pop_front();

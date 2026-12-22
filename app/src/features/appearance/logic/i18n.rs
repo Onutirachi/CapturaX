@@ -1,7 +1,7 @@
 //! The app's languages (spec FR-022 to FR-024, data-model.md "Language", research R7): the list
-//! the settings panel shows and the rule that picks one. Pure except `system_locale`, so the rule
-//! is tested without a system. Adding a language is its `.po` catalog and one line in
-//! `LANGUAGES`.
+//! the settings panel shows and the rule that picks one. Pure, so the rule is tested without a
+//! system; the executor reads the system's locale (`io::system_locale`). Adding a language is its
+//! `.po` catalog and one line in `LANGUAGES`.
 
 use settings::LanguageSetting;
 
@@ -87,11 +87,6 @@ pub fn resolve(setting: &str, system_locale: Option<&str>) -> &'static str {
 fn is_portuguese(locale: &str) -> bool {
     let subtag = locale.split(['-', '_', '.', '@']).next().unwrap_or_default();
     subtag.eq_ignore_ascii_case("pt")
-}
-
-/// The system's locale as a BCP 47 tag (`pt-BR`), if the system reports one.
-pub fn system_locale() -> Option<String> {
-    sys_locale::get_locale()
 }
 
 #[cfg(test)]

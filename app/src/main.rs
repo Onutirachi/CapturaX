@@ -13,7 +13,6 @@ mod cursor;
 mod features;
 mod frame;
 mod hotkeys;
-mod i18n;
 mod icon;
 mod inputs;
 mod latency;
@@ -36,13 +35,15 @@ mod sounds;
 mod sources;
 mod stats;
 mod stream_panel;
-mod theme;
 mod ui;
 
 use std::time::{Duration, Instant};
 
 use slint::Global;
 use winit::event_loop::EventLoop;
+
+use crate::features::appearance;
+use crate::features::appearance::logic::i18n;
 
 fn main() {
     std::process::exit(run());
@@ -103,7 +104,7 @@ fn run() -> i32 {
     let saved = settings::Settings::read(&table, &i18n::codes()).general.language;
     let language = i18n::resolve(
         options.lang.as_deref().unwrap_or(i18n::setting(&saved)),
-        i18n::system_locale().as_deref(),
+        appearance::io::system_locale().as_deref(),
     );
     ::log::info!("language {language}");
     // One instance per settings location (FR-013): a later start hands over and exits before it

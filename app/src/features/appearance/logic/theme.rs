@@ -1,6 +1,6 @@
 //! The rule that picks the dark or light theme (spec FR-016 and FR-017, data-model.md "Theme",
-//! research R8). Pure, so it is tested without a system; the system's theme comes from
-//! `platform::theme`.
+//! research R8). Pure, so it is tested without a system; the executor reads the system's theme
+//! (`io.rs`).
 
 use settings::ThemeSetting;
 
@@ -9,15 +9,6 @@ use settings::ThemeSetting;
 pub enum SystemTheme {
     Dark,
     Light,
-}
-
-impl From<platform::theme::Theme> for SystemTheme {
-    fn from(theme: platform::theme::Theme) -> Self {
-        match theme {
-            platform::theme::Theme::Dark => Self::Dark,
-            platform::theme::Theme::Light => Self::Light,
-        }
-    }
 }
 
 /// Whether to show the dark theme: `Dark` and `Light` are used as set; `Auto` follows the

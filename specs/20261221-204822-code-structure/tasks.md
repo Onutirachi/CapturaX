@@ -78,7 +78,7 @@ the boundary test passes with a shorter `App` field list after each task.
 
 ### Step 3: leaf features
 
-- [ ] T010 [P] [US2] `appearance` in `app/src/features/appearance/`: `apply_language`,
+- [x] T010 [P] [US2] `appearance` in `app/src/features/appearance/`: `apply_language`,
   `apply_theme`, `system_theme_changed` from `app/src/app.rs`, `app/src/theme.rs`,
   `app/src/i18n.rs`; publishes language and theme in effect; `Note::LanguageChanged`
 - [ ] T011 [P] [US2] `tray` in `app/src/features/tray/`: `sync_tray`, `show_activity`,

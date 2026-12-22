@@ -12,6 +12,7 @@ use std::time::{Instant, SystemTime};
 use settings::Settings;
 
 use crate::app::UserEvent;
+use crate::features::appearance;
 
 pub mod proxy;
 pub mod route;
@@ -110,6 +111,8 @@ pub struct Facts {
 /// routing table ([`route::route`]) turns it into the listeners' events, in a fixed order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Note {
+    /// The interface language changed: its catalog is selected (appearance).
+    LanguageChanged,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -122,6 +125,7 @@ pub enum Msg {
     Tick,
     /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
     Quit,
+    Appearance(appearance::Event),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
     Legacy(UserEvent),
 }
@@ -129,5 +133,11 @@ pub enum Msg {
 impl From<UserEvent> for Msg {
     fn from(event: UserEvent) -> Self {
         Self::Legacy(event)
+    }
+}
+
+impl From<appearance::Event> for Msg {
+    fn from(event: appearance::Event) -> Self {
+        Self::Appearance(event)
     }
 }

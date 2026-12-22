@@ -449,6 +449,11 @@ pub struct Ui {
     /// pixels, but after a resize the buffer is new and after a scale change every physical pixel
     /// moved (moving between monitors changes both, the logical size staying the same).
     full_repaint: bool,
+    /// A theme or language switch, logged with its time when its first UI image goes to the video
+    /// thread (SC-005): the log label and when it started.
+    switch: Option<(String, Instant)>,
+    /// The next image is the first after a language switch whose stages are timed (FR-024).
+    language_stages: bool,
 }
 
 impl Ui {
@@ -545,7 +550,26 @@ impl Ui {
             finger: None,
             touch: false,
             full_repaint: true,
+            switch: None,
+            language_stages: false,
         })
+    }
+
+    /// Times a theme or language switch that started at `started` to its first UI image, logged
+    /// as `label` (SC-005); a newer switch replaces one not drawn yet.
+    pub fn time_switch(&mut self, label: String, started: Instant) {
+        self.switch = Some((label, started));
+    }
+
+    /// The switch to log now that its first UI image goes to the video thread.
+    pub fn take_switch(&mut self) -> Option<(String, Instant)> {
+        self.switch.take()
+    }
+
+    /// Marks the next UI image as the first after a language switch whose stages are timed
+    /// (FR-024): [`UiImage::language`].
+    pub fn time_language_stages(&mut self) {
+        self.language_stages = true;
     }
 
     pub fn set_size(&mut self, size: PhysicalSize<u32>) {
@@ -750,7 +774,7 @@ impl Ui {
             height: h,
             dirty,
             draw_ms: started.elapsed().as_secs_f64() * 1e3,
-            language: false,
+            language: std::mem::take(&mut self.language_stages),
         })
     }
 

@@ -4,27 +4,93 @@
 //! Features move in one by one (plan steps 3 to 11); until then their code stays in `App` and
 //! their events reach it as `Msg::Legacy`.
 
+pub mod appearance;
+
+use std::sync::Arc;
 use std::time::Instant;
 
+use winit::window::Window;
+
 use crate::core::router::{Features, Turn};
-use crate::core::{Ctx, Facts, Msg};
+use crate::core::{Ctx, Facts, Msg, Proxy};
+use crate::ui::Ui;
+
+/// What more than one executor uses, lent by `App` for one message (contracts/feature.md
+/// "Executor"). The settings store is not here: only the router writes it (FR-006).
+pub struct Shared<'a> {
+    /// The Slint component and its drawing.
+    pub ui: &'a mut Ui,
+    /// The window, once open.
+    pub window: Option<&'a Arc<Window>>,
+    /// The way into the main loop, for answers that come later.
+    #[expect(dead_code, reason = "for the executors whose answers come later (plan step 3 on)")]
+    pub proxy: &'a Proxy,
+    /// `--stats`: the timed stages are printed too.
+    pub stats: bool,
+}
+
+impl Shared<'_> {
+    /// Asks the window for a new frame, so a change shows.
+    pub fn request_redraw(&self) {
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+}
 
 /// Every moved feature with its executor, in the router's fixed order.
-#[derive(Debug, Default)]
-pub struct All {}
+#[derive(Debug)]
+pub struct All {
+    appearance: appearance::Appearance,
+    appearance_io: appearance::Io,
+}
 
-impl Features for All {
+impl All {
+    /// The features as the app starts, the interface just created.
+    pub fn new(ui: &Ui) -> Self {
+        Self {
+            appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
+            appearance_io: appearance::Io::default(),
+        }
+    }
+
+    /// The features with what their executors share for one message.
+    pub fn bind<'a>(&'a mut self, shared: Shared<'a>) -> Bound<'a> {
+        Bound { all: self, shared }
+    }
+
+    /// The earliest wake time of every feature.
+    pub fn next_wake(&self) -> Option<Instant> {
+        None
+    }
+}
+
+/// The features and what their executors share, as the router drives them for one message.
+pub struct Bound<'a> {
+    all: &'a mut All,
+    shared: Shared<'a>,
+}
+
+impl Features for Bound<'_> {
     type Msg = Msg;
 
     fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
         match msg {
             Msg::Tick | Msg::Quit => Some(Vec::new()),
-            Msg::Legacy(_) => None,
+            Msg::Appearance(_) | Msg::Legacy(_) => None,
         }
     }
 
-    fn handle(&mut self, msg: Msg, _ctx: &Ctx, _turn: &mut Turn<'_, Msg>) {
+    fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+        let Self { all, shared } = self;
         match msg {
+            Msg::Appearance(event) => turn.step(
+                &mut all.appearance,
+                event,
+                ctx,
+                |command| all.appearance_io.run(command, shared),
+                Msg::Appearance,
+            ),
             // `App::dispatch` hands these to today's code; none reaches the features.
             Msg::Legacy(event) => log::error!("router: {event:?} reached the features"),
             Msg::Tick | Msg::Quit => {}
@@ -34,7 +100,7 @@ impl Features for All {
     fn publish(&self, _facts: &mut Facts) {}
 
     fn next_wake(&self) -> Option<Instant> {
-        None
+        self.all.next_wake()
     }
 
     fn quit_ready(&self) -> bool {

@@ -15,12 +15,13 @@ use winit::window::{CursorIcon, Fullscreen, ResizeDirection, Window, WindowId};
 
 use crate::bubbles;
 use crate::cli::StartupOptions;
-use crate::core::router::{Features as _, Router};
+use crate::core::router::Router;
 use crate::core::{Msg, Proxy, route};
 use crate::cursor::GrabCursors;
 use crate::features;
+use crate::features::appearance::logic::theme::{self, SystemTheme};
+use crate::features::appearance::{self, logic::i18n};
 use crate::frame::{self, Escape};
-use crate::i18n;
 use crate::icon;
 use crate::latency;
 use crate::notices::{EventNotice, Kind, NoticeAction, Notices};
@@ -33,7 +34,6 @@ use crate::render::{Inbox, Presentation, Scene, VideoThread};
 use crate::screens::Consumer as ScreenConsumer;
 use crate::sound::Sound;
 use crate::sources::Consumer;
-use crate::theme::{self, SystemTheme};
 use crate::ui::{
     Category, HotkeyRowData, MenuItem, Menus, NoticeKind, Prefs, Record, RecordCategory, RecordDevice, Stream,
     StreamCategory, Texts, Theme as UiTheme, Ui, WindowState,
@@ -93,8 +93,8 @@ pub enum UserEvent {
     Tray(TrayEvent),
     /// The pointer on the maximize button while the system owns it (FR-011).
     Snap(SnapEvent),
-    /// The system's theme changed where winit does not report it (FR-017, Linux).
-    SystemTheme(Option<platform::theme::Theme>),
+    /// The interface language changed (appearance): its texts handed out by Rust are read again.
+    LanguageChanged,
     /// The device monitor's events.
     Monitor(capture::MonitorEvent),
     /// An event of the session with this number.
@@ -573,14 +573,6 @@ pub struct App {
     /// rectangle it was last given.
     snap: Option<Snap>,
     snap_button: Option<ButtonRect>,
-    /// A language or theme switch waiting for its first UI image (SC-005): the log line's label
-    /// and when the switch started.
-    switch: Option<(String, Instant)>,
-    /// A language switch whose first UI image is timed by stage (FR-024; `--stats` or
-    /// `--present-log`).
-    language_stages: bool,
-    /// The system's theme, for the Automatic setting (FR-017).
-    system_theme: Option<SystemTheme>,
     /// The window has the keyboard focus: event notices show in the app, else as system
     /// notifications (FR-027).
     focused: bool,
@@ -627,6 +619,7 @@ impl App {
         let screenshot_at = options.screenshot_every.map(|every| Instant::now() + every);
         let tray_available = tray::available();
         let backdrop = Backdrop::from(&store.get().preview);
+        let features = features::All::new(&ui);
         ui.app.global::<Prefs>().set_tray_available(tray_available);
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
@@ -843,9 +836,6 @@ impl App {
             tray_available,
             snap: None,
             snap_button: None,
-            switch: None,
-            language_stages: false,
-            system_theme: None,
             sound,
             volume_wheel: crate::audio::Wheel::default(),
             ambient_wheel: crate::audio::Wheel::default(),
@@ -855,7 +845,7 @@ impl App {
             cards: Default::default(),
             portals: Default::default(),
             router: Router::new(route::route),
-            features: features::All::default(),
+            features,
             proxy: sender,
             exit_code: 0,
         }
@@ -2183,24 +2173,13 @@ impl App {
         self.request_redraw();
     }
 
-    /// Shows the interface in `language` within this main loop turn (FR-022): Slint's texts and
-    /// the ones Rust handed out (tray menu, window title, the notice on screen).
-    fn apply_language(&mut self, language: &str) {
-        let started = Instant::now();
-        crate::ui::select_language(language);
-        let stages = self.options.stats || present_log::enabled();
-        if stages {
-            let ms = started.elapsed().as_secs_f64() * 1e3;
-            present_log::stage(Stage::Catalog, ms, self.options.stats);
-        }
-        let catalog_end = Instant::now();
+    /// The interface language changed (appearance's `Note::LanguageChanged`, FR-022): the texts
+    /// Rust handed out are read again from the new catalog (tray menu, hotkeys, menus, the notices
+    /// on screen, the preview's state), within this main loop turn.
+    fn language_changed(&mut self) {
         if let Some(tray) = &self.tray {
             tray.set_labels(&self.tray_labels());
         }
-        if let Some(window) = &self.window {
-            window.set_title(Texts::get(&self.ui.app).get_app_name().as_str());
-        }
-        set_language_items(&self.ui);
         if let Some(hotkeys) = &mut self.hotkeys {
             let texts = Texts::get(&self.ui.app);
             hotkeys.register(|action| hotkey_description(&texts, action));
@@ -2216,37 +2195,6 @@ impl App {
             self.ui.app.set_event_notice_action_label(label);
         }
         self.show_preview_state();
-        if stages {
-            let ms = catalog_end.elapsed().as_secs_f64() * 1e3;
-            present_log::stage(Stage::Property, ms, self.options.stats);
-            self.language_stages = true;
-        }
-        self.switch = Some((format!("language switch {language}"), started));
-        self.request_redraw();
-    }
-
-    /// Shows the dark or light theme the setting and the system's theme give (FR-016, FR-017);
-    /// the logo, shadows and backdrop follow `Theme.dark`. A change after the start is logged as
-    /// `theme switch` when its first UI image goes to the video thread (SC-005).
-    fn apply_theme(&mut self) {
-        let dark = theme::resolve(self.store.get().general.theme, self.system_theme);
-        let tokens = self.ui.app.global::<UiTheme>();
-        if tokens.get_dark() == dark {
-            return;
-        }
-        let started = Instant::now();
-        tokens.set_dark(dark);
-        if self.window.is_some() {
-            let name = if dark { "dark" } else { "light" };
-            self.switch = Some((format!("theme switch {name}"), started));
-        }
-        self.request_redraw();
-    }
-
-    fn system_theme_changed(&mut self, system: Option<SystemTheme>) {
-        log::info!("system theme {system:?}");
-        self.system_theme = system;
-        self.apply_theme();
     }
 
     /// The watermark's color and opacity for the scene: the ground's text tone (white on the dark
@@ -2373,11 +2321,10 @@ impl App {
     fn update_ui(&mut self) {
         let Some(video) = &self.video else { return };
         self.ui.update_timers();
-        let mut image = self.ui.draw_if_needed();
-        if let Some(image) = &mut image
-            && std::mem::take(&mut self.language_stages)
+        let image = self.ui.draw_if_needed();
+        if let Some(image) = &image
+            && image.language
         {
-            image.language = true;
             present_log::stage(Stage::Draw, image.draw_ms, self.options.stats);
         }
         let size = self.ui.size();
@@ -2397,7 +2344,7 @@ impl App {
         };
         if image.is_some() || self.scene != Some(scene) {
             if image.is_some()
-                && let Some((label, started)) = self.switch.take()
+                && let Some((label, started)) = self.ui.take_switch()
             {
                 log::info!("{label} {:.1} ms", started.elapsed().as_secs_f64() * 1e3);
             }
@@ -2764,7 +2711,7 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     prefs.on_recording_folder_change(folder_ui(Folder::Recordings, FolderUi::Change));
     prefs.on_recording_folder_open(folder_ui(Folder::Recordings, FolderUi::Open));
     prefs.on_recording_folder_reset(folder_ui(Folder::Recordings, FolderUi::Reset));
-    set_language_items(ui);
+    appearance::ui::show_languages(&ui.app);
     prefs.set_language(i18n::choice_index(&general.language));
     prefs.set_theme(theme::choice_index(general.theme));
     let on = send.clone();
@@ -3146,20 +3093,6 @@ fn refusal_text(texts: &Texts<'_>, refusal: crate::hotkeys::Refusal) -> String {
     }
 }
 
-fn set_language_items(ui: &Ui) {
-    let automatic = Texts::get(&ui.app).get_automatic();
-    let items: Vec<MenuItem> = std::iter::once(automatic)
-        .chain(i18n::LANGUAGES.iter().map(|l| l.native_name.into()))
-        .map(|text| MenuItem {
-            text,
-            ..Default::default()
-        })
-        .collect();
-    ui.app
-        .global::<Prefs>()
-        .set_languages(slint::ModelRc::new(slint::VecModel::from(items)));
-}
-
 /// A connected monitor for [`placement::fit`].
 fn describe(m: &MonitorHandle) -> placement::Monitor {
     let rect = |p: PhysicalPosition<i32>, s: winit::dpi::PhysicalSize<u32>| Rect {
@@ -3191,7 +3124,15 @@ impl App {
         while let Some(msg) = self.router.pop() {
             match msg {
                 Msg::Legacy(event) => self.legacy_event(event_loop, event),
-                msg => self.router.handle(msg, &mut self.features, &self.store),
+                msg => {
+                    let shared = features::Shared {
+                        ui: &mut self.ui,
+                        window: self.window.as_ref(),
+                        proxy: &self.proxy,
+                        stats: self.options.stats,
+                    };
+                    self.router.handle(msg, &mut self.features.bind(shared), &self.store);
+                }
             }
         }
     }
@@ -3272,19 +3213,14 @@ impl App {
                 // Go live again with the saved choices, the window left as it is (FR-033).
                 NoticeAction::RetryLive => self.go_live(crate::live::GoFrom::Panel),
             },
+            UserEvent::LanguageChanged => self.language_changed(),
             UserEvent::DismissNotice => {
                 self.notices.dismiss();
                 self.show_notice();
             }
             UserEvent::Setting(change) => match change {
-                SettingChange::Language(choice) => {
-                    self.store.update(|s| s.general.language = i18n::to_setting(choice));
-                    self.apply_language(i18n::resolve(choice, i18n::system_locale().as_deref()));
-                }
-                SettingChange::Theme(theme) => {
-                    self.store.update(|s| s.general.theme = theme);
-                    self.apply_theme();
-                }
+                SettingChange::Language(choice) => self.router.queue(appearance::Event::LanguagePicked(choice).into()),
+                SettingChange::Theme(theme) => self.router.queue(appearance::Event::ThemePicked(theme).into()),
                 SettingChange::StartFullscreen(on) => self.store.update(|s| s.general.start_fullscreen = on),
                 SettingChange::StreamingPort(port) => {
                     self.store.update(|s| s.streaming.port = port);
@@ -3426,7 +3362,6 @@ impl App {
                 }
             }
             UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
-            UserEvent::SystemTheme(theme) => self.system_theme_changed(theme.map(SystemTheme::from)),
             UserEvent::Monitor(event) => {
                 // A session the recording keeps opens again before the preview sees the device.
                 if let capture::MonitorEvent::Added(device) = &event {
@@ -3584,12 +3519,11 @@ impl ApplicationHandler<Msg> for App {
         let Some(window) = self.open_window(event_loop) else {
             return;
         };
-        self.system_theme = platform::theme::current(&window).map(SystemTheme::from);
-        log::info!("system theme {:?}", self.system_theme);
-        self.apply_theme();
+        let system = platform::theme::current(&window).map(SystemTheme::from);
+        self.dispatch(event_loop, appearance::Event::SystemTheme(system).into());
         let proxy = self.proxy.clone();
         platform::theme::watch(move |theme| {
-            let _ = proxy.send_event(UserEvent::SystemTheme(theme));
+            let _ = proxy.send_event(appearance::Event::SystemTheme(theme.map(SystemTheme::from)));
         });
         if let Some(size) = self.options.test_video {
             if let Err(err) = capture::test_source::available() {
@@ -3711,7 +3645,10 @@ impl ApplicationHandler<Msg> for App {
                     self.request_redraw();
                 }
             }
-            WindowEvent::ThemeChanged(theme) => self.system_theme_changed(Some(theme.into())),
+            WindowEvent::ThemeChanged(theme) => {
+                let system = Some(SystemTheme::from(theme));
+                self.dispatch(event_loop, appearance::Event::SystemTheme(system).into());
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.ui.set_scale(scale_factor as f32);
                 self.make_grab_cursors(event_loop, scale_factor);
