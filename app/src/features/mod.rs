@@ -5,6 +5,7 @@
 //! their events reach it as `Msg::Legacy`.
 
 pub mod appearance;
+pub mod tray;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -12,7 +13,7 @@ use std::time::Instant;
 use winit::window::Window;
 
 use crate::core::router::{Features, Turn};
-use crate::core::{Ctx, Facts, Msg, Proxy};
+use crate::core::{Ctx, Facts, Logic as _, Msg, Proxy};
 use crate::ui::Ui;
 
 /// What more than one executor uses, lent by `App` for one message (contracts/feature.md
@@ -23,7 +24,6 @@ pub struct Shared<'a> {
     /// The window, once open.
     pub window: Option<&'a Arc<Window>>,
     /// The way into the main loop, for answers that come later.
-    #[expect(dead_code, reason = "for the executors whose answers come later (plan step 3 on)")]
     pub proxy: &'a Proxy,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
@@ -43,14 +43,19 @@ impl Shared<'_> {
 pub struct All {
     appearance: appearance::Appearance,
     appearance_io: appearance::Io,
+    tray: tray::Tray,
+    tray_io: tray::Io,
 }
 
 impl All {
-    /// The features as the app starts, the interface just created.
-    pub fn new(ui: &Ui) -> Self {
+    /// The features as the app starts, the interface just created; `tray_available`: the system
+    /// has a tray.
+    pub fn new(ui: &Ui, tray_available: bool) -> Self {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
+            tray: tray::Tray::new(tray_available),
+            tray_io: tray::Io::default(),
         }
     }
 
@@ -77,7 +82,7 @@ impl Features for Bound<'_> {
     fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
         match msg {
             Msg::Tick | Msg::Quit => Some(Vec::new()),
-            Msg::Appearance(_) | Msg::Legacy(_) => None,
+            Msg::Appearance(_) | Msg::Tray(_) | Msg::Legacy(_) => None,
         }
     }
 
@@ -91,13 +96,22 @@ impl Features for Bound<'_> {
                 |command| all.appearance_io.run(command, shared),
                 Msg::Appearance,
             ),
+            Msg::Tray(event) => turn.step(
+                &mut all.tray,
+                event,
+                ctx,
+                |command| all.tray_io.run(command, shared),
+                Msg::Tray,
+            ),
             // `App::dispatch` hands these to today's code; none reaches the features.
             Msg::Legacy(event) => log::error!("router: {event:?} reached the features"),
             Msg::Tick | Msg::Quit => {}
         }
     }
 
-    fn publish(&self, _facts: &mut Facts) {}
+    fn publish(&self, facts: &mut Facts) {
+        self.all.tray.publish(facts);
+    }
 
     fn next_wake(&self) -> Option<Instant> {
         self.all.next_wake()

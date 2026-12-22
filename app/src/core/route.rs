@@ -3,14 +3,16 @@
 
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::appearance;
+use crate::features::{appearance, tray};
 
 /// The messages `note` becomes, in the order the listeners get them.
 pub fn route(note: Note) -> Vec<Msg> {
     match note {
-        // Every text Rust handed out is read again from the new catalog; the appearance hears it
-        // last, to end the switch's timing once everything shows the language (FR-022, FR-024).
+        // Every text Rust handed out is read again from the new catalog, the tray's first as before;
+        // the appearance hears it last, to end the switch's timing once everything shows the
+        // language (FR-022, FR-024).
         Note::LanguageChanged => vec![
+            Msg::Tray(tray::Event::LanguageChanged),
             Msg::Legacy(UserEvent::LanguageChanged),
             Msg::Appearance(appearance::Event::LanguageShown),
         ],
@@ -29,11 +31,12 @@ mod tests {
     }
 
     #[test]
-    fn a_language_change_reaches_the_appearance_last() {
+    fn a_language_change_reaches_the_tray_first_and_the_appearance_last() {
         let msgs = route(Note::LanguageChanged);
         assert!(matches!(
             msgs.as_slice(),
             [
+                Msg::Tray(tray::Event::LanguageChanged),
                 Msg::Legacy(UserEvent::LanguageChanged),
                 Msg::Appearance(appearance::Event::LanguageShown)
             ]

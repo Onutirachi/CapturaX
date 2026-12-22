@@ -22,7 +22,6 @@ use crate::features;
 use crate::features::appearance::logic::theme::{self, SystemTheme};
 use crate::features::appearance::{self, logic::i18n};
 use crate::frame::{self, Escape};
-use crate::icon;
 use crate::latency;
 use crate::notices::{EventNotice, Kind, NoticeAction, Notices};
 use crate::panel_common::Panel;
@@ -40,7 +39,7 @@ use crate::ui::{
 };
 use platform::autostart;
 use platform::snap::{self, ButtonRect, Snap, SnapEvent};
-use platform::tray::{self, Activity, Labels, Tray, TrayEvent};
+use platform::tray::{self, Activity, TrayEvent};
 
 use streamer::StreamingRow;
 
@@ -563,12 +562,6 @@ pub struct App {
     snapped_rect: Option<platform::Rect>,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
     instance: Option<platform::Serving>,
-    /// The tray icon, while Keep in tray is on and the desktop has a tray (FR-014a): closing the
-    /// window then hides it instead of quitting.
-    tray: Option<Tray>,
-    /// What the tray shows running (direct link FR-037).
-    activity: Activity,
-    tray_available: bool,
     /// The snap layouts flyout's hold on the window (FR-011, Windows 11) and the maximize button's
     /// rectangle it was last given.
     snap: Option<Snap>,
@@ -619,7 +612,7 @@ impl App {
         let screenshot_at = options.screenshot_every.map(|every| Instant::now() + every);
         let tray_available = tray::available();
         let backdrop = Backdrop::from(&store.get().preview);
-        let features = features::All::new(&ui);
+        let features = features::All::new(&ui, tray_available);
         ui.app.global::<Prefs>().set_tray_available(tray_available);
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
@@ -831,9 +824,6 @@ impl App {
             leave_fullscreen_at: None,
             snapped_rect: None,
             instance,
-            tray: None,
-            activity: Activity::Idle,
-            tray_available,
             snap: None,
             snap_button: None,
             sound,
@@ -851,46 +841,11 @@ impl App {
         }
     }
 
-    /// Shows or removes the tray icon to match Keep in tray (FR-014a). Called on the main thread
-    /// once the event loop runs (the Windows tray needs its message pump).
-    fn sync_tray(&mut self) {
-        let wanted = self.tray_available && self.store.get().general.keep_in_tray;
-        if wanted == self.tray.is_some() {
-            return;
-        }
-        if !wanted {
-            self.tray = None;
-            return;
-        }
-        let icons = Activity::ALL.map(icon::tray_icons);
-        let proxy = self.proxy.clone();
-        match tray::create(&icons, &self.tray_labels(), move |event| {
-            let _ = proxy.send_event(UserEvent::Tray(event));
-        }) {
-            Ok(tray) => {
-                // Keep in tray turned on during a recording or a live.
-                tray.set_activity(self.activity);
-                self.tray = Some(tray);
-            }
-            // Without the icon, closing quits: nothing would bring the window back.
-            Err(err) => log::warn!("tray: {err}"),
-        }
-    }
-
-    /// The tray's icon and its Record and Live items, and the taskbar button's icon, when what runs
-    /// changed (recording FR-037, FR-038; direct link FR-037).
+    /// The tray's icon and its Record and Live items, and the taskbar button's icon, follow what
+    /// runs (recording FR-037, FR-038; direct link FR-037): told to the tray.
     fn show_activity(&mut self) {
         let activity = Activity::new(self.recordings.machine.is_recording(), self.lives.machine.is_live());
-        if activity == self.activity {
-            return;
-        }
-        self.activity = activity;
-        if let Some(tray) = &self.tray {
-            tray.set_activity(activity);
-        }
-        if let (Some(window), Some(icon)) = (&self.window, icon::taskbar_icon(activity)) {
-            platform::taskbar::set_taskbar_icon(window, icon);
-        }
+        self.router.queue(features::tray::Event::Activity(activity).into());
     }
 
     /// Starts the device monitor: its events reach the main thread as [`UserEvent::Monitor`].
@@ -2074,23 +2029,10 @@ impl App {
         }
     }
 
-    fn tray_labels(&self) -> Labels {
-        let texts = Texts::get(&self.ui.app);
-        Labels {
-            title: texts.get_app_name().into(),
-            open: texts.get_tray_open().into(),
-            quit: texts.get_tray_quit().into(),
-            record: texts.get_tray_record().into(),
-            stop_recording: texts.get_tray_stop_recording().into(),
-            live: texts.get_tray_live().into(),
-            stop_live: texts.get_tray_stop_live().into(),
-        }
-    }
-
     /// Closing the window: hidden in the tray while there is one, else the app quits (FR-014,
     /// FR-014a). Hidden, the video thread stops presenting.
     fn close(&mut self) {
-        let (Some(window), Some(_)) = (self.window.clone(), &self.tray) else {
+        let (Some(window), true) = (self.window.clone(), self.router.facts().tray_shown) else {
             // A recording is finished first (recording T020).
             self.quit();
             return;
@@ -2177,9 +2119,6 @@ impl App {
     /// Rust handed out are read again from the new catalog (tray menu, hotkeys, menus, the notices
     /// on screen, the preview's state), within this main loop turn.
     fn language_changed(&mut self) {
-        if let Some(tray) = &self.tray {
-            tray.set_labels(&self.tray_labels());
-        }
         if let Some(hotkeys) = &mut self.hotkeys {
             let texts = Texts::get(&self.ui.app);
             hotkeys.register(|action| hotkey_description(&texts, action));
@@ -3117,10 +3056,15 @@ fn on_screen(window: &Window) -> bool {
 }
 
 impl App {
-    /// Queues `msg` and drains the queue: a moved feature's message goes to the router, an
-    /// unmoved one to today's handling, in the queue's order (FR-008).
+    /// Queues `msg` and drains the queue.
     fn dispatch(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {
         self.router.queue(msg);
+        self.drain(event_loop);
+    }
+
+    /// Handles every queued message: a moved feature's goes to the router, an unmoved one to
+    /// today's handling, in the queue's order (FR-008).
+    fn drain(&mut self, event_loop: &ActiveEventLoop) {
         while let Some(msg) = self.router.pop() {
             match msg {
                 Msg::Legacy(event) => self.legacy_event(event_loop, event),
@@ -3304,10 +3248,7 @@ impl App {
                     self.show_stream_quality();
                     self.access_ui(access::AccessUi::Shown);
                 }
-                SettingChange::KeepInTray(on) => {
-                    self.store.update(|s| s.general.keep_in_tray = on);
-                    self.sync_tray();
-                }
+                SettingChange::KeepInTray(on) => self.router.queue(features::tray::Event::KeepInTrayPicked(on).into()),
                 // The system's autostart entry holds it, not the settings file (FR-014b).
                 SettingChange::StartWithSystem(on) => {
                     let set = autostart::executable().and_then(|exe| autostart::set(on, &exe));
@@ -3570,10 +3511,10 @@ impl ApplicationHandler<Msg> for App {
         }
         self.window = Some(window.clone());
         self.start_hotkeys();
-        self.sync_tray();
+        self.dispatch(event_loop, features::tray::Event::Started.into());
         // Started by the system with Keep in tray on: only the tray icon, whatever Start in
         // fullscreen says (FR-014b). Without a tray the window opens as usual.
-        if self.options.autostart && self.tray.is_some() {
+        if self.options.autostart && self.router.facts().tray_shown {
             if let Some(video) = &self.video {
                 video.set_visible(false);
             }
@@ -3777,9 +3718,6 @@ impl ApplicationHandler<Msg> for App {
             self.dispatch(event_loop, Msg::Tick);
         }
         let mut wake = self.ui.next_timer();
-        if let Some(at) = self.features.next_wake() {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
         if animating || !due {
             let next = (self.last_ui + self.refresh).max(Instant::now() + Duration::from_millis(1));
             wake = Some(wake.map_or(next, |w| w.min(next)));
@@ -3863,6 +3801,12 @@ impl ApplicationHandler<Msg> for App {
         if let Some(at) = self.access_wake() {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
+        // What was queued outside a drain (window events, the timers above) is handled before the
+        // loop waits, and the features' wake times read after it.
+        self.drain(event_loop);
+        if let Some(at) = self.features.next_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
         // Quit once the recording's file is finished and the live has ended.
         if self.recordings.quit && self.lives.quit {
             event_loop.exit();
@@ -3888,7 +3832,7 @@ impl ApplicationHandler<Msg> for App {
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
         // Quit sequence (FR-014): the session and the test video stop first so no frame arrives
         // during the stop, then the audio session (at most 1 s, research R9) and the device
         // monitor; the video thread holds the surface, so it stops while the window still exists;
@@ -3920,7 +3864,7 @@ impl ApplicationHandler<Msg> for App {
         self.store.flush();
         // Releasing the name before the window is destroyed lets a start during the rest of the
         // quit become the new instance.
-        self.tray = None;
+        self.dispatch(event_loop, features::tray::Event::Exiting.into());
         self.instance = None;
         self.snap = None;
         self.window = None;

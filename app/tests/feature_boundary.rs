@@ -35,9 +35,12 @@ const DENIED: &[&str] = &[
     "super::ui",
 ];
 
-/// The `platform` data types a logic may name (`platform::<name>`), each with why: plain data that
-/// does no input or output. Added as features move in.
-const PLATFORM_DATA: &[(&str, &str)] = &[];
+/// The `platform` data types a logic may name (`platform::<path>`, the whole path), each with why:
+/// plain data that does no input or output. Added as features move in.
+const PLATFORM_DATA: &[(&str, &str)] = &[(
+    "tray::Activity",
+    "what runs (idle, recording, live, both): an enum the tray and the taskbar button show",
+)];
 
 /// The fields `App` may hold. The router's own (the window, the video thread, the shared services,
 /// the features, the executors, the queue, the facts, the store), and until plan step 11 the fields
@@ -108,9 +111,6 @@ const APP_FIELDS: &[&str] = &[
     "leave_fullscreen_at",
     "snapped_rect",
     "instance",
-    "tray",
-    "activity",
-    "tray_available",
     "snap",
     "snap_button",
     "focused",
@@ -203,8 +203,8 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Every denied name in `code`, as `(line, name)`. `platform::<x>` passes when `x` (or every name
-/// of a `platform::{..}` group) is in [`PLATFORM_DATA`].
+/// Every denied name in `code`, as `(line, name)`. `platform::<path>` passes when the path (or
+/// every path of a `platform::{..}` group) is in [`PLATFORM_DATA`].
 fn denied_names(code: &str, allowed_platform: &[&str]) -> Vec<(usize, String)> {
     let mut found = Vec::new();
     for name in DENIED {
@@ -238,26 +238,22 @@ fn denied_names(code: &str, allowed_platform: &[&str]) -> Vec<(usize, String)> {
     found
 }
 
-/// The names after `platform::`: one path segment, or every name of a `{..}` group.
+/// The paths after `platform::`: the whole path (`tray::Activity`), or every path of a `{..}`
+/// group. A nested group (`tray::{..}`) gives a path ending in `::`, which no entry allows.
 fn platform_names(rest: &str) -> Vec<&str> {
+    let path = |text: &str| -> usize { text.find(|c: char| !is_word(c) && c != ':').unwrap_or(text.len()) };
     if let Some(group) = rest.strip_prefix('{') {
         let group = group.split('}').next().unwrap_or("");
         group
             .split(',')
             .map(|item| {
-                item.trim()
-                    .split("::")
-                    .next()
-                    .unwrap_or("")
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
+                let item = item.trim();
+                &item[..path(item)]
             })
             .filter(|name| !name.is_empty())
             .collect()
     } else {
-        let end = rest.find(|c: char| !is_word(c)).unwrap_or(rest.len());
-        vec![&rest[..end]]
+        vec![&rest[..path(rest)]]
     }
 }
 
@@ -429,7 +425,14 @@ mod tests {
             (6, "Instant::now".to_string())
         ]
     );
-    assert_eq!(denied_names(&code, &["Rect", "tray"]).len(), 2);
+    assert_eq!(denied_names(&code, &["Rect", "tray::TrayEvent"]).len(), 2);
+    // A whole path only: the module alone does not allow its types, nor a type its module.
+    assert_eq!(denied_names(&code, &["Rect", "tray"]).len(), 3);
+    assert_eq!(
+        denied_names("use platform::tray::create;", &["tray::Activity"]).len(),
+        1
+    );
+    assert!(denied_names("use platform::tray::Activity;", &["tray::Activity"]).is_empty());
 }
 
 #[test]

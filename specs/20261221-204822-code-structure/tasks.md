@@ -81,7 +81,7 @@ the boundary test passes with a shorter `App` field list after each task.
 - [x] T010 [P] [US2] `appearance` in `app/src/features/appearance/`: `apply_language`,
   `apply_theme`, `system_theme_changed` from `app/src/app.rs`, `app/src/theme.rs`,
   `app/src/i18n.rs`; publishes language and theme in effect; `Note::LanguageChanged`
-- [ ] T011 [P] [US2] `tray` in `app/src/features/tray/`: `sync_tray`, `show_activity`,
+- [x] T011 [P] [US2] `tray` in `app/src/features/tray/`: `sync_tray`, `show_activity`,
   `tray_labels` from `app/src/app.rs`; reads recording, live and language facts
 - [ ] T012 [US3] `power` in `app/src/features/power/` (R9): one rule, the union of today's two
   (a device plays in a visible window, a viewed source included, or a recording or a live runs),

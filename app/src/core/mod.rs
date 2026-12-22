@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::appearance;
+use crate::features::{appearance, tray};
 
 pub mod proxy;
 pub mod route;
@@ -102,6 +102,8 @@ impl Os {
 /// feature's [`Logic::publish`]. A field is added only with a reader that needs it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Facts {
+    /// The tray icon shows: closing the window hides it there (tray; read by the window).
+    pub tray_shown: bool,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -126,6 +128,7 @@ pub enum Msg {
     /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
     Quit,
     Appearance(appearance::Event),
+    Tray(tray::Event),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
     Legacy(UserEvent),
 }
@@ -139,5 +142,11 @@ impl From<UserEvent> for Msg {
 impl From<appearance::Event> for Msg {
     fn from(event: appearance::Event) -> Self {
         Self::Appearance(event)
+    }
+}
+
+impl From<tray::Event> for Msg {
+    fn from(event: tray::Event) -> Self {
+        Self::Tray(event)
     }
 }
