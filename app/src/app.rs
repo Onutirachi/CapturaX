@@ -8,14 +8,17 @@ use slint::{ComponentHandle, Global};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, NamedKey};
 use winit::monitor::MonitorHandle;
 use winit::window::{CursorIcon, Fullscreen, ResizeDirection, Window, WindowId};
 
 use crate::bubbles;
 use crate::cli::StartupOptions;
+use crate::core::router::{Features as _, Router};
+use crate::core::{Msg, Proxy, route};
 use crate::cursor::GrabCursors;
+use crate::features;
 use crate::frame::{self, Escape};
 use crate::i18n;
 use crate::icon;
@@ -603,7 +606,11 @@ pub struct App {
     cards: source_cards::Cards,
     /// The Record and Stream panels' Screen or window tabs (recording T042, direct link T047; Linux).
     portals: source_portal::Portals,
-    proxy: EventLoopProxy<UserEvent>,
+    /// The queue every message goes through (FR-008).
+    router: Router<Msg>,
+    /// The features that have moved out of `App`, with their executors.
+    features: features::All,
+    proxy: Proxy,
     pub exit_code: i32,
 }
 
@@ -613,7 +620,7 @@ impl App {
         process_start: Instant,
         store: settings::Store,
         ui: Ui,
-        proxy: EventLoopProxy<UserEvent>,
+        proxy: Proxy,
         instance: Option<platform::Serving>,
     ) -> Self {
         let state = ui.app.global::<WindowState>();
@@ -847,6 +854,8 @@ impl App {
             access: Default::default(),
             cards: Default::default(),
             portals: Default::default(),
+            router: Router::new(route::route),
+            features: features::All::default(),
             proxy: sender,
             exit_code: 0,
         }
@@ -3174,96 +3183,21 @@ fn on_screen(window: &Window) -> bool {
     window.is_visible() != Some(false) && window.is_minimized() != Some(true)
 }
 
-impl ApplicationHandler<UserEvent> for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
-        }
-        let Some(window) = self.open_window(event_loop) else {
-            return;
-        };
-        self.system_theme = platform::theme::current(&window).map(SystemTheme::from);
-        log::info!("system theme {:?}", self.system_theme);
-        self.apply_theme();
-        let proxy = self.proxy.clone();
-        platform::theme::watch(move |theme| {
-            let _ = proxy.send_event(UserEvent::SystemTheme(theme));
-        });
-        if let Some(size) = self.options.test_video {
-            if let Err(err) = capture::test_source::available() {
-                let err = format!("test video unavailable: {err}");
-                log::error!("{err}");
-                eprintln!("{err}");
-                self.exit_code = EXIT_NO_TEST_VIDEO;
-                event_loop.exit();
-                return;
-            }
-            // Through the capture crate in NV12, like a device (contracts/cli.md); no device is
-            // opened.
-            // The GPU request only for comparison runs (contracts/platform.md).
-            self.set_preview_feed(Some(crate::render::Feed {
-                session: 0,
-                fps: f64::from(size.fps),
-                gpu_performance: self.options.stats,
-            }));
-            let inbox = self.inbox.clone();
-            let session = capture::Session::test_video(
-                size.width,
-                size.height,
-                size.fps,
-                0,
-                move |frame| inbox.send_frame(frame),
-                |event| log::info!("test video: {event:?}"),
-            );
-            // Paces `videotestsrc` evenly on Windows (app shell research R9).
-            self.test_video = Some((session, platform::precise_timers()));
-        } else {
-            self.start_monitor();
-            // After the video monitor (plan "Startup and quit").
-            if let Some(sound) = &mut self.sound {
-                sound.start();
+impl App {
+    /// Queues `msg` and drains the queue: a moved feature's message goes to the router, an
+    /// unmoved one to today's handling, in the queue's order (FR-008).
+    fn dispatch(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {
+        self.router.queue(msg);
+        while let Some(msg) = self.router.pop() {
+            match msg {
+                Msg::Legacy(event) => self.legacy_event(event_loop, event),
+                msg => self.router.handle(msg, &mut self.features, &self.store),
             }
         }
-        // The test video plays at once; a preview hidden by the user shows its state at once
-        // (preview extras FR-011); else the video area waits as when opening until the monitor's
-        // first list (main.slint's initial state).
-        if self.test_video.is_some() {
-            self.ui.app.set_preview_state("playing".into());
-        } else if self.preview.preview_hidden() {
-            self.show_preview_state();
-        }
-        self.window = Some(window.clone());
-        self.start_hotkeys();
-        self.sync_tray();
-        // Started by the system with Keep in tray on: only the tray icon, whatever Start in
-        // fullscreen says (FR-014b). Without a tray the window opens as usual.
-        if self.options.autostart && self.tray.is_some() {
-            if let Some(video) = &self.video {
-                video.set_visible(false);
-            }
-            // No device opens until the window is shown.
-            self.preview_event(preview::Event::Hidden);
-            log::info!("started hidden in the tray");
-            return;
-        }
-        // The start mode (FR-012a): fullscreen on the monitor the window was placed on; leaving it
-        // returns to that placement. The command line's choice is not saved.
-        if self
-            .options
-            .starts_fullscreen(self.store.get().general.start_fullscreen)
-        {
-            self.set_fullscreen(&window, true);
-        }
-        self.update_ui();
-        window.set_visible(true);
-        self.update_shown();
-        log::info!(
-            "window shown {:.0} ms after start",
-            self.process_start.elapsed().as_secs_f64() * 1e3
-        );
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+    /// Today's handling of an event whose code has not moved into a feature yet.
+    fn legacy_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         // Slint starts an animation at its clock's time when a property changes, and the clock
         // moves only when timers are updated: after the app was idle it is old, so a change made
         // here would start an animation already partly or fully over. Move it to now first.
@@ -3640,6 +3574,100 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
     }
+}
+
+impl ApplicationHandler<Msg> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let Some(window) = self.open_window(event_loop) else {
+            return;
+        };
+        self.system_theme = platform::theme::current(&window).map(SystemTheme::from);
+        log::info!("system theme {:?}", self.system_theme);
+        self.apply_theme();
+        let proxy = self.proxy.clone();
+        platform::theme::watch(move |theme| {
+            let _ = proxy.send_event(UserEvent::SystemTheme(theme));
+        });
+        if let Some(size) = self.options.test_video {
+            if let Err(err) = capture::test_source::available() {
+                let err = format!("test video unavailable: {err}");
+                log::error!("{err}");
+                eprintln!("{err}");
+                self.exit_code = EXIT_NO_TEST_VIDEO;
+                event_loop.exit();
+                return;
+            }
+            // Through the capture crate in NV12, like a device (contracts/cli.md); no device is
+            // opened.
+            // The GPU request only for comparison runs (contracts/platform.md).
+            self.set_preview_feed(Some(crate::render::Feed {
+                session: 0,
+                fps: f64::from(size.fps),
+                gpu_performance: self.options.stats,
+            }));
+            let inbox = self.inbox.clone();
+            let session = capture::Session::test_video(
+                size.width,
+                size.height,
+                size.fps,
+                0,
+                move |frame| inbox.send_frame(frame),
+                |event| log::info!("test video: {event:?}"),
+            );
+            // Paces `videotestsrc` evenly on Windows (app shell research R9).
+            self.test_video = Some((session, platform::precise_timers()));
+        } else {
+            self.start_monitor();
+            // After the video monitor (plan "Startup and quit").
+            if let Some(sound) = &mut self.sound {
+                sound.start();
+            }
+        }
+        // The test video plays at once; a preview hidden by the user shows its state at once
+        // (preview extras FR-011); else the video area waits as when opening until the monitor's
+        // first list (main.slint's initial state).
+        if self.test_video.is_some() {
+            self.ui.app.set_preview_state("playing".into());
+        } else if self.preview.preview_hidden() {
+            self.show_preview_state();
+        }
+        self.window = Some(window.clone());
+        self.start_hotkeys();
+        self.sync_tray();
+        // Started by the system with Keep in tray on: only the tray icon, whatever Start in
+        // fullscreen says (FR-014b). Without a tray the window opens as usual.
+        if self.options.autostart && self.tray.is_some() {
+            if let Some(video) = &self.video {
+                video.set_visible(false);
+            }
+            // No device opens until the window is shown.
+            self.preview_event(preview::Event::Hidden);
+            log::info!("started hidden in the tray");
+            return;
+        }
+        // The start mode (FR-012a): fullscreen on the monitor the window was placed on; leaving it
+        // returns to that placement. The command line's choice is not saved.
+        if self
+            .options
+            .starts_fullscreen(self.store.get().general.start_fullscreen)
+        {
+            self.set_fullscreen(&window, true);
+        }
+        self.update_ui();
+        window.set_visible(true);
+        self.update_shown();
+        log::info!(
+            "window shown {:.0} ms after start",
+            self.process_start.elapsed().as_secs_f64() * 1e3
+        );
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {
+        self.dispatch(event_loop, msg);
+    }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         // Slint starts an animation at its clock's time when a property changes, and the clock
@@ -3807,7 +3835,14 @@ impl ApplicationHandler<UserEvent> for App {
         {
             self.apply_fullscreen(&w, false);
         }
+        // The features whose wake time came get their tick (FR-007).
+        if self.features.next_wake().is_some_and(|at| Instant::now() >= at) {
+            self.dispatch(event_loop, Msg::Tick);
+        }
         let mut wake = self.ui.next_timer();
+        if let Some(at) = self.features.next_wake() {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
         if animating || !due {
             let next = (self.last_ui + self.refresh).max(Instant::now() + Duration::from_millis(1));
             wake = Some(wake.map_or(next, |w| w.min(next)));

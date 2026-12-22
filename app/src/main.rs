@@ -4,7 +4,13 @@ mod app;
 mod audio;
 mod bubbles;
 mod cli;
+#[expect(
+    dead_code,
+    reason = "the contract's parts are used as features move in (code structure plan steps 3 to 11)"
+)]
+mod core;
 mod cursor;
+mod features;
 mod frame;
 mod hotkeys;
 mod i18n;
@@ -239,11 +245,11 @@ fn start(
     notices: Vec<notices::Notice>,
 ) -> anyhow::Result<i32> {
     let ui = ui::Ui::new(language)?;
-    let event_loop = EventLoop::<app::UserEvent>::with_user_event().build()?;
+    let event_loop = EventLoop::<core::Msg>::with_user_event().build()?;
     // Before any window: on Windows it sets the app id the toasts are shown under (research R15).
     // A system notification's button reaches the main loop with the notice's tag.
     let icon = icon::at_least(64);
-    let proxy = event_loop.create_proxy();
+    let proxy = core::Proxy::new(event_loop.create_proxy());
     platform::init_notifications(
         platform::NoticeIcon {
             size: icon.size,
@@ -256,7 +262,7 @@ fn start(
     // The listener thread hands `show` to the main loop and answers whether the platform lets the
     // window come to the front.
     let instance = instance.and_then(|listener| {
-        let proxy = event_loop.create_proxy();
+        let proxy = core::Proxy::new(event_loop.create_proxy());
         listener
             .serve(move || {
                 let _ = proxy.send_event(app::UserEvent::ShowWindow);
@@ -265,7 +271,14 @@ fn start(
             .inspect_err(|err| ::log::warn!("single instance: cannot listen: {err}"))
             .ok()
     });
-    let mut app = app::App::new(options, process_start, store, ui, event_loop.create_proxy(), instance);
+    let mut app = app::App::new(
+        options,
+        process_start,
+        store,
+        ui,
+        core::Proxy::new(event_loop.create_proxy()),
+        instance,
+    );
     for notice in notices {
         app.notify(notice);
     }

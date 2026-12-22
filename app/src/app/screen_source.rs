@@ -37,7 +37,6 @@ use std::time::{Duration, Instant};
 use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::screencast::{Cast, CastEvent, CastKind, ScreenCast};
 use record::pipeline::{InputMemory, Recorder, VideoInput};
-use winit::event_loop::EventLoopProxy;
 
 use super::device_source::{Prepared, TAP_DEPTH};
 use super::screen_sessions::{OnBuffer, ScreenSessions};
@@ -288,7 +287,7 @@ impl HeldScreen {
 
     /// Opens the portal's session (closing the one open) at the held size and rate, numbered
     /// `number`.
-    fn open_portal(&mut self, number: u64, proxy: &EventLoopProxy<UserEvent>) {
+    fn open_portal(&mut self, number: u64, proxy: &crate::core::Proxy) {
         if let Some(open) = self.open.take() {
             open.close();
         }
@@ -338,7 +337,7 @@ impl HeldScreen {
 
     /// Reads the portal's stream `cast`: the size it gives (a window's comes from its stream:
     /// `Playing` resizes once), and the session opened on it.
-    fn stream_from(&mut self, cast: Cast, number: u64, proxy: &EventLoopProxy<UserEvent>) {
+    fn stream_from(&mut self, cast: Cast, number: u64, proxy: &crate::core::Proxy) {
         self.name = recording::cast_name(cast.kind, &cast.name);
         if cast.width > 0 && cast.height > 0 {
             let video = recording::screen_video(cast.width, cast.height, self.fps, self.memory);

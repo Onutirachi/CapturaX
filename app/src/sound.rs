@@ -23,7 +23,6 @@ use platform::audio::{
     Capture, CaptureEvent, CaptureSamples, CaptureTarget, Format, Monitor, Samples, Session, SessionEvent,
     SessionRequest, Side,
 };
-use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
 use crate::audio::{AudioController, Command, Event, VideoDevice};
@@ -336,12 +335,12 @@ pub struct Sound {
     /// device: only the quit waits for them).
     apps: HashMap<TapId, AppsCapture>,
     apps_closing: Vec<Closing>,
-    proxy: EventLoopProxy<UserEvent>,
+    proxy: crate::core::Proxy,
 }
 
 impl Sound {
     /// `stats`: print the `--stats` lines.
-    pub fn new(proxy: EventLoopProxy<UserEvent>, stats: bool) -> Self {
+    pub fn new(proxy: crate::core::Proxy, stats: bool) -> Self {
         Self {
             controller: AudioController::new(),
             monitor: None,

@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::capture::{GpuCapture, GpuTarget};
-use winit::event_loop::EventLoopProxy;
 
 use super::UserEvent;
 use super::device_source::TAP_DEPTH;
@@ -38,12 +37,12 @@ pub struct Opened {
 }
 
 pub struct ScreenSessions {
-    proxy: EventLoopProxy<UserEvent>,
+    proxy: crate::core::Proxy,
     numbers: Numbers,
 }
 
 impl ScreenSessions {
-    pub fn new(proxy: EventLoopProxy<UserEvent>, numbers: Numbers) -> Self {
+    pub fn new(proxy: crate::core::Proxy, numbers: Numbers) -> Self {
         Self { proxy, numbers }
     }
 }

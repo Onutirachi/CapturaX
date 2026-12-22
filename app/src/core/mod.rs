@@ -1,0 +1,133 @@
+//! The contract every feature follows and what flows between the features and the router (code
+//! structure FR-003, FR-008, FR-011; contracts/feature.md, data-model.md).
+//!
+//! A feature's logic decides: [`Logic::handle`] takes an event and a [`Ctx`] and returns what to
+//! do as [`Out`] values, reading nothing else and doing no input or output, so it is tested
+//! without a window, a device or a clock. Its executor does the input and output; its interface
+//! only turns callbacks into messages. The [`router`] queues the messages, hands each to its
+//! feature and carries out what it returns, in order.
+
+use std::time::{Instant, SystemTime};
+
+use settings::Settings;
+
+use crate::app::UserEvent;
+
+pub mod proxy;
+pub mod route;
+pub mod router;
+
+pub use proxy::Proxy;
+
+/// A feature's decisions: its state, what it does on each event, when it needs a [`Msg::Tick`],
+/// what it tells others through [`Facts`], and whether the app may exit.
+pub trait Logic {
+    type Event;
+    type Command;
+    type Edit: Apply;
+
+    /// Decides. Pure: reads only `ctx`, changes only `self`.
+    fn handle(&mut self, event: Self::Event, ctx: &Ctx) -> Vec<Out<Self::Command, Self::Edit>>;
+
+    /// The next time this feature needs a `Tick`; `None` when it waits for nothing.
+    fn next_wake(&self) -> Option<Instant> {
+        None
+    }
+
+    /// Writes this feature's part of the facts other features may read.
+    fn publish(&self, _facts: &mut Facts) {}
+
+    /// Whether the app may exit now (after the feature's `Quit` was handled). Default: yes.
+    fn quit_ready(&self) -> bool {
+        true
+    }
+}
+
+/// A settings change as data, applied by the router (FR-006). Pure, tested in the logic.
+pub trait Apply {
+    fn apply(&self, settings: &mut Settings);
+}
+
+/// No settings change: the `Edit` of a feature that saves nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoEdit {}
+
+impl Apply for NoEdit {
+    fn apply(&self, _settings: &mut Settings) {
+        match *self {}
+    }
+}
+
+/// What [`Logic::handle`] returns, carried out in order by the router.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Out<C, E> {
+    /// For the feature's own executor.
+    Do(C),
+    /// A settings edit, applied at once: before the next `Out` and the next event.
+    Save(E),
+    /// For other features, through the routing table ([`route::route`]).
+    Tell(Note),
+}
+
+/// What [`Logic::handle`] may read.
+#[derive(Debug, Clone, Copy)]
+pub struct Ctx<'a> {
+    /// The event's time, taken by the router.
+    pub now: Instant,
+    /// The wall clock, only where a wall-clock gap is the decision (sleep detection).
+    pub wall: SystemTime,
+    pub settings: &'a Settings,
+    pub facts: &'a Facts,
+    pub os: Os,
+}
+
+/// The system the app runs on, so a logic's Windows and Linux branches both run in tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Windows,
+    Linux,
+}
+
+impl Os {
+    /// The system this build runs on.
+    pub const CURRENT: Self = if platform::IS_WINDOWS {
+        Self::Windows
+    } else {
+        Self::Linux
+    };
+}
+
+/// What features may read of each other, rebuilt by the router after each `handle` from every
+/// feature's [`Logic::publish`]. A field is added only with a reader that needs it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Facts {
+    /// A value the router's tests publish and read.
+    #[cfg(test)]
+    pub probe: u32,
+}
+
+/// A message from one feature to the others, named for what happened, not for who listens. The
+/// routing table ([`route::route`]) turns it into the listeners' events, in a fixed order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Note {
+    /// A note the router's tests send.
+    #[cfg(test)]
+    Probe(u32),
+}
+
+/// What the router queues: one feature's event, or a message for every feature.
+#[derive(Debug)]
+pub enum Msg {
+    /// For every feature whose [`Logic::next_wake`] came, in a fixed order.
+    Tick,
+    /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
+    Quit,
+    /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
+    Legacy(UserEvent),
+}
+
+impl From<UserEvent> for Msg {
+    fn from(event: UserEvent) -> Self {
+        Self::Legacy(event)
+    }
+}

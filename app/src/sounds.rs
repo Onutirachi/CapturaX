@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 use ::audio::resample;
 use ::audio::sound::{self, Decoded, Prepared, Sound as Effect, Voice};
 use platform::audio::{Session, SessionEvent, SessionRequest};
-use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
 use crate::sound::{Closed, Closing, ClosingKind, Feed};
@@ -381,7 +380,7 @@ pub struct Sounds {
     /// The sound of the play the router holds; a new play replaces it, as in the router.
     pending: Option<Effect>,
     own: Option<OwnSession>,
-    proxy: EventLoopProxy<UserEvent>,
+    proxy: crate::core::Proxy,
 }
 
 /// A decoded sound's length.
@@ -391,7 +390,7 @@ fn length(decoded: &Decoded) -> Duration {
 }
 
 impl Sounds {
-    pub fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
+    pub fn new(proxy: crate::core::Proxy) -> Self {
         let loaded: Vec<Loaded> = FILES
             .iter()
             .filter_map(|&(effect, bytes)| match sound::decode(bytes) {

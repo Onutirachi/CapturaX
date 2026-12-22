@@ -46,16 +46,16 @@ moves onto. Blocks every later phase.
   `rust.unreachable_pub = "warn"`, `clippy.allow_attributes_without_reason = "warn"`; turn the
   `pub` items used only inside their crate into `pub(crate)` (hygiene.md list, 124 items) and give
   every remaining `allow` a `reason`
-- [ ] T006 Contract types in `app/src/core/mod.rs`: `Logic` (with defaults for `next_wake`,
+- [x] T006 Contract types in `app/src/core/mod.rs`: `Logic` (with defaults for `next_wake`,
   `publish`, `quit_ready`), `Out::{Do, Save, Tell}`, `Ctx { now, wall, settings, facts, os }`,
   `Os`, `Facts` (empty fields, grown per reader), `Note` (empty), `Msg` with `Tick`, `Quit` and a
   `Legacy(UserEvent)` variant for unmoved code
-- [ ] T007 Router in `app/src/core/router.rs` and `app/src/core/route.rs`: one FIFO queue drained
+- [x] T007 Router in `app/src/core/router.rs` and `app/src/core/route.rs`: one FIFO queue drained
   after each input, `Save` applied before the next `Out`, facts rebuilt after each `handle`,
   earliest `next_wake` → `ControlFlow::WaitUntil` and `Tick` to the features due, debug loop guard
   at 10 000 messages naming the last notes, `route(note) -> Vec<Msg>` pure; tests with two fake
   features for each guarantee of contracts/feature.md "Router"
-- [ ] T008 `App` owns the router in `app/src/app.rs`: the winit proxy carries `Msg`,
+- [x] T008 `App` owns the router in `app/src/app.rs`: the winit proxy carries `Msg`,
   `user_event` drains the queue, `Msg::Legacy` goes to today's `UserEvent` match unchanged;
   `about_to_wait` takes the router's wake time with the old ones
 - [ ] T009 [US4] `app/tests/feature_boundary.rs` (in the manner of `app/tests/platform_boundary.rs`):
