@@ -58,7 +58,7 @@ moves onto. Blocks every later phase.
 - [x] T008 `App` owns the router in `app/src/app.rs`: the winit proxy carries `Msg`,
   `user_event` drains the queue, `Msg::Legacy` goes to today's `UserEvent` match unchanged;
   `about_to_wait` takes the router's wake time with the old ones
-- [ ] T009 [US4] `app/tests/feature_boundary.rs` (in the manner of `app/tests/platform_boundary.rs`):
+- [x] T009 [US4] `app/tests/feature_boundary.rs` (in the manner of `app/tests/platform_boundary.rs`):
   the deny list for `features/*/logic.rs` and `logic/*.rs` outside `tests.rs` (`slint`, `winit`,
   `platform::` except the allow-listed data types, `std::thread`, `std::fs`, `std::net`,
   `std::process`, `Instant::now`, `SystemTime::now`, `gstreamer`/`gst::`, `capture::Monitor`,
