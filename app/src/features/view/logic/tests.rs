@@ -1,0 +1,323 @@
+use std::time::{Instant, SystemTime};
+
+use settings::Settings;
+
+use super::*;
+use crate::core::Os;
+
+fn viewed(shows: Shows) -> Viewed {
+    Viewed {
+        number: 7,
+        width: 2560,
+        height: 1440,
+        fps: 165,
+        name: "LG ULTRAGEAR".into(),
+        shows,
+    }
+}
+
+const PREVIEW: Feed = Feed {
+    session: 1,
+    fps: 60.0,
+    gpu_performance: false,
+};
+
+fn viewed_feed() -> Feed {
+    Feed {
+        session: 7,
+        fps: 165.0,
+        gpu_performance: true,
+    }
+}
+
+/// The recording records a screen; the live, when `live`, streams a device the toolbar does not
+/// show.
+fn sources(live: bool) -> Sources {
+    Sources {
+        recording: Held {
+            running: true,
+            screen: true,
+            device: None,
+            viewed: Some(viewed(Shows::Video)),
+        },
+        live: Held {
+            running: live,
+            screen: false,
+            device: Some("cam".into()),
+            viewed: Some(Viewed {
+                number: 9,
+                width: 1280,
+                height: 720,
+                fps: 30,
+                name: "C920".into(),
+                shows: Shows::Video,
+            }),
+        },
+        recording_continues: false,
+    }
+}
+
+struct Run {
+    view: View,
+    settings: Settings,
+    facts: Facts,
+}
+
+impl Run {
+    fn new() -> Self {
+        Self {
+            view: View::default(),
+            settings: Settings::default(),
+            facts: Facts::default(),
+        }
+    }
+
+    /// Handles `event` and publishes, as the router does.
+    fn handle(&mut self, event: Event) -> Outs {
+        let ctx = Ctx {
+            now: Instant::now(),
+            wall: SystemTime::now(),
+            settings: &self.settings,
+            facts: &self.facts,
+            os: Os::Windows,
+        };
+        let outs = self.view.handle(event, &ctx);
+        self.view.publish(&mut self.facts);
+        outs
+    }
+}
+
+fn commands(outs: &Outs) -> Vec<&Command> {
+    outs.iter()
+        .filter_map(|out| match out {
+            Out::Do(command) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+fn notes(outs: &Outs) -> Vec<&Note> {
+    outs.iter()
+        .filter_map(|out| match out {
+            Out::Tell(note) => Some(note),
+            _ => None,
+        })
+        .collect()
+}
+
+fn controls(outs: &Outs) -> Controls {
+    commands(outs)
+        .into_iter()
+        .find_map(|c| match c {
+            Command::ShowControls(controls) => Some(controls.clone()),
+            _ => None,
+        })
+        .expect("controls shown")
+}
+
+fn state(outs: &Outs) -> State {
+    commands(outs)
+        .into_iter()
+        .find_map(|c| match c {
+            Command::ShowState(state) => Some(state.clone()),
+            _ => None,
+        })
+        .expect("state shown")
+}
+
+#[test]
+fn only_video_feeds_the_video_thread() {
+    assert_eq!(viewed(Shows::Video).feed(), Some(viewed_feed()));
+    assert_eq!(viewed(Shows::Minimized).feed(), None);
+    assert_eq!(viewed(Shows::Missing).feed(), None);
+}
+
+#[test]
+fn the_viewed_mode_is_its_size_and_rate_once_known() {
+    let mode = viewed(Shows::Video).mode().unwrap();
+    assert_eq!((mode.width, mode.height, mode.fps), (2560, 1440, (165, 1)));
+    let unknown = Viewed {
+        width: 0,
+        height: 0,
+        ..viewed(Shows::Missing)
+    };
+    assert!(unknown.mode().is_none());
+}
+
+#[test]
+fn nothing_is_viewed_while_nothing_records_or_streams() {
+    let mut run = Run::new();
+    let idle = Sources::default();
+    assert!(run.handle(Event::Start(Consumer::Recording, idle.clone())).is_empty());
+    assert!(run.handle(Event::End(Consumer::Recording, idle.clone())).is_empty());
+    assert!(run.handle(Event::Changed(Consumer::Recording, idle)).is_empty());
+    assert_eq!(run.facts.view.viewing, None);
+}
+
+#[test]
+fn a_recorded_screen_takes_the_video_area_with_its_name_and_mode() {
+    let mut run = Run::new();
+    let outs = run.handle(Event::Start(Consumer::Recording, sources(false)));
+    assert_eq!(
+        commands(&outs)[..2],
+        [&Command::SetSession(Some(viewed_feed())), &Command::ClearVideo]
+    );
+    assert_eq!(notes(&outs), [&Note::NewSource, &Note::InfoDue, &Note::StateShown]);
+    let shown = controls(&outs);
+    assert!(shown.recording_can && shown.recording_viewing);
+    assert!(!shown.live_can && !shown.live_viewing);
+    assert_eq!(shown.source, "LG ULTRAGEAR");
+    assert!(!shown.mode.is_empty());
+    assert_eq!(
+        state(&outs).message,
+        Message::Viewed {
+            shows: Shows::Video,
+            name: "LG ULTRAGEAR".into()
+        }
+    );
+    assert_eq!(run.facts.view.viewing, Some(Consumer::Recording));
+    assert_eq!(shown_name(&run.facts), Some("LG ULTRAGEAR".into()));
+    // Pressed again while it shows: nothing.
+    assert!(run.handle(Event::Start(Consumer::Recording, sources(false))).is_empty());
+}
+
+fn shown_name(facts: &Facts) -> Option<String> {
+    shown(facts).map(|s| s.name)
+}
+
+#[test]
+fn the_last_pressed_wins_and_a_viewed_device_presents_through_the_hub() {
+    let mut run = Run::new();
+    run.handle(Event::Start(Consumer::Live, sources(true)));
+    let outs = run.handle(Event::Start(Consumer::Recording, sources(true)));
+    // The live's device is let go before the recording's screen shows.
+    assert_eq!(
+        commands(&outs)[..3],
+        [
+            &Command::MarkDevice {
+                id: "cam".into(),
+                viewed: false
+            },
+            &Command::SetSession(Some(viewed_feed())),
+            &Command::ClearVideo
+        ]
+    );
+    assert_eq!(run.facts.view.viewing, Some(Consumer::Recording));
+    let outs = run.handle(Event::Start(Consumer::Live, sources(true)));
+    assert_eq!(
+        commands(&outs)[0],
+        &Command::MarkDevice {
+            id: "cam".into(),
+            viewed: true
+        }
+    );
+    let shown = controls(&outs);
+    assert!(shown.recording_can && !shown.recording_viewing);
+    assert!(shown.live_can && shown.live_viewing);
+}
+
+#[test]
+fn back_to_preview_returns_the_preview_s_feed() {
+    let mut run = Run::new();
+    assert_eq!(
+        commands(&run.handle(Event::PreviewOpened(PREVIEW))),
+        [&Command::SetSession(Some(PREVIEW))]
+    );
+    run.handle(Event::Start(Consumer::Live, sources(true)));
+    // The preview's device opens again meanwhile: its frames wait.
+    assert!(run.handle(Event::PreviewOpened(PREVIEW)).is_empty());
+    let outs = run.handle(Event::End(Consumer::Live, sources(true)));
+    assert_eq!(
+        commands(&outs)[..3],
+        [
+            &Command::MarkDevice {
+                id: "cam".into(),
+                viewed: false
+            },
+            &Command::SetSession(Some(PREVIEW)),
+            &Command::ClearVideo
+        ]
+    );
+    assert_eq!(notes(&outs), [&Note::NewSource, &Note::InfoDue, &Note::StateShown]);
+    let shown = controls(&outs);
+    assert!(shown.live_can && !shown.live_viewing);
+    assert!(shown.source.is_empty() && shown.mode.is_empty());
+    assert_eq!(run.facts.view.viewing, None);
+    // Ending the other one, not viewed: nothing.
+    assert!(run.handle(Event::End(Consumer::Recording, sources(true))).is_empty());
+}
+
+#[test]
+fn a_minimized_window_shows_its_state_instead_of_frames() {
+    let mut run = Run::new();
+    run.handle(Event::Start(Consumer::Recording, sources(false)));
+    let mut minimized = sources(false);
+    minimized.recording.viewed = Some(viewed(Shows::Minimized));
+    let outs = run.handle(Event::Changed(Consumer::Recording, minimized));
+    assert_eq!(commands(&outs)[..2], [&Command::SetSession(None), &Command::ClearVideo]);
+    assert_eq!(
+        state(&outs).message,
+        Message::Viewed {
+            shows: Shows::Minimized,
+            name: "LG ULTRAGEAR".into()
+        }
+    );
+    // The bubbles describe nothing while no frame shows.
+    assert_eq!(shown_name(&run.facts), None);
+    // Another consumer's change is not shown.
+    assert!(run.handle(Event::Changed(Consumer::Live, sources(true))).is_empty());
+}
+
+#[test]
+fn the_footers_show_who_can_view() {
+    let mut run = Run::new();
+    let shown = controls(&run.handle(Event::Show(sources(true))));
+    assert_eq!(
+        shown,
+        Controls {
+            recording_can: true,
+            recording_viewing: false,
+            live_can: true,
+            live_viewing: false,
+            source: String::new(),
+            mode: String::new(),
+        }
+    );
+}
+
+#[test]
+fn the_preview_s_state_shows_when_nothing_is_viewed() {
+    let mut run = Run::new();
+    let outs = run.handle(Event::ShowState(Sources {
+        recording_continues: true,
+        ..Sources::default()
+    }));
+    assert_eq!(
+        state(&outs),
+        State {
+            message: Message::Preview {
+                state: PreviewState::NoSource,
+                name: String::new(),
+                waiting: false
+            },
+            continues: false,
+        }
+    );
+    assert_eq!(notes(&outs), [&Note::InfoDue, &Note::StateShown]);
+    assert_eq!(shown_name(&run.facts), None);
+}
+
+#[test]
+fn a_closed_preview_lets_its_frames_go_unless_another_source_shows() {
+    let mut run = Run::new();
+    run.handle(Event::PreviewOpened(PREVIEW));
+    let outs = run.handle(Event::PreviewClosed);
+    assert_eq!(commands(&outs), [&Command::SetSession(None), &Command::ClearVideo]);
+    assert_eq!(notes(&outs), [&Note::NewSource]);
+    run.handle(Event::PreviewOpened(PREVIEW));
+    run.handle(Event::Start(Consumer::Recording, sources(false)));
+    assert!(run.handle(Event::PreviewClosed).is_empty());
+    // Back to the preview: no feed now.
+    let outs = run.handle(Event::End(Consumer::Recording, sources(false)));
+    assert_eq!(commands(&outs)[0], &Command::SetSession(None));
+}

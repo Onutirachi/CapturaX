@@ -270,7 +270,7 @@ impl App {
             Prepared::Ready(video) => {
                 self.lives.video = Some(video);
                 // The view follows: the new source, or the session opened again.
-                if std::mem::take(&mut self.lives.viewed) && self.viewing.is_none() {
+                if std::mem::take(&mut self.lives.viewed) && self.viewing().is_none() {
                     self.start_view(ScreenConsumer::Live);
                 } else {
                     self.view_changed(ScreenConsumer::Live);
@@ -580,7 +580,7 @@ impl App {
                 self.drop_pipeline();
             }
             Command::SwapSources => {
-                self.lives.viewed = self.viewing == Some(ScreenConsumer::Live);
+                self.lives.viewed = self.viewing() == Some(ScreenConsumer::Live);
                 return self.swap_sources();
             }
             Command::StopServer => self.stop_server(),

@@ -17,8 +17,8 @@ use capture::{Device, Mode, RangeChoice, SessionEvent};
 use record::pipeline::InputMemory;
 
 use super::App;
-use super::view::{Shows, Viewed};
 use crate::features::preview::logic as preview;
+use crate::features::view::logic::{Shows, Viewed};
 use crate::recording::{Event, Refusal, SourceVideo};
 use crate::screens::Consumer as Who;
 use crate::sources::{Consumer, OnBuffer};
@@ -235,14 +235,6 @@ impl App {
     /// The device the recording or the live holds.
     pub(super) fn held_device(&self, consumer: Who) -> Option<&str> {
         self.held_device_state(consumer).map(|(id, _)| id)
-    }
-
-    /// The device the recording or the live holds, when it is not the preview's (the one the
-    /// toolbar shows, also while it is disconnected or failed): **View in preview** can show it
-    /// (recording FR-015, direct link FR-004).
-    pub(super) fn device_viewable(&self, consumer: Who) -> Option<&str> {
-        let id = self.held_device(consumer)?;
-        (self.router.facts().preview.shown_device() != Some(id)).then_some(id)
     }
 
     /// What **View in preview** shows of the device the recording or the live holds: its

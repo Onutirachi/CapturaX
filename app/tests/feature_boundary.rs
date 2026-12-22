@@ -78,8 +78,6 @@ const APP_FIELDS: &[&str] = &[
     "audio_access_at",
     "sources",
     "screens",
-    "preview_feed",
-    "viewing",
     "instance",
     "sound",
     "volume_wheel",

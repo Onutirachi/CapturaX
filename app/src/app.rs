@@ -22,7 +22,7 @@ use crate::features::hotkeys;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
 use crate::features::window::{self, logic::Action, logic::Showing};
-use crate::features::{backdrop, bubbles};
+use crate::features::{backdrop, bubbles, view};
 use crate::panel_common::Panel;
 use crate::present_log::{self, Event as LogEvent};
 use crate::recording;
@@ -46,14 +46,12 @@ mod source_cards;
 mod source_portal;
 mod stream_rows;
 mod streamer;
-mod view;
 use record_audio::AudioUi;
 use record_quality::QualityUi;
 use recorder::RecordUi;
 use source_cards::CardsUi;
 use source_portal::CastUi;
 use streamer::StreamUi;
-pub use view::Shows;
 
 /// Exit code when no renderer could start (contracts/cli.md).
 pub const EXIT_NO_RENDERER: i32 = 2;
@@ -100,8 +98,9 @@ pub enum UserEvent {
     },
     /// The video thread's summary of the last second (FR-016).
     Second(crate::stats::Summary),
-    /// The info bubbles shown again for what the video area shows (until the view moves).
-    ShowInfo,
+    /// The view showed the video area's state message: the audio state and the screens-on rule
+    /// follow (until the sound and the power move).
+    StateShown,
     /// The audio monitor's and audio session's events.
     Audio(crate::audio::Event),
     /// An event of the sound player's output-only session (screenshot research R10).
@@ -206,11 +205,10 @@ pub enum UserEvent {
         session: Option<u64>,
         sound: bool,
     },
-    /// The hub gave the preview its session: the video area takes its frames, the sound follows.
+    /// The hub gave the preview its session: the sound follows (the view took its frames).
     PreviewOpened {
         session: u64,
         device: capture::Device,
-        feed: crate::render::Feed,
     },
     /// The preview joined a running session: what it reported before reaches its listeners.
     PreviewJoined {
@@ -301,12 +299,6 @@ pub struct App {
     sources: crate::sources::Hub<crate::sources::Sessions>,
     /// The screen and window sessions, shared by the recording and the live (direct link T045).
     screens: screen_source::ScreenHub,
-    /// The session the preview's video comes from, given to the video thread unless **View in
-    /// preview** shows the recording's or the live's source (recording FR-015).
-    preview_feed: Option<crate::render::Feed>,
-    /// Whose source **View in preview** shows instead of the preview's: the recording's or the
-    /// live's, the last pressed (recording FR-015, direct link FR-004; app/src/app/view.rs).
-    viewing: Option<ScreenConsumer>,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
     instance: Option<platform::Serving>,
     /// The preview's sound; None with `--no-audio` or the test video.
@@ -444,8 +436,6 @@ impl App {
             audio_access_at: Instant::now(),
             screens: crate::screens::Hub::new(screen_sessions::ScreenSessions::new(sender.clone(), sources.numbers())),
             sources,
-            preview_feed: None,
-            viewing: None,
             instance,
             sound,
             volume_wheel: crate::audio::Wheel::default(),
@@ -500,7 +490,7 @@ impl App {
         let seen = features::power::Seen {
             window_shown,
             preview_plays,
-            shown_plays: match self.viewing {
+            shown_plays: match self.viewing() {
                 Some(consumer) => self.device_plays(consumer),
                 None => playing,
             },
@@ -799,108 +789,130 @@ impl App {
         self.handle_now(features::screenshot::Event::TakeOutput { output, runs, pipeline }.into());
     }
 
-    /// Shows the preview's state in the video area, in the current language, unless **View in
-    /// preview** shows another source; the preview shows its range and button itself.
-    fn show_preview_state(&mut self) {
-        let preview = Arc::clone(&self.router.facts().preview);
-        let state = preview.state();
-        let name = match &state {
-            PreviewState::Blocked { device, .. } => device.as_deref().map(|id| preview.name(id)).unwrap_or_default(),
-            PreviewState::Opening(id)
-            | PreviewState::InUse(id)
-            | PreviewState::Disconnected(id)
-            | PreviewState::NoSignal(id)
-            | PreviewState::Failed(id) => preview.name(id),
-            PreviewState::NoDevices | PreviewState::Playing | PreviewState::NoSource | PreviewState::Hidden => {
-                String::new()
+    /// The recording's and the live's sources as the view reads them (until they move, plan steps
+    /// 8-10): whether each runs, what it holds, and what **View in preview** shows of it.
+    fn view_sources(&self) -> view::logic::Sources {
+        let held = |consumer| view::logic::Held {
+            running: match consumer {
+                ScreenConsumer::Recording => self.recordings.machine.is_recording(),
+                ScreenConsumer::Live => self.lives.machine.is_live(),
+            },
+            screen: self.held(consumer).is_some(),
+            device: self.held_device(consumer).map(str::to_string),
+            viewed: self.viewed(consumer),
+        };
+        view::logic::Sources {
+            recording: held(ScreenConsumer::Recording),
+            live: held(ScreenConsumer::Live),
+            recording_continues: self.recording_continues(),
+        }
+    }
+
+    /// What **View in preview** shows of `consumer`'s source: its screen, window or cast, or its
+    /// device.
+    fn viewed(&self, consumer: ScreenConsumer) -> Option<view::logic::Viewed> {
+        if let Some((mut viewed, name)) = self.screen_viewed(consumer) {
+            viewed.name = view::ui::screen_name(&name, &Texts::get(&self.ui.app));
+            return Some(viewed);
+        }
+        self.device_viewed(consumer)
+    }
+
+    /// Whose source **View in preview** shows (the view's fact).
+    fn viewing(&self) -> Option<ScreenConsumer> {
+        self.router.facts().view.viewing
+    }
+
+    /// The viewed source of `consumer` is a device with video.
+    fn device_plays(&self, consumer: ScreenConsumer) -> bool {
+        self.screen_viewed(consumer).is_none()
+            && self
+                .device_viewed(consumer)
+                .is_some_and(|v| v.shows == view::logic::Shows::Video)
+    }
+
+    /// `consumer`'s **View in preview** / **Back to preview** (recording FR-015, direct link
+    /// FR-004).
+    fn toggle_view(&mut self, consumer: ScreenConsumer) {
+        if self.viewing() == Some(consumer) {
+            self.end_view(consumer);
+        } else {
+            self.start_view(consumer);
+        }
+    }
+
+    /// `consumer`'s source takes the video area (the view decides). The screen taps stay here with
+    /// the screen sessions until they move (plan step 8): the other one's goes, and `consumer`'s is
+    /// made once the video thread takes its session's frames.
+    fn start_view(&mut self, consumer: ScreenConsumer) {
+        let before = self.viewing();
+        self.handle_now(view::Event::Start(consumer, self.view_sources()).into());
+        if self.viewing() == Some(consumer) && before != Some(consumer) {
+            if let Some(other) = before {
+                self.view_screen(other, None);
             }
-        };
-        let (id, title, detail) =
-            crate::ui::state_message(&state, &name, platform::IS_WINDOWS, &Texts::get(&self.ui.app));
-        // View in preview: the recording's or the live's source and its states (recording FR-015).
-        let (id, title, detail) = match self.viewed() {
-            Some(viewed) => crate::ui::viewed_message(viewed.shows, &viewed.name, &Texts::get(&self.ui.app)),
-            None => (id, title, detail),
-        };
-        // Before the monitor's first list the video area waits as when opening (no message),
-        // unless the user hid the preview: that state shows at once (preview extras FR-011).
-        let id = if self.viewing.is_none() && !preview.listed() && preview.monitor() && !preview.preview_hidden() {
-            "opening"
-        } else {
-            id
-        };
-        let app = &self.ui.app;
-        app.set_preview_state(id.into());
-        app.set_state_title(title.into());
-        // Hidden while the recording holds a device: "Recording continues" (spec #6 FR-008).
-        let detail = if id == "hidden" && self.recording_continues() {
-            Texts::get(app).get_recording_continues().to_string()
-        } else {
-            detail
-        };
-        app.set_state_detail(detail.into());
-        self.show_info();
-        // The audio state hides behind a video state (FR-018).
+            self.view_screen(consumer, Some(view::io::sink(&self.inbox)));
+        }
+    }
+
+    /// Back to the preview's own device when `consumer`'s source shows: by **Back to preview**,
+    /// and when the recording or the live ends or lets its source go. Its screen tap goes at once,
+    /// before the caller lets the screen go.
+    fn end_view(&mut self, consumer: ScreenConsumer) {
+        if self.viewing() != Some(consumer) {
+            return;
+        }
+        self.view_screen(consumer, None);
+        self.handle_now(view::Event::End(consumer, self.view_sources()).into());
+    }
+
+    /// `consumer`'s source changed its session or what it shows: while it shows, the video area
+    /// follows, and its screen's view tap is made again (it begins with the last frame).
+    fn view_changed(&mut self, consumer: ScreenConsumer) {
+        if self.viewing() != Some(consumer) {
+            return;
+        }
+        self.handle_now(view::Event::Changed(consumer, self.view_sources()).into());
+        if self.viewed(consumer).is_some() {
+            self.view_screen(consumer, Some(view::io::sink(&self.inbox)));
+        }
+    }
+
+    /// The footers' **View in preview** buttons and the toolbar's viewed source.
+    fn show_view(&mut self) {
+        self.handle_now(view::Event::Show(self.view_sources()).into());
+    }
+
+    /// The video area's state message, in the current language: the preview's state, or the
+    /// viewed source's.
+    fn show_preview_state(&mut self) {
+        self.handle_now(view::Event::ShowState(self.view_sources()).into());
+    }
+
+    /// The view showed the video area's state (`Note::StateShown`): the audio state hides behind a
+    /// video state (FR-018), and the screens-on rule reads what shows.
+    fn state_shown(&mut self) {
         self.show_audio();
         self.update_power();
     }
 
-    /// Shows the info bubbles (FR-016) for what the video area shows: the preview's device while
-    /// it plays, or the source **View in preview** shows (recording FR-015). The bubbles decide
-    /// when they appear; this says what shows until the view moves.
-    fn show_info(&mut self) {
-        let viewed = self.viewed();
-        let shown = match viewed {
-            Some(viewed) => viewed
-                .mode()
-                .filter(|_| viewed.shows == view::Shows::Video)
-                .map(|mode| bubbles::logic::Shown {
-                    name: viewed.name,
-                    mode,
-                }),
-            None => {
-                let preview = &self.router.facts().preview;
-                preview
-                    .source()
-                    .filter(|_| preview.state() == PreviewState::Playing)
-                    .map(|s| bubbles::logic::Shown {
-                        name: s.device,
-                        mode: s.mode,
-                    })
-            }
-        };
-        self.handle_now(bubbles::Event::Show(shown).into());
-    }
-
-    /// The preview let its session go, or takes another (`Note::PreviewClosed`): the video thread
-    /// no longer takes its frames; while viewing the recording's or the live's source, its frames
-    /// stay (recording FR-015). The sound of `session` closes with it when `sound` (not when the
-    /// same device opens again at once, where the next open hands the sound on; FR-018).
+    /// The preview let its session go, or takes another (`Note::PreviewClosed`, after the view let
+    /// its frames go): the sound of `session` closes with it when `sound` (not when the same device
+    /// opens again at once, where the next open hands the sound on; FR-018).
     fn preview_closed(&mut self, session: Option<u64>, sound: bool) {
-        self.set_preview_feed(None);
-        if self.viewing.is_none() {
-            self.inbox.clear_video();
-            self.new_source_info();
-        }
         if sound && let (Some(session), Some(player)) = (session, &mut self.sound) {
             player.video_closed(session, &self.store.get());
         }
         self.show_audio();
     }
 
-    /// The hub gave the preview its session (`Note::PreviewOpened`): the video thread takes its
-    /// frames, and the sound opens the device's input (FR-018).
-    fn preview_opened(&mut self, session: u64, device: &capture::Device, feed: crate::render::Feed) {
-        self.set_preview_feed(Some(feed));
+    /// The hub gave the preview its session (`Note::PreviewOpened`, after the view took its
+    /// frames): the sound opens the device's input (FR-018).
+    fn preview_opened(&mut self, session: u64, device: &capture::Device) {
         if let Some(sound) = &mut self.sound {
             sound.video_opened(session, device, &self.store.get());
         }
         self.show_audio();
-    }
-
-    /// The next source's bubbles wait for its own first second (preview extras FR-017).
-    fn new_source_info(&mut self) {
-        self.handle_now(bubbles::Event::NewSource.into());
     }
 
     /// The preview joined a session that was already open (kept by the recording): it gets the
@@ -1619,9 +1631,9 @@ impl App {
                 self.handle_now(window::Event::MonitorCheck.into());
                 self.handle_now(bubbles::Event::Second(summary).into());
             }
-            UserEvent::ShowInfo => self.show_info(),
+            UserEvent::StateShown => self.state_shown(),
             UserEvent::PreviewClosed { session, sound } => self.preview_closed(session, sound),
-            UserEvent::PreviewOpened { session, device, feed } => self.preview_opened(session, &device, feed),
+            UserEvent::PreviewOpened { session, device } => self.preview_opened(session, &device),
             UserEvent::PreviewJoined { number, seen } => self.joined(number, seen),
             // The bubbles heard it first and wait for the video's fade-in (preview extras FR-017).
             UserEvent::PreviewState => self.show_preview_state(),
@@ -1657,11 +1669,14 @@ impl ApplicationHandler<Msg> for App {
             // Through the capture crate in NV12, like a device (contracts/cli.md); no device is
             // opened.
             // The GPU request only for comparison runs (contracts/platform.md).
-            self.set_preview_feed(Some(crate::render::Feed {
-                session: 0,
-                fps: f64::from(size.fps),
-                gpu_performance: self.options.stats,
-            }));
+            self.handle_now(
+                view::Event::PreviewOpened(crate::render::Feed {
+                    session: 0,
+                    fps: f64::from(size.fps),
+                    gpu_performance: self.options.stats,
+                })
+                .into(),
+            );
             let inbox = self.inbox.clone();
             let session = capture::Session::test_video(
                 size.width,

@@ -14,7 +14,7 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, backdrop, bubbles, hotkeys, notices, power, preview, screenshot, settings_panel, tray, window,
+    appearance, backdrop, bubbles, hotkeys, notices, power, preview, screenshot, settings_panel, tray, view, window,
 };
 
 pub mod proxy;
@@ -120,6 +120,9 @@ pub struct Facts {
     /// What the video area shows, the devices and the open one (preview; read by `App` until the
     /// readers move: the power, the bubbles, the screenshot, the recording, the live).
     pub preview: Arc<preview::logic::Published>,
+    /// Whose source the video area shows and what the bubbles describe of it (view; read by the
+    /// bubbles, and by `App` until the power and the live move).
+    pub view: view::logic::Published,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -176,6 +179,11 @@ pub enum Note {
     /// What the info bubbles show may have changed: a second's summary, the fade-in's end, a
     /// display (bubbles); they are shown again for what the video area shows.
     InfoDue,
+    /// The video area takes another source (view): its bubbles wait for its own first second.
+    NewSource,
+    /// The video area's state message was shown (view): what follows it outside the view (the
+    /// audio state, the screens-on rule) is shown again.
+    StateShown,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -198,6 +206,7 @@ pub enum Msg {
     Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
     Tray(tray::Event),
+    View(view::Event),
     Window(window::Event),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
     Legacy(UserEvent),
@@ -266,6 +275,12 @@ impl From<window::Event> for Msg {
 impl From<bubbles::Event> for Msg {
     fn from(event: bubbles::Event) -> Self {
         Self::Bubbles(event)
+    }
+}
+
+impl From<view::Event> for Msg {
+    fn from(event: view::Event) -> Self {
+        Self::View(event)
     }
 }
 

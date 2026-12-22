@@ -3,7 +3,7 @@
 
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::{appearance, bubbles, hotkeys, notices, preview, tray};
+use crate::features::{appearance, bubbles, hotkeys, notices, preview, tray, view};
 
 /// The messages `note` becomes, in the order the listeners get them.
 pub fn route(note: Note) -> Vec<Msg> {
@@ -46,22 +46,30 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Legacy(UserEvent::WindowGone),
         ],
         Note::QuitAsked => vec![Msg::Legacy(UserEvent::Quit)],
-        // Until the view, the sound, the bubbles and the recording and live panels move, `App` answers
-        // what the preview tells.
-        Note::PreviewClosed { session, sound } => vec![Msg::Legacy(UserEvent::PreviewClosed { session, sound })],
-        Note::PreviewOpened { session, device, feed } => {
-            vec![Msg::Legacy(UserEvent::PreviewOpened { session, device, feed })]
-        }
+        // The video area's feed first, then the sound, which `App` answers until it moves.
+        Note::PreviewClosed { session, sound } => vec![
+            Msg::View(view::Event::PreviewClosed),
+            Msg::Legacy(UserEvent::PreviewClosed { session, sound }),
+        ],
+        Note::PreviewOpened { session, device, feed } => vec![
+            Msg::View(view::Event::PreviewOpened(feed)),
+            Msg::Legacy(UserEvent::PreviewOpened { session, device }),
+        ],
+        // Until the sound and the recording and live panels move, `App` answers these.
         Note::PreviewJoined { number, seen } => vec![Msg::Legacy(UserEvent::PreviewJoined { number, seen })],
-        // The bubbles' wait first: the state message shows them (or not) at once.
+        // The bubbles' wait first: the state message shows them (or not) at once. Until the
+        // recording and the live move, `App` hands the view their sources with the state message.
         Note::PreviewState { plays } => vec![
             Msg::Bubbles(bubbles::Event::PreviewState { plays }),
             Msg::Legacy(UserEvent::PreviewState),
         ],
         Note::PreviewChanged => vec![Msg::Legacy(UserEvent::PreviewChanged)],
         Note::MenusPicked => vec![Msg::Legacy(UserEvent::MenusPicked)],
-        // Until the view moves, `App` says what the video area shows.
-        Note::InfoDue => vec![Msg::Legacy(UserEvent::ShowInfo)],
+        // The bubbles read what the video area shows themselves.
+        Note::InfoDue => vec![Msg::Bubbles(bubbles::Event::Show)],
+        Note::NewSource => vec![Msg::Bubbles(bubbles::Event::NewSource)],
+        // Until the sound and the power move, `App` shows the audio state and tells the power.
+        Note::StateShown => vec![Msg::Legacy(UserEvent::StateShown)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -167,17 +175,20 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_s_notes_reach_the_app_in_order() {
+    fn the_preview_s_notes_reach_the_view_and_the_app_in_order() {
         assert!(matches!(
             route(Note::PreviewClosed {
                 session: Some(3),
                 sound: false
             })
             .as_slice(),
-            [Msg::Legacy(UserEvent::PreviewClosed {
-                session: Some(3),
-                sound: false
-            })]
+            [
+                Msg::View(view::Event::PreviewClosed),
+                Msg::Legacy(UserEvent::PreviewClosed {
+                    session: Some(3),
+                    sound: false
+                })
+            ]
         ));
         let feed = crate::render::Feed {
             session: 9,
@@ -192,7 +203,10 @@ mod tests {
                 feed
             })
             .as_slice(),
-            [Msg::Legacy(UserEvent::PreviewOpened { session: 3, .. })]
+            [
+                Msg::View(view::Event::PreviewOpened(crate::render::Feed { session: 9, .. })),
+                Msg::Legacy(UserEvent::PreviewOpened { session: 3, .. })
+            ]
         ));
         let seen = crate::sources::Seen::default();
         assert!(matches!(
@@ -217,10 +231,22 @@ mod tests {
     }
 
     #[test]
-    fn the_bubbles_ask_the_app_what_the_video_area_shows() {
+    fn the_bubbles_show_what_the_video_area_shows() {
         assert!(matches!(
             route(Note::InfoDue).as_slice(),
-            [Msg::Legacy(UserEvent::ShowInfo)]
+            [Msg::Bubbles(bubbles::Event::Show)]
+        ));
+        assert!(matches!(
+            route(Note::NewSource).as_slice(),
+            [Msg::Bubbles(bubbles::Event::NewSource)]
+        ));
+    }
+
+    #[test]
+    fn the_view_s_state_message_reaches_the_app() {
+        assert!(matches!(
+            route(Note::StateShown).as_slice(),
+            [Msg::Legacy(UserEvent::StateShown)]
         ));
     }
 }

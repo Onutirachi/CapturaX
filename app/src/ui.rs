@@ -76,8 +76,12 @@ pub fn state_message(
 /// The video area while **View in preview** shows the recording's source (recording FR-015): its
 /// frames (`playing`), "Window minimized" (FR-013) or the source's disconnected state (FR-013a),
 /// both with "Recording continues" and no action.
-pub fn viewed_message(shows: crate::app::Shows, name: &str, texts: &Texts) -> (&'static str, String, String) {
-    use crate::app::Shows;
+pub fn viewed_message(
+    shows: crate::features::view::logic::Shows,
+    name: &str,
+    texts: &Texts,
+) -> (&'static str, String, String) {
+    use crate::features::view::logic::Shows;
     match shows {
         Shows::Video => ("playing", String::new(), String::new()),
         Shows::Minimized => (

@@ -16,7 +16,7 @@ use platform::capture::{GpuCapture, GpuTarget};
 
 use super::UserEvent;
 use super::device_source::TAP_DEPTH;
-use super::view::ViewSink;
+use crate::features::view::ViewSink;
 use crate::screens::{Backend, Size, Source};
 use crate::sources::Numbers;
 

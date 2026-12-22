@@ -68,7 +68,12 @@ impl Run {
 
     /// What `Show` shows for `shown`.
     fn show(&mut self, shown: Option<Shown>) -> Info {
-        match self.handle(Event::Show(shown)).as_slice() {
+        // The view publishes a viewed source as it does the preview's playing device.
+        self.facts.view = crate::features::view::logic::Published {
+            viewing: shown.is_some().then_some(crate::screens::Consumer::Recording),
+            shown,
+        };
+        match self.handle(Event::Show).as_slice() {
             [Out::Do(Command::Show(info))] => info.clone(),
             outs => panic!("{outs:?}"),
         }

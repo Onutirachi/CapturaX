@@ -78,9 +78,8 @@ pub enum Event {
     },
     /// The video area takes another source: its bubbles wait for its own first second.
     NewSource,
-    /// What the video area shows now, `None` while nothing plays: the bubbles show it (built by
-    /// `App::show_info` until the view moves).
-    Show(Option<Shown>),
+    /// What the video area shows may have changed: the bubbles show what the view publishes.
+    Show,
     /// The fade-in's end.
     Tick,
     /// A display chosen from a bubble's menu (FR-016a, FR-017).
@@ -203,7 +202,10 @@ impl Logic for Bubbles {
                 self.ready = false;
                 Vec::new()
             }
-            Event::Show(shown) => vec![Out::Do(Command::Show(self.info(shown, ctx)))],
+            Event::Show => {
+                let shown = crate::features::view::logic::shown(ctx.facts);
+                vec![Out::Do(Command::Show(self.info(shown, ctx)))]
+            }
             Event::Tick => match self.info_at {
                 Some(at) if at <= ctx.now => {
                     self.info_at = None;

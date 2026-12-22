@@ -14,6 +14,7 @@ pub mod preview;
 pub mod screenshot;
 pub mod settings_panel;
 pub mod tray;
+pub mod view;
 pub mod window;
 
 use std::sync::Arc;
@@ -81,6 +82,8 @@ pub struct All {
     settings_panel_io: settings_panel::Io,
     tray: tray::Tray,
     tray_io: tray::Io,
+    view: view::View,
+    view_io: view::Io,
     window: window::Window,
     window_io: window::Io,
 }
@@ -111,6 +114,8 @@ impl All {
             settings_panel_io: settings_panel::Io,
             tray: tray::Tray::new(tray_available),
             tray_io: tray::Io::default(),
+            view: view::View::default(),
+            view_io: view::Io,
             window: window::Window::new(Instant::now()),
             window_io: window::Io::default(),
         }
@@ -171,6 +176,7 @@ impl Features for Bound<'_> {
             | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
             | Msg::Tray(_)
+            | Msg::View(_)
             | Msg::Window(_)
             | Msg::Legacy(_) => None,
         }
@@ -251,6 +257,13 @@ impl Features for Bound<'_> {
                 |command| all.tray_io.run(command, shared),
                 Msg::Tray,
             ),
+            Msg::View(event) => turn.step(
+                &mut all.view,
+                event,
+                ctx,
+                |command| all.view_io.run(command, shared),
+                Msg::View,
+            ),
             Msg::Window(event) => turn.step(
                 &mut all.window,
                 event,
@@ -268,6 +281,7 @@ impl Features for Bound<'_> {
         self.all.hotkeys.publish(facts);
         self.all.preview.publish(facts);
         self.all.tray.publish(facts);
+        self.all.view.publish(facts);
         self.all.window.publish(facts);
     }
 
