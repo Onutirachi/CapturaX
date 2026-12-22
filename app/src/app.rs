@@ -18,11 +18,11 @@ use crate::core::{Msg, Proxy, route};
 use crate::features;
 use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
-use crate::features::bubbles;
 use crate::features::hotkeys;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
 use crate::features::window::{self, logic::Action, logic::Showing};
+use crate::features::{backdrop, bubbles};
 use crate::panel_common::Panel;
 use crate::present_log::{self, Event as LogEvent};
 use crate::recording;
@@ -124,8 +124,6 @@ pub enum UserEvent {
     HotkeyPressed(hotkeys::Action),
     /// The wheel over the volume button, in logical pixels (preview audio FR-011).
     VolumeWheel(f32),
-    /// The wheel over the ambient light button, in logical pixels (preview extras FR-001a).
-    AmbientWheel(f32),
     /// A row of the Audio menu, by index (preview audio FR-008, FR-009).
     AudioPicked(i32),
     /// An endpoint's Exclusive box in the settings panel (preview audio FR-014).
@@ -238,72 +236,9 @@ struct AudioMenus {
     endpoints: (Vec<crate::audio::ExclusiveRow>, Vec<crate::audio::ExclusiveRow>),
 }
 
-/// The watermark's opacity over the background (data-model.md "Video backdrop").
-const WATERMARK_OPACITY: f32 = 0.06;
-
-/// What the video thread draws around the video, from the settings (F56, F57); held by the window,
-/// which draws it, until the backdrop moves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Backdrop {
-    pub black: bool,
-    pub watermark: bool,
-    /// The shadow is drawn: Always, or With ambient light (the video thread fades it with the
-    /// ambient light, preview extras FR-005).
-    pub shadow: bool,
-    /// The shadow is With ambient light.
-    pub shadow_ambient: bool,
-    /// The ambient light is on (preview extras FR-001).
-    pub ambient: bool,
-    /// The ambient light's intensity in percent (FR-001a).
-    pub ambient_intensity: u8,
-}
-
-impl Backdrop {
-    /// The watermark's color and opacity for the scene: the ground's text tone (white on the dark
-    /// theme and on black, black on the light theme) at 6%, none when off (data-model.md "Video
-    /// backdrop"). `dark`: the dark theme shows.
-    pub fn watermark(&self, dark: bool) -> [f32; 4] {
-        if !self.watermark {
-            return [0.0; 4];
-        }
-        let light = !self.black && !dark;
-        let tone = if light { 0.0 } else { 1.0 };
-        [tone, tone, tone, WATERMARK_OPACITY]
-    }
-
-    /// The shadow's strength: half on the light theme's ground, where a black shadow looks dirty;
-    /// none when off. With ambient light it is the full strength: the video thread multiplies it
-    /// by the ambient light's toggle fade (`Scene.shadow_ambient`, preview extras FR-005).
-    pub fn shadow_strength(&self, dark: bool) -> f32 {
-        if !self.shadow {
-            0.0
-        } else if !self.black && !dark {
-            0.5
-        } else {
-            1.0
-        }
-    }
-}
-
-impl From<&settings::Preview> for Backdrop {
-    fn from(p: &settings::Preview) -> Self {
-        Self {
-            black: p.background == settings::Background::Black,
-            watermark: p.watermark,
-            shadow: p.shadow != settings::Shadow::Off,
-            shadow_ambient: p.shadow == settings::Shadow::Ambient,
-            ambient: p.ambient,
-            ambient_intensity: p.ambient_intensity,
-        }
-    }
-}
-
 /// A change made in the settings panel.
 #[derive(Debug, Clone)]
 pub enum SettingChange {
-    Background(settings::Background),
-    Watermark(bool),
-    Shadow(settings::Shadow),
     Presentation(settings::Presentation),
     /// The recording bubble's display, chosen from its menu.
     RecordingDisplay(settings::RecordingDisplay),
@@ -313,12 +248,6 @@ pub enum SettingChange {
     Volume {
         level: u8,
         muted: bool,
-    },
-    /// The ambient light on or off and its intensity (0–100), from its dock button (preview
-    /// extras FR-001, FR-001a).
-    Ambient {
-        intensity: u8,
-        on: bool,
     },
     /// The Record panel's category, opened next time (recording FR-002).
     RecordCategory(settings::RecordCategory),
@@ -384,8 +313,6 @@ pub struct App {
     sound: Option<Sound>,
     /// The wheel's moves over the volume button not yet a whole notch.
     volume_wheel: crate::audio::Wheel,
-    /// The same over the ambient light button (preview extras FR-001a).
-    ambient_wheel: crate::audio::Wheel,
     /// The recording, its recorder, encoders and copies (recording T020).
     recordings: recorder::Recordings,
     /// The live (direct link T026).
@@ -414,9 +341,8 @@ impl App {
         instance: Option<platform::Serving>,
     ) -> Self {
         let tray_available = tray::available();
-        let backdrop = Backdrop::from(&store.get().preview);
         let preview_hidden = store.get().preview.hidden;
-        let features = features::All::new(&ui, tray_available, options.screenshot_every, backdrop, preview_hidden);
+        let features = features::All::new(&ui, tray_available, options.screenshot_every, preview_hidden);
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
         let sound = options.audio().then(|| Sound::new(proxy.clone(), options.stats));
@@ -462,19 +388,6 @@ impl App {
                 muted,
             }));
         });
-        // The ambient light shows at start; the scene carries it (preview extras FR-001).
-        ui.app.set_ambient(store.get().preview.ambient);
-        ui.app
-            .set_ambient_intensity(i32::from(store.get().preview.ambient_intensity));
-        let on = send.clone();
-        ui.app.on_ambient_changed(move |intensity, v| {
-            on(UserEvent::Setting(SettingChange::Ambient {
-                intensity: intensity.clamp(0, 100) as u8,
-                on: v,
-            }));
-        });
-        let on = send.clone();
-        ui.app.on_ambient_wheel(move |delta| on(UserEvent::AmbientWheel(delta)));
         let on = send.clone();
         ui.app.on_volume_wheel(move |delta| on(UserEvent::VolumeWheel(delta)));
         let on = send.clone();
@@ -492,6 +405,7 @@ impl App {
         window::ui::bind(&ui.app, &sender);
         preview::ui::bind(&ui.app, &sender);
         bubbles::ui::bind(&ui.app, &sender, &settings);
+        backdrop::ui::bind(&ui.app, &sender, &settings);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -535,7 +449,6 @@ impl App {
             instance,
             sound,
             volume_wheel: crate::audio::Wheel::default(),
-            ambient_wheel: crate::audio::Wheel::default(),
             recordings: Default::default(),
             lives: Default::default(),
             access: Default::default(),
@@ -1060,27 +973,6 @@ impl App {
         self.show_preview_state();
     }
 
-    /// Applies the video background and watermark settings: the scene and the state messages'
-    /// tones (light text on black in both themes).
-    fn apply_backdrop(&mut self) {
-        let backdrop = Backdrop::from(&self.store.get().preview);
-        self.ui.app.set_video_black(backdrop.black);
-        self.router.queue(window::Event::Backdrop(backdrop).into());
-        self.request_redraw();
-    }
-
-    /// Saves and shows the ambient light's state and intensity (FR-001, FR-001a); the next scene
-    /// carries them.
-    fn set_ambient(&mut self, intensity: u8, on: bool) {
-        self.store.update(|s| {
-            s.preview.ambient = on;
-            s.preview.ambient_intensity = intensity;
-        });
-        self.ui.app.set_ambient(on);
-        self.ui.app.set_ambient_intensity(i32::from(intensity));
-        self.apply_backdrop();
-    }
-
     fn request_redraw(&self) {
         if let Some(w) = &self.window {
             w.request_redraw();
@@ -1208,43 +1100,11 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     prefs.on_exclusive_changed(move |id, v| {
         on(UserEvent::Exclusive { id: id.into(), on: v });
     });
-    // Preview (F56–F58): the segments' order is the enums' order.
+    // Preview (F58): the segments' order is the enums' order.
     let preview = store.get().preview;
-    prefs.set_background(match preview.background {
-        settings::Background::Theme => 0,
-        settings::Background::Black => 1,
-    });
-    prefs.set_watermark(preview.watermark);
-    ui.app
-        .set_video_black(preview.background == settings::Background::Black);
-    prefs.set_shadow(match preview.shadow {
-        settings::Shadow::Always => 0,
-        settings::Shadow::Ambient => 1,
-        settings::Shadow::Off => 2,
-    });
     prefs.set_presentation(match preview.presentation {
         settings::Presentation::LowestLatency => 0,
         settings::Presentation::FollowMonitor => 1,
-    });
-    let on = send.clone();
-    prefs.on_background_changed(move |index| {
-        let background = if index == 1 {
-            settings::Background::Black
-        } else {
-            settings::Background::Theme
-        };
-        on(UserEvent::Setting(SettingChange::Background(background)));
-    });
-    let on = send.clone();
-    prefs.on_watermark_changed(move |v| on(UserEvent::Setting(SettingChange::Watermark(v))));
-    let on = send.clone();
-    prefs.on_shadow_changed(move |index| {
-        let shadow = match index {
-            0 => settings::Shadow::Always,
-            2 => settings::Shadow::Off,
-            _ => settings::Shadow::Ambient,
-        };
-        on(UserEvent::Setting(SettingChange::Shadow(shadow)));
     });
     let on = send.clone();
     prefs.on_presentation_changed(move |index| {
@@ -1632,20 +1492,6 @@ impl App {
                     self.store.update(|s| s.streaming.public_address = address);
                     self.access_settings_changed();
                 }
-                SettingChange::Background(background) => {
-                    self.store.update(|s| s.preview.background = background);
-                    self.apply_backdrop();
-                }
-                SettingChange::Watermark(on) => {
-                    self.store.update(|s| s.preview.watermark = on);
-                    self.apply_backdrop();
-                }
-                SettingChange::Shadow(shadow) => {
-                    self.store.update(|s| s.preview.shadow = shadow);
-                    self.apply_backdrop();
-                }
-                // The next scene carries it; the video thread fades the glow (FR-001, FR-002).
-                SettingChange::Ambient { intensity, on } => self.set_ambient(intensity, on),
                 // Applies at once, without reopening the device (FR-022).
                 SettingChange::Presentation(presentation) => {
                     self.store.update(|s| s.preview.presentation = presentation);
@@ -1759,14 +1605,6 @@ impl App {
                     self.ui.app.set_volume(i32::from(moved));
                     self.ui.app.set_muted(false);
                     self.set_volume(moved, false);
-                }
-            }
-            // ±5 % a notch, turning the light on, as with the slider (FR-001a).
-            UserEvent::AmbientWheel(delta) => {
-                let notches = self.ambient_wheel.notches(delta);
-                if notches != 0 {
-                    let intensity = self.store.get().preview.ambient_intensity;
-                    self.set_ambient(::audio::volume::wheel(intensity, notches), true);
                 }
             }
             UserEvent::PlaySound(sound) => {

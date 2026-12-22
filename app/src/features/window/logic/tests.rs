@@ -3,17 +3,11 @@ use std::time::SystemTime;
 use super::*;
 use crate::core::Os;
 
-const BACKDROP: Backdrop = Backdrop {
-    black: false,
-    watermark: true,
-    shadow: true,
-    shadow_ambient: false,
-    ambient: false,
-    ambient_intensity: 50,
-};
-
 fn handle_with(window: &mut Window, event: Event, now: Instant, tray_shown: bool) -> Outs {
-    let settings = Settings::default();
+    handle_in(window, event, now, tray_shown, &Settings::default())
+}
+
+fn handle_in(window: &mut Window, event: Event, now: Instant, tray_shown: bool, settings: &Settings) -> Outs {
     let facts = Facts {
         tray_shown,
         ..Facts::default()
@@ -21,7 +15,7 @@ fn handle_with(window: &mut Window, event: Event, now: Instant, tray_shown: bool
     let ctx = Ctx {
         now,
         wall: SystemTime::UNIX_EPOCH,
-        settings: &settings,
+        settings,
         facts: &facts,
         os: Os::Windows,
     };
@@ -34,14 +28,14 @@ fn handle_at(window: &mut Window, event: Event, now: Instant) -> Outs {
 
 /// A window opened at `start`, its first UI handed over then.
 fn opened(start: Instant) -> Window {
-    let mut window = Window::new(BACKDROP, start);
+    let mut window = Window::new(start);
     assert_eq!(handle_at(&mut window, Event::Opened, start), [Out::Do(Command::Attach)]);
     window
 }
 
 fn draw(edge: Option<Edge>) -> Out<Command, Edit> {
     Out::Do(Command::Draw {
-        backdrop: BACKDROP,
+        backdrop: Look::from(&Settings::default().preview),
         edge,
     })
 }
@@ -57,7 +51,7 @@ const MS: Duration = Duration::from_millis(1);
 #[test]
 fn title_bar_buttons_act_on_an_open_window_and_redraw() {
     let start = Instant::now();
-    let mut closed = Window::new(BACKDROP, start);
+    let mut closed = Window::new(start);
     assert!(handle_at(&mut closed, Event::Action(Action::Minimize), start).is_empty());
     let mut window = opened(start);
     for (action, command) in [
@@ -134,7 +128,7 @@ fn fullscreen_enters_at_once_and_leaves_two_refreshes_later() {
 #[test]
 fn fullscreen_needs_an_open_window() {
     let start = Instant::now();
-    let mut window = Window::new(BACKDROP, start);
+    let mut window = Window::new(start);
     assert!(handle_at(&mut window, Event::Fullscreen(true), start).is_empty());
 }
 
@@ -406,16 +400,15 @@ fn the_pointer_on_an_edge_resizes_on_a_press() {
 }
 
 #[test]
-fn the_backdrop_reaches_the_next_draw() {
+fn the_draw_takes_the_saved_backdrop() {
     let start = Instant::now();
     let mut window = opened(start);
-    let black = Backdrop {
-        black: true,
-        ..BACKDROP
-    };
-    assert!(handle_at(&mut window, Event::Backdrop(black), start).is_empty());
+    let mut settings = Settings::default();
+    settings.preview.background = settings::Background::Black;
+    let black = Look::from(&settings.preview);
+    assert!(black.black);
     assert_eq!(
-        handle_at(&mut window, Event::Redraw, start + 16 * MS),
+        handle_in(&mut window, Event::Redraw, start + 16 * MS, true, &settings),
         [Out::Do(Command::Draw {
             backdrop: black,
             edge: None

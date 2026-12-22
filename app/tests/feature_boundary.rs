@@ -83,7 +83,6 @@ const APP_FIELDS: &[&str] = &[
     "instance",
     "sound",
     "volume_wheel",
-    "ambient_wheel",
     "recordings",
     "lives",
     "access",

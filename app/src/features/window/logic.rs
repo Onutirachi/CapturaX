@@ -17,8 +17,8 @@ use settings::Settings;
 pub use frame::{Edge, Escape, Pointer};
 pub use placement::{Placed, Rect};
 
-use crate::app::Backdrop;
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
+use crate::features::backdrop::Look;
 
 /// The refresh interval before a monitor's is read.
 pub const DEFAULT_REFRESH: Duration = Duration::from_millis(16);
@@ -105,8 +105,6 @@ pub enum Event {
         animating: bool,
     },
     Tick,
-    /// What the video thread draws around the video changed (until the backdrop moves).
-    Backdrop(Backdrop),
     /// The app quits.
     Exiting,
     /// A UI update ran: `sent` when an image or a scene went to the video thread; `animating`
@@ -150,7 +148,7 @@ pub enum Command {
     ClosePanels,
     /// Updates the UI and hands it to the video thread with the scene when either changed.
     Draw {
-        backdrop: Backdrop,
+        backdrop: Look,
         edge: Option<Edge>,
     },
     Show(Showing),
@@ -201,8 +199,6 @@ pub struct Window {
     /// fullscreen if it was (research R11).
     gone: bool,
     reopen_fullscreen: bool,
-    /// What the video thread draws around the video.
-    backdrop: Backdrop,
     /// The window moved or resized since the placement was last saved.
     placement_changed: bool,
     /// The video thread holds its presents until the next size reaches it.
@@ -222,12 +218,11 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn new(backdrop: Backdrop, now: Instant) -> Self {
+    pub fn new(now: Instant) -> Self {
         Self {
             open: false,
             gone: false,
             reopen_fullscreen: false,
-            backdrop,
             placement_changed: false,
             awaiting_size: false,
             leave_at: None,
@@ -239,9 +234,10 @@ impl Window {
         }
     }
 
-    fn draw(&self) -> Out<Command, Edit> {
+    /// Draws with what the settings put around the video (the backdrop's [`Look`]).
+    fn draw(&self, ctx: &Ctx) -> Out<Command, Edit> {
         Out::Do(Command::Draw {
-            backdrop: self.backdrop,
+            backdrop: Look::from(&ctx.settings.preview),
             edge: self.edge,
         })
     }
@@ -308,16 +304,17 @@ impl Window {
         outs
     }
 
-    fn show(&mut self, showing: Showing, now: Instant) -> Outs {
+    fn show(&mut self, showing: Showing, ctx: &Ctx) -> Outs {
+        let now = ctx.now;
         let mut outs = Vec::new();
         match showing {
-            Showing::Start => outs.push(self.draw()),
+            Showing::Start => outs.push(self.draw(ctx)),
             Showing::Reopen => {
                 self.gone = false;
                 if std::mem::take(&mut self.reopen_fullscreen) {
                     outs.extend(self.set_fullscreen(true, now));
                 }
-                outs.push(self.draw());
+                outs.push(self.draw(ctx));
             }
             Showing::Again => {}
         }
@@ -357,7 +354,7 @@ impl Logic for Window {
             Event::SnapPress(on) => vec![Out::Do(Command::SnapPress(on)), Out::Do(Command::Redraw)],
             Event::Fullscreen(on) => self.set_fullscreen(on, now),
             Event::ClosePanels => vec![Out::Do(Command::ClosePanels)],
-            Event::Show(showing) => self.show(showing, now),
+            Event::Show(showing) => self.show(showing, ctx),
             Event::Focused(focused) => {
                 // Where event notices go (FR-027): the app's balloon while focused.
                 log::info!("window focus {focused}");
@@ -379,7 +376,7 @@ impl Logic for Window {
                 // Paced as other UI images: each size is a new image, texture and surface setup.
                 // Not when the video thread holds its presents for this size.
                 if std::mem::take(&mut self.awaiting_size) || self.due(now) {
-                    outs.push(self.draw());
+                    outs.push(self.draw(ctx));
                 } else {
                     outs.push(Out::Do(Command::Redraw));
                 }
@@ -394,7 +391,7 @@ impl Logic for Window {
             // Paced to the refresh as at `Idle`, which draws it later when not due yet.
             Event::Redraw => {
                 if self.due(now) {
-                    vec![self.draw()]
+                    vec![self.draw(ctx)]
                 } else {
                     Vec::new()
                 }
@@ -428,7 +425,7 @@ impl Logic for Window {
                 let due = self.due(now);
                 self.ui_waits = animating || !due;
                 if due {
-                    outs.push(self.draw());
+                    outs.push(self.draw(ctx));
                 }
                 outs
             }
@@ -438,10 +435,6 @@ impl Logic for Window {
                 } else {
                     Vec::new()
                 }
-            }
-            Event::Backdrop(backdrop) => {
-                self.backdrop = backdrop;
-                Vec::new()
             }
             Event::Exiting => vec![Out::Do(Command::Detach)],
             Event::Drawn { sent, animating } => {

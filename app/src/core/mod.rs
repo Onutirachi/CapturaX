@@ -14,7 +14,7 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, bubbles, hotkeys, notices, power, preview, screenshot, settings_panel, tray, window,
+    appearance, backdrop, bubbles, hotkeys, notices, power, preview, screenshot, settings_panel, tray, window,
 };
 
 pub mod proxy;
@@ -189,6 +189,7 @@ pub enum Msg {
     /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
     Quit,
     Appearance(appearance::Event),
+    Backdrop(backdrop::Event),
     Bubbles(bubbles::Event),
     Hotkeys(hotkeys::Event),
     Notices(notices::Event),
@@ -265,5 +266,11 @@ impl From<window::Event> for Msg {
 impl From<bubbles::Event> for Msg {
     fn from(event: bubbles::Event) -> Self {
         Self::Bubbles(event)
+    }
+}
+
+impl From<backdrop::Event> for Msg {
+    fn from(event: backdrop::Event) -> Self {
+        Self::Backdrop(event)
     }
 }

@@ -5,6 +5,7 @@
 //! their events reach it as `Msg::Legacy`.
 
 pub mod appearance;
+pub mod backdrop;
 pub mod bubbles;
 pub mod hotkeys;
 pub mod notices;
@@ -62,6 +63,8 @@ impl Shared<'_> {
 pub struct All {
     appearance: appearance::Appearance,
     appearance_io: appearance::Io,
+    backdrop: backdrop::Backdrop,
+    backdrop_io: backdrop::Io,
     bubbles: bubbles::Bubbles,
     bubbles_io: bubbles::Io,
     hotkeys: hotkeys::Hotkeys,
@@ -84,18 +87,14 @@ pub struct All {
 
 impl All {
     /// The features as the app starts, the interface just created; `tray_available`: the system
-    /// has a tray; `screenshot_every`: `--screenshot-every`; `backdrop`: what the video thread draws
-    /// around the video; `preview_hidden`: the user hid the preview before.
-    pub fn new(
-        ui: &Ui,
-        tray_available: bool,
-        screenshot_every: Option<Duration>,
-        backdrop: crate::app::Backdrop,
-        preview_hidden: bool,
-    ) -> Self {
+    /// has a tray; `screenshot_every`: `--screenshot-every`; `preview_hidden`:
+    /// the user hid the preview before.
+    pub fn new(ui: &Ui, tray_available: bool, screenshot_every: Option<Duration>, preview_hidden: bool) -> Self {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
+            backdrop: backdrop::Backdrop::default(),
+            backdrop_io: backdrop::Io,
             bubbles: bubbles::Bubbles::default(),
             bubbles_io: bubbles::Io,
             hotkeys: hotkeys::Hotkeys::default(),
@@ -112,7 +111,7 @@ impl All {
             settings_panel_io: settings_panel::Io,
             tray: tray::Tray::new(tray_available),
             tray_io: tray::Io::default(),
-            window: window::Window::new(backdrop, Instant::now()),
+            window: window::Window::new(Instant::now()),
             window_io: window::Io::default(),
         }
     }
@@ -163,6 +162,7 @@ impl Features for Bound<'_> {
             ),
             Msg::Quit => Some(Vec::new()),
             Msg::Appearance(_)
+            | Msg::Backdrop(_)
             | Msg::Bubbles(_)
             | Msg::Hotkeys(_)
             | Msg::Notices(_)
@@ -185,6 +185,13 @@ impl Features for Bound<'_> {
                 ctx,
                 |command| all.appearance_io.run(command, shared),
                 Msg::Appearance,
+            ),
+            Msg::Backdrop(event) => turn.step(
+                &mut all.backdrop,
+                event,
+                ctx,
+                |command| all.backdrop_io.run(command, shared),
+                Msg::Backdrop,
             ),
             Msg::Bubbles(event) => turn.step(
                 &mut all.bubbles,
