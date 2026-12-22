@@ -14,7 +14,6 @@ pub(crate) use activation::activate;
 pub(crate) mod apps;
 pub(crate) mod audio;
 pub mod autostart;
-pub(crate) mod awake;
 pub(crate) mod camera;
 pub(crate) mod capture;
 pub(crate) use capture::thumbnails;

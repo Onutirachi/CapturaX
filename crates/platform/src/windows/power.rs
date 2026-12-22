@@ -1,6 +1,8 @@
 //! The display hold on Windows: a power request, not tied to a thread (unlike
 //! `SetThreadExecutionState`).
 
+use std::sync::Arc;
+
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Power::{
     PowerClearRequest, PowerCreateRequest, PowerRequestDisplayRequired, PowerRequestSystemRequired, PowerSetRequest,
@@ -8,6 +10,7 @@ use windows::Win32::System::Power::{
 use windows::Win32::System::SystemServices::POWER_REQUEST_CONTEXT_VERSION;
 use windows::Win32::System::Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0};
 use windows::core::PWSTR;
+use winit::window::Window;
 
 pub(crate) struct Hold(Option<HANDLE>);
 
@@ -40,6 +43,9 @@ impl Hold {
         }
         Hold(Some(handle))
     }
+
+    /// Nothing on Windows: the power request already keeps the displays on.
+    pub(crate) fn keep_surface(&mut self, _window: Option<&Arc<Window>>) {}
 }
 
 impl Drop for Hold {
@@ -52,5 +58,15 @@ impl Drop for Hold {
                 let _ = CloseHandle(handle);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_system_takes_the_request() {
+        assert!(Hold::new("CapturaX: test").0.is_some());
     }
 }

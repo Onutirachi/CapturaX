@@ -5,6 +5,7 @@
 //! their events reach it as `Msg::Legacy`.
 
 pub mod appearance;
+pub mod power;
 pub mod tray;
 
 use std::sync::Arc;
@@ -43,6 +44,8 @@ impl Shared<'_> {
 pub struct All {
     appearance: appearance::Appearance,
     appearance_io: appearance::Io,
+    power: power::Power,
+    power_io: power::Io,
     tray: tray::Tray,
     tray_io: tray::Io,
 }
@@ -54,6 +57,8 @@ impl All {
         Self {
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
+            power: power::Power::default(),
+            power_io: power::Io::default(),
             tray: tray::Tray::new(tray_available),
             tray_io: tray::Io::default(),
         }
@@ -82,7 +87,7 @@ impl Features for Bound<'_> {
     fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
         match msg {
             Msg::Tick | Msg::Quit => Some(Vec::new()),
-            Msg::Appearance(_) | Msg::Tray(_) | Msg::Legacy(_) => None,
+            Msg::Appearance(_) | Msg::Power(_) | Msg::Tray(_) | Msg::Legacy(_) => None,
         }
     }
 
@@ -95,6 +100,13 @@ impl Features for Bound<'_> {
                 ctx,
                 |command| all.appearance_io.run(command, shared),
                 Msg::Appearance,
+            ),
+            Msg::Power(event) => turn.step(
+                &mut all.power,
+                event,
+                ctx,
+                |command| all.power_io.run(command, shared),
+                Msg::Power,
             ),
             Msg::Tray(event) => turn.step(
                 &mut all.tray,

@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use settings::Settings;
 
 use crate::app::UserEvent;
-use crate::features::{appearance, tray};
+use crate::features::{appearance, power, tray};
 
 pub mod proxy;
 pub mod route;
@@ -128,6 +128,7 @@ pub enum Msg {
     /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
     Quit,
     Appearance(appearance::Event),
+    Power(power::Event),
     Tray(tray::Event),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
     Legacy(UserEvent),
@@ -148,5 +149,11 @@ impl From<appearance::Event> for Msg {
 impl From<tray::Event> for Msg {
     fn from(event: tray::Event) -> Self {
         Self::Tray(event)
+    }
+}
+
+impl From<power::Event> for Msg {
+    fn from(event: power::Event) -> Self {
+        Self::Power(event)
     }
 }

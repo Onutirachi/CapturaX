@@ -462,8 +462,6 @@ pub struct App {
     /// fullscreen if it was (research R11).
     window_gone: bool,
     reopen_fullscreen: bool,
-    /// The displays kept on while a device's preview plays on screen (device preview FR-035).
-    awake: Option<platform::DisplayGuard>,
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
     /// What the video area shows and which device is open (data-model.md "Preview state").
@@ -495,8 +493,6 @@ pub struct App {
     tick_at: Instant,
     /// When a new source's bubbles may show: after the video's fade-in (preview extras FR-017).
     info_at: Option<Instant>,
-    /// Keeps the screens on, and why (hardening FR-011).
-    display_hold: Option<(platform::DisplayHold, &'static str)>,
     /// The source's first second with frames came: its bubbles show, all four together.
     info_ready: bool,
     tick_wall: Option<SystemTime>,
@@ -775,7 +771,6 @@ impl App {
             video_started: false,
             window_gone: false,
             reopen_fullscreen: false,
-            awake: None,
             test_video: None,
             // Hidden by the user before: no device opens until shown (preview extras FR-011).
             preview: Preview::with_access(camera_access, preview_hidden),
@@ -792,7 +787,6 @@ impl App {
             relist_queued: None,
             tick_at: Instant::now(),
             info_at: None,
-            display_hold: None,
             info_ready: false,
             screenshots: Default::default(),
             screenshot_at,
@@ -921,7 +915,7 @@ impl App {
         self.recording_event(crate::recording::Event::Tick);
         // The live's footer time (direct link T026).
         self.live_event(crate::live::Event::Tick);
-        self.hold_display();
+        self.update_power();
         if since > WAKE_GAP {
             log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
             self.wake_over_at = Some(now + WAKE_TRIES);
@@ -950,7 +944,7 @@ impl App {
             self.relist_at = now + RELIST_EVERY;
             self.preview_event(preview::Event::AccessCheck);
         }
-        self.update_awake();
+        self.update_power();
         // The audio input is Blocked: microphone access is read (preview audio data-model.md).
         if let Some(sound) = &mut self.sound
             && sound.controller().watches_access()
@@ -962,34 +956,24 @@ impl App {
         }
     }
 
-    /// Keeps the screens on while a device plays in a visible preview, a recording runs or a live
-    /// runs, and gives the system its idle rules back when none is left (hardening FR-011).
-    fn hold_display(&mut self) {
-        let shown = self
-            .window
-            .as_ref()
-            .is_some_and(|w| w.is_visible() != Some(false) && w.is_minimized() != Some(true));
-        let previewing = shown
-            && !self.preview.hidden()
-            && !self.preview.preview_hidden()
-            && self.preview.state() == PreviewState::Playing;
-        let why = display_reason(
-            previewing,
-            self.recordings.machine.is_recording(),
-            self.lives.machine.is_live(),
-        );
-        match (why, &self.display_hold) {
-            (Some(why), Some((_, held))) if *held == why => {}
-            (Some(why), _) => {
-                log::info!("display: kept on ({why})");
-                self.display_hold = Some((platform::DisplayHold::new(&format!("CapturaX: {why}")), why));
-            }
-            (None, Some(_)) => {
-                log::info!("display: idle rules back");
-                self.display_hold = None;
-            }
-            (None, None) => {}
-        }
+    /// Tells the screens-on rule what the app shows and runs now (device preview FR-035, hardening
+    /// FR-011): the window in sight, the preview playing, what the video area shows (a viewed
+    /// recording's or live's device included, not a screen or window, which is this PC's own), a
+    /// recording, a live.
+    fn update_power(&mut self) {
+        let window_shown = self.window.as_ref().is_some_and(|w| on_screen(w));
+        let playing = self.preview.state() == PreviewState::Playing;
+        let seen = features::power::Seen {
+            window_shown,
+            preview_plays: playing && !self.preview.hidden() && !self.preview.preview_hidden(),
+            shown_plays: match self.viewing {
+                Some(consumer) => self.device_plays(consumer),
+                None => playing,
+            },
+            recording: self.recordings.machine.is_recording(),
+            live: self.lives.machine.is_live(),
+        };
+        self.router.queue(features::power::Event::Seen(seen).into());
     }
 
     /// Shows the device and mode menus when they changed (a device came or left, another one
@@ -1833,28 +1817,8 @@ impl App {
         self.show_info();
         // The audio state hides behind a video state (FR-018).
         self.show_audio();
-        self.update_awake();
+        self.update_power();
     }
-
-    /// Keeps the displays on while a device's video plays in a window on screen, and only then
-    /// (device preview FR-035): also the device of a recording or a live shown by View in preview,
-    /// not a screen or window, which is this PC's own.
-    fn update_awake(&mut self) {
-        let playing = match self.viewing {
-            Some(consumer) => self.device_plays(consumer),
-            None => self.preview.state() == PreviewState::Playing,
-        };
-        let window = self.window.as_ref().filter(|w| playing && on_screen(w));
-        match window {
-            Some(window) if self.awake.is_none() => {
-                self.awake = Some(platform::keep_displays_on(window));
-                log::info!("displays kept on");
-            }
-            None if self.awake.take().is_some() => log::info!("displays left to the system"),
-            _ => {}
-        }
-    }
-
     /// Shows the info bubbles (FR-016) while a device plays: its name and mode, and the frame rate
     /// and latency of the video thread's last second once one with frames came; empty (hidden)
     /// otherwise.
@@ -2039,7 +2003,7 @@ impl App {
         };
         window.set_visible(false);
         self.inbox.set_shown(false);
-        self.update_awake();
+        self.update_power();
         if let Some(video) = &self.video {
             video.set_visible(false);
         }
@@ -2063,9 +2027,9 @@ impl App {
         }
         self.snap = None;
         self.snap_button = None;
-        // It holds the window's surface.
-        self.awake = None;
         self.window = None;
+        // The hold lets go of the window's surface; it keeps the window alive until then.
+        self.update_power();
         drop(window);
         self.monitor = None;
         self.resize = None;
@@ -2228,7 +2192,7 @@ impl App {
         if let Some(w) = &self.window {
             self.inbox.set_shown(on_screen(w));
         }
-        self.update_awake();
+        self.update_power();
     }
 
     /// Reads the refresh interval of the monitor the window is on, when it is another monitor:
@@ -3838,7 +3802,7 @@ impl ApplicationHandler<Msg> for App {
         // monitor; the video thread holds the surface, so it stops while the window still exists;
         // then the settings are flushed and the window destroyed. An audio thread still alive
         // ends with the process (`main` exits with `std::process::exit`).
-        self.awake = None;
+        self.dispatch(event_loop, features::power::Event::Exiting.into());
         self.close_session();
         self.drop_recordings();
         self.drop_lives();
@@ -3890,20 +3854,6 @@ fn show_arrangement(app: &crate::ui::AppWindow, arrangement: &settings::Arrangem
     app.set_bubble_pinned(slint::ModelRc::new(slint::VecModel::from_slice(&arrays.pinned)));
 }
 
-/// Why the screens are kept on, if they are (hardening FR-011): a recording or a live runs, or a
-/// device plays in a visible preview.
-fn display_reason(previewing: bool, recording: bool, live: bool) -> Option<&'static str> {
-    if recording {
-        Some("recording")
-    } else if live {
-        Some("live")
-    } else if previewing {
-        Some("preview")
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3925,14 +3875,5 @@ mod tests {
         ] {
             assert!(!public_address_valid(text), "{text}");
         }
-    }
-
-    #[test]
-    fn the_screens_stay_on_while_anything_shows_or_runs() {
-        assert_eq!(display_reason(false, false, false), None);
-        assert_eq!(display_reason(true, false, false), Some("preview"));
-        assert_eq!(display_reason(true, true, false), Some("recording"));
-        assert_eq!(display_reason(false, false, true), Some("live"));
-        assert_eq!(display_reason(false, true, true), Some("recording"));
     }
 }
