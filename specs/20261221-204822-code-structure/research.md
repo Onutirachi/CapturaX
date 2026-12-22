@@ -114,3 +114,63 @@ layouts, the clipboard thread, the app lists (audio and platform); the HTTP pars
 `httparse` and its limits, the head deadline against slowloris, fixed routes, constant-time
 password compare, per-viewer bounded queues, the chunker, HLS fallback, STUN (RFC 5769 vectors),
 the player order with ManagedMediaSource (live). The platform boundary holds and is tested.
+
+## R7. How the router and features talk (plan, 2026-12-22)
+
+Checked from the projects' sources and documentation (no code copied):
+
+| Project | What it does | Source | Ours |
+|---|---|---|---|
+| iced | A screen's `update` returns an `Action` the parent interprets; child messages are wrapped (`Message::Contacts(m)`, `Task::map`). Timers are declared from state (`subscription()`, `time::every`). | docs.rs `iced` "Scaling Applications"; squidowl/halloy `src/screen/dashboard.rs`, `src/main.rs` (update returns `(Task, Option<Event>)`) | Same split: `Out::Do` for the feature, `Out::Tell` for the parent to route. `next_wake` is derived from state like `subscription()`. Halloy passes `&mut` shared resources into `update`; we pass a read-only `Ctx`. |
+| Relm4 | Components with `Input`/`Output`/`CommandOutput`; the parent forwards a child's output with a converter (`forward(sender, convert)`). `update` performs effects through its sender. | relm4.org book, "Child components", "Commands" | Same converter idea in one place (`route`). Our `handle` performs no effect, so it tests without a runtime. |
+| Zed GPUI | `cx.emit`/`cx.notify` push to a queue of effects flushed first-in-first-out when the outermost update ends: "run-to-completion semantics without reentrancy bugs". `executor.now()` gives fake time in tests. | zed.dev/blog/gpui-ownership; docs.rs `gpui` | The router's one queue is this rule. Time comes in `Ctx`. GPUI lets an entity read another directly; we use a facts snapshot. |
+| Crux (Red Badger) | `update(event, &mut model) -> Command<Effect, Event>`: effects are data the shell executes; tests assert on the effects and feed results back, "no fakes, mocks, or stubs". Timers are effects (`NotifyAt`). | redbadger/crux README; book "Effects"; docs.rs `crux_core::command::Command` | Closest design. Our `Vec<Out>` is simpler than Crux's async commands (no futures to drive); timers are `next_wake` instead of timer effects, so nothing to cancel. |
+| Slint | Keep business logic in Rust and the UI in `.slint`; hold a `Weak` handle to the window in callbacks. No guidance for large apps. | docs.slint.dev "Best practices"; Slint tutorial "game logic" | "Callbacks only send an event" is our convention (FR-009), consistent with Slint's split. |
+
+**Decision**: the contract in [contracts/feature.md](contracts/feature.md): `handle(event, &Ctx) ->
+Vec<Out>` with `Out::{Do, Save, Tell}`, one first-in-first-out queue drained to the end after each
+input (GPUI), one routing table, `next_wake` from state (iced), tests that assert on returned
+values (Crux). A debug-only loop guard catches cycles between features (GPUI drains to quiescence
+the same way). Not verified from source: iced's ordering between concurrent tasks; Relm4 0.11
+signatures (its docs.rs build failed; the book was used).
+
+## R8. Orders that matter today (plan)
+
+Today some reactions run nested inside others. The routing table keeps the observable order, and a
+router test covers each case (spec Edge Cases):
+
+1. A device session event fans out to recording, then live, then preview (`session_event`,
+   app.rs:2030-2041).
+2. A new device list goes to the device hub before the preview (`UserEvent::Monitor`, app.rs:3498).
+3. The preview joining a session handles its session event at once (`joined` → `session_event` →
+   `preview_event`).
+4. A screen that becomes ready starts the recording or the live in the same turn
+   (`screen_ready` → `start_recording`/`live_source_ready`, screen_source.rs:1106-1109).
+5. A pick saved before the event that uses it (`audio_picked` writes, then sends; app.rs:1292):
+   now `Save` then the event, the same order.
+6. Quit: the recording, then the live (`quit`, recorder.rs:400-402); exit when both are done.
+7. The 1 s tick: recording tick, live tick, display hold, sleep detection, relist (`tick`,
+   app.rs:958-1009): `Msg::Tick` reaches features in the same order.
+
+Breadth-first queuing changes only when a nested reaction ran relative to the rest of its caller.
+Where a caller read state after the nested call (case 3 and 4), the caller's remaining work moves
+into the reaction's own handling or into a note back, and the test shows the same end state.
+
+## R9. One way to keep the screens on (plan)
+
+Today `platform::keep_displays_on` (awake.rs: Windows display request; Linux Wayland idle
+inhibitor on the window's surface, else the freedesktop screen saver inhibit) runs while a device
+plays in a visible window, and `platform::DisplayHold` (power.rs: Windows display + system request;
+Linux freedesktop screen saver inhibit) runs while a device plays in a visible preview, a recording
+runs or a live runs. On Windows the second covers the first in every case (a viewed source only
+plays while its recording or live runs). On Linux the Wayland surface inhibitor is a different
+technique that some compositors honor when the bus inhibit is not offered.
+
+**Decision**: one feature (`power`) with one rule, the union of the two (a device plays in a
+visible window, including a viewed source, or a recording or a live runs), and one platform type
+(`DisplayHold`) that keeps each OS technique that runs today: given the window while the preview
+plays in sight, it also holds the Wayland surface inhibitor. awake.rs is folded into power.rs, and
+the platform crate keeps one Windows crate for it (today awake.rs uses `windows-sys`, power.rs
+`windows`). The effect is the same as on `main`: the screens stay on and the system does not
+sleep in the same cases. The one visible difference is that Windows lists one request in
+`powercfg /requests` where it listed two while a preview plays (FR-012 asks for one mechanism; accepted by the maintainer, 2026-12-22).

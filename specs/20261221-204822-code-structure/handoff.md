@@ -5,7 +5,9 @@
 ## State
 
 The diagnosis is done ([diagnosis/](diagnosis/), [research.md](research.md)) and the spec is
-approved (2026-12-22). No plan and no code yet.
+approved (2026-12-22). The plan is written ([plan.md](plan.md), [data-model.md](data-model.md),
+[contracts/feature.md](contracts/feature.md), [quickstart.md](quickstart.md), research R7-R9),
+approved (2026-12-22). No code yet.
 
 ## Done in the last session
 
@@ -14,7 +16,8 @@ approved (2026-12-22). No plan and no code yet.
 - Roadmap: #10b narrowed to the structure; new #10c Reliability and #10d Compatibility with the
   decisions below; Design system renumbered #10e (and #17's dependency).
 - spec.md, research.md, checklists/requirements.md.
-- 2026-12-22: spec approved; clarifications on latency and the regression pass; card location.
+- 2026-12-22: spec approved; clarifications on latency and the regression pass; card location;
+  plan, data model, contract, quickstart, research R7-R9 (router sources checked).
 
 ## Decisions
 
@@ -25,6 +28,8 @@ approved (2026-12-22). No plan and no code yet.
 - The maintainer (2026-12-22): spec approved as written; glass-to-glass latency kept on both
   systems (SC-002); the regression pass is complete on both systems (SC-001). The card is on the
   Linux PC now: Linux half first, then the card moves once to Windows.
+- The maintainer (2026-12-22): plan approved; one screen-on request on Windows instead of two is
+  accepted (research R9).
 - The agent: order #10b → #10c → #10d → #10e (the fixes build on the new structure; the design
   system is independent).
 - The agent: device and screen hubs stay executor-side services (research R1); behavior,
@@ -36,7 +41,6 @@ approved (2026-12-22). No plan and no code yet.
 
 ## Next step
 
-`/speckit-plan`. Check the router-pattern sources named in research R1; plan the steps so each
-leaves the build and tests green; plan the regression pass with the card on the Linux PC first
-(where it is), the Windows half after one move. Take the "before" measurements (glass-to-glass,
-frame and drop counts) on `main` early, while the card is on Linux.
+`/speckit-tasks` from plan.md "Steps" (15 steps; each one builds and tests green).
+Measurements compare `main` and the branch back to back at the end, per system (quickstart §3),
+Linux half first with the card where it is.
