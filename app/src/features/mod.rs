@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
+use crate::core::route::{self, Wakes};
 use crate::core::router::{Features, Turn};
 use crate::core::{Ctx, Facts, Logic as _, Msg, Proxy};
 use crate::render::{Inbox, VideoThread};
@@ -126,17 +127,19 @@ impl All {
         Bound { all: self, shared }
     }
 
+    /// When each feature with a wake asks for its next tick.
+    pub fn wakes(&self) -> Wakes {
+        Wakes {
+            window: self.window.next_wake(),
+            screenshot: self.screenshot.next_wake(),
+            preview: self.preview.next_wake(),
+            bubbles: self.bubbles.next_wake(),
+        }
+    }
+
     /// The earliest wake time of every feature.
     pub fn next_wake(&self) -> Option<Instant> {
-        [
-            self.window.next_wake(),
-            self.screenshot.next_wake(),
-            self.preview.next_wake(),
-            self.bubbles.next_wake(),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
+        self.wakes().earliest()
     }
 }
 
@@ -150,21 +153,8 @@ impl Features for Bound<'_> {
     type Msg = Msg;
 
     fn spread(&self, msg: &Msg, now: Instant) -> Option<Vec<Msg>> {
-        let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
         match msg {
-            // The window first: its fullscreen leave came after the UI update and before the
-            // screenshot's time in the loop's old order.
-            Msg::Tick => Some(
-                [
-                    due(self.all.window.next_wake()).then_some(Msg::Window(window::Event::Tick)),
-                    due(self.all.screenshot.next_wake()).then_some(Msg::Screenshot(screenshot::Event::Tick)),
-                    due(self.all.preview.next_wake()).then_some(Msg::Preview(preview::Event::Tick)),
-                    due(self.all.bubbles.next_wake()).then_some(Msg::Bubbles(bubbles::Event::Tick)),
-                ]
-                .into_iter()
-                .flatten()
-                .collect(),
-            ),
+            Msg::Tick => Some(route::ticks(self.all.wakes(), now)),
             Msg::Quit => Some(Vec::new()),
             Msg::Appearance(_)
             | Msg::Backdrop(_)

@@ -1,9 +1,48 @@
 //! The routing table: which features hear a [`Note`], in which order (FR-008, research R8). One
 //! pure function, so every flow between features can be read in one place and is tested.
 
+use std::time::Instant;
+
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::{appearance, bubbles, hotkeys, notices, preview, tray, view};
+use crate::features::{appearance, bubbles, hotkeys, notices, preview, screenshot, tray, view, window};
+
+/// When each feature with a wake asks for its next tick ([`super::Logic::next_wake`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Wakes {
+    pub window: Option<Instant>,
+    pub screenshot: Option<Instant>,
+    pub preview: Option<Instant>,
+    pub bubbles: Option<Instant>,
+}
+
+impl Wakes {
+    /// The earliest of them.
+    pub fn earliest(&self) -> Option<Instant> {
+        [self.window, self.screenshot, self.preview, self.bubbles]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+}
+
+/// The ticks a [`Msg::Tick`] at `now` becomes: each feature whose wake came, in a fixed order
+/// (research R8 case 7). The window first: its fullscreen leave came after the UI update and
+/// before the screenshot's time in the loop's old order. The preview's relist, wake and access
+/// checks come before `App`'s recording and live ticks, display hold and audio access check,
+/// which run after the features' ticks until they move (an accepted difference, T019).
+pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
+    let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
+    [
+        due(wakes.window).then_some(Msg::Window(window::Event::Tick)),
+        due(wakes.screenshot).then_some(Msg::Screenshot(screenshot::Event::Tick)),
+        due(wakes.preview).then_some(Msg::Preview(preview::Event::Tick)),
+        due(wakes.bubbles).then_some(Msg::Bubbles(bubbles::Event::Tick)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
 
 /// The messages `note` becomes, in the order the listeners get them.
 pub fn route(note: Note) -> Vec<Msg> {
@@ -77,7 +116,13 @@ pub fn route(note: Note) -> Vec<Msg> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use settings::Store;
+
     use super::*;
+    use crate::core::router::{Features, Router, Turn};
+    use crate::core::{Ctx, Facts, Logic as _};
 
     #[test]
     fn a_probe_reaches_no_feature() {
@@ -248,5 +293,228 @@ mod tests {
             route(Note::StateShown).as_slice(),
             [Msg::Legacy(UserEvent::StateShown)]
         ));
+    }
+
+    #[test]
+    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles() {
+        // Research R8 case 7, the part moved so far.
+        let now = Instant::now();
+        let all = Wakes {
+            window: Some(now),
+            screenshot: Some(now - Duration::from_secs(1)),
+            preview: Some(now),
+            bubbles: Some(now),
+        };
+        assert!(matches!(
+            ticks(all, now).as_slice(),
+            [
+                Msg::Window(window::Event::Tick),
+                Msg::Screenshot(screenshot::Event::Tick),
+                Msg::Preview(preview::Event::Tick),
+                Msg::Bubbles(bubbles::Event::Tick)
+            ]
+        ));
+        assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
+
+        // Only the features whose wake came; a feature with no wake never ticks.
+        let some = Wakes {
+            window: None,
+            screenshot: Some(now + Duration::from_secs(1)),
+            preview: Some(now),
+            bubbles: Some(now - Duration::from_millis(1)),
+        };
+        assert!(matches!(
+            ticks(some, now).as_slice(),
+            [Msg::Preview(preview::Event::Tick), Msg::Bubbles(bubbles::Event::Tick)]
+        ));
+        assert!(ticks(Wakes::default(), now).is_empty());
+        assert_eq!(Wakes::default().earliest(), None);
+    }
+
+    /// The real router and routing table with the preview's real logic; its executor is a fake
+    /// hub, which answers an open at once, and every other feature only records what reached it.
+    struct PreviewRun {
+        preview: preview::Preview,
+        /// The preview's commands, in the order its executor ran them.
+        ran: Vec<preview::logic::Command>,
+        /// Every message for another feature, in the order it came.
+        others: Vec<Msg>,
+        /// What the fake hub answers to an open: the session was running, with what it reported.
+        joined: Option<crate::sources::Seen>,
+    }
+
+    impl PreviewRun {
+        fn new(joined: Option<crate::sources::Seen>) -> Self {
+            Self {
+                preview: preview::Preview::new(false, Instant::now()),
+                ran: Vec::new(),
+                others: Vec::new(),
+                joined,
+            }
+        }
+
+        /// Queues `events` for the preview and drains.
+        fn drain(&mut self, router: &mut Router<Msg>, store: &Store, events: Vec<preview::Event>) {
+            for event in events {
+                router.queue(Msg::Preview(event));
+            }
+            router.drain(self, store);
+        }
+    }
+
+    impl Features for PreviewRun {
+        type Msg = Msg;
+
+        fn spread(&self, msg: &Msg, now: Instant) -> Option<Vec<Msg>> {
+            match msg {
+                Msg::Tick => Some(ticks(
+                    Wakes {
+                        preview: self.preview.next_wake(),
+                        ..Wakes::default()
+                    },
+                    now,
+                )),
+                Msg::Quit => Some(Vec::new()),
+                _ => None,
+            }
+        }
+
+        fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+            let Msg::Preview(event) = msg else {
+                self.others.push(msg);
+                return;
+            };
+            let input = preview::Input {
+                event,
+                camera: capture::Access::Allowed,
+            };
+            // As `features::Bound` drives it: its answers are events, its input carries the access.
+            let outs = self.preview.handle(input, ctx);
+            let (ran, joined) = (&mut self.ran, self.joined);
+            turn.perform(
+                outs,
+                |command| {
+                    let answers = match &command {
+                        preview::logic::Command::Open { session, .. } => vec![preview::Event::Acquired {
+                            session: *session,
+                            number: 4,
+                            joined,
+                        }],
+                        _ => Vec::new(),
+                    };
+                    ran.push(command);
+                    answers
+                },
+                Msg::Preview,
+            );
+        }
+
+        fn publish(&self, facts: &mut Facts) {
+            self.preview.publish(facts);
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            self.preview.next_wake()
+        }
+
+        fn quit_ready(&self) -> bool {
+            true
+        }
+    }
+
+    fn card() -> capture::Device {
+        let mode = capture::Mode {
+            width: 1920,
+            height: 1080,
+            fps: (60, 1),
+            format: capture::mode::Format::Nv12,
+        };
+        capture::Device::described("card", "ezcap Live GAMER ULTRA", vec![mode])
+    }
+
+    fn store() -> Store {
+        Store::new(Default::default(), None, &[])
+    }
+
+    #[test]
+    fn a_new_device_reaches_the_hub_before_the_preview_opens_it() {
+        // Research R8 case 2: the router runs a turn's commands in order, at once, so a session
+        // the recording keeps opens again before the preview's open takes it.
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = PreviewRun::new(None);
+        run.drain(
+            &mut router,
+            &store,
+            vec![
+                preview::Event::Started,
+                preview::Event::Monitor(capture::MonitorEvent::Listed(Vec::new())),
+            ],
+        );
+        run.ran.clear();
+        run.drain(
+            &mut router,
+            &store,
+            vec![preview::Event::Monitor(capture::MonitorEvent::Added(card()))],
+        );
+        let added = run
+            .ran
+            .iter()
+            .position(|command| *command == preview::logic::Command::Added(card()));
+        let open = run
+            .ran
+            .iter()
+            .position(|command| matches!(command, preview::logic::Command::Open { device, .. } if device.id == "card"));
+        assert!(
+            matches!((added, open), (Some(added), Some(open)) if added < open),
+            "{:?}",
+            run.ran
+        );
+        // The open's answer came back through the queue in the same drain.
+        assert!(
+            run.others
+                .iter()
+                .any(|msg| matches!(msg, Msg::Legacy(UserEvent::PreviewOpened { .. })))
+        );
+    }
+
+    #[test]
+    fn the_preview_joining_a_session_opens_its_sound_then_replays_what_it_reported() {
+        // Research R8 case 3: once nested (`joined` → `session_event` → `preview_event`), now
+        // queued notes in the same drain, in the old order: the video area's feed, the sound, then
+        // the session's earlier events, which `App` hands back to the preview.
+        let seen = crate::sources::Seen {
+            playing: Some((capture::PixelFormat::Nv12, capture::Matrix::Bt709)),
+            range: Some(capture::Range::Full),
+            first_frame: true,
+        };
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = PreviewRun::new(Some(seen));
+        run.drain(
+            &mut router,
+            &store,
+            vec![
+                preview::Event::Started,
+                preview::Event::Monitor(capture::MonitorEvent::Listed(vec![card()])),
+            ],
+        );
+        let session = run.others.iter().filter(|msg| {
+            matches!(
+                msg,
+                Msg::View(view::Event::PreviewOpened(_))
+                    | Msg::Legacy(UserEvent::PreviewOpened { .. } | UserEvent::PreviewJoined { .. })
+            )
+        });
+        assert!(matches!(
+            session.collect::<Vec<_>>().as_slice(),
+            [
+                Msg::View(view::Event::PreviewOpened(crate::render::Feed { session: 4, .. })),
+                Msg::Legacy(UserEvent::PreviewOpened { session: 1, .. }),
+                Msg::Legacy(UserEvent::PreviewJoined { number: 4, seen: s })
+            ] if *s == seen
+        ));
+        // The same end state: the preview holds the joined session as its own.
+        assert_eq!(router.facts().preview.previews_device(), Some("card"));
     }
 }
