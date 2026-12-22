@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T028) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (step 7 Linux check) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -10,7 +10,7 @@ Phases 1-2 and plan steps 3-7 (T001-T028) are built: fifteen features live in `a
 and interface (`inputs` and `sounds` have no interface). Step 7, the sound split, is done on
 Windows: the shared audio service in `app/src/services/audio.rs` (T025), `preview_audio` (T026),
 `inputs` (T027) and `sounds` (T028); `app/src/sound.rs` and `app/src/sounds.rs` are gone. Its
-Linux check is still to run. Everything else still runs in `App` through `Msg::Legacy`. Earlier
+Linux check passed (handoff history). Everything else still runs in `App` through `Msg::Legacy`. Earlier
 sessions: [handoff-history.md](handoff-history.md).
 
 ## Test count per step (Windows; never drops)
@@ -33,22 +33,17 @@ sessions: [handoff-history.md](handoff-history.md).
 | 7 inputs (T027) | 1356 | 11 |
 | 7 event sounds (T028) | 1365 | 11 |
 
-Linux after steps 3, 4 and 6: handoff history (T024: 1304 passed, 10 ignored, and a run with the
-card: tray hide and show, a recording with View in preview and Back to preview). Linux not
-checked after step 5 alone (covered by the step 6 run). No app run on Windows for T026 to T028 (as
-T018: build, clippy and tests per step; the Linux run after step 7 covers a recording with an
-input, System and an app track, and the event sounds).
+Linux after steps 3, 4, 6 and 7: handoff history (T024: 1304 passed, 10 ignored, and a run with
+the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
+passed, 10 ignored, and a run with the card: the event sounds, the output-only session, a
+recording with the card's input, System and an app track, a preview input switch while it
+records). Linux not checked after step 5 alone (covered by the step 6 run). No app run on Windows
+for T026 to T028 (as T018: build, clippy and tests per step; the Linux run covered them).
 
 ## Done in the last session (2026-12-22)
 
-- T028: `app/src/features/sounds/` (logic `Sounds` with `Router` and `Queue` in
-  `logic/router.rs`, moved from `app/src/sounds.rs`; `io.rs` with the embedded sounds, the voices
-  and the output-only session). `app/src/sound.rs`, `Shared::sound`, `App::sound`,
-  `UserEvent::SoundSession` and `UserEvent::PlaySound` are gone. `Note::PlaySound` reaches
-  `sounds::Event::Play`; the preview audio's commands `OutputOpen` and `OutputClosed` became the
-  note `PreviewOutput(OutputState)`; an output-only session's `Closed` tells `AudioReleased`. R8
-  test: `the_inputs_and_the_event_sounds_hear_an_open_before_the_executor_tries_it` (preview audio
-  logic) and `the_preview_opening_closes_its_own_session` (sounds logic).
+- Step 7 Linux check over SSH (card in the Linux PC): all green, no behavior difference found;
+  results in the handoff history ("step 7, Linux check"). T028's notes moved there too.
 
 ## Decisions
 
@@ -156,10 +151,6 @@ input, System and an app track, and the event sounds).
 
 ## Next step
 
-The Linux check of step 7 over SSH (as T024), on the Linux PC where the card is: pull the branch,
-build, clippy and tests there; then a run with the card: a recording with an input track, System
-and an app, a preview input switch while it records, and the event sounds (screenshot, record
-start and stop, heard in the log as `sound: ... playing`; one with the preview audio closed, so the
-output-only session opens and closes after 3 s). Then plan step 8 (T029, the hubs to
-`app/src/services/`). The card stays in the Linux PC (the regression pass later keeps its order:
+Plan step 8: T029, the hubs to `app/src/services/` (`git mv` `app/src/sources.rs` and
+`app/src/screens.rs` with their tests, unchanged in design, R1). The card stays in the Linux PC (the regression pass later keeps its order:
 Linux half first, then the card moves once to Windows).

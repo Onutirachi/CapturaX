@@ -277,3 +277,34 @@ Finished sessions moved out of [handoff.md](handoff.md).
   preview audio's `Released`). `UserEvent::Capture` and `AppsCapture` are gone: the captures send
   `inputs::Event`s. R8 test: `the_inputs_hear_an_open_before_the_executor_tries_it` (logic).
   1356 passed, 11 ignored.
+
+## 2026-12-22: step 7, event sounds (T028)
+
+- T028 (`cb81290`): `app/src/features/sounds/` (logic `Sounds` with `Router` and `Queue` in
+  `logic/router.rs`, moved from `app/src/sounds.rs`; `io.rs` with the embedded sounds, the voices
+  and the output-only session). `app/src/sound.rs`, `Shared::sound`, `App::sound`,
+  `UserEvent::SoundSession` and `UserEvent::PlaySound` are gone. `Note::PlaySound` reaches
+  `sounds::Event::Play`; the preview audio's commands `OutputOpen` and `OutputClosed` became the
+  note `PreviewOutput(OutputState)`; an output-only session's `Closed` tells `AudioReleased`. R8
+  test: `the_inputs_and_the_event_sounds_hear_an_open_before_the_executor_tries_it` (preview audio
+  logic) and `the_preview_opening_closes_its_own_session` (sounds logic). 1365 passed, 11 ignored.
+
+## 2026-12-22: step 7, Linux check
+
+- On `cb81290` (CachyOS, KDE Wayland, card in the Linux PC): fmt and clippy (workspace) clean,
+  1346 passed, 0 failed, 10 ignored (Windows 1365: the same 19 Windows-only tests), release build
+  green. A release run with `--stats`, card in the preview, a 440 Hz tone from `gst-launch-1.0`:
+  - Event sounds: Screenshot, RecordStart and RecordStop `asked on the default output` and
+    `playing at 48000 Hz` on the preview's feed. With the preview audio set to No audio, a
+    screenshot opened the output-only session (`sound session 1: open None`, opened 73 ms later),
+    played, and the session closed 4.9 s after the play (the sound plus the 3 s wait).
+  - Recording (Ctrl+Shift+F10) with the card's input, System and an app track (`gst-launch-1.0`,
+    excluded from System): 3 sources; the card's input taps the preview (`record tap 2: Preview`).
+    Picking another preview input while it records: the record tap moves to a capture of its own
+    (`Capture(1)`, opened 54 ms later) as the preview session reopens on the new input; Auto back:
+    the tap returns to the preview and the capture closes. The stop saves a plain MP4 (H.264
+    1920x1080@60, 4 AAC tracks Mix, System, the card's input and the app, 22.6 s, copied in 77 ms);
+    the tone is in the app track and the Mix (-17 dB), System and the card's input silent (nothing
+    else played).
+  - No warning or error of ours in the log (only `sctk_adwaita` button warnings, a library's).
+    Settings restored, test files removed (scripts: `~/capx/s7.sh`, `~/capx/s7b.sh`).
