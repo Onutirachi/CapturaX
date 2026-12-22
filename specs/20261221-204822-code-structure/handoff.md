@@ -1,12 +1,12 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T010-T015) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T016-T017) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-2 and plan step 3 are done (T001-T015): the five leaf features live in
-`app/src/features/` (`appearance`, `tray`, `power`, `notices`, `settings_panel`), each with its
-logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
+Phases 1-2 and plan steps 3-4 are done (T001-T017): seven features live in `app/src/features/`
+(`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`), each with
+its logic, executor and interface. Everything else still runs in `App` through `Msg::Legacy`.
 Earlier sessions: [handoff-history.md](handoff-history.md).
 
 ## Test count per step (Windows; never drops)
@@ -17,37 +17,32 @@ Earlier sessions: [handoff-history.md](handoff-history.md).
 | 1 hygiene (T002-T005) | 1193 | 11 |
 | 2 core, router, boundary (T006-T009) | 1207 | 11 |
 | 3 leaf features (T010-T014) | 1234 | 11 |
+| 4 hotkeys, screenshot (T016-T017) | 1254 | 11 |
 
-Linux after T005: clippy clean, 1174 passed, 10 ignored (fewer Windows-only tests).
-Linux after step 3 (T015, `44f718b`): fmt and clippy clean, 1215 passed, 10 ignored, release
-build green; a 12 s release run with the card: system theme read by `appearance`, the card
-playing (first frame 0.45 s after open), `display: kept on (preview)` and the screen saver's
-hold taken (`power`), no warning or error of ours (the usual `sctk_adwaita` line only).
+Linux after step 3 (T015, `44f718b`): 1215 passed, 10 ignored, with a short run with the card
+(handoff history). Linux after step 4 (`7850cc0`, build and tests only, no run): clippy clean,
+1235 passed, 10 ignored.
 
 ## Done in the last session (2026-12-22)
 
-- T010 `appearance`: `theme.rs`, `i18n.rs` moved to `features/appearance/logic/` (their system
-  reads, `sys_locale` and `platform::theme`, to `io.rs`); theme pick, system theme and language
-  pick as events; the language switch's stage timing in `io.rs`, the "switch to first image"
-  timing on `Ui` (`time_switch`, `take_switch`, `time_language_stages`).
-- T011 `tray`: icon create/remove, labels, activity (tray icon and taskbar button); publishes
-  `Facts::tray_shown` (read by `App::close` and the hidden start).
-- T012 `power`: one rule (`power::logic::want`), the union of `hold_display` and `update_awake`,
-  tested for every case of both; `crates/platform/src/awake.rs` and its two OS files folded into
-  `power.rs` (`DisplayHold::new(reason)` + `keep_surface(window)`; Linux: bus inhibit plus the
-  Wayland surface inhibitor, which keeps its window alive until it is destroyed; Windows: one
-  power request, `windows` crate only; `windows-sys` lost its `Power` and `SystemServices`
-  features).
-- T013 `notices`: `notices.rs` moved to `features/notices/logic.rs`; settings notices are data
-  (`Notice` enum) and their texts, like the event notices', are read in `ui.rs`; focus, the event
-  notice shown, its serial and the unseen live end live in the feature; `Note::ShowNotice` is the
-  way in (App's `event_notice` tells it).
-- T014 `settings_panel`: Start in fullscreen, Start with the system (the executor reads autostart
-  when the panel opens, FR-009), notification position, the Folders rows and dialog. The Language
-  and Theme selects are bound by `appearance::ui::bind`, Keep in tray by `tray::ui::bind`.
-- `App::drain` runs at the end of `about_to_wait`, so a message queued outside a drain (window
-  events, timers) is handled before the loop waits.
-- Boundary test: `PLATFORM_DATA` now matches whole paths (`tray::Activity`, the one entry).
+- T016 `hotkeys` (`02b1cc5`): actions are `hotkeys::Action` (an enum; its `name()` is the
+  platform's and Slint's string); bindings, recorder, modifiers held and the desktop's reported
+  keys in the logic; `platform::Hotkeys` in `io.rs`; the Hotkeys category, the tooltips and the
+  winit key conversion in `ui.rs`. A press tells `Note::HotkeyPressed(action)`, routed to
+  `Msg::Legacy(UserEvent::HotkeyPressed)` (App runs the action). The window's key handling reads
+  `Facts::window_keys` (`WindowKeys::takes`) to keep a recorded key, or a window-only bound key,
+  from Slint, then dispatches `hotkeys::Event::WindowKey`; `ModifiersChanged` dispatches
+  `Event::Modifiers` at once so the next key sees them.
+- Platform: `HotkeyEvent::DesktopOwned` (sent by the Linux portal when its session exists)
+  replaces `Hotkeys::changed_by_desktop()`, which the logic could not read; a later `WindowOnly`
+  ends it. Built and tested on Linux, not run under Wayland yet (step 13 regression pass).
+- T017 `screenshot` (`7850cc0`): `screenshot.rs` became `features/screenshot/io.rs` (worker, PNG,
+  folder, `LocalTime`); requests under way, the output rule (not running → "Not recording"/"Not
+  live", no pipeline → nothing), the notices and `--screenshot-every` (a `Tick` with
+  `next_wake`, the router's first) in the logic; `picked_folder` and `short_folder` in the logic.
+  `Shared` gained the video thread's `inbox`. The sound is `Note::PlaySound(Sound)` (to App until
+  #7 sounds moves); `--screenshot-every` tells `Note::ScreenshotDue` (App answers with the
+  preview's state). Quit: `screenshot::Event::Exiting` stops the worker where the old code did.
 
 ## Decisions
 
@@ -57,20 +52,26 @@ hold taken (`power`), no warning or error of ours (the usual `sctk_adwaita` line
   systems (SC-002); the regression pass is complete on both systems (SC-001); one screen-on
   request on Windows instead of two is accepted (research R9). The card is on the Linux PC now:
   Linux half first, then the card moves once to Windows.
+- The maintainer (2026-12-22): the uncommitted `docs/roadmap.md` changes (UI review decisions,
+  #19) are not part of this spec: never stage them here; they are committed with the UI review.
 - The agent: order #10b → #10c → #10d → #10e; `QUIT_LIMIT` stays two values; device and screen
   hubs stay executor-side services (R1); behavior, faults included, stays as on `main` (FR-001).
-- The agent (T010): executors get `features::Shared` (the `Ui`, the window, the proxy, `--stats`),
-  lent by `App` for each message through `features::All::bind`; no state is copied into it.
-- The agent (T010-T014): until a reader's feature moves, cross-feature inputs come as event
-  payloads or as `Msg::Legacy` in the routing table (`UserEvent::LanguageChanged` for the hotkeys,
-  menus and preview state). `power::Event::Seen` is built by `App::update_power` from the preview,
-  window, recording and live; `tray::Event::Activity` by `App::show_activity`. They become facts
-  when those features move (steps 5, 6, 9, 10).
-- The agent (T010): `Facts` has no language or theme yet: no reader needs them (rule "a field only
-  with a reader"); the backdrop (step 6) will read the theme.
-- The agent (T012): the hold is updated on every old trigger of either rule (the 1 s tick and the
-  preview/window changes), so a recording's or live's hold may start up to 1 s earlier than on
-  `main`; the screens stay on in the same cases.
+- The agent (T010): executors get `features::Shared` (the `Ui`, the window, the video inbox, the
+  proxy, `--stats`), lent by `App` for each message through `features::All::bind`.
+- The agent (T010-T017): until a reader's feature moves, cross-feature inputs come as event
+  payloads or as `Msg::Legacy` in the routing table. `power::Event::Seen` is built by
+  `App::update_power`; `tray::Event::Activity` by `App::show_activity`; `screenshot::Event::Take
+  { shows_image }` and `TakeOutput { runs, pipeline }` by `App::request_screenshot` and
+  `request_output_screenshot`. They become facts when those features move (steps 6, 9, 10).
+- The agent (T017): a shared key runs the screenshots before Record or Live (recording FR-036).
+  With App building the screenshot's payload, a queued request would land behind Record's stop,
+  so App hands it over at once (`App::handle_now`, the drain's own handling) and asks a running
+  recording or live pipeline for its frame itself before the logic decides; the logic pairs each
+  output frame with its oldest request and drops one whose request was refused (busy). Both go
+  when the preview, recording and live move.
+- The agent (T017): the event sound is a note, so it plays in the same drain just after the frame
+  is handed to the worker (before: just before); the dock button stays bound in `App` until the
+  preview moves (it needs `shows_image`).
 - The agent (T014): `SettingChange` keeps the rows of features not moved yet (backdrop, bubbles,
   presentation, volume, ambient, categories, streaming); each leaves with its feature.
 
@@ -80,6 +81,7 @@ hold taken (`power`), no warning or error of ours (the usual `sctk_adwaita` line
 
 ## Next step
 
-Plan step 4: T016 `hotkeys` (bindings and recorder pure, `platform::Hotkeys` to `io.rs`, actions
-as notes), then T017 `screenshot`. The card stays on the Linux PC (next Linux check after step 6).
-Ask the maintainer for a go before any foreground run.
+Plan step 5: T018 `window` (placement, fullscreen and its leave deadline, snap, resize edge,
+cursor, refresh, monitor, focus, gone/reopen, UI pacing; publishes visible, minimized, focused).
+Then step 6 (T019-T023) and the Linux check T024 (card still on the Linux PC). Ask the maintainer
+for a go before any foreground run.

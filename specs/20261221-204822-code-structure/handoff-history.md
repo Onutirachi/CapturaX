@@ -31,3 +31,32 @@ Finished sessions moved out of [handoff.md](handoff.md).
   any `Into<Msg>`); `mod core` keeps `#[expect(dead_code, reason)]` until the contract is used
   whole; `Note::Probe`/`Facts::probe` only under `cfg(test)`; `Os::CURRENT` reads
   `platform::IS_WINDOWS`; `APP_FIELDS` must shrink.
+
+## 2026-12-22: step 3, leaf features (T010-T015)
+
+- T010 `appearance`: `theme.rs`, `i18n.rs` moved to `features/appearance/logic/` (their system
+  reads, `sys_locale` and `platform::theme`, to `io.rs`); theme pick, system theme and language
+  pick as events; the language switch's stage timing in `io.rs`, the "switch to first image"
+  timing on `Ui` (`time_switch`, `take_switch`, `time_language_stages`).
+- T011 `tray`: icon create/remove, labels, activity (tray icon and taskbar button); publishes
+  `Facts::tray_shown` (read by `App::close` and the hidden start).
+- T012 `power`: one rule (`power::logic::want`), the union of `hold_display` and `update_awake`,
+  tested for every case of both; `crates/platform/src/awake.rs` and its two OS files folded into
+  `power.rs` (`DisplayHold::new(reason)` + `keep_surface(window)`; Linux: bus inhibit plus the
+  Wayland surface inhibitor, which keeps its window alive until it is destroyed; Windows: one
+  power request, `windows` crate only; `windows-sys` lost its `Power` and `SystemServices`
+  features).
+- T013 `notices`: `notices.rs` moved to `features/notices/logic.rs`; settings notices are data
+  (`Notice` enum) and their texts, like the event notices', are read in `ui.rs`; focus, the event
+  notice shown, its serial and the unseen live end live in the feature; `Note::ShowNotice` is the
+  way in (App's `event_notice` tells it).
+- T014 `settings_panel`: Start in fullscreen, Start with the system (the executor reads autostart
+  when the panel opens, FR-009), notification position, the Folders rows and dialog. The Language
+  and Theme selects are bound by `appearance::ui::bind`, Keep in tray by `tray::ui::bind`.
+- `App::drain` runs at the end of `about_to_wait`, so a message queued outside a drain (window
+  events, timers) is handled before the loop waits.
+- Boundary test: `PLATFORM_DATA` now matches whole paths (`tray::Activity`, the one entry).
+- T015 Linux (`44f718b`): fmt and clippy clean, 1215 passed, 10 ignored, release build green; a
+  12 s release run with the card: system theme read by `appearance`, the card playing (first
+  frame 0.45 s after open), `display: kept on (preview)` and the screen saver's hold taken
+  (`power`), no warning or error of ours (the usual `sctk_adwaita` line only).
