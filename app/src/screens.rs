@@ -138,7 +138,7 @@ pub enum Acquired {
 }
 
 impl Acquired {
-    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
+    #[cfg(test)]
     pub fn number(&self) -> u64 {
         match self {
             Self::Opened { number } | Self::Joined { number, .. } => *number,
@@ -439,13 +439,13 @@ impl<B: Backend> Hub<B> {
     }
 
     /// The session's number, if it is open.
-    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
+    #[cfg(test)]
     pub fn number(&self, key: &Key) -> Option<u64> {
         self.open.get(key).map(|e| e.number)
     }
 
     /// The size the session hands over.
-    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
+    #[cfg(test)]
     pub fn size(&self, key: &Key) -> Option<Size> {
         self.open.get(key).map(|e| e.size)
     }
@@ -456,7 +456,7 @@ impl<B: Backend> Hub<B> {
     }
 
     /// Whether `consumer` holds the source.
-    #[cfg_attr(not(test), allow(dead_code))] // the live (T046)
+    #[cfg(test)]
     pub fn holds(&self, key: &Key, consumer: Consumer) -> bool {
         self.open.get(key).is_some_and(|e| e.consumers.contains(&consumer))
     }
