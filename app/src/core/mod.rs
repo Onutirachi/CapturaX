@@ -14,8 +14,8 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, backdrop, bubbles, hotkeys, notices, power, preview, preview_audio, screenshot, settings_panel, tray,
-    view, window,
+    appearance, backdrop, bubbles, hotkeys, inputs, notices, power, preview, preview_audio, screenshot, settings_panel,
+    tray, view, window,
 };
 
 pub mod proxy;
@@ -193,6 +193,23 @@ pub enum Note {
     StateShown,
     /// What the preview audio publishes changed (preview audio): the inputs, the preview's input.
     PreviewAudioChanged,
+    /// An audio monitor's event (preview audio): the audio inputs follow their endpoints.
+    AudioMonitor(platform::audio::AudioEvent),
+    /// A preview audio session's input was asked to open on `input` (preview audio; None: it has
+    /// none), exclusive or not: a capture stream holding it gives it up.
+    PreviewInputAsked { input: Option<String>, exclusive: bool },
+    /// The preview audio session's input opened on this endpoint (preview audio): taps on it
+    /// read the preview's samples.
+    PreviewInputLive(String),
+    /// The preview audio session's input failed (preview audio).
+    PreviewInputLost,
+    /// The preview audio's session was asked to close (preview audio): the number of the one asked
+    /// to open before, if any; it holds its input until its `Closed` if it opened.
+    PreviewAudioClosing(Option<u64>),
+    /// Preview audio session `number` reported `Closed` (preview audio).
+    PreviewAudioClosed(u64),
+    /// A session of the audio inputs closed (inputs): a queued preview audio session may open.
+    AudioReleased,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -209,6 +226,7 @@ pub enum Msg {
     Backdrop(backdrop::Event),
     Bubbles(bubbles::Event),
     Hotkeys(hotkeys::Event),
+    Inputs(inputs::Event),
     Notices(notices::Event),
     Power(power::Event),
     Preview(preview::Event),
@@ -303,5 +321,11 @@ impl From<backdrop::Event> for Msg {
 impl From<preview_audio::Event> for Msg {
     fn from(event: preview_audio::Event) -> Self {
         Self::PreviewAudio(event)
+    }
+}
+
+impl From<inputs::Event> for Msg {
+    fn from(event: inputs::Event) -> Self {
+        Self::Inputs(event)
     }
 }

@@ -5,7 +5,9 @@ use std::time::Instant;
 
 use super::{Msg, Note};
 use crate::app::UserEvent;
-use crate::features::{appearance, bubbles, hotkeys, notices, preview, preview_audio, screenshot, tray, view, window};
+use crate::features::{
+    appearance, bubbles, hotkeys, inputs, notices, preview, preview_audio, screenshot, tray, view, window,
+};
 
 /// When each feature with a wake asks for its next tick ([`super::Logic::next_wake`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -15,6 +17,7 @@ pub struct Wakes {
     pub preview: Option<Instant>,
     pub bubbles: Option<Instant>,
     pub preview_audio: Option<Instant>,
+    pub inputs: Option<Instant>,
 }
 
 impl Wakes {
@@ -26,6 +29,7 @@ impl Wakes {
             self.preview,
             self.bubbles,
             self.preview_audio,
+            self.inputs,
         ]
         .into_iter()
         .flatten()
@@ -36,9 +40,10 @@ impl Wakes {
 /// The ticks a [`Msg::Tick`] at `now` becomes: each feature whose wake came, in a fixed order
 /// (research R8 case 7). The window first: its fullscreen leave came after the UI update and
 /// before the screenshot's time in the loop's old order. The preview's relist, wake and access
-/// checks, and the preview audio's microphone access check, `[audio]` line and queued session,
-/// come before `App`'s recording and live ticks and display hold, which run after the features'
-/// ticks until they move (accepted differences, T019, T026).
+/// checks, the preview audio's microphone access check, `[audio]` line and queued session, and the
+/// audio inputs' retries and release waits come before `App`'s recording and live ticks, display
+/// hold and event sounds, which run after the features' ticks until they move (accepted
+/// differences, T019, T026, T027).
 pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
     [
@@ -47,6 +52,7 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
         due(wakes.preview).then_some(Msg::Preview(preview::Event::Tick)),
         due(wakes.bubbles).then_some(Msg::Bubbles(bubbles::Event::Tick)),
         due(wakes.preview_audio).then_some(Msg::PreviewAudio(preview_audio::Event::Tick)),
+        due(wakes.inputs).then_some(Msg::Inputs(inputs::Event::Tick)),
     ]
     .into_iter()
     .flatten()
@@ -127,6 +133,16 @@ pub fn route(note: Note) -> Vec<Msg> {
         ],
         // Until the recording's and the live's panels move, `App` shows their Audio lists again.
         Note::PreviewAudioChanged => vec![Msg::Legacy(UserEvent::PreviewAudioChanged)],
+        // What the audio inputs hear of the preview audio's session.
+        Note::AudioMonitor(event) => vec![Msg::Inputs(inputs::Event::Monitor(event))],
+        Note::PreviewInputAsked { input, exclusive } => {
+            vec![Msg::Inputs(inputs::Event::PreviewAsked { input, exclusive })]
+        }
+        Note::PreviewInputLive(input) => vec![Msg::Inputs(inputs::Event::PreviewLive(input))],
+        Note::PreviewInputLost => vec![Msg::Inputs(inputs::Event::PreviewLost)],
+        Note::PreviewAudioClosing(session) => vec![Msg::Inputs(inputs::Event::PreviewClosing(session))],
+        Note::PreviewAudioClosed(number) => vec![Msg::Inputs(inputs::Event::PreviewClosed(number))],
+        Note::AudioReleased => vec![Msg::PreviewAudio(preview_audio::Event::Released)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -321,6 +337,42 @@ mod tests {
     }
 
     #[test]
+    fn the_preview_audio_s_session_reaches_the_inputs_and_their_release_the_preview_audio() {
+        assert!(matches!(
+            route(Note::PreviewInputAsked {
+                input: Some("card".into()),
+                exclusive: true
+            })
+            .as_slice(),
+            [Msg::Inputs(inputs::Event::PreviewAsked { exclusive: true, .. })]
+        ));
+        assert!(matches!(
+            route(Note::PreviewInputLive("card".into())).as_slice(),
+            [Msg::Inputs(inputs::Event::PreviewLive(_))]
+        ));
+        assert!(matches!(
+            route(Note::PreviewInputLost).as_slice(),
+            [Msg::Inputs(inputs::Event::PreviewLost)]
+        ));
+        assert!(matches!(
+            route(Note::PreviewAudioClosing(Some(3))).as_slice(),
+            [Msg::Inputs(inputs::Event::PreviewClosing(Some(3)))]
+        ));
+        assert!(matches!(
+            route(Note::PreviewAudioClosed(3)).as_slice(),
+            [Msg::Inputs(inputs::Event::PreviewClosed(3))]
+        ));
+        assert!(matches!(
+            route(Note::AudioMonitor(platform::audio::AudioEvent::Removed("card".into()))).as_slice(),
+            [Msg::Inputs(inputs::Event::Monitor(_))]
+        ));
+        assert!(matches!(
+            route(Note::AudioReleased).as_slice(),
+            [Msg::PreviewAudio(preview_audio::Event::Released)]
+        ));
+    }
+
+    #[test]
     fn the_preview_audio_s_changes_reach_the_app() {
         assert!(matches!(
             route(Note::PreviewAudioChanged).as_slice(),
@@ -329,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio() {
+    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs() {
         // Research R8 case 7, the part moved so far.
         let now = Instant::now();
         let all = Wakes {
@@ -338,6 +390,7 @@ mod tests {
             preview: Some(now),
             bubbles: Some(now),
             preview_audio: Some(now),
+            inputs: Some(now),
         };
         assert!(matches!(
             ticks(all, now).as_slice(),
@@ -346,7 +399,8 @@ mod tests {
                 Msg::Screenshot(screenshot::Event::Tick),
                 Msg::Preview(preview::Event::Tick),
                 Msg::Bubbles(bubbles::Event::Tick),
-                Msg::PreviewAudio(preview_audio::Event::Tick)
+                Msg::PreviewAudio(preview_audio::Event::Tick),
+                Msg::Inputs(inputs::Event::Tick)
             ]
         ));
         assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
@@ -358,6 +412,7 @@ mod tests {
             preview: Some(now),
             bubbles: Some(now - Duration::from_millis(1)),
             preview_audio: Some(now + Duration::from_millis(1)),
+            inputs: None,
         };
         assert!(matches!(
             ticks(some, now).as_slice(),

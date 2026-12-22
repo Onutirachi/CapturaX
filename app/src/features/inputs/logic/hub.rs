@@ -5,13 +5,15 @@
 //! capture-only stream of its own, kept while a tap remains and opened again when its endpoint
 //! returns after a disconnect.
 //!
-//! Pure, as `audio.rs`: the taps, the preview session's input, the capture streams' events, the
-//! monitor's lists and the time go in; commands for `sound.rs` come out.
+//! Pure: the taps, the preview session's input, the capture streams' events, the monitor's lists
+//! and the time go in; the executor's commands come out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use platform::audio::{AudioError, AudioEvent};
+use platform::{audio::AudioError, audio::AudioEvent};
+
+use super::Command;
 
 /// A capture stream that failed for another reason than a disconnect is opened again this late.
 pub const RETRY: Duration = Duration::from_secs(2);
@@ -19,7 +21,7 @@ pub const RETRY: Duration = Duration::from_secs(2);
 /// (the preview session's own close wait, research R9).
 pub const RELEASE_WAIT: Duration = Duration::from_secs(1);
 
-/// One recording tap, numbered by the hub.
+/// One recording or live tap, numbered by the executor that starts it.
 pub type TapId = u64;
 
 /// Where a tap takes its samples from.
@@ -31,17 +33,6 @@ pub enum Route {
     Preview,
     /// The capture stream numbered so.
     Capture(u64),
-}
-
-/// What `sound.rs` does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {
-    /// Opens a capture-only stream on `endpoint`; its events carry `number`.
-    Open { endpoint: String, number: u64 },
-    /// Closes the capture stream `number` (its `Closed` comes later).
-    Close { number: u64 },
-    /// Moves a tap to `route`.
-    Route { tap: TapId, route: Route },
 }
 
 /// The preview session's input as the hub sees it.
@@ -99,32 +90,18 @@ pub struct InputHub {
     releasing: Vec<Releasing>,
     /// The input endpoints present; none before the monitor's first list.
     listed: Option<BTreeSet<String>>,
-    next_tap: TapId,
     next_number: u64,
 }
 
 impl InputHub {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     fn preview(&self) -> &Preview {
         self.preview.as_ref().unwrap_or(&Preview::None)
     }
 
-    /// A tap on `endpoint`; its route comes in the commands (none at first).
-    pub fn add_tap(&mut self, endpoint: &str, now: Instant) -> (TapId, Vec<Command>) {
-        self.next_tap += 1;
-        let tap = self.next_tap;
+    /// Tap `tap` on `endpoint`; its route comes in the commands (none at first).
+    pub fn add_tap(&mut self, tap: TapId, endpoint: &str, now: Instant) -> Vec<Command> {
         self.taps.insert(tap, (endpoint.to_owned(), Route::None));
-        (tap, self.settle(now))
-    }
-
-    /// A tap number for a tap the hub does not route (System's and the apps', data-model.md
-    /// "Audio routing"), so every tap's number is unique.
-    pub fn reserve_tap(&mut self) -> TapId {
-        self.next_tap += 1;
-        self.next_tap
+        self.settle(now)
     }
 
     /// The tap leaves; a capture stream no tap reads any more closes. Its route is not sent: the
@@ -360,8 +337,14 @@ mod tests {
         Command::Route { tap, route }
     }
 
+    /// A tap on `endpoint`, numbered after the highest one, as the executor numbers them.
+    fn add(hub: &mut InputHub, endpoint: &str, now: Instant) -> (TapId, Vec<Command>) {
+        let tap = hub.taps.keys().max().map_or(1, |last| last + 1);
+        (tap, hub.add_tap(tap, endpoint, now))
+    }
+
     fn hub() -> (InputHub, Instant) {
-        let mut hub = InputHub::new();
+        let mut hub = InputHub::default();
         let now = Instant::now();
         assert!(hub.monitor(&listed(&[CARD, MIC]), now).is_empty());
         (hub, now)
@@ -370,9 +353,9 @@ mod tests {
     #[test]
     fn a_tap_opens_its_own_stream_and_the_last_one_closes_it() {
         let (mut hub, now) = hub();
-        let (first, out) = hub.add_tap(MIC, now);
+        let (first, out) = add(&mut hub, MIC, now);
         assert_eq!(out, [open(MIC, 1), route(first, Route::Capture(1))]);
-        let (second, out) = hub.add_tap(MIC, now);
+        let (second, out) = add(&mut hub, MIC, now);
         assert_eq!(out, [route(second, Route::Capture(1))], "one stream per endpoint");
         assert!(hub.remove_tap(first, now).is_empty());
         assert_eq!(hub.remove_tap(second, now), [close(1)]);
@@ -383,7 +366,7 @@ mod tests {
         let (mut hub, now) = hub();
         assert!(hub.preview_asked(Some(CARD), false, now).is_empty());
         assert!(hub.preview_live(CARD, now).is_empty());
-        let (tap, out) = hub.add_tap(CARD, now);
+        let (tap, out) = add(&mut hub, CARD, now);
         assert_eq!(out, [route(tap, Route::Preview)]);
         assert!(hub.remove_tap(tap, now).is_empty(), "the preview keeps its session");
     }
@@ -393,8 +376,8 @@ mod tests {
         let (mut hub, now) = hub();
         hub.preview_asked(Some(CARD), false, now);
         hub.preview_live(CARD, now);
-        let (recording, _) = hub.add_tap(CARD, now);
-        let (live, out) = hub.add_tap(CARD, now);
+        let (recording, _) = add(&mut hub, CARD, now);
+        let (live, out) = add(&mut hub, CARD, now);
         assert_eq!(out, [route(live, Route::Preview)]);
         // The preview closes: both move to one stream of their own once it is released.
         hub.preview_closed(Some(7), now);
@@ -415,7 +398,7 @@ mod tests {
     #[test]
     fn a_shared_preview_takes_over_once_live() {
         let (mut hub, now) = hub();
-        let (tap, _) = hub.add_tap(CARD, now);
+        let (tap, _) = add(&mut hub, CARD, now);
         assert!(
             hub.preview_asked(Some(CARD), false, now).is_empty(),
             "the stream feeds meanwhile"
@@ -427,7 +410,7 @@ mod tests {
     #[test]
     fn an_exclusive_preview_closes_the_stream_first() {
         let (mut hub, now) = hub();
-        let (tap, _) = hub.add_tap(CARD, now);
+        let (tap, _) = add(&mut hub, CARD, now);
         assert_eq!(
             hub.preview_asked(Some(CARD), true, now),
             [close(1), route(tap, Route::None)]
@@ -440,7 +423,7 @@ mod tests {
         let (mut hub, now) = hub();
         hub.preview_asked(Some(CARD), true, now);
         hub.preview_live(CARD, now);
-        let (tap, _) = hub.add_tap(CARD, now);
+        let (tap, _) = add(&mut hub, CARD, now);
         assert_eq!(hub.preview_closed(Some(7), now), [route(tap, Route::None)]);
         assert_eq!(hub.next_wake(), Some(now + RELEASE_WAIT));
         assert_eq!(
@@ -454,7 +437,7 @@ mod tests {
         let (mut hub, now) = hub();
         hub.preview_asked(Some(CARD), false, now);
         hub.preview_live(CARD, now);
-        let (tap, _) = hub.add_tap(CARD, now);
+        let (tap, _) = add(&mut hub, CARD, now);
         hub.preview_closed(Some(7), now);
         assert!(hub.tick(now + RELEASE_WAIT / 2).is_empty());
         assert_eq!(
@@ -467,7 +450,7 @@ mod tests {
     fn a_queued_preview_closing_holds_nothing() {
         let (mut hub, now) = hub();
         hub.preview_asked(Some(CARD), false, now);
-        let (tap, out) = hub.add_tap(CARD, now);
+        let (tap, out) = add(&mut hub, CARD, now);
         assert!(out.is_empty(), "the preview opens on it: no stream");
         assert_eq!(
             hub.preview_closed(None, now),
@@ -480,7 +463,7 @@ mod tests {
         let (mut hub, now) = hub();
         hub.preview_asked(Some(CARD), false, now);
         hub.preview_live(CARD, now);
-        let (tap, _) = hub.add_tap(CARD, now);
+        let (tap, _) = add(&mut hub, CARD, now);
         assert_eq!(
             hub.preview_asked(Some(MIC), false, now),
             [open(CARD, 1), route(tap, Route::Capture(1))]
@@ -493,14 +476,14 @@ mod tests {
         let (mut hub, now) = hub();
         hub.preview_asked(Some(CARD), false, now);
         hub.preview_live(CARD, now);
-        let (tap, _) = hub.add_tap(CARD, now);
+        let (tap, _) = add(&mut hub, CARD, now);
         assert_eq!(hub.preview_lost(now), [open(CARD, 1), route(tap, Route::Capture(1))]);
     }
 
     #[test]
     fn a_disconnected_input_opens_again_when_listed() {
         let (mut hub, now) = hub();
-        let (tap, _) = hub.add_tap(MIC, now);
+        let (tap, _) = add(&mut hub, MIC, now);
         assert_eq!(
             hub.capture_error(1, &AudioError::Gone, now),
             [close(1), route(tap, Route::None)]
@@ -516,7 +499,7 @@ mod tests {
     #[test]
     fn a_gone_error_before_the_removal_waits_for_the_next_add() {
         let (mut hub, now) = hub();
-        let (tap, _) = hub.add_tap(MIC, now);
+        let (tap, _) = add(&mut hub, MIC, now);
         hub.capture_error(1, &AudioError::Gone, now);
         assert!(hub.tick(now + RETRY).is_empty(), "still listed, but gone");
         assert_eq!(hub.route(tap), Some(Route::None));
@@ -526,7 +509,7 @@ mod tests {
     fn a_missing_input_opens_when_it_comes() {
         let (mut hub, now) = hub();
         let headset = "headset";
-        let (tap, out) = hub.add_tap(headset, now);
+        let (tap, out) = add(&mut hub, headset, now);
         assert!(out.is_empty(), "no stream, no route yet");
         assert_eq!(hub.route(tap), Some(Route::None));
         assert_eq!(
@@ -538,7 +521,7 @@ mod tests {
     #[test]
     fn another_failure_retries_later() {
         let (mut hub, now) = hub();
-        let (tap, _) = hub.add_tap(MIC, now);
+        let (tap, _) = add(&mut hub, MIC, now);
         hub.capture_error(1, &AudioError::InUse, now);
         assert_eq!(hub.next_wake(), Some(now + RETRY));
         assert!(hub.tick(now + RETRY / 2).is_empty());
@@ -548,24 +531,24 @@ mod tests {
     #[test]
     fn an_error_of_a_closed_stream_is_ignored() {
         let (mut hub, now) = hub();
-        let (tap, _) = hub.add_tap(MIC, now);
+        let (tap, _) = add(&mut hub, MIC, now);
         hub.remove_tap(tap, now);
         assert!(hub.capture_error(1, &AudioError::Gone, now).is_empty());
     }
 
     #[test]
     fn before_the_first_list_a_tap_opens_at_once() {
-        let mut hub = InputHub::new();
+        let mut hub = InputHub::default();
         let now = Instant::now();
-        let (tap, out) = hub.add_tap(MIC, now);
+        let (tap, out) = add(&mut hub, MIC, now);
         assert_eq!(out, [open(MIC, 1), route(tap, Route::Capture(1))]);
     }
 
     #[test]
     fn the_quit_closes_every_stream() {
         let (mut hub, now) = hub();
-        hub.add_tap(MIC, now);
-        hub.add_tap(CARD, now);
+        add(&mut hub, MIC, now);
+        add(&mut hub, CARD, now);
         assert_eq!(hub.close_all(), [close(1), close(2)]);
     }
 }

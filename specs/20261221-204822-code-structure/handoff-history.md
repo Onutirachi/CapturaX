@@ -254,3 +254,13 @@ Finished sessions moved out of [handoff.md](handoff.md).
   device, so it never holds a new preview session back (`Audio::held`), only the quit waits for
   it, as before with its own list. The preview's `Feed` lives in the service, not in the session:
   the inputs route taps to it and the sounds mix their voice over it.
+
+## 2026-12-22: step 7, preview audio (T026)
+
+- T026 (`157bdcf`): `app/src/features/preview_audio/` (logic with `AudioController` in
+  `logic/controller.rs`, moved from `app/src/audio.rs`; `io.rs` with the preview part of
+  `sound.rs`; `ui.rs` with `show_audio` and the audio rows from `ui.rs`). `Wheel` moved to
+  `app/src/core/wheel.rs`. The fact `Facts::preview_audio` (inputs, paired input, sound output,
+  output format) and the note `PreviewAudioChanged`. R8 case 5:
+  `an_audio_pick_is_saved_before_the_open_it_leads_to` (router) and
+  `a_picked_input_is_saved_before_the_controller_hears_it` (logic). 1344 passed, 11 ignored.

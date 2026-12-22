@@ -1,7 +1,7 @@
 //! Presentation statistics (spec FR-005, contracts/stats.md): counted by the video thread, printed
 //! once per second with `--stats`. The second's summary (presented frames, measured latency) is
 //! kept always, for the bubbles (FR-016). The preview audio's lines are written here too; their
-//! numbers come from the bridge (`sound.rs`).
+//! numbers come from the bridge (`services/audio.rs`).
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};

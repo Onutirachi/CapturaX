@@ -15,7 +15,7 @@ use ::audio::resample;
 use ::audio::sound::Voice;
 use platform::audio::{AudioEvent, Format, Monitor, Samples};
 
-use crate::sound::tap::Taps;
+use crate::features::inputs::io::tap::Taps;
 
 /// The longest a new preview session, and the quit, wait for a session's `Closed` (research R9).
 pub const CLOSE_WAIT: Duration = Duration::from_secs(1);
@@ -277,6 +277,11 @@ impl Audio {
                 closing.asked.elapsed().as_secs_f64() * 1e3
             );
         }
+    }
+
+    /// Whether session `number` of `kind` was asked to close and its `Closed` has not come.
+    pub fn is_closing(&self, number: u64, kind: ClosingKind) -> bool {
+        self.closing.iter().any(|c| c.number == number && c.kind == kind)
     }
 
     /// Whether a session asked to close holds a new preview session back.

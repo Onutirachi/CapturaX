@@ -9,7 +9,6 @@ mod cli;
 mod core;
 mod features;
 mod icon;
-mod inputs;
 mod live;
 mod log;
 mod panel_common;

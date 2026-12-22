@@ -19,18 +19,21 @@ use crate::features;
 use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
 use crate::features::hotkeys;
+use crate::features::inputs::TapId;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
 use crate::features::window::{self, logic::Action, logic::Showing};
 use crate::features::{backdrop, bubbles, preview_audio, view};
 use crate::panel_common::Panel;
 use crate::present_log::{self, Event as LogEvent};
-use crate::recording;
+use crate::recording::{self, Recorded};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::screens::Consumer as ScreenConsumer;
 use crate::sound::Sound;
 use crate::ui::{Category, MenuItem, Prefs, Record, RecordCategory, RecordDevice, Stream, StreamCategory, Texts, Ui};
+use platform::audio::CaptureTarget;
 use platform::tray::{self, Activity, TrayEvent};
+use settings::AudioSourceKind;
 
 use streamer::StreamingRow;
 
@@ -106,16 +109,6 @@ pub enum UserEvent {
     PreviewAudioChanged,
     /// An event of the sound player's output-only session (screenshot research R10).
     SoundSession(platform::audio::SessionEvent),
-    /// An event of a recording's capture stream (recording research R12).
-    Capture {
-        number: u64,
-        event: platform::audio::CaptureEvent,
-    },
-    /// An event of a recording's System or app capture, by its tap (recording research R10).
-    AppsCapture {
-        tap: u64,
-        event: platform::audio::CaptureEvent,
-    },
     /// An event sound to play, until the event sounds move (screenshot FR-010).
     PlaySound(::audio::sound::Sound),
     /// `--screenshot-every`'s time came, until the preview moves.
@@ -263,8 +256,8 @@ pub struct App {
     screens: screen_source::ScreenHub,
     /// The single-instance listener; dropped in the quit sequence, which releases the name.
     instance: Option<platform::Serving>,
-    /// The recording's inputs and the event sounds (until T027, T028); None with `--no-audio` or the
-    /// test video. Lent to the preview audio's executor through `features::Shared`.
+    /// The event sounds (until T028); None with `--no-audio` or the test video. Lent to the
+    /// preview audio's executor through `features::Shared`.
     sound: Option<Sound>,
     /// The audio platform's shared part (the monitor, the preview's bridge, the sessions closing);
     /// lent to the executors through `features::Shared`.
@@ -693,6 +686,56 @@ impl App {
         if let Some(sound) = &mut self.sound {
             let output = fact.sound_output().map(str::to_string);
             sound.play(effect, output, fact.output(), &mut self.audio);
+        }
+    }
+
+    /// Starts a recording's or the live's tap on `recorded` into `input`, from the recording's or
+    /// the live's `zero` (recording research R10 to R12): an input through the audio inputs, shared
+    /// with the preview and routed at once; System (leaving out `exclude`) and an app through a
+    /// capture of their own. None without sound or when the tap's thread cannot start. Until the
+    /// recording and the live move (plan steps 9 and 10).
+    pub(super) fn start_tap(
+        &mut self,
+        recorded: Recorded,
+        exclude: impl FnOnce() -> Vec<String>,
+        input: record::pipeline::AudioInput,
+        zero: Instant,
+    ) -> Option<TapId> {
+        if !self.options.audio() {
+            return None;
+        }
+        let parts = recorded.parts();
+        let inputs = self.features.inputs_io();
+        match recorded {
+            Recorded::System => {
+                let target = CaptureTarget::System { exclude: exclude() };
+                inputs.start_apps(target, input, zero, parts, &self.proxy)
+            }
+            Recorded::Source(source) => match source.kind {
+                AudioSourceKind::App => {
+                    let target = CaptureTarget::App(source.id.clone());
+                    inputs.start_apps(target, input, zero, parts, &self.proxy)
+                }
+                AudioSourceKind::Input => {
+                    let tap = inputs.start_input(&source.id, input, zero)?;
+                    self.handle_now(
+                        features::inputs::Event::TapAdded {
+                            tap,
+                            endpoint: source.id.clone(),
+                        }
+                        .into(),
+                    );
+                    Some(tap)
+                }
+            },
+        }
+    }
+
+    /// The recording or the live stopped reading `tap`; a capture stream no tap reads any more
+    /// closes.
+    pub(super) fn drop_tap(&mut self, tap: TapId) {
+        if self.features.inputs_io().drop_tap(tap, &mut self.audio) {
+            self.handle_now(features::inputs::Event::TapRemoved(tap).into());
         }
     }
 
@@ -1342,17 +1385,6 @@ impl App {
                     self.router.queue(preview_audio::Event::Released.into());
                 }
             }
-            UserEvent::AppsCapture { tap, event } => {
-                if let Some(sound) = &mut self.sound {
-                    sound.apps_capture_event(tap, event, &mut self.audio);
-                }
-            }
-            UserEvent::Capture { number, event } => {
-                if let Some(sound) = &mut self.sound {
-                    sound.capture_event(number, event, &mut self.audio);
-                    self.router.queue(preview_audio::Event::Released.into());
-                }
-            }
             UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
             UserEvent::PlaySound(sound) => self.play_sound(sound),
             UserEvent::ScreenshotDue => self.request_screenshot(),
@@ -1638,12 +1670,11 @@ impl ApplicationHandler<Msg> for App {
             event_loop.exit();
             return;
         }
-        // The event sounds' and the recording inputs' timers, until they move (T027, T028).
+        // The event sounds' timers, until they move (T028).
         let format = self.router.facts().preview_audio.output();
         if let Some(sound) = &mut self.sound {
             sound.tick_sounds(now, format, &mut self.audio);
-            sound.tick_inputs(now, &mut self.audio);
-            for at in [sound.next_sounds(), sound.next_inputs()].into_iter().flatten() {
+            if let Some(at) = sound.next_sounds() {
                 wake = Some(wake.map_or(at, |w| w.min(at)));
             }
         }
@@ -1664,7 +1695,9 @@ impl ApplicationHandler<Msg> for App {
         self.drop_panel_cast();
         self.screens.close_all();
         self.sources.close_all();
-        // Every audio session and capture closes, at most `CLOSE_WAIT` (research R9).
+        // Every audio session and capture closes, at most `CLOSE_WAIT` (research R9): the audio
+        // inputs' captures are asked first, the preview audio waits for them all.
+        self.dispatch(event_loop, features::inputs::Event::Exiting.into());
         self.dispatch(event_loop, preview_audio::Event::Exiting.into());
         if let Some((test_video, _timers)) = self.test_video.take() {
             test_video.close();

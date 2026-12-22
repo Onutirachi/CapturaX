@@ -1,15 +1,15 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T026) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T027) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
 Phases 1-2 and plan steps 3-6 (T001-T024) are done: thirteen features live in `app/src/features/`
 (`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`, `screenshot`, `window`, `preview`,
-`bubbles`, `backdrop`, `view`, `preview_audio`),
-each with its logic, executor and interface. Step 7 is under way: the shared audio service in
-`app/src/services/audio.rs` (T025) and `preview_audio` (T026) are done; `app/src/sound.rs` keeps
-only the recording inputs and the event sounds (T027-T028). Everything else still runs in `App`
+`bubbles`, `backdrop`, `view`, `preview_audio`, `inputs`),
+each with its logic, executor and interface (`inputs` has no interface). Step 7 is under way: the
+shared audio service in `app/src/services/audio.rs` (T025), `preview_audio` (T026) and `inputs`
+(T027) are done; `app/src/sound.rs` keeps only the event sounds (T028). Everything else still runs in `App`
 through `Msg::Legacy`. Earlier sessions: [handoff-history.md](handoff-history.md).
 
 ## Test count per step (Windows; never drops)
@@ -29,30 +29,58 @@ through `Msg::Legacy`. Earlier sessions: [handoff-history.md](handoff-history.md
 | 6 router tests (T023) | 1323 | 11 |
 | 7 audio service (T025) | 1324 | 11 |
 | 7 preview audio (T026) | 1344 | 11 |
+| 7 inputs (T027) | 1356 | 11 |
 
 Linux after steps 3, 4 and 6: handoff history (T024: 1304 passed, 10 ignored, and a run with the
 card: tray hide and show, a recording with View in preview and Back to preview). Linux not
-checked after step 5 alone (covered by the step 6 run). No app run on Windows for T026 (as T018:
-build, clippy and tests per step; the Linux run after step 7).
+checked after step 5 alone (covered by the step 6 run). No app run on Windows for T026 and T027 (as
+T018: build, clippy and tests per step; the Linux run after step 7 covers a recording with an
+input, System and an app track).
 
 ## Done in the last session (2026-12-22)
 
-- T026: `app/src/features/preview_audio/` (logic with `AudioController` in `logic/controller.rs`,
-  moved from `app/src/audio.rs`; `io.rs` with the preview part of `sound.rs`; `ui.rs` with
-  `show_audio` and the audio rows from `ui.rs`). `Wheel` moved to `app/src/core/wheel.rs`. The
-  fact `Facts::preview_audio` (inputs, paired input, sound output, output format) and the note
-  `PreviewAudioChanged`. R8 case 5: `an_audio_pick_is_saved_before_the_open_it_leads_to` (router)
-  and `a_picked_input_is_saved_before_the_controller_hears_it` (logic).
+- T027: `app/src/features/inputs/` (logic `Inputs` around the `InputHub`, moved to
+  `logic/hub.rs` from `app/src/inputs.rs`; `io.rs` with the capture streams, the taps and
+  System's and the apps' captures from `sound.rs`; `io/tap.rs` from `app/src/sound/tap.rs`, its
+  `Taps` imported by `services/audio.rs`). The preview audio's bridge commands `MonitorHeard`,
+  `InputLive`, `InputLost` and its calls into `Sound` became notes: `AudioMonitor`,
+  `PreviewInputAsked`, `PreviewInputLive`, `PreviewInputLost`, `PreviewAudioClosing`,
+  `PreviewAudioClosed` (to the inputs) and `AudioReleased` (a capture stream's `Closed`, to the
+  preview audio's `Released`). `UserEvent::Capture` and `AppsCapture` are gone: the captures send
+  `inputs::Event`s. R8 test: `the_inputs_hear_an_open_before_the_executor_tries_it` (logic).
 
 ## Decisions
 
-- The agent (T026): until T027-T028, the preview audio executor calls what is left of `Sound`
-  synchronously through `Shared::sound`, which keeps today's order (on Open the inputs give up the
-  exclusive input and the sound player closes before the held/queue decision). The commands
-  `MonitorHeard`, `SessionClosed`, `InputLive`, `InputLost`, `OutputOpen(format)` and
-  `OutputClosed` stand for the notes and facts the inputs and sounds will read; the sounds read
-  the output format from `facts.preview_audio.output()` already. App queues
-  `preview_audio::Event::Released` after legacy `SoundSession` and `Capture` events; the executor
+- The agent (T027), how the order of today is kept (FR-001): `Sound` gave up an input its
+  capture stream held exclusive before the executor decided whether a new preview session waits.
+  Now the preview audio's `Command::Open` always queues the session (the executor answers
+  `Queued`, its `told` reset so the answer always comes) and the logic tries it
+  (`OpenQueued`) on that answer only: the notes to the inputs, told before the `Open`, are queued
+  ahead of the answer, so the capture's close is among the sessions closing when the held
+  decision runs. The logic forgets its own `queued` wake when it asks an `Open`, so no other event
+  tries the session before the answer. Same drain, no time added.
+- The agent (T027): whether the preview's closing session still holds its input (today: the
+  executor knew it was open, not only queued) is read from the audio service as the inputs'
+  `PreviewClosing` is handled (`Audio::is_closing`, in `features::Bound::handle`); the preview
+  audio's logic tells the number of the session it last asked to open (`asked`).
+- The agent (T027): until the recording and the live move (steps 9, 10), `App::start_tap` and
+  `App::drop_tap` start and let go of their taps through the inputs' executor
+  (`All::inputs_io`) and tell the logic at once (`handle_now`: `TapAdded`, `TapRemoved`), since
+  the recorder needs the tap's number at once; `All::tap_ratio` gives the `[record]` and `[live]`
+  ratios. Tap numbers come from the executor (`Io::last_tap`), no longer from the hub.
+- The agent (T027), accepted differences (FR-001 behavior kept): the inputs hear the monitor and
+  a reopened input just after the preview audio acts on them, not just before (same drain; the
+  session's reopen and the capture's close are both asked of their own threads); their retries
+  and release waits tick with the features by their wake, after the preview audio, not on every
+  loop in `App`; the quit asks the inputs' captures to close in their own step, just before the
+  preview audio's quit, which still waits for them all.
+
+- The agent (T026, T027): until T028, the preview audio executor calls what is left of `Sound`
+  (the event sounds) synchronously through `Shared::sound`, which keeps today's order (on Open
+  the sound player closes before the held/queue decision). The commands `OutputOpen(format)` and
+  `OutputClosed` stand for the fact the sounds will read; they read the output format from
+  `facts.preview_audio.output()` already. App queues `preview_audio::Event::Released` after a
+  legacy `SoundSession` event (the inputs tell `AudioReleased` for their own); the executor
   answers `Event::Queued(wake)` when the queued-session wake changes and `Event::Opened` when a
   session opens (starts the `--stats` `[audio]` clock). Microphone access and the device's audio
   link are read in `features::Bound::handle` per event (`Input`), the link only when
@@ -112,9 +140,11 @@ build, clippy and tests per step; the Linux run after step 7).
 
 ## Next step
 
-Plan step 7, the sound split (FR-013), continued: T027 (`inputs`), then T028 (`sounds`;
-`app/src/sound.rs` and `Shared::sound` gone, the bridge commands become notes and facts). Built
-and tested on Windows (T027 also moves `Taps`, which `services/audio.rs` still imports from
-`sound::tap`);
-the card stays in the Linux PC (Linux check after the step, as T024; the regression pass
-later keeps its order: Linux half first, then the card moves once to Windows).
+Plan step 7, the sound split (FR-013), last part: T028 (`sounds`: `Router` and `Queue` from
+`app/src/sounds.rs` in the logic, `Sounds` as its executor; `Note::PlaySound` as the way in;
+`app/src/sound.rs`, `Shared::sound` and `App::sound` gone; `OutputOpen`/`OutputClosed` become the
+fact the sounds read; the legacy `SoundSession` event and `Released` queueing go with it). Built and
+tested on Windows. Then the Linux check of step 7 over SSH (as T024), with a recording that has an
+input track, System and an app, and a preview input switch while it records; the card stays in
+the Linux PC (the regression pass later keeps its order: Linux half first, then the card moves
+once to Windows).

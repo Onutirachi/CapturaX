@@ -5,10 +5,12 @@
 //! behind older ones closing.
 //!
 //! The microphone access and the video device's audio link a decision reads come with each event
-//! (the executor reads them as the event is handled, [`Input`]). Until the recording's inputs and
-//! the event sounds move (T027, T028), the executor tells them at once what they hear of the
-//! preview's session, as `Sound` did: the commands [`Command::MonitorHeard`] to
-//! [`Command::OutputClosed`] stand for what become notes and facts then.
+//! (the executor reads them as the event is handled, [`Input`]). The audio inputs hear the monitor
+//! and the preview's session as notes; a session to open is first queued by the executor and
+//! opens on the answer, after the inputs heard of it and gave up an input it takes exclusive
+//! (research R8). Until the event sounds move (T028), the executor tells them at once what the
+//! output does: [`Command::OutputOpen`] and [`Command::OutputClosed`] stand for what become a fact
+//! then.
 
 pub mod controller;
 
@@ -76,11 +78,12 @@ pub enum Event {
     MenusReset,
     /// The video thread started: the `[audio]` line's `t` counts from now, as the `[loop]` line's.
     VideoStarted,
-    /// A session of the recording's inputs or of the event sounds reported `Closed`: a queued
-    /// session may open (until T027, T028).
+    /// A session of the audio inputs or of the event sounds reported `Closed`: a queued session
+    /// may open.
     Released,
     /// The executor's answer: when the session it queued opens even if the older ones have not
-    /// closed; None: nothing is queued.
+    /// closed; None: nothing is queued. A session asked to open is always queued first, and tried
+    /// on this answer.
     Queued(Option<Instant>),
     /// The executor's answer: the session opened (queued or not).
     Opened,
@@ -114,8 +117,8 @@ pub struct Menus {
 pub enum Command {
     /// Starts the audio monitor; its events come back as [`Event::Monitor`].
     StartMonitor,
-    /// Opens the preview's session at `gain`, or queues it behind older sessions closing; a
-    /// session still open closes first. Answered by [`Event::Queued`] and [`Event::Opened`].
+    /// Queues the preview's session at `gain`; a session still open closes first. Answered by
+    /// [`Event::Queued`]; it opens on [`Command::OpenQueued`].
     Open { request: SessionRequest, gain: f32 },
     /// Reopens the open (or queued) session's input on this endpoint (the bridge restarts empty).
     ReopenInput { input: String, exclusive: bool },
@@ -127,15 +130,8 @@ pub enum Command {
     SetGain(f32),
     /// Opens the queued session if nothing holds it back any more, or its wait is over.
     OpenQueued,
-    /// The recording's inputs hear the audio monitor (T027).
-    MonitorHeard(AudioEvent),
-    /// Preview session `number` reported `Closed`: the inputs hear it, and it holds no new
-    /// session back.
+    /// Preview session `number` reported `Closed`: it holds no new session back.
     SessionClosed(u64),
-    /// The open session's input opened: the inputs may tap it.
-    InputLive,
-    /// The open session's input failed.
-    InputLost,
     /// The open session's output opened in this format: the event sounds play on it (T028).
     OutputOpen(resample::Format),
     /// The open session's output failed: the event sounds go elsewhere unless a reopen follows.
@@ -286,6 +282,10 @@ impl Step {
         edit.apply(&mut self.settings);
         self.out.push(Out::Save(edit));
     }
+
+    fn tell(&mut self, note: Note) {
+        self.out.push(Out::Tell(note));
+    }
 }
 
 #[derive(Debug)]
@@ -303,6 +303,8 @@ pub struct PreviewAudio {
     sides: Option<Sides>,
     /// When the queued session opens anyway; None: nothing queued.
     queued: Option<Instant>,
+    /// The number of the session last asked to open, until it is asked to close.
+    asked: Option<u64>,
     published: Arc<Published>,
 }
 
@@ -322,6 +324,7 @@ impl PreviewAudio {
             }),
             sides: None,
             queued: None,
+            asked: None,
             published: Arc::default(),
         }
     }
@@ -369,12 +372,26 @@ impl PreviewAudio {
                 self.stop_stats();
                 let audio = &step.settings.audio;
                 let gain = ::audio::volume::gain(audio.volume, audio.muted);
+                // The inputs hear the old session close and the new one ask before the executor
+                // tries to open it (on its `Queued`): an input they hold exclusive is given up and
+                // waited for as an older session (research R8).
+                step.tell(Note::PreviewAudioClosing(self.asked.take()));
+                step.tell(Note::PreviewInputAsked {
+                    input: request.input.clone(),
+                    exclusive: request.input_exclusive,
+                });
+                self.asked = Some(request.number);
+                self.queued = None;
                 step.act(Command::Open { request, gain });
             }
             controller::Command::ReopenInput { input, exclusive } => {
                 if let Some(sides) = &mut self.sides {
                     sides.input_id.clone_from(&input);
                 }
+                step.tell(Note::PreviewInputAsked {
+                    input: Some(input.clone()),
+                    exclusive,
+                });
                 step.act(Command::ReopenInput { input, exclusive });
             }
             controller::Command::ReopenOutput { output, exclusive } => {
@@ -386,6 +403,7 @@ impl PreviewAudio {
             controller::Command::Close => {
                 self.sides = None;
                 self.stop_stats();
+                step.tell(Note::PreviewAudioClosing(self.asked.take()));
                 step.act(Command::Close);
             }
             controller::Command::SetGain(gain) => step.act(Command::SetGain(gain)),
@@ -406,13 +424,20 @@ impl PreviewAudio {
         let open = self.controller.session();
         let current = |number: &u64| open == Some(*number);
         match &event {
-            SessionEvent::Closed { number } => step.act(Command::SessionClosed(*number)),
+            SessionEvent::Closed { number } => {
+                step.act(Command::SessionClosed(*number));
+                step.tell(Note::PreviewAudioClosed(*number));
+            }
             SessionEvent::Opened {
                 number, side, format, ..
             } if current(number) => {
                 log::info!("audio: {event:?}");
                 match side {
-                    Side::Input => step.act(Command::InputLive),
+                    Side::Input => {
+                        if let Some(sides) = &self.sides {
+                            step.tell(Note::PreviewInputLive(sides.input_id.clone()));
+                        }
+                    }
                     Side::Output => step.act(Command::OutputOpen(resample::Format {
                         rate: format.rate,
                         channels: format.channels,
@@ -422,7 +447,7 @@ impl PreviewAudio {
             }
             SessionEvent::Opened { .. } => log::info!("audio: {event:?}"),
             SessionEvent::Error { number, side, .. } if current(number) => match side {
-                Side::Input => step.act(Command::InputLost),
+                Side::Input => step.tell(Note::PreviewInputLost),
                 Side::Output => step.act(Command::OutputClosed),
             },
             SessionEvent::Error { .. } => {}
@@ -633,8 +658,12 @@ impl Logic for PreviewAudio {
                 }
                 return step.out;
             }
+            // A session just queued is tried at once: the inputs heard of it before this answer.
             Event::Queued(at) => {
                 self.queued = at;
+                if at.is_some() {
+                    step.act(Command::OpenQueued);
+                }
                 return step.out;
             }
             Event::Opened => {
@@ -648,7 +677,7 @@ impl Logic for PreviewAudio {
                 return step.out;
             }
             Event::Monitor(event) => {
-                step.act(Command::MonitorHeard(event.clone()));
+                step.tell(Note::AudioMonitor(event.clone()));
                 self.run(controller::Event::Monitor(event), &mut step);
             }
             Event::Session(event) => self.session(event, &mut step),

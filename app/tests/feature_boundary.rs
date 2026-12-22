@@ -56,6 +56,10 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
         "what the audio monitor reports: an enum of endpoint lists and ids",
     ),
     ("audio::AudioError", "why an audio side failed: an enum"),
+    (
+        "audio::CaptureEvent",
+        "what a capture stream reports: an enum of a format, an error and part numbers",
+    ),
     ("audio::Endpoint", "an audio input or output: its id, names, flow, link"),
     ("audio::Flow", "input or output: an enum"),
     (

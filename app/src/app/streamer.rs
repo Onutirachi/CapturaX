@@ -12,19 +12,17 @@
 use std::time::{Duration, Instant};
 
 use ::live::server::{BindError, Config, Server, ServerEvent};
-use platform::audio::CaptureTarget;
 use record::pipeline::{RecordError, RecordEvent, Recorder};
-use settings::AudioSourceKind;
 use slint::Global;
 
 use super::device_source::Prepared;
 use super::live_device::LiveDevice;
 use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
+use crate::features::inputs::TapId;
 use crate::features::notices::EventNotice;
-use crate::inputs::TapId;
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
-use crate::recording::{self, Recorded, SourceVideo, VideoChoice};
+use crate::recording::{self, SourceVideo, VideoChoice};
 use crate::router;
 use crate::screens::Consumer as ScreenConsumer;
 use crate::stats::{LiveClock, LiveSample, RecordPlan};
@@ -423,28 +421,18 @@ impl App {
         self.attach_live_screen();
         self.drop_live_inputs();
         let in_effect = self.live_settings();
-        let (Some(running), Some(sound)) = (&self.lives.running, &mut self.sound) else {
+        let Some(running) = &self.lives.running else {
             return;
         };
         let recorder = &running.recorder;
-        for (index, recorded) in live::live_sources(&in_effect).enumerate() {
-            let Some(input) = recorder.audio(index) else {
-                continue;
-            };
-            let zero = recorder.zero();
-            let tap = match recorded {
-                Recorded::System => {
-                    let exclude = live::live_exclude(&in_effect);
-                    sound.record_apps(CaptureTarget::System { exclude }, input, zero, recorded.parts())
-                }
-                Recorded::Source(source) => match source.kind {
-                    AudioSourceKind::Input => sound.record_input(&source.id, input, zero, &mut self.audio),
-                    AudioSourceKind::App => {
-                        sound.record_apps(CaptureTarget::App(source.id.clone()), input, zero, recorded.parts())
-                    }
-                },
-            };
-            if let Some(tap) = tap {
+        let zero = recorder.zero();
+        let sources: Vec<_> = live::live_sources(&in_effect)
+            .enumerate()
+            .filter_map(|(index, recorded)| Some((index, recorded, recorder.audio(index)?)))
+            .collect();
+        for (index, recorded, input) in sources {
+            let exclude = || live::live_exclude(&in_effect);
+            if let Some(tap) = self.start_tap(recorded, exclude, input, zero) {
                 self.lives.inputs.push((index, tap));
             }
         }
@@ -452,11 +440,8 @@ impl App {
 
     /// Drops the live's audio taps; a capture stream no tap reads any more closes.
     fn drop_live_inputs(&mut self) {
-        let inputs = std::mem::take(&mut self.lives.inputs);
-        if let Some(sound) = &mut self.sound {
-            for (_, tap) in inputs {
-                sound.drop_record_input(tap, &mut self.audio);
-            }
+        for (_, tap) in std::mem::take(&mut self.lives.inputs) {
+            self.drop_tap(tap);
         }
     }
 
@@ -474,11 +459,9 @@ impl App {
             return Some(clock.next());
         }
         let mut ratios = vec![None; plan.tracks.len()];
-        if let Some(sound) = &self.sound {
-            for &(index, tap) in &self.lives.inputs {
-                if let Some(ratio) = ratios.get_mut(index) {
-                    *ratio = sound.tap_ratio(tap);
-                }
+        for &(index, tap) in &self.lives.inputs {
+            if let Some(ratio) = ratios.get_mut(index) {
+                *ratio = self.features.tap_ratio(tap);
             }
         }
         let tapdrop = self.live_tap_dropped().unwrap_or(0);

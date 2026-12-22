@@ -8,6 +8,7 @@ pub mod appearance;
 pub mod backdrop;
 pub mod bubbles;
 pub mod hotkeys;
+pub mod inputs;
 pub mod notices;
 pub mod power;
 pub mod preview;
@@ -51,8 +52,8 @@ pub struct Shared<'a> {
     /// The audio platform's shared part: the monitor, the preview's bridge and the sessions closing
     /// (plan step 7).
     pub audio: &'a mut crate::services::audio::Audio,
-    /// What is left of the sound (the recording's inputs and the event sounds), told at once what
-    /// they hear of the preview's session until they move (T027, T028); None without sound.
+    /// What is left of the sound (the event sounds), told at once what the preview's output does
+    /// until they move (T028); None without sound.
     pub sound: Option<&'a mut crate::sound::Sound>,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
@@ -78,6 +79,8 @@ pub struct All {
     bubbles_io: bubbles::Io,
     hotkeys: hotkeys::Hotkeys,
     hotkeys_io: hotkeys::Io,
+    inputs: inputs::Inputs,
+    inputs_io: inputs::Io,
     notices: notices::Notices,
     notices_io: notices::Io,
     power: power::Power,
@@ -120,6 +123,8 @@ impl All {
             bubbles_io: bubbles::Io,
             hotkeys: hotkeys::Hotkeys::default(),
             hotkeys_io: hotkeys::Io::default(),
+            inputs: inputs::Inputs::default(),
+            inputs_io: inputs::Io::default(),
             notices: notices::Notices::default(),
             notices_io: notices::Io,
             power: power::Power::default(),
@@ -154,12 +159,24 @@ impl All {
             preview: self.preview.next_wake(),
             bubbles: self.bubbles.next_wake(),
             preview_audio: self.preview_audio.next_wake(),
+            inputs: self.inputs.next_wake(),
         }
     }
 
     /// The earliest wake time of every feature.
     pub fn next_wake(&self) -> Option<Instant> {
         self.wakes().earliest()
+    }
+
+    /// The audio inputs' executor, where `App` starts and lets go of the recording's and the live's
+    /// taps until they move (plan steps 9 and 10).
+    pub fn inputs_io(&mut self) -> &mut inputs::Io {
+        &mut self.inputs_io
+    }
+
+    /// A tap's follower ratio, for the recording's and the live's `[record]` lines.
+    pub fn tap_ratio(&self, tap: inputs::TapId) -> Option<f64> {
+        self.inputs_io.tap_ratio(tap)
     }
 }
 
@@ -180,6 +197,7 @@ impl Features for Bound<'_> {
             | Msg::Backdrop(_)
             | Msg::Bubbles(_)
             | Msg::Hotkeys(_)
+            | Msg::Inputs(_)
             | Msg::Notices(_)
             | Msg::Power(_)
             | Msg::Preview(_)
@@ -224,6 +242,25 @@ impl Features for Bound<'_> {
                 |command| all.hotkeys_io.run(command, shared),
                 Msg::Hotkeys,
             ),
+            // Whether the preview audio's closing session still holds its input, read from the audio
+            // service as the event is handled: one that never opened holds nothing.
+            Msg::Inputs(event) => {
+                let event = match event {
+                    inputs::Event::PreviewClosing(session) => inputs::Event::PreviewClosing(session.filter(|number| {
+                        shared
+                            .audio
+                            .is_closing(*number, crate::services::audio::ClosingKind::Preview)
+                    })),
+                    event => event,
+                };
+                turn.step(
+                    &mut all.inputs,
+                    event,
+                    ctx,
+                    |command| all.inputs_io.run(command, shared),
+                    Msg::Inputs,
+                );
+            }
             Msg::Notices(event) => turn.step(
                 &mut all.notices,
                 event,

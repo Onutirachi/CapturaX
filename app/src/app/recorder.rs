@@ -9,18 +9,16 @@
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
-use platform::audio::CaptureTarget;
 use record::encoders::{self, Codec, Encoder, Vendor};
 use record::pipeline::{CopyHandle, RecordError, RecordEvent, Recorder};
-use settings::AudioSourceKind;
 use slint::Global;
 
 use super::device_source::{HeldDevice, Prepared};
 use super::screen_source::HeldScreen;
 use super::{App, UserEvent};
+use crate::features::inputs::TapId;
 use crate::features::notices::EventNotice;
-use crate::inputs::TapId;
-use crate::recording::{self, Command, Event, Recorded, Saved, StartFacts, VideoChoice};
+use crate::recording::{self, Command, Event, Saved, StartFacts, VideoChoice};
 use crate::stats::{RecordClock, RecordPlan, RecordSample};
 use crate::ui::Record;
 
@@ -276,11 +274,9 @@ impl App {
     /// follower ratio, in track order (None for a source with no tap).
     fn recording_sample(&self, sources: usize) -> (u64, Vec<Option<f64>>) {
         let mut ratios = vec![None; sources];
-        if let Some(sound) = &self.sound {
-            for &(index, tap) in &self.recordings.inputs {
-                if let Some(ratio) = ratios.get_mut(index) {
-                    *ratio = sound.tap_ratio(tap);
-                }
+        for &(index, tap) in &self.recordings.inputs {
+            if let Some(ratio) = ratios.get_mut(index) {
+                *ratio = self.features.tap_ratio(tap);
             }
         }
         let dropped = self
@@ -327,28 +323,15 @@ impl App {
             return;
         };
         let recorder = &running.recorder;
+        let zero = recorder.zero();
         let settings = self.recording_settings();
-        let Some(sound) = &mut self.sound else {
-            return;
-        };
-        for (index, recorded) in recording::recorded_sources(&settings.recording).enumerate() {
-            let Some(input) = recorder.audio(index) else {
-                continue;
-            };
-            let zero = recorder.zero();
-            let tap = match recorded {
-                Recorded::System => {
-                    let exclude = recording::system_exclude(&settings.recording);
-                    sound.record_apps(CaptureTarget::System { exclude }, input, zero, recorded.parts())
-                }
-                Recorded::Source(source) => match source.kind {
-                    AudioSourceKind::Input => sound.record_input(&source.id, input, zero, &mut self.audio),
-                    AudioSourceKind::App => {
-                        sound.record_apps(CaptureTarget::App(source.id.clone()), input, zero, recorded.parts())
-                    }
-                },
-            };
-            if let Some(tap) = tap {
+        let sources: Vec<_> = recording::recorded_sources(&settings.recording)
+            .enumerate()
+            .filter_map(|(index, recorded)| Some((index, recorded, recorder.audio(index)?)))
+            .collect();
+        for (index, recorded, input) in sources {
+            let exclude = || recording::system_exclude(&settings.recording);
+            if let Some(tap) = self.start_tap(recorded, exclude, input, zero) {
                 self.recordings.inputs.push((index, tap));
             }
         }
@@ -357,11 +340,8 @@ impl App {
     /// Releases what [`Self::recording_source`] and [`Self::attach_sources`] hold: before the end
     /// of stream, and when a start does not record.
     pub(super) fn release_sources(&mut self) {
-        let inputs = std::mem::take(&mut self.recordings.inputs);
-        if let Some(sound) = &mut self.sound {
-            for (_, tap) in inputs {
-                sound.drop_record_input(tap, &mut self.audio);
-            }
+        for (_, tap) in std::mem::take(&mut self.recordings.inputs) {
+            self.drop_tap(tap);
         }
         self.release_device();
         self.release_screen();

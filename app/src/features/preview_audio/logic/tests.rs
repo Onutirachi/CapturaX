@@ -184,7 +184,7 @@ fn the_list_reaches_the_inputs_first_then_shows_and_publishes_the_inputs() {
     let outs = run.send(listed());
     assert!(matches!(
         outs[0],
-        Out::Do(Command::MonitorHeard(AudioEvent::Listed { .. }))
+        Out::Tell(Note::AudioMonitor(AudioEvent::Listed { .. }))
     ));
     assert!(Run::shown(&outs).is_some());
     assert!(told(&outs));
@@ -218,7 +218,7 @@ fn a_video_session_opens_its_paired_input_at_the_saved_volume() {
 fn the_session_s_sides_reach_the_inputs_and_the_event_sounds() {
     let mut run = Run::playing_card();
     let outs = run.send(opened(1, Side::Input));
-    assert_eq!(commands(&outs)[0], &Command::InputLive);
+    assert!(outs.contains(&Out::Tell(Note::PreviewInputLive(CARD_INPUT.into()))));
     let outs = run.send(opened(1, Side::Output));
     let format = ::audio::resample::Format {
         rate: 48000,
@@ -243,11 +243,24 @@ fn the_session_s_sides_reach_the_inputs_and_the_event_sounds() {
         error: AudioError::Gone,
     });
     let outs = run.send(gone);
-    assert_eq!(commands(&outs)[..2], [&Command::InputLost, &Command::Close]);
+    assert_eq!(
+        outs[..3],
+        [
+            Out::Tell(Note::PreviewInputLost),
+            Out::Tell(Note::PreviewAudioClosing(Some(1))),
+            Out::Do(Command::Close)
+        ]
+    );
     assert_eq!(run.facts.preview_audio.output(), None);
     // Its `Closed`: heard, and it holds no new session back.
     let closed = run.send(Event::Session(SessionEvent::Closed { number: 1 }));
-    assert_eq!(commands(&closed)[0], &Command::SessionClosed(1));
+    assert_eq!(
+        closed[..2],
+        [
+            Out::Do(Command::SessionClosed(1)),
+            Out::Tell(Note::PreviewAudioClosed(1))
+        ]
+    );
 }
 
 #[test]
@@ -297,7 +310,10 @@ fn a_picked_input_is_saved_before_the_controller_hears_it() {
             endpoint: Some((MIC_INPUT.into(), "Microphone".into())),
         })
     );
-    assert!(matches!(outs[1], Out::Do(Command::Close)));
+    assert_eq!(
+        outs[1..3],
+        [Out::Tell(Note::PreviewAudioClosing(Some(1))), Out::Do(Command::Close)]
+    );
     assert_eq!(open_on(&outs).map(|(input, _)| input), Some(MIC_INPUT));
     assert_eq!(run.settings.device(CARD_VIDEO).unwrap().audio, MIC_INPUT);
     assert_eq!(run.settings.audio_device(MIC_INPUT).unwrap().name, "Microphone");
@@ -467,7 +483,8 @@ fn the_audio_lines_count_from_the_video_thread_s_start_while_a_session_is_open()
 fn a_queued_session_opens_on_its_wake_or_on_a_release() {
     let mut run = Run::playing_card();
     let at = run.now + Duration::from_millis(400);
-    assert!(run.send(Event::Queued(Some(at))).is_empty());
+    // Tried at once on the answer, then on its wake.
+    assert_eq!(run.send(Event::Queued(Some(at))), [Out::Do(Command::OpenQueued)]);
     assert_eq!(run.audio.next_wake(), Some(at));
     // A session of the inputs or the sounds closed: the queued one may open.
     assert!(commands(&run.send(Event::Released)).contains(&&Command::OpenQueued));
@@ -476,6 +493,62 @@ fn a_queued_session_opens_on_its_wake_or_on_a_release() {
     run.send(Event::Queued(None));
     assert_eq!(run.audio.next_wake(), None);
     assert!(!commands(&run.send(Event::Released)).contains(&&Command::OpenQueued));
+}
+
+#[test]
+fn the_inputs_hear_an_open_before_the_executor_tries_it() {
+    // Research R8: `Sound` gave up an exclusive input its capture stream held before the executor
+    // decided whether the session waits. The notes are queued before the executor's `Queued`
+    // answer, which tries the session only then.
+    let mut run = Run::playing_card();
+    let menus = Run::shown(&run.send(Event::MenusReset)).expect("shown again").clone();
+    let mic = AudioChoice::Input(MIC_INPUT.into());
+    let outs = run.send(Event::Picked(row(&menus, &Pick::Input(mic))));
+    let open = outs
+        .iter()
+        .position(|out| matches!(out, Out::Do(Command::Open { .. })))
+        .expect("opens");
+    assert_eq!(
+        outs[open - 2..open],
+        [
+            Out::Tell(Note::PreviewAudioClosing(None)),
+            Out::Tell(Note::PreviewInputAsked {
+                input: Some(MIC_INPUT.into()),
+                exclusive: false,
+            }),
+        ],
+        "the closing session was asked to close just before (the Close above)"
+    );
+    assert!(outs[..open].contains(&Out::Tell(Note::PreviewAudioClosing(Some(1)))));
+    assert!(
+        !commands(&outs).contains(&&Command::OpenQueued),
+        "no try before the answer"
+    );
+    // Something else of the preview audio handled before the answer does not try it either.
+    assert!(!commands(&run.send(Event::Released)).contains(&&Command::OpenQueued));
+    let answer = run.send(Event::Queued(Some(run.now)));
+    assert_eq!(answer, [Out::Do(Command::OpenQueued)]);
+}
+
+#[test]
+fn a_reopened_input_is_told_to_the_inputs() {
+    let mut run = Run::playing_card();
+    run.send(opened(1, Side::Input));
+    let outs = run.send(Event::Exclusive {
+        id: CARD_INPUT.into(),
+        on: true,
+    });
+    let reopen = outs
+        .iter()
+        .position(|out| matches!(out, Out::Do(Command::ReopenInput { .. })))
+        .expect("reopens");
+    assert_eq!(
+        outs[reopen - 1],
+        Out::Tell(Note::PreviewInputAsked {
+            input: Some(CARD_INPUT.into()),
+            exclusive: true,
+        })
+    );
 }
 
 #[test]

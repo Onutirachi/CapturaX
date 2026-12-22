@@ -20,7 +20,7 @@ use ::audio::follower::{Follower, OUTPUT_CHANNELS, OUTPUT_RATE};
 use ::audio::resample;
 use platform::audio::Format;
 
-use crate::inputs::TapId;
+use crate::features::inputs::TapId;
 
 /// Packets waiting for the tap's thread (10–21 ms each: a second or more).
 const PACKETS: usize = 64;
