@@ -126,7 +126,6 @@ const APP_FIELDS: &[&str] = &[
     "sources",
     "screens",
     "instance",
-    "access",
 ];
 
 fn app_folder() -> PathBuf {

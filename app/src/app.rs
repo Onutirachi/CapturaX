@@ -30,16 +30,12 @@ use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, Prefs, Record, RecordCategory, Stream, StreamCategory, Texts, Ui};
 use platform::tray::{self, Activity, TrayEvent};
 
-use streamer::StreamingRow;
-
-pub(crate) mod access;
 mod apps;
 pub(crate) mod recorder;
 mod screen_source;
 mod source_tabs;
 pub(crate) mod streamer;
 use features::source_tabs::ui::TabsUi;
-use streamer::StreamUi;
 
 /// Exit code when no renderer could start (contracts/cli.md).
 pub const EXIT_NO_RENDERER: i32 = 2;
@@ -125,29 +121,11 @@ pub enum UserEvent {
     /// The window picked in this run for the recording or the live changed: the cards mark both
     /// panels' windows (until the source glue leaves `App`).
     WindowsPicked,
-    /// The Stream panel's Go live and Stop (direct link FR-004).
-    StreamUi(StreamUi),
-    /// The live's port was bound, or refused: Access gathers, or shows it closed (until Access
-    /// moves).
-    LiveBound(bool),
     /// The live's footer was shown: the tray, the taskbar, **View in preview** and the pending
     /// changes follow (until the Stream panel moves).
     LiveShown,
-    /// The live's router openings are kept, or not (until Access moves).
-    LiveRouterStarted(bool),
-    /// What the live's router says now (until Access moves).
-    LiveRouterFound(features::live::router::State),
-    /// The live's server closed (until Access moves).
-    LiveServerClosed,
     /// The router openings' list was saved: written to disk at once (until the router writes it).
     OpeningsSaved,
-    /// What the router says before a live on `port`; none without a router (direct link FR-013).
-    RouterChecked {
-        port: u16,
-        router: Option<::live::links::RouterFound>,
-    },
-    /// The STUN lookup's answer (direct link FR-013).
-    Stun(Option<std::net::Ipv4Addr>),
     /// The preview joined a running session: what it reported before reaches its listeners.
     PreviewJoined {
         number: u64,
@@ -165,19 +143,6 @@ pub enum UserEvent {
 #[derive(Debug, Clone)]
 pub enum SettingChange {
     Presentation(settings::Presentation),
-    /// The Streaming category's Port, 1024–65535 (direct link FR-030).
-    StreamingPort(u16),
-    /// The Streaming category's UPnP switch (direct link FR-030).
-    StreamingUpnp(bool),
-    /// The Streaming category's Public address: empty or valid ([`public_address_valid`]).
-    PublicAddress(String),
-}
-
-/// Whether the Public address field takes `text` (direct link FR-030): empty (no address), or an
-/// IPv4 address or a host name by the link rules that the settings file also reads back (it wants a
-/// dot in a name).
-pub fn public_address_valid(text: &str) -> bool {
-    text.is_empty() || (::live::links::valid_public_address(text) && settings::is_public_address(text))
 }
 
 pub struct App {
@@ -214,8 +179,6 @@ pub struct App {
     /// The portal sessions a panel's tab lends to the recording or the live, and those let go of
     /// while alive until the tab takes them back; lent to the executors through `features::Shared`.
     casts: crate::services::cast::Handover,
-    /// The Stream panel's Access category (direct link T035).
-    access: access::Access,
     /// The queue every message goes through (FR-008).
     router: Router<Msg>,
     /// The features that have moved out of `App`, with their executors.
@@ -273,6 +236,7 @@ impl App {
         preview_audio::ui::bind(&ui.app, &sender, &settings);
         features::recording::ui::bind(&ui.app, &sender, &settings);
         features::live::ui::bind(&ui.app, &sender, &settings);
+        features::access::ui::bind(&ui.app, &sender, &settings);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -312,7 +276,6 @@ impl App {
             apps: crate::services::apps::Apps::default(),
             pipelines: crate::services::pipelines::Pipelines::default(),
             casts: crate::services::cast::Handover::default(),
-            access: Default::default(),
             router: Router::new(route::route),
             features,
             proxy: sender,
@@ -629,7 +592,7 @@ impl App {
 
 /// The settings panel's rows of features not moved yet: shown from the settings, each change sent
 /// (FR-025, FR-029).
-fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
+fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + 'static) {
     let prefs = ui.app.global::<Prefs>();
     // Preview (F58): the segments' order is the enums' order.
     let preview = store.get().preview;
@@ -637,34 +600,13 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
         settings::Presentation::LowestLatency => 0,
         settings::Presentation::FollowMonitor => 1,
     });
-    let on = send.clone();
     prefs.on_presentation_changed(move |index| {
         let presentation = if index == 1 {
             settings::Presentation::FollowMonitor
         } else {
             settings::Presentation::LowestLatency
         };
-        on(UserEvent::Setting(SettingChange::Presentation(presentation)));
-    });
-    // Streaming (direct link FR-030): the field checks the address as it is typed.
-    let streaming = store.get().streaming;
-    prefs.set_streaming_port(i32::from(streaming.port));
-    prefs.set_streaming_upnp(streaming.upnp);
-    prefs.set_public_address(streaming.public_address.into());
-    prefs.on_public_address_valid(|text| public_address_valid(&text));
-    let on = send.clone();
-    prefs.on_streaming_port_changed(move |port| {
-        if let Ok(port) = u16::try_from(port).map(|p| p.max(*settings::STREAMING_PORTS.start())) {
-            on(UserEvent::Setting(SettingChange::StreamingPort(port)));
-        }
-    });
-    let on = send.clone();
-    prefs.on_streaming_upnp_changed(move |upnp| on(UserEvent::Setting(SettingChange::StreamingUpnp(upnp))));
-    prefs.on_public_address_changed(move |text| {
-        let text = text.trim().to_owned();
-        if public_address_valid(&text) {
-            send(UserEvent::Setting(SettingChange::PublicAddress(text)));
-        }
+        send(UserEvent::Setting(SettingChange::Presentation(presentation)));
     });
 }
 
@@ -782,7 +724,11 @@ impl App {
                         self.show_window(event_loop);
                     }
                     // The settings on Streaming with the Port row lit (direct link FR-033).
-                    self.open_streaming_settings(StreamingRow::Port);
+                    features::access::ui::open_streaming_settings(
+                        &self.ui.app,
+                        features::access::logic::StreamingRow::Port,
+                    );
+                    self.request_redraw();
                 }
                 NoticeAction::LiveSource => {
                     if system {
@@ -801,23 +747,6 @@ impl App {
             UserEvent::LanguageChanged => self.language_changed(),
             UserEvent::DismissNotice => self.router.queue(features::notices::Event::Dismiss.into()),
             UserEvent::Setting(change) => match change {
-                SettingChange::StreamingPort(port) => {
-                    self.store.update(|s| s.streaming.port = port);
-                    self.ui.app.global::<Prefs>().set_streaming_port(i32::from(port));
-                    self.access_settings_changed();
-                }
-                SettingChange::StreamingUpnp(upnp) => {
-                    self.store.update(|s| s.streaming.upnp = upnp);
-                    self.access_settings_changed();
-                }
-                SettingChange::PublicAddress(address) => {
-                    self.ui
-                        .app
-                        .global::<Prefs>()
-                        .set_public_address(address.as_str().into());
-                    self.store.update(|s| s.streaming.public_address = address);
-                    self.access_settings_changed();
-                }
                 // Applies at once, without reopening the device (FR-022).
                 SettingChange::Presentation(presentation) => {
                     self.store.update(|s| s.preview.presentation = presentation);
@@ -843,15 +772,8 @@ impl App {
             UserEvent::PanelCastChanged(panel) => self.show_devices(panel),
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
             UserEvent::WindowsPicked => self.windows_picked(),
-            UserEvent::StreamUi(ui) => self.stream_ui(ui),
-            UserEvent::LiveBound(bound) => self.live_bound(bound),
             UserEvent::LiveShown => self.live_shown(),
-            UserEvent::LiveRouterStarted(started) => self.access_live_router(started),
-            UserEvent::LiveRouterFound(state) => self.access_router_state(state),
-            UserEvent::LiveServerClosed => self.access_live_ended(),
             UserEvent::OpeningsSaved => self.store.flush(),
-            UserEvent::RouterChecked { port, router } => self.router_checked(port, router),
-            UserEvent::Stun(address) => self.stun_answered(address),
             UserEvent::Screen { number, event } => self.screen_event(number, event),
             UserEvent::Cast { serial, event } => {
                 if let Some(event) = event.take() {
@@ -1073,11 +995,6 @@ impl ApplicationHandler<Msg> for App {
             self.tick(now);
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
-        // Access gathers again every 30 s during a live (direct link T035).
-        self.tick_access(now);
-        if let Some(at) = self.access_wake() {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
         // What was queued outside a drain (window events, the timers above) is handled before the
         // loop waits, and the features' wake times read after it.
         self.drain(event_loop);
@@ -1139,29 +1056,5 @@ impl ApplicationHandler<Msg> for App {
         self.dispatch(event_loop, window::Event::Exiting.into());
         self.window = None;
         log::info!("quit");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_public_address_field_takes_what_the_file_reads_back() {
-        for text in ["", "203.0.113.7", "me.duckdns.org", "my-pc.example.com"] {
-            assert!(public_address_valid(text), "{text}");
-        }
-        // A name without a dot, a URL, a port, IPv6, a bad label or a numeric last label.
-        for text in [
-            "localhost",
-            "http://me.duckdns.org",
-            "me.duckdns.org:8787",
-            "2001:db8::1",
-            "-me.duckdns.org",
-            "1.2.3.4.5",
-            "me..org",
-        ] {
-            assert!(!public_address_valid(text), "{text}");
-        }
     }
 }

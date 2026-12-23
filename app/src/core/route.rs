@@ -6,7 +6,7 @@ use std::time::Instant;
 use super::{Msg, Note};
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, bubbles, device_source, hotkeys, inputs, live, notices, preview, preview_audio, recording,
+    access, appearance, bubbles, device_source, hotkeys, inputs, live, notices, preview, preview_audio, recording,
     screen_source, screenshot, sounds, source_tabs, tray, view, window,
 };
 use crate::panels::Panel;
@@ -27,6 +27,7 @@ pub struct Wakes {
     pub source_tabs: Option<Instant>,
     pub recording: Option<Instant>,
     pub live: Option<Instant>,
+    pub access: Option<Instant>,
 }
 
 impl Wakes {
@@ -45,6 +46,7 @@ impl Wakes {
             self.source_tabs,
             self.recording,
             self.live,
+            self.access,
         ]
         .into_iter()
         .flatten()
@@ -60,8 +62,9 @@ impl Wakes {
 /// live's wait for a device to play, and the screen hub's checks and the waits for a screen, window
 /// or cast, and the shown source tab's list come before the recording's limits and footer second,
 /// last as `App`'s recording tick was, then the live's limits, footer second and sleep check, last as
-/// `App`'s live tick was; `App`'s display hold runs after the features' ticks until it moves (accepted
-/// differences, T019, T026, T027, T028, T030, T031, T032, T036, T038).
+/// `App`'s live tick was, then Access's next gathering during a live (before: after `App`'s tick);
+/// `App`'s display hold runs after the features' ticks until it moves (accepted differences, T019,
+/// T026, T027, T028, T030, T031, T032, T036, T038, T039).
 pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
     [
@@ -77,6 +80,7 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
         due(wakes.source_tabs).then_some(Msg::SourceTabs(source_tabs::Event::Tick)),
         due(wakes.recording).then_some(Msg::Recording(recording::Event::Tick)),
         due(wakes.live).then_some(Msg::Live(live::Event::Tick)),
+        due(wakes.access).then_some(Msg::Access(access::Event::Tick)),
     ]
     .into_iter()
     .flatten()
@@ -245,9 +249,9 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LiveEncoderFailed(element) => vec![Msg::Recording(recording::Event::EncoderFailed(element))],
         // The live's pages show a minimized window.
         Note::LiveMinimized(minimized) => vec![Msg::Live(live::Event::Minimized(minimized))],
-        // Until Access leaves `App`, it shows what follows the footer, tells Access, and writes the
-        // settings at once.
-        Note::LiveBound(bound) => vec![Msg::Legacy(UserEvent::LiveBound(bound))],
+        // Access gathers at Go live, or shows the port closed.
+        Note::LiveBound(bound) => vec![Msg::Access(access::Event::LiveBound(bound))],
+        Note::ViewerLimitPicked(limit) => vec![Msg::Live(live::Event::ViewerLimit(limit))],
         // An Apply's swap: the view notes whether it shows the live, then the live opens the
         // source; the view follows the new one once it gives frames.
         Note::LiveSwap => vec![Msg::View(view::Event::Swap), Msg::Live(live::Event::Swap)],
@@ -268,9 +272,9 @@ pub fn route(note: Note) -> Vec<Msg> {
             msgs
         }
         Note::LiveShown => vec![Msg::Legacy(UserEvent::LiveShown), Msg::Live(live::Event::ShowPending)],
-        Note::LiveRouterStarted(started) => vec![Msg::Legacy(UserEvent::LiveRouterStarted(started))],
-        Note::LiveRouterFound(state) => vec![Msg::Legacy(UserEvent::LiveRouterFound(state))],
-        Note::LiveServerClosed => vec![Msg::Legacy(UserEvent::LiveServerClosed)],
+        Note::LiveRouterStarted(started) => vec![Msg::Access(access::Event::RouterStarted(started))],
+        Note::LiveRouterFound(state) => vec![Msg::Access(access::Event::RouterFound(state))],
+        Note::LiveServerClosed => vec![Msg::Access(access::Event::ServerClosed)],
         Note::OpeningsSaved => vec![Msg::Legacy(UserEvent::OpeningsSaved)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
@@ -773,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds_sources_recording_live()
+    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds_sources_recording_live_access()
      {
         // Research R8 case 7, the part moved so far.
         let now = Instant::now();
@@ -790,6 +794,7 @@ mod tests {
             source_tabs: Some(now),
             recording: Some(now),
             live: Some(now),
+            access: Some(now),
         };
         assert!(matches!(
             ticks(all, now).as_slice(),
@@ -805,7 +810,8 @@ mod tests {
                 Msg::ScreenSource(screen_source::Event::Tick),
                 Msg::SourceTabs(source_tabs::Event::Tick),
                 Msg::Recording(recording::Event::Tick),
-                Msg::Live(live::Event::Tick)
+                Msg::Live(live::Event::Tick),
+                Msg::Access(access::Event::Tick)
             ]
         ));
         assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
@@ -824,6 +830,7 @@ mod tests {
             source_tabs: None,
             recording: None,
             live: None,
+            access: None,
         };
         assert!(matches!(
             ticks(some, now).as_slice(),
@@ -831,6 +838,34 @@ mod tests {
         ));
         assert!(ticks(Wakes::default(), now).is_empty());
         assert_eq!(Wakes::default().earliest(), None);
+    }
+
+    #[test]
+    fn the_live_s_server_and_router_reach_access_and_a_viewer_limit_the_live() {
+        assert!(matches!(
+            route(Note::LiveBound(true)).as_slice(),
+            [Msg::Access(access::Event::LiveBound(true))]
+        ));
+        assert!(matches!(
+            route(Note::LiveRouterStarted(false)).as_slice(),
+            [Msg::Access(access::Event::RouterStarted(false))]
+        ));
+        let state = live::router::State {
+            router: None,
+            pinhole: None,
+        };
+        assert!(matches!(
+            route(Note::LiveRouterFound(state)).as_slice(),
+            [Msg::Access(access::Event::RouterFound(_))]
+        ));
+        assert!(matches!(
+            route(Note::LiveServerClosed).as_slice(),
+            [Msg::Access(access::Event::ServerClosed)]
+        ));
+        assert!(matches!(
+            route(Note::ViewerLimitPicked(5)).as_slice(),
+            [Msg::Live(live::Event::ViewerLimit(5))]
+        ));
     }
 
     /// The real router and routing table with the preview's real logic; its executor is a fake

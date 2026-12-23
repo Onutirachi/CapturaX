@@ -4,6 +4,7 @@
 //! Features move in one by one (plan steps 3 to 11); until then their code stays in `App` and
 //! their events reach it as `Msg::Legacy`.
 
+pub mod access;
 pub mod appearance;
 pub mod backdrop;
 pub mod bubbles;
@@ -89,6 +90,8 @@ impl Shared<'_> {
 /// Every moved feature with its executor, in the router's fixed order.
 #[derive(Debug)]
 pub struct All {
+    access: access::Access,
+    access_io: access::Io,
     appearance: appearance::Appearance,
     appearance_io: appearance::Io,
     backdrop: backdrop::Backdrop,
@@ -146,6 +149,8 @@ impl All {
     ) -> Self {
         let sounds_io = sounds::Io::new(audio);
         Self {
+            access: access::Access::default(),
+            access_io: access::Io::default(),
             appearance: appearance::Appearance::new(appearance::ui::dark(&ui.app)),
             appearance_io: appearance::Io::default(),
             backdrop: backdrop::Backdrop::default(),
@@ -209,6 +214,7 @@ impl All {
             source_tabs: self.source_tabs.next_wake(),
             recording: self.recording.next_wake(),
             live: self.live.next_wake(),
+            access: self.access.next_wake(),
         }
     }
 
@@ -227,11 +233,6 @@ impl All {
     /// and hands back a panel's stream for Start and Go live, until they move (plan steps 9 and 10).
     pub fn source_tabs_io(&mut self) -> &mut source_tabs::Io {
         &mut self.source_tabs_io
-    }
-
-    /// The live's executor, read (the server, for Access and the `[live]` line).
-    pub fn live_ref(&self) -> &live::Io {
-        &self.live_io
     }
 }
 
@@ -264,7 +265,8 @@ impl Features for Bound<'_> {
         match msg {
             Msg::Tick => Some(route::ticks(self.all.wakes(), now)),
             Msg::Quit => Some(Vec::new()),
-            Msg::Appearance(_)
+            Msg::Access(_)
+            | Msg::Appearance(_)
             | Msg::Backdrop(_)
             | Msg::Bubbles(_)
             | Msg::DeviceSource(_)
@@ -291,6 +293,24 @@ impl Features for Bound<'_> {
     fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
         let Self { all, shared } = self;
         match msg {
+            // Whether Access shows, whether the live's server holds the port, and the PC's addresses
+            // and the port's holder when the event gathers, read as the event is handled.
+            Msg::Access(event) => {
+                let shown = access::ui::shown(&shared.ui.app);
+                let bound = all.live_io.bound();
+                let net = all
+                    .access
+                    .wants_net(&event, shown, ctx.now, ctx.settings)
+                    .map(|port| access::io::net(port, bound));
+                let input = access::logic::Input {
+                    event,
+                    shown,
+                    bound,
+                    net,
+                };
+                let outs = all.access.handle(input, ctx);
+                turn.perform(outs, |command| all.access_io.run(command, shared), Msg::Access);
+            }
             Msg::Appearance(event) => turn.step(
                 &mut all.appearance,
                 event,

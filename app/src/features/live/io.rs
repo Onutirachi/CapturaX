@@ -67,7 +67,7 @@ impl Io {
     }
 
     /// The running live takes a new viewer limit (FR-017); 0 is unlimited.
-    pub fn set_viewer_limit(&self, limit: u32) {
+    fn set_viewer_limit(&self, limit: u32) {
         if let Some((_, server)) = &self.server {
             server.set_viewer_limit(limit);
         }
@@ -212,6 +212,7 @@ impl Io {
             // Whatever still runs is stopped in place (the server within 1 s, the router openings
             // within 2 s).
             Command::SetMinimized(minimized) => self.set_minimized(minimized),
+            Command::SetViewerLimit(limit) => self.set_viewer_limit(limit),
             Command::Exit => {
                 drop_pipeline(shared);
                 self.server = None;

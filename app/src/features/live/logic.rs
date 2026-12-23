@@ -272,6 +272,8 @@ pub enum Event {
     /// The pages show "Window minimized" over the last frame, or the live again (FR-007): the
     /// window the live streams was minimized or restored, or another source feeds it.
     Minimized(bool),
+    /// A **Viewer limit** was picked: a running live takes it at once, 0 unlimited (FR-017).
+    ViewerLimit(u32),
     // The Stream panel (direct link FR-003, FR-007 to FR-010; code structure T038).
     /// `App` asks a part of the panel shown again when it changed (the preview's devices or
     /// inputs, the panel opened, a recording began or ended).
@@ -883,6 +885,8 @@ pub enum Command {
     Exit,
     /// The pages show "Window minimized", or the live again.
     SetMinimized(bool),
+    /// The server takes a new viewer limit, while it runs.
+    SetViewerLimit(u32),
     /// The Devices tab's rows (FR-007).
     ShowDevices(Vec<DeviceRow>),
     /// List the known apps of this list in effect, answered with [`Event::KnownApps`].
@@ -1393,6 +1397,7 @@ impl Live {
                 vec![Out::Do(Command::Exit)]
             }
             Event::Minimized(minimized) => vec![Out::Do(Command::SetMinimized(minimized))],
+            Event::ViewerLimit(limit) => vec![Out::Do(Command::SetViewerLimit(limit))],
             Event::Show(part) => self.panel.show(part, &mut ctx.settings.clone(), ctx.facts),
             Event::MenusReset => {
                 self.panel.forget();
@@ -3539,6 +3544,11 @@ mod tests {
         assert!(matches!(
             on(&mut live, Event::Minimized(true), at).as_slice(),
             [Out::Do(Command::SetMinimized(true))]
+        ));
+        // A viewer limit picked in Access reaches the server at once.
+        assert!(matches!(
+            on(&mut live, Event::ViewerLimit(3), at).as_slice(),
+            [Out::Do(Command::SetViewerLimit(3))]
         ));
         // The tray's Live when idle opens the panel in the window.
         assert_eq!(

@@ -14,8 +14,8 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, backdrop, bubbles, device_source, hotkeys, inputs, live, notices, power, preview, preview_audio,
-    recording, screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
+    access, appearance, backdrop, bubbles, device_source, hotkeys, inputs, live, notices, power, preview,
+    preview_audio, recording, screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
 };
 
 pub mod proxy;
@@ -315,7 +315,8 @@ pub enum Note {
     LiveWindowPicked,
     /// The live's source was chosen in the Stream panel (live): both panels' cards show it.
     LiveSourceChosen,
-    /// A choice was made in the Stream panel (live): the pending changes follow, once it is saved.
+    /// A choice was made in the Stream panel (live, access): the pending changes follow, once it is
+    /// saved.
     LiveChoicesChanged,
     /// The window is asked to show (recording and live: the tray's Record or Live when idle opens
     /// the panel).
@@ -324,6 +325,8 @@ pub enum Note {
     LiveStarting,
     /// The live's port was bound, or refused (live): Access gathers, or shows it closed.
     LiveBound(bool),
+    /// A **Viewer limit** was picked (access): a running live takes it at once (FR-017).
+    ViewerLimitPicked(u32),
     /// The window the live streams is minimized, or not (screen source): the live's pages show it.
     LiveMinimized(bool),
     /// An Apply asks for the chosen source (live): it is opened and handed back.
@@ -360,6 +363,7 @@ pub enum Msg {
     Tick,
     /// For every feature: the app is quitting; it exits when every [`Logic::quit_ready`] is true.
     Quit,
+    Access(access::Event),
     Appearance(appearance::Event),
     Backdrop(backdrop::Event),
     Bubbles(bubbles::Event),
@@ -501,6 +505,12 @@ impl From<source_tabs::Event> for Msg {
 impl From<recording::Event> for Msg {
     fn from(event: recording::Event) -> Self {
         Self::Recording(event)
+    }
+}
+
+impl From<access::Event> for Msg {
+    fn from(event: access::Event) -> Self {
+        Self::Access(event)
     }
 }
 
