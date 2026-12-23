@@ -280,12 +280,13 @@ pub fn audio_line(t: u64, stats: Option<BridgeStats>) -> String {
     )
 }
 
-/// How often the `[record]` line is printed (recording contracts/stats.md).
+/// How often the `[record]` and `[live]` lines are printed (recording and direct link
+/// contracts/stats.md).
 pub const RECORD_PERIOD: Duration = Duration::from_secs(5);
 
-/// What the `[record]` line tells of a recording's plan, fixed at Start.
+/// What the `[record]` and `[live]` lines tell of a pipeline's plan, fixed when it is built.
 #[derive(Debug, Clone, PartialEq)]
-pub struct RecordPlan {
+pub struct PipelinePlan {
     /// `device`, `screen`, `window` or `portal`.
     pub src: &'static str,
     /// The encoder element.
@@ -294,11 +295,12 @@ pub struct RecordPlan {
     pub height: u32,
     pub fps: u32,
     pub kbps: u32,
-    /// The sources' track titles, in track order; the mix comes before them when there is one.
+    /// The sources' track titles, in track (mix) order; the mix comes before them when there is
+    /// one.
     pub tracks: Vec<String>,
 }
 
-impl RecordPlan {
+impl PipelinePlan {
     pub fn new(src: &'static str, plan: &record::pipeline::Plan) -> Self {
         Self {
             src,
@@ -312,101 +314,33 @@ impl RecordPlan {
     }
 }
 
-/// What is measured of a recording when its line is due.
+/// What is measured of a recording or a live when its line is due.
 #[derive(Debug, Clone, PartialEq)]
-pub struct RecordSample {
+pub struct PipelineSample {
     pub elapsed: Duration,
-    /// The feeder's and the encoder queue's numbers, the file's size.
+    /// The feeder's and the encoder queue's numbers; the file's size (the recording's line).
     pub recorder: record::pipeline::RecordStats,
-    /// The frames the recording tap's leaky queue dropped since the start.
+    /// The frames the video tap's leaky queue dropped since the start.
     pub tapdrop: u64,
     /// Each source's follower ratio, in track order; None for a source with no tap.
     pub ratios: Vec<Option<f64>>,
+    /// The live's server: a `[live]` line; None: a `[record]` line.
+    pub server: Option<::live::server::ServerStats>,
 }
 
-/// Paces the `[record]` line: every [`RECORD_PERIOD`] from the recording's start, with the
-/// frames of the period (contracts/stats.md).
+/// Paces the `[record]` and `[live]` lines: every [`RECORD_PERIOD`] from the start, with the
+/// frames (and the live's chunks, bytes and skips) of the period (contracts/stats.md).
 #[derive(Debug, Clone)]
-pub struct RecordClock {
-    next: Instant,
-    /// The feeder's counts and the tap's drops at the last line.
-    counts: record::feeder::Counts,
-    tapdrop: u64,
-}
-
-impl RecordClock {
-    pub fn new(now: Instant) -> Self {
-        Self {
-            next: now + RECORD_PERIOD,
-            counts: record::feeder::Counts::default(),
-            tapdrop: 0,
-        }
-    }
-
-    pub fn next(&self) -> Instant {
-        self.next
-    }
-
-    /// Whether a line is due at `now`.
-    pub fn due(&self, now: Instant) -> bool {
-        now >= self.next
-    }
-
-    /// The line of `sample`, then the next period starts.
-    pub fn line(&mut self, now: Instant, plan: &RecordPlan, sample: &RecordSample) -> String {
-        let video = sample.recorder.video;
-        let pushed = video.pushed.saturating_sub(self.counts.pushed);
-        let repeated = video.repeated.saturating_sub(self.counts.repeated);
-        let tapdrop = sample.tapdrop.saturating_sub(self.tapdrop);
-        self.counts = video;
-        self.tapdrop = sample.tapdrop;
-        // A late wake does not shift the lines; one long stall gives one line.
-        while self.next <= now {
-            self.next += RECORD_PERIOD;
-        }
-        format!(
-            "[record] t={} src={} enc={} {}x{}@{} kbps={} pushed={} repeated={repeated} \
-             tapdrop={tapdrop} queue={} size={}MB audio={}",
-            crate::features::recording::logic::elapsed_text(sample.elapsed),
-            plan.src,
-            plan.enc,
-            plan.width,
-            plan.height,
-            plan.fps,
-            plan.kbps,
-            pushed + repeated,
-            sample.recorder.queue,
-            (sample.recorder.size as f64 / 1e6).round(),
-            audio_text(&plan.tracks, &sample.ratios),
-        )
-    }
-}
-
-/// What is measured of a live when its line is due (direct link contracts/stats.md).
-#[derive(Debug, Clone, PartialEq)]
-pub struct LiveSample {
-    pub elapsed: Duration,
-    /// The live pipeline's feeder and encoder queue (its `size` is not used).
-    pub recorder: record::pipeline::RecordStats,
-    /// The frames the live tap's leaky queue dropped since the start.
-    pub tapdrop: u64,
-    /// Each source's follower ratio, in mix order; None for a source with no tap.
-    pub ratios: Vec<Option<f64>>,
-    pub server: ::live::server::ServerStats,
-}
-
-/// Paces the `[live]` line: every [`RECORD_PERIOD`] from the live's start, with the frames,
-/// chunks, bytes and skips of the period (direct link contracts/stats.md).
-#[derive(Debug, Clone)]
-pub struct LiveClock {
+pub struct PipelineClock {
     next: Instant,
     last: Instant,
+    /// The feeder's counts, the tap's drops and the server's numbers at the last line.
     counts: record::feeder::Counts,
     tapdrop: u64,
     server: ::live::server::ServerStats,
 }
 
-impl LiveClock {
+impl PipelineClock {
     pub fn new(now: Instant) -> Self {
         Self {
             next: now + RECORD_PERIOD,
@@ -426,32 +360,45 @@ impl LiveClock {
         now >= self.next
     }
 
-    /// The line of `sample`, then the next period starts. `plan` is the live pipeline's, as the
-    /// recording's.
-    pub fn line(&mut self, now: Instant, plan: &RecordPlan, sample: &LiveSample) -> String {
+    /// The line of `sample`, then the next period starts.
+    pub fn line(&mut self, now: Instant, plan: &PipelinePlan, sample: &PipelineSample) -> String {
         let video = sample.recorder.video;
         let pushed = video.pushed.saturating_sub(self.counts.pushed);
         let repeated = video.repeated.saturating_sub(self.counts.repeated);
         let tapdrop = sample.tapdrop.saturating_sub(self.tapdrop);
-        let chunks = sample.server.chunks.saturating_sub(self.server.chunks);
-        let bytes = sample.server.bytes_out.saturating_sub(self.server.bytes_out);
-        let skips = sample.server.skips.saturating_sub(self.server.skips);
-        let secs = now.saturating_duration_since(self.last).as_secs_f64();
-        let mbps = if secs > 0.0 {
-            bytes as f64 * 8.0 / secs / 1e6
-        } else {
-            0.0
+        let (name, tail) = match sample.server {
+            None => (
+                "record",
+                format!("size={}MB", (sample.recorder.size as f64 / 1e6).round()),
+            ),
+            Some(server) => {
+                let chunks = server.chunks.saturating_sub(self.server.chunks);
+                let bytes = server.bytes_out.saturating_sub(self.server.bytes_out);
+                let skips = server.skips.saturating_sub(self.server.skips);
+                let secs = now.saturating_duration_since(self.last).as_secs_f64();
+                let mbps = if secs > 0.0 {
+                    bytes as f64 * 8.0 / secs / 1e6
+                } else {
+                    0.0
+                };
+                self.server = server;
+                let viewers = server.viewers;
+                (
+                    "live",
+                    format!("chunks={chunks} out={mbps:.1}Mbps viewers={viewers} skips={skips}"),
+                )
+            }
         };
         self.counts = video;
         self.tapdrop = sample.tapdrop;
-        self.server = sample.server;
         self.last = now;
+        // A late wake does not shift the lines; one long stall gives one line.
         while self.next <= now {
             self.next += RECORD_PERIOD;
         }
         format!(
-            "[live] t={} src={} enc={} {}x{}@{} kbps={} pushed={} repeated={repeated} \
-             tapdrop={tapdrop} queue={} chunks={chunks} out={mbps:.1}Mbps viewers={} skips={skips} audio={}",
+            "[{name}] t={} src={} enc={} {}x{}@{} kbps={} pushed={} repeated={repeated} \
+             tapdrop={tapdrop} queue={} {tail} audio={}",
             crate::features::recording::logic::elapsed_text(sample.elapsed),
             plan.src,
             plan.enc,
@@ -461,7 +408,6 @@ impl LiveClock {
             plan.kbps,
             pushed + repeated,
             sample.recorder.queue,
-            sample.server.viewers,
             audio_text(&plan.tracks, &sample.ratios),
         )
     }
@@ -716,8 +662,8 @@ mod tests {
         );
     }
 
-    fn record_plan(tracks: &[&str]) -> RecordPlan {
-        RecordPlan {
+    fn record_plan(tracks: &[&str]) -> PipelinePlan {
+        PipelinePlan {
             src: "device",
             enc: "nvh264enc",
             width: 1920,
@@ -728,8 +674,8 @@ mod tests {
         }
     }
 
-    fn record_sample(secs: u64, pushed: u64, repeated: u64, tapdrop: u64, size: u64) -> RecordSample {
-        RecordSample {
+    fn record_sample(secs: u64, pushed: u64, repeated: u64, tapdrop: u64, size: u64) -> PipelineSample {
+        PipelineSample {
             elapsed: Duration::from_secs(secs),
             recorder: record::pipeline::RecordStats {
                 video: record::feeder::Counts {
@@ -742,13 +688,14 @@ mod tests {
             },
             tapdrop,
             ratios: vec![Some(1.000_021), Some(0.999_987)],
+            server: None,
         }
     }
 
     #[test]
     fn record_line_format() {
         let start = Instant::now();
-        let mut clock = RecordClock::new(start);
+        let mut clock = PipelineClock::new(start);
         assert!(!clock.due(at(start, 4999)));
         assert!(clock.due(at(start, 5000)));
         let plan = record_plan(&["System", "HDMI (ezcap Live GAMER ULTRA)"]);
@@ -765,7 +712,7 @@ mod tests {
     #[test]
     fn record_line_counts_the_period_and_repeats_are_pushed_frames() {
         let start = Instant::now();
-        let mut clock = RecordClock::new(start);
+        let mut clock = PipelineClock::new(start);
         let plan = record_plan(&[]);
         clock.line(at(start, 5000), &plan, &record_sample(5, 300, 0, 1, 0));
         // 280 new frames and 20 repeats in the next period, 2 more drops by the tap.
@@ -779,7 +726,7 @@ mod tests {
     #[test]
     fn record_line_a_source_without_a_tap() {
         let start = Instant::now();
-        let mut clock = RecordClock::new(start);
+        let mut clock = PipelineClock::new(start);
         let mut sample = record_sample(5, 0, 0, 0, 0);
         sample.ratios = vec![None];
         let line = clock.line(at(start, 5000), &record_plan(&["Mic"]), &sample);
@@ -789,7 +736,7 @@ mod tests {
     #[test]
     fn record_line_late_wake_keeps_the_period() {
         let start = Instant::now();
-        let mut clock = RecordClock::new(start);
+        let mut clock = PipelineClock::new(start);
         let plan = record_plan(&[]);
         clock.line(at(start, 5300), &plan, &record_sample(5, 0, 0, 0, 0));
         assert_eq!(clock.next(), at(start, 10_000));
@@ -798,8 +745,8 @@ mod tests {
         assert_eq!(clock.next(), at(start, 25_000));
     }
 
-    fn live_sample(secs: u64, pushed: u64, chunks: u64, bytes_out: u64, skips: u64) -> LiveSample {
-        LiveSample {
+    fn live_sample(secs: u64, pushed: u64, chunks: u64, bytes_out: u64, skips: u64) -> PipelineSample {
+        PipelineSample {
             elapsed: Duration::from_secs(secs),
             recorder: record::pipeline::RecordStats {
                 video: record::feeder::Counts {
@@ -812,19 +759,19 @@ mod tests {
             },
             tapdrop: 0,
             ratios: vec![Some(0.999_987)],
-            server: ::live::server::ServerStats {
+            server: Some(::live::server::ServerStats {
                 chunks,
                 bytes_out,
                 viewers: 2,
                 skips,
-            },
+            }),
         }
     }
 
     #[test]
     fn live_line_format() {
         let start = Instant::now();
-        let mut clock = LiveClock::new(start);
+        let mut clock = PipelineClock::new(start);
         assert!(!clock.due(at(start, 4999)));
         assert!(clock.due(at(start, 5000)));
         let mut plan = record_plan(&["HDMI (ezcap Live GAMER ULTRA)"]);
@@ -843,7 +790,7 @@ mod tests {
     #[test]
     fn live_line_counts_the_period() {
         let start = Instant::now();
-        let mut clock = LiveClock::new(start);
+        let mut clock = PipelineClock::new(start);
         let plan = record_plan(&[]);
         clock.line(at(start, 5000), &plan, &live_sample(5, 300, 50, 5_000_000, 1));
         let line = clock.line(at(start, 10_000), &plan, &live_sample(10, 600, 99, 7_500_000, 4));

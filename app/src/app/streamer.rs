@@ -21,9 +21,9 @@ use crate::features::inputs::TapId;
 use crate::features::notices::EventNotice;
 use crate::features::recording::logic::{self as recording, SourceVideo, VideoChoice};
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
+use crate::panels::running::Running;
 use crate::router;
 use crate::services::screens::Consumer as ScreenConsumer;
-use crate::stats::{LiveClock, LiveSample, RecordPlan};
 use crate::ui::{Category, Prefs, Stream};
 
 /// A Streaming row the settings open lit (FR-013, FR-033): its `Prefs.streaming-flag`.
@@ -50,17 +50,6 @@ pub enum StreamUi {
     Quality(crate::panels::quality::QualityUi),
     /// A change in the Access category (FR-012).
     Access(super::access::AccessUi),
-}
-
-/// The live `Recorder` that runs, with the number its events carry: events of a recorder already
-/// gone are left out.
-struct Running {
-    serial: u64,
-    recorder: Recorder,
-    /// Its encoder's element, left out of the table when it fails.
-    encoder: &'static str,
-    /// With `--stats`: the `[live]` line's plan, and its clock from the live's start.
-    stats: Option<(RecordPlan, Option<LiveClock>)>,
 }
 
 /// The live's state in the app.
@@ -118,7 +107,22 @@ pub struct Lives {
 impl Lives {
     /// The live `Recorder` that runs; none while an Apply changes it.
     pub(super) fn recorder(&self) -> Option<&Recorder> {
-        self.running.as_ref().map(|running| &running.recorder)
+        self.running.as_ref().map(Running::recorder)
+    }
+
+    /// The pipeline that runs, for its `[live]` line (T037).
+    pub(super) fn running(&mut self) -> Option<&mut Running> {
+        self.running.as_mut()
+    }
+
+    /// The live's audio taps, with their index in the mix.
+    pub(super) fn taps(&self) -> &[(usize, TapId)] {
+        &self.inputs
+    }
+
+    /// The server's numbers, while it holds the port.
+    pub(super) fn server_stats(&self) -> Option<::live::server::ServerStats> {
+        self.server.as_ref().map(|(_, server)| server.stats())
     }
 }
 
@@ -420,7 +424,7 @@ impl App {
         let Some(running) = &self.lives.running else {
             return;
         };
-        let recorder = &running.recorder;
+        let recorder = running.recorder();
         let zero = recorder.zero();
         let sources: Vec<_> = live::live_sources(&in_effect)
             .enumerate()
@@ -439,41 +443,6 @@ impl App {
         for (_, tap) in std::mem::take(&mut self.lives.inputs) {
             self.drop_tap(tap);
         }
-    }
-
-    /// With `--stats`, the `[live]` line every 5 s while live (direct link contracts/stats.md);
-    /// when the next one is due.
-    pub(super) fn print_live_stats(&mut self, now: Instant) -> Option<Instant> {
-        let status = self.lives.machine.status(now);
-        let (plan, clock) = self.lives.running.as_mut()?.stats.as_mut()?;
-        let Some(status) = status else {
-            *clock = None;
-            return None;
-        };
-        let clock = clock.get_or_insert_with(|| LiveClock::new(now));
-        if !clock.due(now) {
-            return Some(clock.next());
-        }
-        let mut ratios = vec![None; plan.tracks.len()];
-        for &(index, tap) in &self.lives.inputs {
-            if let Some(ratio) = ratios.get_mut(index) {
-                *ratio = self.features.tap_ratio(tap);
-            }
-        }
-        let tapdrop = self.live_tap_dropped().unwrap_or(0);
-        let server = self.lives.server.as_ref()?.1.stats();
-        let running = self.lives.running.as_mut()?;
-        let sample = LiveSample {
-            elapsed: status.elapsed,
-            recorder: running.recorder.stats(),
-            tapdrop,
-            ratios,
-            server,
-        };
-        let (plan, clock) = running.stats.as_mut()?;
-        let clock = clock.as_mut()?;
-        crate::render::print_stats(&clock.line(now, plan, &sample));
-        Some(clock.next())
     }
 
     /// Releases what [`Self::live_source`] and [`Self::attach_live_sources`] hold, at the end
@@ -660,20 +629,11 @@ impl App {
         self.lives.serial += 1;
         let serial = self.lives.serial;
         let proxy = self.proxy.clone();
-        let stats = self
-            .options
-            .stats
-            .then(|| (RecordPlan::new(self.live_kind(), &plan), None));
-        match Recorder::start(plan, move |event| {
+        match Running::start(serial, plan, self.live_kind(), self.options.stats, move |event| {
             let _ = proxy.send_event(UserEvent::LiveRecorder { serial, event });
         }) {
-            Ok(recorder) => {
-                self.lives.running = Some(Running {
-                    serial,
-                    recorder,
-                    encoder: encoder.element,
-                    stats,
-                });
+            Ok(running) => {
+                self.lives.running = Some(running);
                 None
             }
             Err(e) => {
@@ -710,7 +670,7 @@ impl App {
     /// The live `Recorder` gets its end of stream and is dropped without waiting (research R16).
     fn drop_pipeline(&mut self) {
         if let Some(running) = self.lives.running.take() {
-            running.recorder.stop();
+            running.recorder().stop();
         }
     }
 
@@ -839,14 +799,14 @@ impl App {
 
     /// The live recorder's event `event` of recorder `serial`.
     pub(super) fn live_recorder_event(&mut self, serial: u64, event: RecordEvent) {
-        let Some(running) = self.lives.running.as_ref().filter(|r| r.serial == serial) else {
+        let Some(running) = self.lives.running.as_ref().filter(|r| r.serial() == serial) else {
             log::debug!("live: {event:?} of an old pipeline left out");
             return;
         };
         match event {
             RecordEvent::Failed(error) => {
                 log::warn!("live: pipeline failed: {error}");
-                let element = running.encoder;
+                let element = running.encoder();
                 let event = self.live_failure(element, error);
                 self.live_event(event);
             }

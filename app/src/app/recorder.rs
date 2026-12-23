@@ -4,7 +4,8 @@
 //! app/src/app/screen_source.rs), handed to the recording with the settings in effect; the sources
 //! attached to the recorder just built and let go when the recording asks; the Record hotkey; the
 //! Record panel's parts shown again with the Stream panel's; what follows a recording outside the
-//! Record panel; "Starting…"; and the `[record]` line, until the stats printer is shared (T037).
+//! Record panel; "Starting…"; and the `[record]` and `[live]` lines (one printer, T037) until
+//! the taps leave `App` (T038).
 
 use std::time::Instant;
 
@@ -14,7 +15,8 @@ use super::App;
 use super::device_source::Prepared;
 use crate::features::inputs::TapId;
 use crate::features::recording::logic::{self as recording, Event, VideoChoice};
-use crate::stats::{RecordClock, RecordSample};
+use crate::panels::running::{Due, Running};
+use crate::services::screens::Consumer;
 use crate::ui::Record;
 
 /// The Record panel's footer buttons that need `App` until the live moves (FR-003, FR-015).
@@ -149,48 +151,43 @@ impl App {
         }
     }
 
-    /// The source-attach hook's `[record]` numbers: the video tap's drops and each source's
-    /// follower ratio, in track order (None for a source with no tap).
-    fn recording_sample(&self, sources: usize) -> (u64, Vec<Option<f64>>) {
-        let mut ratios = vec![None; sources];
-        for &(index, tap) in &self.recordings.inputs {
+    /// With `--stats`, the `[record]` line every 5 s while recording or finishing, the `[live]`
+    /// line every 5 s while live (contracts/stats.md of both specs; one printer, T037); when the
+    /// next one is due. The taps it reads stay in `App` until the live moves (T038).
+    pub(super) fn print_pipeline_stats(&mut self, consumer: Consumer, now: Instant) -> Option<Instant> {
+        let elapsed = match consumer {
+            Consumer::Recording => self.recording().status(now).map(|status| status.elapsed),
+            Consumer::Live => self.lives.machine.status(now).map(|status| status.elapsed),
+        };
+        let tracks = match self.pipeline(consumer)?.stats_due(now, elapsed) {
+            Due::Off => return None,
+            Due::At(at) => return Some(at),
+            Due::Now { tracks } => tracks,
+        };
+        let (taps, server) = match consumer {
+            Consumer::Recording => (self.recordings.inputs.as_slice(), None),
+            Consumer::Live => (self.lives.taps(), Some(self.lives.server_stats()?)),
+        };
+        let mut ratios = vec![None; tracks];
+        for &(index, tap) in taps {
             if let Some(ratio) = ratios.get_mut(index) {
                 *ratio = self.features.tap_ratio(tap);
             }
         }
-        let dropped = self
-            .device_tap_dropped(crate::services::screens::Consumer::Recording)
-            .or_else(|| self.screen_tap_dropped(crate::services::screens::Consumer::Recording));
-        (dropped.unwrap_or(0), ratios)
+        let tapdrop = self
+            .device_tap_dropped(consumer)
+            .or_else(|| self.screen_tap_dropped(consumer))
+            .unwrap_or(0);
+        self.pipeline(consumer)?
+            .print_stats(now, elapsed?, tapdrop, ratios, server)
     }
 
-    /// With `--stats`, the `[record]` line every 5 s while recording or finishing (contracts/
-    /// stats.md); when the next one is due.
-    pub(super) fn print_record_stats(&mut self, now: Instant) -> Option<Instant> {
-        let status = self.recording().status(now);
-        let running = self.features.recording_io().running()?;
-        let (plan, clock) = running.stats.as_mut()?;
-        let Some(status) = status else {
-            *clock = None;
-            return None;
-        };
-        let clock = clock.get_or_insert_with(|| RecordClock::new(now));
-        if !clock.due(now) {
-            return Some(clock.next());
+    /// The recording's or the live's pipeline that runs.
+    fn pipeline(&mut self, consumer: Consumer) -> Option<&mut Running> {
+        match consumer {
+            Consumer::Recording => self.features.recording_io().running(),
+            Consumer::Live => self.lives.running(),
         }
-        let sources = plan.tracks.len();
-        let (tapdrop, ratios) = self.recording_sample(sources);
-        let running = self.features.recording_io().running()?;
-        let sample = RecordSample {
-            elapsed: status.elapsed,
-            recorder: running.recorder.stats(),
-            tapdrop,
-            ratios,
-        };
-        let (plan, clock) = running.stats.as_mut()?;
-        let clock = clock.as_mut()?;
-        crate::render::print_stats(&clock.line(now, plan, &sample));
-        Some(clock.next())
     }
 
     /// The recording built its recorder (`RecordingBuilt`): the chosen sources feed it: the video

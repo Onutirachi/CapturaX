@@ -279,13 +279,6 @@ impl App {
         Some(source_io::tap_dropped(&self.sources, &held.id, consumer))
     }
 
-    /// The frames the live's video tap dropped since it began (`[live]`'s `tapdrop`): the
-    /// device's, or the screen's across its reopens.
-    pub(super) fn live_tap_dropped(&self) -> Option<u64> {
-        self.device_tap_dropped(Who::Live)
-            .or_else(|| self.screen_tap_dropped(Who::Live))
-    }
-
     /// Drops the tap and releases `consumer`'s device: before the recording's end of stream (the
     /// tap pushes nothing after it), at the live's end, and when a start does not go on.
     pub(super) fn release_device(&mut self, consumer: Who) {

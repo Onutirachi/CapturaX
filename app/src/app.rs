@@ -1353,13 +1353,11 @@ impl ApplicationHandler<Msg> for App {
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
         // Start's "Starting…" (FR-003).
         self.show_record_starting();
-        // The `[record]` line (recording T032).
-        if let Some(at) = self.print_record_stats(now) {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
-        }
-        // The `[live]` line (direct link T041).
-        if let Some(at) = self.print_live_stats(now) {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
+        // The `[record]` and `[live]` lines (recording T032, direct link T041; one printer, T037).
+        for consumer in [ScreenConsumer::Recording, ScreenConsumer::Live] {
+            if let Some(at) = self.print_pipeline_stats(consumer, now) {
+                wake = Some(wake.map_or(at, |w| w.min(at)));
+            }
         }
         // A start with no key chunk served fails at its limit, a quit waiting for the live's end
         // gives up at its own (direct link T026).

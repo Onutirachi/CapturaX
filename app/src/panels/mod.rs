@@ -1,14 +1,15 @@
 //! What the Record and Stream panels share (code structure T035, hygiene B3; direct link tasks:
 //! the Stream panel reuses the Record panel's rows): the Source category's device rows and the
 //! rule that saves a picked device, the source tabs' cards ([`cards`]), the Audio list and its
-//! edits ([`audio`]), the Quality rows' types ([`quality`]) and the Slint side both panels bind
-//! the same way ([`ui`]). Each panel decides which device is chosen and which mode a device shows,
-//! and builds its own Quality rows; the rows and cards are built here, without Slint (but
-//! [`ui`]).
+//! edits ([`audio`]), the Quality rows' types ([`quality`]), the pipeline both run and its
+//! stats line ([`running`], T037) and the Slint side both panels bind the same way ([`ui`]). Each
+//! panel decides which device is chosen and which mode a device shows, and builds its own Quality
+//! rows; the rows and cards are built here, without Slint (but [`ui`] and [`running`]).
 
 pub mod audio;
 pub mod cards;
 pub mod quality;
+pub mod running;
 pub mod ui;
 
 use capture::Device;

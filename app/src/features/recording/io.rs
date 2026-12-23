@@ -1,8 +1,8 @@
 //! The recording's executor (recording T020; code structure T036): the `Recorder` built from the
 //! plan with the number its events carry, the end of stream, the copies into plain MP4s under way
 //! (FR-028), the encoder probe (research R4), the measurements Start needs, and the footer, the
-//! dock and the bubble shown, and the Record panel ([`super::panel`]). Until the stats printer is shared with the live (T037), `App` prints
-//! the `[record]` line from [`Io::running`].
+//! dock and the bubble shown, and the Record panel ([`super::panel`]). `App` prints the
+//! `[record]` line from [`Io::running`] until the taps leave it (T038).
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -14,7 +14,7 @@ use super::logic::{Command, Event, Measures, Shown};
 use crate::core::Msg;
 use crate::features::Shared;
 use crate::panels::audio::AudioUi;
-use crate::stats::{RecordClock, RecordPlan};
+use crate::panels::running::Running;
 use crate::ui::Record;
 
 /// The folder for `[recording] folder` (data-model.md "Settings", research R16): the path, or the
@@ -35,15 +35,6 @@ pub fn default_folder() -> PathBuf {
         .join("CapturaX")
 }
 
-/// The recorder that runs, with the number its events carry: events of a recorder already gone
-/// are left out.
-pub struct Running {
-    serial: u64,
-    pub recorder: Recorder,
-    /// With `--stats`: the `[record]` line's plan, and its clock once the recording runs.
-    pub stats: Option<(RecordPlan, Option<RecordClock>)>,
-}
-
 /// The recording's handles.
 #[derive(Default)]
 pub struct Io {
@@ -58,7 +49,7 @@ pub struct Io {
 impl std::fmt::Debug for Io {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Io")
-            .field("running", &self.running.as_ref().map(|running| running.serial))
+            .field("running", &self.running.as_ref().map(Running::serial))
             .field("serial", &self.serial)
             .field("copies", &self.copies.len())
             .finish()
@@ -68,7 +59,7 @@ impl std::fmt::Debug for Io {
 impl Io {
     /// The recorder that runs (its video and audio feeders, its volumes, its still).
     pub fn recorder(&self) -> Option<&Recorder> {
-        self.running.as_ref().map(|running| &running.recorder)
+        self.running.as_ref().map(Running::recorder)
     }
 
     /// The recorder that runs, with its `[record]` line's plan and clock.
@@ -81,7 +72,7 @@ impl Io {
     pub fn current(&mut self, event: &Event) -> bool {
         match event {
             Event::Recorder { serial, event } => {
-                let current = self.running.as_ref().is_some_and(|running| running.serial == *serial);
+                let current = self.running.as_ref().is_some_and(|running| running.serial() == *serial);
                 if !current {
                     log::debug!("recording: {event:?} of an old recorder left out");
                 }
@@ -103,17 +94,10 @@ impl Io {
                 self.serial += 1;
                 let serial = self.serial;
                 let proxy = shared.proxy.clone();
-                let stats = shared.stats.then(|| (RecordPlan::new(kind, &plan), None));
-                match Recorder::start(*plan, move |event| {
+                match Running::start(serial, *plan, kind, shared.stats, move |event| {
                     let _ = proxy.send_event(Msg::Recording(Event::Recorder { serial, event }));
                 }) {
-                    Ok(recorder) => {
-                        self.running = Some(Running {
-                            serial,
-                            recorder,
-                            stats,
-                        });
-                    }
+                    Ok(running) => self.running = Some(running),
                     Err(e) => {
                         log::warn!("recording: not started: {e}");
                         return vec![Event::Failed(e)];
@@ -122,7 +106,7 @@ impl Io {
             }
             Command::Stop => {
                 if let Some(running) = &self.running {
-                    running.recorder.stop();
+                    running.recorder().stop();
                 }
             }
             Command::Discard { path } => {
@@ -178,7 +162,7 @@ impl Io {
             Command::MoveShown { from, to } => super::panel::move_shown(from, to, shared),
             Command::Volume { track, volume } => {
                 if let Some(running) = &self.running {
-                    running.recorder.set_volume(track, f32::from(volume) / 100.0);
+                    running.recorder().set_volume(track, f32::from(volume) / 100.0);
                 }
             }
             Command::Browse => {
