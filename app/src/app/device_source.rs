@@ -10,8 +10,6 @@
 //! or the live's video feeder with the capture times (research R1, R8); a lower live Resolution and
 //! FPS is made in the live's pipeline (direct link research R10).
 
-use std::sync::Arc;
-
 use capture::{Device, Mode, RangeChoice};
 use record::pipeline::InputMemory;
 
@@ -24,7 +22,7 @@ use crate::features::preview::logic as preview;
 use crate::features::recording::logic::{Event, Refusal, SourceVideo};
 use crate::features::view::logic::{Shows, Viewed};
 use crate::services::screens::Consumer as Who;
-use crate::services::sources::{Consumer, OnBuffer};
+use crate::services::sources::Consumer;
 
 /// What the video source has for Start or Go live.
 pub(super) enum Prepared {
@@ -243,33 +241,6 @@ impl App {
         });
     }
 
-    /// Feeds the recorder or the live's `Recorder` just built: the device's tap into its video
-    /// feeder.
-    pub(super) fn attach_device(&mut self, consumer: Who) {
-        let video = match consumer {
-            Who::Recording => self
-                .features
-                .recording_ref()
-                .recorder()
-                .map(|recorder| recorder.video()),
-            Who::Live => self.live_recorder().map(|recorder| recorder.video()),
-        };
-        let (Some(video), Some(id)) = (video, self.device_hold(consumer).map(|held| held.id.clone())) else {
-            return;
-        };
-        let on_buffer: OnBuffer = Arc::new(move |buffer, captured| video.push(buffer, captured));
-        if !source_io::tap(&mut self.sources, &id, consumer, on_buffer) {
-            log::warn!("{}: {id} not held; no video", consumer.name());
-        }
-    }
-
-    /// The live's device tap stops pushing; the device stays held (Apply).
-    pub(super) fn detach_live_device(&mut self) {
-        if let Some(id) = self.device_hold(Who::Live).map(|held| held.id.clone()) {
-            source_io::untap(&mut self.sources, &id, Who::Live);
-        }
-    }
-
     /// The frames `consumer`'s device tap dropped since it began (`tapdrop` of `[record]` and
     /// `[live]`).
     pub(super) fn device_tap_dropped(&self, consumer: Who) -> Option<u64> {
@@ -305,18 +276,10 @@ impl App {
             (Who::Live, Change::Plays) => self.live_source_ready(),
             (Who::Recording, Change::Failed) => self.device_not_playing(),
             (Who::Live, Change::Failed) => self.live_source_not_playing(),
-            (Who::Recording, Change::Range(range)) => {
-                if let (Some(recorder), Some(held)) =
-                    (self.features.recording_ref().recorder(), self.device_hold(consumer))
-                {
-                    log::info!("recording: {} range in use {range:?}", held.id);
-                    recorder.set_input_range(range);
-                }
-            }
-            (Who::Live, Change::Range(range)) => {
-                if let (Some(recorder), Some(held)) = (self.live_recorder(), self.device_hold(consumer)) {
-                    log::info!("live: {} range in use {range:?}", held.id);
-                    recorder.set_input_range(range);
+            (_, Change::Range(range)) => {
+                if let (Some(running), Some(held)) = (self.pipelines.get(consumer), self.device_hold(consumer)) {
+                    log::info!("{}: {} range in use {range:?}", consumer.name(), held.id);
+                    running.recorder().set_input_range(range);
                 }
             }
             (Who::Recording, Change::Missing) => {

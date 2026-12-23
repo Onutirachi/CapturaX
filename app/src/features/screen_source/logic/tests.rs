@@ -592,3 +592,44 @@ fn a_hold_tells_its_video_and_native_from_its_own_size_and_choices() {
     assert_eq!(holds.by_serial(4), Some(Consumer::Live));
     assert_eq!(holds.by_serial(5), None);
 }
+
+#[test]
+fn a_built_pipeline_is_fed_by_the_source_held_and_the_live_s_pages_hear_a_minimized_window() {
+    let mut run = Run::new();
+    // Nothing held: the live's pages show the live (a device after a minimized window).
+    assert_eq!(
+        run.handle(Event::Feed(Consumer::Live)),
+        [Out::Tell(Note::LiveMinimized(false))]
+    );
+    assert!(run.handle(Event::Feed(Consumer::Recording)).is_empty());
+    assert!(run.handle(Event::Unfeed(Consumer::Live)).is_empty());
+    run.hold(Consumer::Live, window(), 3);
+    run.report.live = Probe {
+        minimized: true,
+        alone: true,
+        framed: false,
+    };
+    assert_eq!(
+        run.handle(Event::Feed(Consumer::Live)),
+        [
+            Out::Do(Command::Feed {
+                consumer: Consumer::Live,
+                framed: false
+            }),
+            Out::Tell(Note::LiveMinimized(true)),
+        ]
+    );
+    assert_eq!(
+        run.handle(Event::Unfeed(Consumer::Live)),
+        [Out::Do(Command::Detach(Consumer::Live))]
+    );
+    run.hold(Consumer::Recording, window(), 4);
+    run.report.recording.framed = true;
+    assert_eq!(
+        run.handle(Event::Feed(Consumer::Recording)),
+        [Out::Do(Command::Feed {
+            consumer: Consumer::Recording,
+            framed: true
+        })]
+    );
+}

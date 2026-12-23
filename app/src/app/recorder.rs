@@ -1,11 +1,11 @@
 //! `App`'s side of the recording (`crate::features::recording`) until the live moves (code
 //! structure T036, plan step 10): Start's source, prepared with the device and screen holds the
 //! recording shares with the live (T026, app/src/app/device_source.rs; T040,
-//! app/src/app/screen_source.rs), handed to the recording with the settings in effect; the sources
-//! attached to the recorder just built and let go when the recording asks; the Record hotkey; the
+//! app/src/app/screen_source.rs), handed to the recording with the settings in effect; the device and
+//! the screen let go when the recording asks (its pipeline is fed by the sources' features); the Record hotkey; the
 //! Record panel's parts shown again with the Stream panel's; what follows a recording outside the
-//! Record panel; "Starting…"; and the `[record]` and `[live]` lines (one printer, T037) until
-//! the taps leave `App` (T038).
+//! Record panel; "Starting…"; and the `[record]` and `[live]` lines (one printer, T037), from the
+//! pipelines service, until the source glue leaves `App` (T038).
 
 use std::time::Instant;
 
@@ -13,9 +13,8 @@ use slint::Global;
 
 use super::App;
 use super::device_source::Prepared;
-use crate::features::inputs::TapId;
 use crate::features::recording::logic::{self as recording, Event, VideoChoice};
-use crate::panels::running::{Due, Running};
+use crate::panels::running::Due;
 use crate::services::screens::Consumer;
 use crate::ui::Record;
 
@@ -25,13 +24,6 @@ pub enum RecordUi {
     Start,
     /// **View in preview** / **Back to preview** (FR-015).
     View,
-}
-
-/// What `App` keeps of the recording until the live moves: the recording's audio taps.
-#[derive(Default)]
-pub struct Recordings {
-    /// The recording taps of the Audio list's inputs, with their source number in the plan.
-    inputs: Vec<(usize, TapId)>,
 }
 
 impl App {
@@ -163,69 +155,27 @@ impl App {
             Consumer::Recording => self.recording().status(now).map(|status| status.elapsed),
             Consumer::Live => self.live().machine.status(now).map(|status| status.elapsed),
         };
-        let tracks = match self.pipeline(consumer)?.stats_due(now, elapsed) {
+        let tracks = match self.pipelines.get_mut(consumer)?.stats_due(now, elapsed) {
             Due::Off => return None,
             Due::At(at) => return Some(at),
             Due::Now { tracks } => tracks,
         };
-        let (taps, server) = match consumer {
-            Consumer::Recording => (self.recordings.inputs.as_slice(), None),
-            Consumer::Live => (self.lives.taps(), Some(self.features.live_ref().server_stats()?)),
+        let server = match consumer {
+            Consumer::Recording => None,
+            Consumer::Live => Some(self.features.live_ref().server_stats()?),
         };
-        let mut ratios = vec![None; tracks];
-        for &(index, tap) in taps {
-            if let Some(ratio) = ratios.get_mut(index) {
-                *ratio = self.features.tap_ratio(tap);
-            }
-        }
         let tapdrop = self
             .device_tap_dropped(consumer)
             .or_else(|| self.screen_tap_dropped(consumer))
             .unwrap_or(0);
-        self.pipeline(consumer)?
-            .print_stats(now, elapsed?, tapdrop, ratios, server)
+        let running = self.pipelines.get_mut(consumer)?;
+        let ratios = running.ratios(tracks);
+        running.print_stats(now, elapsed?, tapdrop, ratios, server)
     }
 
-    /// The recording's or the live's pipeline that runs.
-    fn pipeline(&mut self, consumer: Consumer) -> Option<&mut Running> {
-        match consumer {
-            Consumer::Recording => self.features.recording_io().running(),
-            Consumer::Live => self.features.live_io().running(),
-        }
-    }
-
-    /// The recording built its recorder (`RecordingBuilt`): the chosen sources feed it: the video
-    /// source, and each of the plan's audio sources into its input: an input through the hub,
-    /// System and the apps through captures of their own.
-    pub(super) fn attach_sources(&mut self) {
-        if self.features.recording_ref().recorder().is_none() {
-            return;
-        }
-        self.attach_device(crate::services::screens::Consumer::Recording);
-        self.attach_screen(crate::services::screens::Consumer::Recording);
-        let settings = self.recording_settings();
-        let Some(recorder) = self.features.recording_ref().recorder() else {
-            return;
-        };
-        let zero = recorder.zero();
-        let sources: Vec<_> = recording::recorded_sources(&settings.recording)
-            .enumerate()
-            .filter_map(|(index, recorded)| Some((index, recorded, recorder.audio(index)?)))
-            .collect();
-        for (index, recorded, input) in sources {
-            let exclude = || recording::system_exclude(&settings.recording);
-            if let Some(tap) = self.start_tap(recorded, exclude, input, zero) {
-                self.recordings.inputs.push((index, tap));
-            }
-        }
-    }
-
-    /// Releases what [`Self::recording_source`] and [`Self::attach_sources`] hold: before the end
-    /// of stream, and when a start does not record.
+    /// Releases the device and the screen [`Self::recording_source`] holds (the audio taps went
+    /// before, `RecordingReleasing`): before the end of stream, and when a start does not record.
     pub(super) fn release_sources(&mut self) {
-        for (_, tap) in std::mem::take(&mut self.recordings.inputs) {
-            self.drop_tap(tap);
-        }
         self.release_device(crate::services::screens::Consumer::Recording);
         self.release_screen(crate::services::screens::Consumer::Recording);
     }

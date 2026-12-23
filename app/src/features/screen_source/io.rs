@@ -230,6 +230,16 @@ impl Io {
                 .map(|number| Event::Opened { consumer, number })
                 .into_iter()
                 .collect(),
+            Command::Feed { consumer, framed } => {
+                if let Some(running) = shared.pipelines.get(consumer) {
+                    self.feed(consumer, running.recorder(), framed);
+                }
+                Vec::new()
+            }
+            Command::Detach(consumer) => {
+                self.detach(consumer);
+                Vec::new()
+            }
         }
     }
 
@@ -397,7 +407,7 @@ impl Io {
     /// now on. A source that gave no frame yet (`framed` false: a window minimized at Start) begins
     /// with a black frame, pushed first so a frame arriving meanwhile comes after it (FR-013); any
     /// other begins with the last frame the source gave, the only one while it does not change.
-    pub fn feed(&self, consumer: Consumer, recorder: &Recorder, framed: bool) {
+    fn feed(&self, consumer: Consumer, recorder: &Recorder, framed: bool) {
         let Some(handles) = self.get(consumer) else {
             return;
         };
@@ -411,7 +421,7 @@ impl Io {
     }
 
     /// `consumer`'s session stops feeding its pipeline; it stays held (an Apply).
-    pub fn detach(&self, consumer: Consumer) {
+    fn detach(&self, consumer: Consumer) {
         if let Some(handles) = self.get(consumer) {
             handles.sink().video = None;
         }

@@ -180,10 +180,20 @@ pub fn route(note: Note) -> Vec<Msg> {
         // panel's to the recording with the name the app watcher gives a picked window's app.
         Note::SourcePicked(panel, pick) => vec![Msg::Legacy(UserEvent::SourcePicked(panel, pick))],
         Note::PanelCastChanged(panel) => vec![Msg::Legacy(UserEvent::PanelCastChanged(panel))],
-        // Until the live moves, `App` attaches and releases the recording's sources (it answers
-        // `Released`), and shows what follows a recording outside the Record panel.
-        Note::RecordingBuilt => vec![Msg::Legacy(UserEvent::RecordingBuilt)],
-        Note::RecordingReleasing => vec![Msg::Legacy(UserEvent::RecordingReleasing)],
+        // The pipeline just built is fed: its video by the device or the screen held, then its audio
+        // by the inputs' taps (an Apply's old taps let go first).
+        Note::PipelineBuilt { consumer, audio } => vec![
+            Msg::DeviceSource(device_source::Event::Feed(consumer)),
+            Msg::ScreenSource(screen_source::Event::Feed(consumer)),
+            Msg::Inputs(inputs::Event::Feed { consumer, audio }),
+        ],
+        // The taps go first; until the source glue leaves `App`, it releases the recording's device
+        // and screen (it answers `Released`), and shows what follows a recording outside the Record
+        // panel.
+        Note::RecordingReleasing => vec![
+            Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording)),
+            Msg::Legacy(UserEvent::RecordingReleasing),
+        ],
         Note::RecordingChanged(recording) => vec![Msg::Legacy(UserEvent::RecordingChanged(recording))],
         // Until the live moves, `App` tells the cards both panels' windows.
         Note::RecordWindowPicked | Note::LiveWindowPicked => vec![Msg::Legacy(UserEvent::WindowsPicked)],
@@ -194,13 +204,26 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LiveEnded(reason) => vec![Msg::Notices(notices::Event::LiveEnded(reason))],
         // The Record panel's Codec shows the format's next encoder.
         Note::LiveEncoderFailed(element) => vec![Msg::Recording(recording::Event::EncoderFailed(element))],
-        // Until the source glue, the Stream panel and Access leave `App`, it attaches, swaps and
-        // releases the live's sources (it answers `Swapped` and `Released`), shows what follows the
-        // footer, tells Access, and writes the settings at once.
+        // The live's pages show a minimized window.
+        Note::LiveMinimized(minimized) => vec![Msg::Live(live::Event::Minimized(minimized))],
+        // Until the source glue and Access leave `App`, it swaps and releases the live's sources (it
+        // answers `Swapped` and `Released`), shows what follows the footer, tells Access, and writes
+        // the settings at once.
         Note::LiveBound(bound) => vec![Msg::Legacy(UserEvent::LiveBound(bound))],
-        Note::LiveBuilt => vec![Msg::Legacy(UserEvent::LiveBuilt)],
         Note::LiveSwap => vec![Msg::Legacy(UserEvent::LiveSwap)],
-        Note::LiveReleasing(release) => vec![Msg::Legacy(UserEvent::LiveReleasing(release))],
+        // An Apply stops the feeding (the taps push nothing after the end of stream): the taps, the
+        // device's and the screen's, then the live hears it is done. The end lets the taps go,
+        // then `App` the device and the screen.
+        Note::LiveReleasing(live::logic::Release::Feeding) => vec![
+            Msg::Inputs(inputs::Event::Unfeed(Consumer::Live)),
+            Msg::DeviceSource(device_source::Event::Unfeed(Consumer::Live)),
+            Msg::ScreenSource(screen_source::Event::Unfeed(Consumer::Live)),
+            Msg::Live(live::Event::Released),
+        ],
+        Note::LiveReleasing(live::logic::Release::All) => vec![
+            Msg::Inputs(inputs::Event::Unfeed(Consumer::Live)),
+            Msg::Legacy(UserEvent::LiveReleasing),
+        ],
         Note::LiveShown => vec![Msg::Legacy(UserEvent::LiveShown)],
         Note::LiveRouterStarted(started) => vec![Msg::Legacy(UserEvent::LiveRouterStarted(started))],
         Note::LiveRouterFound(state) => vec![Msg::Legacy(UserEvent::LiveRouterFound(state))],
@@ -493,6 +516,54 @@ mod tests {
         assert!(matches!(
             route(Note::PanelCastChanged(Panel::Record)).as_slice(),
             [Msg::Legacy(UserEvent::PanelCastChanged(Panel::Record))]
+        ));
+    }
+
+    #[test]
+    fn a_pipeline_built_is_fed_video_first_then_its_audio_taps() {
+        let audio = vec![(0, inputs::logic::Tapped::Input("mic".into()))];
+        let routed = route(Note::PipelineBuilt {
+            consumer: Consumer::Recording,
+            audio: audio.clone(),
+        });
+        assert!(matches!(
+            routed.as_slice(),
+            [
+                Msg::DeviceSource(device_source::Event::Feed(Consumer::Recording)),
+                Msg::ScreenSource(screen_source::Event::Feed(Consumer::Recording)),
+                Msg::Inputs(inputs::Event::Feed { consumer: Consumer::Recording, audio: tapped }),
+            ] if *tapped == audio
+        ));
+        assert!(matches!(
+            route(Note::LiveMinimized(true)).as_slice(),
+            [Msg::Live(live::Event::Minimized(true))]
+        ));
+    }
+
+    #[test]
+    fn the_taps_go_before_the_sources_are_released_or_their_feeding_stops() {
+        assert!(matches!(
+            route(Note::RecordingReleasing).as_slice(),
+            [
+                Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording)),
+                Msg::Legacy(UserEvent::RecordingReleasing),
+            ]
+        ));
+        assert!(matches!(
+            route(Note::LiveReleasing(live::logic::Release::Feeding)).as_slice(),
+            [
+                Msg::Inputs(inputs::Event::Unfeed(Consumer::Live)),
+                Msg::DeviceSource(device_source::Event::Unfeed(Consumer::Live)),
+                Msg::ScreenSource(screen_source::Event::Unfeed(Consumer::Live)),
+                Msg::Live(live::Event::Released),
+            ]
+        ));
+        assert!(matches!(
+            route(Note::LiveReleasing(live::logic::Release::All)).as_slice(),
+            [
+                Msg::Inputs(inputs::Event::Unfeed(Consumer::Live)),
+                Msg::Legacy(UserEvent::LiveReleasing),
+            ]
         ));
     }
 
@@ -914,8 +985,10 @@ mod tests {
                 &mut self.source,
                 event,
                 ctx,
-                |device_source::logic::Command::RetrySignal(device)| {
-                    log.push(Step::Retried(device));
+                |command| {
+                    if let device_source::logic::Command::RetrySignal(device) = command {
+                        log.push(Step::Retried(device));
+                    }
                     Vec::new()
                 },
                 Msg::DeviceSource,
@@ -1096,7 +1169,10 @@ mod tests {
             let outs = self.source.handle(Input { event, report }, ctx);
             turn.perform(
                 outs,
-                |Command::Open { consumer, .. }| vec![screen_source::Event::Opened { consumer, number: 9 }],
+                |command| match command {
+                    Command::Open { consumer, .. } => vec![screen_source::Event::Opened { consumer, number: 9 }],
+                    Command::Feed { .. } | Command::Detach(_) => Vec::new(),
+                },
                 Msg::ScreenSource,
             );
         }

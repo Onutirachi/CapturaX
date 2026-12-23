@@ -1,13 +1,13 @@
 //! The recording's executor (recording T020; code structure T036): the `Recorder` built from the
 //! plan with the number its events carry, the end of stream, the copies into plain MP4s under way
 //! (FR-028), the encoder probe (research R4), the measurements Start needs, and the footer, the
-//! dock and the bubble shown, and the Record panel ([`super::panel`]). `App` prints the
-//! `[record]` line from [`Io::running`] until the taps leave it (T038).
+//! dock and the bubble shown, and the Record panel ([`super::panel`]). The recorder is the pipelines
+//! service's (services/pipelines.rs), where the sources' executors feed it.
 
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use record::pipeline::{CopyHandle, Recorder};
+use record::pipeline::CopyHandle;
 use slint::Global as _;
 
 use super::logic::{Command, Event, Measures, Shown};
@@ -15,6 +15,8 @@ use crate::core::Msg;
 use crate::features::Shared;
 use crate::panels::audio::AudioUi;
 use crate::panels::running::Running;
+use crate::services::pipelines::Pipelines;
+use crate::services::screens::Consumer;
 use crate::ui::Record;
 
 /// The folder for `[recording] folder` (data-model.md "Settings", research R16): the path, or the
@@ -38,7 +40,6 @@ pub fn default_folder() -> PathBuf {
 /// The recording's handles.
 #[derive(Default)]
 pub struct Io {
-    running: Option<Running>,
     /// The last number given to a recorder or a copy.
     serial: u64,
     /// The copies into plain MP4s under way (FR-028), by number: dropped at quit, which cancels
@@ -49,7 +50,6 @@ pub struct Io {
 impl std::fmt::Debug for Io {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Io")
-            .field("running", &self.running.as_ref().map(Running::serial))
             .field("serial", &self.serial)
             .field("copies", &self.copies.len())
             .finish()
@@ -57,22 +57,12 @@ impl std::fmt::Debug for Io {
 }
 
 impl Io {
-    /// The recorder that runs (its video and audio feeders, its volumes, its still).
-    pub fn recorder(&self) -> Option<&Recorder> {
-        self.running.as_ref().map(Running::recorder)
-    }
-
-    /// The recorder that runs, with its `[record]` line's plan and clock.
-    pub fn running(&mut self) -> Option<&mut Running> {
-        self.running.as_mut()
-    }
-
     /// Whether `event` is still for this executor: an old recorder's event is left out; a copy that
     /// ended drops its handle.
-    pub fn current(&mut self, event: &Event) -> bool {
+    pub fn current(&mut self, event: &Event, pipelines: &Pipelines) -> bool {
         match event {
             Event::Recorder { serial, event } => {
-                let current = self.running.as_ref().is_some_and(|running| running.serial() == *serial);
+                let current = pipelines.current(Consumer::Recording, *serial);
                 if !current {
                     log::debug!("recording: {event:?} of an old recorder left out");
                 }
@@ -97,7 +87,7 @@ impl Io {
                 match Running::start(serial, *plan, kind, shared.stats, move |event| {
                     let _ = proxy.send_event(Msg::Recording(Event::Recorder { serial, event }));
                 }) {
-                    Ok(running) => self.running = Some(running),
+                    Ok(running) => *shared.pipelines.slot(Consumer::Recording) = Some(running),
                     Err(e) => {
                         log::warn!("recording: not started: {e}");
                         return vec![Event::Failed(e)];
@@ -105,19 +95,19 @@ impl Io {
                 }
             }
             Command::Stop => {
-                if let Some(running) = &self.running {
+                if let Some(running) = shared.pipelines.get(Consumer::Recording) {
                     running.recorder().stop();
                 }
             }
             Command::Discard { path } => {
-                self.running = None;
+                *shared.pipelines.slot(Consumer::Recording) = None;
                 match std::fs::remove_file(&path) {
                     Ok(()) => log::info!("recording: {} removed (not started)", path.display()),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(e) => log::warn!("recording: {} not removed: {e}", path.display()),
                 }
             }
-            Command::Drop => self.running = None,
+            Command::Drop => *shared.pipelines.slot(Consumer::Recording) = None,
             // The notice follows the copy, also when it cannot start.
             Command::Copy { path, saved } => {
                 self.serial += 1;
@@ -161,7 +151,7 @@ impl Io {
             Command::ShowTitleBar(on) => super::panel::show_title_bar(on, shared),
             Command::MoveShown { from, to } => super::panel::move_shown(from, to, shared),
             Command::Volume { track, volume } => {
-                if let Some(running) = &self.running {
+                if let Some(running) = shared.pipelines.get(Consumer::Recording) {
                     running.recorder().set_volume(track, f32::from(volume) / 100.0);
                 }
             }
@@ -174,10 +164,10 @@ impl Io {
             Command::DialogClosed => shared.apps.dialog_closed(),
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
             Command::Exit => {
-                if self.running.is_some() {
+                if shared.pipelines.get(Consumer::Recording).is_some() {
                     log::warn!("recording: quit before the file was finished; it keeps what was written");
                 }
-                self.running = None;
+                *shared.pipelines.slot(Consumer::Recording) = None;
                 self.copies.clear();
             }
         }

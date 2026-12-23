@@ -357,9 +357,10 @@ impl RecordTap {
         self.sender.clone()
     }
 
-    /// The follower's read rate over the input's nominal one.
-    pub fn ratio(&self) -> f64 {
-        f64::from_bits(self.ratio.load(Ordering::Relaxed))
+    /// The follower's read rate over the input's nominal one, `f64` bits, as it changes (the
+    /// `[record]` and `[live]` lines read it through `Running::ratios`).
+    pub fn ratio(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.ratio)
     }
 }
 

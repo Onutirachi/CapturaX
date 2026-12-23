@@ -107,6 +107,7 @@ const APP_FIELDS: &[&str] = &[
     "router",
     "audio",
     "apps",
+    "pipelines",
     "features",
     "proxy",
     "store",
@@ -124,7 +125,6 @@ const APP_FIELDS: &[&str] = &[
     "sources",
     "screens",
     "instance",
-    "recordings",
     "lives",
     "access",
 ];

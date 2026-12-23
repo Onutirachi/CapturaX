@@ -2,7 +2,9 @@
 //! which stream each recording or live tap on an input takes its samples from, the preview's
 //! session or a capture stream of its own, and when a capture stream opens, closes and opens
 //! again. What it hears of the preview's session comes from the preview audio as notes; the taps
-//! come from the recording and the live (through `App` until they move, plan steps 9 and 10).
+//! of the recording's and the live's pipelines start when the pipeline is built ([`Event::Feed`])
+//! and go when it lets its sources go ([`Event::Unfeed`]), the pipeline's inputs read from the
+//! pipelines service by the executor.
 //!
 //! System's and the apps' captures are the executor's alone (research R10, R11): the logic only
 //! logs their events and hands their `Closed` back.
@@ -17,6 +19,49 @@ use hub::InputHub;
 pub use hub::{Route, TapId};
 
 use crate::core::{Ctx, Logic, NoEdit, Note, Out};
+use crate::features::recording::logic::Recorded;
+use crate::services::screens::Consumer;
+
+/// An audio source a pipeline takes, by its number in the plan (`Recorder::audio`; recording
+/// research R10 to R12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tapped {
+    /// System, leaving out these apps (recording FR-019), through a capture of its own.
+    System { exclude: Vec<String> },
+    /// An app, by its key, through a capture of its own.
+    App(String),
+    /// An input, by its endpoint, through the hub: shared with the preview.
+    Input(String),
+}
+
+impl Tapped {
+    /// The taps of `sources`, numbered as the plan's audio sources; `exclude`: the apps System
+    /// leaves out, read only when System is among them.
+    pub fn all<'a>(
+        sources: impl Iterator<Item = Recorded<'a>>,
+        exclude: impl Fn() -> Vec<String>,
+    ) -> Vec<(usize, Self)> {
+        sources
+            .map(|recorded| match recorded {
+                Recorded::System => Self::System { exclude: exclude() },
+                Recorded::Source(source) => match source.kind {
+                    settings::AudioSourceKind::App => Self::App(source.id.clone()),
+                    settings::AudioSourceKind::Input => Self::Input(source.id.clone()),
+                },
+            })
+            .enumerate()
+            .collect()
+    }
+
+    /// Summed from parts in the pipeline (`Recorded::parts`).
+    pub fn parts(&self) -> bool {
+        match self {
+            Self::System { .. } => platform::audio::SYSTEM_IN_PARTS,
+            Self::App(_) => true,
+            Self::Input(_) => false,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -35,7 +80,15 @@ pub enum Event {
     PreviewClosing(Option<u64>),
     /// Preview session `number` reported `Closed`: the inputs waiting for its device go on.
     PreviewClosed(u64),
-    /// The recording or the live started tap `tap` on input `endpoint`.
+    /// `consumer`'s pipeline was built: each of its audio sources is tapped (the taps of a
+    /// pipeline before let go first: an Apply's).
+    Feed {
+        consumer: Consumer,
+        audio: Vec<(usize, Tapped)>,
+    },
+    /// `consumer` lets its sources go, or stops their feeding (an Apply): its taps go.
+    Unfeed(Consumer),
+    /// The executor started tap `tap` on input `endpoint` for a pipeline.
     TapAdded { tap: TapId, endpoint: String },
     /// The recording or the live stopped reading tap `tap` (one on an input).
     TapRemoved(TapId),
@@ -52,6 +105,14 @@ pub enum Event {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// Taps `consumer`'s pipeline's audio sources; a tap on an input is told back as
+    /// [`Event::TapAdded`].
+    Tap {
+        consumer: Consumer,
+        audio: Vec<(usize, Tapped)>,
+    },
+    /// Lets `consumer`'s taps go; one on an input is told back as [`Event::TapRemoved`].
+    Untap(Consumer),
     /// Opens a capture-only stream on `endpoint`; its events carry `number`.
     Open { endpoint: String, number: u64 },
     /// Closes the capture stream `number` (its `Closed` comes later).
@@ -125,6 +186,11 @@ impl Logic for Inputs {
             Event::PreviewLost => done(hub.preview_lost(now)),
             Event::PreviewClosing(session) => done(hub.preview_closed(session, now)),
             Event::PreviewClosed(number) => done(hub.session_closed(number, now)),
+            Event::Feed { consumer, audio } => vec![
+                Out::Do(Command::Untap(consumer)),
+                Out::Do(Command::Tap { consumer, audio }),
+            ],
+            Event::Unfeed(consumer) => vec![Out::Do(Command::Untap(consumer))],
             Event::TapAdded { tap, endpoint } => done(hub.add_tap(tap, &endpoint, now)),
             Event::TapRemoved(tap) => done(hub.remove_tap(tap, now)),
             Event::Capture { number, event } => self.capture(number, event, now),
@@ -237,6 +303,68 @@ mod tests {
         assert!(run.send(listed()).is_empty());
         assert_eq!(run.send(tap(4, MIC)), [open(MIC, 1), route(4, Route::Capture(1))]);
         assert_eq!(run.send(Event::TapRemoved(4)), [close(1)]);
+    }
+
+    #[test]
+    fn a_built_pipeline_is_tapped_after_its_old_taps_go_and_let_go_at_its_release() {
+        let mut run = Run::new();
+        let audio = vec![
+            (
+                0,
+                Tapped::System {
+                    exclude: vec!["game".into()],
+                },
+            ),
+            (1, Tapped::Input(MIC.into())),
+        ];
+        let fed = Event::Feed {
+            consumer: Consumer::Live,
+            audio: audio.clone(),
+        };
+        assert_eq!(
+            run.send(fed),
+            [
+                Out::Do(Command::Untap(Consumer::Live)),
+                Out::Do(Command::Tap {
+                    consumer: Consumer::Live,
+                    audio
+                }),
+            ]
+        );
+        assert_eq!(
+            run.send(Event::Unfeed(Consumer::Recording)),
+            [Out::Do(Command::Untap(Consumer::Recording))]
+        );
+    }
+
+    #[test]
+    fn the_taps_follow_the_sources_in_the_plan_s_order() {
+        let source = |kind, id: &str| settings::AudioSource {
+            kind,
+            id: id.into(),
+            name: id.into(),
+            volume: 100,
+        };
+        let sources = [
+            source(settings::AudioSourceKind::Input, MIC),
+            source(settings::AudioSourceKind::App, "game.exe"),
+        ];
+        let recorded = std::iter::once(Recorded::System).chain(sources.iter().map(Recorded::Source));
+        let tapped = Tapped::all(recorded, || vec!["chat.exe".into()]);
+        assert_eq!(
+            tapped,
+            [
+                (
+                    0,
+                    Tapped::System {
+                        exclude: vec!["chat.exe".into()]
+                    }
+                ),
+                (1, Tapped::Input(MIC.into())),
+                (2, Tapped::App("game.exe".into())),
+            ]
+        );
+        assert!(tapped[2].1.parts() && !tapped[1].1.parts());
     }
 
     #[test]

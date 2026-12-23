@@ -18,10 +18,9 @@ use crate::features;
 use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
 use crate::features::hotkeys;
-use crate::features::inputs::TapId;
 use crate::features::notices::logic::{Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
-use crate::features::recording::logic::{self as recording, Recorded};
+use crate::features::recording::logic as recording;
 use crate::features::window::{self, logic::Action, logic::Showing};
 use crate::features::{backdrop, bubbles, preview_audio, view};
 use crate::panels::Panel;
@@ -29,9 +28,7 @@ use crate::present_log::{self, Event as LogEvent};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, Prefs, Record, RecordCategory, Stream, StreamCategory, Texts, Ui};
-use platform::audio::CaptureTarget;
 use platform::tray::{self, Activity, TrayEvent};
-use settings::AudioSourceKind;
 
 use streamer::StreamingRow;
 
@@ -127,8 +124,6 @@ pub enum UserEvent {
         serial: u64,
         event: crate::services::cast::Handed<platform::screencast::CastEvent>,
     },
-    /// The recording built its recorder: its sources attach (until the live moves).
-    RecordingBuilt,
     /// The recording lets its sources go: released, then `Released` told (until the live moves).
     RecordingReleasing,
     /// A recording began or ended: what shows it outside the Record panel follows.
@@ -144,12 +139,10 @@ pub enum UserEvent {
     /// The live's port was bound, or refused: Access gathers, or shows it closed (until Access
     /// moves).
     LiveBound(bool),
-    /// The live built its pipeline: its sources attach (until the source glue leaves `App`).
-    LiveBuilt,
     /// An Apply asks for the chosen source: opened, then `Swapped` told.
     LiveSwap,
-    /// The live lets its sources go, or stops their feeding: done, then `Released` told.
-    LiveReleasing(features::live::logic::Release),
+    /// The live lets its sources go (its taps already let go): released, then `Released` told.
+    LiveReleasing,
     /// The live's footer was shown: the tray, the taskbar, **View in preview** and the pending
     /// changes follow (until the Stream panel moves).
     LiveShown,
@@ -238,8 +231,9 @@ pub struct App {
     /// The apps the panels' Audio lists offer (recording FR-017, direct link FR-009); lent to the
     /// executors through `features::Shared`.
     apps: crate::services::apps::Apps,
-    /// The recording's audio taps, until the live moves (recording T020).
-    recordings: recorder::Recordings,
+    /// The recording's and the live's pipelines that run; lent to the executors through
+    /// `features::Shared`.
+    pipelines: crate::services::pipelines::Pipelines,
     /// The live (direct link T026).
     lives: streamer::Lives,
     /// The Stream panel's Access category (direct link T035).
@@ -338,7 +332,7 @@ impl App {
             instance,
             audio: crate::services::audio::Audio::default(),
             apps: crate::services::apps::Apps::default(),
-            recordings: Default::default(),
+            pipelines: crate::services::pipelines::Pipelines::default(),
             lives: Default::default(),
             access: Default::default(),
             router: Router::new(route::route),
@@ -439,13 +433,14 @@ impl App {
     /// for its frame at once, before a shared key's Record or Live stops it; the screenshot pairs
     /// the answer with its request, or drops it when the request is refused.
     fn request_output_screenshot(&mut self, output: ScreenConsumer) {
-        let (runs, recorder) = match output {
-            ScreenConsumer::Recording => (
-                self.recording().is_recording(),
-                self.features.recording_ref().recorder(),
-            ),
-            ScreenConsumer::Live => (self.live().machine.is_live(), self.live_recorder()),
+        let runs = match output {
+            ScreenConsumer::Recording => self.recording().is_recording(),
+            ScreenConsumer::Live => self.live().machine.is_live(),
         };
+        let recorder = self
+            .pipelines
+            .get(output)
+            .map(crate::panels::running::Running::recorder);
         let pipeline = recorder.is_some();
         if let (true, Some(recorder)) = (runs, recorder) {
             let proxy = self.proxy.clone();
@@ -554,56 +549,6 @@ impl App {
     /// viewed source's.
     fn show_preview_state(&mut self) {
         self.handle_now(view::Event::ShowState(self.view_sources()).into());
-    }
-
-    /// Starts a recording's or the live's tap on `recorded` into `input`, from the recording's or
-    /// the live's `zero` (recording research R10 to R12): an input through the audio inputs, shared
-    /// with the preview and routed at once; System (leaving out `exclude`) and an app through a
-    /// capture of their own. None without sound or when the tap's thread cannot start. Until the
-    /// recording and the live move (plan steps 9 and 10).
-    pub(super) fn start_tap(
-        &mut self,
-        recorded: Recorded,
-        exclude: impl FnOnce() -> Vec<String>,
-        input: record::pipeline::AudioInput,
-        zero: Instant,
-    ) -> Option<TapId> {
-        if !self.options.audio() {
-            return None;
-        }
-        let parts = recorded.parts();
-        let inputs = self.features.inputs_io();
-        match recorded {
-            Recorded::System => {
-                let target = CaptureTarget::System { exclude: exclude() };
-                inputs.start_apps(target, input, zero, parts, &self.proxy)
-            }
-            Recorded::Source(source) => match source.kind {
-                AudioSourceKind::App => {
-                    let target = CaptureTarget::App(source.id.clone());
-                    inputs.start_apps(target, input, zero, parts, &self.proxy)
-                }
-                AudioSourceKind::Input => {
-                    let tap = inputs.start_input(&source.id, input, zero)?;
-                    self.handle_now(
-                        features::inputs::Event::TapAdded {
-                            tap,
-                            endpoint: source.id.clone(),
-                        }
-                        .into(),
-                    );
-                    Some(tap)
-                }
-            },
-        }
-    }
-
-    /// The recording or the live stopped reading `tap`; a capture stream no tap reads any more
-    /// closes.
-    pub(super) fn drop_tap(&mut self, tap: TapId) {
-        if self.features.inputs_io().drop_tap(tap, &mut self.audio) {
-            self.handle_now(features::inputs::Event::TapRemoved(tap).into());
-        }
     }
 
     /// The preview joined a session that was already open (kept by the recording): it gets the
@@ -855,6 +800,7 @@ impl App {
             audio: &mut self.audio,
             screens: &mut self.screens,
             apps: &mut self.apps,
+            pipelines: &mut self.pipelines,
         };
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
@@ -989,16 +935,14 @@ impl App {
             UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
             UserEvent::SourcePicked(panel, pick) => self.source_picked(panel, pick),
             UserEvent::PanelCastChanged(panel) => self.show_devices(panel),
-            UserEvent::RecordingBuilt => self.attach_sources(),
             UserEvent::RecordingReleasing => self.recording_releasing(),
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
             UserEvent::WindowsPicked => self.windows_picked(),
             UserEvent::LiveChoicesChanged => self.show_pending(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveBound(bound) => self.live_bound(bound),
-            UserEvent::LiveBuilt => self.attach_live_sources(),
             UserEvent::LiveSwap => self.swap_live_sources(),
-            UserEvent::LiveReleasing(release) => self.live_releasing(release),
+            UserEvent::LiveReleasing => self.live_releasing(),
             UserEvent::LiveShown => self.live_shown(),
             UserEvent::LiveRouterStarted(started) => self.access_live_router(started),
             UserEvent::LiveRouterFound(state) => self.access_router_state(state),
@@ -1271,7 +1215,8 @@ impl ApplicationHandler<Msg> for App {
         self.dispatch(event_loop, preview::Event::Exiting.into());
         // A recorder still running keeps what it wrote; the copies under way are cancelled.
         self.dispatch(event_loop, recording::Event::Exiting.into());
-        // The live's sources are let go, then whatever still runs stops in place.
+        // The live's sources are let go (its taps first), then whatever still runs stops in place.
+        self.dispatch(event_loop, features::inputs::Event::Unfeed(ScreenConsumer::Live).into());
         self.release_live_sources();
         self.dispatch(event_loop, features::live::Event::Exiting.into());
         // The panels' portal sessions close.

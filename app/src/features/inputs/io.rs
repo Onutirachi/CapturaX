@@ -3,9 +3,9 @@
 //! System's and the apps' captures (research R10, R11), on the shared audio service (the preview's
 //! feed, the sessions closing).
 //!
-//! Until the recording and the live move (plan steps 9 and 10), `App` starts and lets go of their
-//! taps here ([`Io::start_input`], [`Io::start_apps`], [`Io::drop_tap`]) and tells the logic at
-//! once.
+//! A pipeline's taps start from its inputs in the pipelines service (services/pipelines.rs) when
+//! the logic asks (`Command::Tap`), each with its follower ratio handed to the pipeline for its
+//! stats line, and go with `Command::Untap`.
 
 pub mod tap;
 
@@ -15,10 +15,11 @@ use std::time::Instant;
 
 use platform::audio::{Capture, CaptureEvent, CaptureSamples, CaptureTarget, Format};
 
-use super::logic::{Command, Event, Route, TapId};
+use super::logic::{Command, Event, Route, TapId, Tapped};
 use crate::core::Proxy;
 use crate::features::Shared;
 use crate::services::audio::{Audio, Closed, Closing, ClosingKind};
+use crate::services::screens::Consumer;
 use tap::{RecordTap, TapSender, Taps};
 
 /// A capture stream's samples, handed to the taps routed to it.
@@ -55,6 +56,10 @@ struct OpenCapture {
 
 #[derive(Default)]
 pub struct Io {
+    /// The app plays sound (not `--no-audio`, not the test video): without, no tap starts.
+    sound: bool,
+    /// The taps of each pipeline, the recording's and the live's.
+    fed: HashMap<Consumer, Vec<TapId>>,
     /// The hub's capture streams by number.
     captures: HashMap<u64, OpenCapture>,
     /// Every tap, the hub's and System's and the apps'.
@@ -80,9 +85,23 @@ impl std::fmt::Debug for Io {
 }
 
 impl Io {
+    /// The executor as the app starts; `sound`: the app plays sound.
+    pub fn new(sound: bool) -> Self {
+        Self {
+            sound,
+            ..Self::default()
+        }
+    }
+
     pub fn run(&mut self, command: Command, shared: &mut Shared) -> Vec<Event> {
+        let command = match command {
+            Command::Tap { consumer, audio } => return self.tap(consumer, audio, shared),
+            Command::Untap(consumer) => return self.untap(consumer, shared),
+            command => command,
+        };
         let audio = &mut *shared.audio;
         match command {
+            Command::Tap { .. } | Command::Untap(_) => {}
             Command::Open { endpoint, number } => {
                 log::info!("capture {number}: open {endpoint}");
                 let feed = Arc::new(CaptureFeed::default());
@@ -151,10 +170,79 @@ impl Io {
         self.last_tap
     }
 
+    /// Taps each of `audio` into `consumer`'s pipeline (its sources by their number in the plan),
+    /// from the pipeline's zero (recording research R10 to R12): an input through the hub, told
+    /// back as `TapAdded` for the logic to route it; System and an app through a capture of their
+    /// own. Nothing without sound or a pipeline.
+    fn tap(&mut self, consumer: Consumer, audio: Vec<(usize, Tapped)>, shared: &mut Shared) -> Vec<Event> {
+        let Some(recorder) = shared
+            .pipelines
+            .get(consumer)
+            .map(crate::panels::running::Running::recorder)
+        else {
+            return Vec::new();
+        };
+        if !self.sound {
+            return Vec::new();
+        }
+        let zero = recorder.zero();
+        let mut added = Vec::new();
+        let mut started = Vec::new();
+        for (index, tapped) in audio {
+            let Some(input) = recorder.audio(index) else {
+                continue;
+            };
+            let parts = tapped.parts();
+            let tap = match tapped {
+                Tapped::System { exclude } => {
+                    self.start_apps(CaptureTarget::System { exclude }, input, zero, parts, shared.proxy)
+                }
+                Tapped::App(key) => self.start_apps(CaptureTarget::App(key), input, zero, parts, shared.proxy),
+                Tapped::Input(endpoint) => {
+                    let tap = self.start_input(&endpoint, input, zero);
+                    if let Some(tap) = tap {
+                        added.push(Event::TapAdded { tap, endpoint });
+                    }
+                    tap
+                }
+            };
+            if let Some(tap) = tap {
+                started.push((index, tap));
+            }
+        }
+        if let Some(running) = shared.pipelines.get_mut(consumer) {
+            for (index, tap) in &started {
+                if let Some(ratio) = self.taps.get(tap).map(RecordTap::ratio) {
+                    running.add_ratio(*index, ratio);
+                }
+            }
+        }
+        self.fed
+            .entry(consumer)
+            .or_default()
+            .extend(started.into_iter().map(|(_, tap)| tap));
+        added
+    }
+
+    /// `consumer`'s taps go; a capture stream no tap reads any more closes (the logic, told
+    /// `TapRemoved` for a tap on an input, asks it).
+    fn untap(&mut self, consumer: Consumer, shared: &mut Shared) -> Vec<Event> {
+        let taps = self.fed.remove(&consumer).unwrap_or_default();
+        let removed = taps
+            .into_iter()
+            .filter(|&tap| self.drop_tap(tap, shared.audio))
+            .map(Event::TapRemoved)
+            .collect();
+        if let Some(running) = shared.pipelines.get_mut(consumer) {
+            running.clear_ratios();
+        }
+        removed
+    }
+
     /// Starts a tap recording input `endpoint` into `input` (one source of the recording or live
-    /// that started at `zero`); the caller then tells the logic ([`Event::TapAdded`]), which routes
-    /// it. None when the tap's thread cannot start.
-    pub fn start_input(&mut self, endpoint: &str, input: record::pipeline::AudioInput, zero: Instant) -> Option<TapId> {
+    /// that started at `zero`); the logic is told ([`Event::TapAdded`]) and routes it. None when the
+    /// tap's thread cannot start.
+    fn start_input(&mut self, endpoint: &str, input: record::pipeline::AudioInput, zero: Instant) -> Option<TapId> {
         let tap = match RecordTap::start(input, zero, endpoint) {
             Ok(tap) => tap,
             Err(e) => {
@@ -171,7 +259,7 @@ impl Io {
     /// Records `target` (System or an app) into `input`, a parts source when `parts`
     /// (`Track::parts`), through a capture of its own (research R10, R11). None when the tap's
     /// thread cannot start. A capture that fails leaves the track silent.
-    pub fn start_apps(
+    fn start_apps(
         &mut self,
         target: CaptureTarget,
         input: record::pipeline::AudioInput,
@@ -222,9 +310,9 @@ impl Io {
     }
 
     /// The recording or the live stopped reading `tap`: it leaves every stream. True when it was
-    /// on an input: the caller then tells the logic ([`Event::TapRemoved`]), and a capture stream no
+    /// on an input: the logic is then told ([`Event::TapRemoved`]), and a capture stream no
     /// tap reads closes.
-    pub fn drop_tap(&mut self, tap: TapId, audio: &mut Audio) -> bool {
+    fn drop_tap(&mut self, tap: TapId, audio: &mut Audio) -> bool {
         if self.close_apps(tap, audio) {
             self.taps.remove(&tap);
             return false;
@@ -232,11 +320,6 @@ impl Io {
         self.detach(tap, audio);
         self.taps.remove(&tap);
         true
-    }
-
-    /// A tap's follower ratio (the `[record]` line, recording contracts/stats.md).
-    pub fn tap_ratio(&self, tap: TapId) -> Option<f64> {
-        self.taps.get(&tap).map(RecordTap::ratio)
     }
 
     /// Closes the System or app capture of `tap`; false when the tap is the hub's.

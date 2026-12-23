@@ -1,6 +1,7 @@
 //! The device source's executor: the source hub's calls for a consumer's device. `App` holds and
-//! lets go of the recording's and the live's devices through it, and taps them, until the
-//! recording and the live move (plan steps 9 and 10).
+//! lets go of the recording's and the live's devices through it until the source glue leaves it
+//! (code structure T038); the held device taps into a pipeline just built, from the pipelines
+//! service.
 
 use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice};
 
@@ -27,6 +28,16 @@ impl Io {
             Command::RetrySignal(device) => {
                 shared.sources.retry_signal(&device);
             }
+            Command::Tap { consumer, id } => {
+                let Some(video) = shared.pipelines.get(consumer).map(|running| running.recorder().video()) else {
+                    return Vec::new();
+                };
+                let on_buffer: OnBuffer = std::sync::Arc::new(move |buffer, captured| video.push(buffer, captured));
+                if !tap(shared.sources, &id, consumer, on_buffer) {
+                    log::warn!("{}: {id} not held; no video", consumer.name());
+                }
+            }
+            Command::Untap { consumer, id } => untap(shared.sources, &id, consumer),
         }
         Vec::new()
     }

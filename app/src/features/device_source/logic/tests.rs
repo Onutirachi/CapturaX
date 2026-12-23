@@ -287,3 +287,25 @@ fn a_lost_signal_is_retried_by_the_executor() {
         [Out::Do(Command::RetrySignal(CARD.into()))]
     );
 }
+
+#[test]
+fn a_built_pipeline_is_fed_by_the_device_held_and_unfed_by_an_apply() {
+    let mut run = Run::new();
+    assert!(run.handle(Event::Feed(Consumer::Live)).is_empty());
+    run.hold(Consumer::Live, Some(NATIVE));
+    assert_eq!(
+        run.handle(Event::Feed(Consumer::Live)),
+        [Out::Do(Command::Tap {
+            consumer: Consumer::Live,
+            id: CARD.into()
+        })]
+    );
+    assert_eq!(
+        run.handle(Event::Unfeed(Consumer::Live)),
+        [Out::Do(Command::Untap {
+            consumer: Consumer::Live,
+            id: CARD.into()
+        })]
+    );
+    assert!(run.handle(Event::Feed(Consumer::Recording)).is_empty());
+}

@@ -251,8 +251,13 @@ pub enum Note {
     /// A panel's portal source was restored, or its size is now known (source tabs): its Devices
     /// tab and Quality show it again.
     PanelCastChanged(crate::panels::Panel),
-    /// The recording built its recorder (recording): its sources attach.
-    RecordingBuilt,
+    /// The recording or the live built its pipeline (recording, live): the device or the screen it
+    /// holds feeds its video, the audio inputs tap `audio` (its sources by their number in the
+    /// plan).
+    PipelineBuilt {
+        consumer: crate::services::screens::Consumer,
+        audio: Vec<(usize, inputs::logic::Tapped)>,
+    },
     /// The recording lets its sources go (recording): the end of stream, the recorder dropped or the
     /// file removed waits for their release.
     RecordingReleasing,
@@ -277,8 +282,8 @@ pub enum Note {
     LiveStarting,
     /// The live's port was bound, or refused (live): Access gathers, or shows it closed.
     LiveBound(bool),
-    /// The live built its pipeline (live): its sources attach.
-    LiveBuilt,
+    /// The window the live streams is minimized, or not (screen source): the live's pages show it.
+    LiveMinimized(bool),
     /// An Apply asks for the chosen source (live): it is opened and handed back.
     LiveSwap,
     /// The live lets its sources go, or stops their feeding (live): the pipeline is dropped after.

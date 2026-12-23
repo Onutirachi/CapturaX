@@ -4,5 +4,6 @@
 pub mod apps;
 pub mod audio;
 pub mod cast;
+pub mod pipelines;
 pub mod screens;
 pub mod sources;

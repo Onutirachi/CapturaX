@@ -345,6 +345,11 @@ pub enum Event {
         consumer: Consumer,
         number: u64,
     },
+    /// `consumer`'s pipeline was built: the source it holds feeds its video, starting black when it
+    /// gave no frame yet; the live's pages show a window minimized already (FR-007 of direct link).
+    Feed(Consumer),
+    /// `consumer`'s pipeline stops taking frames (an Apply): the source stays held.
+    Unfeed(Consumer),
     Tick,
 }
 
@@ -399,6 +404,10 @@ pub enum Command {
         key: Option<screens::Key>,
         size: screens::Size,
     },
+    /// `consumer`'s source feeds its pipeline, a black frame first unless it is `framed`.
+    Feed { consumer: Consumer, framed: bool },
+    /// `consumer`'s source stops feeding its pipeline; it stays held.
+    Detach(Consumer),
 }
 
 /// The settings the screen source saves.
@@ -434,6 +443,24 @@ impl ScreenSource {
     /// The sources held, for the executor's reading of the hub.
     pub fn holds(&self) -> &Holds {
         &self.holds
+    }
+
+    /// `consumer`'s pipeline was built (`probe`: its source as the hub reports it): the source
+    /// held feeds it; the live's pages show whether its window is minimized (not without a screen
+    /// source: a device after a minimized window, an Apply's).
+    fn feed(&self, consumer: Consumer, probe: Probe) -> Outs {
+        let held = self.holds.get(consumer).is_some();
+        let mut outs = Vec::new();
+        if held {
+            outs.push(Out::Do(Command::Feed {
+                consumer,
+                framed: probe.framed,
+            }));
+        }
+        if consumer == Consumer::Live {
+            outs.push(Out::Tell(Note::LiveMinimized(held && probe.minimized)));
+        }
+        outs
     }
 
     /// The source gives frames (or played long enough without one).
@@ -763,6 +790,11 @@ impl Logic for ScreenSource {
                 }
                 Vec::new()
             }
+            Event::Feed(consumer) => self.feed(consumer, report.probe(consumer)),
+            Event::Unfeed(consumer) => match self.holds.get(consumer) {
+                Some(_) => vec![Out::Do(Command::Detach(consumer))],
+                None => Vec::new(),
+            },
             Event::Tick => self.tick(&report, ctx.now),
         }
     }

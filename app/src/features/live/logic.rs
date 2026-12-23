@@ -21,10 +21,10 @@
 //! The Live key is [`Event::GoLive`] from [`GoFrom::Hotkey`] in every state (FR-032): it starts a
 //! live, cancels a start, or stops a live.
 //!
-//! Until the source glue leaves `App`, `App` prepares, attaches and releases the live's sources
-//! (the device and screen holds and the audio taps it shares with the recording), as for the
-//! recording: Go live comes from `App` with the source it prepared ([`Event::Go`]), the pipeline
-//! just built is told as [`Note::LiveBuilt`], an Apply's source is asked as [`Note::LiveSwap`] and
+//! Until the source glue leaves `App`, `App` prepares and releases the live's device and screen
+//! holds it shares with the recording, as for the recording (the sources' features feed the
+//! pipeline, an Apply stops their feeding through the routing table): Go live comes from `App` with the source it prepared ([`Event::Go`]), the pipeline
+//! just built is told as [`Note::PipelineBuilt`], an Apply's source is asked as [`Note::LiveSwap`] and
 //! answered by [`Event::Swapped`], and what must follow the sources' release (the pipeline
 //! dropped) waits for `App`'s [`Event::Released`] after [`Note::LiveReleasing`], in the machine's
 //! order.
@@ -42,6 +42,7 @@ use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, RecordError, Reco
 
 use super::router;
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
+use crate::features::inputs::logic::Tapped;
 use crate::features::notices::EventNotice;
 use crate::features::recording::logic::AppTarget;
 use crate::features::source_tabs::logic::Pick;
@@ -243,6 +244,9 @@ pub enum Event {
     Clean,
     /// The app exits: whatever still runs is stopped in place.
     Exiting,
+    /// The pages show "Window minimized" over the last frame, or the live again (FR-007): the
+    /// window the live streams was minimized or restored, or another source feeds it.
+    Minimized(bool),
     // The Stream panel (direct link FR-003, FR-007 to FR-010; code structure T038).
     /// `App` asks a part of the panel shown again when it changed (the preview's devices or
     /// inputs, the panel opened, a recording began or ended).
@@ -815,6 +819,8 @@ pub enum Command {
     },
     /// At the app's exit: the pipeline, the server and the router openings stopped in place.
     Exit,
+    /// The pages show "Window minimized", or the live again.
+    SetMinimized(bool),
     /// The Devices tab's rows (FR-007).
     ShowDevices(Vec<DeviceRow>),
     /// List the known apps of this list in effect, answered with [`Event::KnownApps`].
@@ -934,6 +940,9 @@ pub struct Live {
     encoder: Option<&'static str>,
     /// A pipeline was built and runs.
     built: bool,
+    /// The audio sources of the pipeline built, by their number in its plan: the audio inputs
+    /// tap them.
+    tapped: Vec<(usize, Tapped)>,
     /// A server holds the port.
     server: bool,
     /// The router openings are kept for this live.
@@ -1041,7 +1050,10 @@ impl Live {
                     }),
                 ]
             }
-            Step::OpenSources if self.built => vec![Out::Tell(Note::LiveBuilt)],
+            Step::OpenSources if self.built => vec![Out::Tell(Note::PipelineBuilt {
+                consumer: Consumer::Live,
+                audio: self.tapped.clone(),
+            })],
             Step::OpenSources => Vec::new(),
             Step::BuildPipeline => self.build(ctx),
             // Nothing waits for the router (FR-019) but Access.
@@ -1107,6 +1119,7 @@ impl Live {
         let in_effect = applied.live.clone();
         self.machine.set_applied(applied);
         self.mixed = mixed(&in_effect);
+        self.tapped = Tapped::all(live_sources(&in_effect), || live_exclude(&in_effect));
         let kind = ctx
             .facts
             .screen_source
@@ -1276,6 +1289,7 @@ impl Live {
                 }
                 vec![Out::Do(Command::Exit)]
             }
+            Event::Minimized(minimized) => vec![Out::Do(Command::SetMinimized(minimized))],
             Event::Show(part) => self.panel.show(part, &mut ctx.settings.clone(), ctx.facts),
             Event::MenusReset => {
                 self.panel.forget();
@@ -2656,7 +2670,7 @@ mod tests {
                 Out::Tell(Note::LiveStarting) => "starting",
                 Out::Tell(Note::LiveBound(true)) => "bound",
                 Out::Tell(Note::LiveBound(false)) => "not-bound",
-                Out::Tell(Note::LiveBuilt) => "built",
+                Out::Tell(Note::PipelineBuilt { .. }) => "built",
                 Out::Tell(Note::LiveSwap) => "swap",
                 Out::Tell(Note::LiveReleasing(Release::Feeding)) => "stop-feeding",
                 Out::Tell(Note::LiveReleasing(Release::All)) => "releasing",
@@ -2956,6 +2970,11 @@ mod tests {
         assert!(matches!(&outs[1], Out::Do(Command::Show(shown)) if !shown.live && shown.bubble.is_empty()));
         assert_eq!(said(&on(&mut live, Event::Clean, at)), ["clean"]);
         assert_eq!(said(&on(&mut live, Event::Exiting, at)), ["exit"]);
+        // The pages hear a minimized window the screen source tells.
+        assert!(matches!(
+            on(&mut live, Event::Minimized(true), at).as_slice(),
+            [Out::Do(Command::SetMinimized(true))]
+        ));
         // The tray's Live when idle opens the panel in the window.
         assert_eq!(
             said(&on(&mut live, Event::Stop(StopFrom::Tray), at)),
@@ -2991,13 +3010,14 @@ mod tests {
     #[test]
     fn an_old_server_s_or_pipeline_s_event_is_left_out() {
         let io = super::super::Io::default();
-        assert!(!io.current(&served()));
+        let pipelines = crate::services::pipelines::Pipelines::default();
+        assert!(!io.current(&served(), &pipelines));
         let started = Event::Recorder {
             serial: 1,
             event: RecordEvent::Started,
         };
-        assert!(!io.current(&started));
-        assert!(io.current(&Event::Tick));
+        assert!(!io.current(&started, &pipelines));
+        assert!(io.current(&Event::Tick, &pipelines));
     }
 
     #[test]

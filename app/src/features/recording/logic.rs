@@ -9,10 +9,10 @@
 //! [`RecordError::NotWritable`]: the pipeline reports write errors as failures. A failure while
 //! recording finishes the recording at once, since no `Finished` follows it (crates/record).
 //!
-//! Until the live moves (plan step 10), `App` prepares, attaches and releases the recording's
-//! sources (the device and screen holds and the audio taps it shares with the live): Start comes
-//! from `App` with the source it prepared ([`Event::Begin`]), the recorder just built is told as
-//! [`Note::RecordingBuilt`], and what must follow the sources' release (the end of stream, the
+//! Until the live moves (plan step 10), `App` prepares and releases the recording's device
+//! and screen holds it shares with the live: Start comes from `App` with the source it prepared
+//! ([`Event::Begin`]); the recorder just built is told as [`Note::PipelineBuilt`], the sources'
+//! features feed it (the audio taps are the inputs'); and what must follow the sources' release (the end of stream, the
 //! recorder dropped, the file removed) waits for `App`'s [`Event::Released`] after
 //! [`Note::RecordingReleasing`], in the machine's order.
 //!
@@ -1243,7 +1243,18 @@ impl Recording {
                     kind,
                 })]
             }
-            Step::OpenSources => vec![Out::Tell(Note::RecordingBuilt)],
+            Step::OpenSources => {
+                // The Audio list in effect: a chosen window's own (FR-018a).
+                let in_effect =
+                    crate::panels::audio::audio_in_effect(&ctx.settings.recording, self.panel.window_audio.as_ref());
+                let audio = crate::features::inputs::logic::Tapped::all(recorded_sources(&in_effect), || {
+                    system_exclude(&in_effect)
+                });
+                vec![Out::Tell(Note::PipelineBuilt {
+                    consumer: Consumer::Recording,
+                    audio,
+                })]
+            }
             Step::ShowStatus => self.show(ctx.settings.overlay.recording, ctx.now),
             Step::SendEos => vec![Out::Do(Command::Stop)],
             Step::Discard { path } => vec![Out::Do(Command::Discard { path })],
@@ -2613,7 +2624,7 @@ mod tests {
                 Out::Do(Command::Probe(_)) => "probe",
                 Out::Do(Command::Exit) => "exit",
                 Out::Save(_) => "save",
-                Out::Tell(Note::RecordingBuilt) => "built",
+                Out::Tell(Note::PipelineBuilt { .. }) => "built",
                 Out::Tell(Note::RecordingReleasing) => "releasing",
                 Out::Tell(Note::RecordingChanged(true)) => "began",
                 Out::Tell(Note::RecordingChanged(false)) => "ended",

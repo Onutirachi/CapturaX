@@ -1,14 +1,12 @@
 //! The live's executor (direct link T026; code structure T038): the port bound and the server
 //! started on it, with the number its events carry; the live `Recorder` built on the server's
 //! input; the router keeper and the cleanup of an earlier run's openings; the footer, the dock
-//! and the live bubble shown; and the Stream panel ([`super::panel`]). `App` attaches the sources
-//! to [`Io::recorder`] and prints the `[live]` line from [`Io::running`] until the source glue and
-//! the taps leave it.
+//! and the live bubble shown; and the Stream panel ([`super::panel`]). The pipeline is the pipelines
+//! service's (services/pipelines.rs), where the sources' executors feed it.
 
 use std::thread::JoinHandle;
 
 use ::live::server::{BindError, Config, Server, ServerStats};
-use record::pipeline::Recorder;
 use slint::Global as _;
 
 use super::logic::{Command, Event, Shown};
@@ -17,6 +15,8 @@ use crate::core::Msg;
 use crate::features::Shared;
 use crate::panels::audio::AudioUi;
 use crate::panels::running::Running;
+use crate::services::pipelines::Pipelines;
+use crate::services::screens::Consumer;
 use crate::ui::Stream;
 
 /// The live's handles.
@@ -24,7 +24,6 @@ use crate::ui::Stream;
 pub struct Io {
     /// The server and the number its events carry, from the bind to `StopServer`.
     server: Option<(u64, Server)>,
-    running: Option<Running>,
     /// The live's router openings, from Go live to its end (FR-016).
     router: Option<router::Keeper>,
     /// The thread that last talked to the router (an earlier run's openings, or the live before):
@@ -38,7 +37,6 @@ impl std::fmt::Debug for Io {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Io")
             .field("server", &self.server.as_ref().map(|(serial, _)| serial))
-            .field("running", &self.running.as_ref().map(Running::serial))
             .field("router", &self.router.is_some())
             .field("serial", &self.serial)
             .finish()
@@ -46,16 +44,6 @@ impl std::fmt::Debug for Io {
 }
 
 impl Io {
-    /// The live `Recorder` that runs; none while an Apply changes it.
-    pub fn recorder(&self) -> Option<&Recorder> {
-        self.running.as_ref().map(Running::recorder)
-    }
-
-    /// The pipeline that runs, with its `[live]` line's plan and clock.
-    pub fn running(&mut self) -> Option<&mut Running> {
-        self.running.as_mut()
-    }
-
     /// The server's numbers, while it holds the port.
     pub fn server_stats(&self) -> Option<ServerStats> {
         self.server.as_ref().map(|(_, server)| server.stats())
@@ -72,7 +60,7 @@ impl Io {
     }
 
     /// The pages show "Window minimized" over the last frame, or the live again (FR-007).
-    pub fn set_minimized(&self, minimized: bool) {
+    fn set_minimized(&self, minimized: bool) {
         if let Some((_, server)) = &self.server {
             server.set_minimized(minimized);
         }
@@ -86,7 +74,7 @@ impl Io {
     }
 
     /// Whether `event` is still for this executor: an old server's or pipeline's is left out.
-    pub fn current(&self, event: &Event) -> bool {
+    pub fn current(&self, event: &Event, pipelines: &Pipelines) -> bool {
         match event {
             Event::Server { serial, event } => {
                 let current = self.server.as_ref().is_some_and(|(s, _)| s == serial);
@@ -96,7 +84,7 @@ impl Io {
                 current
             }
             Event::Recorder { serial, event } => {
-                let current = self.running.as_ref().is_some_and(|running| running.serial() == *serial);
+                let current = pipelines.current(Consumer::Live, *serial);
                 if !current {
                     log::debug!("live: {event:?} of an old pipeline left out");
                 }
@@ -144,11 +132,11 @@ impl Io {
                 match Running::start(serial, plan, kind, shared.stats, move |event| {
                     let _ = proxy.send_event(Msg::Live(Event::Recorder { serial, event }));
                 }) {
-                    Ok(running) => self.running = Some(running),
+                    Ok(running) => *shared.pipelines.slot(Consumer::Live) = Some(running),
                     Err(e) => return vec![Event::BuildFailed(e)],
                 }
             }
-            Command::Drop => self.drop_pipeline(),
+            Command::Drop => drop_pipeline(shared),
             Command::OpenRouter { port } => return vec![Event::RouterStarted(self.start_keeper(port, shared))],
             Command::RemoveOpenings => {
                 if let Some(keeper) = self.router.take() {
@@ -186,7 +174,7 @@ impl Io {
             Command::ShowTitleBar(on) => super::panel::show_title_bar(on, shared),
             Command::MoveShown { from, to } => super::panel::move_shown(from, to, shared),
             Command::Volume { mixed, index, volume } => {
-                if let Some(running) = &self.running {
+                if let Some(running) = shared.pipelines.get(Consumer::Live) {
                     running.recorder().set_volume(index, f32::from(volume) / 100.0);
                     return vec![Event::VolumeApplied { mixed, volume }];
                 }
@@ -201,8 +189,9 @@ impl Io {
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
             // Whatever still runs is stopped in place (the server within 1 s, the router openings
             // within 2 s).
+            Command::SetMinimized(minimized) => self.set_minimized(minimized),
             Command::Exit => {
-                self.drop_pipeline();
+                drop_pipeline(shared);
                 self.server = None;
                 if let Some(keeper) = self.router.take() {
                     keeper.quit();
@@ -247,13 +236,6 @@ impl Io {
         Event::Bound(Ok(()))
     }
 
-    /// The live `Recorder` gets its end of stream and is dropped without waiting (research R16).
-    fn drop_pipeline(&mut self) {
-        if let Some(running) = self.running.take() {
-            running.recorder().stop();
-        }
-    }
-
     /// The port and the IPv6 inbound opened on the router (FR-016); whether a keeper runs.
     fn start_keeper(&mut self, port: u16, shared: &Shared<'_>) -> bool {
         let Some(ipv4) = platform::net::local_ipv4() else {
@@ -290,6 +272,13 @@ impl Io {
                 Some(Event::ServerStopped { thread: false })
             }
         }
+    }
+}
+
+/// The live `Recorder` gets its end of stream and is dropped without waiting (research R16).
+fn drop_pipeline(shared: &mut Shared<'_>) {
+    if let Some(running) = shared.pipelines.slot(Consumer::Live).take() {
+        running.recorder().stop();
     }
 }
 

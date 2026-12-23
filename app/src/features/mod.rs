@@ -65,6 +65,9 @@ pub struct Shared<'a> {
     /// The apps the panels' Audio lists offer (the app watcher's list, the icons, the executable
     /// dialog); a service the recording's and the live's executors call.
     pub apps: &'a mut crate::services::apps::Apps,
+    /// The recording's and the live's pipelines that run: each built and dropped by its own
+    /// executor, fed by the sources' executors (code structure T038).
+    pub pipelines: &'a mut crate::services::pipelines::Pipelines,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
 }
@@ -149,7 +152,7 @@ impl All {
             hotkeys: hotkeys::Hotkeys::default(),
             hotkeys_io: hotkeys::Io::default(),
             inputs: inputs::Inputs::default(),
-            inputs_io: inputs::Io::default(),
+            inputs_io: inputs::Io::new(audio),
             live: live::Live::default(),
             live_io: live::Io::default(),
             notices: notices::Notices::default(),
@@ -209,12 +212,6 @@ impl All {
         self.wakes().earliest()
     }
 
-    /// The audio inputs' executor, where `App` starts and lets go of the recording's and the live's
-    /// taps until they move (plan steps 9 and 10).
-    pub fn inputs_io(&mut self) -> &mut inputs::Io {
-        &mut self.inputs_io
-    }
-
     /// The screen source's executor, where `App` holds, feeds and lets go of the recording's and the
     /// live's screens until they move (plan steps 9 and 10).
     pub fn screen_source_io(&mut self) -> &mut screen_source::Io {
@@ -232,31 +229,9 @@ impl All {
         &mut self.source_tabs_io
     }
 
-    /// The recording's executor, where `App` reaches the recorder to attach its sources, and prints
-    /// the `[record]` line, until the source glue and the taps leave it.
-    pub fn recording_io(&mut self) -> &mut recording::Io {
-        &mut self.recording_io
-    }
-
-    /// The recording's executor, read (the recorder).
-    pub fn recording_ref(&self) -> &recording::Io {
-        &self.recording_io
-    }
-
-    /// The live's executor, where `App` reaches the pipeline to attach its sources and prints the
-    /// `[live]` line, until the source glue and the taps leave it.
-    pub fn live_io(&mut self) -> &mut live::Io {
-        &mut self.live_io
-    }
-
-    /// The live's executor, read (the pipeline, the server).
+    /// The live's executor, read (the server, for Access and the `[live]` line).
     pub fn live_ref(&self) -> &live::Io {
         &self.live_io
-    }
-
-    /// A tap's follower ratio, for the recording's and the live's `[record]` lines.
-    pub fn tap_ratio(&self, tap: inputs::TapId) -> Option<f64> {
-        self.inputs_io.tap_ratio(tap)
     }
 }
 
@@ -424,7 +399,7 @@ impl Features for Bound<'_> {
             ),
             // An old recorder's event is dropped; a copy that ended lets its handle go.
             Msg::Recording(event) => {
-                if all.recording_io.current(&event) {
+                if all.recording_io.current(&event, shared.pipelines) {
                     turn.step(
                         &mut all.recording,
                         event,
@@ -437,7 +412,7 @@ impl Features for Bound<'_> {
             // An old server's or pipeline's event is dropped; the sleep check's uptime and the
             // server's chunks are read as the event is handled.
             Msg::Live(event) => {
-                if all.live_io.current(&event) {
+                if all.live_io.current(&event, shared.pipelines) {
                     let input = live::logic::Input {
                         event,
                         uptime: platform::uptime(),

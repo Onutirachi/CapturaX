@@ -262,11 +262,6 @@ impl App {
         true
     }
 
-    /// `consumer`'s screen session stops feeding its pipeline; it stays held (an Apply).
-    pub(super) fn detach_screen(&mut self, consumer: Consumer) {
-        self.features.screen_source_io().detach(consumer);
-    }
-
     /// Whether the screen `consumer` holds left and is not back.
     pub(super) fn screen_missing(&self, consumer: Consumer) -> bool {
         self.screen_hold(consumer)
@@ -294,40 +289,6 @@ impl App {
                 .screen_source_ref()
                 .tap_dropped(&self.screens, consumer, key.as_ref()),
         )
-    }
-
-    /// Feeds the recorder or the live `Recorder` just built for `consumer` (the live's at Go live
-    /// and after an Apply); a window minimized already shows "Window minimized" on the live's
-    /// pages (FR-007).
-    pub(super) fn attach_screen(&mut self, consumer: Consumer) {
-        let built = match consumer {
-            Consumer::Recording => self.features.recording_ref().recorder().is_some(),
-            Consumer::Live => self.live_recorder().is_some(),
-        };
-        if !built {
-            return;
-        }
-        let Some(key) = self.screen_hold(consumer).map(|held| held.target.key()) else {
-            if consumer == Consumer::Live {
-                // A device after a minimized window (Apply).
-                self.live_set_minimized(false);
-            }
-            return;
-        };
-        let recorder = match consumer {
-            Consumer::Recording => self.features.recording_ref().recorder(),
-            Consumer::Live => self.live_recorder(),
-        };
-        if let Some(recorder) = recorder {
-            let io = self.features.screen_source_ref();
-            io.feed(consumer, recorder, io.framed(&self.screens, consumer, key.as_ref()));
-        }
-        if consumer == Consumer::Live {
-            let minimized = key
-                .and_then(|key| self.screens.seen(&key))
-                .is_some_and(|seen| seen.window == WindowState::Minimized);
-            self.live_set_minimized(minimized);
-        }
     }
 
     /// Takes `consumer`'s screen, window or cast out: its tap stops pushing, it leaves the hub,
@@ -436,7 +397,7 @@ impl App {
             }
             Change::Minimized(minimized) => {
                 if consumer == Consumer::Live {
-                    self.live_set_minimized(minimized);
+                    self.live_event(live::Event::Minimized(minimized));
                 }
                 self.view_changed(consumer);
             }

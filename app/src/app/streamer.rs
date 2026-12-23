@@ -3,23 +3,16 @@
 //! live's and an Apply's source, prepared with the device and screen holds the live shares with
 //! the recording (direct link T030, T046; app/src/app/device_source.rs,
 //! app/src/app/screen_source.rs) and handed to the live with the choices it was prepared with;
-//! the sources attached to the pipeline just built, their feeding stopped for an Apply and let go
-//! when the live asks; the pending changes; "Starting…" and the port's lock; what follows the live's footer outside the Stream panel; and
+//! the sources let go when the live asks; the pending changes; "Starting…" and the port's lock; what follows the live's footer outside the Stream panel; and
 //! Escape over the panel's sheet.
-//!
-//! The sources attach through the live's source-attach hook ([`App::attach_live_sources`]): the
-//! device's or the screen's tap, and the `Input` sources of `live.sources` through the inputs
-//! feature, System and the apps through captures of their own (T049), as the recording's.
 
 use std::time::Instant;
 
-use record::pipeline::Recorder;
 use slint::Global;
 
 use super::App;
 use super::device_source::Prepared;
-use crate::features::inputs::TapId;
-use crate::features::live::logic::{self as live, Event, GoFrom, Release};
+use crate::features::live::logic::{self as live, Event, GoFrom};
 use crate::features::recording::logic::{self as recording, VideoChoice};
 use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, Prefs, RecordSheet, Stream};
@@ -55,16 +48,6 @@ pub struct Lives {
     viewed: bool,
     /// Where the last Go live was asked: a start that waits for its source comes back with it.
     pub(super) from: GoFrom,
-    /// The live's taps of the Audio list's sources (inputs, System, apps), with their index in
-    /// the mix.
-    inputs: Vec<(usize, TapId)>,
-}
-
-impl Lives {
-    /// The live's audio taps, with their index in the mix.
-    pub(super) fn taps(&self) -> &[(usize, TapId)] {
-        &self.inputs
-    }
 }
 
 impl App {
@@ -319,19 +302,9 @@ impl App {
         live::panel::live_in_effect(&self.store.get().live, window_audio)
     }
 
-    /// The pages show "Window minimized" over the last frame, or the live again (FR-007).
-    pub(super) fn live_set_minimized(&self, minimized: bool) {
-        self.features.live_ref().set_minimized(minimized);
-    }
-
     /// The running live takes a new viewer limit (FR-017); 0 is unlimited.
     pub(super) fn live_set_viewer_limit(&self, limit: u32) {
         self.features.live_ref().set_viewer_limit(limit);
-    }
-
-    /// The live `Recorder` that runs.
-    pub(super) fn live_recorder(&self) -> Option<&Recorder> {
-        self.features.live_ref().recorder()
     }
 
     /// The live's server holds the port.
@@ -339,63 +312,18 @@ impl App {
         self.features.live_ref().bound()
     }
 
-    /// The live built its pipeline (`LiveBuilt`, and again after an Apply): the chosen video
-    /// source and the Audio list feed it: the device's or the screen's tap, and each source of
-    /// [`live::live_sources`]: an input through the inputs feature, shared with the preview and
-    /// the recording (research R12); System and the apps through captures of their own, per output
-    /// as the recording's (process loopback per app on Windows, CapturaX's own sink on Linux),
-    /// System leaving out `live.exclude` and the live's app sources.
-    pub(super) fn attach_live_sources(&mut self) {
-        if self.live_recorder().is_none() {
-            return;
-        }
-        self.attach_device(ScreenConsumer::Live);
-        self.attach_screen(ScreenConsumer::Live);
-        self.drop_live_inputs();
-        let in_effect = self.live_settings();
-        let Some(recorder) = self.live_recorder() else {
-            return;
-        };
-        let zero = recorder.zero();
-        let sources: Vec<_> = live::live_sources(&in_effect)
-            .enumerate()
-            .filter_map(|(index, recorded)| Some((index, recorded, recorder.audio(index)?)))
-            .collect();
-        for (index, recorded, input) in sources {
-            let exclude = || live::live_exclude(&in_effect);
-            if let Some(tap) = self.start_tap(recorded, exclude, input, zero) {
-                self.lives.inputs.push((index, tap));
-            }
-        }
-    }
-
-    /// Drops the live's audio taps; a capture stream no tap reads any more closes.
-    fn drop_live_inputs(&mut self) {
-        for (_, tap) in std::mem::take(&mut self.lives.inputs) {
-            self.drop_tap(tap);
-        }
-    }
-
-    /// Releases what [`Self::live_source`] and [`Self::attach_live_sources`] hold, at the end,
-    /// when a start does not become a live, and at the exit.
+    /// Releases the device and the screen [`Self::live_source`] holds, at the end (its audio taps
+    /// went before, `LiveReleasing`), when a start does not become a live, and at the exit (its taps
+    /// let go first).
     pub(super) fn release_live_sources(&mut self) {
-        self.drop_live_inputs();
         self.release_device(ScreenConsumer::Live);
         self.release_screen(ScreenConsumer::Live);
     }
 
-    /// The live lets its sources go (`LiveReleasing`): an Apply stops their feeding (the taps push
-    /// nothing after the end of stream), the end lets them go; then told, so what waited for it
-    /// runs.
-    pub(super) fn live_releasing(&mut self, release: Release) {
-        match release {
-            Release::Feeding => {
-                self.drop_live_inputs();
-                self.detach_live_device();
-                self.detach_screen(ScreenConsumer::Live);
-            }
-            Release::All => self.release_live_sources(),
-        }
+    /// The live lets its sources go (`LiveReleasing`, its end; the routing table tells the taps and,
+    /// for an Apply, the feeding itself): released, then told, so what waited for it runs.
+    pub(super) fn live_releasing(&mut self) {
+        self.release_live_sources();
         self.live_event(Event::Released);
     }
 

@@ -2,6 +2,8 @@
 //! research R2): the `Recorder` with the number its events carry, and with `--stats`
 //! the `[record]` or `[live]` line's plan and clock (contracts/stats.md of both specs).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use record::pipeline::{Plan, RecordError, RecordEvent, Recorder};
@@ -14,6 +16,9 @@ pub struct Running {
     recorder: Recorder,
     /// With `--stats`: the line's plan, and its clock once the recording or the live runs.
     stats: Option<(PipelinePlan, Option<PipelineClock>)>,
+    /// The audio taps' follower ratios (`f64` bits), with their source's number in the plan: put
+    /// in by the audio inputs' executor as it starts them (services/pipelines.rs).
+    ratios: Vec<(usize, Arc<AtomicU64>)>,
 }
 
 /// Whether a stats line is due (`Running::stats_due`).
@@ -42,6 +47,7 @@ impl Running {
             serial,
             recorder: Recorder::start(plan, on_event)?,
             stats,
+            ratios: Vec::new(),
         })
     }
 
@@ -51,6 +57,27 @@ impl Running {
 
     pub fn recorder(&self) -> &Recorder {
         &self.recorder
+    }
+
+    /// The audio tap of source `index` reads its follower ratio into `ratio`.
+    pub fn add_ratio(&mut self, index: usize, ratio: Arc<AtomicU64>) {
+        self.ratios.push((index, ratio));
+    }
+
+    /// The audio taps were let go: no ratio until new ones start.
+    pub fn clear_ratios(&mut self) {
+        self.ratios.clear();
+    }
+
+    /// Each of `tracks` sources' ratio; None for one with no tap.
+    pub fn ratios(&self, tracks: usize) -> Vec<Option<f64>> {
+        let mut ratios = vec![None; tracks];
+        for (index, ratio) in &self.ratios {
+            if let Some(slot) = ratios.get_mut(*index) {
+                *slot = Some(f64::from_bits(ratio.load(Ordering::Relaxed)));
+            }
+        }
+        ratios
     }
 
     /// Whether the line is due at `now`; `elapsed` is the recording's or the live's time, None

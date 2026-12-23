@@ -104,12 +104,27 @@ pub enum Event {
     /// A held session lost to No signal opens again unless the preview opened it again (hardening
     /// FR-002).
     RetrySignal(String),
+    /// `consumer`'s pipeline was built: the device it holds feeds its video (a tap of depth 2,
+    /// recording research R1, R8).
+    Feed(Consumer),
+    /// `consumer`'s pipeline stops taking frames (an Apply): its tap stops, the device stays held.
+    Unfeed(Consumer),
     Tick,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     RetrySignal(String),
+    /// Device `id`'s tap feeds `consumer`'s pipeline.
+    Tap {
+        consumer: Consumer,
+        id: String,
+    },
+    /// `consumer`'s tap on device `id` stops pushing.
+    Untap {
+        consumer: Consumer,
+        id: String,
+    },
 }
 
 type Outs = Vec<Out<Command, NoEdit>>;
@@ -146,6 +161,15 @@ impl DeviceSource {
             }
         }
         vec![Out::Tell(Note::DeviceHeld(consumer, Some(id)))]
+    }
+
+    /// `command` for the device `consumer` holds; nothing without one.
+    fn held_id(&self, consumer: Consumer, command: impl FnOnce(Consumer, String) -> Command) -> Outs {
+        self.holds
+            .get(consumer)
+            .map(|hold| Out::Do(command(consumer, hold.id.clone())))
+            .into_iter()
+            .collect()
     }
 
     fn released(&mut self, consumer: Consumer) -> Outs {
@@ -260,6 +284,8 @@ impl Logic for DeviceSource {
                 preview,
             } => self.session(device, event, plays, recording, preview),
             Event::RetrySignal(device) => vec![Out::Do(Command::RetrySignal(device))],
+            Event::Feed(consumer) => self.held_id(consumer, |consumer, id| Command::Tap { consumer, id }),
+            Event::Unfeed(consumer) => self.held_id(consumer, |consumer, id| Command::Untap { consumer, id }),
             Event::Tick => self.tick(ctx.now),
         }
     }
