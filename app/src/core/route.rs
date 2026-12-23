@@ -212,8 +212,8 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LendCast(panel) => vec![Msg::SourceTabs(source_tabs::Event::Lend(panel))],
         Note::HoldScreen(consumer, hold) => vec![Msg::ScreenSource(screen_source::Event::Hold { consumer, hold })],
         Note::ReopenScreen(consumer, hold) => vec![Msg::ScreenSource(screen_source::Event::Reopen { consumer, hold })],
-        // Until the panels' view leaves `App`, it shows the panel on its tab.
-        Note::CastTabAsked(panel) => vec![Msg::Legacy(UserEvent::CastTab(panel))],
+        // The source tabs show the panel on its Screen or window tab.
+        Note::CastTabAsked(panel) => vec![Msg::SourceTabs(source_tabs::Event::CastTab(panel))],
         Note::SourceChanged(consumer) => vec![Msg::View(view::Event::Changed(consumer))],
         // Until the live moves, `App` makes a Stream panel's pick its source, and hands a Record
         // panel's to the recording with the name the app watcher gives a picked window's app.
@@ -643,7 +643,7 @@ mod tests {
         ));
         assert!(matches!(
             route(Note::CastTabAsked(Panel::Record)).as_slice(),
-            [Msg::Legacy(UserEvent::CastTab(Panel::Record))]
+            [Msg::SourceTabs(source_tabs::Event::CastTab(Panel::Record))]
         ));
         assert!(matches!(
             route(Note::SourceChanged(Consumer::Live)).as_slice(),

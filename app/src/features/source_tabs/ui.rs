@@ -41,6 +41,29 @@ pub enum TabsUi {
 /// image's sizes.
 pub type Icon = (Rgba, slint::Image, slint::Image);
 
+/// The panel on its Source category's Screen or window tab, opened (Linux, Start or Go live with
+/// the portal's source and nothing to restore; recording FR-035, direct link FR-032). Whether the
+/// window is to show: the Record panel when it opened, the Stream panel always.
+pub fn show_cast_tab(app: &AppWindow, panel: Panel) -> bool {
+    match panel {
+        Panel::Record => {
+            let record = Record::get(app);
+            record.set_category(RecordCategory::Source);
+            record.set_source_tab(cards::CAST_TAB);
+            let opens = !app.get_record_open();
+            app.set_record_open(true);
+            opens
+        }
+        Panel::Stream => {
+            let stream = Stream::get(app);
+            stream.set_category(StreamCategory::Source);
+            stream.set_source_tab(cards::CAST_TAB);
+            app.set_stream_open(true);
+            true
+        }
+    }
+}
+
 /// What the panels' Source categories show now.
 pub fn view(app: &AppWindow) -> View {
     View {

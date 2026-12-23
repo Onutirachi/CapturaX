@@ -199,6 +199,15 @@ pub enum Event {
     /// [`Command::TakeBack`]).
     HandedBack(Panel, Stream),
     Tick,
+    /// Linux, Start or Go live with the portal's source and nothing to restore
+    /// ([`Note::CastTabAsked`]): the panel shows its Screen or window tab, where Choose asks.
+    CastTab(Panel),
+    /// The executor showed the panel on that tab: what shows now, and whether the window is asked
+    /// to show (the panel opened, or the Stream panel's).
+    CastTabShown {
+        view: View,
+        window: bool,
+    },
     /// The app quits: the panels' portal sessions close.
     Exiting,
 }
@@ -258,12 +267,16 @@ pub enum Command {
     ShowCast(Panel, Option<CastCard>),
     /// Shows whether the panel's picker is open.
     ShowCasting(Panel, bool),
+    /// Shows the panel, on its Source category's Screen or window tab: answered by
+    /// [`Event::CastTabShown`].
+    ShowCastTab(Panel),
 }
 
-/// The portal tokens the tabs save.
+/// The portal tokens the tabs save, and the Source category the cast tab shows in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
     Token(Panel, String),
+    SourceCategory(Panel),
 }
 
 impl Apply for Edit {
@@ -271,6 +284,8 @@ impl Apply for Edit {
         match self {
             Edit::Token(Panel::Record, token) => settings.recording.portal_token.clone_from(token),
             Edit::Token(Panel::Stream, token) => settings.live.portal_token.clone_from(token),
+            Edit::SourceCategory(Panel::Record) => settings.recording.category = settings::RecordCategory::Source,
+            Edit::SourceCategory(Panel::Stream) => settings.live.category = settings::LiveCategory::Source,
         }
     }
 }
@@ -727,6 +742,16 @@ impl Logic for SourceTabs {
                 for panel in PANELS {
                     self.close(panel, &mut outs);
                 }
+            }
+            Event::CastTab(panel) => {
+                outs.push(Out::Save(Edit::SourceCategory(panel)));
+                outs.push(Out::Do(Command::ShowCastTab(panel)));
+            }
+            Event::CastTabShown { view, window } => {
+                if window {
+                    outs.push(Out::Tell(Note::WindowAsked));
+                }
+                self.viewed(view, ctx, &mut outs);
             }
         }
         outs

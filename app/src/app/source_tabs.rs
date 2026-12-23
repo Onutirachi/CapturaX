@@ -1,19 +1,16 @@
 //! `App`'s side of the Record and Stream panels' source tabs (`crate::features::source_tabs`) until
 //! the source glue leaves `App` (plan step 10): the Record panel's lock while recording (FR-004),
 //! a pick handed to the recording or the live with its window's app name, the Title bar switches,
-//! both panels' windows picked in this run told to the cards, the panel's portal stream taken by
-//! Start or Go live and handed back, and the panels shown on their Screen or window tab.
+//! both panels' windows picked in this run told to the cards, and a portal session's events routed
+//! by serial.
 
 use platform::screencast::CastEvent;
-use slint::Global;
 
 use super::App;
 use crate::features::source_tabs::logic::{Pick, Picked};
 use crate::features::source_tabs::ui::TabsUi;
 use crate::features::source_tabs::{self, Event};
 use crate::panels::Panel;
-use crate::panels::cards;
-use crate::ui::{Record, RecordCategory, Stream, StreamCategory};
 
 impl App {
     /// What a panel's source tab asked. The Record panel locks while recording (FR-004); the
@@ -92,42 +89,5 @@ impl App {
             Ok(None) => {}
             Err(event) => self.cast_event(serial, event),
         }
-    }
-
-    /// Linux, Start or Go live with the portal's source and nothing to restore (`CastTabAsked`):
-    /// the panel on its Screen or window tab, where Choose asks.
-    pub(super) fn show_cast_tab(&mut self, panel: Panel) {
-        match panel {
-            Panel::Record => self.show_record_cast_tab(),
-            Panel::Stream => self.show_live_cast_tab(),
-        }
-    }
-
-    /// The Record panel on the tab (FR-035: the Record hotkey shows the panel instead of
-    /// starting).
-    fn show_record_cast_tab(&mut self) {
-        let record = Record::get(&self.ui.app);
-        record.set_category(RecordCategory::Source);
-        record.set_source_tab(cards::CAST_TAB);
-        self.store
-            .update(|s| s.recording.category = settings::RecordCategory::Source);
-        if !self.ui.app.get_record_open() {
-            self.ui.app.set_record_open(true);
-            self.router.queue(super::UserEvent::ShowWindow.into());
-        }
-        self.source_view_changed();
-        self.request_redraw();
-    }
-
-    /// The same for the live's key and popover (direct link FR-032): the Stream panel on the tab.
-    fn show_live_cast_tab(&mut self) {
-        let stream = Stream::get(&self.ui.app);
-        stream.set_category(StreamCategory::Source);
-        stream.set_source_tab(cards::CAST_TAB);
-        self.store.update(|s| s.live.category = settings::LiveCategory::Source);
-        self.ui.app.set_stream_open(true);
-        self.router.queue(super::UserEvent::ShowWindow.into());
-        self.source_view_changed();
-        self.request_redraw();
     }
 }

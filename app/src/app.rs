@@ -130,9 +130,6 @@ pub enum UserEvent {
     /// The live's port was bound, or refused: Access gathers, or shows it closed (until Access
     /// moves).
     LiveBound(bool),
-    /// Start or Go live with the portal's source and nothing to restore: the panel on its Screen
-    /// or window tab (until the panels' view moves).
-    CastTab(crate::panels::Panel),
     /// The live's footer was shown: the tray, the taskbar, **View in preview** and the pending
     /// changes follow (until the Stream panel moves).
     LiveShown,
@@ -848,7 +845,6 @@ impl App {
             UserEvent::WindowsPicked => self.windows_picked(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveBound(bound) => self.live_bound(bound),
-            UserEvent::CastTab(panel) => self.show_cast_tab(panel),
             UserEvent::LiveShown => self.live_shown(),
             UserEvent::LiveRouterStarted(started) => self.access_live_router(started),
             UserEvent::LiveRouterFound(state) => self.access_router_state(state),

@@ -632,3 +632,38 @@ fn a_token_is_saved_for_its_panel() {
         ("r", "s")
     );
 }
+
+#[test]
+fn the_cast_tab_asked_shows_in_the_source_category_and_the_window_when_it_opened() {
+    let mut run = Run::new();
+    // Asked: the Source category saved, the executor shows the tab.
+    assert_eq!(
+        run.handle(Event::CastTab(Panel::Record)),
+        [
+            Out::Save(Edit::SourceCategory(Panel::Record)),
+            Out::Do(Command::ShowCastTab(Panel::Record))
+        ]
+    );
+    let mut settings = settings::Settings::default();
+    settings.recording.category = settings::RecordCategory::Audio;
+    settings.live.category = settings::LiveCategory::Access;
+    Edit::SourceCategory(Panel::Record).apply(&mut settings);
+    Edit::SourceCategory(Panel::Stream).apply(&mut settings);
+    assert_eq!(settings.recording.category, settings::RecordCategory::Source);
+    assert_eq!(settings.live.category, settings::LiveCategory::Source);
+    // Shown, the panel opened: the window shows, then the tab is followed as any view.
+    run.settings.live.portal_token = "saved".into();
+    let outs = run.handle(Event::CastTabShown {
+        view: cast_view(Panel::Stream),
+        window: true,
+    });
+    assert_eq!(outs.first(), Some(&Out::Tell(Note::WindowAsked)));
+    assert!(outs.len() > 1);
+    // The Record panel already open: no window asked.
+    let mut run = Run::new();
+    let outs = run.handle(Event::CastTabShown {
+        view: cast_view(Panel::Record),
+        window: false,
+    });
+    assert!(!outs.contains(&Out::Tell(Note::WindowAsked)));
+}

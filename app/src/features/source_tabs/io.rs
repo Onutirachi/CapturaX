@@ -232,6 +232,14 @@ impl Io {
                 shared.request_redraw();
             }
             Command::ShowCasting(panel, asking) => ui::show_casting(&shared.ui.app, panel, asking),
+            Command::ShowCastTab(panel) => {
+                let window = ui::show_cast_tab(&shared.ui.app, panel);
+                shared.request_redraw();
+                return vec![Event::CastTabShown {
+                    view: ui::view(&shared.ui.app),
+                    window,
+                }];
+            }
         }
         Vec::new()
     }
