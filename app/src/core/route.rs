@@ -149,6 +149,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         // The bubbles read what the video area shows themselves.
         Note::InfoDue => vec![Msg::Bubbles(bubbles::Event::Show)],
         Note::NewSource => vec![Msg::Bubbles(bubbles::Event::NewSource)],
+        Note::ViewTap(consumer, on) => vec![Msg::ScreenSource(screen_source::Event::View(consumer, on))],
         // The audio state first, as before; until the power moves, `App` tells it.
         Note::StateShown => vec![
             Msg::PreviewAudio(preview_audio::Event::StateShown),
@@ -408,6 +409,10 @@ mod tests {
         assert!(matches!(
             route(Note::NewSource).as_slice(),
             [Msg::Bubbles(bubbles::Event::NewSource)]
+        ));
+        assert!(matches!(
+            route(Note::ViewTap(Consumer::Live, false)).as_slice(),
+            [Msg::ScreenSource(screen_source::Event::View(Consumer::Live, false))]
         ));
     }
 
@@ -1171,7 +1176,7 @@ mod tests {
                 outs,
                 |command| match command {
                     Command::Open { consumer, .. } => vec![screen_source::Event::Opened { consumer, number: 9 }],
-                    Command::Feed { .. } | Command::Detach(_) => Vec::new(),
+                    Command::Feed { .. } | Command::Detach(_) | Command::View { .. } => Vec::new(),
                 },
                 Msg::ScreenSource,
             );

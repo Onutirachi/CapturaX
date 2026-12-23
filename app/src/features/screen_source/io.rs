@@ -240,6 +240,11 @@ impl Io {
                 self.detach(consumer);
                 Vec::new()
             }
+            Command::View { consumer, key, on } => {
+                let sink = on.then(|| crate::features::view::io::sink(shared.inbox));
+                self.view(shared.screens, consumer, key.as_ref(), sink);
+                Vec::new()
+            }
         }
     }
 

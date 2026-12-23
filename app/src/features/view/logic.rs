@@ -5,8 +5,8 @@
 //! own source and the last pressed wins ([`View::viewing`] names whose source shows). The video
 //! thread takes the viewed session's frames (`Inbox::set_session`); the preview's own session is
 //! untouched, its frames just not taken. A device's session presents through the hub while
-//! viewed; a screen, window or cast gives its frames through its session's view tap, which `App`
-//! makes and removes with the screen sessions until they move (plan step 8). A minimized window
+//! viewed; a screen, window or cast gives its frames through its session's view tap, which the
+//! screen source makes and removes when the view tells it ([`Note::ViewTap`]). A minimized window
 //! shows "Window minimized" (FR-013) and a missing device or screen its disconnected state
 //! (FR-013a) instead of frames. The toolbar names the viewed source with its selects disabled.
 //!
@@ -70,7 +70,7 @@ impl Viewed {
     }
 }
 
-/// What the recording or the live holds, as `App` reports it until they move (plan steps 8-10).
+/// What the recording or the live holds, read from the facts and the hubs as each event is handled.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Held {
     /// It records, or is live.
@@ -83,7 +83,7 @@ pub struct Held {
     pub viewed: Option<Viewed>,
 }
 
-/// The recording's and the live's sources, reported by `App` with each event.
+/// The recording's and the live's sources, read as each event is handled (`features::Bound`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sources {
     pub recording: Held,
@@ -165,24 +165,33 @@ pub struct View {
     preview_feed: Option<Feed>,
     /// What the bubbles describe of the viewed source, as last reported.
     shown: Option<Shown>,
+    /// The viewed source is a device whose video shows, as last reported.
+    device_plays: bool,
+}
+
+/// An event with the recording's and the live's sources as they are when it is handled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Input {
+    pub event: Event,
+    pub sources: Sources,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// `consumer`'s **View in preview**, or a live's new source while it was viewed: its source
     /// takes the place of the other one's (the last pressed wins).
-    Start(Consumer, Sources),
+    Start(Consumer),
     /// `consumer`'s **Back to preview**, or its source let go (the recording's or the live's end,
     /// a new pick): back to the preview's own device.
-    End(Consumer, Sources),
+    End(Consumer),
     /// `consumer`'s source changed its session or what it shows (a reopen, a minimized window, a
     /// missing source): while it shows, the video area follows.
-    Changed(Consumer, Sources),
+    Changed(Consumer),
     /// The footers' buttons and the toolbar may have changed (the preview's device, a recording's
     /// or a live's state).
-    Show(Sources),
+    Show,
     /// The video area's state message is shown again (the preview's state, the language).
-    ShowState(Sources),
+    ShowState,
     /// The preview's session (or the test video's) opened: its frames show unless another source
     /// is viewed.
     PreviewOpened(Feed),
@@ -214,6 +223,9 @@ pub struct Published {
     pub viewing: Option<Consumer>,
     /// What the bubbles describe of the viewed source.
     pub shown: Option<Shown>,
+    /// The viewed source is a device whose video shows (read by `App`'s screens-on rule until the
+    /// power reads the facts itself).
+    pub device_plays: bool,
 }
 
 /// What the video area shows, for the info bubbles (FR-016): the preview's device while it plays,
@@ -234,6 +246,15 @@ pub fn shown(facts: &Facts) -> Option<Shown> {
 
 type Outs = Vec<Out<Command, NoEdit>>;
 
+/// The view tap on `consumer`'s screen, window or cast made (`on`) or dropped by the screen
+/// source; none while it holds a device.
+fn tap(consumer: Consumer, sources: &Sources, on: bool) -> Option<Out<Command, NoEdit>> {
+    sources
+        .held(consumer)
+        .screen
+        .then_some(Out::Tell(Note::ViewTap(consumer, on)))
+}
+
 impl View {
     /// Lets `consumer`'s viewed source go: its device no longer presented for the view.
     fn stop(&mut self, consumer: Consumer, sources: &Sources, outs: &mut Outs) {
@@ -253,7 +274,8 @@ impl View {
             return Vec::new();
         }
         let mut outs = Vec::new();
-        if let Some(other) = self.viewing {
+        let other = self.viewing;
+        if let Some(other) = other {
             self.stop(other, sources, &mut outs);
         }
         log::info!("{}: view in preview", consumer.name());
@@ -265,6 +287,10 @@ impl View {
             }));
         }
         outs.extend(self.changed(consumer, sources, ctx));
+        // The other one's screen tap goes, then this one's is made, once the video thread takes
+        // the session's frames.
+        outs.extend(other.and_then(|other| tap(other, sources, false)));
+        outs.extend(tap(consumer, sources, true));
         outs
     }
 
@@ -279,12 +305,15 @@ impl View {
         outs.push(Out::Tell(Note::NewSource));
         outs.extend(self.show(sources, ctx));
         outs.extend(self.show_state(sources, ctx));
+        // Its screen tap goes: a frame meanwhile carries a session the video thread no longer
+        // takes.
+        outs.extend(tap(consumer, sources, false));
         outs
     }
 
     /// While `consumer`'s source shows, the video thread takes what it shows now, and the video
-    /// area, toolbar and bubbles follow. `App` makes its screen's view tap after this, once the
-    /// video thread takes the session's frames and the old picture is gone.
+    /// area, toolbar and bubbles follow. Its screen's view tap is made after this (`start` and
+    /// `handle`), once the video thread takes the session's frames and the old picture is gone.
     fn changed(&mut self, consumer: Consumer, sources: &Sources, ctx: &Ctx) -> Outs {
         if self.viewing != Some(consumer) {
             return Vec::new();
@@ -311,6 +340,14 @@ impl View {
         outs
     }
 
+    /// The viewed source is a device whose video shows.
+    fn device_plays(&self, sources: &Sources) -> bool {
+        self.viewing.is_some_and(|consumer| {
+            let held = sources.held(consumer);
+            !held.screen && held.viewed.as_ref().is_some_and(|v| v.shows == Shows::Video)
+        })
+    }
+
     /// The viewed source as reported now.
     fn viewed<'a>(&self, sources: &'a Sources) -> Option<&'a Viewed> {
         sources.held(self.viewing?).viewed.as_ref()
@@ -321,6 +358,7 @@ impl View {
     fn show(&mut self, sources: &Sources, ctx: &Ctx) -> Outs {
         let viewed = self.viewed(sources);
         self.shown = viewed.and_then(Viewed::shown);
+        self.device_plays = self.device_plays(sources);
         let preview = &ctx.facts.preview;
         let controls = Controls {
             recording_can: can_view(Consumer::Recording, sources, preview),
@@ -341,6 +379,7 @@ impl View {
     fn show_state(&mut self, sources: &Sources, ctx: &Ctx) -> Outs {
         let viewed = self.viewed(sources);
         self.shown = viewed.and_then(Viewed::shown);
+        self.device_plays = self.device_plays(sources);
         let message = match viewed {
             Some(viewed) => Message::Viewed {
                 shows: viewed.shows,
@@ -385,17 +424,24 @@ impl View {
 }
 
 impl Logic for View {
-    type Event = Event;
+    type Event = Input;
     type Command = Command;
     type Edit = NoEdit;
 
-    fn handle(&mut self, event: Event, ctx: &Ctx) -> Outs {
+    fn handle(&mut self, input: Input, ctx: &Ctx) -> Outs {
+        let Input { event, sources } = input;
         match event {
-            Event::Start(consumer, sources) => self.start(consumer, &sources, ctx),
-            Event::End(consumer, sources) => self.end(consumer, &sources, ctx),
-            Event::Changed(consumer, sources) => self.changed(consumer, &sources, ctx),
-            Event::Show(sources) => self.show(&sources, ctx),
-            Event::ShowState(sources) => self.show_state(&sources, ctx),
+            Event::Start(consumer) => self.start(consumer, &sources, ctx),
+            Event::End(consumer) => self.end(consumer, &sources, ctx),
+            Event::Changed(consumer) => {
+                let mut outs = self.changed(consumer, &sources, ctx);
+                if !outs.is_empty() {
+                    outs.extend(tap(consumer, &sources, true));
+                }
+                outs
+            }
+            Event::Show => self.show(&sources, ctx),
+            Event::ShowState => self.show_state(&sources, ctx),
             Event::PreviewOpened(feed) => {
                 self.preview_feed = Some(feed);
                 if self.viewing.is_some() {
@@ -422,6 +468,7 @@ impl Logic for View {
         facts.view = Published {
             viewing: self.viewing,
             shown: self.shown.clone(),
+            device_plays: self.device_plays,
         };
     }
 }

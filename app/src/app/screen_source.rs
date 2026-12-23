@@ -18,11 +18,9 @@ use super::device_source::Prepared;
 use crate::features::live::logic as live;
 use crate::features::recording::logic::{self as recording, Event, Refusal, ShownName, VideoChoice};
 use crate::features::screen_source::logic::{Change, Event as ScreenEvent, Hold, PORTAL_SIZE, Stage, Target};
-use crate::features::view::ViewSink;
-use crate::features::view::logic::{Shows, Viewed};
 use crate::panels::Panel;
 use crate::services::cast::OpenCast;
-use crate::services::screens::{self, Consumer, WindowState};
+use crate::services::screens::{self, Consumer};
 use record::pipeline::InputMemory;
 
 /// The panel whose Source category chooses the consumer's source.
@@ -403,42 +401,5 @@ impl App {
             }
             Change::Reopened => self.view_changed(consumer),
         }
-    }
-
-    /// Starts or stops **View in preview** on the screen, window or cast `consumer` holds.
-    pub(super) fn view_screen(&mut self, consumer: Consumer, sink: Option<ViewSink>) {
-        let Some(key) = self.screen_hold(consumer).map(|held| held.target.key()) else {
-            return;
-        };
-        self.features
-            .screen_source_io()
-            .view(&mut self.screens, consumer, key.as_ref(), sink);
-    }
-
-    /// What **View in preview** shows of the screen, window or cast `consumer` holds (recording
-    /// FR-015, direct link FR-004): its session's frames, or its minimized or missing state
-    /// (FR-013, FR-013a), and its shown name.
-    pub(super) fn screen_viewed(&self, consumer: Consumer) -> Option<(Viewed, ShownName)> {
-        let held = self.screen_hold(consumer)?;
-        let shows = match held.target.key() {
-            Some(key) => match self.screens.seen(&key) {
-                None => Shows::Missing,
-                Some(seen) if seen.missing => Shows::Missing,
-                Some(seen) if seen.window == WindowState::Minimized => Shows::Minimized,
-                Some(_) => Shows::Video,
-            },
-            None if !self.features.screen_source_ref().portal_open(consumer) => Shows::Missing,
-            None => Shows::Video,
-        };
-        let out = held.video();
-        let viewed = Viewed {
-            number: held.number,
-            width: out.width,
-            height: out.height,
-            fps: out.fps,
-            name: String::new(),
-            shows,
-        };
-        Some((viewed, held.name.clone()))
     }
 }

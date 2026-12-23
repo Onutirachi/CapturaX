@@ -208,6 +208,9 @@ pub enum Note {
     InfoDue,
     /// The video area takes another source (view): its bubbles wait for its own first second.
     NewSource,
+    /// The view tap on the recording's or the live's screen, window or cast is made (`true`) or
+    /// dropped (view): the screen source acts on the one it holds.
+    ViewTap(crate::services::screens::Consumer, bool),
     /// The video area's state message was shown (view): what follows it outside the view (the
     /// audio state, the screens-on rule) is shown again.
     StateShown,

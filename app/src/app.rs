@@ -368,7 +368,7 @@ impl App {
             window_shown,
             preview_plays,
             shown_plays: match self.viewing() {
-                Some(consumer) => self.device_plays(consumer),
+                Some(_) => self.router.facts().view.device_plays,
                 None => playing,
             },
             recording: self.recording().is_recording(),
@@ -451,46 +451,9 @@ impl App {
         self.handle_now(features::screenshot::Event::TakeOutput { output, runs, pipeline }.into());
     }
 
-    /// The recording's and the live's sources as the view reads them (until they move, plan steps
-    /// 8-10): whether each runs, what it holds, and what **View in preview** shows of it.
-    fn view_sources(&self) -> view::logic::Sources {
-        let held = |consumer| view::logic::Held {
-            running: match consumer {
-                ScreenConsumer::Recording => self.recording().is_recording(),
-                ScreenConsumer::Live => self.live().machine.is_live(),
-            },
-            screen: self.screen_hold(consumer).is_some(),
-            device: self.held_device(consumer).map(str::to_string),
-            viewed: self.viewed(consumer),
-        };
-        view::logic::Sources {
-            recording: held(ScreenConsumer::Recording),
-            live: held(ScreenConsumer::Live),
-            recording_continues: self.recording_continues(),
-        }
-    }
-
-    /// What **View in preview** shows of `consumer`'s source: its screen, window or cast, or its
-    /// device.
-    fn viewed(&self, consumer: ScreenConsumer) -> Option<view::logic::Viewed> {
-        if let Some((mut viewed, name)) = self.screen_viewed(consumer) {
-            viewed.name = view::ui::screen_name(&name, &Texts::get(&self.ui.app));
-            return Some(viewed);
-        }
-        self.device_viewed(consumer)
-    }
-
     /// Whose source **View in preview** shows (the view's fact).
     fn viewing(&self) -> Option<ScreenConsumer> {
         self.router.facts().view.viewing
-    }
-
-    /// The viewed source of `consumer` is a device with video.
-    fn device_plays(&self, consumer: ScreenConsumer) -> bool {
-        self.screen_viewed(consumer).is_none()
-            && self
-                .device_viewed(consumer)
-                .is_some_and(|v| v.shows == view::logic::Shows::Video)
     }
 
     /// `consumer`'s **View in preview** / **Back to preview** (recording FR-015, direct link
@@ -503,29 +466,19 @@ impl App {
         }
     }
 
-    /// `consumer`'s source takes the video area (the view decides). The screen taps stay here with
-    /// the screen sessions until they move (plan step 8): the other one's goes, and `consumer`'s is
-    /// made once the video thread takes its session's frames.
+    /// `consumer`'s source takes the video area (the view decides, and tells the screen source its
+    /// screen taps).
     fn start_view(&mut self, consumer: ScreenConsumer) {
-        let before = self.viewing();
-        self.handle_now(view::Event::Start(consumer, self.view_sources()).into());
-        if self.viewing() == Some(consumer) && before != Some(consumer) {
-            if let Some(other) = before {
-                self.view_screen(other, None);
-            }
-            self.view_screen(consumer, Some(view::io::sink(&self.inbox)));
-        }
+        self.handle_now(view::Event::Start(consumer).into());
     }
 
     /// Back to the preview's own device when `consumer`'s source shows: by **Back to preview**,
-    /// and when the recording or the live ends or lets its source go. Its screen tap goes at once,
-    /// before the caller lets the screen go.
+    /// and when the recording or the live ends or lets its source go.
     fn end_view(&mut self, consumer: ScreenConsumer) {
         if self.viewing() != Some(consumer) {
             return;
         }
-        self.view_screen(consumer, None);
-        self.handle_now(view::Event::End(consumer, self.view_sources()).into());
+        self.handle_now(view::Event::End(consumer).into());
     }
 
     /// `consumer`'s source changed its session or what it shows: while it shows, the video area
@@ -534,21 +487,18 @@ impl App {
         if self.viewing() != Some(consumer) {
             return;
         }
-        self.handle_now(view::Event::Changed(consumer, self.view_sources()).into());
-        if self.viewed(consumer).is_some() {
-            self.view_screen(consumer, Some(view::io::sink(&self.inbox)));
-        }
+        self.handle_now(view::Event::Changed(consumer).into());
     }
 
     /// The footers' **View in preview** buttons and the toolbar's viewed source.
     fn show_view(&mut self) {
-        self.handle_now(view::Event::Show(self.view_sources()).into());
+        self.handle_now(view::Event::Show.into());
     }
 
     /// The video area's state message, in the current language: the preview's state, or the
     /// viewed source's.
     fn show_preview_state(&mut self) {
-        self.handle_now(view::Event::ShowState(self.view_sources()).into());
+        self.handle_now(view::Event::ShowState.into());
     }
 
     /// The preview joined a session that was already open (kept by the recording): it gets the

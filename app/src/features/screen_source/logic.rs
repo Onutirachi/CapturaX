@@ -350,6 +350,9 @@ pub enum Event {
     Feed(Consumer),
     /// `consumer`'s pipeline stops taking frames (an Apply): the source stays held.
     Unfeed(Consumer),
+    /// **View in preview** takes (`true`) or lets go of the frames of the source `consumer` holds
+    /// (the view's `ViewTap`).
+    View(Consumer, bool),
     Tick,
 }
 
@@ -408,6 +411,13 @@ pub enum Command {
     Feed { consumer: Consumer, framed: bool },
     /// `consumer`'s source stops feeding its pipeline; it stays held.
     Detach(Consumer),
+    /// The view tap on `consumer`'s session: the hub's screen or window `key`, or (none) the
+    /// portal's stream; made when `on`, else dropped.
+    View {
+        consumer: Consumer,
+        key: Option<screens::Key>,
+        on: bool,
+    },
 }
 
 /// The settings the screen source saves.
@@ -793,6 +803,14 @@ impl Logic for ScreenSource {
             Event::Feed(consumer) => self.feed(consumer, report.probe(consumer)),
             Event::Unfeed(consumer) => match self.holds.get(consumer) {
                 Some(_) => vec![Out::Do(Command::Detach(consumer))],
+                None => Vec::new(),
+            },
+            Event::View(consumer, on) => match self.holds.get(consumer) {
+                Some(hold) => vec![Out::Do(Command::View {
+                    consumer,
+                    key: hold.target.key(),
+                    on,
+                })],
                 None => Vec::new(),
             },
             Event::Tick => self.tick(&report, ctx.now),

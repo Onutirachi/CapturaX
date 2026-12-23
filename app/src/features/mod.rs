@@ -45,7 +45,7 @@ pub struct Shared<'a> {
     /// The window, once open.
     pub window: Option<&'a Arc<Window>>,
     /// The video thread's inbox.
-    pub inbox: &'a Inbox,
+    pub inbox: &'a Arc<Inbox>,
     /// The way into the main loop, for answers that come later.
     pub proxy: &'a Proxy,
     /// The video thread, while the window is open.
@@ -441,13 +441,13 @@ impl Features for Bound<'_> {
                 |command| all.tray_io.run(command, shared),
                 Msg::Tray,
             ),
-            Msg::View(event) => turn.step(
-                &mut all.view,
-                event,
-                ctx,
-                |command| all.view_io.run(command, shared),
-                Msg::View,
-            ),
+            // The recording's and the live's sources, read from the facts and the hubs as the event is
+            // handled.
+            Msg::View(event) => {
+                let sources = view::io::sources(ctx.facts, shared, &all.screen_source_io);
+                let outs = all.view.handle(view::logic::Input { event, sources }, ctx);
+                turn.perform(outs, |command| all.view_io.run(command, shared), Msg::View);
+            }
             Msg::DeviceSource(event) => turn.step(
                 &mut all.device_source,
                 event,

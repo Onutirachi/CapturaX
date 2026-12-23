@@ -633,3 +633,26 @@ fn a_built_pipeline_is_fed_by_the_source_held_and_the_live_s_pages_hear_a_minimi
         })]
     );
 }
+
+#[test]
+fn the_view_tap_is_made_on_the_held_source_only() {
+    let mut run = Run::new();
+    assert!(run.handle(Event::View(Consumer::Live, true)).is_empty());
+    run.hold(Consumer::Live, screen(), 3);
+    assert_eq!(
+        run.handle(Event::View(Consumer::Live, true)),
+        [Out::Do(Command::View {
+            consumer: Consumer::Live,
+            key: screen().key(),
+            on: true
+        })]
+    );
+    assert_eq!(
+        run.handle(Event::View(Consumer::Live, false)),
+        [Out::Do(Command::View {
+            consumer: Consumer::Live,
+            key: screen().key(),
+            on: false
+        })]
+    );
+}

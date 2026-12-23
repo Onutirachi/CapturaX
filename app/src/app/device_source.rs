@@ -20,7 +20,6 @@ use crate::features::device_source::logic::{Change, Hold};
 use crate::features::live::logic as live;
 use crate::features::preview::logic as preview;
 use crate::features::recording::logic::{Event, Refusal, SourceVideo};
-use crate::features::view::logic::{Shows, Viewed};
 use crate::services::screens::Consumer as Who;
 use crate::services::sources::Consumer;
 
@@ -292,33 +291,5 @@ impl App {
             }
             (Who::Live, Change::Missing | Change::Back) => self.view_changed(consumer),
         }
-    }
-
-    /// The device the recording or the live holds.
-    pub(super) fn held_device(&self, consumer: Who) -> Option<&str> {
-        self.device_hold(consumer).map(|held| held.id.as_str())
-    }
-
-    /// What **View in preview** shows of the device the recording or the live holds: its
-    /// session's frames, or its disconnected state while missing (recording FR-013a).
-    pub(super) fn device_viewed(&self, consumer: Who) -> Option<Viewed> {
-        let held = self.device_hold(consumer)?;
-        let number = self.sources.number(&held.id)?;
-        let mode = self.sources.playing(&held.id).map(|(mode, _, _)| mode.clone());
-        let (width, height, fps) = mode.map_or((0, 0, 0), |m| (m.width, m.height, m.fps_f64().round() as u32));
-        Some(Viewed {
-            number,
-            width,
-            height,
-            fps,
-            name: self.router.facts().preview.name(&held.id),
-            shows: if held.missing { Shows::Missing } else { Shows::Video },
-        })
-    }
-
-    /// The video area's line under "Preview hidden" while the recording holds a device (spec #6
-    /// FR-008): "Recording continues".
-    pub(super) fn recording_continues(&self) -> bool {
-        self.device_hold(Who::Recording).is_some() && self.recording().is_recording()
     }
 }

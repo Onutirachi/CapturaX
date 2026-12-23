@@ -72,6 +72,7 @@ impl Run {
         self.facts.view = crate::features::view::logic::Published {
             viewing: shown.is_some().then_some(crate::services::screens::Consumer::Recording),
             shown,
+            device_plays: false,
         };
         match self.handle(Event::Show).as_slice() {
             [Out::Do(Command::Show(info))] => info.clone(),
