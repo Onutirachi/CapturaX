@@ -585,3 +585,30 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `UserEvent::HeldDevice`/`HeldScreen` gone; `start_recording` and `go_live` hand the events.
   1475 passed, 11 ignored (9 new: 4 recording, 3 live, the screen source's reopen, a router test of
   the new notes; the Discard and Lend cases in the source tabs' test); clippy clean. No app run.
+
+## 2026-12-23: step 10, live, commit 4 (T038 4a-4d)
+
+- T038 3b, commit 4, in four commits. (4a, `f460135`) The view: `view::Event::Toggle(consumer)`
+  (the footers' buttons, bound in `features/{recording,live}/ui.rs`), `Swap` and `Swapped`
+  (`Note::LiveSwap` routes `View(Swap)` then `Live(Swap)`; `LiveSwapped` routes `View(Swapped)`);
+  `Event::Start` gone (Toggle starts); `RecordUi`, `StreamUi::View`, `App::toggle_view`,
+  `start_view`, `view_changed`, `Lives::viewed`, `UserEvent::LiveSwap`/`LiveSwapped` gone; Start is
+  bound straight to `recording::Event::StartAsked`. (4b, `790d42e`) The device source and the screen
+  source tell `Note::SourceWaiting(consumer)` when a consumer's wait begins or ends (routed to
+  `Recording`/`Live(SourceWaiting)`); the recording and the live work out "Starting…" (the live: and
+  the port's lock) after each of their events and tell `Command::ShowStarting` when it changed;
+  `LiveChoicesChanged` and `LiveShown` route `live::Event::ShowPending`, which reads the hub's
+  sessions and the portal (`source::read_sessions`, `Live::wants_sessions`) and tells
+  `Command::ShowPending` when it changed; Go live and Apply bound straight to the live; `App`'s
+  `stream_ui` keeps Access only and queues `ShowPending` after it (the password). `Lives`,
+  `show_pending`, `live_choices`, `show_*_starting`, `UserEvent::LiveChoicesChanged` gone;
+  `live::choices_now` private. (4c, `f8d4903`) `panels::running::StatsWake` in each logic (asks when
+  the run begins, at each line due on a tick, and after a rebuild during a live) and
+  `running::stats` in each executor (`Command::Stats(StatsAsk)`, answered `StatsDue`); the tap's
+  drops read in `features::Bound::handle` on a tick (`features::tap_dropped`, `Input.tapdrop`).
+  `App::print_pipeline_stats`, `app/device_source.rs`, `screen_tap_dropped`, `screen_source_ref`
+  and the recording's `Published::status`/`run` gone. (4d, `5afa781`) `source_tabs::Event::CastTab`
+  saves `Edit::SourceCategory` and asks `Command::ShowCastTab` (`ui::show_cast_tab`), answered
+  `CastTabShown { view, window }` (tells `WindowAsked` when the panel opened, then the view as
+  `Viewed`); `App::show_cast_tab` and `UserEvent::CastTab` gone. 1485 passed, 11 ignored (10 new);
+  clippy clean. No app run.

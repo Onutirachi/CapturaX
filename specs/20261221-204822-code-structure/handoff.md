@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-23 (T038 done: commit 4 in four parts) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-23 (T039 done: the access feature) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -33,7 +33,9 @@ and the hubs show read in `features::Bound::handle`), release and hold through n
 swap are their events (3b-3, part 2). Commit 4: the view runs **View in preview**'s buttons and the
 view across an Apply (4a); the recording and the live show "Starting…" (and the port's lock), the
 live its pending changes (4b); each prints its own `[record]`/`[live]` line by its wake (4c); the
-source tabs show the empty token's tab (4d). `App` still runs Access (T039).
+source tabs show the empty token's tab (4d). The twenty-first feature, `access` (T039), has the
+Access category, the link gathering, the router check, the STUN lookup, the 30 s gathering as its
+wake and the settings' Streaming rows; `app/src/app/access.rs` is gone.
 Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 [handoff-history.md](handoff-history.md).
 
@@ -76,6 +78,7 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 10 live, Starting… and the pending changes (T038 4b) | 1481 | 11 |
 | 10 live, the stats lines by their wakes (T038 4c) | 1484 | 11 |
 | 10 live, the empty token's tab (T038 4d) | 1485 | 11 |
+| 10 access (T039) | 1495 | 11 |
 
 Linux after steps 3, 4, 6, 7 and 8: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -89,33 +92,41 @@ to T038 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Done in the last session (2026-12-23)
 
-- T038 3b, commit 4, in four commits. (4a, `f460135`) The view: `view::Event::Toggle(consumer)`
-  (the footers' buttons, bound in `features/{recording,live}/ui.rs`), `Swap` and `Swapped`
-  (`Note::LiveSwap` routes `View(Swap)` then `Live(Swap)`; `LiveSwapped` routes `View(Swapped)`);
-  `Event::Start` gone (Toggle starts); `RecordUi`, `StreamUi::View`, `App::toggle_view`,
-  `start_view`, `view_changed`, `Lives::viewed`, `UserEvent::LiveSwap`/`LiveSwapped` gone; Start is
-  bound straight to `recording::Event::StartAsked`. (4b, `790d42e`) The device source and the screen
-  source tell `Note::SourceWaiting(consumer)` when a consumer's wait begins or ends (routed to
-  `Recording`/`Live(SourceWaiting)`); the recording and the live work out "Starting…" (the live: and
-  the port's lock) after each of their events and tell `Command::ShowStarting` when it changed;
-  `LiveChoicesChanged` and `LiveShown` route `live::Event::ShowPending`, which reads the hub's
-  sessions and the portal (`source::read_sessions`, `Live::wants_sessions`) and tells
-  `Command::ShowPending` when it changed; Go live and Apply bound straight to the live; `App`'s
-  `stream_ui` keeps Access only and queues `ShowPending` after it (the password). `Lives`,
-  `show_pending`, `live_choices`, `show_*_starting`, `UserEvent::LiveChoicesChanged` gone;
-  `live::choices_now` private. (4c, `f8d4903`) `panels::running::StatsWake` in each logic (asks when
-  the run begins, at each line due on a tick, and after a rebuild during a live) and
-  `running::stats` in each executor (`Command::Stats(StatsAsk)`, answered `StatsDue`); the tap's
-  drops read in `features::Bound::handle` on a tick (`features::tap_dropped`, `Input.tapdrop`).
-  `App::print_pipeline_stats`, `app/device_source.rs`, `screen_tap_dropped`, `screen_source_ref`
-  and the recording's `Published::status`/`run` gone. (4d, `5afa781`) `source_tabs::Event::CastTab`
-  saves `Edit::SourceCategory` and asks `Command::ShowCastTab` (`ui::show_cast_tab`), answered
-  `CastTabShown { view, window }` (tells `WindowAsked` when the panel opened, then the view as
-  `Viewed`); `App::show_cast_tab` and `UserEvent::CastTab` gone. 1485 passed, 11 ignored (10 new);
-  clippy clean. No app run.
+- T039, one commit (`refactor: move Access into its own feature`). `app/src/features/access/`:
+  the logic (`Access`: what was found, the lookups, the copy that waits, the live's UPnP switch, the
+  next gathering as its wake; `link_row`, `picked_link`, `public_address_valid` and their tests
+  moved in), the executor (the PC's addresses and the port's holder, `router::check` and the STUN
+  thread, answered `CheckFailed`/`LookupFailed` when no thread starts, the clipboard, the rows) and
+  the interface (Access's own callbacks and the settings' Streaming rows; the live's
+  `category_changed` and `view_changed` tell `access::Event::Shown`). `features::Bound::handle`
+  reads whether Access shows, the live's `bound()` and, when the event gathers
+  (`Access::wants_net`), the PC's side. `LiveBound`, `LiveRouterStarted`, `LiveRouterFound`,
+  `LiveServerClosed` route to Access; `Note::ViewerLimitPicked` to `live::Event::ViewerLimit`
+  (`Command::SetViewerLimit`). Gone: `app/src/app/access.rs`, `App.access`, `StreamUi`,
+  `StreamingRow` in `App`, `open_streaming_settings`, `live_set_viewer_limit`, `live_server_bound`,
+  `live_bound`, `tick_access`, `access_wake`, `UserEvent::StreamUi`/`LiveBound`/`LiveRouterStarted`/
+  `LiveRouterFound`/`LiveServerClosed`/`RouterChecked`/`Stun`, the Streaming `SettingChange`s,
+  `All::live_ref`; the boundary test's list lost `access`. 1495 passed, 11 ignored (10 new); clippy
+  clean. No app run.
 
 ## Decisions
 
+- The agent (T039): the PC's side (addresses, the port's holder) is read in `features::Bound::handle`
+  only for the events that gather (`Access::wants_net`, with the port the event's own edit gives),
+  as the preview's camera access is; whether Access shows and the live's `bound()` are read for
+  every Access event. The logic folds its own edits into a copy of the settings for the rest of the
+  event (a port, an address, IPv4 when IPv6 goes). It names `core::net::Ipv4Addr` (the boundary
+  test denies `std::net`; `core` has no input or output). The settings' Streaming rows are Access's
+  (their changes were only Access's and the live's, which reads them at Go live); Presentation stays
+  in `App`. The viewer limit reaches the server through the live (`Note::ViewerLimitPicked`), whose
+  executor holds it.
+- The agent (T039), accepted differences (FR-001 behavior kept): Access's events reach it as queued
+  messages (same drain); the pending changes follow the password only (before: every Access
+  event; the others change nothing pending, and `ShowPending` shows only a change); the 30 s
+  gathering runs among the features' ticks, after the live's (before: after `App`'s tick); a
+  router check or a lookup with no thread answers as a queued event after the row shown (before:
+  inside the gathering; the row then shows the lookup's failure on `LookupFailed`); the viewer limit
+  reaches the server after its save, through the live, in the same drain (before: at once).
 - The agent (T038, 3b, commit 4): four parts, each its own commit (4a the view, 4b "Starting…" and
   the pending changes, 4c the stats lines, 4d the empty token's tab). "Starting…" is worked out by
   its consumer after each of its events from its machine and the source's wait in the facts; the
@@ -494,13 +505,12 @@ to T038 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Next step
 
-T039: the access feature (`app/src/features/access/`, from `app/src/app/access.rs`: link
-gathering, lookups, the next gather as a wake time, the row; `public_address_valid` a pure function
-of the logic), which empties `StreamUi` and `UserEvent::LiveBound`/`LiveRouterStarted`/
-`LiveRouterFound`/`LiveServerClosed` and `App::tick_access`/`access_wake`. Then T040 (router tests
-and the Linux check of steps 9 and 10, with the card: a recording and a live of the card, a screen,
-a window and the portal; Apply to another source and another size; the empty token's tab; View in
-preview across an Apply; "Starting…" and the port's lock; the pending changes; the `--stats`
-lines). Build, clippy and tests per commit on Windows (workspace: `cargo test --workspace`,
+T040: the router tests and the Linux check of steps 9 and 10 over SSH, with the card: a recording
+and a live of the card, a screen, a window and the portal; Apply to another source and another
+size; the empty token's tab; View in preview across an Apply; "Starting…" and the port's lock; the
+pending changes; the `--stats` lines; Access (the link, Copy, the router check and the lookup, the
+30 s gathering during a live, the viewer limit during a live, the settings' Port, UPnP and Public
+address rows). Then T041 (Quit as a router step) and T042 (the last of `App`). Build, clippy and
+tests per commit on Windows (workspace: `cargo test --workspace`,
 `cargo clippy --workspace --all-targets -- -D warnings`). The card stays in the Linux PC (the
 regression pass later keeps its order: Linux half first, then the card moves once to Windows).

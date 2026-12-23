@@ -193,9 +193,10 @@ the boundary test passes with a shorter `App` field list after each task.
   password, pending, sleep counters (`wall` from `Ctx`), panel caches; publishes that it runs and
   its source;
   results: handoff history, 2026-12-23 T038 (each commit), and handoff.md
-- [ ] T039 [P] [US2] `access` in `app/src/features/access/`: `app/src/app/access.rs`; link
+- [x] T039 [P] [US2] `access` in `app/src/features/access/`: `app/src/app/access.rs`; link
   gathering, lookups, next gather as a wake time, the row; `public_address_valid` binds a pure
-  function of the logic
+  function of the logic;
+  results: handoff history, 2026-12-23 T039, and handoff.md
 - [ ] T040 Linux check over SSH (as T015)
 
 ### Step 11: the router alone
