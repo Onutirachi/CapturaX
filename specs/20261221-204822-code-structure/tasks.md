@@ -187,11 +187,12 @@ the boundary test passes with a shorter `App` field list after each task.
 - [x] T037 [US3] One recorder/live shape: one event loop, one `Running` struct and one stats
   printer shared by recording and live (R2), in `app/src/stats.rs` or `app/src/panels/`;
   results: handoff history, 2026-12-23 T037
-- [ ] T038 [US2] `live` in `app/src/features/live/`: the `Live` machine from `app/src/live.rs`,
+- [x] T038 [US2] `live` in `app/src/features/live/`: the `Live` machine from `app/src/live.rs`,
   `app/src/stream_panel.rs` on the shared panel code, `app/src/app/streamer.rs`,
   `app/src/app/stream_rows.rs`, `app/src/router.rs`, `bind_stream`; port, stopping parts, mixed,
   password, pending, sleep counters (`wall` from `Ctx`), panel caches; publishes that it runs and
-  its source
+  its source;
+  results: handoff history, 2026-12-23 T038 (each commit), and handoff.md
 - [ ] T039 [P] [US2] `access` in `app/src/features/access/`: `app/src/app/access.rs`; link
   gathering, lookups, next gather as a wake time, the row; `public_address_valid` binds a pure
   function of the logic

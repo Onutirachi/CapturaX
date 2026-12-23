@@ -559,3 +559,29 @@ Finished sessions moved out of [handoff.md](handoff.md).
   back to Start and Go live, which find it held and ready. 1466 passed, 11 ignored (3 new: the
   device's and the screen's hold, and a router test of a device that plays at once); clippy clean.
   No app run.
+
+## 2026-12-23: step 10, live, the choice in the consumers (T038 3b-3, part 2)
+
+- T038 3b, commit 3, part 2 (`ff7ec70`): the choice in the consumers. `app/src/panels/source.rs` holds what
+  both share: `Found` (the screens, the windows when one is picked, the portal, the source hub's
+  sessions with whether the live holds each alone, the consumer's screen session alone and
+  missing), read by `source::read` in `features::Bound::handle` for the events a logic's
+  `wants_found` names; `Prepared`, `waiting`, `record_device`, `live_device`, `live_device_native`,
+  `prepare_screen` (with `asked`, the repicked cast, the lent stream, the empty token as
+  `NoToken::ShowTab`/`Nothing`, the live's reopen through `Hold::reapply`) and the guarded
+  releases, all telling notes. New notes: `ReleaseSources`, `ReleaseDevice` (View End, then the
+  device), `ReleaseScreen { hand_back }` (View End, the screen, then `SourceTabs(Return)` or the new
+  `Discard`), `HoldDevice`, `LendCast` (the new `source_tabs::Event::Lend`, which takes and lends the
+  tab's stream; `Taken` and `Io::take`'s `pub` gone), `HoldScreen`, `ReopenScreen` (the new
+  `screen_source::Event::Reopen` → `Command::Reopen`, answered `Held`), `CastTabAsked` (to `App`'s
+  `show_cast_tab`), `SourceChanged` (`View(Changed)`), `LiveSwapped` (to `App`, the view after an
+  Apply); `LiveSwap` routes `App` (notes the view) then `live::Event::Swap`. The recording: `Input
+  { event, found }`; `StartAsked`, `KeyPressed`, `HeldDevice(Change)`, `HeldScreen(Change)`
+  (`Begin` became the method `begin`), `Command::InputRange`. The live: `Input.found`; `GoAsked`,
+  `ApplyAsked`, `Swap`, `HeldDevice`, `HeldScreen` (`Go` and `Swapped` now its own), `lower` and
+  `from` fields, `Command::InputRange`, `choices_now` (shared with `App::live_choices` for the
+  pending changes). `App`: the choice, the prepare paths, the held changes, `Lives::lower`/`from`,
+  `release_*`, `take_panel_cast`, `panel_cast_open`, `previews_device`,
+  `UserEvent::HeldDevice`/`HeldScreen` gone; `start_recording` and `go_live` hand the events.
+  1475 passed, 11 ignored (9 new: 4 recording, 3 live, the screen source's reopen, a router test of
+  the new notes; the Discard and Lend cases in the source tabs' test); clippy clean. No app run.
