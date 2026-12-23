@@ -14,7 +14,7 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, backdrop, bubbles, device_source, hotkeys, inputs, notices, power, preview, preview_audio,
+    appearance, backdrop, bubbles, device_source, hotkeys, inputs, notices, power, preview, preview_audio, recording,
     screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
 };
 
@@ -139,6 +139,9 @@ pub struct Facts {
     /// The panels' portal sources: the card's name and size, whether the tab holds an open stream
     /// (source tabs; read by `App` until the recording's and the live's panels move).
     pub source_tabs: source_tabs::logic::Casts,
+    /// Where the recording is, its footer values, whether the app may quit, and the encoder table
+    /// (recording; read by `App` until the live and the Record panel move).
+    pub recording: recording::logic::Published,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -243,6 +246,17 @@ pub enum Note {
     /// A panel's portal source was restored, or its size is now known (source tabs): its Devices
     /// tab and Quality show it again.
     PanelCastChanged(crate::panels::Panel),
+    /// The recording built its recorder (recording): its sources attach.
+    RecordingBuilt,
+    /// The recording lets its sources go (recording): the end of stream, the recorder dropped or the
+    /// file removed waits for their release.
+    RecordingReleasing,
+    /// A recording began, or ended (recording): what shows it outside the Record panel follows.
+    RecordingChanged(bool),
+    /// The encoder table changed (recording): Codec shows it again.
+    EncodersChanged,
+    /// The window is asked to show (recording: the tray's Record when idle opens the panel).
+    WindowAsked,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -265,6 +279,7 @@ pub enum Msg {
     Power(power::Event),
     Preview(preview::Event),
     PreviewAudio(preview_audio::Event),
+    Recording(recording::Event),
     ScreenSource(screen_source::Event),
     Screenshot(screenshot::Event),
     SettingsPanel(settings_panel::Event),
@@ -388,5 +403,11 @@ impl From<sounds::Event> for Msg {
 impl From<source_tabs::Event> for Msg {
     fn from(event: source_tabs::Event) -> Self {
         Self::SourceTabs(event)
+    }
+}
+
+impl From<recording::Event> for Msg {
+    fn from(event: recording::Event) -> Self {
+        Self::Recording(event)
     }
 }

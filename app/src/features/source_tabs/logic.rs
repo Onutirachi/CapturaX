@@ -31,10 +31,10 @@ use platform::capture::Thumbnail;
 use platform::capture::Window;
 
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
+use crate::features::recording::logic::ShownName;
 use crate::features::screen_source::logic::CastNews;
 use crate::panels::Panel;
 use crate::panels::cards::{self, ScreenCard, SourceTab, WindowCard};
-use crate::recording::ShownName;
 use crate::services::screens::Consumer;
 
 /// How often the shown tab's list is read again (FR-009).

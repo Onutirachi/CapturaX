@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn a_screen_offers_native_then_the_steps_below_it() {
-        let name = crate::recording::ShownName::Given("27G2G4".into());
+        let name = crate::features::recording::logic::ShownName::Given("27G2G4".into());
         let screen = |height, fps| QualitySource::Screen {
             name: name.clone(),
             width: height * 16 / 9,

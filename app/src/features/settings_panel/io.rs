@@ -16,7 +16,7 @@ use crate::ui::Prefs;
 pub fn path(folder: Folder, setting: &str) -> PathBuf {
     match folder {
         Folder::Screenshots => crate::features::screenshot::io::folder(setting),
-        Folder::Recordings => crate::recording::folder(setting),
+        Folder::Recordings => crate::features::recording::io::folder(setting),
     }
 }
 

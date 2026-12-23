@@ -291,7 +291,7 @@ impl Io {
             source,
             width,
             height,
-            crate::recording::FALLBACK_FPS,
+            crate::features::recording::logic::FALLBACK_FPS,
             number,
             move |event| {
                 let _ = events.send_event(Msg::SourceTabs(Event::Shot { panel, number, event }));
@@ -344,7 +344,7 @@ impl Io {
                             cast.height
                         );
                         let news = CastNews::Started {
-                            name: crate::recording::cast_name(cast.kind, &cast.name),
+                            name: crate::features::recording::logic::cast_name(cast.kind, &cast.name),
                             window: cast.kind == CastKind::Window,
                             size: (cast.width, cast.height),
                             token,
@@ -394,7 +394,7 @@ impl Io {
     /// ([`Event::HandedBack`] with what this returns).
     pub fn hand_back(&mut self, panel: Panel, open: OpenCast) -> Stream {
         let stream = Stream {
-            name: crate::recording::cast_name(open.stream.kind, &open.stream.name),
+            name: crate::features::recording::logic::cast_name(open.stream.kind, &open.stream.name),
             window: open.stream.kind == CastKind::Window,
             size: (open.stream.width, open.stream.height),
         };

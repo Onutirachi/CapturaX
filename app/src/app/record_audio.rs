@@ -233,7 +233,7 @@ impl App {
     }
 
     pub(super) fn record_audio_ui(&mut self, ui: AudioUi) {
-        let idle = self.recordings.machine.is_idle();
+        let idle = self.recording().is_idle();
         match ui {
             AudioUi::System(on) if idle => self.edit_audio(|r| r.system = on),
             AudioUi::SystemVolume(volume) => self.set_system_volume(volume.min(100)),
@@ -370,11 +370,11 @@ impl App {
     /// Saves System's volume and, while it is recorded, sends it to the recorder (FR-022).
     fn set_system_volume(&mut self, volume: u8) {
         self.edit_audio(|r| r.system_volume = volume);
-        let Some(running) = &self.recordings.running else {
+        let Some(recorder) = self.features.recording_ref().recorder() else {
             return;
         };
-        if let Some(track) = crate::recording::system_index(&self.recording_settings().recording) {
-            running.recorder.set_volume(track, f32::from(volume) / 100.0);
+        if let Some(track) = crate::features::recording::logic::system_index(&self.recording_settings().recording) {
+            recorder.set_volume(track, f32::from(volume) / 100.0);
         }
     }
 
@@ -385,11 +385,13 @@ impl App {
                 source.volume = volume;
             }
         });
-        let Some(running) = &self.recordings.running else {
+        let Some(recorder) = self.features.recording_ref().recorder() else {
             return;
         };
-        if let Some(track) = crate::recording::recorded_index(&self.recording_settings().recording, index) {
-            running.recorder.set_volume(track, f32::from(volume) / 100.0);
+        if let Some(track) =
+            crate::features::recording::logic::recorded_index(&self.recording_settings().recording, index)
+        {
+            recorder.set_volume(track, f32::from(volume) / 100.0);
         }
     }
 }

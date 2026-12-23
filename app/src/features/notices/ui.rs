@@ -115,8 +115,8 @@ fn live_refusal_text(texts: &Texts<'_>, refusal: &crate::live::Refusal, port: u1
 
 /// "Recording saved: <file>", then " · " and the reason when it ended by itself, then " · Source
 /// missing for 2 min 10 s" when it was (FR-013a, FR-032).
-fn saved_text(texts: &Texts<'_>, saved: &crate::recording::Saved) -> SharedString {
-    use crate::recording::Reason as R;
+fn saved_text(texts: &Texts<'_>, saved: &crate::features::recording::logic::Saved) -> SharedString {
+    use crate::features::recording::logic::Reason as R;
     let file = saved
         .path
         .file_name()
@@ -131,15 +131,15 @@ fn saved_text(texts: &Texts<'_>, saved: &crate::recording::Saved) -> SharedStrin
         R::User | R::Quit | R::Error => texts.get_recording_error(),
     }));
     if !saved.missing.is_zero() {
-        let time = crate::recording::missing_text(saved.missing);
+        let time = crate::features::recording::logic::missing_text(saved.missing);
         parts.push(texts.invoke_recording_source_missing(time.into()));
     }
     parts.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(" · ").into()
 }
 
 /// Why Start was refused (recording edge cases).
-fn refusal_text(texts: &Texts<'_>, refusal: &crate::recording::Refusal) -> SharedString {
-    use crate::recording::Refusal as R;
+fn refusal_text(texts: &Texts<'_>, refusal: &crate::features::recording::logic::Refusal) -> SharedString {
+    use crate::features::recording::logic::Refusal as R;
     match refusal {
         R::FolderNotCreatable(folder) => {
             texts.invoke_recording_folder_not_creatable(folder.display().to_string().into())

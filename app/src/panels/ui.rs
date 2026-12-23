@@ -8,7 +8,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use super::DeviceRow;
 use super::audio::AudioRows;
 use super::quality::QualitySource;
-use crate::recording::ShownName;
+use crate::features::recording::logic::ShownName;
 use crate::ui::{AudioSheetRow, MenuItem, RecordAudioSource, RecordDevice, Texts};
 
 /// Binds the callbacks the Record and Stream panels share on the panel's global (`Record` or

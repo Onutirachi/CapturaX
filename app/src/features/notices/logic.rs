@@ -227,9 +227,9 @@ pub enum EventNotice {
     Failed(Reason),
     /// Recording FR-032: the file is saved, with why it ended by itself and how long its source
     /// was missing.
-    RecordingSaved(crate::recording::Saved),
+    RecordingSaved(crate::features::recording::logic::Saved),
     /// Recording edge cases: Start was refused.
-    RecordingRefused(crate::recording::Refusal),
+    RecordingRefused(crate::features::recording::logic::Refusal),
     /// The recording's pipeline did not start (FR-025 edge case).
     RecordingNotStarted(record::pipeline::RecordError),
     /// The recording screenshot's key while nothing records (FR-036).
@@ -311,7 +311,7 @@ impl EventNotice {
             Self::RecordingSaved(saved) => Some(NoticeAction::Show(saved.path.clone())),
             // Where a start that did not record is fixed (FR-035b).
             Self::RecordingRefused(refusal) => {
-                use crate::recording::Refusal as R;
+                use crate::features::recording::logic::Refusal as R;
                 match refusal {
                     R::FolderNotCreatable(_) | R::LowSpace(_) => Some(NoticeAction::RecordingFolder),
                     R::NoSource => Some(NoticeAction::RecordSource),
@@ -446,7 +446,7 @@ mod tests {
         }
         // Recordings: saved plainly, ended by itself or with a missing source, refused.
         let saved = |reason, missing| {
-            EventNotice::RecordingSaved(crate::recording::Saved {
+            EventNotice::RecordingSaved(crate::features::recording::logic::Saved {
                 path: PathBuf::from("D:/Videos/CapturaX/CapturaX 2026-12-02 10-00-00.mp4"),
                 reason,
                 missing: std::time::Duration::from_secs(missing),
@@ -458,13 +458,13 @@ mod tests {
         assert_eq!(saved(None, 0).kind(), "recording-saved");
         assert_eq!(saved(None, 0).action(), show);
         assert_eq!(
-            saved(Some(crate::recording::Reason::DiskFull), 0).kind(),
+            saved(Some(crate::features::recording::logic::Reason::DiskFull), 0).kind(),
             "recording-ended"
         );
         assert_eq!(saved(None, 3).kind(), "recording-ended");
         assert_eq!(saved(None, 3).action(), show);
         // A start that did not record: the button leads to the fix (FR-035b).
-        use crate::recording::Refusal;
+        use crate::features::recording::logic::Refusal;
         let folder = || PathBuf::from("Z:/Rec");
         let refusals = [
             (

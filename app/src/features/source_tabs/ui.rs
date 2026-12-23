@@ -10,9 +10,9 @@ use platform::screencast::ScreenCast;
 use slint::{ComponentHandle, Global};
 
 use super::logic::{Cards, CastCard, PanelCards, View};
+use crate::features::recording::logic::ShownName;
 use crate::panels::Panel;
 use crate::panels::cards::{self, ScreenCard, SourceTab, WindowCard};
-use crate::recording::ShownName;
 use crate::ui::{AppWindow, Record, RecordCard, RecordCast, RecordCategory, Stream, StreamCategory};
 
 /// The card's measures (source-cards.slint), logical pixels: the app icon on the name line and in

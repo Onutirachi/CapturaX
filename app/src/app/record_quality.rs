@@ -8,10 +8,10 @@
 use slint::Global;
 
 use super::App;
+use crate::features::recording::logic::{self as recording, ShownName, VideoChoice};
 use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
 use crate::panels::{self, Panel};
 use crate::record_panel::{self, SourceQuality};
-use crate::recording::{self, ShownName, VideoChoice};
 use crate::ui::{MenuItem, Record, RecordCategory, RecordQuality, Texts};
 
 impl App {
@@ -118,7 +118,7 @@ impl App {
     /// The rows for the source the recording would take now (`recording::video_choice`).
     fn quality_rows(&self) -> QualityRows {
         let settings = self.recording_settings();
-        let table = self.recordings.encoders.table();
+        let table = self.recording().table.clone();
         let portal = settings.recording.source == settings::RecordSource::Screen
             && platform::screencast::ScreenCast::available();
         let screens = platform::capture::screens();
@@ -190,7 +190,7 @@ impl App {
         let Some(rows) = self.record_quality.clone() else {
             return;
         };
-        if self.recordings.machine.is_idle() {
+        if self.recording().is_idle() {
             self.apply_quality(&rows, ui);
         }
         // A refused or changed choice: the rows again (a select marks the row picked itself).

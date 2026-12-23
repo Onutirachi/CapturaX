@@ -19,8 +19,8 @@ use super::device_source::Prepared;
 use super::{App, UserEvent};
 use crate::features::inputs::TapId;
 use crate::features::notices::EventNotice;
+use crate::features::recording::logic::{self as recording, SourceVideo, VideoChoice};
 use crate::live::{self, Command, Event, GoFrom, StopFrom};
-use crate::recording::{self, SourceVideo, VideoChoice};
 use crate::router;
 use crate::services::screens::Consumer as ScreenConsumer;
 use crate::stats::{LiveClock, LiveSample, RecordPlan};
@@ -622,7 +622,7 @@ impl App {
         let (Some(video), Some((_, server))) = (self.lives.video, &self.lives.server) else {
             return Some(Event::SourceError("no source".into()));
         };
-        let Some(encoder) = self.recordings.encoders.live() else {
+        let Some(encoder) = self.recording().live_encoder else {
             log::warn!("live: no H.264 encoder");
             return Some(Event::EncoderFailed);
         };
@@ -689,9 +689,8 @@ impl App {
         match error {
             RecordError::EncoderFailed => {
                 log::warn!("live: {element} left out for this run");
-                self.recordings.encoders.mark_failed(element);
                 // The Record panel's Codec shows the format's next encoder.
-                self.show_record_quality();
+                self.recording_event(crate::features::recording::Event::EncoderFailed(element));
                 Event::EncoderFailed
             }
             other => Event::SourceError(other.to_string()),
@@ -868,7 +867,7 @@ impl App {
         Prefs::get(&self.ui.app).set_streaming_port_locked(starting || !machine.is_idle());
         let status = machine.status(Instant::now());
         if let Some(status) = status {
-            stream.set_elapsed(crate::recording::elapsed_text(status.elapsed).into());
+            stream.set_elapsed(crate::features::recording::logic::elapsed_text(status.elapsed).into());
             stream.set_viewers(i32::try_from(status.viewers).unwrap_or(i32::MAX));
         }
         // The bubble shows only during a live (FR-038).

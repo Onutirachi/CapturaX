@@ -89,6 +89,14 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
         "capture::Rgba",
         "an image's size and pixels, read on a worker and handed in",
     ),
+    (
+        "screencast::CastKind",
+        "what a portal source is (a monitor, a window): an enum, named by the recording's rules",
+    ),
+    (
+        "audio::SYSTEM_IN_PARTS",
+        "a constant: whether this system captures System in parts (process loopback), read by the plan rules",
+    ),
 ];
 
 /// The fields `App` may hold. The router's own (the window, the video thread, the shared services,

@@ -22,11 +22,11 @@ use crate::features::hotkeys;
 use crate::features::inputs::TapId;
 use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
+use crate::features::recording::logic::{self as recording, Recorded};
 use crate::features::window::{self, logic::Action, logic::Showing};
 use crate::features::{backdrop, bubbles, preview_audio, view};
 use crate::panels::{self, Panel};
 use crate::present_log::{self, Event as LogEvent};
-use crate::recording::{self, Recorded};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, Prefs, Record, RecordCategory, Stream, StreamCategory, Texts, Ui};
@@ -123,8 +123,6 @@ pub enum UserEvent {
     /// A panel's portal source was restored, or its size is now known (the source tabs'
     /// `PanelCastChanged`).
     PanelCastChanged(Panel),
-    /// The encoders the probe validated (recording research R4).
-    Encoders(Vec<record::encoders::Encoder>),
     /// An event of a screen session with this number: the recording's or the live's (recording T040,
     /// direct link T046).
     Screen {
@@ -137,17 +135,14 @@ pub enum UserEvent {
         serial: u64,
         event: crate::services::cast::Handed<platform::screencast::CastEvent>,
     },
-    /// An event of the recorder with this number.
-    Recorder {
-        serial: u64,
-        event: record::pipeline::RecordEvent,
-    },
-    /// The copy into a plain MP4 with this number ended (recording FR-028).
-    Copied {
-        serial: u64,
-        saved: crate::recording::Saved,
-        result: Result<(), record::pipeline::RecordError>,
-    },
+    /// The recording built its recorder: its sources attach (until the live moves).
+    RecordingBuilt,
+    /// The recording lets its sources go: released, then `Released` told (until the live moves).
+    RecordingReleasing,
+    /// A recording began or ended: what shows it outside the Record panel follows.
+    RecordingChanged(bool),
+    /// The encoder table changed: Codec shows it again (until the Record panel moves).
+    EncodersChanged,
     /// The Stream panel's Go live and Stop (direct link FR-004).
     StreamUi(StreamUi),
     /// An event of the live's server with this number.
@@ -198,8 +193,6 @@ pub enum UserEvent {
 #[derive(Debug, Clone)]
 pub enum SettingChange {
     Presentation(settings::Presentation),
-    /// The recording bubble's display, chosen from its menu.
-    RecordingDisplay(settings::RecordingDisplay),
     /// The live bubble's display (direct link FR-038).
     LiveDisplay(settings::LiveDisplay),
     /// The Record panel's category, opened next time (recording FR-002).
@@ -306,14 +299,7 @@ impl App {
             })
         });
         let overlay = store.get().overlay;
-        ui.app.set_recording_display(recording::bubble_index(overlay.recording));
         ui.app.set_live_display(crate::live::bubble_index(overlay.live));
-        let on = send.clone();
-        ui.app.on_recording_display_changed(move |index| {
-            on(UserEvent::Setting(SettingChange::RecordingDisplay(
-                recording::bubble_display(index),
-            )));
-        });
         let on = send.clone();
         ui.app.on_live_display_changed(move |index| {
             on(UserEvent::Setting(SettingChange::LiveDisplay(
@@ -335,6 +321,7 @@ impl App {
         bubbles::ui::bind(&ui.app, &sender, &settings);
         backdrop::ui::bind(&ui.app, &sender, &settings);
         preview_audio::ui::bind(&ui.app, &sender, &settings);
+        features::recording::ui::bind(&ui.app, &sender, &settings);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -389,16 +376,14 @@ impl App {
     /// The tray's icon and its Record and Live items, and the taskbar button's icon, follow what
     /// runs (recording FR-037, FR-038; direct link FR-037): told to the tray.
     fn show_activity(&mut self) {
-        let activity = Activity::new(self.recordings.machine.is_recording(), self.lives.machine.is_live());
+        let activity = Activity::new(self.recording().is_recording(), self.lives.machine.is_live());
         self.router.queue(features::tray::Event::Activity(activity).into());
     }
 
-    /// The main loop's tick: the recording's and the live's footers and the screens-on rule. The
+    /// The main loop's tick: the live's footer and the screens-on rule. The
     /// preview and the preview audio have their own wakes.
     fn tick(&mut self, now: Instant) {
         self.tick_at = now + TICK;
-        // The footer's time and size; a quit gives up waiting for the file (recording T020).
-        self.recording_event(crate::recording::Event::Tick);
         // The live's footer time (direct link T026).
         self.live_event(crate::live::Event::Tick);
         self.update_power();
@@ -420,7 +405,7 @@ impl App {
                 Some(consumer) => self.device_plays(consumer),
                 None => playing,
             },
-            recording: self.recordings.machine.is_recording(),
+            recording: self.recording().is_recording(),
             live: self.lives.machine.is_live(),
         };
         self.router.queue(features::power::Event::Seen(seen).into());
@@ -471,7 +456,7 @@ impl App {
     /// A device picked in the Devices tab: saved as the recording's source (FR-007, FR-014),
     /// refused while recording (FR-004).
     fn pick_record_device(&mut self, index: usize) {
-        if !self.recordings.machine.is_idle() {
+        if !self.recording().is_idle() {
             return;
         }
         let Some(id) = self
@@ -543,8 +528,8 @@ impl App {
     fn request_output_screenshot(&mut self, output: ScreenConsumer) {
         let (runs, recorder) = match output {
             ScreenConsumer::Recording => (
-                self.recordings.machine.is_recording(),
-                self.recordings.running.as_ref().map(|running| &running.recorder),
+                self.recording().is_recording(),
+                self.features.recording_ref().recorder(),
             ),
             ScreenConsumer::Live => (self.lives.machine.is_live(), self.lives.recorder()),
         };
@@ -563,7 +548,7 @@ impl App {
     fn view_sources(&self) -> view::logic::Sources {
         let held = |consumer| view::logic::Held {
             running: match consumer {
-                ScreenConsumer::Recording => self.recordings.machine.is_recording(),
+                ScreenConsumer::Recording => self.recording().is_recording(),
                 ScreenConsumer::Live => self.lives.machine.is_live(),
             },
             screen: self.screen_hold(consumer).is_some(),
@@ -751,7 +736,7 @@ impl App {
             device,
             event,
             plays,
-            recording: self.recordings.machine.is_recording(),
+            recording: self.recording().is_recording(),
             preview,
         };
         self.handle_now(session.into());
@@ -868,7 +853,7 @@ impl App {
         ) {
             Ok(video) => {
                 // Once per run, with the presenting GPU's vendor (recording research R4).
-                self.probe_encoders(video.vendor());
+                self.handle_now(crate::features::recording::Event::Probe(video.vendor()).into());
                 self.video = Some(video);
             }
             Err(err) => {
@@ -1213,10 +1198,6 @@ impl App {
                     self.store.update(|s| s.preview.presentation = presentation);
                     self.inbox.set_presentation(presentation);
                 }
-                SettingChange::RecordingDisplay(display) => {
-                    self.store.update(|s| s.overlay.recording = display);
-                    self.show_recording();
-                }
                 SettingChange::LiveDisplay(display) => {
                     self.store.update(|s| s.overlay.live = display);
                     self.show_live();
@@ -1236,7 +1217,7 @@ impl App {
             UserEvent::Tray(TrayEvent::Quit) => self.quit(),
             // Idle: the window with the Record panel; recording: stop (FR-037).
             UserEvent::Tray(TrayEvent::Record) => {
-                self.recording_event(crate::recording::Event::Stop(crate::recording::StopFrom::Tray));
+                self.recording_event(recording::Event::Stop(recording::StopFrom::Tray));
             }
             // Not live: the window with the Stream panel; live: stop (direct link FR-037).
             UserEvent::Tray(TrayEvent::Live) => {
@@ -1249,8 +1230,10 @@ impl App {
             UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
             UserEvent::SourcePicked(panel, pick) => self.source_picked(panel, pick),
             UserEvent::PanelCastChanged(panel) => self.show_devices(panel),
-            UserEvent::Encoders(validated) => self.encoders_ready(validated),
-            UserEvent::Recorder { serial, event } => self.recorder_event(serial, event),
+            UserEvent::RecordingBuilt => self.attach_sources(),
+            UserEvent::RecordingReleasing => self.recording_releasing(),
+            UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
+            UserEvent::EncodersChanged => self.show_record_quality(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveServer { serial, event } => self.live_server_event(serial, event),
             UserEvent::LiveRecorder { serial, event } => self.live_recorder_event(serial, event),
@@ -1264,7 +1247,6 @@ impl App {
                     self.cast_news(serial, event);
                 }
             }
-            UserEvent::Copied { serial, saved, result } => self.copied(serial, saved, result),
             UserEvent::Session { session, event } => self.session_event(session, event),
             UserEvent::HeldDevice { consumer, change } => self.held_device_changed(consumer, change),
             UserEvent::HeldScreen { consumer, change } => self.held_screen_changed(consumer, change),
@@ -1462,10 +1444,8 @@ impl ApplicationHandler<Msg> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // The recording or the live asked to show the window with its panel (recording T020,
-        // direct link T026).
-        let recording_panel = std::mem::take(&mut self.recordings.show_window);
-        if std::mem::take(&mut self.lives.show_window) || recording_panel {
+        // The live asked to show the window with its panel (direct link T026).
+        if std::mem::take(&mut self.lives.show_window) {
             self.show_window(event_loop);
         }
         // Keep Slint timers and animations running between video frames, so they do not step at
@@ -1488,22 +1468,6 @@ impl ApplicationHandler<Msg> for App {
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
         // Start's "Starting…" (FR-003).
         self.show_record_starting();
-        // A start with no first frame fails at its limit (FR-028).
-        if let Some(at) = self.recordings.machine.start_by() {
-            if now >= at {
-                self.recording_event(crate::recording::Event::Tick);
-            } else {
-                wake = Some(wake.map_or(at, |w| w.min(at)));
-            }
-        }
-        // A quit waiting for the recording's file gives up at its limit (recording T020).
-        if let Some(at) = self.recordings.machine.quit_by() {
-            if now >= at {
-                self.recording_event(crate::recording::Event::Tick);
-            } else {
-                wake = Some(wake.map_or(at, |w| w.min(at)));
-            }
-        }
         // The `[record]` line (recording T032).
         if let Some(at) = self.print_record_stats(now) {
             wake = Some(wake.map_or(at, |w| w.min(at)));
@@ -1533,7 +1497,7 @@ impl ApplicationHandler<Msg> for App {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         // Quit once the recording's file is finished and the live has ended.
-        if self.recordings.quit && self.lives.quit {
+        if self.recording().quit && self.lives.quit {
             event_loop.exit();
             return;
         }
@@ -1549,7 +1513,8 @@ impl ApplicationHandler<Msg> for App {
         self.dispatch(event_loop, features::power::Event::Exiting.into());
         // The preview's session closes and the device monitor stops.
         self.dispatch(event_loop, preview::Event::Exiting.into());
-        self.drop_recordings();
+        // A recorder still running keeps what it wrote; the copies under way are cancelled.
+        self.dispatch(event_loop, recording::Event::Exiting.into());
         self.drop_lives();
         // The panels' portal sessions close.
         self.dispatch(event_loop, features::source_tabs::Event::Exiting.into());

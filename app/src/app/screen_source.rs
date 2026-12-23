@@ -15,12 +15,12 @@ use std::time::Instant;
 
 use super::App;
 use super::device_source::Prepared;
+use crate::features::recording::logic::{self as recording, Event, Refusal, ShownName, VideoChoice};
 use crate::features::screen_source::logic::{Change, Event as ScreenEvent, Hold, PORTAL_SIZE, Stage, Target};
 use crate::features::view::ViewSink;
 use crate::features::view::logic::{Shows, Viewed};
 use crate::live;
 use crate::panels::Panel;
-use crate::recording::{self, Event, Refusal, ShownName, VideoChoice};
 use crate::services::cast::OpenCast;
 use crate::services::screens::{self, Consumer, WindowState};
 use record::pipeline::InputMemory;
@@ -85,7 +85,7 @@ impl App {
     /// Whether the recording or the live runs (or ends): a source lost while idle is only let go.
     fn screen_runs(&self, consumer: Consumer) -> bool {
         match consumer {
-            Consumer::Recording => !self.recordings.machine.is_idle(),
+            Consumer::Recording => !self.recording().is_idle(),
             Consumer::Live => !self.lives.machine.is_idle(),
         }
     }
@@ -301,7 +301,7 @@ impl App {
     /// pages (FR-007).
     pub(super) fn attach_screen(&mut self, consumer: Consumer) {
         let built = match consumer {
-            Consumer::Recording => self.recordings.running.is_some(),
+            Consumer::Recording => self.features.recording_ref().recorder().is_some(),
             Consumer::Live => self.live_recorder().is_some(),
         };
         if !built {
@@ -315,7 +315,7 @@ impl App {
             return;
         };
         let recorder = match consumer {
-            Consumer::Recording => self.recordings.running.as_ref().map(|running| &running.recorder),
+            Consumer::Recording => self.features.recording_ref().recorder(),
             Consumer::Live => self.lives.recorder(),
         };
         if let Some(recorder) = recorder {
@@ -429,7 +429,7 @@ impl App {
                 self.view_changed(consumer);
             }
             Change::Back => {
-                if consumer == Consumer::Recording && self.recordings.machine.is_recording() {
+                if consumer == Consumer::Recording && self.recording().is_recording() {
                     self.recording_event(Event::SourceBack);
                 }
                 self.view_changed(consumer);

@@ -367,7 +367,7 @@ impl RecordClock {
         format!(
             "[record] t={} src={} enc={} {}x{}@{} kbps={} pushed={} repeated={repeated} \
              tapdrop={tapdrop} queue={} size={}MB audio={}",
-            crate::recording::elapsed_text(sample.elapsed),
+            crate::features::recording::logic::elapsed_text(sample.elapsed),
             plan.src,
             plan.enc,
             plan.width,
@@ -452,7 +452,7 @@ impl LiveClock {
         format!(
             "[live] t={} src={} enc={} {}x{}@{} kbps={} pushed={} repeated={repeated} \
              tapdrop={tapdrop} queue={} chunks={chunks} out={mbps:.1}Mbps viewers={} skips={skips} audio={}",
-            crate::recording::elapsed_text(sample.elapsed),
+            crate::features::recording::logic::elapsed_text(sample.elapsed),
             plan.src,
             plan.enc,
             plan.width,

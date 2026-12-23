@@ -28,11 +28,11 @@ use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, Track, Tracks};
 
 /// A start without the first key chunk served fails at [`START_LIMIT`] with **Try again**
 /// (FR-033); a pipeline built by an Apply that serves none by then ends the live.
-pub use crate::recording::START_LIMIT;
-use crate::recording::{Recorded, SourceVideo};
+pub use crate::features::recording::logic::START_LIMIT;
+use crate::features::recording::logic::{Recorded, SourceVideo};
 
 /// Tray **Quit** or the window closed while live: the app quits when the live has ended, or at
-/// this limit (FR-020). Shorter than [`crate::recording::QUIT_LIMIT`] on purpose: a file must be
+/// this limit (FR-020). Shorter than [`crate::features::recording::logic::QUIT_LIMIT`] on purpose: a file must be
 /// finished, a live only ended.
 pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
 /// After an Apply the viewers reconnect: no viewer sound until this long after the live resumes
@@ -656,7 +656,7 @@ pub struct Lower {
 /// rule); the chosen rate when below the running one. None when it is the running mode itself:
 /// the live never scales up.
 pub fn lower_output(running: &capture::Mode, resolution: Option<u32>, fps: Option<u32>) -> Option<Lower> {
-    let source = crate::recording::screen_video(
+    let source = crate::features::recording::logic::screen_video(
         running.width,
         running.height,
         crate::stream_panel::whole_fps(running),
@@ -670,7 +670,7 @@ pub fn lower_output(running: &capture::Mode, resolution: Option<u32>, fps: Optio
 /// size (none then); one the recording opened at another size is scaled with borders in the
 /// live's pipeline, never up.
 pub fn lower_video(source: &SourceVideo, resolution: Option<u32>, fps: Option<u32>) -> Option<Lower> {
-    let out = crate::recording::narrowed(*source, resolution, fps);
+    let out = crate::features::recording::logic::narrowed(*source, resolution, fps);
     let lower = Lower {
         width: out.width,
         height: out.height,
@@ -734,7 +734,10 @@ pub fn live_tracks(live: &settings::Live) -> Vec<Track> {
     live_sources(live)
         .map(|recorded| {
             let (title, volume) = match recorded {
-                Recorded::System => (crate::recording::SYSTEM_TITLE.to_string(), live.system_volume),
+                Recorded::System => (
+                    crate::features::recording::logic::SYSTEM_TITLE.to_string(),
+                    live.system_volume,
+                ),
                 Recorded::Source(source) => (source.name.clone(), source.volume),
             };
             Track {
@@ -749,7 +752,7 @@ pub fn live_tracks(live: &settings::Live) -> Vec<Track> {
 /// The apps the live's System leaves out (FR-009): `live.exclude`, then the apps with a source of
 /// their own in the live, each once (the recording's rule, its FR-019).
 pub fn live_exclude(live: &settings::Live) -> Vec<String> {
-    crate::recording::exclude_keys(&live.exclude, &live.sources)
+    crate::features::recording::logic::exclude_keys(&live.exclude, &live.sources)
 }
 
 /// The live pipeline's plan (contracts/live.md "crates/record additions"): the source's size and
@@ -827,7 +830,7 @@ pub fn look(preview: &settings::Preview) -> Look {
 pub fn bubble_text(display: settings::LiveDisplay, status: Status) -> String {
     match display {
         settings::LiveDisplay::Viewers => status.viewers.to_string(),
-        _ => crate::recording::elapsed_text(status.elapsed),
+        _ => crate::features::recording::logic::elapsed_text(status.elapsed),
     }
 }
 
@@ -1097,7 +1100,7 @@ mod tests {
                 viewers: 2
             })
         );
-        assert_eq!(crate::recording::elapsed_text(secs(3725)), "01:02:05");
+        assert_eq!(crate::features::recording::logic::elapsed_text(secs(3725)), "01:02:05");
     }
 
     #[test]
@@ -1717,9 +1720,10 @@ mod tests {
     #[test]
     fn a_window_streams_at_the_chosen_resolution_and_fps_keeping_its_aspect() {
         // The Notepad window of the T047 run: 1606x990 on a 144 Hz screen, live at 720p60.
-        let window = crate::recording::screen_video(1606, 990, 144, record::pipeline::InputMemory::D3d12);
+        let window =
+            crate::features::recording::logic::screen_video(1606, 990, 144, record::pipeline::InputMemory::D3d12);
         // The live opens the session at the narrowed size: its pipeline has nothing to lower.
-        let opened = crate::recording::narrowed(window, Some(720), Some(60));
+        let opened = crate::features::recording::logic::narrowed(window, Some(720), Some(60));
         assert_eq!((opened.width, opened.height, opened.fps), (1168, 720, 60));
         assert_eq!(lower_video(&opened, Some(720), Some(60)), None);
         // Joined at the window's own size (the recording opened it): scaled in the live's
@@ -1747,7 +1751,8 @@ mod tests {
     #[test]
     fn a_screen_session_at_another_size_is_scaled_in_the_live_never_up() {
         // The recording's session of a 1440p144 screen, opened at 1080p60 (research R12).
-        let session = crate::recording::screen_video(1920, 1080, 60, record::pipeline::InputMemory::D3d12);
+        let session =
+            crate::features::recording::logic::screen_video(1920, 1080, 60, record::pipeline::InputMemory::D3d12);
         // Native is the session's size and rate: nothing above it.
         assert_eq!(lower_video(&session, None, None), None);
         assert_eq!(lower_video(&session, Some(1440), Some(120)), None);
@@ -1829,7 +1834,11 @@ mod tests {
         assert_eq!(
             summary,
             [
-                (crate::recording::SYSTEM_TITLE, 0.7, platform::audio::SYSTEM_IN_PARTS),
+                (
+                    crate::features::recording::logic::SYSTEM_TITLE,
+                    0.7,
+                    platform::audio::SYSTEM_IN_PARTS
+                ),
                 ("CARD", 1.0, false),
                 ("GAME", 0.8, true),
                 ("MIC", 0.5, false),

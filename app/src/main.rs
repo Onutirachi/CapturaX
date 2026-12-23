@@ -14,7 +14,6 @@ mod log;
 mod panels;
 mod present_log;
 mod record_panel;
-mod recording;
 mod render;
 mod router;
 mod services;

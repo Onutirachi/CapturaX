@@ -5,7 +5,7 @@
 use slint::Global;
 
 use super::logic::{Controls, Message, State};
-use crate::recording::ShownName;
+use crate::features::recording::logic::ShownName;
 use crate::ui::{AppWindow, Record, Stream, Texts};
 
 /// Shows the footers' buttons and the toolbar; whether anything changed.

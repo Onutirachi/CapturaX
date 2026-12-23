@@ -7,11 +7,11 @@
 use slint::Global;
 
 use super::App;
+use crate::features::recording::logic::{self as recording, ShownName, VideoChoice};
 use crate::live::Mixed;
 use crate::panels::audio::{self as list, AudioRows, AudioUi, InputChoice};
 use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
 use crate::panels::{self, DeviceRow, Panel};
-use crate::recording::{self, ShownName, VideoChoice};
 use crate::stream_panel;
 use crate::ui::{MenuItem, RecordSheet, Stream, Texts};
 

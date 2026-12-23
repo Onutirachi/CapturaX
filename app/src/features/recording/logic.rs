@@ -1,20 +1,34 @@
-//! The recording (spec 20261126-171330-recording): the Recordings folder, the plan rules
-//! (data-model.md "Recording settings in effect") and the recording's state machine
-//! (data-model.md "Recording"). Pure: what the app measured and what the pipeline reported go in,
-//! commands for the app come out. No GStreamer call, no file system call, no settings write.
+//! The recording (spec 20261126-171330-recording; code structure T036): the plan rules
+//! (data-model.md "Recording settings in effect"), the recording's state machine (data-model.md
+//! "Recording") and the feature around it: the encoder table, what the footer and the bubble show,
+//! and the order of what the machine asks. Pure: what the executor measured and what the pipeline
+//! reported go in, commands for the executor and notes for the others come out. No GStreamer call,
+//! no file system call, no settings write but through [`Edit`].
 //!
 //! The data-model's `WriteFailed` is [`Event::Failed`] with [`RecordError::DiskFull`] or
 //! [`RecordError::NotWritable`]: the pipeline reports write errors as failures. A failure while
 //! recording finishes the recording at once, since no `Finished` follows it (crates/record).
+//!
+//! Until the live moves (plan step 10), `App` prepares, attaches and releases the recording's
+//! sources (the device and screen holds and the audio taps it shares with the live): Start comes
+//! from `App` with the source it prepared ([`Event::Begin`]), the recorder just built is told as
+//! [`Note::RecordingBuilt`], and what must follow the sources' release (the end of stream, the
+//! recorder dropped, the file removed) waits for `App`'s [`Event::Released`] after
+//! [`Note::RecordingReleasing`], in the machine's order.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use audio::sound::Sound;
-use record::encoders::{Codec, Encoder};
+use record::encoders::{self, Codec, Encoder, Vendor};
 use record::name::{LocalTime, file_name};
-use record::pipeline::{InputMemory, Output, Plan, RECORDING_AUDIO_KBPS, RecordError, Track, Tracks};
+use record::pipeline::{InputMemory, Output, Plan, RECORDING_AUDIO_KBPS, RecordError, RecordEvent, Track, Tracks};
 use settings::{RecordCodec, RecordingDisplay};
+
+use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
+use crate::features::notices::EventNotice;
+use crate::services::screens::Consumer;
 
 /// Start is refused below this much free space in the folder (edge cases).
 pub const MIN_FREE: u64 = 1_000_000_000;
@@ -25,24 +39,8 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(5);
 pub const START_LIMIT: Duration = Duration::from_secs(5);
 /// The System track's title (FR-021).
 pub const SYSTEM_TITLE: &str = "System";
-
-/// The folder for `[recording] folder` (data-model.md "Settings", research R16): the path, or the
-/// system's Videos folder plus `CapturaX`, as the screenshots folder.
-pub fn folder(setting: &str) -> PathBuf {
-    if setting == settings::DEFAULT_FOLDER {
-        default_folder()
-    } else {
-        PathBuf::from(setting)
-    }
-}
-
-/// The system's Videos folder plus `CapturaX` (FR-033); `Videos/CapturaX` relative to the working
-/// folder when the system has no home folder.
-pub fn default_folder() -> PathBuf {
-    platform::videos_folder()
-        .unwrap_or_else(|| PathBuf::from("Videos"))
-        .join("CapturaX")
-}
+/// How often the footer and the bubble show the time and size while recording (FR-003, FR-034).
+pub const STATUS_EVERY: Duration = Duration::from_secs(1);
 
 /// The chosen source's video as it will be recorded: for a device its session's mode and range
 /// in use; for a screen or window its size and rate (T039, T058 add their rules).
@@ -72,15 +70,27 @@ pub enum Refusal {
     NoEncoder,
 }
 
-/// What Start needs, measured by the app at the press.
+/// What the executor measures at Start (data-model.md "Recording"): the folder of the setting,
+/// whether it exists or was just made, its free space, the local time and the names already there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Measures {
+    pub folder: PathBuf,
+    pub folder_ready: bool,
+    pub free: Option<u64>,
+    pub now: LocalTime,
+    /// The file names in the folder a recording's name could take (FR-028).
+    pub taken: Vec<String>,
+}
+
+/// What Start needs: the settings in effect, the source, the table and [`Measures`].
 #[derive(Debug, Clone)]
 pub struct StartFacts<'a> {
     pub settings: &'a settings::Recording,
-    /// [`folder`] of the setting.
+    /// The folder of the setting (`io::folder`).
     pub folder: &'a Path,
     /// The folder exists or was just made.
     pub folder_ready: bool,
-    /// `platform::free_space` of the folder; none when it cannot be read (Start goes on).
+    /// The folder's free space; none when it cannot be read (Start goes on).
     pub free: Option<u64>,
     /// None when no source is available.
     pub source: Option<SourceVideo>,
@@ -495,10 +505,11 @@ pub enum StopFrom {
     Tray,
 }
 
-/// What goes into [`Recording::handle`].
+/// What goes into [`Machine::handle`], and into the feature's [`Recording::handle`].
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// **Start**, the hotkey or a notice's **Try again**, with the result of [`plan`].
+    /// **Start**, the hotkey or a notice's **Try again**, with the result of [`plan`]; from `App`,
+    /// `Err(NoSource)` when the source did not open.
     Start(Result<Plan, Refusal>),
     /// The pipeline's `Started`.
     Started,
@@ -514,17 +525,53 @@ pub enum Event {
     /// The recorded device or screen is gone; the feeder holds the last frame (FR-013a).
     SourceMissing,
     SourceBack,
-    /// Every second.
+    /// The wake came: the start's or the quit's limit, or the footer's second.
     Tick,
     /// The copy into a plain MP4 is done or was not made (FR-028); any state.
     Copied(Saved),
     /// Tray **Quit**, or the window closed to quit.
     Quit,
+    /// Start from `App`, with the source it prepared (None: nothing to record) and the recording
+    /// settings in effect (the window's Audio list while one is chosen, FR-018a): the executor
+    /// measures the folder.
+    Begin {
+        source: Option<SourceVideo>,
+        settings: Box<settings::Recording>,
+    },
+    /// What the executor measured for the Start under way.
+    Measured(Measures),
+    /// An event of the recorder with this number (the executor leaves out an old recorder's).
+    Recorder {
+        serial: u64,
+        event: RecordEvent,
+    },
+    /// The copy with this number ended (the executor dropped its handle).
+    CopyEnded {
+        serial: u64,
+        saved: Saved,
+        result: Result<(), RecordError>,
+    },
+    /// `App` let the recording's sources go, after [`Note::RecordingReleasing`]: what waited for it
+    /// runs.
+    Released,
+    /// The video thread started on an adapter of this vendor (PCI id, 0 unknown): the encoders are
+    /// validated once (research R4).
+    Probe(u32),
+    /// The encoders the probe validated.
+    Encoders(Vec<Encoder>),
+    /// An encoder failed at the live's start: left out for this run (direct link FR-011).
+    EncoderFailed(&'static str),
+    /// The recording bubble's display, chosen from its menu (FR-034).
+    Display(RecordingDisplay),
+    /// The app exits: a recorder still running keeps what it wrote (F22), the copies under way are
+    /// cancelled, the recorded files kept (data-model.md).
+    Exiting,
 }
 
-/// What the app does for the recording.
+/// What the machine asks, in order: the feature turns each step into commands for its executor
+/// and notes for the others ([`Recording`]), the release of the sources first where a step needs it.
 #[derive(Debug, Clone)]
-pub enum Command {
+pub enum Step {
     /// Tell why Start was refused.
     Refuse(Refusal),
     /// Build the `Recorder` from the plan.
@@ -608,20 +655,20 @@ pub struct Status {
 
 /// The recording's state machine (data-model.md "Recording").
 #[derive(Debug)]
-pub struct Recording {
+pub struct Machine {
     state: State,
     /// Set by [`Event::Quit`] while the file is being finished: the app quits at `Finished` or
     /// at this time, whichever comes first.
     quit_by: Option<Instant>,
 }
 
-impl Default for Recording {
+impl Default for Machine {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Recording {
+impl Machine {
     pub fn new() -> Self {
         Self {
             state: State::Idle,
@@ -676,8 +723,8 @@ impl Recording {
         }
     }
 
-    pub fn handle(&mut self, event: Event, now: Instant) -> Vec<Command> {
-        use Command as C;
+    pub fn handle(&mut self, event: Event, now: Instant) -> Vec<Step> {
+        use Step as C;
         if matches!(event, Event::Quit) {
             return self.quit(now);
         }
@@ -797,8 +844,8 @@ impl Recording {
 
     /// `Quit`: at once when nothing records, else the file is finished first and the app quits
     /// at `Finished`, or after [`QUIT_LIMIT`] (checked on `Tick`).
-    fn quit(&mut self, now: Instant) -> Vec<Command> {
-        use Command as C;
+    fn quit(&mut self, now: Instant) -> Vec<Step> {
+        use Step as C;
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => vec![C::Quit],
             State::Starting { plan, .. } => vec![C::Discard { path: file(&plan) }, C::ShowStatus, C::Quit],
@@ -828,32 +875,32 @@ fn name(state: &State) -> &'static str {
 }
 
 /// Sends the end of stream: the file is finished and `Finished` follows.
-fn finish(run: Run, reason: Reason, now: Instant) -> (State, Vec<Command>) {
+fn finish(run: Run, reason: Reason, now: Instant) -> (State, Vec<Step>) {
     stopped((
         State::Finishing {
             run,
             reason,
             stopped: now,
         },
-        vec![Command::SendEos, Command::ShowStatus],
+        vec![Step::SendEos, Step::ShowStatus],
     ))
 }
 
 /// A move out of `Recording`: the stop sound first (FR-035a).
-fn stopped((state, mut commands): (State, Vec<Command>)) -> (State, Vec<Command>) {
-    commands.insert(0, Command::PlaySound(Sound::RecordStop));
+fn stopped((state, mut commands): (State, Vec<Step>)) -> (State, Vec<Step>) {
+    commands.insert(0, Step::PlaySound(Sound::RecordStop));
     (state, commands)
 }
 
 /// The file is finished (or the pipeline failed and keeps what was written): back to idle, the
 /// copy and its notice, or the quit.
-fn done(run: &Run, reason: Reason, stopped: Instant, quitting: bool) -> (State, Vec<Command>) {
-    let mut commands = vec![Command::Release, Command::ShowStatus];
+fn done(run: &Run, reason: Reason, stopped: Instant, quitting: bool) -> (State, Vec<Step>) {
+    let mut commands = vec![Step::Release, Step::ShowStatus];
     if quitting {
         // A copy would be cancelled at quit (data-model.md): the recorded file stays as it is.
-        commands.push(Command::Quit);
+        commands.push(Step::Quit);
     } else {
-        commands.push(Command::Copy {
+        commands.push(Step::Copy {
             path: run.path.clone(),
             saved: Saved {
                 path: run.path.clone(),
@@ -863,6 +910,443 @@ fn done(run: &Run, reason: Reason, stopped: Instant, quitting: bool) -> (State, 
         });
     }
     (State::Idle, commands)
+}
+
+/// The encoder table's source (research R4): validated once per run on a worker, then less the
+/// encoders that failed at a start, the recording's or the live's.
+#[derive(Debug, Clone, Default)]
+pub struct Encoders {
+    /// The presenting GPU's vendor, ranked first.
+    preferred: Option<Vendor>,
+    /// None until the probe started; `Some(None)` while it runs.
+    validated: Option<Option<Vec<Encoder>>>,
+}
+
+/// While the table is probed, H.264 in software (T059: "H.264 Software while the table is
+/// probing").
+const PROBING: Encoder = Encoder {
+    codec: Codec::H264,
+    element: "x264enc",
+    vendor: Vendor::Software,
+};
+
+impl Encoders {
+    /// The table in effect: one per format (research R4).
+    pub fn table(&self) -> Vec<Encoder> {
+        match &self.validated {
+            Some(Some(validated)) => encoders::order(validated, self.preferred),
+            _ => vec![PROBING],
+        }
+    }
+
+    /// The live's encoder: the table's H.264 entry (direct link FR-011), H.264 Software while the
+    /// table is probed. None when no H.264 encoder is left.
+    pub fn live(&self) -> Option<Encoder> {
+        match &self.validated {
+            Some(Some(validated)) => encoders::live_encoder(validated, self.preferred),
+            _ => Some(PROBING),
+        }
+    }
+
+    /// An encoder that failed at a start is left out for this run, for the recording and the live.
+    fn mark_failed(&mut self, element: &str) {
+        if let Some(Some(validated)) = &mut self.validated {
+            encoders::mark_failed(validated, element);
+        }
+    }
+}
+
+/// What the executor does for the recording.
+#[derive(Debug, Clone)]
+pub enum Command {
+    /// Measure the folder of this setting for Start: made if missing, its free space, the time and
+    /// the names taken; answered with [`Event::Measured`].
+    Measure { setting: String },
+    /// Build the `Recorder` from the plan; `kind` is the `[record]` line's `src` (contracts/
+    /// stats.md). A recorder that cannot start is answered with [`Event::Failed`].
+    Build { plan: Box<Plan>, kind: &'static str },
+    /// `Recorder::stop`: the file is finished, `Finished` follows.
+    Stop,
+    /// Drop the recorder (a recorder dropped without its end of stream keeps every fragment
+    /// written, F22) and remove the file of a start that did not record.
+    Discard { path: PathBuf },
+    /// Drop the recorder: the recording is over.
+    Drop,
+    /// Copy the file into a plain MP4 (FR-028), then answer [`Event::CopyEnded`] with `saved`.
+    Copy { path: PathBuf, saved: Saved },
+    /// The footer, the dock and the bubble (FR-003, FR-034).
+    Show(Shown),
+    /// Open the Record panel: the tray's Record when idle (FR-037).
+    OpenPanel,
+    /// Close the Record panel: the recording began (FR-003).
+    ClosePanel,
+    /// Validate the encoders on a worker, this vendor first; answered with [`Event::Encoders`].
+    Probe(Option<Vendor>),
+    /// The app exits: drop the recorder and cancel the copies, the recorded files kept.
+    Exit,
+}
+
+/// What the footer, the dock and the recording bubble show (FR-003, FR-034).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// A recording runs or is being finished: the dock's button is red, Stop shows.
+    pub recording: bool,
+    /// The footer's elapsed time and size, while recording or finishing; kept as they were
+    /// otherwise.
+    pub footer: Option<(String, String)>,
+    /// The bubble's text, empty when not recording so it slides out.
+    pub bubble: String,
+}
+
+/// A settings change of the recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    /// The recording bubble's display (FR-034).
+    Display(RecordingDisplay),
+}
+
+impl Apply for Edit {
+    fn apply(&self, settings: &mut settings::Settings) {
+        match *self {
+            Self::Display(display) => settings.overlay.recording = display,
+        }
+    }
+}
+
+/// Where the recording is, for the others.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Phase {
+    /// Nothing records or starts: Start can be pressed.
+    #[default]
+    Idle,
+    /// The pipeline is built and waits for its first frame.
+    Starting,
+    /// A recording runs or is being finished.
+    Recording,
+}
+
+/// What the recording publishes: where it is, its footer values, whether the app may quit, and
+/// the encoder table (read by `App` until the live and the Record panel move: the screens-on rule,
+/// the tray, the Quality category, the live's encoder, the `[record]` line).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Published {
+    pub phase: Phase,
+    /// Started at, stopped at (finishing), size.
+    run: Option<(Instant, Option<Instant>, u64)>,
+    /// The file is finished or given up on after a quit: the app may exit.
+    pub quit: bool,
+    /// The encoder table in effect (research R4).
+    pub table: Vec<Encoder>,
+    /// The live's encoder (direct link FR-011).
+    pub live_encoder: Option<Encoder>,
+}
+
+impl Published {
+    pub fn is_idle(&self) -> bool {
+        self.phase == Phase::Idle
+    }
+
+    pub fn is_starting(&self) -> bool {
+        self.phase == Phase::Starting
+    }
+
+    /// A recording runs or is being finished.
+    pub fn is_recording(&self) -> bool {
+        self.phase == Phase::Recording
+    }
+
+    /// The elapsed time and the size while recording or finishing.
+    pub fn status(&self, now: Instant) -> Option<Status> {
+        let (started, stopped, size) = self.run?;
+        Some(Status {
+            elapsed: stopped.unwrap_or(now).saturating_duration_since(started),
+            size,
+        })
+    }
+}
+
+/// The recording feature: the machine, the encoder table and what waits around them.
+#[derive(Debug, Default)]
+pub struct Recording {
+    machine: Machine,
+    encoders: Encoders,
+    /// The Start under way, waiting for its measures: the source and the settings in effect.
+    pending: Option<(Option<SourceVideo>, Box<settings::Recording>)>,
+    /// `App` is letting the sources go: the machine's steps wait for [`Event::Released`], in order.
+    releasing: bool,
+    held: VecDeque<Step>,
+    /// The app exits once the sources are let go.
+    exiting: bool,
+    /// Whether the last footer shown was recording: its change reaches the others.
+    shown: bool,
+    /// The footer's next second while recording.
+    status_at: Option<Instant>,
+    /// The machine asked to quit: the file is finished or given up on.
+    quit: bool,
+}
+
+/// A machine's step that runs only once `App` let the recording's sources go: the taps push
+/// nothing after the end of stream, and nothing into a recorder dropped.
+fn after_release(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::SendEos | Step::Discard { .. } | Step::Release | Step::Refuse(_)
+    )
+}
+
+impl Recording {
+    /// The machine's state, for tests.
+    #[cfg(test)]
+    pub fn machine(&self) -> &Machine {
+        &self.machine
+    }
+
+    /// Runs the machine's steps in order; at the first that waits for the sources' release, `App`
+    /// is asked to let them go and it and the rest wait for [`Event::Released`].
+    fn steps(&mut self, steps: Vec<Step>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if self.releasing {
+            self.held.extend(steps);
+            return Vec::new();
+        }
+        let mut steps: VecDeque<Step> = steps.into();
+        let mut outs = Vec::new();
+        while let Some(step) = steps.pop_front() {
+            if after_release(&step) {
+                self.releasing = true;
+                self.held.push_back(step);
+                self.held.extend(steps);
+                outs.push(Out::Tell(Note::RecordingReleasing));
+                return outs;
+            }
+            outs.extend(self.step(step, ctx));
+        }
+        outs
+    }
+
+    /// `App` let the sources go: the step that waited for it runs, then the rest in order.
+    fn released(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if !self.releasing {
+            return if self.exiting {
+                vec![Out::Do(Command::Exit)]
+            } else {
+                Vec::new()
+            };
+        }
+        self.releasing = false;
+        let mut held = std::mem::take(&mut self.held);
+        let mut outs = held.pop_front().map(|first| self.step(first, ctx)).unwrap_or_default();
+        outs.extend(self.steps(held.into(), ctx));
+        if self.exiting && !self.releasing {
+            outs.push(Out::Do(Command::Exit));
+        }
+        outs
+    }
+
+    /// What one machine step becomes.
+    fn step(&mut self, step: Step, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        match step {
+            Step::Refuse(refusal) => vec![Out::Tell(Note::ShowNotice(EventNotice::RecordingRefused(refusal)))],
+            Step::BuildPipeline(plan) => {
+                let kind = ctx
+                    .facts
+                    .screen_source
+                    .get(Consumer::Recording)
+                    .map_or("device", |held| held.target.kind());
+                vec![Out::Do(Command::Build {
+                    plan: Box::new(plan),
+                    kind,
+                })]
+            }
+            Step::OpenSources => vec![Out::Tell(Note::RecordingBuilt)],
+            Step::ShowStatus => self.show(ctx.settings.overlay.recording, ctx.now),
+            Step::SendEos => vec![Out::Do(Command::Stop)],
+            Step::Discard { path } => vec![Out::Do(Command::Discard { path })],
+            Step::Release => vec![Out::Do(Command::Drop)],
+            Step::StartFailed(error) => vec![Out::Tell(Note::ShowNotice(EventNotice::RecordingNotStarted(error)))],
+            Step::EncoderFailed(element) => {
+                log::warn!("recording: {element} left out for this run");
+                self.encoders.mark_failed(element);
+                // Codec shows the format's next encoder, or loses the format (FR-025).
+                vec![Out::Tell(Note::EncodersChanged)]
+            }
+            Step::Copy { path, saved } => vec![Out::Do(Command::Copy { path, saved })],
+            Step::ShowSaved(saved) => vec![Out::Tell(Note::ShowNotice(EventNotice::RecordingSaved(saved)))],
+            // The tray's Record when idle (T064): the window with the panel.
+            Step::OpenPanel => vec![Out::Do(Command::OpenPanel), Out::Tell(Note::WindowAsked)],
+            Step::ClosePanel => vec![Out::Do(Command::ClosePanel)],
+            Step::PlaySound(sound) => vec![Out::Tell(Note::PlaySound(sound))],
+            Step::Quit => {
+                self.quit = true;
+                Vec::new()
+            }
+        }
+    }
+
+    /// The footer, the dock and the bubble, with the bubble's `display`; a change between
+    /// recording and not is told (the view, the preview's state, the Devices tab, the tray).
+    fn show(&mut self, display: RecordingDisplay, now: Instant) -> Vec<Out<Command, Edit>> {
+        let recording = self.machine.is_recording();
+        let status = self.machine.status(now);
+        let shown = Shown {
+            recording,
+            footer: status.map(|status| (elapsed_text(status.elapsed), size_text(status.size))),
+            bubble: status
+                .filter(|_| recording)
+                .map(|status| bubble_text(display, status))
+                .unwrap_or_default(),
+        };
+        let mut outs = vec![Out::Do(Command::Show(shown))];
+        if std::mem::replace(&mut self.shown, recording) != recording {
+            outs.push(Out::Tell(Note::RecordingChanged(recording)));
+        }
+        outs
+    }
+
+    /// Start's measures came: the plan from them, then the machine's Start.
+    fn measured(&mut self, measures: Measures, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let Some((source, settings)) = self.pending.take() else {
+            return Vec::new();
+        };
+        let table = self.encoders.table();
+        let facts = StartFacts {
+            settings: &settings,
+            folder: &measures.folder,
+            folder_ready: measures.folder_ready,
+            free: measures.free,
+            source,
+            encoders: &table,
+            now: measures.now,
+        };
+        let plan = plan(&facts, |path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| measures.taken.iter().any(|taken| taken == name))
+        });
+        if let Err(refusal) = &plan {
+            log::info!("recording: start refused: {refusal:?}");
+        }
+        let steps = self.machine.handle(Event::Start(plan), ctx.now);
+        self.steps(steps, ctx)
+    }
+
+    /// The footer's next second on the recording's own clock, while it records.
+    fn next_status(&self, now: Instant) -> Option<Instant> {
+        let State::Recording(run) = &self.machine.state else {
+            return None;
+        };
+        let seconds = now.saturating_duration_since(run.started).as_secs() + 1;
+        Some(run.started + STATUS_EVERY * u32::try_from(seconds).unwrap_or(u32::MAX))
+    }
+}
+
+impl Logic for Recording {
+    type Event = Event;
+    type Command = Command;
+    type Edit = Edit;
+
+    fn handle(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let outs = match event {
+            Event::Begin { source, settings } => {
+                if !self.machine.is_idle() {
+                    return Vec::new();
+                }
+                let setting = settings.folder.clone();
+                self.pending = Some((source, settings));
+                vec![Out::Do(Command::Measure { setting })]
+            }
+            Event::Measured(measures) => self.measured(measures, ctx),
+            Event::Recorder { event, .. } => {
+                let event = match event {
+                    RecordEvent::Started => Event::Started,
+                    RecordEvent::Size(size) => Event::Size(size),
+                    RecordEvent::Failed(error) => {
+                        log::warn!("recording: failed: {error}");
+                        Event::Failed(error)
+                    }
+                    RecordEvent::Finished => Event::Finished,
+                };
+                let steps = self.machine.handle(event, ctx.now);
+                self.steps(steps, ctx)
+            }
+            Event::CopyEnded { saved, result, .. } => {
+                match result {
+                    Ok(()) => log::info!("recording: {} copied into a plain MP4", saved.path.display()),
+                    Err(e) => log::warn!("recording: {} not copied ({e}); kept as recorded", saved.path.display()),
+                }
+                let steps = self.machine.handle(Event::Copied(saved), ctx.now);
+                self.steps(steps, ctx)
+            }
+            Event::Released => self.released(ctx),
+            Event::Probe(vendor) => {
+                if self.encoders.validated.is_some() {
+                    return Vec::new();
+                }
+                self.encoders.preferred = Vendor::from_pci_id(vendor);
+                self.encoders.validated = Some(None);
+                vec![Out::Do(Command::Probe(self.encoders.preferred))]
+            }
+            Event::Encoders(validated) => {
+                self.encoders.validated = Some(Some(validated));
+                vec![Out::Tell(Note::EncodersChanged)]
+            }
+            Event::EncoderFailed(element) => {
+                self.encoders.mark_failed(element);
+                vec![Out::Tell(Note::EncodersChanged)]
+            }
+            Event::Display(display) => {
+                let mut outs = vec![Out::Save(Edit::Display(display))];
+                outs.extend(self.show(display, ctx.now));
+                outs
+            }
+            Event::Exiting => {
+                self.exiting = true;
+                if self.releasing {
+                    Vec::new()
+                } else {
+                    vec![Out::Tell(Note::RecordingReleasing)]
+                }
+            }
+            event => {
+                let steps = self.machine.handle(event, ctx.now);
+                self.steps(steps, ctx)
+            }
+        };
+        self.status_at = self.next_status(ctx.now);
+        outs
+    }
+
+    /// The start's limit, the quit's, and the footer's next second.
+    fn next_wake(&self) -> Option<Instant> {
+        [self.machine.start_by(), self.machine.quit_by(), self.status_at]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    fn publish(&self, facts: &mut Facts) {
+        let machine = &self.machine;
+        facts.recording = Published {
+            phase: if machine.is_recording() {
+                Phase::Recording
+            } else if machine.is_starting() {
+                Phase::Starting
+            } else {
+                Phase::Idle
+            },
+            run: match &machine.state {
+                State::Recording(run) => Some((run.started, None, run.size)),
+                State::Finishing { run, stopped, .. } => Some((run.started, Some(*stopped), run.size)),
+                State::Idle | State::Starting { .. } => None,
+            },
+            quit: self.quit,
+            table: self.encoders.table(),
+            live_encoder: self.encoders.live(),
+        };
+    }
+
+    fn quit_ready(&self) -> bool {
+        self.quit
+    }
 }
 
 /// The elapsed time as the footer and the bubble show it: `HH:MM:SS` (FR-003, FR-034); the hours
@@ -995,22 +1479,6 @@ mod tests {
         let folder = folder_path();
         let table = table();
         plan(&facts(&settings, &folder, &table), |_| false).unwrap()
-    }
-
-    // Folder.
-
-    #[test]
-    fn the_default_setting_is_videos_plus_capturax() {
-        let folder = folder(settings::DEFAULT_FOLDER);
-        assert_eq!(folder, default_folder());
-        assert!(folder.ends_with("CapturaX"), "{}", folder.display());
-        assert_eq!(folder.parent(), platform::videos_folder().as_deref());
-    }
-
-    #[test]
-    fn a_path_setting_is_kept() {
-        let path = std::env::temp_dir().join("Gravações");
-        assert_eq!(folder(path.to_str().unwrap()), path);
     }
 
     // Plan rules.
@@ -1473,47 +1941,47 @@ mod tests {
         Duration::from_secs(n)
     }
 
-    fn kinds(commands: &[Command]) -> Vec<&'static str> {
+    fn kinds(commands: &[Step]) -> Vec<&'static str> {
         commands
             .iter()
             .map(|c| match c {
-                Command::Refuse(_) => "refuse",
-                Command::BuildPipeline(_) => "build",
-                Command::OpenSources => "open",
-                Command::ShowStatus => "status",
-                Command::SendEos => "eos",
-                Command::Discard { .. } => "discard",
-                Command::Release => "release",
-                Command::StartFailed(_) => "start-failed",
-                Command::EncoderFailed(_) => "encoder-failed",
-                Command::Copy { .. } => "copy",
-                Command::ShowSaved(_) => "saved",
-                Command::OpenPanel => "panel",
-                Command::ClosePanel => "close-panel",
-                Command::PlaySound(Sound::RecordStart) => "sound-start",
-                Command::PlaySound(Sound::RecordStop) => "sound-stop",
-                Command::PlaySound(
+                Step::Refuse(_) => "refuse",
+                Step::BuildPipeline(_) => "build",
+                Step::OpenSources => "open",
+                Step::ShowStatus => "status",
+                Step::SendEos => "eos",
+                Step::Discard { .. } => "discard",
+                Step::Release => "release",
+                Step::StartFailed(_) => "start-failed",
+                Step::EncoderFailed(_) => "encoder-failed",
+                Step::Copy { .. } => "copy",
+                Step::ShowSaved(_) => "saved",
+                Step::OpenPanel => "panel",
+                Step::ClosePanel => "close-panel",
+                Step::PlaySound(Sound::RecordStart) => "sound-start",
+                Step::PlaySound(Sound::RecordStop) => "sound-stop",
+                Step::PlaySound(
                     Sound::Screenshot | Sound::LiveStart | Sound::LiveStop | Sound::ViewerIn | Sound::ViewerOut,
                 ) => "sound-other",
-                Command::Quit => "quit",
+                Step::Quit => "quit",
             })
             .collect()
     }
 
     /// A machine recording since `at`.
-    fn recording(at: Instant) -> Recording {
-        let mut machine = Recording::new();
+    fn recording(at: Instant) -> Machine {
+        let mut machine = Machine::new();
         machine.handle(Event::Start(Ok(a_plan())), at);
         machine.handle(Event::Started, at);
         assert!(matches!(machine.state(), State::Recording(_)));
         machine
     }
 
-    fn copied(commands: &[Command]) -> Saved {
+    fn copied(commands: &[Step]) -> Saved {
         commands
             .iter()
             .find_map(|c| match c {
-                Command::Copy { path, saved } => {
+                Step::Copy { path, saved } => {
                     assert_eq!(path, &saved.path);
                     Some(saved.clone())
                 }
@@ -1524,19 +1992,19 @@ mod tests {
 
     #[test]
     fn start_refused_stays_idle() {
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         let commands = machine.handle(Event::Start(Err(Refusal::NoEncoder)), Instant::now());
-        assert!(matches!(commands.as_slice(), [Command::Refuse(Refusal::NoEncoder)]));
+        assert!(matches!(commands.as_slice(), [Step::Refuse(Refusal::NoEncoder)]));
         assert!(matches!(machine.state(), State::Idle));
     }
 
     #[test]
     fn start_builds_and_started_records() {
         let at = Instant::now();
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         let commands = machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(kinds(&commands), ["build", "open", "status"]);
-        assert!(matches!(&commands[0], Command::BuildPipeline(plan) if file(plan).ends_with(NAME)));
+        assert!(matches!(&commands[0], Step::BuildPipeline(plan) if file(plan).ends_with(NAME)));
         assert!(matches!(machine.state(), State::Starting { .. }));
         assert!(!machine.is_recording());
         assert_eq!(machine.status(at), None);
@@ -1589,16 +2057,16 @@ mod tests {
     #[test]
     fn a_start_that_fails_goes_back_idle() {
         let at = Instant::now();
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         machine.handle(Event::Start(Ok(a_plan())), at);
         let commands = machine.handle(Event::Failed(RecordError::EncoderFailed), at);
         assert_eq!(
             kinds(&commands),
             ["discard", "encoder-failed", "start-failed", "status"]
         );
-        assert!(matches!(&commands[0], Command::Discard { path } if path.ends_with(NAME)));
-        assert!(matches!(commands[1], Command::EncoderFailed("nvh264enc")));
-        assert!(matches!(commands[2], Command::StartFailed(RecordError::EncoderFailed)));
+        assert!(matches!(&commands[0], Step::Discard { path } if path.ends_with(NAME)));
+        assert!(matches!(commands[1], Step::EncoderFailed("nvh264enc")));
+        assert!(matches!(commands[2], Step::StartFailed(RecordError::EncoderFailed)));
         assert!(matches!(machine.state(), State::Idle));
 
         // Another error does not mark the encoder.
@@ -1610,14 +2078,14 @@ mod tests {
     #[test]
     fn a_start_without_a_frame_fails_at_its_limit() {
         let at = Instant::now();
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(machine.start_by(), Some(at + START_LIMIT));
         assert!(machine.handle(Event::Tick, at + secs(4)).is_empty());
         assert!(matches!(machine.state(), State::Starting { .. }));
         let commands = machine.handle(Event::Tick, at + START_LIMIT);
         assert_eq!(kinds(&commands), ["discard", "start-failed", "status"]);
-        assert!(matches!(&commands[0], Command::Discard { path } if path.ends_with(NAME)));
+        assert!(matches!(&commands[0], Step::Discard { path } if path.ends_with(NAME)));
         assert!(matches!(machine.state(), State::Idle));
         assert_eq!(machine.start_by(), None);
 
@@ -1635,7 +2103,7 @@ mod tests {
             Event::WindowClosed,
             Event::SharingStopped,
         ] {
-            let mut machine = Recording::new();
+            let mut machine = Machine::new();
             machine.handle(Event::Start(Ok(a_plan())), Instant::now());
             assert_eq!(kinds(&machine.handle(event, Instant::now())), ["discard", "status"]);
             assert!(matches!(machine.state(), State::Idle));
@@ -1645,7 +2113,7 @@ mod tests {
     #[test]
     fn stop_when_idle_opens_the_panel_from_the_tray_only() {
         let at = Instant::now();
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         assert_eq!(kinds(&machine.handle(Event::Stop(StopFrom::Tray), at)), ["panel"]);
         assert!(machine.handle(Event::Stop(StopFrom::Hotkey), at).is_empty());
         assert!(machine.handle(Event::Stop(StopFrom::Button), at).is_empty());
@@ -1655,7 +2123,7 @@ mod tests {
     #[test]
     fn a_start_from_the_hotkey_records_and_stops() {
         let at = Instant::now();
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         let commands = machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(kinds(&commands), ["build", "open", "status"]);
         assert_eq!(
@@ -1671,7 +2139,7 @@ mod tests {
     #[test]
     fn a_start_that_does_not_record_never_opens_the_panel() {
         let at = Instant::now();
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         for refusal in [
             Refusal::FolderNotCreatable(folder_path()),
             Refusal::LowSpace(folder_path()),
@@ -1768,13 +2236,13 @@ mod tests {
     #[test]
     fn the_sounds_play_only_entering_and_leaving_recording() {
         let at = Instant::now();
-        let sounds = |commands: &[Command]| {
+        let sounds = |commands: &[Step]| {
             kinds(commands)
                 .into_iter()
                 .filter(|kind| kind.starts_with("sound"))
                 .collect::<Vec<_>>()
         };
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         // A refused, failed or cancelled start: no sound.
         let commands = machine.handle(Event::Start(Err(Refusal::NoSource)), at);
         assert!(sounds(&commands).is_empty());
@@ -1836,7 +2304,7 @@ mod tests {
     #[test]
     fn ticks_show_the_status_while_recording() {
         let at = Instant::now();
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         assert!(machine.handle(Event::Tick, at).is_empty());
         machine.handle(Event::Start(Ok(a_plan())), at);
         assert!(machine.handle(Event::Tick, at).is_empty());
@@ -1852,9 +2320,9 @@ mod tests {
             reason: None,
             missing: Duration::ZERO,
         };
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         let commands = machine.handle(Event::Copied(saved.clone()), at);
-        assert!(matches!(commands.as_slice(), [Command::ShowSaved(shown)] if *shown == saved));
+        assert!(matches!(commands.as_slice(), [Step::ShowSaved(shown)] if *shown == saved));
         // A new recording may run meanwhile (FR-028).
         let mut machine = recording(at);
         assert_eq!(kinds(&machine.handle(Event::Copied(saved), at)), ["saved"]);
@@ -1864,7 +2332,7 @@ mod tests {
     #[test]
     fn quit_when_idle_or_starting_is_at_once() {
         let at = Instant::now();
-        let mut machine = Recording::new();
+        let mut machine = Machine::new();
         assert_eq!(kinds(&machine.handle(Event::Quit, at)), ["quit"]);
         machine.handle(Event::Start(Ok(a_plan())), at);
         assert_eq!(kinds(&machine.handle(Event::Quit, at)), ["discard", "status", "quit"]);
@@ -1985,5 +2453,328 @@ mod tests {
         assert_eq!(missing_text(secs(3601)), "1 h 1 s");
         assert_eq!(missing_text(Duration::from_millis(200)), "1 s");
         assert_eq!(missing_text(Duration::from_millis(1600)), "2 s");
+    }
+
+    // The feature around the machine (code structure T036).
+
+    type Outs = Vec<Out<Command, Edit>>;
+
+    fn on(recording: &mut Recording, event: Event, now: Instant) -> Outs {
+        let settings = settings::Settings::default();
+        let facts = Facts::default();
+        let ctx = Ctx {
+            now,
+            wall: std::time::SystemTime::UNIX_EPOCH,
+            settings: &settings,
+            facts: &facts,
+            os: crate::core::Os::Windows,
+        };
+        recording.handle(event, &ctx)
+    }
+
+    fn said(outs: &Outs) -> Vec<&'static str> {
+        outs.iter()
+            .map(|out| match out {
+                Out::Do(Command::Measure { .. }) => "measure",
+                Out::Do(Command::Build { .. }) => "build",
+                Out::Do(Command::Stop) => "eos",
+                Out::Do(Command::Discard { .. }) => "discard",
+                Out::Do(Command::Drop) => "drop",
+                Out::Do(Command::Copy { .. }) => "copy",
+                Out::Do(Command::Show(_)) => "show",
+                Out::Do(Command::OpenPanel) => "open-panel",
+                Out::Do(Command::ClosePanel) => "close-panel",
+                Out::Do(Command::Probe(_)) => "probe",
+                Out::Do(Command::Exit) => "exit",
+                Out::Save(_) => "save",
+                Out::Tell(Note::RecordingBuilt) => "built",
+                Out::Tell(Note::RecordingReleasing) => "releasing",
+                Out::Tell(Note::RecordingChanged(true)) => "began",
+                Out::Tell(Note::RecordingChanged(false)) => "ended",
+                Out::Tell(Note::EncodersChanged) => "encoders",
+                Out::Tell(Note::WindowAsked) => "window",
+                Out::Tell(Note::PlaySound(Sound::RecordStart)) => "sound-start",
+                Out::Tell(Note::PlaySound(Sound::RecordStop)) => "sound-stop",
+                Out::Tell(Note::ShowNotice(EventNotice::RecordingRefused(_))) => "refused",
+                Out::Tell(Note::ShowNotice(EventNotice::RecordingNotStarted(_))) => "not-started",
+                Out::Tell(Note::ShowNotice(EventNotice::RecordingSaved(_))) => "saved",
+                Out::Tell(_) => "other",
+            })
+            .collect()
+    }
+
+    fn measures(taken: &[&str]) -> Measures {
+        Measures {
+            folder: folder_path(),
+            folder_ready: true,
+            free: Some(MIN_FREE),
+            now: NOW,
+            taken: taken.iter().map(|name| name.to_string()).collect(),
+        }
+    }
+
+    fn begin(source: Option<SourceVideo>) -> Event {
+        Event::Begin {
+            source,
+            settings: Box::default(),
+        }
+    }
+
+    fn recorder(event: RecordEvent) -> Event {
+        Event::Recorder { serial: 1, event }
+    }
+
+    /// A feature recording since `at`, the encoders validated.
+    fn feature_recording(at: Instant) -> Recording {
+        let mut recording = Recording::default();
+        on(&mut recording, Event::Encoders(table()), at);
+        on(&mut recording, begin(Some(VIDEO)), at);
+        on(&mut recording, Event::Measured(measures(&[])), at);
+        on(&mut recording, recorder(RecordEvent::Started), at);
+        assert!(recording.machine().is_recording());
+        recording
+    }
+
+    #[test]
+    fn begin_measures_then_plans_with_a_free_name_and_builds() {
+        let at = Instant::now();
+        let mut recording = Recording::default();
+        let outs = on(&mut recording, begin(Some(VIDEO)), at);
+        assert!(
+            matches!(outs.as_slice(), [Out::Do(Command::Measure { setting })] if setting == settings::DEFAULT_FOLDER)
+        );
+        let outs = on(&mut recording, Event::Measured(measures(&[NAME])), at);
+        assert_eq!(said(&outs), ["build", "built", "show"]);
+        assert!(matches!(
+            &outs[0],
+            Out::Do(Command::Build { plan, kind: "device" })
+                if file(plan).ends_with("CapturaX 2026-12-01 09-05-07 (2).mp4")
+        ));
+        assert!(recording.machine().is_starting());
+        // Not idle: another Start measures nothing; measures with no Start under way do nothing.
+        assert!(on(&mut recording, begin(Some(VIDEO)), at).is_empty());
+        assert!(on(&mut recording, Event::Measured(measures(&[])), at).is_empty());
+    }
+
+    #[test]
+    fn a_refused_start_tells_why_once_the_sources_are_let_go() {
+        let at = Instant::now();
+        let mut recording = Recording::default();
+        on(&mut recording, begin(None), at);
+        let outs = on(&mut recording, Event::Measured(measures(&[])), at);
+        assert_eq!(said(&outs), ["releasing"]);
+        assert!(matches!(
+            on(&mut recording, Event::Released, at).as_slice(),
+            [Out::Tell(Note::ShowNotice(EventNotice::RecordingRefused(
+                Refusal::NoSource
+            )))]
+        ));
+        // `App`'s own refusal: the source did not open.
+        let outs = on(&mut recording, Event::Start(Err(Refusal::NoSource)), at);
+        assert_eq!(said(&outs), ["releasing"]);
+        assert_eq!(said(&on(&mut recording, Event::Released, at)), ["refused"]);
+        // A release nobody waited for does nothing.
+        assert!(on(&mut recording, Event::Released, at).is_empty());
+    }
+
+    #[test]
+    fn the_recorder_s_events_reach_the_machine_and_the_footer_change_is_told() {
+        let at = Instant::now();
+        let mut recording = Recording::default();
+        on(&mut recording, begin(Some(VIDEO)), at);
+        on(&mut recording, Event::Measured(measures(&[])), at);
+        let outs = on(&mut recording, recorder(RecordEvent::Started), at);
+        assert_eq!(said(&outs), ["sound-start", "close-panel", "show", "began"]);
+        assert!(on(&mut recording, recorder(RecordEvent::Size(5_000_000)), at).is_empty());
+        let shown = on(&mut recording, Event::Tick, at + secs(1));
+        assert!(matches!(
+            shown.as_slice(),
+            [Out::Do(Command::Show(Shown { recording: true, footer: Some((elapsed, size)), bubble }))]
+                if elapsed == "00:00:01" && size == "5 MB" && bubble == "00:00:01 · 5 MB"
+        ));
+        // A failure finishes at once: the stop sound, then what follows the release.
+        let outs = on(
+            &mut recording,
+            recorder(RecordEvent::Failed(RecordError::DiskFull)),
+            at + secs(2),
+        );
+        assert_eq!(said(&outs), ["sound-stop", "releasing"]);
+        assert_eq!(
+            said(&on(&mut recording, Event::Released, at + secs(2))),
+            ["drop", "show", "ended", "copy"]
+        );
+    }
+
+    #[test]
+    fn a_stop_sends_the_end_of_stream_only_after_the_release_in_the_machine_s_order() {
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        let outs = on(&mut recording, Event::Stop(StopFrom::Button), at + secs(3));
+        assert_eq!(said(&outs), ["sound-stop", "releasing"]);
+        // What comes meanwhile waits behind it (a size while finishing changes nothing shown).
+        assert!(on(&mut recording, recorder(RecordEvent::Size(1)), at + secs(3)).is_empty());
+        assert_eq!(
+            said(&on(&mut recording, Event::Released, at + secs(3))),
+            ["eos", "show"]
+        );
+        let outs = on(&mut recording, recorder(RecordEvent::Finished), at + secs(4));
+        assert_eq!(said(&outs), ["releasing"]);
+        let outs = on(&mut recording, Event::Released, at + secs(4));
+        assert_eq!(said(&outs), ["drop", "show", "ended", "copy"]);
+        let Some(Out::Do(Command::Copy { saved, .. })) = outs.last() else {
+            panic!("a copy");
+        };
+        let saved = saved.clone();
+        let outs = on(
+            &mut recording,
+            Event::CopyEnded {
+                serial: 2,
+                saved: saved.clone(),
+                result: Ok(()),
+            },
+            at + secs(5),
+        );
+        assert!(
+            matches!(outs.as_slice(), [Out::Tell(Note::ShowNotice(EventNotice::RecordingSaved(shown)))] if *shown == saved)
+        );
+        // A copy that failed still tells the saved file.
+        let outs = on(
+            &mut recording,
+            Event::CopyEnded {
+                serial: 3,
+                saved,
+                result: Err(RecordError::DiskFull),
+            },
+            at + secs(5),
+        );
+        assert_eq!(said(&outs), ["saved"]);
+    }
+
+    #[test]
+    fn the_tray_s_record_when_idle_opens_the_panel_and_asks_for_the_window() {
+        let mut recording = Recording::default();
+        let outs = on(&mut recording, Event::Stop(StopFrom::Tray), Instant::now());
+        assert_eq!(said(&outs), ["open-panel", "window"]);
+    }
+
+    #[test]
+    fn the_encoder_table_follows_the_probe_and_the_failures() {
+        let at = Instant::now();
+        let mut recording = Recording::default();
+        let published = |recording: &Recording| {
+            let mut facts = Facts::default();
+            recording.publish(&mut facts);
+            facts.recording
+        };
+        assert_eq!(published(&recording).table, [PROBING]);
+        assert_eq!(published(&recording).live_encoder, Some(PROBING));
+        assert!(matches!(
+            on(&mut recording, Event::Probe(0x10de), at).as_slice(),
+            [Out::Do(Command::Probe(Some(Vendor::Nvidia)))]
+        ));
+        // Once per run.
+        assert!(on(&mut recording, Event::Probe(0x10de), at).is_empty());
+        assert_eq!(said(&on(&mut recording, Event::Encoders(table()), at)), ["encoders"]);
+        assert_eq!(published(&recording).table, table());
+        // The live's failed encoder leaves the table for the recording too.
+        assert_eq!(
+            said(&on(&mut recording, Event::EncoderFailed("nvh264enc"), at)),
+            ["encoders"]
+        );
+        assert_eq!(published(&recording).table, [table()[1]]);
+        assert_eq!(published(&recording).live_encoder, None);
+        // The recording's own: the start fails and the table loses it.
+        on(&mut recording, begin(Some(VIDEO)), at);
+        let settings = settings::Recording {
+            codec: RecordCodec::Hevc,
+            ..Default::default()
+        };
+        on(
+            &mut recording,
+            Event::Begin {
+                source: Some(VIDEO),
+                settings: Box::new(settings),
+            },
+            at,
+        );
+        on(&mut recording, Event::Measured(measures(&[])), at);
+        let outs = on(
+            &mut recording,
+            recorder(RecordEvent::Failed(RecordError::EncoderFailed)),
+            at,
+        );
+        assert_eq!(said(&outs), ["releasing"]);
+        assert_eq!(
+            said(&on(&mut recording, Event::Released, at)),
+            ["discard", "encoders", "not-started", "show"]
+        );
+        assert!(published(&recording).table.is_empty());
+    }
+
+    #[test]
+    fn the_bubble_s_display_is_saved_and_shown_at_once() {
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        let outs = on(&mut recording, Event::Display(RecordingDisplay::Size), at + secs(2));
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Save(Edit::Display(RecordingDisplay::Size)),
+                Out::Do(Command::Show(Shown { bubble, .. }))
+            ] if bubble == "0 MB"
+        ));
+        let mut settings = settings::Settings::default();
+        Edit::Display(RecordingDisplay::Rec).apply(&mut settings);
+        assert_eq!(settings.overlay.recording, RecordingDisplay::Rec);
+    }
+
+    #[test]
+    fn exiting_lets_the_sources_go_then_drops_the_recorder_and_the_copies() {
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        assert_eq!(said(&on(&mut recording, Event::Exiting, at)), ["releasing"]);
+        assert_eq!(said(&on(&mut recording, Event::Released, at)), ["exit"]);
+        // Idle too.
+        let mut recording = Recording::default();
+        assert_eq!(said(&on(&mut recording, Event::Exiting, at)), ["releasing"]);
+        assert_eq!(said(&on(&mut recording, Event::Released, at)), ["exit"]);
+    }
+
+    #[test]
+    fn the_wake_is_the_footer_s_next_second_or_a_limit_and_the_phase_is_published() {
+        let at = Instant::now();
+        let mut recording = Recording::default();
+        assert_eq!(recording.next_wake(), None);
+        on(&mut recording, begin(Some(VIDEO)), at);
+        on(&mut recording, Event::Measured(measures(&[])), at);
+        assert_eq!(recording.next_wake(), Some(at + START_LIMIT));
+        let mut facts = Facts::default();
+        recording.publish(&mut facts);
+        assert!(facts.recording.is_starting());
+        on(&mut recording, recorder(RecordEvent::Started), at);
+        assert_eq!(recording.next_wake(), Some(at + secs(1)));
+        on(&mut recording, Event::Tick, at + Duration::from_millis(1200));
+        assert_eq!(recording.next_wake(), Some(at + secs(2)));
+        recording.publish(&mut facts);
+        assert!(facts.recording.is_recording() && !facts.recording.is_idle());
+        assert_eq!(
+            facts.recording.status(at + secs(4)),
+            Some(Status {
+                elapsed: secs(4),
+                size: 0
+            })
+        );
+        // Quitting while recording: the quit's limit, then the app may exit.
+        on(&mut recording, Event::Quit, at + secs(5));
+        assert_eq!(recording.next_wake(), Some(at + secs(5) + QUIT_LIMIT));
+        assert!(!recording.quit_ready());
+        on(&mut recording, Event::Released, at + secs(5));
+        recording.publish(&mut facts);
+        assert_eq!(facts.recording.status(at + secs(9)).map(|s| s.elapsed), Some(secs(5)));
+        on(&mut recording, Event::Tick, at + secs(5) + QUIT_LIMIT);
+        on(&mut recording, Event::Released, at + secs(5) + QUIT_LIMIT);
+        assert!(recording.quit_ready());
+        recording.publish(&mut facts);
+        assert!(facts.recording.quit && facts.recording.is_idle());
     }
 }

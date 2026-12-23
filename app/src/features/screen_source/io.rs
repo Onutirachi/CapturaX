@@ -376,7 +376,7 @@ impl Io {
                     cast.height
                 );
                 let news = CastNews::Started {
-                    name: crate::recording::cast_name(cast.kind, &cast.name),
+                    name: crate::features::recording::logic::cast_name(cast.kind, &cast.name),
                     window: cast.kind == CastKind::Window,
                     size: (cast.width, cast.height),
                     token,
@@ -516,7 +516,9 @@ mod tests {
         .unwrap();
         handles.sink().feed(recorder.video());
         assert_eq!(
-            events.recv_timeout(crate::recording::START_LIMIT).unwrap(),
+            events
+                .recv_timeout(crate::features::recording::logic::START_LIMIT)
+                .unwrap(),
             record::pipeline::RecordEvent::Started
         );
     }

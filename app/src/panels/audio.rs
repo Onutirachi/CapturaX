@@ -619,14 +619,14 @@ mod tests {
         assert_eq!(tracks(&settings), (None, vec![2, 3, 4]));
         // The same numbers the recorder gives its tracks (the Mix first).
         for index in 0..3 {
-            let recorded = crate::recording::recorded_index(&settings.recording, index).unwrap();
+            let recorded = crate::features::recording::logic::recorded_index(&settings.recording, index).unwrap();
             assert_eq!(
                 source_track(&settings.recording, index),
                 u32::try_from(recorded).unwrap() + 2
             );
         }
         settings.recording.system = true;
-        let system = crate::recording::system_index(&settings.recording).unwrap();
+        let system = crate::features::recording::logic::system_index(&settings.recording).unwrap();
         assert_eq!(
             system_track(&settings.recording),
             Some(u32::try_from(system).unwrap() + 2)
@@ -1022,7 +1022,10 @@ mod tests {
             ("spotify", AudioSourceKind::App)
         );
         // An app with its own source is out of System (FR-019).
-        assert_eq!(crate::recording::system_exclude(&settings.recording), ["spotify"]);
+        assert_eq!(
+            crate::features::recording::logic::system_exclude(&settings.recording),
+            ["spotify"]
+        );
         // A full list refuses an app too; an empty key is never added.
         assert!(!add_app(
             &mut settings.recording,

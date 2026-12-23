@@ -8,12 +8,12 @@ use platform::screencast::CastEvent;
 use slint::Global;
 
 use super::App;
+use crate::features::recording::logic::ShownName;
 use crate::features::source_tabs::logic::{Pick, Picked};
 use crate::features::source_tabs::ui::TabsUi;
 use crate::features::source_tabs::{self, Event};
 use crate::panels::Panel;
 use crate::panels::cards;
-use crate::recording::ShownName;
 use crate::services::cast::OpenCast;
 use crate::ui::{Record, RecordCategory, Stream, StreamCategory};
 
@@ -22,7 +22,7 @@ impl App {
     /// Stream panel never locks: a live that runs keeps its source until Apply (direct link FR-006).
     pub(super) fn source_tabs_ui(&mut self, ui: TabsUi) {
         let free = |app: &Self, panel: Panel| match panel {
-            Panel::Record => app.recordings.machine.is_idle(),
+            Panel::Record => app.recording().is_idle(),
             Panel::Stream => true,
         };
         match ui {
@@ -40,7 +40,7 @@ impl App {
             TabsUi::CastPicked(panel) if free(self, panel) => self.handle_now(Event::CastPicked(panel).into()),
             TabsUi::Screen(..) | TabsUi::Window(..) | TabsUi::Choose(_) | TabsUi::CastPicked(_) => {}
             TabsUi::TitleBar(Panel::Record, on) => {
-                if self.recordings.machine.is_idle() {
+                if self.recording().is_idle() {
                     self.store.update(|s| s.recording.title_bar = on);
                 }
                 Record::get(&self.ui.app).set_title_bar(self.store.get().recording.title_bar);
@@ -76,7 +76,7 @@ impl App {
 
     /// A pick in a panel's source tab becomes its source.
     pub(super) fn source_picked(&mut self, panel: Panel, pick: Pick) {
-        if panel == Panel::Record && !self.recordings.machine.is_idle() {
+        if panel == Panel::Record && !self.recording().is_idle() {
             return;
         }
         match (panel, pick) {
@@ -178,7 +178,7 @@ impl App {
             .update(|s| s.recording.category = settings::RecordCategory::Source);
         if !self.ui.app.get_record_open() {
             self.ui.app.set_record_open(true);
-            self.recordings.show_window = true;
+            self.router.queue(super::UserEvent::ShowWindow.into());
         }
         self.source_view_changed();
         self.request_redraw();

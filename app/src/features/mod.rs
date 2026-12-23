@@ -14,6 +14,7 @@ pub mod notices;
 pub mod power;
 pub mod preview;
 pub mod preview_audio;
+pub mod recording;
 pub mod screen_source;
 pub mod screenshot;
 pub mod settings_panel;
@@ -96,6 +97,8 @@ pub struct All {
     preview_io: preview::Io,
     preview_audio: preview_audio::PreviewAudio,
     preview_audio_io: preview_audio::Io,
+    recording: recording::Recording,
+    recording_io: recording::Io,
     screen_source: screen_source::ScreenSource,
     screen_source_io: screen_source::Io,
     screenshot: screenshot::Screenshot,
@@ -149,6 +152,8 @@ impl All {
             preview_io: preview::Io::default(),
             preview_audio: preview_audio::PreviewAudio::new(audio, stats, Os::CURRENT, Instant::now()),
             preview_audio_io: preview_audio::Io::default(),
+            recording: recording::Recording::default(),
+            recording_io: recording::Io::default(),
             screen_source: screen_source::ScreenSource::default(),
             screen_source_io: screen_source::Io::default(),
             screenshot: screenshot::Screenshot::new(screenshot_every, Instant::now()),
@@ -186,6 +191,7 @@ impl All {
             device_source: self.device_source.next_wake(),
             screen_source: self.screen_source.next_wake(),
             source_tabs: self.source_tabs.next_wake(),
+            recording: self.recording.next_wake(),
         }
     }
 
@@ -217,6 +223,17 @@ impl All {
         &mut self.source_tabs_io
     }
 
+    /// The recording's executor, where `App` reaches the recorder to attach its sources, and prints
+    /// the `[record]` line, until the live moves and the stats printer is shared (plan step 10).
+    pub fn recording_io(&mut self) -> &mut recording::Io {
+        &mut self.recording_io
+    }
+
+    /// The recording's executor, read (the recorder).
+    pub fn recording_ref(&self) -> &recording::Io {
+        &self.recording_io
+    }
+
     /// A tap's follower ratio, for the recording's and the live's `[record]` lines.
     pub fn tap_ratio(&self, tap: inputs::TapId) -> Option<f64> {
         self.inputs_io.tap_ratio(tap)
@@ -246,6 +263,7 @@ impl Features for Bound<'_> {
             | Msg::Power(_)
             | Msg::Preview(_)
             | Msg::PreviewAudio(_)
+            | Msg::Recording(_)
             | Msg::ScreenSource(_)
             | Msg::Screenshot(_)
             | Msg::SettingsPanel(_)
@@ -383,6 +401,18 @@ impl Features for Bound<'_> {
                 |command| all.sounds_io.run(command, shared),
                 Msg::Sounds,
             ),
+            // An old recorder's event is dropped; a copy that ended lets its handle go.
+            Msg::Recording(event) => {
+                if all.recording_io.current(&event) {
+                    turn.step(
+                        &mut all.recording,
+                        event,
+                        ctx,
+                        |command| all.recording_io.run(command, shared),
+                        Msg::Recording,
+                    );
+                }
+            }
             // An event of a closed image session is dropped.
             Msg::SourceTabs(event) => {
                 if all.source_tabs_io.current(&event) {
@@ -434,6 +464,7 @@ impl Features for Bound<'_> {
         self.all.hotkeys.publish(facts);
         self.all.preview.publish(facts);
         self.all.preview_audio.publish(facts);
+        self.all.recording.publish(facts);
         self.all.screen_source.publish(facts);
         self.all.source_tabs.publish(facts);
         self.all.tray.publish(facts);

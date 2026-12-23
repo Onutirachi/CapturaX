@@ -5,7 +5,7 @@
 use platform::capture::{Rgba, Screen, Thumbnail, Window};
 use settings::RecordSource;
 
-use crate::recording::{self, SavedSource, ShownName};
+use crate::features::recording::logic::{self as recording, SavedSource, ShownName};
 
 /// The Source category's tabs (FR-006). Screens and Windows exist on Windows only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -6,9 +6,9 @@ use capture::Device;
 use settings::{Recording, Settings};
 
 use crate::features::preview::logic::{self as preview, Item};
+use crate::features::recording::logic as recording;
 use crate::panels::quality::{PanelRows, QualityRows, QualitySource};
 use crate::panels::{self, DeviceRow};
-use crate::recording;
 
 /// The **Devices** tab's rows: every listed device with the mode it will record in. The preview's
 /// device records in the preview's mode (FR-024): its stored choice, as the preview opens it;
@@ -31,7 +31,7 @@ pub fn device_rows(
         }
     });
     panels::device_rows(devices, preview, chosen, |device, previews| {
-        crate::recording::device_open_choice(settings.device(&device.id), previews).0
+        crate::features::recording::logic::device_open_choice(settings.device(&device.id), previews).0
     })
 }
 
@@ -146,8 +146,8 @@ pub fn manual_from_auto(kbps: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::recording::logic::ShownName;
     use crate::panels::quality::mbps_text;
-    use crate::recording::ShownName;
     use settings::{AudioSource, AudioSourceKind};
 
     /// The Record panel's own rows: the codecs, the chosen one and the estimate.

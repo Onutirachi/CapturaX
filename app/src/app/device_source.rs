@@ -20,9 +20,9 @@ use crate::features::device_source::Event as SourceEvent;
 use crate::features::device_source::io::{self as source_io, Playing};
 use crate::features::device_source::logic::{Change, Hold};
 use crate::features::preview::logic as preview;
+use crate::features::recording::logic::{Event, Refusal, SourceVideo};
 use crate::features::view::logic::{Shows, Viewed};
 use crate::live;
-use crate::recording::{Event, Refusal, SourceVideo};
 use crate::services::screens::Consumer as Who;
 use crate::services::sources::{Consumer, OnBuffer};
 
@@ -75,7 +75,8 @@ impl App {
             return Some((device, source.mode, preview.range().0));
         }
         let preview_s = previews.is_some_and(|p| p.id == device.id);
-        let (stored, range) = crate::recording::device_open_choice(settings.device(&device.id), preview_s);
+        let (stored, range) =
+            crate::features::recording::logic::device_open_choice(settings.device(&device.id), preview_s);
         let mode = preview::mode_to_open(&device, stored)?;
         Some((device, mode, preview::range_choice(range)))
     }
@@ -248,7 +249,11 @@ impl App {
     /// feeder.
     pub(super) fn attach_device(&mut self, consumer: Who) {
         let video = match consumer {
-            Who::Recording => self.recordings.running.as_ref().map(|running| running.recorder.video()),
+            Who::Recording => self
+                .features
+                .recording_ref()
+                .recorder()
+                .map(|recorder| recorder.video()),
             Who::Live => self.live_recorder().map(|recorder| recorder.video()),
         };
         let (Some(video), Some(id)) = (video, self.device_hold(consumer).map(|held| held.id.clone())) else {
@@ -310,9 +315,11 @@ impl App {
             (Who::Recording, Change::Failed) => self.device_not_playing(),
             (Who::Live, Change::Failed) => self.live_source_not_playing(),
             (Who::Recording, Change::Range(range)) => {
-                if let (Some(running), Some(held)) = (&self.recordings.running, self.device_hold(consumer)) {
+                if let (Some(recorder), Some(held)) =
+                    (self.features.recording_ref().recorder(), self.device_hold(consumer))
+                {
                     log::info!("recording: {} range in use {range:?}", held.id);
-                    running.recorder.set_input_range(range);
+                    recorder.set_input_range(range);
                 }
             }
             (Who::Live, Change::Range(range)) => {
@@ -358,6 +365,6 @@ impl App {
     /// The video area's line under "Preview hidden" while the recording holds a device (spec #6
     /// FR-008): "Recording continues".
     pub(super) fn recording_continues(&self) -> bool {
-        self.device_hold(Who::Recording).is_some() && self.recordings.machine.is_recording()
+        self.device_hold(Who::Recording).is_some() && self.recording().is_recording()
     }
 }

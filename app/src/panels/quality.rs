@@ -5,7 +5,7 @@
 //! (`record_panel::quality_rows`, `stream_panel::quality_rows`); the types are one.
 
 use crate::features::preview::logic::Item;
-use crate::recording::ShownName;
+use crate::features::recording::logic::ShownName;
 
 /// The video source the Quality category shows: what the panel would take now.
 #[derive(Debug, Clone, PartialEq)]
