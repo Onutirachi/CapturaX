@@ -491,10 +491,10 @@ mod tests {
             [Msg::Preview(preview::Event::Streamed(None))]
         ));
         assert!(matches!(
-            route(Note::HeldDeviceChanged(Consumer::Live, Change::Plays)).as_slice(),
+            route(Note::HeldDeviceChanged(Consumer::Live, Change::Failed)).as_slice(),
             [Msg::Legacy(UserEvent::HeldDevice {
                 consumer: Consumer::Live,
-                change: Change::Plays
+                change: Change::Failed
             })]
         ));
         assert!(matches!(
@@ -1017,6 +1017,14 @@ mod tests {
                 ctx,
                 |command| {
                     match command {
+                        // The hub has the device playing in 1080p60.
+                        device_source::logic::Command::Hold { consumer, device, .. } => {
+                            return vec![device_source::Event::Held {
+                                consumer,
+                                id: device.id,
+                                playing: Some(playing_1080p60()),
+                            }];
+                        }
                         device_source::logic::Command::RetrySignal(device) => log.push(Step::Retried(device)),
                         device_source::logic::Command::Release { id, .. } => log.push(Step::Released(id)),
                         _ => {}
@@ -1040,6 +1048,21 @@ mod tests {
         }
     }
 
+    /// What the hub has of a 1080p60 session that plays.
+    fn playing_1080p60() -> Box<device_source::logic::Playing> {
+        Box::new(device_source::logic::Playing {
+            mode: capture::Mode {
+                width: 1920,
+                height: 1080,
+                fps: (60, 1),
+                format: capture::mode::Format::Nv12,
+            },
+            format: capture::PixelFormat::Nv12,
+            matrix: capture::Matrix::Bt709,
+            range: capture::Range::Limited,
+        })
+    }
+
     #[test]
     fn a_device_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the_retry() {
         // Research R8 case 1: once nested in `session_event`, now the device source's notes in the
@@ -1053,7 +1076,7 @@ mod tests {
             router.queue(Msg::DeviceSource(device_source::Event::Held {
                 consumer,
                 id: card.into(),
-                native: None,
+                playing: None,
             }));
         }
         router.drain(&mut run, &store);
@@ -1062,7 +1085,7 @@ mod tests {
             Msg::DeviceSource(device_source::Event::Session {
                 device: Some(card.into()),
                 event,
-                plays: true,
+                playing: Some(playing_1080p60()),
                 recording: true,
                 preview: Some(7),
             })
@@ -1081,11 +1104,11 @@ mod tests {
                 [
                     Step::Other(Msg::Legacy(UserEvent::HeldDevice {
                         consumer: Consumer::Recording,
-                        change: Change::Plays
+                        change: Change::Plays(_)
                     })),
                     Step::Other(Msg::Legacy(UserEvent::HeldDevice {
                         consumer: Consumer::Live,
-                        change: Change::Plays
+                        change: Change::Plays(_)
                     })),
                     Step::Other(Msg::Preview(preview::Event::Session { session: 7, event }))
                 ] if *event == playing
@@ -1126,6 +1149,39 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_plays_is_held_and_plays_in_the_same_drain_after_the_preview_hears_it() {
+        // `App::hold_device` held in the hub and told `Held` at once, then went on with the video
+        // it read; now the executor holds and answers, and `Plays` brings the video in the same
+        // drain, after the preview locks its toolbar.
+        use crate::features::device_source::logic::Change;
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = DeviceRun::default();
+        let mode = playing_1080p60().mode;
+        router.queue(Msg::DeviceSource(device_source::Event::Hold {
+            consumer: Consumer::Recording,
+            device: Box::new(capture::Device::described("v4l2:card", "Card", vec![mode.clone()])),
+            mode,
+            range: capture::RangeChoice::Auto,
+        }));
+        router.drain(&mut run, &store);
+        assert!(
+            matches!(
+                run.log.as_slice(),
+                [
+                    Step::Other(Msg::Preview(preview::Event::Recorded(Some(device)))),
+                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
+                        consumer: Consumer::Recording,
+                        change: Change::Plays(playing)
+                    })),
+                ] if device == "v4l2:card" && playing.video().height == 1080
+            ),
+            "{:?}",
+            run.log
+        );
+    }
+
+    #[test]
     fn the_live_s_end_lets_its_device_go_before_it_hears_it_is_done() {
         // `App::live_releasing` released the device inside the note, then told the live at once;
         // now the routing table does it in the same drain, the hub's release before `Released`,
@@ -1137,7 +1193,7 @@ mod tests {
         router.queue(Msg::DeviceSource(device_source::Event::Held {
             consumer: Consumer::Live,
             id: card.into(),
-            native: Some(live::logic::Native { height: 1080, fps: 60 }),
+            playing: Some(playing_1080p60()),
         }));
         router.drain(&mut run, &store);
         run.log.clear();
@@ -1241,6 +1297,7 @@ mod tests {
             turn.perform(
                 outs,
                 |command| match command {
+                    Command::Hold { consumer, hold } => vec![screen_source::Event::Held { consumer, hold }],
                     Command::Open { consumer, .. } => vec![screen_source::Event::Opened { consumer, number: 9 }],
                     Command::Feed { .. } | Command::Detach(_) | Command::View { .. } | Command::Release { .. } => {
                         Vec::new()

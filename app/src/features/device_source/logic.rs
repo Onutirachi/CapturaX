@@ -9,14 +9,17 @@
 //!
 //! A session event reaches the recording, then the live, then the preview's own session, and a
 //! session lost to No signal is retried last (research R8 case 1). `App` chooses the device and
-//! acts on what changed until the recording and the live move (plan steps 9 and 10).
+//! acts on what changed until the recording and the live move (plan steps 9 and 10); the hold
+//! itself is the executor's, which answers with the session's video when it already plays.
 
 use std::time::{Duration, Instant};
 
-use capture::{Range, SessionEvent};
+use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
+use record::pipeline::InputMemory;
 
 use crate::core::{Ctx, Facts, Logic, NoEdit, Note, Out};
 use crate::features::live::logic::Native;
+use crate::features::recording::logic::SourceVideo;
 use crate::services::screens::Consumer;
 
 /// How long Start and Go live wait for a device opened for them to play.
@@ -24,6 +27,38 @@ pub const START_WAIT: Duration = Duration::from_secs(5);
 
 /// The consumers, in the order a session event reaches them (research R8 case 1).
 const CONSUMERS: [Consumer; 2] = [Consumer::Recording, Consumer::Live];
+
+/// A held session that plays: its mode, format and range in use, read from the hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playing {
+    pub mode: Mode,
+    pub format: PixelFormat,
+    pub matrix: Matrix,
+    pub range: Range,
+}
+
+impl Playing {
+    /// The video it gives the recorder or the live's pipeline.
+    pub fn video(&self) -> SourceVideo {
+        SourceVideo {
+            width: self.mode.width,
+            height: self.mode.height,
+            fps: self.mode.fps_f64().round().max(1.0) as u32,
+            format: self.format,
+            range: self.range,
+            matrix: Some(self.matrix),
+            memory: InputMemory::System,
+        }
+    }
+
+    /// The height and rate of its mode.
+    fn native(&self) -> Native {
+        Native {
+            height: self.mode.height,
+            fps: crate::features::live::logic::panel::whole_fps(&self.mode),
+        }
+    }
+}
 
 /// The device a consumer holds in the source hub.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,10 +98,11 @@ impl Holds {
 }
 
 /// What changed for the consumer of a held device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// The device it waited for plays: Start or Go live goes on.
-    Plays,
+    /// The device plays, at the hold or once it opened: Start, Go live or an Apply goes on with its
+    /// session's video.
+    Plays(Box<Playing>),
     /// The device it waited for failed to open, or did not play in time: Start or Go live is
     /// refused (an Apply ends the live).
     Failed,
@@ -81,24 +117,32 @@ pub enum Change {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// `consumer` holds device `id` in the hub (Start, Go live, an Apply); `native`: the mode its
-    /// session plays in, none while it opens.
+    /// `consumer` asks for `device`, opened in `mode` and `range` when the hub has no session for it
+    /// (Start, Go live, an Apply; `App` until they move).
+    Hold {
+        consumer: Consumer,
+        device: Box<Device>,
+        mode: Mode,
+        range: RangeChoice,
+    },
+    /// The executor's answer: `consumer` holds device `id` in the hub; `playing`: its session's
+    /// mode, format and range, none while it opens.
     Held {
         consumer: Consumer,
         id: String,
-        native: Option<Native>,
+        playing: Option<Box<Playing>>,
     },
     /// `consumer` lets its device go: its tap with it, the hub closing the session when no one else
     /// holds it (the recording's and the live's release, `App` until they move).
     Release(Consumer),
-    /// A session event the hub kept, for `device` when the session is one it holds; `plays`: the
-    /// hub has its format and range; `recording`: the recording records (a held device's errors
+    /// A session event the hub kept, for `device` when the session is one it holds; `playing`:
+    /// what the hub has of it once it has its format and range; `recording`: the recording records (a held device's errors
     /// count only then); `preview`: the preview's own session number when the event is its
     /// session's.
     Session {
         device: Option<String>,
         event: SessionEvent,
-        plays: bool,
+        playing: Option<Box<Playing>>,
         recording: bool,
         preview: Option<u64>,
     },
@@ -113,8 +157,16 @@ pub enum Event {
     Tick,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// `consumer` holds `device` in the hub, opened in `mode` and `range` when it has no session.
+    /// The executor answers [`Event::Held`].
+    Hold {
+        consumer: Consumer,
+        device: Box<Device>,
+        mode: Mode,
+        range: RangeChoice,
+    },
     RetrySignal(String),
     /// `consumer` lets device `id` go in the hub, its tap with it.
     Release {
@@ -141,7 +193,7 @@ pub struct DeviceSource {
 }
 
 impl DeviceSource {
-    fn held(&mut self, consumer: Consumer, id: String, native: Option<Native>, now: Instant) -> Outs {
+    fn held(&mut self, consumer: Consumer, id: String, playing: Option<Box<Playing>>, now: Instant) -> Outs {
         let slot = self.holds.slot(consumer);
         if slot.as_ref().is_some_and(|hold| hold.id != id) {
             *slot = None;
@@ -159,14 +211,18 @@ impl DeviceSource {
         if consumer == Consumer::Live {
             hold.missing = false;
         }
-        match native {
-            Some(native) => hold.native = native,
+        let mut outs = vec![Out::Tell(Note::DeviceHeld(consumer, Some(id.clone())))];
+        match playing {
+            Some(playing) => {
+                hold.native = playing.native();
+                outs.push(Out::Tell(Note::HeldDeviceChanged(consumer, Change::Plays(playing))));
+            }
             None => {
                 log::info!("{}: waiting for {id} to play", consumer.name());
                 hold.waiting = Some(now + START_WAIT);
             }
         }
-        vec![Out::Tell(Note::DeviceHeld(consumer, Some(id)))]
+        outs
     }
 
     /// `command` for the device `consumer` holds; nothing without one.
@@ -195,18 +251,19 @@ impl DeviceSource {
         consumer: Consumer,
         device: &str,
         event: &SessionEvent,
-        plays: bool,
+        playing: Option<&Playing>,
         recording: bool,
     ) -> Option<Change> {
         let name = consumer.name();
         let hold = self.holds.slot(consumer).as_mut().filter(|hold| hold.id == device)?;
         if hold.waiting.is_some() {
-            return match event {
-                SessionEvent::Playing { .. } | SessionEvent::Range(_) if plays => {
+            return match (event, playing) {
+                (SessionEvent::Playing { .. } | SessionEvent::Range(_), Some(playing)) => {
                     hold.waiting = None;
-                    Some(Change::Plays)
+                    hold.native = playing.native();
+                    Some(Change::Plays(Box::new(playing.clone())))
                 }
-                SessionEvent::Error(error) => {
+                (SessionEvent::Error(error), _) => {
                     log::warn!("{name}: {device} did not open: {error:?}");
                     Some(Change::Failed)
                 }
@@ -235,14 +292,14 @@ impl DeviceSource {
         &mut self,
         device: Option<String>,
         event: SessionEvent,
-        plays: bool,
+        playing: Option<&Playing>,
         recording: bool,
         preview: Option<u64>,
     ) -> Outs {
         let mut outs = Vec::new();
         if let Some(device) = &device {
             for consumer in CONSUMERS {
-                if let Some(change) = self.session_change(consumer, device, &event, plays, recording) {
+                if let Some(change) = self.session_change(consumer, device, &event, playing, recording) {
                     outs.push(Out::Tell(Note::HeldDeviceChanged(consumer, change)));
                 }
             }
@@ -283,15 +340,26 @@ impl Logic for DeviceSource {
 
     fn handle(&mut self, event: Event, ctx: &Ctx) -> Outs {
         match event {
-            Event::Held { consumer, id, native } => self.held(consumer, id, native, ctx.now),
+            Event::Hold {
+                consumer,
+                device,
+                mode,
+                range,
+            } => vec![Out::Do(Command::Hold {
+                consumer,
+                device,
+                mode,
+                range,
+            })],
+            Event::Held { consumer, id, playing } => self.held(consumer, id, playing, ctx.now),
             Event::Release(consumer) => self.release(consumer),
             Event::Session {
                 device,
                 event,
-                plays,
+                playing,
                 recording,
                 preview,
-            } => self.session(device, event, plays, recording, preview),
+            } => self.session(device, event, playing.as_deref(), recording, preview),
             Event::RetrySignal(device) => vec![Out::Do(Command::RetrySignal(device))],
             Event::Feed(consumer) => self.held_id(consumer, |consumer, id| Command::Tap { consumer, id }),
             Event::Unfeed(consumer) => self.held_id(consumer, |consumer, id| Command::Untap { consumer, id }),

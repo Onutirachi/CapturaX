@@ -116,6 +116,51 @@ fn hub_change(consumers: Vec<Consumer>, key: Key, what: What) -> screens::Change
 }
 
 #[test]
+fn a_hold_is_the_executor_s_and_a_session_that_gives_frames_is_ready_at_once() {
+    let asked = Hold::new(
+        screen(),
+        ShownName::Screen,
+        (1920, 1080, 60),
+        InputMemory::D3d12,
+        (None, None),
+    );
+    for consumer in [Consumer::Recording, Consumer::Live] {
+        let mut run = Run::new();
+        let hold = Box::new(asked.clone());
+        assert_eq!(
+            run.handle(Event::Hold {
+                consumer,
+                hold: hold.clone()
+            }),
+            [Out::Do(Command::Hold { consumer, hold })]
+        );
+        assert_eq!(run.held(consumer), None);
+        // The other consumer's session, which gave a frame already: ready at once.
+        let mut joined = asked.clone();
+        let size = Size {
+            width: 1280,
+            height: 720,
+            fps: 30,
+        };
+        let seen = Seen {
+            playing: Some(size),
+            first_frame: true,
+            window: WindowState::Normal,
+            missing: false,
+        };
+        assert!(joined.acquired(Acquired::Joined { number: 4, size, seen }, run.now));
+        assert_eq!(
+            run.handle(Event::Held {
+                consumer,
+                hold: Box::new(joined)
+            }),
+            [changed(consumer, Change::Ready)]
+        );
+        assert_eq!(run.stage(consumer), Stage::Ready);
+    }
+}
+
+#[test]
 fn a_session_opened_at_a_lower_rate_keeps_the_sources_own() {
     // A 144 Hz screen at the 60 FPS chosen: 120 and Native are still above it.
     assert_eq!(own_fps(144, 60, 60), 144);

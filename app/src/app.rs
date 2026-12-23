@@ -230,9 +230,9 @@ pub struct App {
     /// The recording's and the live's pipelines that run; lent to the executors through
     /// `features::Shared`.
     pipelines: crate::services::pipelines::Pipelines,
-    /// The portal sessions let go of while alive, until the panel's tab takes them back; lent to
-    /// the executors through `features::Shared`.
-    casts: crate::services::cast::Returned,
+    /// The portal sessions a panel's tab lends to the recording or the live, and those let go of
+    /// while alive until the tab takes them back; lent to the executors through `features::Shared`.
+    casts: crate::services::cast::Handover,
     /// The live (direct link T026).
     lives: streamer::Lives,
     /// The Stream panel's Access category (direct link T035).
@@ -332,7 +332,7 @@ impl App {
             audio: crate::services::audio::Audio::default(),
             apps: crate::services::apps::Apps::default(),
             pipelines: crate::services::pipelines::Pipelines::default(),
-            casts: crate::services::cast::Returned::default(),
+            casts: crate::services::cast::Handover::default(),
             lives: Default::default(),
             access: Default::default(),
             router: Router::new(route::route),
@@ -525,9 +525,18 @@ impl App {
     /// comes, until the recording and the live move.
     fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
         let device = self.sources.event(number, &event).map(str::to_string);
-        let plays = device
-            .as_deref()
-            .is_some_and(|device| self.sources.playing(device).is_some());
+        let playing =
+            device
+                .as_deref()
+                .and_then(|device| self.sources.playing(device))
+                .map(|(mode, (format, matrix), range)| {
+                    Box::new(features::device_source::logic::Playing {
+                        mode: mode.clone(),
+                        format,
+                        matrix,
+                        range,
+                    })
+                });
         let preview = self
             .router
             .facts()
@@ -537,7 +546,7 @@ impl App {
         let session = features::device_source::Event::Session {
             device,
             event,
-            plays,
+            playing,
             recording: self.recording().is_recording(),
             preview,
         };

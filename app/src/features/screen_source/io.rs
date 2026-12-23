@@ -1,9 +1,9 @@
 //! The screen source's executor: the handles of the screen, window or cast each consumer holds
 //! (the portal's session and stream, the feed's last frame, the precise timers) and the screen
 //! hub's calls for them. The hub keeps the screen and window sessions, shared by the consumers
-//! (direct link research R12); a portal cast is the consumer's own. `App` holds the recording's and
-//! the live's sources through it until they move (plan steps 9 and 10); a release is the logic's
-//! command, its portal session still alive left in the cast service for the panel's tab.
+//! (direct link research R12); a portal cast is the consumer's own. A hold and a release are the
+//! logic's commands: a hold takes the panel's lent stream from the cast service, a release leaves
+//! its portal session still alive there for the panel's tab.
 
 pub mod sessions;
 
@@ -15,7 +15,7 @@ use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::screencast::{Cast, CastEvent, CastKind, ScreenCast};
 use record::pipeline::{Recorder, VideoInput};
 
-use super::logic::{CastNews, Command, Event, Holds, Input, Probe, Report};
+use super::logic::{CastNews, Command, Event, Hold, Holds, Input, Probe, Report, Target};
 use crate::app::UserEvent;
 use crate::features::Shared;
 use crate::features::view::ViewSink;
@@ -219,6 +219,13 @@ impl Io {
 
     pub fn run(&mut self, command: Command, shared: &mut Shared) -> Vec<Event> {
         match command {
+            Command::Hold { consumer, hold } => {
+                let hold = self.hold(shared, consumer, *hold, Instant::now());
+                vec![Event::Held {
+                    consumer,
+                    hold: Box::new(hold),
+                }]
+            }
             Command::Open { consumer, key, size } => self
                 .open(
                     shared.screens,
@@ -320,14 +327,42 @@ impl Io {
         }
     }
 
-    /// New handles for the source `consumer` begins to hold.
-    pub fn begin(&mut self, consumer: Consumer) {
+    /// `consumer` begins to hold `hold`'s source at `now`: a screen or window through the hub, which
+    /// may give a session that is ready already; a portal cast from the panel's lent stream (its
+    /// session opens now) or else restored from the hold's token. The hold with its session.
+    fn hold(&mut self, shared: &mut Shared, consumer: Consumer, mut hold: Hold, now: Instant) -> Hold {
         *self.slot(consumer) = Some(Handles::new());
+        match hold.target.clone() {
+            Target::Screen(source) => {
+                let acquired = self.acquire(shared.screens, consumer, &source, hold.size(), now);
+                hold.acquired(acquired, now);
+            }
+            Target::Portal => match shared.casts.borrow(Panel::of(consumer)) {
+                // The panel's Screen or window tab's stream: no second session.
+                Some(open) => {
+                    hold.cast_serial = Some(open.serial);
+                    let stream = &open.stream;
+                    let window = stream.kind == CastKind::Window;
+                    let name = crate::features::recording::logic::cast_name(stream.kind, &stream.name);
+                    hold.stream_from(name, window, (stream.width, stream.height), now);
+                    self.take_cast(consumer, open);
+                    let size = hold.size();
+                    let opened = self.open(shared.screens, shared.sources, consumer, None, size, shared.proxy);
+                    hold.number = opened.unwrap_or(hold.number);
+                }
+                None => {
+                    let serial = shared.sources.next_number();
+                    hold.cast_serial = Some(serial);
+                    self.start_cast(consumer, hold.token.clone(), serial, shared.proxy);
+                }
+            },
+        }
+        hold
     }
 
     /// Adds `consumer` to the hub's session of `source` (opened at `size` when it has none), its
     /// feed tap with it.
-    pub fn acquire(
+    fn acquire(
         &self,
         hub: &mut ScreenHub,
         consumer: Consumer,
@@ -343,7 +378,7 @@ impl Io {
     }
 
     /// `consumer` takes the panel's portal session and its stream.
-    pub fn take_cast(&mut self, consumer: Consumer, open: OpenCast) {
+    fn take_cast(&mut self, consumer: Consumer, open: OpenCast) {
         if let Some(handles) = self.slot(consumer).as_mut() {
             handles.cast = Some(open.cast);
             handles.stream = Some(open.stream);
@@ -351,7 +386,7 @@ impl Io {
     }
 
     /// Opens the portal for `consumer`, restoring the pick of `token`; its events carry `serial`.
-    pub fn start_cast(&mut self, consumer: Consumer, token: String, serial: u64, proxy: &crate::core::Proxy) {
+    fn start_cast(&mut self, consumer: Consumer, token: String, serial: u64, proxy: &crate::core::Proxy) {
         let proxy = proxy.clone();
         let cast = ScreenCast::start(Some(token), move |event| {
             let _ = proxy.send_event(UserEvent::Cast {

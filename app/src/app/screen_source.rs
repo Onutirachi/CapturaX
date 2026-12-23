@@ -80,11 +80,12 @@ impl App {
     }
 
     /// The source-attach hook's video for a screen, window or portal cast: held for `consumer`
-    /// (the recording, or the live: direct link T046); `Ready` once it gives frames (or plays
-    /// without one for `FRAME_WAIT`), `Waiting` until then. `screens` is the list just read. A
-    /// portal cast is the panel's stream when its Screen or window tab shows the card, else
-    /// restored from the consumer's own token (research R12); the live without one has nothing
-    /// picked (the Stream panel's Choose).
+    /// (the recording, or the live: direct link T046); `Ready` when it already holds it and it gives
+    /// frames, else `Waiting`: the screen source holds it and tells `Ready` once it gives frames (or
+    /// plays without one for `FRAME_WAIT`), at once when it already does. `screens` is the list just
+    /// read. A portal cast is the panel's stream when its Screen or window tab shows the card, lent
+    /// through the cast service, else restored from the consumer's own token (research R12); the
+    /// live without one has nothing picked (the Stream panel's Choose).
     pub(super) fn prepare_screen(
         &mut self,
         consumer: Consumer,
@@ -143,80 +144,42 @@ impl App {
             out.height,
             out.fps
         );
-        let now = Instant::now();
-        let prepared = match hold.target.clone() {
-            Target::Portal => {
-                // The panel's Screen or window tab's stream, when it shows the card: no second
-                // session.
-                if let Some(open) = self.take_panel_cast(Panel::of(consumer)) {
-                    hold.cast_serial = Some(open.serial);
-                    let stream = &open.stream;
-                    let window = stream.kind == platform::screencast::CastKind::Window;
-                    let name = recording::cast_name(stream.kind, &stream.name);
-                    hold.stream_from(name, window, (stream.width, stream.height), now);
-                    let io = self.features.screen_source_io();
-                    io.begin(consumer);
-                    io.take_cast(consumer, open);
-                    let opened = io.open(
-                        &mut self.screens,
-                        &mut self.sources,
-                        consumer,
-                        None,
-                        hold.size(),
-                        &self.proxy,
-                    );
-                    hold.number = opened.unwrap_or(hold.number);
-                    Prepared::Waiting
-                } else if token.is_empty() {
-                    return match consumer {
-                        Consumer::Recording => {
-                            // The picker is the tab's: the panel shows it instead of starting
-                            // (FR-035).
-                            log::info!("recording: no portal token; showing the Screen or window tab");
-                            self.show_cast_tab();
-                            Prepared::Waiting
-                        }
-                        Consumer::Live if self.live().machine.is_idle() && self.lives.from != live::GoFrom::Panel => {
-                            // The key or the popover: the panel shows its tab, where Choose asks
-                            // (direct link FR-032, FR-034).
-                            log::info!("live: no portal token; showing the Screen or window tab");
-                            self.show_live_cast_tab();
-                            Prepared::Waiting
-                        }
-                        Consumer::Live => {
-                            // Nothing chosen yet: the notice's Choose source opens the panel.
-                            log::info!("live: no portal token; nothing picked for the live");
-                            Prepared::None
-                        }
-                    };
-                } else {
-                    let serial = self.sources.next_number();
-                    hold.cast_serial = Some(serial);
-                    let io = self.features.screen_source_io();
-                    io.begin(consumer);
-                    io.start_cast(consumer, token, serial, &self.proxy);
-                    Prepared::Waiting
-                }
+        if hold.target == Target::Portal {
+            // The panel's Screen or window tab's stream, when it shows the card: no second session.
+            if let Some(open) = self.take_panel_cast(Panel::of(consumer)) {
+                self.casts.lend(Panel::of(consumer), open);
+            } else if token.is_empty() {
+                return match consumer {
+                    Consumer::Recording => {
+                        // The picker is the tab's: the panel shows it instead of starting
+                        // (FR-035).
+                        log::info!("recording: no portal token; showing the Screen or window tab");
+                        self.show_cast_tab();
+                        Prepared::Waiting
+                    }
+                    Consumer::Live if self.live().machine.is_idle() && self.lives.from != live::GoFrom::Panel => {
+                        // The key or the popover: the panel shows its tab, where Choose asks
+                        // (direct link FR-032, FR-034).
+                        log::info!("live: no portal token; showing the Screen or window tab");
+                        self.show_live_cast_tab();
+                        Prepared::Waiting
+                    }
+                    Consumer::Live => {
+                        // Nothing chosen yet: the notice's Choose source opens the panel.
+                        log::info!("live: no portal token; nothing picked for the live");
+                        Prepared::None
+                    }
+                };
             }
-            Target::Screen(source) => {
-                let io = self.features.screen_source_io();
-                io.begin(consumer);
-                let acquired = io.acquire(&mut self.screens, consumer, &source, hold.size(), now);
-                if hold.acquired(acquired, now) {
-                    Prepared::Ready(hold.video())
-                } else {
-                    Prepared::Waiting
-                }
-            }
-        };
+        }
         self.handle_now(
-            ScreenEvent::Held {
+            ScreenEvent::Hold {
                 consumer,
                 hold: Box::new(hold),
             }
             .into(),
         );
-        prepared
+        Prepared::Waiting
     }
 
     /// The live's screen, window or cast with another Resolution or FPS (Apply, FR-006): opened

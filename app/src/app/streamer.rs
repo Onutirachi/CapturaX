@@ -215,19 +215,37 @@ impl App {
     /// [`Self::live_source_ready`] comes back here.
     fn swap_sources(&mut self) -> Option<Event> {
         match self.live_source() {
-            Prepared::Ready(video) => {
-                let source = self.prepared(video);
-                // The view follows: the new source, or the session opened again.
-                if std::mem::take(&mut self.lives.viewed) && self.viewing().is_none() {
-                    self.start_view(ScreenConsumer::Live);
-                } else {
-                    self.view_changed(ScreenConsumer::Live);
-                }
-                Some(Event::Swapped(Box::new(source)))
-            }
+            Prepared::Ready(video) => Some(self.swapped(video)),
             Prepared::Waiting => None,
             Prepared::None => Some(Event::SourceError("the chosen source is gone".into())),
         }
+    }
+
+    /// The Apply's new source gives `video`; the view follows: the new source, or the session
+    /// opened again.
+    fn swapped(&mut self, video: recording::SourceVideo) -> Event {
+        let source = self.prepared(video);
+        if std::mem::take(&mut self.lives.viewed) && self.viewing().is_none() {
+            self.start_view(ScreenConsumer::Live);
+        } else {
+            self.view_changed(ScreenConsumer::Live);
+        }
+        Event::Swapped(Box::new(source))
+    }
+
+    /// The live's device plays with `video`: Go live goes on (with no source when a start is no
+    /// longer idle), or the Apply.
+    pub(super) fn live_video_ready(&mut self, video: recording::SourceVideo) {
+        let event = if self.live().machine.is_live() {
+            self.swapped(video)
+        } else {
+            let source = self.live().machine.is_idle().then(|| Box::new(self.prepared(video)));
+            Event::Go {
+                from: self.lives.from,
+                source,
+            }
+        };
+        self.live_event(event);
     }
 
     /// The source that opened for the live gives frames: Go live goes on, or the Apply.

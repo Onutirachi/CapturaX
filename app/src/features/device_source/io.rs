@@ -1,23 +1,13 @@
-//! The device source's executor: the source hub's calls for a consumer's device. `App` holds the
-//! recording's and the live's devices through it until the source glue leaves it (code structure
-//! T038); a release is the logic's command; the held device taps into a pipeline just built, from
-//! the pipelines service.
+//! The device source's executor: the source hub's calls for a consumer's device. A hold and a
+//! release are the logic's commands, the hold answered with what the hub has of the session; the
+//! held device taps into a pipeline just built, from the pipelines service.
 
-use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice};
+use capture::{Device, Mode, RangeChoice};
 
-use super::logic::{Command, Event};
+use super::logic::{Command, Event, Playing};
 use crate::features::Shared;
 use crate::services::screens::Consumer;
 use crate::services::sources::{self, Hub, OnBuffer, Sessions, TAP_DEPTH};
-
-/// A held session that plays: its mode, format and range in use.
-#[derive(Debug, Clone)]
-pub struct Playing {
-    pub mode: Mode,
-    pub format: PixelFormat,
-    pub matrix: Matrix,
-    pub range: Range,
-}
 
 #[derive(Debug, Default)]
 pub struct Io;
@@ -25,6 +15,19 @@ pub struct Io;
 impl Io {
     pub fn run(&mut self, command: Command, shared: &mut Shared) -> Vec<Event> {
         match command {
+            Command::Hold {
+                consumer,
+                device,
+                mode,
+                range,
+            } => {
+                let playing = hold(shared.sources, &device, &mode, range, consumer).map(Box::new);
+                return vec![Event::Held {
+                    consumer,
+                    id: device.id,
+                    playing,
+                }];
+            }
             Command::RetrySignal(device) => {
                 shared.sources.retry_signal(&device);
             }
@@ -54,7 +57,7 @@ fn hub_consumer(consumer: Consumer) -> sources::Consumer {
 
 /// Holds `device` for `consumer` (opened in `mode` and `range` when the hub has no session for
 /// it); its session's video when it already plays.
-pub fn hold(
+fn hold(
     hub: &mut Hub<Sessions>,
     device: &Device,
     mode: &Mode,
@@ -74,12 +77,12 @@ pub fn hold(
 }
 
 /// Taps `consumer`'s device `id` into `on_buffer`; false when it does not hold it.
-pub fn tap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer, on_buffer: OnBuffer) -> bool {
+fn tap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer, on_buffer: OnBuffer) -> bool {
     hub.tap(id, hub_consumer(consumer), TAP_DEPTH, on_buffer)
 }
 
 /// The tap stops pushing; the device stays held (an Apply).
-pub fn untap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer) {
+fn untap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer) {
     hub.untap(id, hub_consumer(consumer));
 }
 

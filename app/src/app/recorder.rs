@@ -100,6 +100,18 @@ impl App {
         self.recording_event(Event::Begin { source, settings });
     }
 
+    /// The recording's source gives its video (a device's `Plays`): Start goes on.
+    pub(super) fn recording_video_ready(&mut self, video: recording::SourceVideo) {
+        if !self.recording().is_idle() {
+            return;
+        }
+        let settings = Box::new(self.recording_settings().recording);
+        self.recording_event(Event::Begin {
+            source: Some(video),
+            settings,
+        });
+    }
+
     /// The source-attach hook's video: the chosen source's size, rate, format and range, held
     /// for the recording (another kind held before is released); `Waiting` while it opens.
     fn recording_source(&mut self) -> Prepared {

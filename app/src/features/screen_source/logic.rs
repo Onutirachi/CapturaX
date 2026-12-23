@@ -19,8 +19,8 @@
 //! is "Window closed"; a screen that leaves is the source missing (FR-013a), opened again by the hub
 //! when the screen list shows its path again, its first frame the source back; the portal's stop is
 //! "Sharing stopped". What changed reaches `App` as [`Note::HeldScreenChanged`] until the recording
-//! and the live move (plan steps 9 and 10); `App` chooses the source and holds it through the
-//! executor, then tells [`Event::Held`].
+//! and the live move (plan steps 9 and 10); `App` chooses the source and asks for it
+//! ([`Event::Hold`]), the executor opens or joins it and answers [`Event::Held`].
 
 use std::time::{Duration, Instant};
 
@@ -319,7 +319,15 @@ pub enum CastNews {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// `consumer` holds this source (`App`, after the executor's hold: Start, Go live, an Apply).
+    /// `consumer` asks for this source (Start, Go live, an Apply; `App` until they move): the
+    /// executor opens or joins it, a portal cast from the panel's lent stream or from the hold's
+    /// token, and answers [`Event::Held`].
+    Hold {
+        consumer: Consumer,
+        hold: Box<Hold>,
+    },
+    /// `consumer` holds this source (the executor's answer, or `App` opening the live's again at
+    /// another size); one that already gives frames is ready at once.
     Held {
         consumer: Consumer,
         hold: Box<Hold>,
@@ -402,6 +410,10 @@ pub struct Input {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// `consumer` holds this source: the hub's screen or window acquired, or the portal's cast taken
+    /// from the panel's lent stream or started from the hold's token. The executor answers
+    /// [`Event::Held`].
+    Hold { consumer: Consumer, hold: Box<Hold> },
     /// Opens `consumer`'s session again at `size`: the hub's screen or window `key`, or (none) a
     /// new session on the portal's stream. The executor answers [`Event::Opened`].
     Open {
@@ -793,9 +805,15 @@ impl Logic for ScreenSource {
         let Input { event, report } = input;
         self.hub_wake = report.wake;
         match event {
+            Event::Hold { consumer, hold } => vec![Out::Do(Command::Hold { consumer, hold })],
             Event::Held { consumer, hold } => {
+                let ready = !hold.waiting();
                 *self.holds.slot(consumer) = Some(*hold);
-                Vec::new()
+                if ready {
+                    vec![changed(consumer, Change::Ready)]
+                } else {
+                    Vec::new()
+                }
             }
             Event::Release(consumer) => match self.holds.slot(consumer).take() {
                 Some(held) => {

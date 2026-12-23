@@ -1,6 +1,6 @@
 //! A portal cast handed between executors (direct link research R12): the Screen or window tab
 //! opens it, Start or Go live takes it over, and a recording or live that ends hands it back while
-//! the tab shows ([`Returned`]). Its events reach the main loop as `UserEvent::Cast`, whose value is
+//! the tab shows ([`Handover`]). Its events reach the main loop as `UserEvent::Cast`, whose value is
 //! taken once.
 
 use std::sync::{Arc, Mutex};
@@ -52,25 +52,14 @@ impl OpenCast {
     }
 }
 
-/// The portal sessions a recording or a live let go of while still alive, until the panel's tab
-/// takes them back (code structure T038): the screen source's executor puts one in, the source
-/// tabs' executor takes it out.
+/// One portal session per panel.
 #[derive(Default)]
-pub struct Returned {
+struct Slots {
     record: Option<OpenCast>,
     stream: Option<OpenCast>,
 }
 
-impl std::fmt::Debug for Returned {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Returned")
-            .field("record", &self.record.as_ref().map(|open| open.serial))
-            .field("stream", &self.stream.as_ref().map(|open| open.serial))
-            .finish()
-    }
-}
-
-impl Returned {
+impl Slots {
     fn slot(&mut self, panel: Panel) -> &mut Option<OpenCast> {
         match panel {
             Panel::Record => &mut self.record,
@@ -78,16 +67,60 @@ impl Returned {
         }
     }
 
-    /// Keeps `open` for `panel`'s tab; one not taken back before closes.
-    pub fn put(&mut self, panel: Panel, open: OpenCast) {
+    /// Keeps `open` for `panel`; one not taken before closes.
+    fn put(&mut self, panel: Panel, open: OpenCast) {
         if let Some(old) = self.slot(panel).replace(open) {
             old.close();
         }
     }
 
+    fn serials(&self) -> (Option<u64>, Option<u64>) {
+        (
+            self.record.as_ref().map(|open| open.serial),
+            self.stream.as_ref().map(|open| open.serial),
+        )
+    }
+}
+
+/// The portal sessions handed between the panels' tabs and the recording's and the live's screen
+/// source (code structure T038): a tab's stream lent for Start or Go live (put in by `App` until the
+/// choice moves, taken by the screen source's executor), and one a recording or a live let go of
+/// while still alive, until the tab takes it back (put in by the screen source's executor, taken by
+/// the source tabs').
+#[derive(Default)]
+pub struct Handover {
+    lent: Slots,
+    returned: Slots,
+}
+
+impl std::fmt::Debug for Handover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Handover")
+            .field("lent", &self.lent.serials())
+            .field("returned", &self.returned.serials())
+            .finish()
+    }
+}
+
+impl Handover {
+    /// Lends `panel`'s stream to the source that holds it next; one not taken before closes.
+    pub fn lend(&mut self, panel: Panel, open: OpenCast) {
+        self.lent.put(panel, open);
+    }
+
+    /// The stream `panel`'s tab lent.
+    pub fn borrow(&mut self, panel: Panel) -> Option<OpenCast> {
+        self.lent.slot(panel).take()
+    }
+
+    /// Keeps `open` for `panel`'s tab; one not taken back before closes.
+    pub fn put(&mut self, panel: Panel, open: OpenCast) {
+        self.returned.put(panel, open);
+    }
+
     /// What `panel`'s tab gets back.
     pub fn take(&mut self, panel: Panel) -> Option<OpenCast> {
-        self.slot(panel).take()
+        self.returned.slot(panel).take()
     }
 }
 

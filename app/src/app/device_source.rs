@@ -11,12 +11,11 @@
 //! FPS is made in the live's pipeline (direct link research R10).
 
 use capture::{Device, Mode, RangeChoice};
-use record::pipeline::InputMemory;
 
 use super::App;
 use crate::features::device_source::Event as SourceEvent;
-use crate::features::device_source::io::{self as source_io, Playing};
-use crate::features::device_source::logic::{Change, Hold};
+use crate::features::device_source::io as source_io;
+use crate::features::device_source::logic::{Change, Hold, Playing};
 use crate::features::live::logic as live;
 use crate::features::preview::logic as preview;
 use crate::features::recording::logic::{Event, Refusal, SourceVideo};
@@ -26,23 +25,10 @@ use crate::services::sources::Consumer;
 /// What the video source has for Start or Go live.
 pub(super) enum Prepared {
     Ready(SourceVideo),
-    /// The source opens: Start or Go live comes again when it plays.
+    /// The source is asked for or opens: a device's `Plays` or a screen's `Ready` goes on.
     Waiting,
     /// Nothing to record or stream.
     None,
-}
-
-/// The video a playing session gives the recorder or the live's pipeline.
-fn video(playing: &Playing) -> SourceVideo {
-    SourceVideo {
-        width: playing.mode.width,
-        height: playing.mode.height,
-        fps: playing.mode.fps_f64().round().max(1.0) as u32,
-        format: playing.format,
-        range: playing.range,
-        matrix: Some(playing.matrix),
-        memory: InputMemory::System,
-    }
 }
 
 impl App {
@@ -108,44 +94,36 @@ impl App {
         Some((device, mode, range))
     }
 
-    /// Holds `device` for `consumer` (one held before released) and tells the device source; the
-    /// session's video when it already plays, none while it opens.
-    fn hold_device(&mut self, consumer: Who, device: &Device, mode: &Mode, range: RangeChoice) -> Option<Playing> {
+    /// Asks the device source to hold `device` for `consumer` (one held before released); it
+    /// answers `Plays` with the session's video, at once when it already plays.
+    fn hold_device(&mut self, consumer: Who, device: Device, mode: Mode, range: RangeChoice) {
         if self.device_hold(consumer).is_some_and(|held| held.id != device.id) {
             self.release_device(consumer);
         }
-        let playing = source_io::hold(&mut self.sources, device, mode, range, consumer);
-        let native = playing.as_ref().map(|playing| live::Native {
-            height: playing.mode.height,
-            fps: crate::features::live::logic::panel::whole_fps(&playing.mode),
-        });
         self.handle_now(
-            SourceEvent::Held {
+            SourceEvent::Hold {
                 consumer,
-                id: device.id.clone(),
-                native,
+                device: Box::new(device),
+                mode,
+                range,
             }
             .into(),
         );
-        playing
     }
 
-    /// The source-attach hook's video for Start: the device held for the recording and its size,
-    /// rate, format and range in use read from the hub.
+    /// The source-attach hook for Start: the device held for the recording; its size, rate, format
+    /// and range in use come with `Plays`.
     pub(super) fn prepare_device(&mut self) -> Prepared {
         let Some((device, mode, range)) = self.record_device() else {
             self.release_device(Who::Recording);
             return Prepared::None;
         };
-        match self.hold_device(Who::Recording, &device, &mode, range) {
-            Some(playing) => Prepared::Ready(video(&playing)),
-            None => Prepared::Waiting,
-        }
+        self.hold_device(Who::Recording, device, mode, range);
+        Prepared::Waiting
     }
 
-    /// The source-attach hook's video for Go live: the device held for the live, its size, rate,
-    /// format and range in use read from the hub, and the lower output when the live's Resolution
-    /// or FPS asks for one (FR-010).
+    /// The source-attach hook for Go live: the device held for the live; its size, rate, format and
+    /// range in use come with `Plays`, the lower output with them ([`Self::live_device_plays`]).
     pub(super) fn prepare_live_device(&mut self) -> Prepared {
         let Some((device, mode, range)) = self.live_device() else {
             self.release_device(Who::Live);
@@ -159,18 +137,22 @@ impl App {
             log::info!("live: {} opens again in {}", device.id, mode.text());
             self.release_device(Who::Live);
         }
-        let Some(playing) = self.hold_device(Who::Live, &device, &mode, range) else {
-            return Prepared::Waiting;
-        };
+        self.hold_device(Who::Live, device, mode, range);
+        Prepared::Waiting
+    }
+
+    /// The live's device plays: the lower output when the live's Resolution or FPS asks for one
+    /// (FR-010), then Go live or the Apply goes on.
+    fn live_device_plays(&mut self, playing: &Playing) {
         let settings = self.store.get();
         self.lives.lower = live::lower_output(&playing.mode, settings.live.resolution, settings.live.fps);
         log::info!(
             "live: {} in {}, out {:?}",
-            device.id,
+            self.device_hold(Who::Live).map_or("", |held| held.id.as_str()),
             playing.mode.text(),
             self.lives.lower
         );
-        Prepared::Ready(video(&playing))
+        self.live_video_ready(playing.video());
     }
 
     /// Whether Start or Go live waits for `consumer`'s device to play.
@@ -263,8 +245,8 @@ impl App {
     /// recording, in the recording's state (recording FR-013a, direct link FR-007).
     pub(super) fn held_device_changed(&mut self, consumer: Who, change: Change) {
         match (consumer, change) {
-            (Who::Recording, Change::Plays) => self.start_recording(),
-            (Who::Live, Change::Plays) => self.live_source_ready(),
+            (Who::Recording, Change::Plays(playing)) => self.recording_video_ready(playing.video()),
+            (Who::Live, Change::Plays(playing)) => self.live_device_plays(&playing),
             (Who::Recording, Change::Failed) => self.device_not_playing(),
             (Who::Live, Change::Failed) => self.live_source_not_playing(),
             (_, Change::Range(range)) => {
