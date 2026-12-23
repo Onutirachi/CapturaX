@@ -116,6 +116,19 @@ pub fn read(consumer: Consumer, window: bool, facts: &Facts, hub: &Hub<Sessions>
     }
 }
 
+/// Reads only the source hub's sessions and whether the portal casts (the live's pending changes):
+/// no screen or window is listed.
+pub fn read_sessions(facts: &Facts, hub: &Hub<Sessions>) -> Found {
+    Found {
+        screens: Vec::new(),
+        windows: Vec::new(),
+        portal: platform::screencast::ScreenCast::available(),
+        sessions: sessions(facts, hub),
+        screen_alone: true,
+        screen_missing: false,
+    }
+}
+
 /// What the video source has for Start or Go live.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Prepared {

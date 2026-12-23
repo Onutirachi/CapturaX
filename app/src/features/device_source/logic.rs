@@ -72,7 +72,7 @@ pub struct Hold {
 }
 
 /// The recording's and the live's holds: what the device source publishes (read by the
-/// recording, the live and the view; by `App` for "Starting…" and the stats lines).
+/// recording, the live and the view; by `App` for the stats lines).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Holds {
     pub recording: Option<Hold>,
@@ -332,13 +332,24 @@ impl DeviceSource {
     }
 }
 
+impl DeviceSource {
+    /// The consumers whose start waits for their device to play.
+    fn waits(&self) -> Vec<Consumer> {
+        CONSUMERS
+            .into_iter()
+            .filter(|consumer| self.holds.get(*consumer).is_some_and(|hold| hold.waiting.is_some()))
+            .collect()
+    }
+}
+
 impl Logic for DeviceSource {
     type Event = Event;
     type Command = Command;
     type Edit = NoEdit;
 
     fn handle(&mut self, event: Event, ctx: &Ctx) -> Outs {
-        match event {
+        let before = self.waits();
+        let mut outs = match event {
             Event::Hold {
                 consumer,
                 device,
@@ -363,7 +374,14 @@ impl Logic for DeviceSource {
             Event::Feed(consumer) => self.held_id(consumer, |consumer, id| Command::Tap { consumer, id }),
             Event::Unfeed(consumer) => self.held_id(consumer, |consumer, id| Command::Untap { consumer, id }),
             Event::Tick => self.tick(ctx.now),
+        };
+        // "Starting…" follows a consumer's wait for its device.
+        for consumer in CONSUMERS {
+            if before.contains(&consumer) != self.waits().contains(&consumer) {
+                outs.push(Out::Tell(Note::SourceWaiting(consumer)));
+            }
         }
+        outs
     }
 
     fn next_wake(&self) -> Option<Instant> {

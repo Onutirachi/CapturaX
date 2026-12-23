@@ -11,6 +11,8 @@ struct Run {
     source: ScreenSource,
     now: Instant,
     report: Report,
+    /// The consumers whose wait changed, told as `SourceWaiting` (kept apart from the outs).
+    waits: Vec<Consumer>,
 }
 
 impl Run {
@@ -23,6 +25,7 @@ impl Run {
                 live: alone(),
                 ..Report::default()
             },
+            waits: Vec::new(),
         }
     }
 
@@ -44,7 +47,8 @@ impl Run {
                 ..Report::default()
             },
         );
-        self.source.handle(Input { event, report }, &ctx)
+        let outs = self.source.handle(Input { event, report }, &ctx);
+        split_waits(outs, &mut self.waits)
     }
 
     /// `consumer` holds `target`, its session `number` opening.
@@ -88,6 +92,19 @@ impl Run {
         self.playing(number, (1920, 1080));
         assert_eq!(self.handle(Event::Frame { number }), [changed(consumer, Change::Ready)]);
     }
+}
+
+/// The outs without the `SourceWaiting` notes, which go to `waits`.
+fn split_waits(outs: Outs, waits: &mut Vec<Consumer>) -> Outs {
+    outs.into_iter()
+        .filter(|out| match out {
+            Out::Tell(Note::SourceWaiting(consumer)) => {
+                waits.push(*consumer);
+                false
+            }
+            _ => true,
+        })
+        .collect()
 }
 
 fn alone() -> Probe {
@@ -296,6 +313,22 @@ fn a_session_that_plays_without_a_frame_is_ready_at_its_limit() {
     assert_eq!(run.source.next_wake(), Some(run.now + FRAME_WAIT));
     run.now += FRAME_WAIT;
     assert_eq!(run.handle(Event::Tick), [changed(Consumer::Recording, Change::Ready)]);
+}
+
+#[test]
+fn a_consumer_s_wait_beginning_and_ending_is_told() {
+    let mut run = Run::new();
+    run.hold(Consumer::Recording, screen(), 3);
+    assert_eq!(run.waits, [Consumer::Recording]);
+    // Playing without a frame yet: still waiting; ready: the wait ends, once.
+    run.playing(3, (1920, 1080));
+    assert_eq!(run.waits, [Consumer::Recording]);
+    run.ready(Consumer::Recording, 3);
+    assert_eq!(run.waits, [Consumer::Recording, Consumer::Recording]);
+    // The live's, released while it waits: the wait ends.
+    run.hold(Consumer::Live, window(), 4);
+    run.handle(Event::Release(Consumer::Live));
+    assert_eq!(run.waits[2..], [Consumer::Live, Consumer::Live]);
 }
 
 #[test]

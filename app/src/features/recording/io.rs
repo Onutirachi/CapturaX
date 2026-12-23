@@ -169,6 +169,10 @@ impl Io {
                     running.recorder().set_input_range(range);
                 }
             }
+            Command::ShowStarting(starting) => {
+                Record::get(&shared.ui.app).set_starting(starting);
+                shared.request_redraw();
+            }
             Command::Exit => {
                 if shared.pipelines.get(Consumer::Recording).is_some() {
                     log::warn!("recording: quit before the file was finished; it keeps what was written");

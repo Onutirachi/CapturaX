@@ -1,7 +1,7 @@
 //! The live's interface: the Stream panel (direct link FR-003 to FR-018) and the live bubble's
 //! display menu (FR-038). Each callback only turns the action into an event (code structure
-//! FR-009). **View in preview** goes to the view; Go live and Apply still go to `App` until the
-//! pending changes leave it, Access until it moves (T039), and the source tabs to their feature.
+//! FR-009). **View in preview** goes to the view, the source tabs to their feature; Access still
+//! goes to `App` until it moves (T039).
 
 use settings::Settings;
 use slint::Global as _;
@@ -51,7 +51,7 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
     let on = send.clone();
     stream.on_go_live(move |popover| {
         let from = if popover { GoFrom::Popover } else { GoFrom::Panel };
-        on(UserEvent::StreamUi(StreamUi::GoLive(from)).into());
+        on(Event::GoAsked(from).into());
     });
     let on = send.clone();
     stream.on_stop(move |popover| {
@@ -59,7 +59,7 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
         on(Event::Stop(from).into());
     });
     let on = send.clone();
-    stream.on_apply(move || on(UserEvent::StreamUi(StreamUi::Apply).into()));
+    stream.on_apply(move || on(Event::ApplyAsked.into()));
     let on = send.clone();
     stream.on_view(move || {
         on(Msg::View(crate::features::view::Event::Toggle(

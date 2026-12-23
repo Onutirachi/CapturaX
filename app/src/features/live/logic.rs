@@ -228,6 +228,12 @@ pub enum Event {
     /// The live's sources were let go, or their feeding stopped (an Apply), as
     /// [`Note::LiveReleasing`] asked.
     Released,
+    /// Whether its held source waits to play or give frames changed ([`Note::SourceWaiting`]):
+    /// "Starting…" and the port's lock follow.
+    SourceWaiting,
+    /// A choice was saved ([`Note::LiveChoicesChanged`]) or the footer shown ([`Note::LiveShown`],
+    /// each second during a live): the pending changes are shown when they changed (FR-006).
+    ShowPending,
     /// An event of the server numbered `serial`.
     Server {
         serial: u64,
@@ -441,7 +447,7 @@ pub struct Choices {
 /// picked in this run, `window`, has its own Audio list), what it streams (`portal`: the portal is
 /// there), and what Resolution and FPS start from: the held screen's, else the held device's
 /// (`sessions`: the source hub's).
-pub fn choices_now(
+fn choices_now(
     settings: &settings::Settings,
     window: Option<u64>,
     window_audio: Option<&WindowAudio>,
@@ -918,6 +924,13 @@ pub enum Command {
         id: String,
         range: capture::Range,
     },
+    /// **Go live** reads "Starting…" (FR-004), and the port is locked (FR-030), or not.
+    ShowStarting {
+        starting: bool,
+        locked: bool,
+    },
+    /// The panel's orange dots and the footer's **Apply** (FR-006).
+    ShowPending(Pending),
 }
 
 /// What the footer, the dock and the live bubble show (FR-001, FR-004, FR-038).
@@ -958,8 +971,7 @@ impl Apply for Edit {
 
 /// What the live publishes: its machine (where it is, its status, the choices applied), the
 /// sources the running mix holds, whether the app may quit, and the window picked in this run
-/// with its Audio list (read by `App` until the pending changes move, and
-/// by the cards).
+/// with its Audio list (read by `App` for the cards).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Published {
     pub machine: Machine,
@@ -1025,6 +1037,10 @@ pub struct Live {
     status_at: Option<Instant>,
     /// The machine asked to quit.
     quit: bool,
+    /// **Go live** reads "Starting…" and the port is locked, as last shown.
+    starting: (bool, bool),
+    /// The pending changes the panel shows.
+    pending: Pending,
     /// The output below the source's, when the Quality asks for one (FR-010): set each time the
     /// source is ready, before [`Live::prepared`] reads it.
     lower: Option<Lower>,
@@ -1287,6 +1303,8 @@ impl Live {
                 self.holds = true;
                 self.machine_event(Event::SourcesReady, ctx)
             }
+            Event::SourceWaiting => Vec::new(),
+            Event::ShowPending => found.map(|found| self.show_pending(found, ctx)).unwrap_or_default(),
             Event::Released => self.released(ctx),
             // Access shows the port closed on a refusal, gathers on a bind (FR-013).
             Event::Bound(result) => {
@@ -1397,6 +1415,42 @@ impl Live {
             Event::AppResolved { app, exclude } => self.panel.app_resolved(app.as_ref(), exclude, settings, ctx.facts),
             _ => Vec::new(),
         }
+    }
+
+    /// The pending changes against the running live's (none without a live), shown when they
+    /// changed (FR-006).
+    fn show_pending(&mut self, found: &Found, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let pending = if self.machine.is_live() {
+            self.machine.pending(&self.choices(found, ctx))
+        } else {
+            Pending::default()
+        };
+        if pending == self.pending {
+            return Vec::new();
+        }
+        self.pending = pending;
+        vec![Out::Do(Command::ShowPending(pending))]
+    }
+
+    /// **Go live** reads "Starting…" while a start is under way: the source opening, or the server
+    /// waiting for its first key chunk (FR-004); the port is the live's until its server has
+    /// closed (FR-030). Shown when it changed, as each event leaves the machine and the source's
+    /// wait.
+    fn show_starting(&mut self, ctx: &Ctx) -> Option<Out<Command, Edit>> {
+        let machine = &self.machine;
+        let starting = machine.is_starting() || (machine.is_idle() && source::waiting(ctx.facts, Consumer::Live));
+        let locked = starting || !machine.is_idle();
+        if (starting, locked) == self.starting {
+            return None;
+        }
+        self.starting = (starting, locked);
+        Some(Out::Do(Command::ShowStarting { starting, locked }))
+    }
+
+    /// Whether `event` reads the source hub's sessions and the portal (the pending changes), and
+    /// not the rest of what the choice reads ([`Live::wants_found`]).
+    pub fn wants_sessions(event: &Event) -> bool {
+        matches!(event, Event::ShowPending)
     }
 
     /// What the system and the hubs must show for `event`, read as it is handled (in
@@ -1776,6 +1830,7 @@ impl Logic for Live {
             outs.push(Out::Tell(Note::LiveReleasing(Release::All)));
         }
         self.status_at = self.next_status(ctx.now);
+        outs.extend(self.show_starting(ctx));
         outs
     }
 
@@ -3039,7 +3094,7 @@ mod tests {
             facts: &facts,
             os: crate::core::Os::Windows,
         };
-        live.handle(
+        quiet(live.handle(
             Input {
                 event,
                 uptime,
@@ -3047,7 +3102,72 @@ mod tests {
                 found: None,
             },
             &ctx,
-        )
+        ))
+    }
+
+    /// The outs without "Starting…" and the port's lock, which have their own tests.
+    fn quiet(outs: Outs) -> Outs {
+        outs.into_iter()
+            .filter(|out| !matches!(out, Out::Do(Command::ShowStarting { .. })))
+            .collect()
+    }
+
+    #[test]
+    fn go_live_reads_starting_and_locks_the_port_while_its_source_waits_or_it_runs() {
+        use crate::features::screen_source::logic::Stage;
+        let settings = screen_settings(None);
+        let mut live = Live::default();
+        let shown = |outs: Outs| -> Vec<(bool, bool)> {
+            outs.into_iter()
+                .filter_map(|out| match out {
+                    Out::Do(Command::ShowStarting { starting, locked }) => Some((starting, locked)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let handle = |live: &mut Live, event: Event, facts: &Facts| {
+            let ctx = Ctx {
+                now: Instant::now(),
+                wall: std::time::SystemTime::UNIX_EPOCH,
+                settings: &settings,
+                facts,
+                os: crate::core::Os::Windows,
+            };
+            let input = Input {
+                event,
+                uptime: Duration::ZERO,
+                chunks: 0,
+                found: None,
+            };
+            shown(live.handle(input, &ctx))
+        };
+        // Its screen opens: "Starting…" and the port locked, once.
+        let opening = screen_held(Stage::Opening(Instant::now()));
+        assert_eq!(handle(&mut live, Event::SourceWaiting, &opening), [(true, true)]);
+        assert!(handle(&mut live, Event::SourceWaiting, &opening).is_empty());
+        // Ready (or let go) while still idle: neither.
+        assert_eq!(
+            handle(&mut live, Event::SourceWaiting, &Facts::default()),
+            [(false, false)]
+        );
+    }
+
+    #[test]
+    fn the_pending_changes_show_only_during_a_live_and_when_they_changed() {
+        let settings = settings::Settings::default();
+        let mut live = Live::default();
+        assert!(Live::wants_sessions(&Event::ShowPending));
+        assert!(!Live::wants_sessions(&Event::ApplyAsked));
+        // Idle: none, as the panel shows already.
+        let found = Found::default();
+        let outs = on_found(
+            &mut live,
+            Event::ShowPending,
+            Some(&found),
+            &settings,
+            &Facts::default(),
+        );
+        assert!(outs.is_empty());
     }
 
     /// An event with no time slept.
@@ -3370,7 +3490,7 @@ mod tests {
             chunks: 0,
             found: None,
         };
-        let outs = live.handle(input, &ctx);
+        let outs = quiet(live.handle(input, &ctx));
         assert_eq!(said(&outs), ["bound", "build", "built", "router-started"]);
         assert!(matches!(&outs[3], Out::Tell(Note::LiveRouterStarted(false))));
     }
@@ -3477,7 +3597,7 @@ mod tests {
             chunks: 0,
             found: None,
         };
-        let outs = live.handle(input, &ctx);
+        let outs = quiet(live.handle(input, &ctx));
         for out in &outs {
             if let Out::Save(edit) = out {
                 edit.apply(settings);
@@ -3800,7 +3920,7 @@ mod tests {
             chunks: 0,
             found: found.cloned().map(Box::new),
         };
-        live.handle(input, &ctx)
+        quiet(live.handle(input, &ctx))
     }
 
     fn listed_screen() -> platform::capture::Screen {

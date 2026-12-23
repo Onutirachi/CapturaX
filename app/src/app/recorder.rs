@@ -1,18 +1,14 @@
-//! `App`'s side of the recording (`crate::features::recording`) until "Starting…" and the stats
-//! lines leave it (code structure T038, commit 4): Start and the Record hotkey handed to the
-//! recording, which chooses and holds its source; the Record panel's parts shown again with the
-//! Stream panel's; what follows a recording outside the Record panel; "Starting…"; and the
-//! `[record]` and `[live]` lines (one printer, T037), from the pipelines service.
+//! `App`'s side of the recording (`crate::features::recording`) until the stats lines leave it (code
+//! structure T038, commit 4): a notice's **Try again** handed to the recording, the Record panel's
+//! parts shown again with the Stream panel's, what follows a recording outside the Record panel,
+//! and the `[record]` and `[live]` lines (one printer, T037), from the pipelines service.
 
 use std::time::Instant;
-
-use slint::Global;
 
 use super::App;
 use crate::features::recording::logic::{self as recording, Event};
 use crate::panels::running::Due;
 use crate::services::screens::Consumer;
-use crate::ui::Record;
 
 impl App {
     /// Where the recording is, as it publishes it.
@@ -47,22 +43,6 @@ impl App {
     /// it, then measures and plans.
     pub(super) fn start_recording(&mut self) {
         self.recording_event(Event::StartAsked);
-    }
-
-    /// Whether Start waits for its video source to open.
-    fn source_waiting(&self) -> bool {
-        crate::panels::source::waiting(self.router.facts(), Consumer::Recording)
-    }
-
-    /// **Start** reads "Starting…" while a start is under way: the source opening, or the
-    /// pipeline waiting for its first frame (FR-003). Checked on every loop turn.
-    pub(super) fn show_record_starting(&self) {
-        let starting = self.source_waiting() || self.recording().is_starting();
-        let record = Record::get(&self.ui.app);
-        if record.get_starting() != starting {
-            record.set_starting(starting);
-            self.request_redraw();
-        }
     }
 
     /// With `--stats`, the `[record]` line every 5 s while recording or finishing, the `[live]`

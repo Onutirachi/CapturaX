@@ -182,6 +182,8 @@ pub fn route(note: Note) -> Vec<Msg> {
             vec![Msg::Recording(recording::Event::HeldScreen(change))]
         }
         Note::HeldScreenChanged(Consumer::Live, change) => vec![Msg::Live(live::Event::HeldScreen(change))],
+        Note::SourceWaiting(Consumer::Recording) => vec![Msg::Recording(recording::Event::SourceWaiting)],
+        Note::SourceWaiting(Consumer::Live) => vec![Msg::Live(live::Event::SourceWaiting)],
         Note::ReleaseSources(consumer) => release(consumer).into(),
         Note::ReleaseDevice(consumer) => vec![
             Msg::View(view::Event::End(consumer)),
@@ -235,7 +237,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         // Until the live moves, `App` tells the cards both panels' windows.
         Note::RecordWindowPicked | Note::LiveWindowPicked => vec![Msg::Legacy(UserEvent::WindowsPicked)],
         Note::RecordSourceChosen | Note::LiveSourceChosen => vec![Msg::SourceTabs(source_tabs::Event::Show)],
-        Note::LiveChoicesChanged => vec![Msg::Legacy(UserEvent::LiveChoicesChanged)],
+        Note::LiveChoicesChanged => vec![Msg::Live(live::Event::ShowPending)],
         Note::WindowAsked => vec![Msg::Legacy(UserEvent::ShowWindow)],
         Note::LiveStarting => vec![Msg::Notices(notices::Event::LiveStarted)],
         Note::LiveEnded(reason) => vec![Msg::Notices(notices::Event::LiveEnded(reason))],
@@ -265,7 +267,7 @@ pub fn route(note: Note) -> Vec<Msg> {
             msgs.push(Msg::Live(live::Event::Released));
             msgs
         }
-        Note::LiveShown => vec![Msg::Legacy(UserEvent::LiveShown)],
+        Note::LiveShown => vec![Msg::Legacy(UserEvent::LiveShown), Msg::Live(live::Event::ShowPending)],
         Note::LiveRouterStarted(started) => vec![Msg::Legacy(UserEvent::LiveRouterStarted(started))],
         Note::LiveRouterFound(state) => vec![Msg::Legacy(UserEvent::LiveRouterFound(state))],
         Note::LiveServerClosed => vec![Msg::Legacy(UserEvent::LiveServerClosed)],
@@ -744,7 +746,21 @@ mod tests {
         }
         assert!(matches!(
             route(Note::LiveChoicesChanged).as_slice(),
-            [Msg::Legacy(UserEvent::LiveChoicesChanged)]
+            [Msg::Live(live::Event::ShowPending)]
+        ));
+        // The footer shown: what follows it in `App`, then the live's own pending changes.
+        assert!(matches!(
+            route(Note::LiveShown).as_slice(),
+            [Msg::Legacy(UserEvent::LiveShown), Msg::Live(live::Event::ShowPending)]
+        ));
+        // A source's wait reaches its consumer only.
+        assert!(matches!(
+            route(Note::SourceWaiting(Consumer::Recording)).as_slice(),
+            [Msg::Recording(recording::Event::SourceWaiting)]
+        ));
+        assert!(matches!(
+            route(Note::SourceWaiting(Consumer::Live)).as_slice(),
+            [Msg::Live(live::Event::SourceWaiting)]
         ));
     }
 
@@ -1223,7 +1239,8 @@ mod tests {
             })
         };
 
-        // Both waited for the card: Start, then Go live, goes on before the preview hears it plays.
+        // Both waited for the card: Start, then Go live, goes on before the preview hears it plays;
+        // then both hear that their wait ended ("Starting…").
         let playing = capture::SessionEvent::Playing {
             format: capture::PixelFormat::Nv12,
             matrix: capture::Matrix::Bt709,
@@ -1236,7 +1253,9 @@ mod tests {
                 [
                     Step::Other(Msg::Recording(recording::Event::HeldDevice(Change::Plays(_)))),
                     Step::Other(Msg::Live(live::Event::HeldDevice(Change::Plays(_)))),
-                    Step::Other(Msg::Preview(preview::Event::Session { session: 7, event }))
+                    Step::Other(Msg::Preview(preview::Event::Session { session: 7, event })),
+                    Step::Other(Msg::Recording(recording::Event::SourceWaiting)),
+                    Step::Other(Msg::Live(live::Event::SourceWaiting))
                 ] if *event == playing
             ),
             "{:?}",
@@ -1466,6 +1485,19 @@ mod tests {
         for consumer in [Consumer::Recording, Consumer::Live] {
             run.hold(&mut router, &store, consumer, 3);
         }
+        // Both wait for the screen ("Starting…").
+        assert!(
+            matches!(
+                run.log.as_slice(),
+                [
+                    Step::Other(Msg::Recording(recording::Event::SourceWaiting)),
+                    Step::Other(Msg::Live(live::Event::SourceWaiting))
+                ]
+            ),
+            "{:?}",
+            run.log
+        );
+        run.log.clear();
         run.drain(&mut router, &store, screen_playing(3));
         assert!(run.log.is_empty(), "{:?}", run.log);
         run.drain(&mut router, &store, screen_source::Event::Frame { number: 3 });
@@ -1477,7 +1509,9 @@ mod tests {
                         Msg::Recording(recording::Event::HeldScreen(Change::Ready)),
                         Some(Stage::Ready)
                     ),
-                    Step::Screen(Msg::Live(live::Event::HeldScreen(Change::Ready)), Some(Stage::Ready))
+                    Step::Screen(Msg::Live(live::Event::HeldScreen(Change::Ready)), Some(Stage::Ready)),
+                    Step::Other(Msg::Recording(recording::Event::SourceWaiting)),
+                    Step::Other(Msg::Live(live::Event::SourceWaiting))
                 ]
             ),
             "{:?}",
@@ -1496,14 +1530,15 @@ mod tests {
             ..ScreenRun::default()
         };
         run.hold(&mut router, &store, Consumer::Live, 5);
+        run.log.clear();
         run.drain(&mut router, &store, screen_playing(5));
         assert!(
             matches!(
                 run.log.as_slice(),
-                [Step::Screen(
-                    Msg::Live(live::Event::HeldScreen(Change::Ready)),
-                    Some(Stage::Ready)
-                )]
+                [
+                    Step::Screen(Msg::Live(live::Event::HeldScreen(Change::Ready)), Some(Stage::Ready)),
+                    Step::Other(Msg::Live(live::Event::SourceWaiting))
+                ]
             ),
             "{:?}",
             run.log

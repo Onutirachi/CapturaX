@@ -571,6 +571,9 @@ pub enum Event {
     /// The recording's sources were let go, after [`Note::RecordingReleasing`]: what waited for it
     /// runs.
     Released,
+    /// Whether its held source waits to play or give frames changed ([`Note::SourceWaiting`]):
+    /// "Starting…" follows.
+    SourceWaiting,
     /// The video thread started on an adapter of this vendor (PCI id, 0 unknown): the encoders are
     /// validated once (research R4).
     Probe(u32),
@@ -1073,6 +1076,8 @@ pub enum Command {
     ResolveApp { text: String, target: AppTarget },
     /// The range in use of the held device `id` reaches the recorder that runs (FR-027).
     InputRange { id: String, range: capture::Range },
+    /// **Start** reads "Starting…", or not (FR-003).
+    ShowStarting(bool),
 }
 
 /// What the footer, the dock and the recording bubble show (FR-003, FR-034).
@@ -1151,10 +1156,6 @@ impl Published {
         self.phase == Phase::Idle
     }
 
-    pub fn is_starting(&self) -> bool {
-        self.phase == Phase::Starting
-    }
-
     /// A recording runs or is being finished.
     pub fn is_recording(&self) -> bool {
         self.phase == Phase::Recording
@@ -1188,6 +1189,9 @@ pub struct Recording {
     status_at: Option<Instant>,
     /// The machine asked to quit: the file is finished or given up on.
     quit: bool,
+    /// **Start** reads "Starting…": the source opening, or the pipeline waiting for its first frame
+    /// (FR-003).
+    starting: bool,
     /// The Record panel.
     panel: panel::Panel,
 }
@@ -1545,7 +1549,7 @@ impl Logic for Recording {
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         let Input { event, found } = input;
         let found = found.as_deref();
-        let outs = match event {
+        let mut outs = match event {
             Event::StartAsked => self.start(found, ctx),
             Event::KeyPressed => self.key_pressed(found, ctx),
             Event::HeldDevice(change) => self.held_device(change, ctx),
@@ -1572,6 +1576,7 @@ impl Logic for Recording {
                 let steps = self.machine.handle(Event::Copied(saved), ctx.now);
                 self.steps(steps, ctx)
             }
+            Event::SourceWaiting => Vec::new(),
             Event::Released => self.released(ctx),
             Event::Probe(vendor) => {
                 if self.encoders.validated.is_some() {
@@ -1646,6 +1651,12 @@ impl Logic for Recording {
             }
         };
         self.status_at = self.next_status(ctx.now);
+        // "Starting…" follows the machine and the source's wait, as each event leaves them.
+        let starting = source::waiting(ctx.facts, Consumer::Recording) || self.machine.is_starting();
+        if starting != self.starting {
+            self.starting = starting;
+            outs.push(Out::Do(Command::ShowStarting(starting)));
+        }
         outs
     }
 
@@ -2795,6 +2806,49 @@ mod tests {
 
     type Outs = Vec<Out<Command, Edit>>;
 
+    /// The outs without "Starting…", which has its own test.
+    fn quiet(outs: Outs) -> Outs {
+        outs.into_iter()
+            .filter(|out| !matches!(out, Out::Do(Command::ShowStarting(_))))
+            .collect()
+    }
+
+    #[test]
+    fn start_reads_starting_while_its_source_waits_or_the_machine_starts() {
+        use crate::features::device_source::logic::Hold as DeviceHold;
+        let settings = settings::Settings::default();
+        let mut recording = Recording::default();
+        let handle = |recording: &mut Recording, event: Event, facts: &Facts| {
+            let ctx = Ctx {
+                now: Instant::now(),
+                wall: std::time::SystemTime::UNIX_EPOCH,
+                settings: &settings,
+                facts,
+                os: crate::core::Os::Windows,
+            };
+            recording
+                .handle(Input { event, found: None }, &ctx)
+                .into_iter()
+                .filter_map(|out| match out {
+                    Out::Do(Command::ShowStarting(starting)) => Some(starting),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // Its device waits to play: "Starting…", once.
+        let mut waiting = Facts::default();
+        waiting.device_source.recording = Some(DeviceHold {
+            id: "card".into(),
+            waiting: Some(Instant::now()),
+            missing: false,
+            native: crate::features::live::logic::Native { height: 0, fps: 0 },
+        });
+        assert_eq!(handle(&mut recording, Event::SourceWaiting, &waiting), [true]);
+        assert!(handle(&mut recording, Event::SourceWaiting, &waiting).is_empty());
+        // It plays: no more.
+        assert_eq!(handle(&mut recording, Event::SourceWaiting, &Facts::default()), [false]);
+    }
+
     fn on(recording: &mut Recording, event: Event, now: Instant) -> Outs {
         let settings = settings::Settings::default();
         let facts = Facts::default();
@@ -2805,7 +2859,7 @@ mod tests {
             facts: &facts,
             os: crate::core::Os::Windows,
         };
-        recording.handle(Input { event, found: None }, &ctx)
+        quiet(recording.handle(Input { event, found: None }, &ctx))
     }
 
     fn said(outs: &Outs) -> Vec<&'static str> {
@@ -3081,7 +3135,7 @@ mod tests {
         assert_eq!(recording.next_wake(), Some(at + START_LIMIT));
         let mut facts = Facts::default();
         recording.publish(&mut facts);
-        assert!(facts.recording.is_starting());
+        assert_eq!(facts.recording.phase, Phase::Starting);
         on(&mut recording, recorder(RecordEvent::Started), at);
         assert_eq!(recording.next_wake(), Some(at + secs(1)));
         on(&mut recording, Event::Tick, at + Duration::from_millis(1200));
@@ -3121,7 +3175,7 @@ mod tests {
             facts: &facts,
             os: crate::core::Os::Windows,
         };
-        let outs = recording.handle(Input { event, found: None }, &ctx);
+        let outs = quiet(recording.handle(Input { event, found: None }, &ctx));
         for out in &outs {
             if let Out::Save(edit) = out {
                 edit.apply(settings);
@@ -3431,7 +3485,7 @@ mod tests {
             os: crate::core::Os::Windows,
         };
         let found = found.cloned().map(Box::new);
-        recording.handle(Input { event, found }, &ctx)
+        quiet(recording.handle(Input { event, found }, &ctx))
     }
 
     /// The settings that record `screen`.

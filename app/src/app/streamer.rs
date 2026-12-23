@@ -1,8 +1,6 @@
-//! `App`'s side of the live (`crate::features::live`) until the pending changes, "Starting…" and
-//! Access leave it (code structure T038 commit 4, T039): the Stream panel's Go live and Apply
-//! handed to the live, which chooses and holds its source; the pending changes; "Starting…" and
-//! the port's lock; what follows the live's footer outside the Stream panel; and Escape over the
-//! panel's sheet.
+//! `App`'s side of the live (`crate::features::live`) until Access leaves it (code structure T039):
+//! the Live key and a notice's **Try again** handed to the live, Access, what follows the live's
+//! footer outside the Stream panel, and Escape over the panel's sheet.
 
 use std::time::Instant;
 
@@ -19,22 +17,11 @@ pub enum StreamingRow {
     PublicAddress = 1,
 }
 
-/// The Stream panel's buttons that need `App` until the pending changes leave it (FR-004, also in
-/// the dock's popover, FR-002), and the Access category until it moves (T039).
+/// The Stream panel's Access category, until it moves (T039).
 #[derive(Debug, Clone)]
 pub enum StreamUi {
-    GoLive(GoFrom),
-    /// The footer's **Apply** (FR-006).
-    Apply,
     /// A change in the Access category (FR-012).
     Access(super::access::AccessUi),
-}
-
-/// What `App` keeps of the live until **View in preview** and the pending changes move.
-#[derive(Default)]
-pub struct Lives {
-    /// The pending changes the panel shows.
-    shown_pending: live::Pending,
 }
 
 impl App {
@@ -55,11 +42,10 @@ impl App {
 
     pub(super) fn stream_ui(&mut self, ui: StreamUi) {
         match ui {
-            StreamUi::GoLive(from) => self.go_live(from),
-            StreamUi::Apply => self.live_event(Event::ApplyAsked),
             StreamUi::Access(ui) => self.access_ui(ui),
         }
-        self.show_pending();
+        // A password saved: the pending changes follow (FR-006).
+        self.router.queue(Event::ShowPending.into());
     }
 
     /// Hands an event to the live at once, where today's code needs its answer before it goes on.
@@ -71,43 +57,6 @@ impl App {
     /// source and holds it.
     pub(super) fn go_live(&mut self, from: GoFrom) {
         self.live_event(Event::GoAsked(from));
-    }
-
-    /// The categories whose saved choices wait for Apply; none without a live.
-    pub(super) fn live_pending(&self) -> live::Pending {
-        self.live().machine.pending(&self.live_choices())
-    }
-
-    /// The panel's orange dots and the footer's **Apply** (FR-006), set when they changed. Called
-    /// after each choice (`LiveChoicesChanged`), and each second during a live for what changes by
-    /// itself (the preview's input joining the Audio list, a portal pick's new token).
-    pub(super) fn show_pending(&mut self) {
-        let pending = if self.live().machine.is_live() {
-            self.live_pending()
-        } else {
-            live::Pending::default()
-        };
-        if self.lives.shown_pending == pending {
-            return;
-        }
-        self.lives.shown_pending = pending;
-        let stream = Stream::get(&self.ui.app);
-        stream.set_pending(slint::ModelRc::new(slint::VecModel::from(pending.to_vec())));
-        stream.set_can_apply(pending.contains(&true));
-        self.request_redraw();
-    }
-
-    /// The choices a live would run with now (the live's rule, `live::choices_now`).
-    fn live_choices(&self) -> live::Choices {
-        let facts = self.router.facts();
-        live::choices_now(
-            &self.store.get(),
-            facts.live.window,
-            facts.live.window_audio.as_ref(),
-            facts,
-            platform::screencast::ScreenCast::available(),
-            &crate::panels::source::sessions(facts, &self.sources),
-        )
     }
 
     /// The running live takes a new viewer limit (FR-017); 0 is unlimited.
@@ -130,29 +79,12 @@ impl App {
         }
     }
 
-    /// The live's footer was shown (`LiveShown`): the tray and the taskbar (FR-037), **View in
-    /// preview** (FR-004) and the pending changes follow.
+    /// The live's footer was shown (`LiveShown`): the tray and the taskbar (FR-037) and **View in
+    /// preview** (FR-004) follow; the live shows its pending changes itself.
     pub(super) fn live_shown(&mut self) {
         self.show_activity();
         self.show_view();
-        self.show_pending();
         self.request_redraw();
-    }
-
-    /// **Go live** reads "Starting…" while a start is under way: the source opening, or the
-    /// server waiting for its first key chunk (FR-004); the port is the live's until its server
-    /// has closed (FR-030). Checked on every loop turn.
-    pub(super) fn show_live_starting(&self) {
-        let machine = &self.live().machine;
-        let starting = machine.is_starting() || (machine.is_idle() && self.live_source_waiting());
-        let locked = starting || !machine.is_idle();
-        let stream = Stream::get(&self.ui.app);
-        let prefs = Prefs::get(&self.ui.app);
-        if stream.get_starting() != starting || prefs.get_streaming_port_locked() != locked {
-            stream.set_starting(starting);
-            prefs.set_streaming_port_locked(locked);
-            self.request_redraw();
-        }
     }
 
     /// Escape over a sheet of the Audio category closes the sheet, not the panel. True when it

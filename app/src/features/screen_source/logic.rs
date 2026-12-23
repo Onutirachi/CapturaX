@@ -245,7 +245,7 @@ impl Hold {
 }
 
 /// The recording's and the live's holds: what the screen source publishes (read by the
-/// recording, the live and the view; by `App` for "Starting…" and the stats lines).
+/// recording, the live and the view; by `App` for the stats lines).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Holds {
     pub recording: Option<Hold>,
@@ -806,6 +806,16 @@ impl ScreenSource {
     }
 }
 
+impl ScreenSource {
+    /// The consumers whose start waits for their screen, window or cast to give frames.
+    fn waits(&self) -> Vec<Consumer> {
+        CONSUMERS
+            .into_iter()
+            .filter(|consumer| self.holds.get(*consumer).is_some_and(Hold::waiting))
+            .collect()
+    }
+}
+
 impl Logic for ScreenSource {
     type Event = Input;
     type Command = Command;
@@ -814,7 +824,8 @@ impl Logic for ScreenSource {
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Outs {
         let Input { event, report } = input;
         self.hub_wake = report.wake;
-        match event {
+        let before = self.waits();
+        let mut outs = match event {
             Event::Hold { consumer, hold } => vec![Out::Do(Command::Hold { consumer, hold })],
             Event::Reopen { consumer, hold } => vec![Out::Do(Command::Reopen { consumer, hold })],
             Event::Held { consumer, hold } => {
@@ -861,7 +872,14 @@ impl Logic for ScreenSource {
                 None => Vec::new(),
             },
             Event::Tick => self.tick(&report, ctx.now),
+        };
+        // "Starting…" follows a consumer's wait for its screen, window or cast.
+        for consumer in CONSUMERS {
+            if before.contains(&consumer) != self.waits().contains(&consumer) {
+                outs.push(Out::Tell(Note::SourceWaiting(consumer)));
+            }
         }
+        outs
     }
 
     fn next_wake(&self) -> Option<Instant> {

@@ -193,6 +193,17 @@ impl Io {
                     running.recorder().set_input_range(range);
                 }
             }
+            Command::ShowStarting { starting, locked } => {
+                Stream::get(&shared.ui.app).set_starting(starting);
+                crate::ui::Prefs::get(&shared.ui.app).set_streaming_port_locked(locked);
+                shared.request_redraw();
+            }
+            Command::ShowPending(pending) => {
+                let stream = Stream::get(&shared.ui.app);
+                stream.set_pending(slint::ModelRc::new(slint::VecModel::from(pending.to_vec())));
+                stream.set_can_apply(pending.contains(&true));
+                shared.request_redraw();
+            }
             // Whatever still runs is stopped in place (the server within 1 s, the router openings
             // within 2 s).
             Command::SetMinimized(minimized) => self.set_minimized(minimized),

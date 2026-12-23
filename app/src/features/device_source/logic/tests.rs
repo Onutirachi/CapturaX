@@ -11,6 +11,8 @@ const NATIVE: Native = Native { height: 1080, fps: 60 };
 struct Run {
     source: DeviceSource,
     now: Instant,
+    /// The consumers whose wait changed, told as `SourceWaiting` (kept apart from the outs).
+    waits: Vec<Consumer>,
 }
 
 impl Run {
@@ -18,6 +20,7 @@ impl Run {
         Self {
             source: DeviceSource::default(),
             now: Instant::now(),
+            waits: Vec::new(),
         }
     }
 
@@ -31,7 +34,18 @@ impl Run {
             facts: &facts,
             os: Os::Windows,
         };
-        self.source.handle(event, &ctx)
+        let waits = &mut self.waits;
+        self.source
+            .handle(event, &ctx)
+            .into_iter()
+            .filter(|out| match out {
+                Out::Tell(Note::SourceWaiting(consumer)) => {
+                    waits.push(*consumer);
+                    false
+                }
+                _ => true,
+            })
+            .collect()
     }
 
     /// The executor's answer to a hold: the card held, playing in 1080p60 or opening.
@@ -125,6 +139,27 @@ fn a_device_that_plays_is_held_ready_and_the_preview_locks() {
         let held = run.held(consumer).expect("held");
         assert_eq!((held.waiting, held.missing, held.native), (None, false, NATIVE));
         assert_eq!(run.source.next_wake(), None);
+    }
+}
+
+#[test]
+fn a_consumer_s_wait_beginning_and_ending_is_told() {
+    for consumer in CONSUMERS {
+        let mut run = Run::new();
+        // Held and playing at once: no wait.
+        run.hold(consumer, true);
+        assert!(run.waits.is_empty());
+        run.handle(Event::Release(consumer));
+        // Held while it opens: the wait begins; it ends when it plays, once.
+        run.hold(consumer, false);
+        assert_eq!(run.waits, [consumer]);
+        run.session(playing(), false, false);
+        run.session(SessionEvent::Range(Range::Limited), true, false);
+        assert_eq!(run.waits, [consumer, consumer]);
+        // Released while it waits: the wait ends.
+        run.hold(consumer, false);
+        run.handle(Event::Release(consumer));
+        assert_eq!(run.waits.len(), 4);
     }
 }
 

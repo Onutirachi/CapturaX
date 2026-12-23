@@ -1,6 +1,6 @@
 //! What `App` still reads of the recording's and the live's device holds (recording T026, direct
-//! link T030) until "Starting…" and the `[record]` and `[live]` lines leave it (code structure
-//! T038, commit 4): whether a start waits for its device, and the device tap's drops. The choice
+//! link T030) until the `[record]` and `[live]` lines leave it (code structure T038, commit 4): the
+//! device tap's drops. The choice
 //! of the device is the recording's and the live's (`crate::panels::source`); the holds, the wait
 //! and the session's events are the `device_source` feature's (app/src/features/device_source/).
 
@@ -13,12 +13,6 @@ impl App {
     /// The device `consumer` holds, as the device source publishes it.
     pub(super) fn device_hold(&self, consumer: Who) -> Option<&Hold> {
         self.router.facts().device_source.get(consumer)
-    }
-
-    /// Whether Go live waits for its source: a device to play, a screen, window or cast to give
-    /// frames.
-    pub(super) fn live_source_waiting(&self) -> bool {
-        crate::panels::source::waiting(self.router.facts(), Who::Live)
     }
 
     /// The frames `consumer`'s device tap dropped since it began (`tapdrop` of `[record]` and

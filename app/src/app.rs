@@ -126,9 +126,6 @@ pub enum UserEvent {
     /// The window picked in this run for the recording or the live changed: the cards mark both
     /// panels' windows (until the source glue leaves `App`).
     WindowsPicked,
-    /// A choice was made in the Stream panel: the pending changes follow (until the source glue
-    /// leaves `App`).
-    LiveChoicesChanged,
     /// The Stream panel's Go live and Stop (direct link FR-004).
     StreamUi(StreamUi),
     /// The live's port was bound, or refused: Access gathers, or shows it closed (until Access
@@ -221,8 +218,6 @@ pub struct App {
     /// The portal sessions a panel's tab lends to the recording or the live, and those let go of
     /// while alive until the tab takes them back; lent to the executors through `features::Shared`.
     casts: crate::services::cast::Handover,
-    /// The live (direct link T026).
-    lives: streamer::Lives,
     /// The Stream panel's Access category (direct link T035).
     access: access::Access,
     /// The queue every message goes through (FR-008).
@@ -321,7 +316,6 @@ impl App {
             apps: crate::services::apps::Apps::default(),
             pipelines: crate::services::pipelines::Pipelines::default(),
             casts: crate::services::cast::Handover::default(),
-            lives: Default::default(),
             access: Default::default(),
             router: Router::new(route::route),
             features,
@@ -853,7 +847,6 @@ impl App {
             UserEvent::PanelCastChanged(panel) => self.show_devices(panel),
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
             UserEvent::WindowsPicked => self.windows_picked(),
-            UserEvent::LiveChoicesChanged => self.show_pending(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveBound(bound) => self.live_bound(bound),
             UserEvent::CastTab(panel) => self.show_cast_tab(panel),
@@ -1085,9 +1078,6 @@ impl ApplicationHandler<Msg> for App {
             self.tick(now);
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
-        // Start's and Go live's "Starting…" (recording FR-003, direct link FR-004).
-        self.show_record_starting();
-        self.show_live_starting();
         // The `[record]` and `[live]` lines (recording T032, direct link T041; one printer, T037).
         for consumer in [ScreenConsumer::Recording, ScreenConsumer::Live] {
             if let Some(at) = self.print_pipeline_stats(consumer, now) {

@@ -131,12 +131,11 @@ pub struct Facts {
     /// the live's panel moves).
     pub preview_audio: Arc<preview_audio::logic::Published>,
     /// The devices the recording and the live hold, whether they wait or are missing (device
-    /// source; read by the recording, the live and the view, and by `App` for "Starting…" and the
-    /// stats lines).
+    /// source; read by the recording, the live and the view, and by `App` for the stats lines).
     pub device_source: device_source::logic::Holds,
     /// The screens, windows and casts the recording and the live hold, and where each is with them
-    /// (screen source; read by the recording, the live and the view, and by `App` for "Starting…"
-    /// and the stats lines).
+    /// (screen source; read by the recording, the live and the view, and by `App` for the stats
+    /// lines).
     pub screen_source: screen_source::logic::Holds,
     /// The panels' portal sources: the card's name and size, whether the tab holds an open stream
     /// (source tabs; read by the recording's Quality, and by `App` until the live's panel moves).
@@ -251,6 +250,9 @@ pub enum Note {
     DeviceSignalLost(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
+    /// Whether the recording's or the live's held source waits to play or give frames changed
+    /// (device source, screen source): "Starting…" and the port's lock follow.
+    SourceWaiting(crate::services::screens::Consumer),
     /// The recording or the live lets its device and its screen go where a start does not go on
     /// (recording, live): **View in preview** returns, the device, the screen and the cast go.
     ReleaseSources(crate::services::screens::Consumer),
@@ -313,8 +315,7 @@ pub enum Note {
     LiveWindowPicked,
     /// The live's source was chosen in the Stream panel (live): both panels' cards show it.
     LiveSourceChosen,
-    /// A choice was made in the Stream panel (live): the pending changes follow (until the source
-    /// glue leaves `App`).
+    /// A choice was made in the Stream panel (live): the pending changes follow, once it is saved.
     LiveChoicesChanged,
     /// The window is asked to show (recording and live: the tray's Record or Live when idle opens
     /// the panel).
@@ -333,7 +334,7 @@ pub enum Note {
     /// The live lets its sources go, or stops their feeding (live): the pipeline is dropped after.
     LiveReleasing(live::logic::Release),
     /// The live's footer was shown (live): the tray, the taskbar, **View in preview** and the
-    /// pending changes follow.
+    /// pending changes (the live's own) follow.
     LiveShown,
     /// A live ended by itself (live): "Live ended" names the reason.
     LiveEnded(live::logic::Reason),

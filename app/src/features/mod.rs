@@ -421,7 +421,8 @@ impl Features for Bound<'_> {
                 }
             }
             // An old server's or pipeline's event is dropped; the sleep check's uptime, the server's
-            // chunks and what the choice of the source reads are read as the event is handled.
+            // chunks and what the choice of the source (or the pending changes) reads are read as the
+            // event is handled.
             Msg::Live(event) => {
                 if all.live_io.current(&event, shared.pipelines) {
                     let found = all.live.wants_found(&event).map(|window| {
@@ -433,6 +434,10 @@ impl Features for Bound<'_> {
                             shared.sources,
                             shared.screens,
                         ))
+                    });
+                    let found = found.or_else(|| {
+                        live::Live::wants_sessions(&event)
+                            .then(|| Box::new(source::read_sessions(ctx.facts, shared.sources)))
                     });
                     let input = live::logic::Input {
                         event,
