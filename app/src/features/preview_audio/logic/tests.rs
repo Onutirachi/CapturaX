@@ -97,6 +97,15 @@ impl Run {
     }
 
     fn send_linked(&mut self, event: Event, link: Option<&str>) -> Outs {
+        self.send_input(event, link, None)
+    }
+
+    /// [`Event::VideoChosen`] with the device the preview would open.
+    fn send_chosen(&mut self, chosen: Option<Device>, link: Option<&str>) -> Outs {
+        self.send_input(Event::VideoChosen, link, chosen)
+    }
+
+    fn send_input(&mut self, event: Event, link: Option<&str>, chosen: Option<Device>) -> Outs {
         let ctx = Ctx {
             now: self.now,
             wall: SystemTime::UNIX_EPOCH,
@@ -108,6 +117,7 @@ impl Run {
             event,
             microphone: self.microphone,
             link: link.map(Into::into),
+            chosen,
         };
         let outs = self.audio.handle(input, &ctx);
         for out in &outs {
@@ -207,7 +217,7 @@ fn a_video_session_opens_its_paired_input_at_the_saved_volume() {
         device: card(),
     };
     // The link is read for a video session's device only.
-    assert_eq!(run.audio.wants_link(&video), Some(CARD_VIDEO));
+    assert_eq!(run.audio.wants_link(&video, None), Some(CARD_VIDEO));
     let outs = run.send_linked(video, Some(CARD_LINK));
     assert_eq!(open_on(&outs), Some((CARD_INPUT, ::audio::volume::gain(50, false))));
     assert_eq!(run.facts.preview_audio.preview_input(), Some(CARD_INPUT));
@@ -278,11 +288,12 @@ fn the_video_closing_closes_the_sound() {
 fn a_chosen_device_s_link_is_read_only_when_it_changes() {
     let mut run = Run::new();
     run.send(listed());
-    let chosen = Event::VideoChosen(Some(card()));
-    assert_eq!(run.audio.wants_link(&chosen), Some(CARD_VIDEO));
-    let outs = run.send_linked(chosen.clone(), Some(CARD_LINK));
+    let card = card();
+    assert_eq!(run.audio.wants_link(&Event::VideoChosen, Some(&card)), Some(CARD_VIDEO));
+    let outs = run.send_chosen(Some(card.clone()), Some(CARD_LINK));
     assert!(open_on(&outs).is_none(), "a chosen device opens nothing");
-    assert_eq!(run.audio.wants_link(&chosen), None);
+    assert_eq!(run.audio.wants_link(&Event::VideoChosen, Some(&card)), None);
+    assert_eq!(run.audio.wants_link(&Event::VideoChosen, None), None);
     // Its choices show: Auto names its paired input.
     let menus = Run::shown(&outs).expect("shown");
     assert_eq!(
@@ -290,7 +301,7 @@ fn a_chosen_device_s_link_is_read_only_when_it_changes() {
         Some(Label::Auto(Some("Digital Audio Interface (ezcap)".into())))
     );
     assert!(
-        run.send(Event::VideoChosen(None))
+        run.send_chosen(None, None)
             .iter()
             .all(|out| !matches!(out, Out::Do(Command::Open { .. })))
     );
@@ -411,7 +422,7 @@ fn without_sound_only_the_volume_button_works() {
         session: 1,
         device: card(),
     };
-    assert_eq!(run.audio.wants_link(&video), None);
+    assert_eq!(run.audio.wants_link(&video, None), None);
     assert!(run.send(video).is_empty());
     let outs = run.send(Event::Volume { level: 0, muted: false });
     assert_eq!(

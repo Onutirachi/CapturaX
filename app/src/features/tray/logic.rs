@@ -38,8 +38,8 @@ pub enum Event {
     KeepInTrayPicked(bool),
     /// The icon could not be created: closing quits, since nothing would bring the window back.
     CreateFailed,
-    /// What runs now (a recording, a live).
-    Activity(Activity),
+    /// What runs (a recording, a live) changed, or may have: read from the facts.
+    Activity,
     /// The interface language changed: the menu's texts are read again.
     LanguageChanged,
     /// A click on the icon or a menu entry (FR-014a): told to what it asks for.
@@ -108,7 +108,8 @@ impl Logic for Tray {
                 self.shown = false;
                 Vec::new()
             }
-            Event::Activity(activity) => {
+            Event::Activity => {
+                let activity = Activity::new(ctx.facts.recording.is_recording(), ctx.facts.live.machine.is_live());
                 if activity == self.activity {
                     return Vec::new();
                 }
@@ -142,17 +143,27 @@ mod tests {
     use crate::core::Os;
 
     fn handle(tray: &mut Tray, event: Event, keep_in_tray: bool) -> Outs {
+        handle_with(tray, event, keep_in_tray, &Facts::default())
+    }
+
+    fn handle_with(tray: &mut Tray, event: Event, keep_in_tray: bool, facts: &Facts) -> Outs {
         let mut settings = Settings::default();
         settings.general.keep_in_tray = keep_in_tray;
-        let facts = Facts::default();
         let ctx = Ctx {
             now: Instant::now(),
             wall: SystemTime::now(),
             settings: &settings,
-            facts: &facts,
+            facts,
             os: Os::Windows,
         };
         tray.handle(event, &ctx)
+    }
+
+    /// The facts while a recording runs.
+    fn recording() -> Facts {
+        let mut facts = Facts::default();
+        facts.recording.phase = crate::features::recording::logic::Phase::Recording;
+        facts
     }
 
     fn shown(tray: &Tray) -> bool {
@@ -191,7 +202,7 @@ mod tests {
         handle(&mut tray, Event::Started, false);
         // A recording runs before the icon is turned on: the icon shows it.
         assert_eq!(
-            handle(&mut tray, Event::Activity(Activity::Recording), false),
+            handle_with(&mut tray, Event::Activity, false, &recording()),
             [Out::Do(Command::ShowActivity(Activity::Recording))]
         );
         assert_eq!(
@@ -228,12 +239,16 @@ mod tests {
     #[test]
     fn the_activity_is_shown_when_it_changes() {
         let mut tray = Tray::new(true);
-        assert!(handle(&mut tray, Event::Activity(Activity::Idle), true).is_empty());
+        assert!(handle(&mut tray, Event::Activity, true).is_empty());
         assert_eq!(
-            handle(&mut tray, Event::Activity(Activity::Both), true),
-            [Out::Do(Command::ShowActivity(Activity::Both))]
+            handle_with(&mut tray, Event::Activity, true, &recording()),
+            [Out::Do(Command::ShowActivity(Activity::Recording))]
         );
-        assert!(handle(&mut tray, Event::Activity(Activity::Both), true).is_empty());
+        assert!(handle_with(&mut tray, Event::Activity, true, &recording()).is_empty());
+        assert_eq!(
+            handle(&mut tray, Event::Activity, true),
+            [Out::Do(Command::ShowActivity(Activity::Idle))]
+        );
     }
 
     #[test]

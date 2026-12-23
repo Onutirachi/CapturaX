@@ -308,13 +308,9 @@ pub enum Note {
     RecordingReleasing,
     /// A recording began, or ended (recording): what shows it outside the Record panel follows.
     RecordingChanged(bool),
-    /// The window picked in this run for the recording changed (recording): the cards mark it.
-    RecordWindowPicked,
     /// The recording's source was chosen in the Record panel (recording): both panels' cards show
     /// it.
     RecordSourceChosen,
-    /// The window picked in this run for the live changed (live): the cards mark it.
-    LiveWindowPicked,
     /// The live's source was chosen in the Stream panel (live): both panels' cards show it.
     LiveSourceChosen,
     /// A choice was made in the Stream panel (live, access): the pending changes follow, once it is

@@ -290,8 +290,8 @@ pub enum Event {
     Quality(QualityUi),
     /// The Screens and Windows tabs' Title bar switch (FR-007).
     TitleBar(bool),
-    /// A pick in the panel's source tab, from `App` with the name the app watcher gives a picked
-    /// window's app.
+    /// A pick in the panel's source tab, with the name the app watcher gives a picked window's app,
+    /// read as it is handled.
     Picked {
         pick: Pick,
         name: Option<String>,
@@ -3227,7 +3227,6 @@ mod tests {
                 Out::Do(_) => "panel",
                 Out::Save(Edit::Live(_)) => "save",
                 Out::Save(Edit::KnownApps(_)) => "save-apps",
-                Out::Tell(Note::LiveWindowPicked) => "window-picked",
                 Out::Tell(Note::LiveSourceChosen) => "source-chosen",
                 Out::Tell(Note::LiveChoicesChanged) => "choices",
                 Out::Save(Edit::Display(_)) => "save-display",
@@ -3730,7 +3729,7 @@ mod tests {
         };
         let outs = on_panel(&mut live, picked(pick.clone(), Some("Discord")), &mut settings);
         let told = said(&outs);
-        for note in ["window-picked", "source-chosen", "choices"] {
+        for note in ["source-chosen", "choices"] {
             assert!(told.contains(&note), "{told:?}");
         }
         assert_eq!(told.last(), Some(&"choices"));

@@ -23,12 +23,11 @@ use crate::features::preview;
 use crate::features::recording::logic as recording;
 use crate::features::window::{self, logic::Action, logic::Showing};
 use crate::features::{backdrop, bubbles, preview_audio, view};
-use crate::panels::Panel;
 use crate::present_log::{self, Event as LogEvent};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, Prefs, Record, RecordCategory, Stream, StreamCategory, Texts, Ui};
-use platform::tray::{self, Activity};
+use platform::tray;
 
 mod apps;
 pub(crate) mod recorder;
@@ -45,41 +44,16 @@ pub const EXIT_NO_TEST_VIDEO: i32 = 69;
 /// crate's threads.
 #[derive(Debug, Clone)]
 pub enum UserEvent {
-    /// The interface language changed (appearance): its texts handed out by Rust are read again.
-    LanguageChanged,
     /// An event notice's button (device FR-027, screenshot FR-008), in the app's balloon or on a
     /// system notification (`system`), which also brings the window back: the action's tag
     /// ([`NoticeAction`]).
     NoticeAction { tag: String, system: bool },
-    /// What the preview audio publishes changed: the Stream panel's Audio list follows (until the
-    /// live's panel moves).
-    PreviewAudioChanged,
     /// The app watcher's list while the Record or the Stream panel is open (recording FR-017,
     /// FR-020).
     RecordApps(Vec<platform::apps::App>),
     /// The Record and Stream panels' source tabs: the Screens and Windows tabs (recording FR-008,
     /// FR-009; direct link FR-007) and the Linux Screen or window tab (recording FR-010).
     SourceTabs(TabsUi),
-    /// A panel's source tab picked a screen, a window or the portal's source (the source tabs'
-    /// `SourcePicked`), until the recording and the live move.
-    SourcePicked(Panel, features::source_tabs::logic::Pick),
-    /// A panel's portal source was restored, or its size is now known (the source tabs'
-    /// `PanelCastChanged`).
-    PanelCastChanged(Panel),
-    /// A recording began or ended: what shows it outside the Record panel follows.
-    RecordingChanged(bool),
-    /// The window picked in this run for the recording or the live changed: the cards mark both
-    /// panels' windows (until the source glue leaves `App`).
-    WindowsPicked,
-    /// The live's footer was shown: the tray, the taskbar, **View in preview** and the pending
-    /// changes follow (until the Stream panel moves).
-    LiveShown,
-    /// The preview's state changed: the state message.
-    PreviewState,
-    /// The preview handled an event: what follows its device elsewhere is shown again.
-    PreviewChanged,
-    /// A toolbar menu pick was handled: every menu is shown again even if unchanged.
-    MenusPicked,
 }
 
 pub struct App {
@@ -222,61 +196,6 @@ impl App {
         }
     }
 
-    /// The tray's icon and its Record and Live items, and the taskbar button's icon, follow what
-    /// runs (recording FR-037, FR-038; direct link FR-037): told to the tray.
-    fn show_activity(&mut self) {
-        let activity = Activity::new(self.recording().is_recording(), self.live().machine.is_live());
-        self.router.queue(features::tray::Event::Activity(activity).into());
-    }
-
-    /// What follows the preview's device outside the preview, after each event it handled: the
-    /// Audio menu (the open video device, or while hidden the one showing would open, preview
-    /// extras FR-010a), the Record and Stream panels' rows, and **View in preview**, which hides
-    /// for the preview's device (recording FR-015, direct link FR-004).
-    fn preview_changed(&mut self) {
-        let chosen = self.router.facts().preview.hidden_device().cloned();
-        // The Audio select shows its choices (preview extras FR-010a).
-        self.handle_now(preview_audio::Event::VideoChosen(chosen).into());
-        self.show_record_audio();
-        self.show_record_devices();
-        self.show_view();
-    }
-
-    /// Shows the menus outside the preview again even if unchanged (after a toolbar pick, which
-    /// the preview shows again itself, and after a language change): a select marks the row picked
-    /// itself, which the choices may not follow.
-    fn reset_menus(&mut self) {
-        self.handle_now(preview_audio::Event::MenusReset.into());
-        self.handle_now(recording::Event::MenusReset.into());
-        self.live_event(features::live::Event::MenusReset);
-        self.live_event(features::live::Event::Show(features::live::logic::Part::Audio));
-        self.preview_changed();
-    }
-
-    /// Whose source **View in preview** shows (the view's fact).
-    fn viewing(&self) -> Option<ScreenConsumer> {
-        self.router.facts().view.viewing
-    }
-
-    /// Back to the preview's own device when `consumer`'s source shows: the recording ended.
-    fn end_view(&mut self, consumer: ScreenConsumer) {
-        if self.viewing() != Some(consumer) {
-            return;
-        }
-        self.handle_now(view::Event::End(consumer).into());
-    }
-
-    /// The footers' **View in preview** buttons and the toolbar's viewed source.
-    fn show_view(&mut self) {
-        self.handle_now(view::Event::Show.into());
-    }
-
-    /// The video area's state message, in the current language: the preview's state, or the
-    /// viewed source's.
-    fn show_preview_state(&mut self) {
-        self.handle_now(view::Event::ShowState.into());
-    }
-
     /// The system message `renderer-unavailable` (FR-036): its title and text in the resolved
     /// language.
     pub fn renderer_unavailable(&self) -> (slint::SharedString, slint::SharedString) {
@@ -292,15 +211,6 @@ impl App {
     /// Queues a settings notice; it shows at once if none is on screen.
     pub fn notify(&mut self, notice: Notice) {
         self.router.queue(features::notices::Event::Settings(notice).into());
-    }
-
-    /// The interface language changed (appearance's `Note::LanguageChanged`, FR-022): the texts
-    /// Rust handed out are read again from the new catalog (menus, the preview's state), within
-    /// this main loop turn.
-    fn language_changed(&mut self) {
-        // The menus' named texts are read again from the new catalog.
-        self.reset_menus();
-        self.show_preview_state();
     }
 
     fn request_redraw(&self) {
@@ -538,21 +448,8 @@ impl App {
                 // Go live again with the saved choices, the window left as it is (FR-033).
                 NoticeAction::RetryLive => self.go_live(crate::features::live::logic::GoFrom::Panel),
             },
-            UserEvent::LanguageChanged => self.language_changed(),
             UserEvent::RecordApps(running) => self.record_apps(running),
             UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
-            UserEvent::SourcePicked(panel, pick) => self.source_picked(panel, pick),
-            UserEvent::PanelCastChanged(panel) => self.show_devices(panel),
-            UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
-            UserEvent::WindowsPicked => self.windows_picked(),
-            UserEvent::LiveShown => self.live_shown(),
-            UserEvent::PreviewAudioChanged => {
-                self.live_event(features::live::Event::Show(features::live::logic::Part::Audio));
-            }
-            // The bubbles heard it first and wait for the video's fade-in (preview extras FR-017).
-            UserEvent::PreviewState => self.show_preview_state(),
-            UserEvent::PreviewChanged => self.preview_changed(),
-            UserEvent::MenusPicked => self.reset_menus(),
         }
     }
 }

@@ -53,9 +53,10 @@ pub enum Event {
     VideoClosed {
         session: u64,
     },
-    /// While no video session is open, the device whose audio choices the Audio select shows (the
-    /// one showing the preview would open, preview extras FR-010a); None otherwise.
-    VideoChosen(Option<Device>),
+    /// The preview handled an event: while no video session is open, the Audio select shows the
+    /// audio choices of the device showing the preview would open (preview extras FR-010a,
+    /// [`Input::chosen`]).
+    VideoChosen,
     /// A row of the Audio menu, by index (FR-008, FR-009).
     Picked(i32),
     /// An endpoint's Exclusive box in the settings panel (FR-014).
@@ -92,12 +93,14 @@ pub enum Event {
 }
 
 /// An event with what the system said as it was handled: the microphone access, and the video
-/// device's audio link when [`PreviewAudio::wants_link`] asked for it.
+/// device's audio link when [`PreviewAudio::wants_link`] asked for it; for
+/// [`Event::VideoChosen`], the device the preview would open, from its facts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     pub event: Event,
     pub microphone: Access,
     pub link: Option<String>,
+    pub chosen: Option<Device>,
 }
 
 /// The Audio select's menu and value, and the settings panel's Audio category, as last shown;
@@ -347,14 +350,16 @@ impl PreviewAudio {
     }
 
     /// The device whose audio link `event` needs, read by the executor as it is handled: a video
-    /// session's device, and a chosen device only when it changes.
-    pub fn wants_link<'a>(&self, event: &'a Event) -> Option<&'a str> {
+    /// session's device, and the `chosen` device only when it changes.
+    pub fn wants_link<'a>(&self, event: &'a Event, chosen: Option<&'a Device>) -> Option<&'a str> {
         if !self.enabled {
             return None;
         }
         match event {
             Event::VideoOpened { device, .. } => Some(&device.id),
-            Event::VideoChosen(Some(device)) if self.chosen() != Some(device.id.as_str()) => Some(&device.id),
+            Event::VideoChosen => chosen
+                .map(|device| device.id.as_str())
+                .filter(|id| self.chosen() != Some(id)),
             _ => None,
         }
     }
@@ -650,6 +655,7 @@ impl Logic for PreviewAudio {
             event,
             microphone,
             link,
+            chosen,
         } = input;
         let mut step = Step {
             out: Vec::new(),
@@ -705,9 +711,9 @@ impl Logic for PreviewAudio {
                 self.run(controller::Event::VideoOpened { session, device }, &mut step);
             }
             Event::VideoClosed { session } => self.run(controller::Event::VideoClosed { session }, &mut step),
-            Event::VideoChosen(device) => {
-                if self.chosen() != device.as_ref().map(|d| d.id.as_str()) {
-                    let device = device.map(|device| video_device(&device, link));
+            Event::VideoChosen => {
+                if self.chosen() != chosen.as_ref().map(|d| d.id.as_str()) {
+                    let device = chosen.map(|device| video_device(&device, link));
                     self.run(controller::Event::VideoChosen(device), &mut step);
                 }
             }

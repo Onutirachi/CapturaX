@@ -4,7 +4,6 @@
 use std::time::Instant;
 
 use super::{Msg, Note, Shell};
-use crate::app::UserEvent;
 use crate::features::{
     access, appearance, bubbles, device_source, hotkeys, inputs, live, notices, power, preview, preview_audio,
     recording, screen_source, screenshot, sounds, source_tabs, tray, view, window,
@@ -107,10 +106,15 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Tray(tray::Event::LanguageChanged),
             Msg::Hotkeys(hotkeys::Event::LanguageChanged),
             Msg::Preview(preview::Event::LanguageChanged),
-            Msg::Legacy(UserEvent::LanguageChanged),
+        ]
+        .into_iter()
+        .chain(menus_reset())
+        .chain([
+            Msg::View(view::Event::ShowState),
             Msg::Notices(notices::Event::LanguageChanged),
             Msg::Appearance(appearance::Event::LanguageShown),
-        ],
+        ])
+        .collect(),
         Note::ShowNotice(notice) => vec![Msg::Notices(notices::Event::Show(notice))],
         Note::HotkeyPressed(action) => vec![match action {
             hotkeys::Action::Screenshot => Msg::Screenshot(screenshot::Event::Take),
@@ -158,14 +162,13 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::PreviewAudio(preview_audio::Event::VideoOpened { session, device }),
         ],
         Note::PreviewJoined { number, seen } => joined(number, seen),
-        // The bubbles' wait first: the state message shows them (or not) at once. Until the
-        // recording and the live move, `App` hands the view their sources with the state message.
+        // The bubbles' wait first: the state message shows them (or not) at once.
         Note::PreviewState { plays } => vec![
             Msg::Bubbles(bubbles::Event::PreviewState { plays }),
-            Msg::Legacy(UserEvent::PreviewState),
+            Msg::View(view::Event::ShowState),
         ],
-        Note::PreviewChanged => vec![Msg::Legacy(UserEvent::PreviewChanged)],
-        Note::MenusPicked => vec![Msg::Legacy(UserEvent::MenusPicked)],
+        Note::PreviewChanged => preview_changed(),
+        Note::MenusPicked => menus_reset(),
         // The bubbles read what the video area shows themselves.
         Note::InfoDue => vec![Msg::Bubbles(bubbles::Event::Show)],
         Note::NewSource => vec![Msg::Bubbles(bubbles::Event::NewSource)],
@@ -175,8 +178,8 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::PreviewAudio(preview_audio::Event::StateShown),
             Msg::Power(power::Event::Check),
         ],
-        // Until the live's panel moves, `App` shows its Audio list again.
-        Note::PreviewAudioChanged => vec![Msg::Legacy(UserEvent::PreviewAudioChanged)],
+        // The Stream panel's Audio list shows the preview's input.
+        Note::PreviewAudioChanged => vec![Msg::Live(live::Event::Show(live::logic::Part::Audio))],
         // What the audio inputs hear of the preview audio's session.
         Note::AudioMonitor(event) => vec![Msg::Inputs(inputs::Event::Monitor(event))],
         Note::PreviewInputAsked { input, exclusive } => {
@@ -234,10 +237,17 @@ pub fn route(note: Note) -> Vec<Msg> {
         // The source tabs show the panel on its Screen or window tab.
         Note::CastTabAsked(panel) => vec![Msg::SourceTabs(source_tabs::Event::CastTab(panel))],
         Note::SourceChanged(consumer) => vec![Msg::View(view::Event::Changed(consumer))],
-        // Until the live moves, `App` makes a Stream panel's pick its source, and hands a Record
-        // panel's to the recording with the name the app watcher gives a picked window's app.
-        Note::SourcePicked(panel, pick) => vec![Msg::Legacy(UserEvent::SourcePicked(panel, pick))],
-        Note::PanelCastChanged(panel) => vec![Msg::Legacy(UserEvent::PanelCastChanged(panel))],
+        // A Record panel's pick becomes the recording's source, a Stream panel's the live's; a picked
+        // window's app is named as the pick is handled.
+        Note::SourcePicked(Panel::Record, pick) => vec![Msg::Recording(recording::Event::Picked { pick, name: None })],
+        Note::SourcePicked(Panel::Stream, pick) => vec![Msg::Live(live::Event::Picked { pick, name: None })],
+        // The panel's Devices tab and its Quality show the cast again; the Stream panel's shows it
+        // too for the Record panel, as both list the devices.
+        Note::PanelCastChanged(Panel::Record) => vec![
+            Msg::Live(live::Event::Show(live::logic::Part::Devices)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Devices)),
+        ],
+        Note::PanelCastChanged(Panel::Stream) => vec![Msg::Live(live::Event::Show(live::logic::Part::Devices))],
         // The pipeline just built is fed: its video by the device or the screen held, then its audio
         // by the inputs' taps (an Apply's old taps let go first).
         Note::PipelineBuilt { consumer, audio } => vec![
@@ -252,9 +262,19 @@ pub fn route(note: Note) -> Vec<Msg> {
             msgs.push(Msg::Recording(recording::Event::Released));
             msgs
         }
-        Note::RecordingChanged(recording) => vec![Msg::Legacy(UserEvent::RecordingChanged(recording))],
-        // Until the live moves, `App` tells the cards both panels' windows.
-        Note::RecordWindowPicked | Note::LiveWindowPicked => vec![Msg::Legacy(UserEvent::WindowsPicked)],
+        // The end returns to the preview (FR-015), then **View in preview**'s buttons, "Recording
+        // continues" under a hidden preview, the recorded device's rows, the tray and the taskbar.
+        Note::RecordingChanged(recording) => (!recording)
+            .then_some(Msg::View(view::Event::End(Consumer::Recording)))
+            .into_iter()
+            .chain([
+                Msg::View(view::Event::Show),
+                Msg::View(view::Event::ShowState),
+                Msg::Live(live::Event::Show(live::logic::Part::Devices)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Devices)),
+                Msg::Tray(tray::Event::Activity),
+            ])
+            .collect(),
         Note::RecordSourceChosen | Note::LiveSourceChosen => vec![Msg::SourceTabs(source_tabs::Event::Show)],
         Note::LiveChoicesChanged => vec![Msg::Live(live::Event::ShowPending)],
         Note::WindowAsked => vec![Msg::Shell(Shell::ShowWindow)],
@@ -286,7 +306,12 @@ pub fn route(note: Note) -> Vec<Msg> {
             msgs.push(Msg::Live(live::Event::Released));
             msgs
         }
-        Note::LiveShown => vec![Msg::Legacy(UserEvent::LiveShown), Msg::Live(live::Event::ShowPending)],
+        // The tray and the taskbar (FR-037), **View in preview** (FR-004), then the pending changes.
+        Note::LiveShown => vec![
+            Msg::Tray(tray::Event::Activity),
+            Msg::View(view::Event::Show),
+            Msg::Live(live::Event::ShowPending),
+        ],
         Note::LiveRouterStarted(started) => vec![Msg::Access(access::Event::RouterStarted(started))],
         Note::LiveRouterFound(state) => vec![Msg::Access(access::Event::RouterFound(state))],
         Note::LiveServerClosed => vec![Msg::Access(access::Event::ServerClosed)],
@@ -294,6 +319,35 @@ pub fn route(note: Note) -> Vec<Msg> {
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
+}
+
+/// What follows the preview's device outside the preview, after each event it handled: the Audio
+/// select (the open video device, or while hidden the one showing would open, preview extras
+/// FR-010a), the Stream and Record panels' Audio lists and Devices rows, and **View in preview**,
+/// which hides for the preview's device (recording FR-015, direct link FR-004).
+fn preview_changed() -> Vec<Msg> {
+    vec![
+        Msg::PreviewAudio(preview_audio::Event::VideoChosen),
+        Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+        Msg::Recording(recording::Event::Show(recording::logic::Part::Audio)),
+        Msg::Live(live::Event::Show(live::logic::Part::Devices)),
+        Msg::Recording(recording::Event::Show(recording::logic::Part::Devices)),
+        Msg::View(view::Event::Show),
+    ]
+}
+
+/// The menus outside the preview shown again even if unchanged (after a toolbar pick, which the
+/// preview shows again itself, and after a language change): a select marks the row picked
+/// itself, which the choices may not follow.
+fn menus_reset() -> Vec<Msg> {
+    let mut msgs = vec![
+        Msg::PreviewAudio(preview_audio::Event::MenusReset),
+        Msg::Recording(recording::Event::MenusReset),
+        Msg::Live(live::Event::MenusReset),
+        Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+    ];
+    msgs.extend(preview_changed());
+    msgs
 }
 
 /// The preview joined a session the recording or the live kept: the events the session sent before
@@ -349,7 +403,18 @@ mod tests {
                 Msg::Tray(tray::Event::LanguageChanged),
                 Msg::Hotkeys(hotkeys::Event::LanguageChanged),
                 Msg::Preview(preview::Event::LanguageChanged),
-                Msg::Legacy(UserEvent::LanguageChanged),
+                // The menus outside the preview, then the video area's state message.
+                Msg::PreviewAudio(preview_audio::Event::MenusReset),
+                Msg::Recording(recording::Event::MenusReset),
+                Msg::Live(live::Event::MenusReset),
+                Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+                Msg::PreviewAudio(preview_audio::Event::VideoChosen),
+                Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Audio)),
+                Msg::Live(live::Event::Show(live::logic::Part::Devices)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Devices)),
+                Msg::View(view::Event::Show),
+                Msg::View(view::Event::ShowState),
                 Msg::Notices(notices::Event::LanguageChanged),
                 Msg::Appearance(appearance::Event::LanguageShown)
             ]
@@ -531,17 +596,32 @@ mod tests {
             route(Note::PreviewState { plays: true }).as_slice(),
             [
                 Msg::Bubbles(bubbles::Event::PreviewState { plays: true }),
-                Msg::Legacy(UserEvent::PreviewState)
+                Msg::View(view::Event::ShowState)
             ]
         ));
+        // What follows the preview's device: the Audio select, the panels' rows, the view.
+        let changed = [
+            Msg::PreviewAudio(preview_audio::Event::VideoChosen),
+            Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Audio)),
+            Msg::Live(live::Event::Show(live::logic::Part::Devices)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Devices)),
+            Msg::View(view::Event::Show),
+        ];
+        let shown = |msgs: &[Msg]| msgs.iter().map(|msg| format!("{msg:?}")).collect::<Vec<_>>();
+        assert_eq!(shown(&route(Note::PreviewChanged)), shown(&changed));
+        // A toolbar pick: every menu again, then the same.
+        let picked = route(Note::MenusPicked);
         assert!(matches!(
-            route(Note::PreviewChanged).as_slice(),
-            [Msg::Legacy(UserEvent::PreviewChanged)]
+            &picked[..4],
+            [
+                Msg::PreviewAudio(preview_audio::Event::MenusReset),
+                Msg::Recording(recording::Event::MenusReset),
+                Msg::Live(live::Event::MenusReset),
+                Msg::Live(live::Event::Show(live::logic::Part::Audio))
+            ]
         ));
-        assert!(matches!(
-            route(Note::MenusPicked).as_slice(),
-            [Msg::Legacy(UserEvent::MenusPicked)]
-        ));
+        assert_eq!(shown(&picked[4..]), shown(&changed));
     }
 
     #[test]
@@ -750,17 +830,54 @@ mod tests {
     }
 
     #[test]
-    fn the_source_tabs_picks_reach_the_app() {
+    fn the_source_tabs_picks_reach_their_panel_s_feature() {
         use crate::features::source_tabs::logic::Pick;
         use crate::panels::Panel;
         assert!(matches!(
             route(Note::SourcePicked(Panel::Stream, Pick::Cast)).as_slice(),
-            [Msg::Legacy(UserEvent::SourcePicked(Panel::Stream, Pick::Cast))]
+            [Msg::Live(live::Event::Picked {
+                pick: Pick::Cast,
+                name: None
+            })]
+        ));
+        assert!(matches!(
+            route(Note::SourcePicked(Panel::Record, Pick::Cast)).as_slice(),
+            [Msg::Recording(recording::Event::Picked {
+                pick: Pick::Cast,
+                name: None
+            })]
         ));
         assert!(matches!(
             route(Note::PanelCastChanged(Panel::Record)).as_slice(),
-            [Msg::Legacy(UserEvent::PanelCastChanged(Panel::Record))]
+            [
+                Msg::Live(live::Event::Show(live::logic::Part::Devices)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Devices))
+            ]
         ));
+        assert!(matches!(
+            route(Note::PanelCastChanged(Panel::Stream)).as_slice(),
+            [Msg::Live(live::Event::Show(live::logic::Part::Devices))]
+        ));
+    }
+
+    #[test]
+    fn a_recording_s_start_and_end_reach_the_view_the_rows_and_the_tray() {
+        assert!(matches!(
+            route(Note::RecordingChanged(false)).as_slice(),
+            [
+                Msg::View(view::Event::End(Consumer::Recording)),
+                Msg::View(view::Event::Show),
+                Msg::View(view::Event::ShowState),
+                Msg::Live(live::Event::Show(live::logic::Part::Devices)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Devices)),
+                Msg::Tray(tray::Event::Activity)
+            ]
+        ));
+        assert!(matches!(
+            route(Note::RecordingChanged(true)).as_slice(),
+            [Msg::View(view::Event::Show), .., Msg::Tray(tray::Event::Activity)]
+        ));
+        assert_eq!(route(Note::RecordingChanged(true)).len(), 5);
     }
 
     #[test]
@@ -821,12 +938,6 @@ mod tests {
 
     #[test]
     fn the_record_and_stream_panels_choices_reach_the_cards() {
-        for note in [Note::RecordWindowPicked, Note::LiveWindowPicked] {
-            assert!(matches!(
-                route(note).as_slice(),
-                [Msg::Legacy(UserEvent::WindowsPicked)]
-            ));
-        }
         for note in [Note::RecordSourceChosen, Note::LiveSourceChosen] {
             assert!(matches!(
                 route(note).as_slice(),
@@ -837,10 +948,14 @@ mod tests {
             route(Note::LiveChoicesChanged).as_slice(),
             [Msg::Live(live::Event::ShowPending)]
         ));
-        // The footer shown: what follows it in `App`, then the live's own pending changes.
+        // The footer shown: the tray and **View in preview**, then the live's own pending changes.
         assert!(matches!(
             route(Note::LiveShown).as_slice(),
-            [Msg::Legacy(UserEvent::LiveShown), Msg::Live(live::Event::ShowPending)]
+            [
+                Msg::Tray(tray::Event::Activity),
+                Msg::View(view::Event::Show),
+                Msg::Live(live::Event::ShowPending)
+            ]
         ));
         // A source's wait reaches its consumer only.
         assert!(matches!(
@@ -854,10 +969,10 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_audio_s_changes_reach_the_app() {
+    fn the_preview_audio_s_changes_reach_the_stream_panel_s_audio_list() {
         assert!(matches!(
             route(Note::PreviewAudioChanged).as_slice(),
-            [Msg::Legacy(UserEvent::PreviewAudioChanged)]
+            [Msg::Live(live::Event::Show(live::logic::Part::Audio))]
         ));
     }
 
@@ -1180,6 +1295,7 @@ mod tests {
                 event,
                 microphone: platform::Access::Allowed,
                 link: Some("link".into()),
+                chosen: None,
             };
             let outs = self.audio.handle(input, ctx);
             let (store, opened_with, shown) = (self.store, &mut self.opened_with, &mut self.shown);

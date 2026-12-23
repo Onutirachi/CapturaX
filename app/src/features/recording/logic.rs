@@ -604,8 +604,8 @@ pub enum Event {
     Quality(QualityUi),
     /// The Screens and Windows tabs' Title bar switch (FR-009).
     TitleBar(bool),
-    /// A pick in the panel's source tab, from `App` with the name the app watcher gives a picked
-    /// window's app (FR-008 to FR-010, FR-018a).
+    /// A pick in the panel's source tab, with the name the app watcher gives a picked window's app,
+    /// read as it is handled (FR-008 to FR-010, FR-018a).
     Picked {
         pick: Pick,
         name: Option<String>,
@@ -3341,10 +3341,6 @@ mod tests {
                 name: Some("Discord".into()),
             },
             &mut settings,
-        );
-        assert!(
-            outs.iter()
-                .any(|out| matches!(out, Out::Tell(Note::RecordWindowPicked)))
         );
         assert!(
             outs.iter()

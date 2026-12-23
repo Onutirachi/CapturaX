@@ -5,15 +5,10 @@
 use slint::Global;
 
 use super::App;
-use crate::features::live::logic::{self as live, Event, GoFrom};
+use crate::features::live::logic::{Event, GoFrom};
 use crate::ui::{RecordSheet, Stream};
 
 impl App {
-    /// Where the live is, as it publishes it.
-    pub(super) fn live(&self) -> &live::Published {
-        &self.router.facts().live
-    }
-
     /// Hands an event to the live at once, where today's code needs its answer before it goes on.
     pub(super) fn live_event(&mut self, event: Event) {
         self.handle_now(event.into());
@@ -23,14 +18,6 @@ impl App {
     /// source and holds it.
     pub(super) fn go_live(&mut self, from: GoFrom) {
         self.live_event(Event::GoAsked(from));
-    }
-
-    /// The live's footer was shown (`LiveShown`): the tray and the taskbar (FR-037) and **View in
-    /// preview** (FR-004) follow; the live shows its pending changes itself.
-    pub(super) fn live_shown(&mut self) {
-        self.show_activity();
-        self.show_view();
-        self.request_redraw();
     }
 
     /// Escape over a sheet of the Audio category closes the sheet, not the panel. True when it

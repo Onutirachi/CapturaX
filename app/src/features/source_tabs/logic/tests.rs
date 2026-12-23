@@ -284,22 +284,13 @@ fn each_panel_s_cards_mark_its_own_choice() {
     assert!(cards.record.screens[0].chosen);
     assert!(!cards.stream.screens[0].chosen);
     // The live's window picked in this run: its card is chosen, the recording's screen stays.
-    assert!(
-        run.handle(Event::WindowsPicked(Picked {
-            record: None,
-            live: Some(7)
-        }))
-        .is_empty()
-    );
+    run.facts.live.window = Some(7);
     let outs = run.handle(Event::Show);
     let cards = shown_cards(&outs).expect("cards");
     assert!(cards.record.screens[0].chosen && !cards.record.windows[0].chosen);
     assert!(cards.stream.windows[0].chosen);
     // The recording's window picked: its screen card is no longer chosen.
-    run.handle(Event::WindowsPicked(Picked {
-        record: Some(7),
-        live: Some(7),
-    }));
+    run.facts.recording.window = Some(7);
     let outs = run.handle(Event::Show);
     let cards = shown_cards(&outs).expect("cards");
     assert!(!cards.record.screens[0].chosen && cards.record.windows[0].chosen);

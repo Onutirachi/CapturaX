@@ -19,8 +19,8 @@
 //! tab shows in a run restores that source to show its card (maintainer, 2026-12-04): a valid
 //! token skips the picker; a stale one shows it, and cancelling it leaves the tab on **Choose**.
 //!
-//! A pick reaches `App` as [`Note::SourcePicked`] until the recording and the live move (plan steps
-//! 9 and 10): `App` saves it, keeps the window picked in this run and tells [`Event::WindowsPicked`].
+//! A pick reaches the recording or the live as [`Note::SourcePicked`]: it saves it and keeps the
+//! window picked in this run, which the cards read from its facts.
 
 use std::time::{Duration, Instant};
 
@@ -62,14 +62,6 @@ impl View {
             Panel::Stream => self.stream_cast,
         }
     }
-}
-
-/// The windows picked in this run, never saved (recording FR-014, direct link FR-007): `App`
-/// keeps them until the recording and the live move.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Picked {
-    pub record: Option<u64>,
-    pub live: Option<u64>,
 }
 
 /// What a panel's tab picked, for `App` to make the panel's source.
@@ -147,8 +139,6 @@ pub enum Event {
     Viewed(View),
     /// The cards show again: a choice changed (`App`).
     Show,
-    /// The windows picked in this run changed (`App`).
-    WindowsPicked(Picked),
     /// A Screens card was clicked, by its index in the cards last shown (`App`, while the panel is
     /// free: the Record panel locks while recording, FR-004).
     PickScreen(Panel, usize),
@@ -347,7 +337,6 @@ pub struct SourceTabs {
     next_list: Option<Instant>,
     /// The items last handed to the preview images' worker.
     items: Vec<Thumbnail>,
-    picked: Picked,
     record: Portal,
     stream: Portal,
 }
@@ -476,7 +465,8 @@ impl SourceTabs {
     /// Shows the cards of both tabs in both panels (FR-008) from the lists and each panel's
     /// choices, and both Linux cards (chosen or not follows the same choices).
     fn show(&self, ctx: &Ctx, outs: &mut Outs) {
-        let (record, live) = (self.picked.record, self.picked.live);
+        // The windows picked in this run, never saved (recording FR-014, direct link FR-007).
+        let (record, live) = (ctx.facts.recording.window, ctx.facts.live.window);
         outs.push(Out::Do(Command::ShowCards(Cards {
             record: PanelCards {
                 screens: cards::screen_cards(&self.screens, record.is_some(), &ctx.settings.recording),
@@ -668,7 +658,6 @@ impl Logic for SourceTabs {
         match event {
             Event::Viewed(view) => self.viewed(view, ctx, &mut outs),
             Event::Show => self.show(ctx, &mut outs),
-            Event::WindowsPicked(picked) => self.picked = picked,
             Event::PickScreen(panel, index) => {
                 if let Some(screen) = self.screens.get(index) {
                     outs.push(Out::Tell(Note::SourcePicked(panel, Pick::Screen(screen.path.clone()))));

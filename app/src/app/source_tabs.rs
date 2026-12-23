@@ -4,7 +4,6 @@
 //! both panels' windows picked in this run told to the cards.
 
 use super::App;
-use crate::features::source_tabs::logic::{Pick, Picked};
 use crate::features::source_tabs::ui::TabsUi;
 use crate::features::source_tabs::{self, Event};
 use crate::panels::Panel;
@@ -44,38 +43,5 @@ impl App {
     fn source_view_changed(&mut self) {
         let view = source_tabs::ui::view(&self.ui.app);
         self.handle_now(Event::Viewed(view).into());
-    }
-
-    /// The windows picked in this run changed: the cards mark them.
-    pub(super) fn windows_picked(&mut self) {
-        let picked = Picked {
-            record: self.recording().window,
-            live: self.live().window,
-        };
-        self.handle_now(Event::WindowsPicked(picked).into());
-    }
-
-    /// A pick in a panel's source tab becomes its source: the Record panel's the recording's, the
-    /// Stream panel's the live's, with the name the app watcher gives a picked window's app
-    /// (recording FR-018a, direct link FR-009).
-    pub(super) fn source_picked(&mut self, panel: Panel, pick: Pick) {
-        let name = match &pick {
-            Pick::Window { app, .. } => self.apps.running_name(app),
-            Pick::Screen(_) | Pick::Cast => None,
-        };
-        match panel {
-            Panel::Record => self.handle_now(crate::features::recording::Event::Picked { pick, name }.into()),
-            Panel::Stream => self.handle_now(crate::features::live::Event::Picked { pick, name }.into()),
-        }
-    }
-
-    /// The panel's Devices tab (and its Quality's source) shown again.
-    pub(super) fn show_devices(&mut self, panel: Panel) {
-        match panel {
-            Panel::Record => self.show_record_devices(),
-            Panel::Stream => self.live_event(crate::features::live::Event::Show(
-                crate::features::live::logic::Part::Devices,
-            )),
-        }
     }
 }

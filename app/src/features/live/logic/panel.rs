@@ -206,7 +206,7 @@ impl Panel {
     /// the saved Audio list shows again (FR-009, recording FR-018a).
     fn drop_window(&mut self, settings: &mut Settings, facts: &Facts) -> Outs {
         self.window = None;
-        let mut outs = vec![Out::Tell(Note::LiveWindowPicked)];
+        let mut outs = Vec::new();
         if self.window_audio.take().is_some() {
             outs.extend(self.show(Part::Audio, settings, facts));
         }
@@ -255,7 +255,6 @@ impl Panel {
             Pick::Window { handle, app } => {
                 let same = self.window == Some(handle);
                 self.window = Some(handle);
-                outs.push(Out::Tell(Note::LiveWindowPicked));
                 save_live(&mut outs, settings, |l| l.source = settings::RecordSource::Device);
                 if !same {
                     let view = audio_view(settings, None);

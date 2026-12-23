@@ -248,6 +248,15 @@ fn tap_dropped(
     })
 }
 
+/// The name the app watcher gives a picked window's app (recording FR-018a, direct link FR-009),
+/// read as the pick is handled.
+fn window_app(pick: &source_tabs::logic::Pick, apps: &crate::services::apps::Apps) -> Option<String> {
+    match pick {
+        source_tabs::logic::Pick::Window { app, .. } => apps.running_name(app),
+        source_tabs::logic::Pick::Screen(_) | source_tabs::logic::Pick::Cast => None,
+    }
+}
+
 /// The features and what their executors share, as the router drives them for one message.
 pub struct Bound<'a> {
     all: &'a mut All,
@@ -399,17 +408,22 @@ impl Features for Bound<'_> {
                 let outs = all.preview.handle(input, ctx);
                 turn.perform(outs, |command| all.preview_io.run(command, shared), Msg::Preview);
             }
-            // The microphone access, and the video device's audio link when the event needs it,
-            // read as the event is handled.
+            // The microphone access, the device the preview would open when the Audio select follows
+            // it, and the video device's audio link when the event needs it, read as the event is
+            // handled.
             Msg::PreviewAudio(event) => {
+                let chosen = matches!(event, preview_audio::Event::VideoChosen)
+                    .then(|| ctx.facts.preview.hidden_device().cloned())
+                    .flatten();
                 let link = all
                     .preview_audio
-                    .wants_link(&event)
+                    .wants_link(&event, chosen.as_ref())
                     .and_then(preview_audio::io::video_link);
                 let input = preview_audio::Input {
                     event,
                     microphone: preview_audio::io::microphone_access(),
                     link,
+                    chosen,
                 };
                 let outs = all.preview_audio.handle(input, ctx);
                 turn.perform(
@@ -451,10 +465,17 @@ impl Features for Bound<'_> {
                 |command| all.sounds_io.run(command, shared),
                 Msg::Sounds,
             ),
-            // An old recorder's event is dropped; a copy that ended lets its handle go. What the
-            // choice of the source reads, and on a tick the video tap's drops, are read as the event is
-            // handled.
+            // A picked window's app is named; an old recorder's event is dropped; a copy that ended
+            // lets its handle go. What the choice of the source reads, and on a tick the video tap's
+            // drops, are read as the event is handled.
             Msg::Recording(event) => {
+                let event = match event {
+                    recording::Event::Picked { pick, .. } => {
+                        let name = window_app(&pick, shared.apps);
+                        recording::Event::Picked { pick, name }
+                    }
+                    event => event,
+                };
                 if all.recording_io.current(&event, shared.pipelines) {
                     let found = all.recording.wants_found(&event).map(|window| {
                         let consumer = crate::services::screens::Consumer::Recording;
@@ -474,10 +495,18 @@ impl Features for Bound<'_> {
                     turn.perform(outs, |command| all.recording_io.run(command, shared), Msg::Recording);
                 }
             }
-            // An old server's or pipeline's event is dropped; the sleep check's uptime, the server's
+            // A picked window's app is named; an old server's or pipeline's event is dropped; the
+            // sleep check's uptime, the server's
             // chunks, what the choice of the source (or the pending changes) reads, and on a tick the
             // video tap's drops, are read as the event is handled.
             Msg::Live(event) => {
+                let event = match event {
+                    live::Event::Picked { pick, .. } => {
+                        let name = window_app(&pick, shared.apps);
+                        live::Event::Picked { pick, name }
+                    }
+                    event => event,
+                };
                 if all.live_io.current(&event, shared.pipelines) {
                     let found = all.live.wants_found(&event).map(|window| {
                         let consumer = crate::services::screens::Consumer::Live;

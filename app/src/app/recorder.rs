@@ -11,15 +11,6 @@ impl App {
         &self.router.facts().recording
     }
 
-    /// The Record panel's Devices tab (and its Quality) shown again when it changed (recording
-    /// FR-007), with the Stream panel's.
-    pub(super) fn show_record_devices(&mut self) {
-        self.live_event(crate::features::live::Event::Show(
-            crate::features::live::logic::Part::Devices,
-        ));
-        self.recording_event(Event::Show(recording::Part::Devices));
-    }
-
     /// The Record panel's Audio list (and its Quality) shown again when it changed (FR-016), with
     /// the Stream panel's.
     pub(super) fn show_record_audio(&mut self) {
@@ -44,17 +35,5 @@ impl App {
     /// goes on.
     pub(super) fn recording_event(&mut self, event: Event) {
         self.handle_now(event.into());
-    }
-
-    /// A recording began or ended (`RecordingChanged`): the end returns to the preview (FR-015),
-    /// "Recording continues" under a hidden preview, the recorded device's check, the tray.
-    pub(super) fn recording_changed(&mut self, recording: bool) {
-        if !recording {
-            self.end_view(crate::services::screens::Consumer::Recording);
-        }
-        self.show_view();
-        self.show_preview_state();
-        self.show_record_devices();
-        self.show_activity();
     }
 }
