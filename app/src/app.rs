@@ -40,7 +40,6 @@ mod screen_source;
 mod source_tabs;
 pub(crate) mod streamer;
 use features::source_tabs::ui::TabsUi;
-use recorder::RecordUi;
 use streamer::StreamUi;
 
 /// Exit code when no renderer could start (contracts/cli.md).
@@ -98,8 +97,6 @@ pub enum UserEvent {
     ScreenshotDue,
     /// A hotkey's action (screenshot FR-012), until the features it runs move.
     HotkeyPressed(hotkeys::Action),
-    /// The Record panel's Start and **View in preview** (recording FR-003, FR-015).
-    RecordUi(RecordUi),
     /// The app watcher's list while the Record or the Stream panel is open (recording FR-017,
     /// FR-020).
     RecordApps(Vec<platform::apps::App>),
@@ -137,11 +134,6 @@ pub enum UserEvent {
     /// The live's port was bound, or refused: Access gathers, or shows it closed (until Access
     /// moves).
     LiveBound(bool),
-    /// An Apply asks for the chosen source: whether **View in preview** shows the live is noted
-    /// (until its buttons move).
-    LiveSwap,
-    /// An Apply's new source gives frames: **View in preview** shows it, or follows it.
-    LiveSwapped,
     /// Start or Go live with the portal's source and nothing to restore: the panel on its Screen
     /// or window tab (until the panels' view moves).
     CastTab(crate::panels::Panel),
@@ -447,38 +439,12 @@ impl App {
         self.router.facts().view.viewing
     }
 
-    /// `consumer`'s **View in preview** / **Back to preview** (recording FR-015, direct link
-    /// FR-004).
-    fn toggle_view(&mut self, consumer: ScreenConsumer) {
-        if self.viewing() == Some(consumer) {
-            self.end_view(consumer);
-        } else {
-            self.start_view(consumer);
-        }
-    }
-
-    /// `consumer`'s source takes the video area (the view decides, and tells the screen source its
-    /// screen taps).
-    fn start_view(&mut self, consumer: ScreenConsumer) {
-        self.handle_now(view::Event::Start(consumer).into());
-    }
-
-    /// Back to the preview's own device when `consumer`'s source shows: by **Back to preview**,
-    /// and when the recording or the live ends or lets its source go.
+    /// Back to the preview's own device when `consumer`'s source shows: the recording ended.
     fn end_view(&mut self, consumer: ScreenConsumer) {
         if self.viewing() != Some(consumer) {
             return;
         }
         self.handle_now(view::Event::End(consumer).into());
-    }
-
-    /// `consumer`'s source changed its session or what it shows: while it shows, the video area
-    /// follows, and its screen's view tap is made again (it begins with the last frame).
-    fn view_changed(&mut self, consumer: ScreenConsumer) {
-        if self.viewing() != Some(consumer) {
-            return;
-        }
-        self.handle_now(view::Event::Changed(consumer).into());
     }
 
     /// The footers' **View in preview** buttons and the toolbar's viewed source.
@@ -881,7 +847,6 @@ impl App {
                     crate::features::live::logic::StopFrom::Tray,
                 ));
             }
-            UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordApps(running) => self.record_apps(running),
             UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
             UserEvent::SourcePicked(panel, pick) => self.source_picked(panel, pick),
@@ -891,8 +856,6 @@ impl App {
             UserEvent::LiveChoicesChanged => self.show_pending(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveBound(bound) => self.live_bound(bound),
-            UserEvent::LiveSwap => self.live_swap_viewed(),
-            UserEvent::LiveSwapped => self.live_swapped(),
             UserEvent::CastTab(panel) => self.show_cast_tab(panel),
             UserEvent::LiveShown => self.live_shown(),
             UserEvent::LiveRouterStarted(started) => self.access_live_router(started),

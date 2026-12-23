@@ -1,14 +1,12 @@
 //! The recording's interface: the Record panel (recording FR-002 to FR-026) and the recording
 //! bubble's display menu (FR-034). Each callback only turns the action into an event (code
-//! structure FR-009). Start and **View in preview**, and the source tabs, still go to `App` until
-//! the live moves.
+//! structure FR-009). **View in preview** goes to the view; the source tabs still go to `App`.
 
 use settings::Settings;
 use slint::Global as _;
 
 use super::logic::{Event, StopFrom, bubble_display, bubble_index};
 use crate::app::UserEvent;
-use crate::app::recorder::RecordUi;
 use crate::core::{Msg, Proxy};
 use crate::features::source_tabs::ui::TabsUi;
 use crate::panels::quality::QualityUi;
@@ -44,7 +42,7 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
         on(Event::Category(category).into());
     });
     let on = send.clone();
-    record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start).into()));
+    record.on_start(move || on(Event::StartAsked.into()));
     let on = send.clone();
     record.on_device_picked(move |index| {
         if let Ok(index) = usize::try_from(index) {
@@ -54,7 +52,11 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
     let on = send.clone();
     record.on_stop(move || on(Event::Stop(StopFrom::Button).into()));
     let on = send.clone();
-    record.on_view(move || on(UserEvent::RecordUi(RecordUi::View).into()));
+    record.on_view(move || {
+        on(Msg::View(crate::features::view::Event::Toggle(
+            crate::services::screens::Consumer::Recording,
+        )))
+    });
     let on = send.clone();
     record.on_view_changed(move || on(UserEvent::SourceTabs(TabsUi::ViewChanged).into()));
     // Quality's callbacks only the Record panel has: Mode, Color range and Codec.

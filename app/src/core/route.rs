@@ -243,12 +243,13 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LiveEncoderFailed(element) => vec![Msg::Recording(recording::Event::EncoderFailed(element))],
         // The live's pages show a minimized window.
         Note::LiveMinimized(minimized) => vec![Msg::Live(live::Event::Minimized(minimized))],
-        // Until **View in preview**'s buttons and Access leave `App`, it notes whether the live
-        // shows before an Apply's swap and shows the new source after it, shows what follows the
-        // footer, tells Access, and writes the settings at once.
+        // Until Access leaves `App`, it shows what follows the footer, tells Access, and writes the
+        // settings at once.
         Note::LiveBound(bound) => vec![Msg::Legacy(UserEvent::LiveBound(bound))],
-        Note::LiveSwap => vec![Msg::Legacy(UserEvent::LiveSwap), Msg::Live(live::Event::Swap)],
-        Note::LiveSwapped => vec![Msg::Legacy(UserEvent::LiveSwapped)],
+        // An Apply's swap: the view notes whether it shows the live, then the live opens the
+        // source; the view follows the new one once it gives frames.
+        Note::LiveSwap => vec![Msg::View(view::Event::Swap), Msg::Live(live::Event::Swap)],
+        Note::LiveSwapped => vec![Msg::View(view::Event::Swapped)],
         // An Apply stops the feeding (the taps push nothing after the end of stream): the taps, the
         // device's and the screen's, then the live hears it is done. The end lets the taps go,
         // then the device and the screen.
@@ -646,14 +647,14 @@ mod tests {
             route(Note::SourceChanged(Consumer::Live)).as_slice(),
             [Msg::View(view::Event::Changed(Consumer::Live))]
         ));
-        // An Apply's swap: `App` notes the view first, then the live opens the source.
+        // An Apply's swap: the view notes whether it shows the live first, then the live opens the source.
         assert!(matches!(
             route(Note::LiveSwap).as_slice(),
-            [Msg::Legacy(UserEvent::LiveSwap), Msg::Live(live::Event::Swap)]
+            [Msg::View(view::Event::Swap), Msg::Live(live::Event::Swap)]
         ));
         assert!(matches!(
             route(Note::LiveSwapped).as_slice(),
-            [Msg::Legacy(UserEvent::LiveSwapped)]
+            [Msg::View(view::Event::Swapped)]
         ));
     }
 

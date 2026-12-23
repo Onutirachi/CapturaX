@@ -167,6 +167,8 @@ pub struct View {
     shown: Option<Shown>,
     /// The viewed source is a device whose video shows, as last reported.
     device_plays: bool,
+    /// The live's source showed when an Apply began: its new source shows.
+    swap_viewed: bool,
 }
 
 /// An event with the recording's and the live's sources as they are when it is handled.
@@ -178,11 +180,8 @@ pub struct Input {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// `consumer`'s **View in preview**, or a live's new source while it was viewed: its source
-    /// takes the place of the other one's (the last pressed wins).
-    Start(Consumer),
-    /// `consumer`'s **Back to preview**, or its source let go (the recording's or the live's end,
-    /// a new pick): back to the preview's own device.
+    /// `consumer`'s source let go (the recording's or the live's end, a new pick): back to the
+    /// preview's own device.
     End(Consumer),
     /// `consumer`'s source changed its session or what it shows (a reopen, a minimized window, a
     /// missing source): while it shows, the video area follows.
@@ -198,6 +197,16 @@ pub enum Event {
     /// The preview let its session go: the video area lets its frames go unless another source
     /// is viewed.
     PreviewClosed,
+    /// `consumer`'s **View in preview** / **Back to preview** (recording FR-015, direct link
+    /// FR-004): its source shows, taking the place of the other one's (the last pressed wins), or
+    /// the preview's own device again.
+    Toggle(Consumer),
+    /// An Apply asks the live for its new source ([`Note::LiveSwap`]): whether the live's source
+    /// shows is noted, for when the new one gives frames.
+    Swap,
+    /// The Apply's new source gives frames ([`Note::LiveSwapped`]): the view follows it, the new
+    /// source or the session opened again.
+    Swapped,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -340,6 +349,15 @@ impl View {
         outs
     }
 
+    /// [`View::changed`], then its screen's view tap made again (it begins with the last frame).
+    fn changed_tapped(&mut self, consumer: Consumer, sources: &Sources, ctx: &Ctx) -> Outs {
+        let mut outs = self.changed(consumer, sources, ctx);
+        if !outs.is_empty() {
+            outs.extend(tap(consumer, sources, true));
+        }
+        outs
+    }
+
     /// The viewed source is a device whose video shows.
     fn device_plays(&self, sources: &Sources) -> bool {
         self.viewing.is_some_and(|consumer| {
@@ -431,14 +449,25 @@ impl Logic for View {
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Outs {
         let Input { event, sources } = input;
         match event {
-            Event::Start(consumer) => self.start(consumer, &sources, ctx),
             Event::End(consumer) => self.end(consumer, &sources, ctx),
-            Event::Changed(consumer) => {
-                let mut outs = self.changed(consumer, &sources, ctx);
-                if !outs.is_empty() {
-                    outs.extend(tap(consumer, &sources, true));
+            Event::Changed(consumer) => self.changed_tapped(consumer, &sources, ctx),
+            Event::Toggle(consumer) => {
+                if self.viewing == Some(consumer) {
+                    self.end(consumer, &sources, ctx)
+                } else {
+                    self.start(consumer, &sources, ctx)
                 }
-                outs
+            }
+            Event::Swap => {
+                self.swap_viewed = self.viewing == Some(Consumer::Live);
+                Vec::new()
+            }
+            Event::Swapped => {
+                if std::mem::take(&mut self.swap_viewed) && self.viewing.is_none() {
+                    self.start(Consumer::Live, &sources, ctx)
+                } else {
+                    self.changed_tapped(Consumer::Live, &sources, ctx)
+                }
             }
             Event::Show => self.show(&sources, ctx),
             Event::ShowState => self.show_state(&sources, ctx),

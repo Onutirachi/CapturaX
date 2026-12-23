@@ -1,8 +1,8 @@
-//! `App`'s side of the live (`crate::features::live`) until **View in preview**'s buttons, the
-//! pending changes, "Starting…" and Access leave it (code structure T038 commit 4, T039): the
-//! Stream panel's Go live and Apply handed to the live, which chooses and holds its source;
-//! **View in preview** across an Apply; the pending changes; "Starting…" and the port's lock; what
-//! follows the live's footer outside the Stream panel; and Escape over the panel's sheet.
+//! `App`'s side of the live (`crate::features::live`) until the pending changes, "Starting…" and
+//! Access leave it (code structure T038 commit 4, T039): the Stream panel's Go live and Apply
+//! handed to the live, which chooses and holds its source; the pending changes; "Starting…" and
+//! the port's lock; what follows the live's footer outside the Stream panel; and Escape over the
+//! panel's sheet.
 
 use std::time::Instant;
 
@@ -10,7 +10,6 @@ use slint::Global;
 
 use super::App;
 use crate::features::live::logic::{self as live, Event, GoFrom};
-use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, Prefs, RecordSheet, Stream};
 
 /// A Streaming row the settings open lit (FR-013, FR-033): its `Prefs.streaming-flag`.
@@ -20,15 +19,13 @@ pub enum StreamingRow {
     PublicAddress = 1,
 }
 
-/// The Stream panel's buttons that need `App` until **View in preview** leaves it (FR-004, also
-/// in the dock's popover, FR-002), and the Access category until it moves (T039).
+/// The Stream panel's buttons that need `App` until the pending changes leave it (FR-004, also in
+/// the dock's popover, FR-002), and the Access category until it moves (T039).
 #[derive(Debug, Clone)]
 pub enum StreamUi {
     GoLive(GoFrom),
     /// The footer's **Apply** (FR-006).
     Apply,
-    /// The footer's **View in preview** / **Back to preview** (FR-004).
-    View,
     /// A change in the Access category (FR-012).
     Access(super::access::AccessUi),
 }
@@ -38,8 +35,6 @@ pub enum StreamUi {
 pub struct Lives {
     /// The pending changes the panel shows.
     shown_pending: live::Pending,
-    /// **View in preview** showed the live when an Apply began: it shows the new source.
-    viewed: bool,
 }
 
 impl App {
@@ -62,7 +57,6 @@ impl App {
         match ui {
             StreamUi::GoLive(from) => self.go_live(from),
             StreamUi::Apply => self.live_event(Event::ApplyAsked),
-            StreamUi::View => self.toggle_view(ScreenConsumer::Live),
             StreamUi::Access(ui) => self.access_ui(ui),
         }
         self.show_pending();
@@ -114,22 +108,6 @@ impl App {
             platform::screencast::ScreenCast::available(),
             &crate::panels::source::sessions(facts, &self.sources),
         )
-    }
-
-    /// An Apply asks for its source (`LiveSwap`): whether **View in preview** shows the live is
-    /// noted first.
-    pub(super) fn live_swap_viewed(&mut self) {
-        self.lives.viewed = self.viewing() == Some(ScreenConsumer::Live);
-    }
-
-    /// The Apply's new source gives frames (`LiveSwapped`): the view follows, the new source or the
-    /// session opened again.
-    pub(super) fn live_swapped(&mut self) {
-        if std::mem::take(&mut self.lives.viewed) && self.viewing().is_none() {
-            self.start_view(ScreenConsumer::Live);
-        } else {
-            self.view_changed(ScreenConsumer::Live);
-        }
     }
 
     /// The running live takes a new viewer limit (FR-017); 0 is unlimited.

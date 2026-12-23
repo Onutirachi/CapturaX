@@ -1,9 +1,8 @@
-//! `App`'s side of the recording (`crate::features::recording`) until **View in preview**'s
-//! buttons, "Starting…" and the stats lines leave it (code structure T038, commit 4): Start and
-//! the Record hotkey handed to the recording, which chooses and holds its source; the Record
-//! panel's parts shown again with the Stream panel's; what follows a recording outside the Record
-//! panel; "Starting…"; and the `[record]` and `[live]` lines (one printer, T037), from the
-//! pipelines service.
+//! `App`'s side of the recording (`crate::features::recording`) until "Starting…" and the stats
+//! lines leave it (code structure T038, commit 4): Start and the Record hotkey handed to the
+//! recording, which chooses and holds its source; the Record panel's parts shown again with the
+//! Stream panel's; what follows a recording outside the Record panel; "Starting…"; and the
+//! `[record]` and `[live]` lines (one printer, T037), from the pipelines service.
 
 use std::time::Instant;
 
@@ -14,14 +13,6 @@ use crate::features::recording::logic::{self as recording, Event};
 use crate::panels::running::Due;
 use crate::services::screens::Consumer;
 use crate::ui::Record;
-
-/// The Record panel's footer buttons that need `App` until the live moves (FR-003, FR-015).
-#[derive(Debug, Clone, Copy)]
-pub enum RecordUi {
-    Start,
-    /// **View in preview** / **Back to preview** (FR-015).
-    View,
-}
 
 impl App {
     /// Where the recording is, as it publishes it.
@@ -50,13 +41,6 @@ impl App {
     /// The Record panel's Quality shown again when it changed (FR-023).
     pub(super) fn show_record_quality(&mut self) {
         self.recording_event(Event::Show(recording::Part::Quality));
-    }
-
-    pub(super) fn record_ui(&mut self, ui: RecordUi) {
-        match ui {
-            RecordUi::Start => self.start_recording(),
-            RecordUi::View => self.toggle_view(crate::services::screens::Consumer::Recording),
-        }
     }
 
     /// **Start** or a notice's **Try again** (FR-035b): the recording chooses its source, holds

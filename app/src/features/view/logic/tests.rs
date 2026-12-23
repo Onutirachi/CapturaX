@@ -161,7 +161,7 @@ fn nothing_is_viewed_while_nothing_records_or_streams() {
     let mut run = Run::new();
     let idle = Sources::default();
     assert!(
-        run.handle(input(Event::Start(Consumer::Recording), idle.clone()))
+        run.handle(input(Event::Toggle(Consumer::Recording), idle.clone()))
             .is_empty()
     );
     assert!(
@@ -175,7 +175,7 @@ fn nothing_is_viewed_while_nothing_records_or_streams() {
 #[test]
 fn a_recorded_screen_takes_the_video_area_with_its_name_and_mode() {
     let mut run = Run::new();
-    let outs = run.handle(input(Event::Start(Consumer::Recording), sources(false)));
+    let outs = run.handle(input(Event::Toggle(Consumer::Recording), sources(false)));
     assert_eq!(
         commands(&outs)[..2],
         [&Command::SetSession(Some(viewed_feed())), &Command::ClearVideo]
@@ -203,11 +203,42 @@ fn a_recorded_screen_takes_the_video_area_with_its_name_and_mode() {
     );
     assert_eq!(run.facts.view.viewing, Some(Consumer::Recording));
     assert_eq!(shown_name(&run.facts), Some("LG ULTRAGEAR".into()));
-    // Pressed again while it shows: nothing.
-    assert!(
-        run.handle(input(Event::Start(Consumer::Recording), sources(false)))
-            .is_empty()
+    // Pressed again while it shows (**Back to preview**): the preview's own device again.
+    let outs = run.handle(input(Event::Toggle(Consumer::Recording), sources(false)));
+    assert!(notes(&outs).contains(&&Note::ViewTap(Consumer::Recording, false)));
+    assert_eq!(run.facts.view.viewing, None);
+}
+
+#[test]
+fn an_apply_s_new_source_shows_when_the_live_s_source_showed() {
+    let mut run = Run::new();
+    // Not viewed when the Apply began: the new source does not take the video area.
+    run.handle(input(Event::Swap, sources(true)));
+    assert!(run.handle(input(Event::Swapped, sources(true))).is_empty());
+    assert_eq!(run.facts.view.viewing, None);
+    // Viewed, and the release ended the view meanwhile: the new source shows.
+    run.handle(input(Event::Toggle(Consumer::Live), sources(true)));
+    run.handle(input(Event::Swap, sources(true)));
+    run.handle(input(Event::End(Consumer::Live), sources(true)));
+    run.handle(input(Event::Swapped, sources(true)));
+    assert_eq!(run.facts.view.viewing, Some(Consumer::Live));
+    // Still viewed (the session opened again): the view follows it, once.
+    run.handle(input(Event::Swap, sources(true)));
+    let outs = run.handle(input(Event::Swapped, sources(true)));
+    assert_eq!(
+        commands(&outs)[..2],
+        [
+            &Command::SetSession(Some(Feed {
+                session: 9,
+                fps: 30.0,
+                gpu_performance: true
+            })),
+            &Command::ClearVideo
+        ]
     );
+    assert_eq!(run.facts.view.viewing, Some(Consumer::Live));
+    run.handle(input(Event::End(Consumer::Live), sources(true)));
+    assert!(run.handle(input(Event::Swapped, sources(true))).is_empty());
 }
 
 fn shown_name(facts: &Facts) -> Option<String> {
@@ -217,8 +248,8 @@ fn shown_name(facts: &Facts) -> Option<String> {
 #[test]
 fn the_last_pressed_wins_and_a_viewed_device_presents_through_the_hub() {
     let mut run = Run::new();
-    run.handle(input(Event::Start(Consumer::Live), sources(true)));
-    let outs = run.handle(input(Event::Start(Consumer::Recording), sources(true)));
+    run.handle(input(Event::Toggle(Consumer::Live), sources(true)));
+    let outs = run.handle(input(Event::Toggle(Consumer::Recording), sources(true)));
     // The live's device is let go before the recording's screen shows.
     assert_eq!(
         commands(&outs)[..3],
@@ -232,7 +263,7 @@ fn the_last_pressed_wins_and_a_viewed_device_presents_through_the_hub() {
         ]
     );
     assert_eq!(run.facts.view.viewing, Some(Consumer::Recording));
-    let outs = run.handle(input(Event::Start(Consumer::Live), sources(true)));
+    let outs = run.handle(input(Event::Toggle(Consumer::Live), sources(true)));
     assert_eq!(
         commands(&outs)[0],
         &Command::MarkDevice {
@@ -252,7 +283,7 @@ fn back_to_preview_returns_the_preview_s_feed() {
         commands(&run.handle(Event::PreviewOpened(PREVIEW))),
         [&Command::SetSession(Some(PREVIEW))]
     );
-    run.handle(input(Event::Start(Consumer::Live), sources(true)));
+    run.handle(input(Event::Toggle(Consumer::Live), sources(true)));
     // The preview's device opens again meanwhile: its frames wait.
     assert!(run.handle(Event::PreviewOpened(PREVIEW)).is_empty());
     let outs = run.handle(input(Event::End(Consumer::Live), sources(true)));
@@ -282,7 +313,7 @@ fn back_to_preview_returns_the_preview_s_feed() {
 #[test]
 fn a_minimized_window_shows_its_state_instead_of_frames() {
     let mut run = Run::new();
-    run.handle(input(Event::Start(Consumer::Recording), sources(false)));
+    run.handle(input(Event::Toggle(Consumer::Recording), sources(false)));
     let mut minimized = sources(false);
     minimized.recording.viewed = Some(viewed(Shows::Minimized));
     let outs = run.handle(input(Event::Changed(Consumer::Recording), minimized));
@@ -351,7 +382,7 @@ fn a_closed_preview_lets_its_frames_go_unless_another_source_shows() {
     assert_eq!(commands(&outs), [&Command::SetSession(None), &Command::ClearVideo]);
     assert_eq!(notes(&outs), [&Note::NewSource]);
     run.handle(Event::PreviewOpened(PREVIEW));
-    run.handle(input(Event::Start(Consumer::Recording), sources(false)));
+    run.handle(input(Event::Toggle(Consumer::Recording), sources(false)));
     assert!(run.handle(Event::PreviewClosed).is_empty());
     // Back to the preview: no feed now.
     let outs = run.handle(input(Event::End(Consumer::Recording), sources(false)));
@@ -371,10 +402,10 @@ fn the_screen_taps_follow_what_shows() {
             .cloned()
             .collect()
     };
-    let outs = run.handle(input(Event::Start(Consumer::Live), screens.clone()));
+    let outs = run.handle(input(Event::Toggle(Consumer::Live), screens.clone()));
     assert_eq!(taps(&outs), [Note::ViewTap(Consumer::Live, true)]);
     // The other one's tap goes before this one's is made, after the video thread's session.
-    let outs = run.handle(input(Event::Start(Consumer::Recording), screens.clone()));
+    let outs = run.handle(input(Event::Toggle(Consumer::Recording), screens.clone()));
     assert_eq!(
         taps(&outs),
         [
@@ -392,7 +423,7 @@ fn the_screen_taps_follow_what_shows() {
     let outs = run.handle(input(Event::End(Consumer::Recording), screens.clone()));
     assert_eq!(taps(&outs), [Note::ViewTap(Consumer::Recording, false)]);
     // A viewed device has no tap, and plays for the screens-on rule.
-    let outs = run.handle(input(Event::Start(Consumer::Live), sources(true)));
+    let outs = run.handle(input(Event::Toggle(Consumer::Live), sources(true)));
     assert!(taps(&outs).is_empty());
     assert!(run.facts.view.device_plays);
     run.handle(input(Event::End(Consumer::Live), sources(true)));

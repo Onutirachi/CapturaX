@@ -1,6 +1,6 @@
 //! The view's part of the interface: the Record and Stream footers' **View in preview** buttons,
-//! the toolbar's viewed source and the video area's state message. The buttons themselves reach
-//! `App` through the panels' callbacks until the recording and the live move (plan steps 9, 10).
+//! the toolbar's viewed source and the video area's state message. The buttons reach the view
+//! through the panels' callbacks (`Event::Toggle`).
 
 use slint::Global;
 
