@@ -419,3 +419,39 @@ Finished sessions moved out of [handoff.md](handoff.md).
   two `QualityUi` and `stream_rows::bind_audio` are gone. The Stream panel's Slint callback
   `quality-rate-picked` is now `quality-fps-picked`, as the Record panel's. 1414 passed, 11
   ignored; clippy clean.
+
+## 2026-12-22: step 9, recording, first commit (T036)
+
+- T036, first of two commits (`34c1aae`): `app/src/recording.rs` became
+  `app/src/features/recording/logic.rs` (git mv). The machine is `Machine` with its `Step`s; the
+  feature `Recording` wraps it (`impl Logic`), keeps the encoder table (`Encoders`, from
+  `app/src/app/recorder.rs`), Start's measures and plan, what the footer and the bubble show, and
+  publishes `facts.recording` (phase, footer values, quit, table, live encoder). `io.rs` keeps the
+  recorder (`Running`, its serial filter in `Io::current`), the copies, the probe, the folder
+  (`folder`, `default_folder`, moved from the logic: a platform call) and the measures; `ui.rs`
+  binds the recording bubble's display menu (`SettingChange::RecordingDisplay` gone).
+  `UserEvent::{Encoders, Recorder, Copied}` gone; `RecordingBuilt`, `RecordingReleasing`,
+  `RecordingChanged`, `EncodersChanged` reach `App` from the notes of the same names (`WindowAsked`
+  becomes `ShowWindow`). The boundary test allows `screencast::CastKind` and
+  `audio::SYSTEM_IN_PARTS`. 1424 passed, 11 ignored; clippy clean. 10 new tests cover every new
+  `Event` variant and the release order.
+
+## 2026-12-23: step 9, recording, second commit (T036)
+
+- T036, second commit (`d90f607`): the Record panel moved into the recording feature.
+  `app/src/record_panel.rs` became `app/src/features/recording/logic/panel.rs` (git mv) with the
+  panel's state (`Panel`: the rows last shown, the window picked, its Audio list) and decisions
+  (device pick, picks, Audio edits, Quality choices, Title bar, category); the executor side is
+  `app/src/features/recording/panel.rs` (the rows into Slint, the screens and windows listed while
+  Quality shows, the known apps, a typed or picked executable named); `ui.rs` binds the whole Record
+  panel (`bind_record` gone). `app/src/app/record_audio.rs` became `app/src/app/apps.rs` (the
+  watcher, Escape over a sheet, the Stream panel's known apps and dialog);
+  `app/src/app/record_quality.rs` is gone. New service `app/src/services/apps.rs` (`Apps`: the
+  watcher, the running apps, the icons, the dialog, `typed_app`), lent through `Shared::apps` and
+  used by `App` for the Stream panel. `App` fields `record_devices`, `record_audio`,
+  `record_quality`, `record_apps` gone (`apps` added as a shared service); `recordings` keeps the
+  taps alone. `UserEvent::{RecordAudio, RecordQuality, EncodersChanged}` and
+  `SettingChange::RecordCategory` gone, `UserEvent::RecordWindowPicked` added; `Note::EncodersChanged`
+  gone, `Note::RecordWindowPicked` (to `App`, which tells the cards both panels' windows) and
+  `Note::RecordSourceChosen` (to the source tabs' `Show`) added. 1431 passed, 11 ignored; clippy
+  clean; 7 new tests (every new `Event` variant, the two routes).

@@ -174,12 +174,13 @@ the boundary test passes with a shorter `App` field list after each task.
   one `QualitySource`/`QualityRows`, `typed_mbps`, `chosen_device`, and one Slint binding macro for
   the callbacks the Record and Stream panels share (hygiene B3); Record and Stream use it; results:
   handoff, 2026-12-22 T035
-- [ ] T036 [US2] `recording` in `app/src/features/recording/`: the `Recording` machine from
+- [x] T036 [US2] `recording` in `app/src/features/recording/`: the `Recording` machine from
   `app/src/recording.rs`, `app/src/record_panel.rs`, `app/src/app/recorder.rs`,
   `app/src/app/record_audio.rs`, `app/src/app/record_quality.rs`, `bind_record`; encoder table,
   window choice, panel caches; `record.on_source_moved` sends an event and the logic edits the
   model (FR-009); free space and screen list come in as event payloads (`StartFacts`); publishes
-  that it runs and its source
+  that it runs and its source; results: handoff history, 2026-12-22 and
+  2026-12-23 T036
 
 ### Step 10: live and access
 
