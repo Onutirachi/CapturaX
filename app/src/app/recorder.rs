@@ -40,13 +40,6 @@ impl App {
         self.recording_event(Event::StartAsked);
     }
 
-    /// Tray **Quit**, or the window closed to quit: the file is finished first (at most 5 s) and
-    /// the live ended (at most 3 s, direct link FR-020); the app quits once both allow it.
-    pub(super) fn quit(&mut self) {
-        self.recording_event(Event::Quit);
-        self.live_event(crate::features::live::Event::Quit);
-    }
-
     /// Hands an event to the recording at once, where today's code needs its answer before it
     /// goes on.
     pub(super) fn recording_event(&mut self, event: Event) {

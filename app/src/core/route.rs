@@ -87,6 +87,13 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     .collect()
 }
 
+/// The quits a [`Msg::Quit`] becomes: the features whose quit waits, the recording first (its file
+/// is finished, at most its `QUIT_LIMIT`), then the live (it ends, at most its own), as `App`'s quit
+/// asked them (research R8 case 6). The app exits once both are ready ([`crate::core::Logic::quit_ready`]).
+pub fn quits() -> Vec<Msg> {
+    vec![Msg::Recording(recording::Event::Quit), Msg::Live(live::Event::Quit)]
+}
+
 /// The messages `note` becomes, in the order the listeners get them.
 pub fn route(note: Note) -> Vec<Msg> {
     match note {
@@ -116,7 +123,7 @@ pub fn route(note: Note) -> Vec<Msg> {
             }
             msgs
         }
-        // Until the power's inputs, the preview and the quit move, `App` answers these.
+        // Until the power's inputs and the preview move, `App` answers these.
         Note::WindowShown => vec![Msg::Legacy(UserEvent::WindowShown)],
         // The screens-on rule reads the preview before it closes its device, as before.
         Note::WindowHidden => vec![
@@ -127,7 +134,7 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Notices(notices::Event::Focus(false)),
             Msg::Legacy(UserEvent::WindowGone),
         ],
-        Note::QuitAsked => vec![Msg::Legacy(UserEvent::Quit)],
+        Note::QuitAsked => vec![Msg::Quit],
         // The video area's feed first, then the sound: it closes with a session the hub gave, not
         // when the same device opens again at once, where the next open hands it on (FR-018).
         Note::PreviewClosed { session, sound } => {
@@ -376,10 +383,7 @@ mod tests {
                 Msg::Preview(preview::Event::WindowHidden)
             ]
         ));
-        assert!(matches!(
-            route(Note::QuitAsked).as_slice(),
-            [Msg::Legacy(UserEvent::Quit)]
-        ));
+        assert!(matches!(route(Note::QuitAsked).as_slice(), [Msg::Quit]));
         // Gone: event notices go to the system before the window is dropped.
         assert!(matches!(
             route(Note::WindowGone).as_slice(),
@@ -1580,5 +1584,97 @@ mod tests {
         );
         let live = router.facts().screen_source.live.clone().expect("the live's hold");
         assert_eq!((live.width, live.height, live.fps, live.number), (1920, 1080, 60, 5));
+    }
+    /// The real router with the recording's and the live's real logic, spread as the app spreads a
+    /// quit; their commands do nothing, and every message that reached them is recorded.
+    #[derive(Default)]
+    struct QuitRun {
+        recording: recording::Recording,
+        live: live::Live,
+        log: Vec<Msg>,
+    }
+
+    impl Features for QuitRun {
+        type Msg = Msg;
+
+        fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
+            match msg {
+                Msg::Quit => Some(quits()),
+                Msg::Tick => Some(Vec::new()),
+                _ => None,
+            }
+        }
+
+        fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+            match msg {
+                Msg::Recording(event) => {
+                    self.log.push(Msg::Recording(event.clone()));
+                    let input = recording::logic::Input {
+                        event,
+                        found: None,
+                        tapdrop: None,
+                    };
+                    let outs = self.recording.handle(input, ctx);
+                    turn.perform(outs, |_| Vec::<recording::Event>::new(), Msg::Recording);
+                }
+                Msg::Live(event) => {
+                    self.log.push(Msg::Live(event.clone()));
+                    let input = live::logic::Input {
+                        event,
+                        uptime: Duration::ZERO,
+                        chunks: 0,
+                        found: None,
+                        tapdrop: None,
+                    };
+                    let outs = self.live.handle(input, ctx);
+                    turn.perform(outs, |_| Vec::<live::Event>::new(), Msg::Live);
+                }
+                other => self.log.push(other),
+            }
+        }
+
+        fn publish(&self, facts: &mut Facts) {
+            self.recording.publish(facts);
+            self.live.publish(facts);
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            [self.recording.next_wake(), self.live.next_wake()]
+                .into_iter()
+                .flatten()
+                .min()
+        }
+
+        fn quit_ready(&self) -> bool {
+            self.recording.quit_ready() && self.live.quit_ready()
+        }
+    }
+
+    #[test]
+    fn a_quit_reaches_the_recording_then_the_live_and_exits_once_both_are_ready() {
+        // Research R8 case 6: `App::quit` asked the recording, then the live; the app exited once
+        // both allowed it. Now one router step: the spread, then each quit in that order.
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = QuitRun::default();
+        assert!(!run.quit_ready());
+        router.queue(Msg::Quit);
+        // The spread, then the recording's quit alone: the live has not quit yet.
+        for _ in 0..2 {
+            let msg = router.pop().expect("queued");
+            router.handle(msg, &mut run, &store);
+        }
+        assert!(run.recording.quit_ready());
+        assert!(!run.quit_ready());
+        router.drain(&mut run, &store);
+        assert!(
+            matches!(
+                run.log.as_slice(),
+                [Msg::Recording(recording::Event::Quit), Msg::Live(live::Event::Quit), ..]
+            ),
+            "{:?}",
+            run.log
+        );
+        assert!(run.quit_ready());
     }
 }

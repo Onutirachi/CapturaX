@@ -1139,14 +1139,11 @@ pub enum Phase {
     Recording,
 }
 
-/// What the recording publishes: where it is, its footer values, whether the app may quit, the
-/// encoder table and the window picked in this run (read by `App`: the screens-on rule, the tray;
-/// by the live: its encoder).
+/// What the recording publishes: where it is, its footer values, the encoder table and the window
+/// picked in this run (read by `App`: the screens-on rule, the tray; by the live: its encoder).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Published {
     pub phase: Phase,
-    /// The file is finished or given up on after a quit: the app may exit.
-    pub quit: bool,
     /// The encoder table in effect (research R4).
     pub table: Vec<Encoder>,
     /// The live's encoder (direct link FR-011).
@@ -1691,7 +1688,6 @@ impl Logic for Recording {
             } else {
                 Phase::Idle
             },
-            quit: self.quit,
             table: self.encoders.table(),
             live_encoder: self.encoders.live(),
             window: self.panel.window,
@@ -3230,7 +3226,7 @@ mod tests {
         on(&mut recording, Event::Released, at + secs(5) + QUIT_LIMIT);
         assert!(recording.quit_ready());
         recording.publish(&mut facts);
-        assert!(facts.recording.quit && facts.recording.is_idle());
+        assert!(facts.recording.is_idle());
     }
 
     // The Record panel (code structure T036, second commit).

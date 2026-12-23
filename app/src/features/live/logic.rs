@@ -979,14 +979,12 @@ impl Apply for Edit {
 }
 
 /// What the live publishes: its machine (where it is, its status, the choices applied), the
-/// sources the running mix holds, whether the app may quit, and the window picked in this run
+/// sources the running mix holds, and the window picked in this run
 /// with its Audio list (read by `App` for the cards).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Published {
     pub machine: Machine,
     pub mixed: Vec<Mixed>,
-    /// The live has ended after a quit, or was not running: the app may exit.
-    pub quit: bool,
     /// The window picked in this run (FR-007) and its Audio list (FR-009).
     pub window: Option<u64>,
     pub window_audio: Option<WindowAudio>,
@@ -1878,7 +1876,6 @@ impl Logic for Live {
         facts.live = Published {
             machine: self.machine.clone(),
             mixed: self.mixed.clone(),
-            quit: self.quit,
             window: self.panel.window,
             window_audio: self.panel.window_audio.clone(),
         };
@@ -3557,9 +3554,7 @@ mod tests {
         );
         // A quit when idle: the app may exit.
         on(&mut live, Event::Quit, at);
-        let mut facts = Facts::default();
-        live.publish(&mut facts);
-        assert!(facts.live.quit && live.quit_ready());
+        assert!(live.quit_ready());
     }
 
     #[test]

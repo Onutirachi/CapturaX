@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-23 (T040 done: the Linux check of steps 9 and 10) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-23 (T041 done: the quit as a router step) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -36,7 +36,9 @@ view across an Apply (4a); the recording and the live show "Starting…" (and th
 live its pending changes (4b); each prints its own `[record]`/`[live]` line by its wake (4c); the
 source tabs show the empty token's tab (4d). The twenty-first feature, `access` (T039), has the
 Access category, the link gathering, the router check, the STUN lookup, the 30 s gathering as its
-wake and the settings' Streaming rows; `app/src/app/access.rs` is gone.
+wake and the settings' Streaming rows; `app/src/app/access.rs` is gone. Step 11 has begun: the
+quit is one router step (T041): `Msg::Quit` spreads to the recording, then the live
+(`route::quits`), and the loop exits when `All::quit_ready` holds.
 Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 [handoff-history.md](handoff-history.md).
 
@@ -80,6 +82,7 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 10 live, the stats lines by their wakes (T038 4c) | 1484 | 11 |
 | 10 live, the empty token's tab (T038 4d) | 1485 | 11 |
 | 10 access (T039) | 1495 | 11 |
+| 11 quit as a router step (T041) | 1496 | 11 |
 
 Linux after steps 3, 4, 6, 7, 8 and 10: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -97,12 +100,20 @@ to T039 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Done in the last session (2026-12-23)
 
-- T040, no code: the Linux check of steps 9 and 10 passed; details in the handoff history. The
-  test PC's pointer was stuck at first (no window got pointer events; fixed by killing
-  `kwin_wayland`, which its wrapper restarts): not the app.
+- T040, no code: the Linux check of steps 9 and 10 passed (handoff history).
+- T041: the quit as a router step, one commit; the R8 case 6 router test with the recording's and
+  the live's real logic (`core/route.rs`).
 
 ## Decisions
 
+- The agent (T041): `Note::QuitAsked` (the window closed with no tray) and the tray's **Quit**
+  queue `Msg::Quit`; `Bound::spread` turns it into `route::quits()` (recording, then live: the
+  only features whose `Event` has a `Quit`). The loop exits when `All::quit_ready` (the recording's
+  and the live's `quit_ready`, false until their machine said `Quit`) holds, checked after the
+  drain as before; their `QUIT_LIMIT`s were already in their `next_wake`. `App::quit`,
+  `UserEvent::Quit` and the `quit` field of both `Published` are gone (`quit_ready` says it).
+  Accepted difference (FR-001 behavior kept): the two quits reach their features as queued
+  messages in the same drain (before: at once, nested in `App`'s handler).
 - The agent (T039): the PC's side (addresses, the port's holder) is read in `features::Bound::handle`
   only for the events that gather (`Access::wants_net`, with the port the event's own edit gives),
   as the preview's camera access is; whether Access shows and the live's `bound()` are read for
@@ -497,9 +508,9 @@ to T039 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Next step
 
-T041 (Quit as a router step: `Msg::Quit` to every feature, exit when every `quit_ready()` holds,
-the recording's and the live's `QUIT_LIMIT` as wake times, R8 case 6 test), then T042 (the last of
-`App`). Build, clippy and
+T042 (the last of `App`: its remaining fields and methods, `Msg::Legacy` and `UserEvent` go; the
+tray's menu events, today `UserEvent::Tray`, move with them; the boundary test's field list equals
+the allowed one, SC-003). Build, clippy and
 tests per commit on Windows (workspace: `cargo test --workspace`,
 `cargo clippy --workspace --all-targets -- -D warnings`). The card stays in the Linux PC (the
 regression pass later keeps its order: Linux half first, then the card moves once to Windows).

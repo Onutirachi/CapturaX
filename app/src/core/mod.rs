@@ -140,13 +140,11 @@ pub struct Facts {
     /// The panels' portal sources: the card's name and size, whether the tab holds an open stream
     /// (source tabs; read by the recording's Quality, and by `App` until the live's panel moves).
     pub source_tabs: source_tabs::logic::Casts,
-    /// Where the recording is, its footer values, whether the app may quit, the encoder table, and
-    /// the window picked in this run with its Audio list (recording; read by `App` until the live
-    /// moves).
+    /// Where the recording is, its footer values, the encoder table, and the window picked in this
+    /// run with its Audio list (recording; read by `App` until the live moves).
     pub recording: recording::logic::Published,
     /// Where the live is (its machine: state, status, the choices applied), the sources its mix
-    /// holds, and whether the app may quit (live; read by `App` until the Stream panel and the
-    /// source glue move).
+    /// holds (live; read by `App` until the Stream panel and the source glue move).
     pub live: live::logic::Published,
     /// A value the router's tests publish and read.
     #[cfg(test)]

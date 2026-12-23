@@ -223,6 +223,12 @@ impl All {
         self.wakes().earliest()
     }
 
+    /// Whether the app may exit: the features a quit waits for ([`route::quits`]) are done; the
+    /// others keep [`crate::core::Logic::quit_ready`]'s default.
+    pub fn quit_ready(&self) -> bool {
+        self.recording.quit_ready() && self.live.quit_ready()
+    }
+
     /// The screen source's executor, where `App` holds, feeds and lets go of the recording's and the
     /// live's screens until they move (plan steps 9 and 10).
     pub fn screen_source_io(&mut self) -> &mut screen_source::Io {
@@ -264,7 +270,7 @@ impl Features for Bound<'_> {
     fn spread(&self, msg: &Msg, now: Instant) -> Option<Vec<Msg>> {
         match msg {
             Msg::Tick => Some(route::ticks(self.all.wakes(), now)),
-            Msg::Quit => Some(Vec::new()),
+            Msg::Quit => Some(route::quits()),
             Msg::Access(_)
             | Msg::Appearance(_)
             | Msg::Backdrop(_)
@@ -554,6 +560,6 @@ impl Features for Bound<'_> {
     }
 
     fn quit_ready(&self) -> bool {
-        true
+        self.all.quit_ready()
     }
 }

@@ -56,8 +56,6 @@ pub enum UserEvent {
     ShowWindow,
     /// A click or a menu entry of the tray icon (FR-014a).
     Tray(TrayEvent),
-    /// Closing the window quits (window), until the quit moves.
-    Quit,
     /// The window came on screen, or may have (window): the screens-on rule reads it again.
     WindowShown,
     /// The window was hidden in the tray (window): the preview lets its device go.
@@ -661,8 +659,6 @@ impl App {
         // here would start an animation already partly or fully over. Move it to now first.
         self.ui.update_timers();
         match event {
-            // A recording is finished first (recording T020).
-            UserEvent::Quit => self.quit(),
             UserEvent::WindowShown => self.update_power(),
             // The preview hears it next and lets its device go.
             UserEvent::WindowHidden => {
@@ -754,8 +750,9 @@ impl App {
                 }
             },
             UserEvent::ShowWindow | UserEvent::Tray(TrayEvent::Open) => self.show_window(event_loop),
-            // A recording is finished first (recording T020).
-            UserEvent::Tray(TrayEvent::Quit) => self.quit(),
+            // The recording's file is finished and the live ended first (recording T020, direct
+            // link FR-020).
+            UserEvent::Tray(TrayEvent::Quit) => self.router.queue(Msg::Quit),
             // Idle: the window with the Record panel; recording: stop (FR-037).
             UserEvent::Tray(TrayEvent::Record) => {
                 self.recording_event(recording::Event::Stop(recording::StopFrom::Tray));
@@ -1004,8 +1001,8 @@ impl ApplicationHandler<Msg> for App {
             let at = at.max(Instant::now() + Duration::from_millis(1));
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
-        // Quit once the recording's file is finished and the live has ended.
-        if self.recording().quit && self.live().quit {
+        // Quit once every feature a quit waits for is done (FR-010).
+        if self.features.quit_ready() {
             event_loop.exit();
             return;
         }
