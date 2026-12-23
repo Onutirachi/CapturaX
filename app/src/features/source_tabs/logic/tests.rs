@@ -555,8 +555,16 @@ fn the_card_s_image_session_gives_its_size_and_first_frame() {
 fn a_stream_taken_by_start_and_handed_back_stays_while_the_tab_shows() {
     let mut run = Run::new();
     run.restored(Panel::Record, "saved");
-    assert!(run.handle(Event::Taken(Panel::Record)).is_empty());
+    assert_eq!(
+        run.handle(Event::Lend(Panel::Record)),
+        [Out::Do(Command::Lend(Panel::Record))]
+    );
     assert!(!run.casts().record.open);
+    // Another pick replaced a live's cast: what it let go of closes.
+    assert_eq!(
+        run.handle(Event::Discard(Panel::Stream)),
+        [Out::Do(Command::Discard(Panel::Stream))]
+    );
     // The recording let its source go: the executor takes back what the cast service keeps.
     assert_eq!(
         run.handle(Event::Return(Panel::Record)),

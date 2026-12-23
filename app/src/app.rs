@@ -137,8 +137,14 @@ pub enum UserEvent {
     /// The live's port was bound, or refused: Access gathers, or shows it closed (until Access
     /// moves).
     LiveBound(bool),
-    /// An Apply asks for the chosen source: opened, then `Swapped` told.
+    /// An Apply asks for the chosen source: whether **View in preview** shows the live is noted
+    /// (until its buttons move).
     LiveSwap,
+    /// An Apply's new source gives frames: **View in preview** shows it, or follows it.
+    LiveSwapped,
+    /// Start or Go live with the portal's source and nothing to restore: the panel on its Screen
+    /// or window tab (until the panels' view moves).
+    CastTab(crate::panels::Panel),
     /// The live's footer was shown: the tray, the taskbar, **View in preview** and the pending
     /// changes follow (until the Stream panel moves).
     LiveShown,
@@ -168,16 +174,6 @@ pub enum UserEvent {
     PreviewChanged,
     /// A toolbar menu pick was handled: every menu is shown again even if unchanged.
     MenusPicked,
-    /// What changed for the recording's or the live's held device (device source).
-    HeldDevice {
-        consumer: ScreenConsumer,
-        change: features::device_source::logic::Change,
-    },
-    /// What changed for the recording's or the live's held screen, window or cast (screen source).
-    HeldScreen {
-        consumer: ScreenConsumer,
-        change: features::screen_source::logic::Change,
-    },
 }
 
 /// A change made in the settings panel.
@@ -390,11 +386,6 @@ impl App {
         self.show_view();
     }
 
-    /// The preview's device: the open one, or while hidden the one showing would open.
-    fn previews_device(&self) -> Option<&str> {
-        self.router.facts().preview.previews_device()
-    }
-
     /// Shows the menus outside the preview again even if unchanged (after a toolbar pick, which
     /// the preview shows again itself, and after a language change): a select marks the row picked
     /// itself, which the choices may not follow.
@@ -412,7 +403,7 @@ impl App {
             hotkeys::Action::Screenshot => self.request_screenshot(),
             hotkeys::Action::RecordingScreenshot => self.request_output_screenshot(ScreenConsumer::Recording),
             hotkeys::Action::LiveScreenshot => self.request_output_screenshot(ScreenConsumer::Live),
-            hotkeys::Action::Record => self.record_key_pressed(),
+            hotkeys::Action::Record => self.handle_now(recording::Event::KeyPressed.into()),
             hotkeys::Action::Live => self.go_live(crate::features::live::logic::GoFrom::Hotkey),
         }
     }
@@ -900,7 +891,9 @@ impl App {
             UserEvent::LiveChoicesChanged => self.show_pending(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveBound(bound) => self.live_bound(bound),
-            UserEvent::LiveSwap => self.swap_live_sources(),
+            UserEvent::LiveSwap => self.live_swap_viewed(),
+            UserEvent::LiveSwapped => self.live_swapped(),
+            UserEvent::CastTab(panel) => self.show_cast_tab(panel),
             UserEvent::LiveShown => self.live_shown(),
             UserEvent::LiveRouterStarted(started) => self.access_live_router(started),
             UserEvent::LiveRouterFound(state) => self.access_router_state(state),
@@ -915,8 +908,6 @@ impl App {
                 }
             }
             UserEvent::Session { session, event } => self.session_event(session, event),
-            UserEvent::HeldDevice { consumer, change } => self.held_device_changed(consumer, change),
-            UserEvent::HeldScreen { consumer, change } => self.held_screen_changed(consumer, change),
             UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
             UserEvent::ScreenshotDue => self.request_screenshot(),
             // The bubbles show after the window read its monitor's refresh, while unknown: the

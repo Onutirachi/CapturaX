@@ -18,9 +18,9 @@
 //! While it runs: a minimized window makes the feeder repeat the last frame (FR-013); a closed one
 //! is "Window closed"; a screen that leaves is the source missing (FR-013a), opened again by the hub
 //! when the screen list shows its path again, its first frame the source back; the portal's stop is
-//! "Sharing stopped". What changed reaches `App` as [`Note::HeldScreenChanged`] until the recording
-//! and the live move (plan steps 9 and 10); `App` chooses the source and asks for it
-//! ([`Event::Hold`]), the executor opens or joins it and answers [`Event::Held`].
+//! "Sharing stopped". What changed reaches the recording and the live as [`Note::HeldScreenChanged`];
+//! they choose the source and ask for it ([`Event::Hold`]), the executor opens or joins it and
+//! answers [`Event::Held`].
 
 use std::time::{Duration, Instant};
 
@@ -244,8 +244,8 @@ impl Hold {
     }
 }
 
-/// The recording's and the live's holds: what the screen source publishes (read by `App` until
-/// they move).
+/// The recording's and the live's holds: what the screen source publishes (read by the
+/// recording, the live and the view; by `App` for "Starting…" and the stats lines).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Holds {
     pub recording: Option<Hold>,
@@ -319,22 +319,29 @@ pub enum CastNews {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// `consumer` asks for this source (Start, Go live, an Apply; `App` until they move): the
+    /// `consumer` asks for this source (Start, Go live, an Apply; told by the recording or the live): the
     /// executor opens or joins it, a portal cast from the panel's lent stream or from the hold's
     /// token, and answers [`Event::Held`].
     Hold {
         consumer: Consumer,
         hold: Box<Hold>,
     },
-    /// `consumer` holds this source (the executor's answer, or `App` opening the live's again at
-    /// another size); one that already gives frames is ready at once.
+    /// The live's source opens again at another size (an Apply, direct link FR-006): `hold` is it
+    /// with its new size and stage; the executor opens the session again and answers
+    /// [`Event::Held`].
+    Reopen {
+        consumer: Consumer,
+        hold: Box<Hold>,
+    },
+    /// `consumer` holds this source (the executor's answer to a hold or a reopen); one that already
+    /// gives frames is ready at once.
     Held {
         consumer: Consumer,
         hold: Box<Hold>,
     },
     /// `consumer` lets its source go: its tap stops pushing, it leaves the hub, and its portal
     /// session, still alive, goes back to the panel's tab (the recording's and the live's release,
-    /// `App` until they move).
+    /// through the routing table).
     Release(Consumer),
     /// An event of screen session `number`: the hub's, or a portal's.
     Screen {
@@ -414,6 +421,9 @@ pub enum Command {
     /// from the panel's lent stream or started from the hold's token. The executor answers
     /// [`Event::Held`].
     Hold { consumer: Consumer, hold: Box<Hold> },
+    /// Opens `consumer`'s session again at `hold`'s size (its screen or window through the hub, or
+    /// a new session on the portal's stream). The executor answers [`Event::Held`] with its number.
+    Reopen { consumer: Consumer, hold: Box<Hold> },
     /// Opens `consumer`'s session again at `size`: the hub's screen or window `key`, or (none) a
     /// new session on the portal's stream. The executor answers [`Event::Opened`].
     Open {
@@ -806,6 +816,7 @@ impl Logic for ScreenSource {
         self.hub_wake = report.wake;
         match event {
             Event::Hold { consumer, hold } => vec![Out::Do(Command::Hold { consumer, hold })],
+            Event::Reopen { consumer, hold } => vec![Out::Do(Command::Reopen { consumer, hold })],
             Event::Held { consumer, hold } => {
                 let ready = !hold.waiting();
                 *self.holds.slot(consumer) = Some(*hold);

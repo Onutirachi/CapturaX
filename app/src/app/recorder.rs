@@ -1,19 +1,16 @@
-//! `App`'s side of the recording (`crate::features::recording`) until the live moves (code
-//! structure T036, plan step 10): Start's source, prepared with the device and screen holds the
-//! recording shares with the live (T026, app/src/app/device_source.rs; T040,
-//! app/src/app/screen_source.rs), handed to the recording with the settings in effect (the
-//! routing table lets them go when the recording asks, the sources' features feed its pipeline);
-//! the Record hotkey; the Record panel's parts shown again with the Stream panel's; what follows a
-//! recording outside the Record panel; "Starting…"; and the `[record]` and `[live]` lines (one printer, T037), from the
-//! pipelines service, until the source glue leaves `App` (T038).
+//! `App`'s side of the recording (`crate::features::recording`) until **View in preview**'s
+//! buttons, "Starting…" and the stats lines leave it (code structure T038, commit 4): Start and
+//! the Record hotkey handed to the recording, which chooses and holds its source; the Record
+//! panel's parts shown again with the Stream panel's; what follows a recording outside the Record
+//! panel; "Starting…"; and the `[record]` and `[live]` lines (one printer, T037), from the
+//! pipelines service.
 
 use std::time::Instant;
 
 use slint::Global;
 
 use super::App;
-use super::device_source::Prepared;
-use crate::features::recording::logic::{self as recording, Event, VideoChoice};
+use crate::features::recording::logic::{self as recording, Event};
 use crate::panels::running::Due;
 use crate::services::screens::Consumer;
 use crate::ui::Record;
@@ -30,15 +27,6 @@ impl App {
     /// Where the recording is, as it publishes it.
     pub(super) fn recording(&self) -> &recording::Published {
         &self.router.facts().recording
-    }
-
-    /// The settings with the Audio list in effect: while a window is chosen, its own list
-    /// (FR-018a).
-    pub(super) fn recording_settings(&self) -> settings::Settings {
-        let mut settings = self.store.get();
-        let window_audio = self.recording().window_audio.as_ref();
-        settings.recording = crate::panels::audio::audio_in_effect(&settings.recording, window_audio);
-        settings
     }
 
     /// The Record panel's Devices tab (and its Quality) shown again when it changed (recording
@@ -71,81 +59,15 @@ impl App {
         }
     }
 
-    /// The Record hotkey (FR-035): starts when nothing records, else stops (or cancels a start,
-    /// also one waiting for its device).
-    pub(super) fn record_key_pressed(&mut self) {
-        if self.source_waiting() {
-            log::info!("recording: start cancelled while the source opens");
-            self.release_sources(Consumer::Recording);
-        } else if self.recording().is_idle() {
-            self.start_recording();
-        } else {
-            self.recording_event(Event::Stop(recording::StopFrom::Hotkey));
-        }
-    }
-
-    /// **Start**, the hotkey or a notice's **Try again** (FR-035b): the source prepared, then the
-    /// recording measures and plans (data-model.md "Recording"). A source that is opening comes
-    /// back here once it plays.
+    /// **Start** or a notice's **Try again** (FR-035b): the recording chooses its source, holds
+    /// it, then measures and plans.
     pub(super) fn start_recording(&mut self) {
-        if !self.recording().is_idle() || self.source_waiting() {
-            return;
-        }
-        let source = match self.recording_source() {
-            Prepared::Ready(video) => Some(video),
-            Prepared::Waiting => return,
-            Prepared::None => None,
-        };
-        let settings = Box::new(self.recording_settings().recording);
-        self.recording_event(Event::Begin { source, settings });
-    }
-
-    /// The recording's source gives its video (a device's `Plays`): Start goes on.
-    pub(super) fn recording_video_ready(&mut self, video: recording::SourceVideo) {
-        if !self.recording().is_idle() {
-            return;
-        }
-        let settings = Box::new(self.recording_settings().recording);
-        self.recording_event(Event::Begin {
-            source: Some(video),
-            settings,
-        });
-    }
-
-    /// The source-attach hook's video: the chosen source's size, rate, format and range, held
-    /// for the recording (another kind held before is released); `Waiting` while it opens.
-    fn recording_source(&mut self) -> Prepared {
-        let settings = self.store.get();
-        let portal = settings.recording.source == settings::RecordSource::Screen
-            && platform::screencast::ScreenCast::available();
-        let screens = platform::capture::screens();
-        let window = self.recording().window;
-        let windows = match window {
-            Some(_) => platform::capture::windows(),
-            None => Vec::new(),
-        };
-        let choice = recording::video_choice(&settings.recording, &screens, window, &windows, portal);
-        match choice {
-            None => {
-                log::info!("recording: the chosen window is gone");
-                self.release_sources(Consumer::Recording);
-                Prepared::None
-            }
-            Some(VideoChoice::Device) => {
-                self.release_screen(crate::services::screens::Consumer::Recording);
-                self.prepare_device()
-            }
-            Some(choice) => {
-                self.release_device(crate::services::screens::Consumer::Recording);
-                self.prepare_screen(crate::services::screens::Consumer::Recording, choice, &screens)
-            }
-        }
+        self.recording_event(Event::StartAsked);
     }
 
     /// Whether Start waits for its video source to open.
-    pub(super) fn source_waiting(&self) -> bool {
-        self.device_waiting(crate::services::screens::Consumer::Recording)
-            || self.screen_waiting(crate::services::screens::Consumer::Recording)
+    fn source_waiting(&self) -> bool {
+        crate::panels::source::waiting(self.router.facts(), Consumer::Recording)
     }
 
     /// **Start** reads "Starting…" while a start is under way: the source opening, or the
@@ -161,7 +83,7 @@ impl App {
 
     /// With `--stats`, the `[record]` line every 5 s while recording or finishing, the `[live]`
     /// line every 5 s while live (contracts/stats.md of both specs; one printer, T037); when the
-    /// next one is due. The taps it reads stay in `App` until the source glue leaves it.
+    /// next one is due.
     pub(super) fn print_pipeline_stats(&mut self, consumer: Consumer, now: Instant) -> Option<Instant> {
         let elapsed = match consumer {
             Consumer::Recording => self.recording().status(now).map(|status| status.elapsed),

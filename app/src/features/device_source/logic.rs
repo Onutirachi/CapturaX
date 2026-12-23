@@ -8,9 +8,8 @@
 //! when the device is listed again, and its next first frame is the source back.
 //!
 //! A session event reaches the recording, then the live, then the preview's own session, and a
-//! session lost to No signal is retried last (research R8 case 1). `App` chooses the device and
-//! acts on what changed until the recording and the live move (plan steps 9 and 10); the hold
-//! itself is the executor's, which answers with the session's video when it already plays.
+//! session lost to No signal is retried last (research R8 case 1). The recording and the live choose
+//! the device, ask for it and act on what changed; the hold itself is the executor's, which answers with the session's video when it already plays.
 
 use std::time::{Duration, Instant};
 
@@ -72,8 +71,8 @@ pub struct Hold {
     pub native: Native,
 }
 
-/// The recording's and the live's holds: what the device source publishes (read by `App` until
-/// the recording and the live move).
+/// The recording's and the live's holds: what the device source publishes (read by the
+/// recording, the live and the view; by `App` for "Starting…" and the stats lines).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Holds {
     pub recording: Option<Hold>,
@@ -118,7 +117,7 @@ pub enum Change {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// `consumer` asks for `device`, opened in `mode` and `range` when the hub has no session for it
-    /// (Start, Go live, an Apply; `App` until they move).
+    /// (Start, Go live, an Apply; told by the recording or the live).
     Hold {
         consumer: Consumer,
         device: Box<Device>,
@@ -133,7 +132,7 @@ pub enum Event {
         playing: Option<Box<Playing>>,
     },
     /// `consumer` lets its device go: its tap with it, the hub closing the session when no one else
-    /// holds it (the recording's and the live's release, `App` until they move).
+    /// holds it (the recording's and the live's release, through the routing table).
     Release(Consumer),
     /// A session event the hub kept, for `device` when the session is one it holds; `playing`:
     /// what the hub has of it once it has its format and range; `recording`: the recording records (a held device's errors

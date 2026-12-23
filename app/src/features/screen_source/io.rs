@@ -226,6 +226,19 @@ impl Io {
                     hold: Box::new(hold),
                 }]
             }
+            Command::Reopen { consumer, mut hold } => {
+                let key = hold.target.key();
+                let opened = self.open(
+                    shared.screens,
+                    shared.sources,
+                    consumer,
+                    key.as_ref(),
+                    hold.size(),
+                    shared.proxy,
+                );
+                hold.number = opened.unwrap_or(hold.number);
+                vec![Event::Held { consumer, hold }]
+            }
             Command::Open { consumer, key, size } => self
                 .open(
                     shared.screens,

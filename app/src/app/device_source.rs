@@ -1,35 +1,13 @@
-//! The recording's and the live's side of the device source (recording T026, direct link T030),
-//! until they move (plan steps 9 and 10): which device each holds and in which mode, and what each
-//! does when its device plays, fails, changes range, goes missing or comes back. The holds, the
-//! wait for a device to play and the session's events are the `device_source` feature's
-//! (app/src/features/device_source/); the hub's calls its executor's.
-//!
-//! The recording's device is held from Start until it stops, the live's from Go live until it ends,
-//! one session shared with the preview (recording research R1, direct link FR-008, research R12):
-//! the preview may hide, switch device or join it meanwhile. A tap of depth 2 feeds the recorder's
-//! or the live's video feeder with the capture times (research R1, R8); a lower live Resolution and
-//! FPS is made in the live's pipeline (direct link research R10).
-
-use capture::{Device, Mode, RangeChoice};
+//! What `App` still reads of the recording's and the live's device holds (recording T026, direct
+//! link T030) until "Starting…" and the `[record]` and `[live]` lines leave it (code structure
+//! T038, commit 4): whether a start waits for its device, and the device tap's drops. The choice
+//! of the device is the recording's and the live's (`crate::panels::source`); the holds, the wait
+//! and the session's events are the `device_source` feature's (app/src/features/device_source/).
 
 use super::App;
-use crate::features::device_source::Event as SourceEvent;
 use crate::features::device_source::io as source_io;
-use crate::features::device_source::logic::{Change, Hold, Playing};
-use crate::features::live::logic as live;
-use crate::features::preview::logic as preview;
-use crate::features::recording::logic::{Event, Refusal, SourceVideo};
+use crate::features::device_source::logic::Hold;
 use crate::services::screens::Consumer as Who;
-use crate::services::sources::Consumer;
-
-/// What the video source has for Start or Go live.
-pub(super) enum Prepared {
-    Ready(SourceVideo),
-    /// The source is asked for or opens: a device's `Plays` or a screen's `Ready` goes on.
-    Waiting,
-    /// Nothing to record or stream.
-    None,
-}
 
 impl App {
     /// The device `consumer` holds, as the device source publishes it.
@@ -37,187 +15,10 @@ impl App {
         self.router.facts().device_source.get(consumer)
     }
 
-    /// The device to record, with the mode and range it opens in when the hub has no session for
-    /// it: the preview's device (`recording.device` empty) or the chosen one, when listed. The
-    /// preview's device records in the preview's mode and range (FR-024): the open ones, or while
-    /// it is closed the stored ones it would open in; another device in its `record_mode` and
-    /// `record_range` (`recording::device_open_choice`). The source kind is chosen before
-    /// (`recording::video_choice`).
-    fn record_device(&self) -> Option<(Device, Mode, RangeChoice)> {
-        let settings = self.store.get();
-        let preview = &self.router.facts().preview;
-        let previews = preview.device().or_else(|| preview.resting_device());
-        let device = if settings.recording.device.is_empty() {
-            previews.cloned()?
-        } else {
-            capture::device::find(&settings.recording.device, preview.devices())?.clone()
-        };
-        if preview.previewed().is_some_and(|(held, _)| held == device.id)
-            && let Some(source) = preview.source().filter(|source| source.id == device.id)
-        {
-            return Some((device, source.mode, preview.range().0));
-        }
-        let preview_s = previews.is_some_and(|p| p.id == device.id);
-        let (stored, range) =
-            crate::features::recording::logic::device_open_choice(settings.device(&device.id), preview_s);
-        let mode = preview::mode_to_open(&device, stored)?;
-        Some((device, mode, preview::range_choice(range)))
-    }
-
-    /// The device to stream, with the mode and range it opens in when the hub has no session for
-    /// it: the preview's device (`live.device` empty, FR-007) or the chosen one, when listed. A
-    /// session the hub has open is joined as it runs (FR-008); otherwise the preview's device
-    /// opens in the mode and range the preview would open it in, another device in the smallest of
-    /// its modes that gives the live's Resolution and FPS (FR-010), also while only the live holds
-    /// it: an Apply may open it in another mode (FR-006).
-    pub(super) fn live_device(&self) -> Option<(Device, Mode, RangeChoice)> {
-        let settings = self.store.get();
-        let device = if settings.live.device.is_empty() {
-            let preview = &self.router.facts().preview;
-            preview.device().or_else(|| preview.resting_device()).cloned()?
-        } else {
-            capture::device::find(&settings.live.device, self.router.facts().preview.devices())?.clone()
-        };
-        let previews = settings.live.device.is_empty() || self.previews_device() == Some(device.id.as_str());
-        if let Some((mode, range)) = self.sources.opened_in(&device.id)
-            && (previews || !self.sources.alone(&device.id, Consumer::Live))
-        {
-            return Some((device, mode, range));
-        }
-        let stored = settings.device(&device.id);
-        let mode = if previews {
-            preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?
-        } else {
-            live::open_mode(&device.modes, settings.live.resolution, settings.live.fps)?
-        };
-        let range = preview::range_choice(stored.map(|c| c.color_range).unwrap_or_default());
-        Some((device, mode, range))
-    }
-
-    /// Asks the device source to hold `device` for `consumer` (one held before released); it
-    /// answers `Plays` with the session's video, at once when it already plays.
-    fn hold_device(&mut self, consumer: Who, device: Device, mode: Mode, range: RangeChoice) {
-        if self.device_hold(consumer).is_some_and(|held| held.id != device.id) {
-            self.release_device(consumer);
-        }
-        self.handle_now(
-            SourceEvent::Hold {
-                consumer,
-                device: Box::new(device),
-                mode,
-                range,
-            }
-            .into(),
-        );
-    }
-
-    /// The source-attach hook for Start: the device held for the recording; its size, rate, format
-    /// and range in use come with `Plays`.
-    pub(super) fn prepare_device(&mut self) -> Prepared {
-        let Some((device, mode, range)) = self.record_device() else {
-            self.release_device(Who::Recording);
-            return Prepared::None;
-        };
-        self.hold_device(Who::Recording, device, mode, range);
-        Prepared::Waiting
-    }
-
-    /// The source-attach hook for Go live: the device held for the live; its size, rate, format and
-    /// range in use come with `Plays`, the lower output with them ([`Self::live_device_plays`]).
-    pub(super) fn prepare_live_device(&mut self) -> Prepared {
-        let Some((device, mode, range)) = self.live_device() else {
-            self.release_device(Who::Live);
-            return Prepared::None;
-        };
-        // Held by the live alone in another mode: an Apply changed the Resolution or the FPS.
-        if self.device_hold(Who::Live).is_some_and(|held| held.id == device.id)
-            && self.sources.alone(&device.id, Consumer::Live)
-            && self.sources.opened_in(&device.id).is_some_and(|(open, _)| open != mode)
-        {
-            log::info!("live: {} opens again in {}", device.id, mode.text());
-            self.release_device(Who::Live);
-        }
-        self.hold_device(Who::Live, device, mode, range);
-        Prepared::Waiting
-    }
-
-    /// The live's device plays: the lower output when the live's Resolution or FPS asks for one
-    /// (FR-010), then Go live or the Apply goes on.
-    fn live_device_plays(&mut self, playing: &Playing) {
-        let settings = self.store.get();
-        self.lives.lower = live::lower_output(&playing.mode, settings.live.resolution, settings.live.fps);
-        log::info!(
-            "live: {} in {}, out {:?}",
-            self.device_hold(Who::Live).map_or("", |held| held.id.as_str()),
-            playing.mode.text(),
-            self.lives.lower
-        );
-        self.live_video_ready(playing.video());
-    }
-
-    /// Whether Start or Go live waits for `consumer`'s device to play.
-    pub(super) fn device_waiting(&self, consumer: Who) -> bool {
-        self.device_hold(consumer).is_some_and(|held| held.waiting.is_some())
-    }
-
     /// Whether Go live waits for its source: a device to play, a screen, window or cast to give
     /// frames.
     pub(super) fn live_source_waiting(&self) -> bool {
-        self.device_waiting(Who::Live) || self.screen_waiting(Who::Live)
-    }
-
-    /// The Live key while the source opens, or the portal's picker closed: the start is
-    /// cancelled, without a notice (FR-032). During an Apply only the picker comes here: nothing
-    /// is shared any more, the live ends.
-    pub(super) fn cancel_live_wait(&mut self) {
-        if self.live().machine.is_live() {
-            self.live_event(live::Event::SharingStopped);
-            return;
-        }
-        log::info!("live: start cancelled while the source opens");
-        self.release_sources(Who::Live);
-    }
-
-    /// What Resolution and FPS start from for the device the live holds (FR-010): the mode it runs
-    /// in, or its largest when the live alone holds it and opened it in a lower one.
-    pub(super) fn live_device_native(&self) -> Option<live::Native> {
-        let held = self.device_hold(Who::Live)?;
-        let resting = self
-            .router
-            .facts()
-            .preview
-            .resting_device()
-            .map(|device| device.id.as_str());
-        let previews = [self.previews_device(), resting].contains(&Some(held.id.as_str()));
-        if previews || !self.sources.alone(&held.id, Consumer::Live) {
-            return Some(held.native);
-        }
-        let largest = capture::device::find(&held.id, self.router.facts().preview.devices())
-            .and_then(|device| crate::features::live::logic::panel::largest_mode(&device.modes));
-        Some(largest.map_or(held.native, |mode| live::Native {
-            height: mode.height,
-            fps: crate::features::live::logic::panel::whole_fps(mode),
-        }))
-    }
-
-    /// The recording's device did not play: Start is refused.
-    fn device_not_playing(&mut self) {
-        self.release_device(Who::Recording);
-        self.recording_event(Event::Start(Err(Refusal::NoSource)));
-    }
-
-    /// The wait for the live's source ran out, or it failed to open: Go live is refused with "No
-    /// source to stream" (FR-033); an Apply ends the live (FR-006).
-    pub(super) fn live_source_not_playing(&mut self) {
-        if self.live().machine.is_live() {
-            self.live_event(live::Event::SourceError("the chosen source did not open".into()));
-            return;
-        }
-        self.release_sources(Who::Live);
-        self.live_event(live::Event::Go {
-            from: self.lives.from,
-            source: None,
-        });
+        crate::panels::source::waiting(self.router.facts(), Who::Live)
     }
 
     /// The frames `consumer`'s device tap dropped since it began (`tapdrop` of `[record]` and
@@ -225,45 +26,5 @@ impl App {
     pub(super) fn device_tap_dropped(&self, consumer: Who) -> Option<u64> {
         let held = self.device_hold(consumer)?;
         Some(source_io::tap_dropped(&self.sources, &held.id, consumer))
-    }
-
-    /// Drops the tap and releases `consumer`'s device, when a start does not go on or another
-    /// source takes its place (the recording's and the live's own release is the routing table's,
-    /// `route::release`).
-    pub(super) fn release_device(&mut self, consumer: Who) {
-        if self.device_hold(consumer).is_none() {
-            return;
-        }
-        // The end returns to the preview (direct link FR-004).
-        self.end_view(consumer);
-        self.handle_now(SourceEvent::Release(consumer).into());
-    }
-
-    /// What changed for `consumer`'s held device (the device source's `HeldDeviceChanged`): Start
-    /// or Go live goes on once it plays or is refused, the range in use goes to the recorder or the
-    /// live's pipeline, and a missing or back device shows in **View in preview** and, while
-    /// recording, in the recording's state (recording FR-013a, direct link FR-007).
-    pub(super) fn held_device_changed(&mut self, consumer: Who, change: Change) {
-        match (consumer, change) {
-            (Who::Recording, Change::Plays(playing)) => self.recording_video_ready(playing.video()),
-            (Who::Live, Change::Plays(playing)) => self.live_device_plays(&playing),
-            (Who::Recording, Change::Failed) => self.device_not_playing(),
-            (Who::Live, Change::Failed) => self.live_source_not_playing(),
-            (_, Change::Range(range)) => {
-                if let (Some(running), Some(held)) = (self.pipelines.get(consumer), self.device_hold(consumer)) {
-                    log::info!("{}: {} range in use {range:?}", consumer.name(), held.id);
-                    running.recorder().set_input_range(range);
-                }
-            }
-            (Who::Recording, Change::Missing) => {
-                self.recording_event(Event::SourceMissing);
-                self.view_changed(consumer);
-            }
-            (Who::Recording, Change::Back) => {
-                self.recording_event(Event::SourceBack);
-                self.view_changed(consumer);
-            }
-            (Who::Live, Change::Missing | Change::Back) => self.view_changed(consumer),
-        }
     }
 }

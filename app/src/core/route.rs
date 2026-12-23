@@ -172,12 +172,47 @@ pub fn route(note: Note) -> Vec<Msg> {
         // The preview locks its toolbar while its device is held.
         Note::DeviceHeld(Consumer::Recording, device) => vec![Msg::Preview(preview::Event::Recorded(device))],
         Note::DeviceHeld(Consumer::Live, device) => vec![Msg::Preview(preview::Event::Streamed(device))],
-        // Until the recording and the live move, `App` acts on their held device's changes.
-        Note::HeldDeviceChanged(consumer, change) => vec![Msg::Legacy(UserEvent::HeldDevice { consumer, change })],
+        Note::HeldDeviceChanged(Consumer::Recording, change) => {
+            vec![Msg::Recording(recording::Event::HeldDevice(change))]
+        }
+        Note::HeldDeviceChanged(Consumer::Live, change) => vec![Msg::Live(live::Event::HeldDevice(change))],
         Note::PreviewSessionEvent { session, event } => vec![Msg::Preview(preview::Event::Session { session, event })],
         Note::DeviceSignalLost(device) => vec![Msg::DeviceSource(device_source::Event::RetrySignal(device))],
-        // Until the recording and the live move, `App` acts on their held screen's changes.
-        Note::HeldScreenChanged(consumer, change) => vec![Msg::Legacy(UserEvent::HeldScreen { consumer, change })],
+        Note::HeldScreenChanged(Consumer::Recording, change) => {
+            vec![Msg::Recording(recording::Event::HeldScreen(change))]
+        }
+        Note::HeldScreenChanged(Consumer::Live, change) => vec![Msg::Live(live::Event::HeldScreen(change))],
+        Note::ReleaseSources(consumer) => release(consumer).into(),
+        Note::ReleaseDevice(consumer) => vec![
+            Msg::View(view::Event::End(consumer)),
+            Msg::DeviceSource(device_source::Event::Release(consumer)),
+        ],
+        Note::ReleaseScreen { consumer, hand_back } => vec![
+            Msg::View(view::Event::End(consumer)),
+            Msg::ScreenSource(screen_source::Event::Release(consumer)),
+            Msg::SourceTabs(if hand_back {
+                source_tabs::Event::Return(Panel::of(consumer))
+            } else {
+                source_tabs::Event::Discard(Panel::of(consumer))
+            }),
+        ],
+        Note::HoldDevice {
+            consumer,
+            device,
+            mode,
+            range,
+        } => vec![Msg::DeviceSource(device_source::Event::Hold {
+            consumer,
+            device,
+            mode,
+            range,
+        })],
+        Note::LendCast(panel) => vec![Msg::SourceTabs(source_tabs::Event::Lend(panel))],
+        Note::HoldScreen(consumer, hold) => vec![Msg::ScreenSource(screen_source::Event::Hold { consumer, hold })],
+        Note::ReopenScreen(consumer, hold) => vec![Msg::ScreenSource(screen_source::Event::Reopen { consumer, hold })],
+        // Until the panels' view leaves `App`, it shows the panel on its tab.
+        Note::CastTabAsked(panel) => vec![Msg::Legacy(UserEvent::CastTab(panel))],
+        Note::SourceChanged(consumer) => vec![Msg::View(view::Event::Changed(consumer))],
         // Until the live moves, `App` makes a Stream panel's pick its source, and hands a Record
         // panel's to the recording with the name the app watcher gives a picked window's app.
         Note::SourcePicked(panel, pick) => vec![Msg::Legacy(UserEvent::SourcePicked(panel, pick))],
@@ -208,11 +243,12 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LiveEncoderFailed(element) => vec![Msg::Recording(recording::Event::EncoderFailed(element))],
         // The live's pages show a minimized window.
         Note::LiveMinimized(minimized) => vec![Msg::Live(live::Event::Minimized(minimized))],
-        // Until the source glue and Access leave `App`, it swaps the live's sources (it answers
-        // `Swapped`), shows what follows the footer, tells Access, and writes
-        // the settings at once.
+        // Until **View in preview**'s buttons and Access leave `App`, it notes whether the live
+        // shows before an Apply's swap and shows the new source after it, shows what follows the
+        // footer, tells Access, and writes the settings at once.
         Note::LiveBound(bound) => vec![Msg::Legacy(UserEvent::LiveBound(bound))],
-        Note::LiveSwap => vec![Msg::Legacy(UserEvent::LiveSwap)],
+        Note::LiveSwap => vec![Msg::Legacy(UserEvent::LiveSwap), Msg::Live(live::Event::Swap)],
+        Note::LiveSwapped => vec![Msg::Legacy(UserEvent::LiveSwapped)],
         // An Apply stops the feeding (the taps push nothing after the end of stream): the taps, the
         // device's and the screen's, then the live hears it is done. The end lets the taps go,
         // then the device and the screen.
@@ -241,7 +277,7 @@ pub fn route(note: Note) -> Vec<Msg> {
 /// `consumer` lets its device and its screen go (its taps went before): **View in preview** returns
 /// to the preview while the source still shows (recording FR-015, direct link FR-004), then the
 /// device, then the screen, window or cast, whose portal session still alive goes back to the
-/// panel's tab. `App` hands these at once where a start does not go on, until the holds move.
+/// panel's tab. Also where a start does not go on (`Note::ReleaseSources`).
 pub fn release(consumer: Consumer) -> [Msg; 4] {
     [
         Msg::View(view::Event::End(consumer)),
@@ -480,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn the_device_source_reaches_the_preview_the_app_and_itself() {
+    fn the_device_source_reaches_the_preview_the_consumers_and_itself() {
         use crate::features::device_source::logic::Change;
         assert!(matches!(
             route(Note::DeviceHeld(Consumer::Recording, Some("v4l2:1".into()))).as_slice(),
@@ -492,10 +528,7 @@ mod tests {
         ));
         assert!(matches!(
             route(Note::HeldDeviceChanged(Consumer::Live, Change::Failed)).as_slice(),
-            [Msg::Legacy(UserEvent::HeldDevice {
-                consumer: Consumer::Live,
-                change: Change::Failed
-            })]
+            [Msg::Live(live::Event::HeldDevice(Change::Failed))]
         ));
         assert!(matches!(
             route(Note::PreviewSessionEvent {
@@ -515,14 +548,112 @@ mod tests {
     }
 
     #[test]
-    fn the_screen_source_s_changes_reach_the_app() {
+    fn the_screen_source_s_changes_reach_their_consumer() {
         use crate::features::screen_source::logic::Change;
         assert!(matches!(
             route(Note::HeldScreenChanged(Consumer::Recording, Change::Ready)).as_slice(),
-            [Msg::Legacy(UserEvent::HeldScreen {
+            [Msg::Recording(recording::Event::HeldScreen(Change::Ready))]
+        ));
+        assert!(matches!(
+            route(Note::HeldScreenChanged(Consumer::Live, Change::Closed)).as_slice(),
+            [Msg::Live(live::Event::HeldScreen(Change::Closed))]
+        ));
+    }
+
+    #[test]
+    fn a_consumer_s_choice_releases_through_the_view_first_and_holds_through_the_sources() {
+        use crate::features::screen_source::logic::{Hold, Target};
+        assert!(matches!(
+            route(Note::ReleaseDevice(Consumer::Live)).as_slice(),
+            [
+                Msg::View(view::Event::End(Consumer::Live)),
+                Msg::DeviceSource(device_source::Event::Release(Consumer::Live))
+            ]
+        ));
+        for (hand_back, returned) in [(true, true), (false, false)] {
+            let msgs = route(Note::ReleaseScreen {
+                consumer: Consumer::Live,
+                hand_back,
+            });
+            assert!(matches!(
+                msgs.as_slice(),
+                [
+                    Msg::View(view::Event::End(Consumer::Live)),
+                    Msg::ScreenSource(screen_source::Event::Release(Consumer::Live)),
+                    Msg::SourceTabs(tab)
+                ] if matches!(tab, source_tabs::Event::Return(Panel::Stream)) == returned
+                    && matches!(tab, source_tabs::Event::Discard(Panel::Stream)) != returned
+            ));
+        }
+        assert!(matches!(
+            route(Note::ReleaseSources(Consumer::Recording)).as_slice(),
+            [
+                Msg::View(view::Event::End(Consumer::Recording)),
+                Msg::DeviceSource(device_source::Event::Release(Consumer::Recording)),
+                Msg::ScreenSource(screen_source::Event::Release(Consumer::Recording)),
+                Msg::SourceTabs(source_tabs::Event::Return(Panel::Record))
+            ]
+        ));
+        let mode = capture::Mode {
+            width: 1920,
+            height: 1080,
+            fps: (60, 1),
+            format: capture::mode::Format::Nv12,
+        };
+        assert!(matches!(
+            route(Note::HoldDevice {
                 consumer: Consumer::Recording,
-                change: Change::Ready
+                device: Box::new(capture::Device::described("v4l2:1", "Card", vec![mode.clone()])),
+                mode,
+                range: capture::RangeChoice::Auto,
+            })
+            .as_slice(),
+            [Msg::DeviceSource(device_source::Event::Hold {
+                consumer: Consumer::Recording,
+                ..
             })]
+        ));
+        let hold = Box::new(Hold::new(
+            Target::Portal,
+            recording::logic::ShownName::Screen,
+            (1920, 1080, 0),
+            record::pipeline::InputMemory::System,
+            (None, None),
+        ));
+        assert!(matches!(
+            route(Note::LendCast(Panel::Stream)).as_slice(),
+            [Msg::SourceTabs(source_tabs::Event::Lend(Panel::Stream))]
+        ));
+        assert!(matches!(
+            route(Note::HoldScreen(Consumer::Live, hold.clone())).as_slice(),
+            [Msg::ScreenSource(screen_source::Event::Hold {
+                consumer: Consumer::Live,
+                ..
+            })]
+        ));
+        assert!(matches!(
+            route(Note::ReopenScreen(Consumer::Live, hold)).as_slice(),
+            [Msg::ScreenSource(screen_source::Event::Reopen {
+                consumer: Consumer::Live,
+                ..
+            })]
+        ));
+        assert!(matches!(
+            route(Note::CastTabAsked(Panel::Record)).as_slice(),
+            [Msg::Legacy(UserEvent::CastTab(Panel::Record))]
+        ));
+        assert!(matches!(
+            route(Note::SourceChanged(Consumer::Live)).as_slice(),
+            [Msg::View(view::Event::Changed(Consumer::Live))]
+        ));
+        // An Apply's swap: `App` notes the view first, then the live opens the source.
+        assert!(matches!(
+            route(Note::LiveSwap).as_slice(),
+            [Msg::Legacy(UserEvent::LiveSwap), Msg::Live(live::Event::Swap)]
+        ));
+        assert!(matches!(
+            route(Note::LiveSwapped).as_slice(),
+            [Msg::Legacy(UserEvent::LiveSwapped)]
         ));
     }
 
@@ -1102,14 +1233,8 @@ mod tests {
             matches!(
                 run.log.as_slice(),
                 [
-                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
-                        consumer: Consumer::Recording,
-                        change: Change::Plays(_)
-                    })),
-                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
-                        consumer: Consumer::Live,
-                        change: Change::Plays(_)
-                    })),
+                    Step::Other(Msg::Recording(recording::Event::HeldDevice(Change::Plays(_)))),
+                    Step::Other(Msg::Live(live::Event::HeldDevice(Change::Plays(_)))),
                     Step::Other(Msg::Preview(preview::Event::Session { session: 7, event }))
                 ] if *event == playing
             ),
@@ -1131,14 +1256,8 @@ mod tests {
             matches!(
                 run.log.as_slice(),
                 [
-                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
-                        consumer: Consumer::Recording,
-                        change: Change::Missing
-                    })),
-                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
-                        consumer: Consumer::Live,
-                        change: Change::Missing
-                    })),
+                    Step::Other(Msg::Recording(recording::Event::HeldDevice(Change::Missing))),
+                    Step::Other(Msg::Live(live::Event::HeldDevice(Change::Missing))),
                     Step::Other(Msg::Preview(preview::Event::Session { session: 7, event })),
                     Step::Retried(device)
                 ] if *event == lost && device == card
@@ -1170,10 +1289,7 @@ mod tests {
                 run.log.as_slice(),
                 [
                     Step::Other(Msg::Preview(preview::Event::Recorded(Some(device)))),
-                    Step::Other(Msg::Legacy(UserEvent::HeldDevice {
-                        consumer: Consumer::Recording,
-                        change: Change::Plays(playing)
-                    })),
+                    Step::Other(Msg::Recording(recording::Event::HeldDevice(Change::Plays(playing)))),
                 ] if device == "v4l2:card" && playing.video().height == 1080
             ),
             "{:?}",
@@ -1273,8 +1389,12 @@ mod tests {
             use screen_source::logic::{Command, Input, Probe, Report};
             let Msg::ScreenSource(event) = msg else {
                 let step = match &msg {
-                    Msg::Legacy(UserEvent::HeldScreen { consumer, .. }) => {
-                        let stage = ctx.facts.screen_source.get(*consumer).map(|hold| hold.stage);
+                    Msg::Recording(recording::Event::HeldScreen(_)) | Msg::Live(live::Event::HeldScreen(_)) => {
+                        let consumer = match &msg {
+                            Msg::Recording(_) => Consumer::Recording,
+                            _ => Consumer::Live,
+                        };
+                        let stage = ctx.facts.screen_source.get(consumer).map(|hold| hold.stage);
                         Step::Screen(msg, stage)
                     }
                     _ => Step::Other(msg),
@@ -1297,7 +1417,9 @@ mod tests {
             turn.perform(
                 outs,
                 |command| match command {
-                    Command::Hold { consumer, hold } => vec![screen_source::Event::Held { consumer, hold }],
+                    Command::Hold { consumer, hold } | Command::Reopen { consumer, hold } => {
+                        vec![screen_source::Event::Held { consumer, hold }]
+                    }
                     Command::Open { consumer, .. } => vec![screen_source::Event::Opened { consumer, number: 9 }],
                     Command::Feed { .. } | Command::Detach(_) | Command::View { .. } | Command::Release { .. } => {
                         Vec::new()
@@ -1334,8 +1456,8 @@ mod tests {
     #[test]
     fn a_screen_s_first_frame_starts_the_recording_then_the_live_in_the_same_drain() {
         // Research R8 case 4: `screen_ready` called `start_recording` or `live_source_ready`
-        // inside the event; now a note in the same drain, which `App` handles with the hold
-        // already ready in the facts it reads, the same end state.
+        // inside the event; now a note in the same drain, which the recording and the live
+        // handle with the hold already ready in the facts they read, the same end state.
         use screen_source::logic::{Change, Stage};
         let store = store();
         let mut router = Router::new(route);
@@ -1351,19 +1473,10 @@ mod tests {
                 run.log.as_slice(),
                 [
                     Step::Screen(
-                        Msg::Legacy(UserEvent::HeldScreen {
-                            consumer: Consumer::Recording,
-                            change: Change::Ready
-                        }),
+                        Msg::Recording(recording::Event::HeldScreen(Change::Ready)),
                         Some(Stage::Ready)
                     ),
-                    Step::Screen(
-                        Msg::Legacy(UserEvent::HeldScreen {
-                            consumer: Consumer::Live,
-                            change: Change::Ready
-                        }),
-                        Some(Stage::Ready)
-                    )
+                    Step::Screen(Msg::Live(live::Event::HeldScreen(Change::Ready)), Some(Stage::Ready))
                 ]
             ),
             "{:?}",
@@ -1387,10 +1500,7 @@ mod tests {
             matches!(
                 run.log.as_slice(),
                 [Step::Screen(
-                    Msg::Legacy(UserEvent::HeldScreen {
-                        consumer: Consumer::Live,
-                        change: Change::Ready
-                    }),
+                    Msg::Live(live::Event::HeldScreen(Change::Ready)),
                     Some(Stage::Ready)
                 )]
             ),

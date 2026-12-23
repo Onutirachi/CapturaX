@@ -34,6 +34,7 @@ use winit::window::Window;
 use crate::core::route::{self, Wakes};
 use crate::core::router::{Features, Turn};
 use crate::core::{Ctx, Facts, Logic as _, Msg, Os, Proxy};
+use crate::panels::source;
 use crate::render::{Inbox, VideoThread};
 use crate::ui::Ui;
 
@@ -401,26 +402,43 @@ impl Features for Bound<'_> {
                 |command| all.sounds_io.run(command, shared),
                 Msg::Sounds,
             ),
-            // An old recorder's event is dropped; a copy that ended lets its handle go.
+            // An old recorder's event is dropped; a copy that ended lets its handle go. What the
+            // choice of the source reads is read as the event is handled.
             Msg::Recording(event) => {
                 if all.recording_io.current(&event, shared.pipelines) {
-                    turn.step(
-                        &mut all.recording,
-                        event,
-                        ctx,
-                        |command| all.recording_io.run(command, shared),
-                        Msg::Recording,
-                    );
+                    let found = all.recording.wants_found(&event).map(|window| {
+                        let consumer = crate::services::screens::Consumer::Recording;
+                        Box::new(source::read(
+                            consumer,
+                            window,
+                            ctx.facts,
+                            shared.sources,
+                            shared.screens,
+                        ))
+                    });
+                    let outs = all.recording.handle(recording::logic::Input { event, found }, ctx);
+                    turn.perform(outs, |command| all.recording_io.run(command, shared), Msg::Recording);
                 }
             }
-            // An old server's or pipeline's event is dropped; the sleep check's uptime and the
-            // server's chunks are read as the event is handled.
+            // An old server's or pipeline's event is dropped; the sleep check's uptime, the server's
+            // chunks and what the choice of the source reads are read as the event is handled.
             Msg::Live(event) => {
                 if all.live_io.current(&event, shared.pipelines) {
+                    let found = all.live.wants_found(&event).map(|window| {
+                        let consumer = crate::services::screens::Consumer::Live;
+                        Box::new(source::read(
+                            consumer,
+                            window,
+                            ctx.facts,
+                            shared.sources,
+                            shared.screens,
+                        ))
+                    });
                     let input = live::logic::Input {
                         event,
                         uptime: platform::uptime(),
                         chunks: all.live_io.chunks(),
+                        found,
                     };
                     let outs = all.live.handle(input, ctx);
                     turn.perform(outs, |command| all.live_io.run(command, shared), Msg::Live);

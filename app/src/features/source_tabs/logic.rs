@@ -13,7 +13,7 @@
 //! system's picker at once; a choice shows as a card with the first frame of its stream, its name
 //! or kind and **Change**, and becomes the panel's source; cancelling keeps the previous one. The
 //! token the portal returns is saved at every `Started`. The portal session (the "stream") stays
-//! open while the tab shows the card and Start or Go live takes it over ([`Event::Taken`]); a
+//! open while the tab shows the card and Start or Go live takes it over ([`Event::Lend`]); a
 //! recording or live that ends hands it back while the tab shows ([`Event::HandedBack`]); it
 //! closes when the tab stops showing and nothing uses it. With a token saved, the first time the
 //! tab shows in a run restores that source to show its card (maintainer, 2026-12-04): a valid
@@ -185,8 +185,13 @@ pub enum Event {
         number: u64,
         still: Option<Still>,
     },
-    /// Start or Go live took the panel's stream (`App`, after the executor's take).
-    Taken(Panel),
+    /// Start or Go live holds the panel's portal source: the tab lends its stream, when it holds
+    /// one, through the cast service (no second portal session, no picker); the card's image
+    /// session closes.
+    Lend(Panel),
+    /// Another pick replaced the cast a live let go of: the portal session it left in the cast
+    /// service closes, not handed back.
+    Discard(Panel),
     /// A recording or live let its source go: a portal session still alive in the cast service
     /// comes back to the panel's tab.
     Return(Panel),
@@ -237,6 +242,11 @@ pub enum Command {
     KeepCastImage(Panel, Still),
     /// The card has no image.
     ClearCastImage(Panel),
+    /// Lends the panel's open stream to the screen source through the cast service; the card's
+    /// image session closes.
+    Lend(Panel),
+    /// Closes the portal session the cast service keeps for the panel, if any.
+    Discard(Panel),
     /// Takes back the portal session the cast service keeps for the panel, if any: answered by
     /// [`Event::HandedBack`].
     TakeBack(Panel),
@@ -699,7 +709,11 @@ impl Logic for SourceTabs {
             Event::Cast { panel, asked, news } => self.cast(panel, asked, news, ctx, &mut outs),
             Event::Shot { panel, event, .. } => self.shot(panel, event, ctx, &mut outs),
             Event::ShotFrame { panel, still, .. } => self.shot_frame(panel, still, ctx, &mut outs),
-            Event::Taken(panel) => self.portal_mut(panel).open = false,
+            Event::Lend(panel) => {
+                self.portal_mut(panel).open = false;
+                outs.push(Out::Do(Command::Lend(panel)));
+            }
+            Event::Discard(panel) => outs.push(Out::Do(Command::Discard(panel))),
             Event::Return(panel) => outs.push(Out::Do(Command::TakeBack(panel))),
             Event::HandedBack(panel, stream) => self.handed_back(panel, stream, ctx, &mut outs),
             Event::Tick => {

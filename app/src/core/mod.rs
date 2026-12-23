@@ -131,10 +131,12 @@ pub struct Facts {
     /// the live's panel moves).
     pub preview_audio: Arc<preview_audio::logic::Published>,
     /// The devices the recording and the live hold, whether they wait or are missing (device
-    /// source; read by `App` until the recording and the live move).
+    /// source; read by the recording, the live and the view, and by `App` for "Starting…" and the
+    /// stats lines).
     pub device_source: device_source::logic::Holds,
     /// The screens, windows and casts the recording and the live hold, and where each is with them
-    /// (screen source; read by `App` until the recording and the live move).
+    /// (screen source; read by the recording, the live and the view, and by `App` for "Starting…"
+    /// and the stats lines).
     pub screen_source: screen_source::logic::Holds,
     /// The panels' portal sources: the card's name and size, whether the tab holds an open stream
     /// (source tabs; read by the recording's Quality, and by `App` until the live's panel moves).
@@ -249,6 +251,42 @@ pub enum Note {
     DeviceSignalLost(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
+    /// The recording or the live lets its device and its screen go where a start does not go on
+    /// (recording, live): **View in preview** returns, the device, the screen and the cast go.
+    ReleaseSources(crate::services::screens::Consumer),
+    /// The recording or the live lets its device go, another source or device taking its place
+    /// (recording, live): **View in preview** returns first.
+    ReleaseDevice(crate::services::screens::Consumer),
+    /// The recording or the live lets its screen, window or cast go, another source taking its
+    /// place (recording, live): **View in preview** returns first; a portal session still alive
+    /// goes back to the panel's tab when `hand_back`, else closes (another pick replaces it).
+    ReleaseScreen {
+        consumer: crate::services::screens::Consumer,
+        hand_back: bool,
+    },
+    /// The recording or the live asks for this device (recording, live): the device source holds
+    /// it, opened in `mode` and `range` when the hub has no session for it.
+    HoldDevice {
+        consumer: crate::services::screens::Consumer,
+        device: Box<capture::Device>,
+        mode: capture::Mode,
+        range: capture::RangeChoice,
+    },
+    /// A portal cast is about to be held for the panel's consumer (recording, live): the panel's
+    /// tab lends its stream, when it holds one, through the cast service.
+    LendCast(crate::panels::Panel),
+    /// The recording or the live asks for this screen, window or cast (recording, live): the
+    /// screen source holds it.
+    HoldScreen(crate::services::screens::Consumer, Box<screen_source::logic::Hold>),
+    /// The live's screen, window or cast opens again at another size (live, an Apply): the screen
+    /// source opens its session again.
+    ReopenScreen(crate::services::screens::Consumer, Box<screen_source::logic::Hold>),
+    /// Start or Go live with the portal's source and nothing to restore (recording, live): the
+    /// panel shows its Screen or window tab, where Choose asks.
+    CastTabAsked(crate::panels::Panel),
+    /// The recording's or the live's source changed its session or what it shows (recording,
+    /// live): **View in preview** follows while it shows it.
+    SourceChanged(crate::services::screens::Consumer),
     /// A panel's source tab picked a screen, a window or the portal's source (source tabs).
     SourcePicked(crate::panels::Panel, source_tabs::logic::Pick),
     /// A panel's portal source was restored, or its size is now known (source tabs): its Devices
@@ -289,6 +327,9 @@ pub enum Note {
     LiveMinimized(bool),
     /// An Apply asks for the chosen source (live): it is opened and handed back.
     LiveSwap,
+    /// An Apply's new source gives frames (live): **View in preview** shows it, or follows the
+    /// session opened again.
+    LiveSwapped,
     /// The live lets its sources go, or stops their feeding (live): the pipeline is dropped after.
     LiveReleasing(live::logic::Release),
     /// The live's footer was shown (live): the tray, the taskbar, **View in preview** and the

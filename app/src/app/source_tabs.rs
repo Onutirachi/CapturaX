@@ -13,7 +13,6 @@ use crate::features::source_tabs::ui::TabsUi;
 use crate::features::source_tabs::{self, Event};
 use crate::panels::Panel;
 use crate::panels::cards;
-use crate::services::cast::OpenCast;
 use crate::ui::{Record, RecordCategory, Stream, StreamCategory};
 
 impl App {
@@ -95,21 +94,18 @@ impl App {
         }
     }
 
-    /// Start or Go live takes the panel's stream: no second portal session, no picker.
-    pub(super) fn take_panel_cast(&mut self, panel: Panel) -> Option<OpenCast> {
-        let open = self.features.source_tabs_io().take(panel);
-        self.handle_now(Event::Taken(panel).into());
-        open
+    /// Linux, Start or Go live with the portal's source and nothing to restore (`CastTabAsked`):
+    /// the panel on its Screen or window tab, where Choose asks.
+    pub(super) fn show_cast_tab(&mut self, panel: Panel) {
+        match panel {
+            Panel::Record => self.show_record_cast_tab(),
+            Panel::Stream => self.show_live_cast_tab(),
+        }
     }
 
-    /// Whether the panel's tab holds an open stream to take.
-    pub(super) fn panel_cast_open(&self, panel: Panel) -> bool {
-        self.router.facts().source_tabs.get(panel).open
-    }
-
-    /// Linux, Start with the portal's source and nothing to restore: the Record panel on the tab,
-    /// where Choose asks (FR-035: the Record hotkey shows the panel instead of starting).
-    pub(super) fn show_cast_tab(&mut self) {
+    /// The Record panel on the tab (FR-035: the Record hotkey shows the panel instead of
+    /// starting).
+    fn show_record_cast_tab(&mut self) {
         let record = Record::get(&self.ui.app);
         record.set_category(RecordCategory::Source);
         record.set_source_tab(cards::CAST_TAB);
@@ -124,7 +120,7 @@ impl App {
     }
 
     /// The same for the live's key and popover (direct link FR-032): the Stream panel on the tab.
-    pub(super) fn show_live_cast_tab(&mut self) {
+    fn show_live_cast_tab(&mut self) {
         let stream = Stream::get(&self.ui.app);
         stream.set_category(StreamCategory::Source);
         stream.set_source_tab(cards::CAST_TAB);

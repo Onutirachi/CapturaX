@@ -9,9 +9,9 @@
 //! [`RecordError::NotWritable`]: the pipeline reports write errors as failures. A failure while
 //! recording finishes the recording at once, since no `Finished` follows it (crates/record).
 //!
-//! Until the live moves (plan step 10), `App` prepares and releases the recording's device
-//! and screen holds it shares with the live: Start comes from `App` with the source it prepared
-//! ([`Event::Begin`]); the recorder just built is told as [`Note::PipelineBuilt`], the sources'
+//! Start chooses the source ([`crate::panels::source`], with what the system and the hubs show
+//! read as the event is handled, [`Input`]) and asks the source features to hold it; a source that
+//! opens comes back as [`Event::HeldDevice`] or [`Event::HeldScreen`]. The recorder just built is told as [`Note::PipelineBuilt`], the sources'
 //! features feed it (the audio taps are the inputs'); and what must follow the sources' release (the end of stream, the
 //! recorder dropped, the file removed) waits for [`Event::Released`] after
 //! [`Note::RecordingReleasing`], in the machine's order.
@@ -30,11 +30,14 @@ use record::pipeline::{InputMemory, Output, Plan, RECORDING_AUDIO_KBPS, RecordEr
 use settings::{RecordCodec, RecordingDisplay};
 
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
+use crate::features::device_source::logic::Change as DeviceChange;
 use crate::features::notices::EventNotice;
+use crate::features::screen_source::logic::Change as ScreenChange;
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::DeviceRow;
 use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
 use crate::panels::quality::{QualityRows, QualityUi};
+use crate::panels::source::{self, Found, NoToken, Prepared};
 use crate::services::screens::Consumer;
 
 pub mod panel;
@@ -519,8 +522,8 @@ pub enum StopFrom {
 /// What goes into [`Machine::handle`], and into the feature's [`Recording::handle`].
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// **Start**, the hotkey or a notice's **Try again**, with the result of [`plan`]; from `App`,
-    /// `Err(NoSource)` when the source did not open.
+    /// **Start**, the hotkey or a notice's **Try again**, with the result of [`plan`]; `Err(NoSource)`
+    /// when the source did not open.
     Start(Result<Plan, Refusal>),
     /// The pipeline's `Started`.
     Started,
@@ -542,13 +545,16 @@ pub enum Event {
     Copied(Saved),
     /// Tray **Quit**, or the window closed to quit.
     Quit,
-    /// Start from `App`, with the source it prepared (None: nothing to record) and the recording
-    /// settings in effect (the window's Audio list while one is chosen, FR-018a): the executor
-    /// measures the folder.
-    Begin {
-        source: Option<SourceVideo>,
-        settings: Box<settings::Recording>,
-    },
+    /// **Start** or a notice's **Try again** (FR-035b): the source is chosen and held, then the
+    /// executor measures the folder.
+    StartAsked,
+    /// The Record hotkey (FR-035): starts when nothing records, else stops (or cancels a start,
+    /// also one waiting for its source).
+    KeyPressed,
+    /// What changed for the held device (the device source's `HeldDeviceChanged`).
+    HeldDevice(crate::features::device_source::logic::Change),
+    /// What changed for the held screen, window or cast (the screen source's `HeldScreenChanged`).
+    HeldScreen(crate::features::screen_source::logic::Change),
     /// What the executor measured for the Start under way.
     Measured(Measures),
     /// An event of the recorder with this number (the executor leaves out an old recorder's).
@@ -611,6 +617,19 @@ pub enum Event {
         app: Option<AppChoice>,
         exclude: bool,
     },
+}
+
+/// A recording event with what the choice of its source reads of the system and the hubs, for the
+/// events that choose ([`Recording::wants_found`]).
+#[derive(Debug)]
+pub struct Input {
+    pub event: Event,
+    pub found: Option<Box<Found>>,
+}
+
+/// The notes as the feature's outs.
+fn told(notes: Vec<Note>) -> Vec<Out<Command, Edit>> {
+    notes.into_iter().map(Out::Tell).collect()
 }
 
 /// What the machine asks, in order: the feature turns each step into commands for its executor
@@ -1052,6 +1071,8 @@ pub enum Command {
     DialogClosed,
     /// Name a typed or picked executable, answered with [`Event::AppResolved`].
     ResolveApp { text: String, target: AppTarget },
+    /// The range in use of the held device `id` reaches the recorder that runs (FR-027).
+    InputRange { id: String, range: capture::Range },
 }
 
 /// What the footer, the dock and the recording bubble show (FR-003, FR-034).
@@ -1108,7 +1129,7 @@ pub enum Phase {
 
 /// What the recording publishes: where it is, its footer values, whether the app may quit, the
 /// encoder table and the window picked in this run (read by `App` until the live moves: the
-/// screens-on rule, the tray, the live's encoder, the `[record]` line, Start's source).
+/// screens-on rule, the tray, the live's encoder, the `[record]` line).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Published {
     pub phase: Phase,
@@ -1171,7 +1192,7 @@ pub struct Recording {
     panel: panel::Panel,
 }
 
-/// A machine's step that runs only once `App` let the recording's sources go: the taps push
+/// A machine's step that runs only once the recording's sources were let go: the taps push
 /// nothing after the end of stream, and nothing into a recorder dropped.
 fn after_release(step: &Step) -> bool {
     matches!(
@@ -1209,7 +1230,7 @@ impl Recording {
         outs
     }
 
-    /// `App` let the sources go: the step that waited for it runs, then the rest in order.
+    /// The sources were let go: the step that waited for it runs, then the rest in order.
     fn released(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         if !self.releasing {
             return if self.exiting {
@@ -1326,6 +1347,186 @@ impl Recording {
         self.steps(steps, ctx)
     }
 
+    /// What the system and the hubs must show for `event`, read as it is handled (in
+    /// `features::Bound::handle`): for a Start, the hotkey and a screen ready, the choice of the
+    /// source; `Some(window)`: the open windows are listed too, a window being picked.
+    pub fn wants_found(&self, event: &Event) -> Option<bool> {
+        matches!(
+            event,
+            Event::StartAsked | Event::KeyPressed | Event::HeldScreen(ScreenChange::Ready)
+        )
+        .then_some(self.panel.window.is_some())
+    }
+
+    /// The recording settings with the Audio list in effect: while a window is chosen, its own
+    /// list (FR-018a).
+    fn in_effect(&self, ctx: &Ctx) -> Box<settings::Recording> {
+        Box::new(crate::panels::audio::audio_in_effect(
+            &ctx.settings.recording,
+            self.panel.window_audio.as_ref(),
+        ))
+    }
+
+    /// The machine's steps for `event`.
+    fn machine_event(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let steps = self.machine.handle(event, ctx.now);
+        self.steps(steps, ctx)
+    }
+
+    /// **Start**, the hotkey or a notice's **Try again** (FR-035b): the source chosen and held,
+    /// then the recording measures and plans (data-model.md "Recording"). A source that opens
+    /// comes back with its `Plays` or its `Ready`.
+    fn start(&mut self, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if !self.machine.is_idle() || source::waiting(ctx.facts, Consumer::Recording) {
+            return Vec::new();
+        }
+        let Some(found) = found else {
+            return Vec::new();
+        };
+        let mut notes = Vec::new();
+        let source = match self.choose(found, ctx, &mut notes) {
+            Prepared::Ready(video) => Some(video),
+            Prepared::Waiting => return told(notes),
+            Prepared::None => None,
+        };
+        let mut outs = told(notes);
+        outs.extend(self.begin(source, self.in_effect(ctx)));
+        outs
+    }
+
+    /// The source to record: the chosen kind held for the recording (the other kind held before
+    /// released); `Waiting` while it opens.
+    fn choose(&self, found: &Found, ctx: &Ctx, notes: &mut Vec<Note>) -> Prepared {
+        let (settings, facts) = (ctx.settings, ctx.facts);
+        let portal = settings.recording.source == settings::RecordSource::Screen && found.portal;
+        let choice = video_choice(
+            &settings.recording,
+            &found.screens,
+            self.panel.window,
+            &found.windows,
+            portal,
+        );
+        match choice {
+            None => {
+                log::info!("recording: the chosen window is gone");
+                notes.push(Note::ReleaseSources(Consumer::Recording));
+                Prepared::None
+            }
+            Some(VideoChoice::Device) => {
+                source::release_screen(facts, Consumer::Recording, notes);
+                match source::record_device(settings, facts) {
+                    Some(device) => source::hold_device(facts, Consumer::Recording, device, false, notes),
+                    None => {
+                        source::release_device(facts, Consumer::Recording, notes);
+                        Prepared::None
+                    }
+                }
+            }
+            Some(choice) => {
+                source::release_device(facts, Consumer::Recording, notes);
+                source::prepare_screen(Consumer::Recording, &choice, found, NoToken::ShowTab, ctx, notes)
+            }
+        }
+    }
+
+    /// Start goes on with `source` (None: nothing to record) and the recording `settings` in
+    /// effect: the executor measures the folder.
+    fn begin(&mut self, source: Option<SourceVideo>, settings: Box<settings::Recording>) -> Vec<Out<Command, Edit>> {
+        if !self.machine.is_idle() {
+            return Vec::new();
+        }
+        let setting = settings.folder.clone();
+        self.pending = Some((source, settings));
+        vec![Out::Do(Command::Measure { setting })]
+    }
+
+    /// The Record hotkey (FR-035): starts when nothing records, else stops (or cancels a start,
+    /// also one waiting for its source).
+    fn key_pressed(&mut self, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if source::waiting(ctx.facts, Consumer::Recording) {
+            log::info!("recording: start cancelled while the source opens");
+            return vec![Out::Tell(Note::ReleaseSources(Consumer::Recording))];
+        }
+        if self.machine.is_idle() {
+            return self.start(found, ctx);
+        }
+        self.machine_event(Event::Stop(StopFrom::Hotkey), ctx)
+    }
+
+    /// What changed for the held device: Start goes on once it plays or is refused, the range in
+    /// use goes to the recorder, and a missing or back device shows in the recording's state and
+    /// **View in preview** (FR-013a).
+    fn held_device(&mut self, change: DeviceChange, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        match change {
+            DeviceChange::Plays(playing) => {
+                let settings = self.in_effect(ctx);
+                self.begin(Some(playing.video()), settings)
+            }
+            DeviceChange::Failed => {
+                let mut notes = Vec::new();
+                source::release_device(ctx.facts, Consumer::Recording, &mut notes);
+                let mut outs = told(notes);
+                outs.extend(self.machine_event(Event::Start(Err(Refusal::NoSource)), ctx));
+                outs
+            }
+            DeviceChange::Range(range) => ctx
+                .facts
+                .device_source
+                .get(Consumer::Recording)
+                .map(|held| {
+                    Out::Do(Command::InputRange {
+                        id: held.id.clone(),
+                        range,
+                    })
+                })
+                .into_iter()
+                .collect(),
+            DeviceChange::Missing => self.source_event(Event::SourceMissing, ctx),
+            DeviceChange::Back => self.source_event(Event::SourceBack, ctx),
+        }
+    }
+
+    /// `event` for the machine, then **View in preview** follows the source.
+    fn source_event(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let mut outs = self.machine_event(event, ctx);
+        outs.push(Out::Tell(Note::SourceChanged(Consumer::Recording)));
+        outs
+    }
+
+    /// What changed for the held screen, window or cast: Start goes on once it is ready or is
+    /// refused; a closed window, the sharing's stop or a missing screen ends or holds what runs,
+    /// and what shows in **View in preview** follows (FR-013, FR-013a).
+    fn held_screen(&mut self, change: ScreenChange, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if ctx.facts.screen_source.get(Consumer::Recording).is_none() {
+            return Vec::new();
+        }
+        let mut notes = Vec::new();
+        match change {
+            ScreenChange::Ready => self.start(found, ctx),
+            ScreenChange::Failed => {
+                source::release_screen(ctx.facts, Consumer::Recording, &mut notes);
+                let mut outs = told(notes);
+                outs.extend(self.machine_event(Event::Start(Err(Refusal::NoSource)), ctx));
+                outs
+            }
+            ScreenChange::Cancelled => {
+                source::release_screen(ctx.facts, Consumer::Recording, &mut notes);
+                told(notes)
+            }
+            ScreenChange::Closed | ScreenChange::Stopped | ScreenChange::Missing if self.machine.is_idle() => {
+                source::release_screen(ctx.facts, Consumer::Recording, &mut notes);
+                told(notes)
+            }
+            ScreenChange::Closed => self.machine_event(Event::WindowClosed, ctx),
+            ScreenChange::Stopped => self.machine_event(Event::SharingStopped, ctx),
+            ScreenChange::Missing => self.source_event(Event::SourceMissing, ctx),
+            ScreenChange::Back if self.machine.is_recording() => self.source_event(Event::SourceBack, ctx),
+            ScreenChange::Back | ScreenChange::Minimized(_) | ScreenChange::Reopened => {
+                vec![Out::Tell(Note::SourceChanged(Consumer::Recording))]
+            }
+        }
+    }
+
     /// The footer's next second on the recording's own clock, while it records.
     fn next_status(&self, now: Instant) -> Option<Instant> {
         let State::Recording(run) = &self.machine.state else {
@@ -1337,20 +1538,18 @@ impl Recording {
 }
 
 impl Logic for Recording {
-    type Event = Event;
+    type Event = Input;
     type Command = Command;
     type Edit = Edit;
 
-    fn handle(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+    fn handle(&mut self, input: Input, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let Input { event, found } = input;
+        let found = found.as_deref();
         let outs = match event {
-            Event::Begin { source, settings } => {
-                if !self.machine.is_idle() {
-                    return Vec::new();
-                }
-                let setting = settings.folder.clone();
-                self.pending = Some((source, settings));
-                vec![Out::Do(Command::Measure { setting })]
-            }
+            Event::StartAsked => self.start(found, ctx),
+            Event::KeyPressed => self.key_pressed(found, ctx),
+            Event::HeldDevice(change) => self.held_device(change, ctx),
+            Event::HeldScreen(change) => self.held_screen(change, found, ctx),
             Event::Measured(measures) => self.measured(measures, ctx),
             Event::Recorder { event, .. } => {
                 let event = match event {
@@ -2606,7 +2805,7 @@ mod tests {
             facts: &facts,
             os: crate::core::Os::Windows,
         };
-        recording.handle(event, &ctx)
+        recording.handle(Input { event, found: None }, &ctx)
     }
 
     fn said(outs: &Outs) -> Vec<&'static str> {
@@ -2651,11 +2850,9 @@ mod tests {
         }
     }
 
-    fn begin(source: Option<SourceVideo>) -> Event {
-        Event::Begin {
-            source,
-            settings: Box::default(),
-        }
+    /// Start goes on with `source`, as after its choice.
+    fn begin(recording: &mut Recording, source: Option<SourceVideo>) -> Outs {
+        recording.begin(source, Box::default())
     }
 
     fn recorder(event: RecordEvent) -> Event {
@@ -2666,7 +2863,7 @@ mod tests {
     fn feature_recording(at: Instant) -> Recording {
         let mut recording = Recording::default();
         on(&mut recording, Event::Encoders(table()), at);
-        on(&mut recording, begin(Some(VIDEO)), at);
+        begin(&mut recording, Some(VIDEO));
         on(&mut recording, Event::Measured(measures(&[])), at);
         on(&mut recording, recorder(RecordEvent::Started), at);
         assert!(recording.machine().is_recording());
@@ -2677,7 +2874,7 @@ mod tests {
     fn begin_measures_then_plans_with_a_free_name_and_builds() {
         let at = Instant::now();
         let mut recording = Recording::default();
-        let outs = on(&mut recording, begin(Some(VIDEO)), at);
+        let outs = begin(&mut recording, Some(VIDEO));
         assert!(
             matches!(outs.as_slice(), [Out::Do(Command::Measure { setting })] if setting == settings::DEFAULT_FOLDER)
         );
@@ -2690,7 +2887,7 @@ mod tests {
         ));
         assert!(recording.machine().is_starting());
         // Not idle: another Start measures nothing; measures with no Start under way do nothing.
-        assert!(on(&mut recording, begin(Some(VIDEO)), at).is_empty());
+        assert!(begin(&mut recording, Some(VIDEO)).is_empty());
         assert!(on(&mut recording, Event::Measured(measures(&[])), at).is_empty());
     }
 
@@ -2698,7 +2895,7 @@ mod tests {
     fn a_refused_start_tells_why_once_the_sources_are_let_go() {
         let at = Instant::now();
         let mut recording = Recording::default();
-        on(&mut recording, begin(None), at);
+        begin(&mut recording, None);
         let outs = on(&mut recording, Event::Measured(measures(&[])), at);
         assert_eq!(said(&outs), ["releasing"]);
         assert!(matches!(
@@ -2719,7 +2916,7 @@ mod tests {
     fn the_recorder_s_events_reach_the_machine_and_the_footer_change_is_told() {
         let at = Instant::now();
         let mut recording = Recording::default();
-        on(&mut recording, begin(Some(VIDEO)), at);
+        begin(&mut recording, Some(VIDEO));
         on(&mut recording, Event::Measured(measures(&[])), at);
         let outs = on(&mut recording, recorder(RecordEvent::Started), at);
         assert_eq!(said(&outs), ["sound-start", "close-panel", "show", "began"]);
@@ -2825,19 +3022,12 @@ mod tests {
         assert_eq!(published(&recording).table, [table()[1]]);
         assert_eq!(published(&recording).live_encoder, None);
         // The recording's own: the start fails and the table loses it.
-        on(&mut recording, begin(Some(VIDEO)), at);
+        begin(&mut recording, Some(VIDEO));
         let settings = settings::Recording {
             codec: RecordCodec::Hevc,
             ..Default::default()
         };
-        on(
-            &mut recording,
-            Event::Begin {
-                source: Some(VIDEO),
-                settings: Box::new(settings),
-            },
-            at,
-        );
+        recording.begin(Some(VIDEO), Box::new(settings));
         on(&mut recording, Event::Measured(measures(&[])), at);
         let outs = on(
             &mut recording,
@@ -2886,7 +3076,7 @@ mod tests {
         let at = Instant::now();
         let mut recording = Recording::default();
         assert_eq!(recording.next_wake(), None);
-        on(&mut recording, begin(Some(VIDEO)), at);
+        begin(&mut recording, Some(VIDEO));
         on(&mut recording, Event::Measured(measures(&[])), at);
         assert_eq!(recording.next_wake(), Some(at + START_LIMIT));
         let mut facts = Facts::default();
@@ -2931,7 +3121,7 @@ mod tests {
             facts: &facts,
             os: crate::core::Os::Windows,
         };
-        let outs = recording.handle(event, &ctx);
+        let outs = recording.handle(Input { event, found: None }, &ctx);
         for out in &outs {
             if let Out::Save(edit) = out {
                 edit.apply(settings);
@@ -3221,5 +3411,249 @@ mod tests {
         let device = settings.device("v4l2:1").expect("the device's choices");
         assert_eq!(device.record_mode, "1280x720@60");
         assert_eq!(device.record_range, settings::ColorRange::Full);
+    }
+
+    // The source's choice (code structure T038, 3b).
+
+    /// Hands `event` with `found` to the feature, with `settings` and `facts`.
+    fn on_found(
+        recording: &mut Recording,
+        event: Event,
+        found: Option<&Found>,
+        settings: &settings::Settings,
+        facts: &Facts,
+    ) -> Outs {
+        let ctx = Ctx {
+            now: Instant::now(),
+            wall: std::time::SystemTime::UNIX_EPOCH,
+            settings,
+            facts,
+            os: crate::core::Os::Windows,
+        };
+        let found = found.cloned().map(Box::new);
+        recording.handle(Input { event, found }, &ctx)
+    }
+
+    /// The settings that record `screen`.
+    fn screen_settings(screen: &platform::capture::Screen) -> settings::Settings {
+        let mut settings = settings::Settings::default();
+        settings.recording.source = settings::RecordSource::Screen;
+        settings.recording.screen.clone_from(&screen.path);
+        settings
+    }
+
+    /// `screen` held for the recording, at `stage`.
+    fn screen_held(screen: &platform::capture::Screen, stage: crate::features::screen_source::logic::Stage) -> Facts {
+        use crate::features::screen_source::logic::{Hold, Target};
+        let target = Target::Screen(crate::services::screens::Source::Monitor {
+            path: screen.path.clone(),
+            handle: screen.handle,
+        });
+        let mut hold = Hold::new(
+            target,
+            ShownName::Screen,
+            (1920, 1080, 60),
+            InputMemory::D3d12,
+            (None, None),
+        );
+        hold.stage = stage;
+        let mut facts = Facts::default();
+        facts.screen_source.recording = Some(hold);
+        facts
+    }
+
+    /// The device `id` held for the recording.
+    fn device_held(id: &str) -> Facts {
+        let mut facts = Facts::default();
+        facts.device_source.recording = Some(crate::features::device_source::logic::Hold {
+            id: id.into(),
+            waiting: None,
+            missing: false,
+            native: crate::features::live::logic::Native { height: 1080, fps: 60 },
+        });
+        facts
+    }
+
+    #[test]
+    fn start_holds_the_chosen_screen_and_goes_on_once_it_is_ready() {
+        use crate::features::screen_source::logic::Stage;
+        let screen = screen("27G2G4", 0, 0);
+        let settings = screen_settings(&screen);
+        let found = Found {
+            screens: vec![screen.clone()],
+            ..Found::default()
+        };
+        let mut recording = Recording::default();
+        assert_eq!(recording.wants_found(&Event::StartAsked), Some(false));
+        assert_eq!(recording.wants_found(&Event::Tick), None);
+        // Another kind held before is let go first.
+        let outs = on_found(
+            &mut recording,
+            Event::StartAsked,
+            Some(&found),
+            &settings,
+            &device_held("v4l2:1"),
+        );
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Tell(Note::ReleaseDevice(Consumer::Recording)),
+                Out::Tell(Note::HoldScreen(Consumer::Recording, hold))
+            ] if hold.target.key().is_some() && hold.name == ShownName::Given("27G2G4".into())
+        ));
+        // While it opens, Start waits and the hotkey cancels it.
+        let opening = screen_held(&screen, Stage::Opening(Instant::now()));
+        assert!(on_found(&mut recording, Event::StartAsked, Some(&found), &settings, &opening).is_empty());
+        assert!(matches!(
+            on_found(&mut recording, Event::KeyPressed, Some(&found), &settings, &opening).as_slice(),
+            [Out::Tell(Note::ReleaseSources(Consumer::Recording))]
+        ));
+        // Ready: Start goes on with its video.
+        let ready = screen_held(&screen, Stage::Ready);
+        let change = Event::HeldScreen(ScreenChange::Ready);
+        assert_eq!(recording.wants_found(&change), Some(false));
+        let outs = on_found(&mut recording, change, Some(&found), &settings, &ready);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::Measure { .. })]));
+        // No hold: a change of nobody's source does nothing.
+        let outs = on_found(
+            &mut recording,
+            Event::HeldScreen(ScreenChange::Closed),
+            None,
+            &settings,
+            &Facts::default(),
+        );
+        assert!(outs.is_empty());
+    }
+
+    #[test]
+    fn a_held_screen_that_closes_or_stops_is_let_go_while_idle_and_shown_in_the_view() {
+        use crate::features::screen_source::logic::Stage;
+        let screen = screen("27G2G4", 0, 0);
+        let settings = screen_settings(&screen);
+        let held = screen_held(&screen, Stage::Ready);
+        let mut recording = Recording::default();
+        for change in [ScreenChange::Closed, ScreenChange::Stopped, ScreenChange::Cancelled] {
+            assert!(matches!(
+                on_found(&mut recording, Event::HeldScreen(change), None, &settings, &held).as_slice(),
+                [Out::Tell(Note::ReleaseScreen {
+                    consumer: Consumer::Recording,
+                    hand_back: true
+                })]
+            ));
+        }
+        for change in [
+            ScreenChange::Minimized(true),
+            ScreenChange::Reopened,
+            ScreenChange::Back,
+        ] {
+            assert!(matches!(
+                on_found(&mut recording, Event::HeldScreen(change), None, &settings, &held).as_slice(),
+                [Out::Tell(Note::SourceChanged(Consumer::Recording))]
+            ));
+        }
+        // It cannot be had: let go, then "No source to record" once the sources are let go.
+        let outs = on_found(
+            &mut recording,
+            Event::HeldScreen(ScreenChange::Failed),
+            None,
+            &settings,
+            &held,
+        );
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Tell(Note::ReleaseScreen { .. }),
+                Out::Tell(Note::RecordingReleasing)
+            ]
+        ));
+    }
+
+    #[test]
+    fn a_held_device_starts_when_it_plays_is_refused_when_it_fails_and_gives_its_range() {
+        use crate::features::device_source::logic::Playing;
+        let settings = settings::Settings::default();
+        let held = device_held("v4l2:1");
+        let mut recording = Recording::default();
+        let playing = Playing {
+            mode: capture::Mode {
+                width: 1920,
+                height: 1080,
+                fps: (60, 1),
+                format: capture::mode::Format::Nv12,
+            },
+            format: capture::PixelFormat::Nv12,
+            matrix: capture::Matrix::Bt709,
+            range: capture::Range::Limited,
+        };
+        let plays = Event::HeldDevice(DeviceChange::Plays(Box::new(playing)));
+        assert_eq!(recording.wants_found(&plays), None);
+        assert!(matches!(
+            on_found(&mut recording, plays, None, &settings, &held).as_slice(),
+            [Out::Do(Command::Measure { .. })]
+        ));
+        let mut recording = Recording::default();
+        assert!(matches!(
+            on_found(
+                &mut recording,
+                Event::HeldDevice(DeviceChange::Failed),
+                None,
+                &settings,
+                &held
+            )
+            .as_slice(),
+            [
+                Out::Tell(Note::ReleaseDevice(Consumer::Recording)),
+                Out::Tell(Note::RecordingReleasing)
+            ]
+        ));
+        let range = Event::HeldDevice(DeviceChange::Range(capture::Range::Full));
+        assert!(matches!(
+            on_found(&mut recording, range, None, &settings, &held).as_slice(),
+            [Out::Do(Command::InputRange { id, range: capture::Range::Full })] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            on_found(
+                &mut recording,
+                Event::HeldDevice(DeviceChange::Missing),
+                None,
+                &settings,
+                &held
+            )
+            .last(),
+            Some(Out::Tell(Note::SourceChanged(Consumer::Recording)))
+        ));
+    }
+
+    #[test]
+    fn the_hotkey_stops_a_recording_and_a_gone_window_lets_the_sources_go() {
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        let settings = settings::Settings::default();
+        let outs = on_found(
+            &mut recording,
+            Event::KeyPressed,
+            Some(&Found::default()),
+            &settings,
+            &Facts::default(),
+        );
+        assert_eq!(said(&outs), ["sound-stop", "releasing"]);
+        // The window picked in this run is gone: nothing to record, the sources let go.
+        let mut recording = Recording::default();
+        recording.panel.window = Some(7);
+        assert_eq!(recording.wants_found(&Event::StartAsked), Some(true));
+        let outs = on_found(
+            &mut recording,
+            Event::StartAsked,
+            Some(&Found::default()),
+            &settings,
+            &Facts::default(),
+        );
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Tell(Note::ReleaseSources(Consumer::Recording)),
+                Out::Do(Command::Measure { .. })
+            ]
+        ));
     }
 }

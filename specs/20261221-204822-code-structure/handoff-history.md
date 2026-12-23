@@ -540,3 +540,22 @@ Finished sessions moved out of [handoff.md](handoff.md).
   and the `Lives::lower` resets gone; `App::release_sources(consumer)` hands `route::release` at
   once where a start does not go on. 1463 passed, 11 ignored (1 new router test); clippy clean. No
   app run.
+
+## 2026-12-23: step 10, live, the holds on the features (T038 3b-3, part 1)
+
+- T038 3b, commit 3, part 1 (`b687a72`): the holds on the features. `device_source::Event::Hold`
+  (device, mode, range) is the executor's `Command::Hold`, answered `Held { playing }` (the hub's
+  mode, format and range, none while it opens); `Change::Plays(Box<Playing>)` carries them, told at
+  `Held` when it already plays, else on the session's `Playing`/`Range` (`Event::Session` carries
+  `playing`, read by `App::session_event`); `Playing` and its `video()` moved into the logic;
+  `device_source::io::hold`, `tap`, `untap` private. `screen_source::Event::Hold` is the executor's
+  `Command::Hold` (the hub's acquire, the panel's lent stream, or the token's cast), answered `Held`,
+  which tells `Ready` when the hold gives frames already. The cast service is `cast::Handover`:
+  `lend`/`borrow` (the tab's stream for Start or Go live, put in by `App::prepare_screen` until the
+  choice moves) beside `put`/`take` (handed back). `App`: `hold_device` asks; `prepare_device` and
+  `prepare_live_device` answer `Waiting`; `recording_video_ready`, `live_device_plays` (the lower
+  output and its log) and `live_video_ready` go on with `Plays`' video; `swapped` shared with
+  `swap_sources`; `prepare_screen` lends the tab's stream and asks; a screen's `Ready` still comes
+  back to Start and Go live, which find it held and ready. 1466 passed, 11 ignored (3 new: the
+  device's and the screen's hold, and a router test of a device that plays at once); clippy clean.
+  No app run.

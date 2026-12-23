@@ -10,6 +10,7 @@ pub mod audio;
 pub mod cards;
 pub mod quality;
 pub mod running;
+pub mod source;
 pub mod ui;
 
 use capture::Device;

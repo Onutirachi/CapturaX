@@ -710,3 +710,36 @@ fn the_view_tap_is_made_on_the_held_source_only() {
         })]
     );
 }
+
+#[test]
+fn the_live_s_source_opens_again_through_the_executor_and_waits_for_it() {
+    // An Apply at another size (direct link FR-006): the live asks, the executor opens the session
+    // again and answers `Held`, whose hold waits for the new session.
+    let mut run = Run::new();
+    run.hold(Consumer::Live, screen(), 3);
+    run.ready(Consumer::Live, 3);
+    let mut again = run.held(Consumer::Live).expect("held");
+    assert!(again.reapply((1920, 1080, 60), (Some(720), None), true));
+    again.stage = Stage::Opening(run.now + OPEN_WAIT);
+    let asked = run.handle(Event::Reopen {
+        consumer: Consumer::Live,
+        hold: Box::new(again.clone()),
+    });
+    assert_eq!(
+        asked,
+        [Out::Do(Command::Reopen {
+            consumer: Consumer::Live,
+            hold: Box::new(again.clone()),
+        })]
+    );
+    again.number = 4;
+    assert!(
+        run.handle(Event::Held {
+            consumer: Consumer::Live,
+            hold: Box::new(again),
+        })
+        .is_empty()
+    );
+    let held = run.held(Consumer::Live).expect("held");
+    assert_eq!((held.number, held.video().height, held.waiting()), (4, 720, true));
+}

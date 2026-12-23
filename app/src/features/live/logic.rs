@@ -21,13 +21,14 @@
 //! The Live key is [`Event::GoLive`] from [`GoFrom::Hotkey`] in every state (FR-032): it starts a
 //! live, cancels a start, or stops a live.
 //!
-//! Until the source glue leaves `App`, `App` prepares and releases the live's device and screen
-//! holds it shares with the recording, as for the recording (the sources' features feed the
-//! pipeline, an Apply stops their feeding through the routing table): Go live comes from `App` with the source it prepared ([`Event::Go`]), the pipeline
-//! just built is told as [`Note::PipelineBuilt`], an Apply's source is asked as [`Note::LiveSwap`] and
-//! answered by [`Event::Swapped`], and what must follow the sources' release (the pipeline
-//! dropped) waits for [`Event::Released`] after [`Note::LiveReleasing`], in the machine's
-//! order.
+//! Go live chooses the source ([`crate::panels::source`], with what the system and the hubs show
+//! read as the event is handled, [`Input`]) and asks the source features to hold it, as the
+//! recording does; a source that opens comes back as [`Event::HeldDevice`] or
+//! [`Event::HeldScreen`] (the sources' features feed the pipeline, an Apply stops their feeding
+//! through the routing table). The pipeline just built is told as [`Note::PipelineBuilt`], an
+//! Apply's source is asked as [`Note::LiveSwap`] and chosen again ([`Event::Swap`]), and what
+//! must follow the sources' release (the pipeline dropped) waits for [`Event::Released`] after
+//! [`Note::LiveReleasing`], in the machine's order.
 //!
 //! The Stream panel's decisions are in [`panel`]: its rows, the window picked in this run and its
 //! Audio list, every choice saved at once.
@@ -42,13 +43,16 @@ use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, RecordError, Reco
 
 use super::router;
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
+use crate::features::device_source::logic::Change as DeviceChange;
 use crate::features::inputs::logic::Tapped;
 use crate::features::notices::EventNotice;
-use crate::features::recording::logic::AppTarget;
+use crate::features::recording::logic::{AppTarget, VideoChoice, video_choice};
+use crate::features::screen_source::logic::Change as ScreenChange;
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::DeviceRow;
 use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
 use crate::panels::quality::{QualityRows, QualityUi};
+use crate::panels::source::{self, Found, NoToken, Prepared, Session};
 use crate::services::screens::Consumer;
 
 pub mod panel;
@@ -200,14 +204,26 @@ pub enum Event {
     Quit,
 
     // The feature's own events, around the machine's (code structure T038).
-    /// Go live from `App`, with the source it prepared (None: the chosen one is not available);
-    /// while a live starts or runs, the key's cancel or stop.
+    /// **Go live**, the popover's, the Live key or a notice's **Try again** (FR-019, FR-033): the
+    /// source is chosen now, with the saved choices, and held; a start or a live under way takes
+    /// it as is (the key cancels or stops it).
+    GoAsked(GoFrom),
+    /// **Apply** (FR-006): the machine's [`Event::Apply`] with what is pending and whether the
+    /// chosen source is available.
+    ApplyAsked,
+    /// An Apply asks for the chosen source ([`Note::LiveSwap`]): opened, then [`Event::Swapped`].
+    Swap,
+    /// What changed for the held device (the device source's `HeldDeviceChanged`).
+    HeldDevice(crate::features::device_source::logic::Change),
+    /// What changed for the held screen, window or cast (the screen source's `HeldScreenChanged`).
+    HeldScreen(crate::features::screen_source::logic::Change),
+    /// Go live with the source chosen and ready (None: the chosen one is not available); while a
+    /// live starts or runs, the key's cancel or stop.
     Go {
         from: GoFrom,
         source: Option<Box<Source>>,
     },
-    /// `App` opened the chosen source for an Apply ([`Note::LiveSwap`]): the machine's
-    /// [`Event::SourcesReady`].
+    /// The chosen source for an Apply gives frames: the machine's [`Event::SourcesReady`].
     Swapped(Box<Source>),
     /// The live's sources were let go, or their feeding stopped (an Apply), as
     /// [`Note::LiveReleasing`] asked.
@@ -419,6 +435,43 @@ pub struct Choices {
     pub live: settings::Live,
     pub streamed: Streamed,
     pub native: Native,
+}
+
+/// The choices a live would run with now: the live settings in effect (`window_audio`: the window
+/// picked in this run, `window`, has its own Audio list), what it streams (`portal`: the portal is
+/// there), and what Resolution and FPS start from: the held screen's, else the held device's
+/// (`sessions`: the source hub's).
+pub fn choices_now(
+    settings: &settings::Settings,
+    window: Option<u64>,
+    window_audio: Option<&WindowAudio>,
+    facts: &Facts,
+    portal: bool,
+    sessions: &[Session],
+) -> Choices {
+    let live = panel::live_in_effect(&settings.live, window_audio);
+    let portal = live.source == settings::RecordSource::Screen && portal;
+    let preview = facts
+        .preview
+        .device()
+        .or_else(|| facts.preview.resting_device())
+        .map(|device| device.id.as_str());
+    let native = facts
+        .screen_source
+        .get(Consumer::Live)
+        .map(crate::features::screen_source::logic::Hold::native)
+        .or_else(|| source::live_device_native(facts, sessions))
+        .unwrap_or(Native { height: 0, fps: 0 });
+    Choices {
+        streamed: Streamed::chosen(&live, window, preview, portal),
+        native,
+        live,
+    }
+}
+
+/// The notes as the feature's outs.
+fn told(notes: Vec<Note>) -> Vec<Out<Command, Edit>> {
+    notes.into_iter().map(Out::Tell).collect()
 }
 
 /// The categories with pending changes: Source, Audio, Quality, Access (the panel's order).
@@ -755,7 +808,7 @@ impl Machine {
     }
 }
 
-/// The video a live streams, as `App` prepared it (code structure T038): the held source's size,
+/// The video a live streams, as its choice prepared it (code structure T038): the held source's size,
 /// rate, format and range, the output below it the Quality asks for, and the choices it was
 /// prepared with (the settings in effect, the held cast's pick).
 #[derive(Debug, Clone, PartialEq)]
@@ -765,7 +818,7 @@ pub struct Source {
     pub choices: Choices,
 }
 
-/// What `App` lets go of for the live ([`Note::LiveReleasing`]).
+/// What the routing table lets go of for the live ([`Note::LiveReleasing`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
     /// An Apply: the taps and the video feeding stop, the sources stay held.
@@ -860,6 +913,11 @@ pub enum Command {
         text: String,
         target: AppTarget,
     },
+    /// The range in use of the held device `id` reaches the live's pipeline that runs.
+    InputRange {
+        id: String,
+        range: capture::Range,
+    },
 }
 
 /// What the footer, the dock and the live bubble show (FR-001, FR-004, FR-038).
@@ -900,8 +958,8 @@ impl Apply for Edit {
 
 /// What the live publishes: its machine (where it is, its status, the choices applied), the
 /// sources the running mix holds, whether the app may quit, and the window picked in this run
-/// with its Audio list (read by `App` until the source glue moves: Go live's and Apply's source,
-/// the pending changes, the cards).
+/// with its Audio list (read by `App` until the pending changes move, and
+/// by the cards).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Published {
     pub machine: Machine,
@@ -915,21 +973,24 @@ pub struct Published {
 
 /// A live event with what the sleep check measures as it is handled: `platform::uptime` and the
 /// chunks the server has sent (research R16 "Sleep"; `uptime` counts the time the PC slept, the
-/// event's `Instant` may not).
+/// event's `Instant` may not); and, for a choice of the source, what the system and the hubs show.
 #[derive(Debug)]
 pub struct Input {
     pub event: Event,
     pub uptime: Duration,
     pub chunks: u64,
+    /// What the choice of the source reads of the system and the hubs, for the events that
+    /// choose ([`Live::wants_found`]).
+    pub found: Option<Box<Found>>,
 }
 
 /// The live feature: the machine and what waits around it.
 #[derive(Debug, Default)]
 pub struct Live {
     machine: Machine,
-    /// The source `App` prepared and holds for the live, for the next pipeline.
+    /// The source prepared and held for the live, for the next pipeline.
     source: Option<Box<Source>>,
-    /// `App` holds sources for the live: they are let go once it is idle again.
+    /// Sources are held for the live: they are let go once it is idle again.
     holds: bool,
     /// The port of the last start, for "Port <n> unavailable." (FR-033).
     port: u16,
@@ -964,11 +1025,16 @@ pub struct Live {
     status_at: Option<Instant>,
     /// The machine asked to quit.
     quit: bool,
+    /// The output below the source's, when the Quality asks for one (FR-010): set each time the
+    /// source is ready, before [`Live::prepared`] reads it.
+    lower: Option<Lower>,
+    /// Where the last Go live was asked: a start that waits for its source comes back with it.
+    from: GoFrom,
     /// The Stream panel.
     panel: panel::Panel,
 }
 
-/// The step that waits for `App` to let go of the live's sources first, and what it lets go of:
+/// The step that waits for the routing table to let go of the live's sources first, and what it lets go of:
 /// the taps push nothing after the end of stream, nor into a pipeline dropped.
 fn waits_for(step: &Step) -> Option<Release> {
     match step {
@@ -1013,7 +1079,7 @@ impl Live {
         outs
     }
 
-    /// `App` let the sources go: the step that waited for it runs, then the rest in order.
+    /// The sources were let go: the step that waited for it runs, then the rest in order.
     fn released(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         let Some(release) = self.releasing.take() else {
             return Vec::new();
@@ -1188,9 +1254,15 @@ impl Live {
         matches!(self.machine.state(), State::Ending) && self.stopping == 0 && self.releasing.is_none()
     }
 
-    /// One event: the feature's own, or the machine's.
-    fn event(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+    /// One event: the feature's own, or the machine's; `found`: what the choice of the source
+    /// reads, for the events that choose.
+    fn event(&mut self, event: Event, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         match event {
+            Event::GoAsked(from) => self.go_asked(from, found, ctx),
+            Event::ApplyAsked => found.map(|found| self.apply_asked(found, ctx)).unwrap_or_default(),
+            Event::Swap => found.map(|found| self.swap(found, ctx)).unwrap_or_default(),
+            Event::HeldDevice(change) => self.held_device(change, found, ctx),
+            Event::HeldScreen(change) => self.held_screen(change, found, ctx),
             Event::Go { from, source } => {
                 let available = if self.machine.is_idle() {
                     let available = source.is_some();
@@ -1327,6 +1399,334 @@ impl Live {
         }
     }
 
+    /// What the system and the hubs must show for `event`, read as it is handled (in
+    /// `features::Bound::handle`): for Go live, an Apply, its swap, a device that plays and a
+    /// screen ready, the choice of the source; `Some(window)`: the open windows are listed too, a
+    /// window being picked.
+    pub fn wants_found(&self, event: &Event) -> Option<bool> {
+        matches!(
+            event,
+            Event::GoAsked(_)
+                | Event::ApplyAsked
+                | Event::Swap
+                | Event::HeldDevice(DeviceChange::Plays(_))
+                | Event::HeldScreen(ScreenChange::Ready)
+        )
+        .then_some(self.panel.window.is_some())
+    }
+
+    /// The choices a live would run with now.
+    fn choices(&self, found: &Found, ctx: &Ctx) -> Choices {
+        choices_now(
+            ctx.settings,
+            self.panel.window,
+            self.panel.window_audio.as_ref(),
+            ctx.facts,
+            found.portal,
+            &found.sessions,
+        )
+    }
+
+    /// The source as the pipeline gets it: `video`, the lower output, and the choices it runs with.
+    fn prepared(&self, video: SourceVideo, found: &Found, ctx: &Ctx) -> Box<Source> {
+        let mut choices = self.choices(found, ctx);
+        // What really runs: the held cast's pick.
+        if let Some(token) = ctx
+            .facts
+            .screen_source
+            .get(Consumer::Live)
+            .and_then(|held| held.portal_token())
+        {
+            choices.streamed = Streamed::Portal(token.to_owned());
+        }
+        Box::new(Source {
+            video,
+            lower: self.lower,
+            choices,
+        })
+    }
+
+    /// **Go live**, the Live key or a notice's **Try again** (FR-019, FR-033): the source is chosen
+    /// now, with the saved choices; a start or a live under way takes the event as is (the key
+    /// cancels or stops it). A source that opens for the live (a device, a screen, a window, a cast)
+    /// comes back once it gives frames; meanwhile the Live key cancels and the other buttons are
+    /// ignored.
+    fn go_asked(&mut self, from: GoFrom, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if !self.machine.is_idle() {
+            return self.event(Event::Go { from, source: None }, None, ctx);
+        }
+        if source::waiting(ctx.facts, Consumer::Live) {
+            return if from == GoFrom::Hotkey {
+                self.cancel_wait(ctx)
+            } else {
+                Vec::new()
+            };
+        }
+        let Some(found) = found else {
+            return Vec::new();
+        };
+        self.from = from;
+        let mut notes = Vec::new();
+        let source = match self.choose(found, ctx, &mut notes) {
+            Prepared::Ready(video) => Some(self.prepared(video, found, ctx)),
+            Prepared::Waiting => return told(notes),
+            Prepared::None => None,
+        };
+        let mut outs = told(notes);
+        outs.extend(self.event(Event::Go { from, source }, None, ctx));
+        outs
+    }
+
+    /// The source to stream: the window picked in this run first, else the saved kind
+    /// (`recording::video_choice`, FR-007), held for the live (another kind held before released);
+    /// `Waiting` while it opens.
+    fn choose(&mut self, found: &Found, ctx: &Ctx, notes: &mut Vec<Note>) -> Prepared {
+        let (settings, facts) = (ctx.settings, ctx.facts);
+        match self.video_choice(found, ctx) {
+            None => {
+                log::info!("live: the chosen window is gone");
+                notes.push(Note::ReleaseSources(Consumer::Live));
+                Prepared::None
+            }
+            Some(VideoChoice::Device) => {
+                source::release_screen(facts, Consumer::Live, notes);
+                self.prepare_device(found, ctx, notes)
+            }
+            Some(choice) => {
+                source::release_device(facts, Consumer::Live, notes);
+                // The key or the popover: the panel shows its tab, where Choose asks (FR-032,
+                // FR-034); else nothing is chosen yet: the notice's Choose source opens the panel.
+                let no_token = if self.machine.is_idle() && self.from != GoFrom::Panel {
+                    NoToken::ShowTab
+                } else {
+                    NoToken::Nothing
+                };
+                let prepared = source::prepare_screen(Consumer::Live, &choice, found, no_token, ctx, notes);
+                if let Prepared::Ready(video) = &prepared {
+                    // The session's size and rate are the live's Native (research R10, R12).
+                    self.lower = lower_video(video, settings.live.resolution, settings.live.fps);
+                    log::info!(
+                        "live: {} in {}x{}@{}, out {:?}",
+                        facts
+                            .screen_source
+                            .get(Consumer::Live)
+                            .map_or("device", |held| held.target.kind()),
+                        video.width,
+                        video.height,
+                        video.fps,
+                        self.lower
+                    );
+                }
+                prepared
+            }
+        }
+    }
+
+    /// The live's video source as chosen now.
+    fn video_choice(&self, found: &Found, ctx: &Ctx) -> Option<VideoChoice> {
+        let live = &ctx.settings.live;
+        let portal = live.source == settings::RecordSource::Screen && found.portal;
+        video_choice(live, &found.screens, self.panel.window, &found.windows, portal)
+    }
+
+    /// The device held for the live; its size, rate, format and range in use come with `Plays`,
+    /// the lower output with them. Held by the live alone in another mode, it opens again: an
+    /// Apply changed the Resolution or the FPS.
+    fn prepare_device(&self, found: &Found, ctx: &Ctx, notes: &mut Vec<Note>) -> Prepared {
+        let facts = ctx.facts;
+        let Some((device, mode, range)) = source::live_device(ctx.settings, facts, found) else {
+            source::release_device(facts, Consumer::Live, notes);
+            return Prepared::None;
+        };
+        let again = facts
+            .device_source
+            .get(Consumer::Live)
+            .is_some_and(|held| held.id == device.id)
+            && found.live_alone(&device.id)
+            && found.opened_in(&device.id).is_some_and(|(open, _)| open != mode);
+        if again {
+            log::info!("live: {} opens again in {}", device.id, mode.text());
+            notes.push(Note::ReleaseDevice(Consumer::Live));
+        }
+        source::hold_device(facts, Consumer::Live, (device, mode, range), again, notes)
+    }
+
+    /// **Apply** (FR-006): the live restarts with the saved choices, its server, its router
+    /// openings and its time kept. Nothing pending: nothing happens; the chosen source not
+    /// available: a notice, the live goes on.
+    fn apply_asked(&mut self, found: &Found, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let changed = self.machine.pending(&self.choices(found, ctx)).contains(&true);
+        let source = self.source_available(found, ctx);
+        log::info!("live: apply (changed {changed}, source available {source})");
+        self.machine_event(Event::Apply { changed, source }, ctx)
+    }
+
+    /// Whether the chosen source can be opened for an Apply: not a closed window, nor a device or
+    /// a screen that is unplugged (its last frame went with the old pipeline).
+    fn source_available(&self, found: &Found, ctx: &Ctx) -> bool {
+        let (settings, facts) = (ctx.settings, ctx.facts);
+        if self.panel.window.is_none()
+            && settings.live.source == settings::RecordSource::Screen
+            && found.screen_missing
+            && self.machine.streams_screen(&settings.live.screen)
+        {
+            return false;
+        }
+        match self.video_choice(found, ctx) {
+            None => false,
+            Some(VideoChoice::Device) => source::live_device(settings, facts, found).is_some_and(|(device, _, _)| {
+                let held = facts.device_source.get(Consumer::Live);
+                !held.is_some_and(|held| held.missing && held.id == device.id)
+            }),
+            Some(VideoChoice::Portal) => {
+                !settings.live.portal_token.is_empty() || facts.source_tabs.get(crate::panels::Panel::Stream).open
+            }
+            Some(VideoChoice::Screen(_) | VideoChoice::Window(_)) => true,
+        }
+    }
+
+    /// An Apply's swap (`SwapSources`): the sources not used any more released and the chosen one
+    /// opened; it comes back as `Plays` or `Ready` while it opens.
+    fn swap(&mut self, found: &Found, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let mut notes = Vec::new();
+        let prepared = self.choose(found, ctx, &mut notes);
+        let mut outs = told(notes);
+        match prepared {
+            Prepared::Ready(video) => outs.extend(self.swapped(video, found, ctx)),
+            Prepared::Waiting => {}
+            Prepared::None => {
+                outs.extend(self.event(Event::SourceError("the chosen source is gone".into()), None, ctx))
+            }
+        }
+        outs
+    }
+
+    /// The Apply's new source gives `video`: **View in preview** follows, then the machine's
+    /// `SourcesReady`.
+    fn swapped(&mut self, video: SourceVideo, found: &Found, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let source = self.prepared(video, found, ctx);
+        let mut outs = vec![Out::Tell(Note::LiveSwapped)];
+        outs.extend(self.event(Event::Swapped(source), None, ctx));
+        outs
+    }
+
+    /// The live's source gives `video`: Go live goes on (with no source when a start is no longer
+    /// idle), or the Apply.
+    fn video_ready(&mut self, video: SourceVideo, found: &Found, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if self.machine.is_live() {
+            return self.swapped(video, found, ctx);
+        }
+        let source = self.machine.is_idle().then(|| self.prepared(video, found, ctx));
+        self.event(
+            Event::Go {
+                from: self.from,
+                source,
+            },
+            None,
+            ctx,
+        )
+    }
+
+    /// The Live key while the source opens, or the portal's picker closed: the start is cancelled,
+    /// without a notice (FR-032). During an Apply only the picker comes here: nothing is shared any
+    /// more, the live ends.
+    fn cancel_wait(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if self.machine.is_live() {
+            return self.machine_event(Event::SharingStopped, ctx);
+        }
+        log::info!("live: start cancelled while the source opens");
+        vec![Out::Tell(Note::ReleaseSources(Consumer::Live))]
+    }
+
+    /// The wait for the source ran out, or it failed to open: Go live is refused with "No source
+    /// to stream" (FR-033); an Apply ends the live (FR-006).
+    fn not_playing(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if self.machine.is_live() {
+            return self.event(Event::SourceError("the chosen source did not open".into()), None, ctx);
+        }
+        let mut outs = vec![Out::Tell(Note::ReleaseSources(Consumer::Live))];
+        outs.extend(self.event(
+            Event::Go {
+                from: self.from,
+                source: None,
+            },
+            None,
+            ctx,
+        ));
+        outs
+    }
+
+    /// What changed for the held device: Go live or the Apply goes on once it plays, with the
+    /// lower output when the live's Resolution or FPS asks for one (FR-010), or is refused; the
+    /// range in use goes to the pipeline; a missing or back device shows in **View in preview**.
+    fn held_device(&mut self, change: DeviceChange, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        match change {
+            DeviceChange::Plays(playing) => {
+                let Some(found) = found else {
+                    return Vec::new();
+                };
+                let live = &ctx.settings.live;
+                self.lower = lower_output(&playing.mode, live.resolution, live.fps);
+                log::info!(
+                    "live: {} in {}, out {:?}",
+                    ctx.facts
+                        .device_source
+                        .get(Consumer::Live)
+                        .map_or("", |held| held.id.as_str()),
+                    playing.mode.text(),
+                    self.lower
+                );
+                self.video_ready(playing.video(), found, ctx)
+            }
+            DeviceChange::Failed => self.not_playing(ctx),
+            DeviceChange::Range(range) => ctx
+                .facts
+                .device_source
+                .get(Consumer::Live)
+                .map(|held| {
+                    Out::Do(Command::InputRange {
+                        id: held.id.clone(),
+                        range,
+                    })
+                })
+                .into_iter()
+                .collect(),
+            DeviceChange::Missing | DeviceChange::Back => vec![Out::Tell(Note::SourceChanged(Consumer::Live))],
+        }
+    }
+
+    /// What changed for the held screen, window or cast: Go live or the Apply goes on once it is
+    /// ready or is refused; a closed window or the sharing's stop ends the live, a minimized window
+    /// reaches its pages, and what shows in **View in preview** follows (FR-007).
+    fn held_screen(&mut self, change: ScreenChange, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if ctx.facts.screen_source.get(Consumer::Live).is_none() {
+            return Vec::new();
+        }
+        match change {
+            ScreenChange::Ready if self.machine.is_live() => {
+                found.map(|found| self.swap(found, ctx)).unwrap_or_default()
+            }
+            ScreenChange::Ready => self.go_asked(self.from, found, ctx),
+            ScreenChange::Failed => self.not_playing(ctx),
+            ScreenChange::Cancelled => self.cancel_wait(ctx),
+            ScreenChange::Closed | ScreenChange::Stopped | ScreenChange::Missing if self.machine.is_idle() => {
+                let mut notes = Vec::new();
+                source::release_screen(ctx.facts, Consumer::Live, &mut notes);
+                told(notes)
+            }
+            ScreenChange::Closed => self.machine_event(Event::WindowClosed, ctx),
+            ScreenChange::Stopped => self.machine_event(Event::SharingStopped, ctx),
+            ScreenChange::Minimized(minimized) => {
+                let mut outs = self.event(Event::Minimized(minimized), None, ctx);
+                outs.push(Out::Tell(Note::SourceChanged(Consumer::Live)));
+                outs
+            }
+            ScreenChange::Missing | ScreenChange::Back | ScreenChange::Reopened => {
+                vec![Out::Tell(Note::SourceChanged(Consumer::Live))]
+            }
+        }
+    }
+
     /// The footer's next second on the live's own clock while live; every second while it starts or
     /// ends, so a sleep is noticed.
     fn next_status(&self, now: Instant) -> Option<Instant> {
@@ -1347,9 +1747,14 @@ impl Logic for Live {
     type Edit = Edit;
 
     /// The event, after a sleep of the PC since the last one; then `Ended` once the end is done;
-    /// then, back to idle with nothing built, the sources `App` held are let go.
+    /// then, back to idle with nothing built, the sources held are let go.
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
-        let Input { event, uptime, chunks } = input;
+        let Input {
+            event,
+            uptime,
+            chunks,
+            found,
+        } = input;
         let seen = (uptime, chunks);
         let before = std::mem::replace(&mut self.seen, seen);
         let (gap, chunks) = (seen.0.saturating_sub(before.0), seen.1.saturating_sub(before.1));
@@ -1360,7 +1765,7 @@ impl Logic for Live {
         self.later.push_back(event);
         let mut outs = Vec::new();
         while let Some(event) = self.later.pop_front() {
-            outs.extend(self.event(event, ctx));
+            outs.extend(self.event(event, found.as_deref(), ctx));
             if self.later.is_empty() && self.settled() {
                 self.later.push_back(Event::Ended);
             }
@@ -2634,7 +3039,15 @@ mod tests {
             facts: &facts,
             os: crate::core::Os::Windows,
         };
-        live.handle(Input { event, uptime, chunks }, &ctx)
+        live.handle(
+            Input {
+                event,
+                uptime,
+                chunks,
+                found: None,
+            },
+            &ctx,
+        )
     }
 
     /// An event with no time slept.
@@ -2955,6 +3368,7 @@ mod tests {
             event: Event::Bound(Ok(())),
             uptime: Duration::ZERO,
             chunks: 0,
+            found: None,
         };
         let outs = live.handle(input, &ctx);
         assert_eq!(said(&outs), ["bound", "build", "built", "router-started"]);
@@ -3061,6 +3475,7 @@ mod tests {
             event,
             uptime: Duration::ZERO,
             chunks: 0,
+            found: None,
         };
         let outs = live.handle(input, &ctx);
         for out in &outs {
@@ -3353,5 +3768,217 @@ mod tests {
         }];
         Edit::KnownApps(apps.clone()).apply(&mut settings);
         assert_eq!(settings.recording.apps, apps);
+    }
+
+    // The source's choice (code structure T038, 3b).
+
+    /// Hands `event` with `found` to the feature, with `settings` and `facts` (the encoder set).
+    fn on_found(
+        live: &mut Live,
+        event: Event,
+        found: Option<&Found>,
+        settings: &settings::Settings,
+        facts: &Facts,
+    ) -> Outs {
+        use record::encoders::{Codec, Vendor};
+        let mut facts = facts.clone();
+        facts.recording.live_encoder = Some(Encoder {
+            codec: Codec::H264,
+            element: "x264enc",
+            vendor: Vendor::Software,
+        });
+        let ctx = Ctx {
+            now: Instant::now(),
+            wall: std::time::SystemTime::UNIX_EPOCH,
+            settings,
+            facts: &facts,
+            os: crate::core::Os::Windows,
+        };
+        let input = Input {
+            event,
+            uptime: Duration::ZERO,
+            chunks: 0,
+            found: found.cloned().map(Box::new),
+        };
+        live.handle(input, &ctx)
+    }
+
+    fn listed_screen() -> platform::capture::Screen {
+        platform::capture::Screen {
+            path: "screen-1".into(),
+            model: "27G2G4".into(),
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            handle: 1,
+        }
+    }
+
+    /// The settings that stream the listed screen, at `resolution`.
+    fn screen_settings(resolution: Option<u32>) -> settings::Settings {
+        let mut settings = settings::Settings::default();
+        settings.live.source = settings::RecordSource::Screen;
+        settings.live.screen = listed_screen().path;
+        settings.live.resolution = resolution;
+        settings
+    }
+
+    fn screen_found() -> Found {
+        Found {
+            screens: vec![listed_screen()],
+            screen_alone: true,
+            ..Found::default()
+        }
+    }
+
+    /// The listed screen held for the live at `stage`.
+    fn screen_held(stage: crate::features::screen_source::logic::Stage) -> Facts {
+        use crate::features::screen_source::logic::{Hold, Target};
+        let target = Target::Screen(crate::services::screens::Source::Monitor {
+            path: listed_screen().path,
+            handle: 1,
+        });
+        let mut hold = Hold::new(
+            target,
+            crate::features::recording::logic::ShownName::Screen,
+            (1920, 1080, 60),
+            record::pipeline::InputMemory::D3d12,
+            (None, None),
+        );
+        hold.stage = stage;
+        let mut facts = Facts::default();
+        facts.screen_source.live = Some(hold);
+        facts
+    }
+
+    #[test]
+    fn go_live_holds_the_chosen_screen_and_starts_once_it_is_ready() {
+        use crate::features::screen_source::logic::Stage;
+        let settings = screen_settings(None);
+        let found = screen_found();
+        let mut live = Live::default();
+        let go = Event::GoAsked(GoFrom::Popover);
+        assert_eq!(live.wants_found(&go), Some(false));
+        let outs = on_found(&mut live, go, Some(&found), &settings, &Facts::default());
+        assert!(matches!(
+            outs.as_slice(),
+            [Out::Tell(Note::HoldScreen(Consumer::Live, hold))] if hold.target.key().is_some()
+        ));
+        // While it opens, the panel's Go live does nothing and the key cancels.
+        let opening = screen_held(Stage::Opening(Instant::now()));
+        let go = Event::GoAsked(GoFrom::Panel);
+        assert!(on_found(&mut live, go, Some(&found), &settings, &opening).is_empty());
+        let key = Event::GoAsked(GoFrom::Hotkey);
+        assert!(matches!(
+            on_found(&mut live, key, Some(&found), &settings, &opening).as_slice(),
+            [Out::Tell(Note::ReleaseSources(Consumer::Live))]
+        ));
+        // Ready: Go live goes on from where it was asked.
+        let ready = Event::HeldScreen(ScreenChange::Ready);
+        assert_eq!(live.wants_found(&ready), Some(false));
+        let outs = on_found(&mut live, ready, Some(&found), &settings, &screen_held(Stage::Ready));
+        assert_eq!(said(&outs), ["starting", "start-server", "show", "shown"]);
+    }
+
+    #[test]
+    fn a_device_that_plays_starts_the_live_at_the_lower_output_and_one_that_fails_refuses() {
+        use crate::features::device_source::logic::{Hold, Playing};
+        let mut settings = settings::Settings::default();
+        settings.live.resolution = Some(720);
+        let mut facts = Facts::default();
+        facts.device_source.live = Some(Hold {
+            id: "v4l2:card".into(),
+            waiting: None,
+            missing: false,
+            native: Native { height: 1080, fps: 60 },
+        });
+        let playing = Playing {
+            mode: capture::Mode {
+                width: 1920,
+                height: 1080,
+                fps: (60, 1),
+                format: capture::mode::Format::Nv12,
+            },
+            format: capture::PixelFormat::Nv12,
+            matrix: capture::Matrix::Bt709,
+            range: capture::Range::Limited,
+        };
+        let mut live = Live::default();
+        let plays = Event::HeldDevice(DeviceChange::Plays(Box::new(playing)));
+        assert_eq!(live.wants_found(&plays), Some(false));
+        let found = Found::default();
+        let outs = on_found(&mut live, plays, Some(&found), &settings, &facts);
+        assert_eq!(said(&outs), ["starting", "start-server", "show", "shown"]);
+        assert_eq!(
+            live.source.as_ref().and_then(|source| source.lower),
+            Some(Lower {
+                width: 1280,
+                height: 720,
+                fps: 60
+            })
+        );
+        // Failed while idle: the sources go, Go live is refused.
+        let mut live = Live::default();
+        let failed = Event::HeldDevice(DeviceChange::Failed);
+        assert_eq!(
+            said(&on_found(&mut live, failed, None, &settings, &facts)),
+            ["other", "refused"]
+        );
+        let range = Event::HeldDevice(DeviceChange::Range(capture::Range::Full));
+        assert!(matches!(
+            on_found(&mut live, range, None, &settings, &facts).as_slice(),
+            [Out::Do(Command::InputRange { id, .. })] if id == "v4l2:card"
+        ));
+        let back = Event::HeldDevice(DeviceChange::Back);
+        assert!(matches!(
+            on_found(&mut live, back, None, &settings, &facts).as_slice(),
+            [Out::Tell(Note::SourceChanged(Consumer::Live))]
+        ));
+    }
+
+    #[test]
+    fn apply_swaps_to_the_chosen_screen_and_opens_it_again_at_a_new_size() {
+        use crate::features::screen_source::logic::Stage;
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let found = screen_found();
+        // The saved screen is another source than the device applied: Apply restarts.
+        let settings = screen_settings(None);
+        let outs = on_found(&mut live, Event::ApplyAsked, Some(&found), &settings, &Facts::default());
+        assert_eq!(said(&outs), ["restart", "stop-feeding"]);
+        assert_eq!(
+            said(&on(&mut live, Event::Released, at)),
+            ["drop", "swap", "show", "shown"]
+        );
+        // The swap: the screen held and ready swaps at once, **View in preview** following.
+        let ready = screen_held(Stage::Ready);
+        let outs = on_found(&mut live, Event::Swap, Some(&found), &settings, &ready);
+        assert_eq!(said(&outs), ["other", "build", "built"]);
+        assert!(matches!(outs[0], Out::Tell(Note::LiveSwapped)));
+        // Held at another Resolution: opened again, the swap waiting for it.
+        let settings = screen_settings(Some(720));
+        let outs = on_found(&mut live, Event::Swap, Some(&found), &settings, &ready);
+        assert!(matches!(
+            outs.as_slice(),
+            [Out::Tell(Note::ReopenScreen(Consumer::Live, hold))]
+                if hold.video().height == 720 && matches!(hold.stage, Stage::Opening(_))
+        ));
+        // A closed window ends the live; a minimized one reaches the pages and the view.
+        let outs = on_found(
+            &mut live,
+            Event::HeldScreen(ScreenChange::Minimized(true)),
+            None,
+            &settings,
+            &ready,
+        );
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Do(Command::SetMinimized(true)),
+                Out::Tell(Note::SourceChanged(Consumer::Live))
+            ]
+        ));
     }
 }

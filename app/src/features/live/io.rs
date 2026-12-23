@@ -187,6 +187,12 @@ impl Io {
             }
             Command::DialogClosed => shared.apps.dialog_closed(),
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
+            Command::InputRange { id, range } => {
+                if let Some(running) = shared.pipelines.get(Consumer::Live) {
+                    log::info!("live: {id} range in use {range:?}");
+                    running.recorder().set_input_range(range);
+                }
+            }
             // Whatever still runs is stopped in place (the server within 1 s, the router openings
             // within 2 s).
             Command::SetMinimized(minimized) => self.set_minimized(minimized),

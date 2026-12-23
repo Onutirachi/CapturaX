@@ -200,6 +200,16 @@ impl Io {
                 self.portal(panel).image = ui::image(&rgba);
             }
             Command::ClearCastImage(panel) => self.portal(panel).image = slint::Image::default(),
+            Command::Lend(panel) => {
+                if let Some(open) = self.take(panel) {
+                    shared.casts.lend(panel, open);
+                }
+            }
+            Command::Discard(panel) => {
+                if let Some(open) = shared.casts.take(panel) {
+                    open.close();
+                }
+            }
             Command::TakeBack(panel) => {
                 if let Some(open) = shared.casts.take(panel) {
                     return vec![Event::HandedBack(panel, self.hand_back(panel, open))];
@@ -387,7 +397,7 @@ impl Io {
 
     /// Start or Go live takes the panel's stream: no second portal session, no picker. The card's
     /// image session closes.
-    pub fn take(&mut self, panel: Panel) -> Option<OpenCast> {
+    fn take(&mut self, panel: Panel) -> Option<OpenCast> {
         let portal = self.portal(panel);
         portal.close_shot();
         let open = portal.open.take()?;

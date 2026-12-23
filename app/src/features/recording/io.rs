@@ -163,6 +163,12 @@ impl Io {
             }
             Command::DialogClosed => shared.apps.dialog_closed(),
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
+            Command::InputRange { id, range } => {
+                if let Some(running) = shared.pipelines.get(Consumer::Recording) {
+                    log::info!("recording: {id} range in use {range:?}");
+                    running.recorder().set_input_range(range);
+                }
+            }
             Command::Exit => {
                 if shared.pipelines.get(Consumer::Recording).is_some() {
                     log::warn!("recording: quit before the file was finished; it keeps what was written");
