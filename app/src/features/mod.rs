@@ -138,11 +138,12 @@ impl All {
     /// The features as the app starts, the interface just created; `tray_available`: the system
     /// has a tray; `screenshot_every`: `--screenshot-every`; `preview_hidden`:
     /// the user hid the preview before; `audio`: the app plays sound (not `--no-audio`, not the
-    /// test video); `stats`: `--stats`.
+    /// test video); `stats`: `--stats`; `test_video`: `--test-video` plays.
     pub fn new(
         ui: &Ui,
         tray_available: bool,
         screenshot_every: Option<Duration>,
+        test_video: bool,
         preview_hidden: bool,
         audio: bool,
         stats: bool,
@@ -167,7 +168,7 @@ impl All {
             live_io: live::Io::default(),
             notices: notices::Notices::default(),
             notices_io: notices::Io,
-            power: power::Power::default(),
+            power: power::Power::new(Instant::now()),
             power_io: power::Io::default(),
             preview: preview::Preview::new(preview_hidden, Instant::now()),
             preview_io: preview::Io::default(),
@@ -177,7 +178,7 @@ impl All {
             recording_io: recording::Io::default(),
             screen_source: screen_source::ScreenSource::default(),
             screen_source_io: screen_source::Io::default(),
-            screenshot: screenshot::Screenshot::new(screenshot_every, Instant::now()),
+            screenshot: screenshot::Screenshot::new(screenshot_every, Instant::now(), test_video),
             screenshot_io: screenshot::Io::default(),
             settings_panel: settings_panel::SettingsPanel::default(),
             settings_panel_io: settings_panel::Io,
@@ -215,6 +216,7 @@ impl All {
             recording: self.recording.next_wake(),
             live: self.live.next_wake(),
             access: self.access.next_wake(),
+            power: self.power.next_wake(),
         }
     }
 
@@ -382,13 +384,12 @@ impl Features for Bound<'_> {
                 |command| all.notices_io.run(command, shared),
                 Msg::Notices,
             ),
-            Msg::Power(event) => turn.step(
-                &mut all.power,
-                event,
-                ctx,
-                |command| all.power_io.run(command, shared),
-                Msg::Power,
-            ),
+            // Whether the window is in sight, read as the event is handled.
+            Msg::Power(event) => {
+                let window_shown = shared.window.is_some_and(|w| window::ui::on_screen(w));
+                let outs = all.power.handle(power::logic::Input { event, window_shown }, ctx);
+                turn.perform(outs, |command| all.power_io.run(command, shared), Msg::Power);
+            }
             // The camera access a decision reads, measured as the event is handled.
             Msg::Preview(event) => {
                 let input = preview::Input {

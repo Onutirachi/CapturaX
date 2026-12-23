@@ -19,7 +19,7 @@ use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
 use crate::features::hotkeys;
 use crate::features::notices::logic::{Notice, NoticeAction};
-use crate::features::preview::{self, logic::PreviewState};
+use crate::features::preview;
 use crate::features::recording::logic as recording;
 use crate::features::window::{self, logic::Action, logic::Showing};
 use crate::features::{backdrop, bubbles, preview_audio, view};
@@ -41,38 +41,19 @@ pub const EXIT_NO_RENDERER: i32 = 2;
 /// Exit code when `--test-video` cannot play: GStreamer or `videotestsrc` is missing.
 pub const EXIT_NO_TEST_VIDEO: i32 = 69;
 
-/// The main loop's tick: the recording's and the live's footers, the screens-on rule and the
-/// microphone access check, until they move.
-const TICK: Duration = Duration::from_secs(1);
-
 /// Events reaching the main thread from the UI's callbacks, the platform layer and the capture
 /// crate's threads.
 #[derive(Debug, Clone)]
 pub enum UserEvent {
-    /// The window came on screen, or may have (window): the screens-on rule reads it again.
-    WindowShown,
-    /// The window was hidden in the tray (window): the preview lets its device go.
-    WindowHidden,
-    /// The window was destroyed to hide it (window, research R11): the screens-on rule reads it.
-    WindowGone,
     /// The interface language changed (appearance): its texts handed out by Rust are read again.
     LanguageChanged,
-    /// The right dock's screenshot button (screenshot FR-011).
-    Screenshot,
     /// An event notice's button (device FR-027, screenshot FR-008), in the app's balloon or on a
     /// system notification (`system`), which also brings the window back: the action's tag
     /// ([`NoticeAction`]).
     NoticeAction { tag: String, system: bool },
-    /// The view showed the video area's state message: the screens-on rule follows (until the
-    /// power moves).
-    StateShown,
     /// What the preview audio publishes changed: the Stream panel's Audio list follows (until the
     /// live's panel moves).
     PreviewAudioChanged,
-    /// `--screenshot-every`'s time came, until the preview moves.
-    ScreenshotDue,
-    /// A hotkey's action (screenshot FR-012), until the features it runs move.
-    HotkeyPressed(hotkeys::Action),
     /// The app watcher's list while the Record or the Stream panel is open (recording FR-017,
     /// FR-020).
     RecordApps(Vec<platform::apps::App>),
@@ -114,8 +95,6 @@ pub struct App {
     video_started: bool,
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
-    /// The next tick.
-    tick_at: Instant,
     /// The capture sessions, shared by the preview, the recording and the live (recording research
     /// R1); lent to the executors through `features::Shared`.
     sources: crate::services::sources::Hub<crate::services::sources::Sessions>,
@@ -158,6 +137,7 @@ impl App {
             &ui,
             tray_available,
             options.screenshot_every,
+            options.test_video.is_some(),
             preview_hidden,
             options.audio(),
             options.stats,
@@ -171,8 +151,11 @@ impl App {
         ui.app.on_dismiss_notice(move || {
             let _ = on.send_event(features::notices::Event::Dismiss);
         });
-        let on = send.clone();
-        ui.app.on_screenshot(move || on(UserEvent::Screenshot));
+        let on = sender.clone();
+        ui.app.on_screenshot(move || {
+            log::info!("screenshot: dock button");
+            let _ = on.send_event(features::screenshot::Event::Take);
+        });
         let on = send.clone();
         ui.app.on_event_notice_action(move |tag| {
             on(UserEvent::NoticeAction {
@@ -222,7 +205,6 @@ impl App {
             inbox,
             video_started: false,
             test_video: None,
-            tick_at: Instant::now(),
             screens: crate::services::screens::Hub::new(features::screen_source::io::ScreenSessions::new(
                 sender.clone(),
                 sources.numbers(),
@@ -247,34 +229,6 @@ impl App {
         self.router.queue(features::tray::Event::Activity(activity).into());
     }
 
-    /// The main loop's tick: the screens-on rule. The other features have their own wakes.
-    fn tick(&mut self, now: Instant) {
-        self.tick_at = now + TICK;
-        self.update_power();
-    }
-
-    /// Tells the screens-on rule what the app shows and runs now (device preview FR-035, hardening
-    /// FR-011): the window in sight, the preview playing, what the video area shows (a viewed
-    /// recording's or live's device included, not a screen or window, which is this PC's own), a
-    /// recording, a live.
-    fn update_power(&mut self) {
-        let window_shown = self.window.as_ref().is_some_and(|w| window::ui::on_screen(w));
-        let preview = &self.router.facts().preview;
-        let playing = preview.state() == PreviewState::Playing;
-        let preview_plays = playing && !preview.hidden() && !preview.preview_hidden();
-        let seen = features::power::Seen {
-            window_shown,
-            preview_plays,
-            shown_plays: match self.viewing() {
-                Some(_) => self.router.facts().view.device_plays,
-                None => playing,
-            },
-            recording: self.recording().is_recording(),
-            live: self.live().machine.is_live(),
-        };
-        self.router.queue(features::power::Event::Seen(seen).into());
-    }
-
     /// What follows the preview's device outside the preview, after each event it handled: the
     /// Audio menu (the open video device, or while hidden the one showing would open, preview
     /// extras FR-010a), the Record and Stream panels' rows, and **View in preview**, which hides
@@ -297,51 +251,6 @@ impl App {
         self.live_event(features::live::Event::MenusReset);
         self.live_event(features::live::Event::Show(features::live::logic::Part::Audio));
         self.preview_changed();
-    }
-
-    /// Runs a hotkey's action.
-    fn hotkey_action(&mut self, action: hotkeys::Action) {
-        match action {
-            hotkeys::Action::Screenshot => self.request_screenshot(),
-            hotkeys::Action::RecordingScreenshot => self.request_output_screenshot(ScreenConsumer::Recording),
-            hotkeys::Action::LiveScreenshot => self.request_output_screenshot(ScreenConsumer::Live),
-            hotkeys::Action::Record => self.handle_now(recording::Event::KeyPressed.into()),
-            hotkeys::Action::Live => self.go_live(crate::features::live::logic::GoFrom::Hotkey),
-        }
-    }
-
-    /// A screenshot is asked for (screenshot FR-001; by the hotkey, the dock button and
-    /// `--screenshot-every`). Handed to the screenshot at once, so a shared key's Record or Live,
-    /// queued behind it, runs after its frame is asked for (recording FR-036).
-    fn request_screenshot(&mut self) {
-        // Hidden to the tray the device is closed, though the state still reads Playing.
-        let preview = &self.router.facts().preview;
-        let shows_image = !preview.hidden() && (self.test_video.is_some() || preview.state() == PreviewState::Playing);
-        self.handle_now(features::screenshot::Event::Take { shows_image }.into());
-    }
-
-    /// The recording or live screenshot (recording FR-036, direct link FR-036): the output's next
-    /// frame at its own size, saved as a screenshot is (PNG, clipboard, notice, flash, sound);
-    /// "Not recording" or "Not live" when that output does not run. A running pipeline is asked
-    /// for its frame at once, before a shared key's Record or Live stops it; the screenshot pairs
-    /// the answer with its request, or drops it when the request is refused.
-    fn request_output_screenshot(&mut self, output: ScreenConsumer) {
-        let runs = match output {
-            ScreenConsumer::Recording => self.recording().is_recording(),
-            ScreenConsumer::Live => self.live().machine.is_live(),
-        };
-        let recorder = self
-            .pipelines
-            .get(output)
-            .map(crate::panels::running::Running::recorder);
-        let pipeline = recorder.is_some();
-        if let (true, Some(recorder)) = (runs, recorder) {
-            let proxy = self.proxy.clone();
-            recorder.still(move |still| {
-                let _ = proxy.send_event(features::screenshot::Event::Still { output, still });
-            });
-        }
-        self.handle_now(features::screenshot::Event::TakeOutput { output, runs, pipeline }.into());
     }
 
     /// Whose source **View in preview** shows (the view's fact).
@@ -567,17 +476,6 @@ impl App {
         // here would start an animation already partly or fully over. Move it to now first.
         self.ui.update_timers();
         match event {
-            UserEvent::WindowShown => self.update_power(),
-            // The preview hears it next and lets its device go.
-            UserEvent::WindowHidden => {
-                self.update_power();
-                log::info!("window hidden in the tray");
-            }
-            UserEvent::WindowGone => self.update_power(),
-            UserEvent::Screenshot => {
-                log::info!("screenshot: dock button");
-                self.request_screenshot();
-            }
             UserEvent::NoticeAction { tag, system } => match NoticeAction::from_tag(&tag) {
                 NoticeAction::Open(device) => {
                     // Chosen before the window shows: while hidden, the preview opens it when shown.
@@ -648,10 +546,6 @@ impl App {
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
             UserEvent::WindowsPicked => self.windows_picked(),
             UserEvent::LiveShown => self.live_shown(),
-            UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
-            UserEvent::ScreenshotDue => self.request_screenshot(),
-            // The preview audio heard it first (FR-018); the screens-on rule reads what shows.
-            UserEvent::StateShown => self.update_power(),
             UserEvent::PreviewAudioChanged => {
                 self.live_event(features::live::Event::Show(features::live::logic::Part::Audio));
             }
@@ -849,12 +743,6 @@ impl ApplicationHandler<Msg> for App {
             self.dispatch(event_loop, Msg::Tick);
         }
         let mut wake = self.ui.next_timer();
-        let now = Instant::now();
-        if now >= self.tick_at {
-            self.ui.update_timers();
-            self.tick(now);
-        }
-        wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
         // What was queued outside a drain (window events, the timers above) is handled before the
         // loop waits, and the features' wake times read after it.
         self.drain(event_loop);

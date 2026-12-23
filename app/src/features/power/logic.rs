@@ -3,7 +3,14 @@
 //! while a recording or a live runs or a device plays in a window in sight; while the preview
 //! plays in sight the window's own surface holds them on too (Wayland's idle inhibitor).
 
-use crate::core::{Ctx, Logic, NoEdit, Out};
+use std::time::{Duration, Instant};
+
+use crate::core::{Ctx, Facts, Logic, NoEdit, Out};
+use crate::features::preview::logic::PreviewState;
+
+/// How often the rule reads again what it may not hear change: the window minimized with no window
+/// event (X11), a viewed device's video.
+pub const CHECK: Duration = Duration::from_secs(1);
 
 /// What the rule reads, as the app sees it now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -42,18 +49,58 @@ pub fn want(seen: Seen) -> Option<Want> {
     Some(Want { reason, surface })
 }
 
-/// The hold in force.
+/// What the rule reads now: the window in sight, the preview playing, what the video area shows (a
+/// viewed recording's or live's device included, not a screen or window, which is this PC's own),
+/// a recording, a live.
+pub fn seen(window_shown: bool, facts: &Facts) -> Seen {
+    let preview = &facts.preview;
+    let playing = preview.state() == PreviewState::Playing;
+    Seen {
+        window_shown,
+        preview_plays: playing && !preview.hidden() && !preview.preview_hidden(),
+        shown_plays: match facts.view.viewing {
+            Some(_) => facts.view.device_plays,
+            None => playing,
+        },
+        recording: facts.recording.is_recording(),
+        live: facts.live.machine.is_live(),
+    }
+}
+
+/// The hold in force and the next check.
 #[derive(Debug, Default)]
 pub struct Power {
     held: Option<Want>,
+    next: Option<Instant>,
+}
+
+impl Power {
+    /// The first check at `now`, as the app starts.
+    pub fn new(now: Instant) -> Self {
+        Self {
+            held: None,
+            next: Some(now),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
-    /// What the rule reads changed, or may have.
-    Seen(Seen),
+    /// What the rule reads changed, or may have: the window came on screen, went to the tray or
+    /// went, the video area's state message was shown.
+    Check,
+    /// [`CHECK`] passed: the rule reads again.
+    Tick,
     /// The app exits: the hold goes before the window.
     Exiting,
+}
+
+/// A power event with whether the window is in sight, read as it is handled (the system may
+/// minimize it without a window event).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Input {
+    pub event: Event,
+    pub window_shown: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,38 +140,59 @@ impl Power {
 }
 
 impl Logic for Power {
-    type Event = Event;
+    type Event = Input;
     type Command = Command;
     type Edit = NoEdit;
 
-    fn handle(&mut self, event: Event, _ctx: &Ctx) -> Outs {
-        match event {
-            Event::Seen(seen) => self.apply(want(seen)),
-            Event::Exiting => self.apply(None),
+    fn handle(&mut self, input: Input, ctx: &Ctx) -> Outs {
+        match input.event {
+            Event::Check => self.apply(want(seen(input.window_shown, ctx.facts))),
+            Event::Tick => {
+                self.next = Some(ctx.now + CHECK);
+                self.apply(want(seen(input.window_shown, ctx.facts)))
+            }
+            Event::Exiting => {
+                self.next = None;
+                self.apply(None)
+            }
         }
+    }
+
+    fn next_wake(&self) -> Option<Instant> {
+        self.next
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Instant, SystemTime};
+    use std::time::SystemTime;
 
     use settings::Settings;
 
     use super::*;
-    use crate::core::{Facts, Os};
+    use crate::core::Os;
+    use crate::features::recording::logic::Phase;
 
-    fn handle(power: &mut Power, event: Event) -> Outs {
+    fn handle_at(power: &mut Power, event: Event, window_shown: bool, facts: &Facts, now: Instant) -> Outs {
         let settings = Settings::default();
-        let facts = Facts::default();
         let ctx = Ctx {
-            now: Instant::now(),
+            now,
             wall: SystemTime::now(),
             settings: &settings,
-            facts: &facts,
+            facts,
             os: Os::Linux,
         };
-        power.handle(event, &ctx)
+        power.handle(Input { event, window_shown }, &ctx)
+    }
+
+    fn handle(power: &mut Power, event: Event, window_shown: bool, facts: &Facts) -> Outs {
+        handle_at(power, event, window_shown, facts, Instant::now())
+    }
+
+    fn recording() -> Facts {
+        let mut facts = Facts::default();
+        facts.recording.phase = Phase::Recording;
+        facts
     }
 
     const SHOWN: Seen = Seen {
@@ -244,17 +312,17 @@ mod tests {
             ..SHOWN
         };
         assert_eq!(
-            handle(&mut power, Event::Seen(plays)),
+            power.apply(want(plays)),
             [Out::Do(Command::Hold("preview")), Out::Do(Command::Surface(true))]
         );
-        assert!(handle(&mut power, Event::Seen(plays)).is_empty());
+        assert!(power.apply(want(plays)).is_empty());
         // A recording starts: a new hold with its reason; the surface is held again on it.
         let recording = Seen {
             recording: true,
             ..plays
         };
         assert_eq!(
-            handle(&mut power, Event::Seen(recording)),
+            power.apply(want(recording)),
             [Out::Do(Command::Hold("recording")), Out::Do(Command::Surface(true))]
         );
         // The window minimized during the recording: only the surface goes.
@@ -262,28 +330,73 @@ mod tests {
             window_shown: false,
             ..recording
         };
+        assert_eq!(power.apply(want(minimized)), [Out::Do(Command::Surface(false))]);
+        assert_eq!(power.apply(want(Seen::default())), [Out::Do(Command::Release)]);
+        assert!(power.apply(want(Seen::default())).is_empty());
+    }
+
+    #[test]
+    fn the_rule_reads_the_window_and_the_facts() {
+        let facts = recording();
         assert_eq!(
-            handle(&mut power, Event::Seen(minimized)),
-            [Out::Do(Command::Surface(false))]
+            seen(true, &facts),
+            Seen {
+                recording: true,
+                ..SHOWN
+            }
         );
+        // A viewed device plays: what the video area shows plays, though the preview does not.
+        let mut facts = Facts::default();
+        facts.view.viewing = Some(crate::services::screens::Consumer::Recording);
+        facts.view.device_plays = true;
         assert_eq!(
-            handle(&mut power, Event::Seen(Seen::default())),
+            seen(false, &facts),
+            Seen {
+                shown_plays: true,
+                ..Seen::default()
+            }
+        );
+        assert_eq!(seen(true, &Facts::default()), SHOWN);
+    }
+
+    #[test]
+    fn a_check_holds_and_releases_by_what_it_reads() {
+        let mut power = Power::default();
+        assert_eq!(
+            handle(&mut power, Event::Check, false, &recording()),
+            [Out::Do(Command::Hold("recording"))]
+        );
+        assert!(handle(&mut power, Event::Check, true, &recording()).is_empty());
+        assert_eq!(
+            handle(&mut power, Event::Check, true, &Facts::default()),
             [Out::Do(Command::Release)]
         );
-        assert!(handle(&mut power, Event::Seen(Seen::default())).is_empty());
+    }
+
+    #[test]
+    fn the_rule_reads_again_every_second_from_the_start() {
+        let start = Instant::now();
+        let mut power = Power::new(start);
+        assert_eq!(power.next_wake(), Some(start));
+        assert_eq!(
+            handle_at(&mut power, Event::Tick, true, &recording(), start),
+            [Out::Do(Command::Hold("recording"))]
+        );
+        assert_eq!(power.next_wake(), Some(start + CHECK));
+        // A check between ticks keeps the next one.
+        handle_at(&mut power, Event::Check, true, &recording(), start);
+        assert_eq!(power.next_wake(), Some(start + CHECK));
     }
 
     #[test]
     fn exiting_releases_the_hold() {
-        let mut power = Power::default();
-        assert!(handle(&mut power, Event::Exiting).is_empty());
-        handle(
-            &mut power,
-            Event::Seen(Seen {
-                live: true,
-                ..Seen::default()
-            }),
+        let mut power = Power::new(Instant::now());
+        assert!(handle(&mut power, Event::Exiting, true, &Facts::default()).is_empty());
+        assert_eq!(power.next_wake(), None);
+        handle(&mut power, Event::Check, false, &recording());
+        assert_eq!(
+            handle(&mut power, Event::Exiting, true, &recording()),
+            [Out::Do(Command::Release)]
         );
-        assert_eq!(handle(&mut power, Event::Exiting), [Out::Do(Command::Release)]);
     }
 }

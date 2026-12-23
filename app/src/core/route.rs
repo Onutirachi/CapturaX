@@ -6,8 +6,8 @@ use std::time::Instant;
 use super::{Msg, Note, Shell};
 use crate::app::UserEvent;
 use crate::features::{
-    access, appearance, bubbles, device_source, hotkeys, inputs, live, notices, preview, preview_audio, recording,
-    screen_source, screenshot, sounds, source_tabs, tray, view, window,
+    access, appearance, bubbles, device_source, hotkeys, inputs, live, notices, power, preview, preview_audio,
+    recording, screen_source, screenshot, sounds, source_tabs, tray, view, window,
 };
 use crate::panels::Panel;
 use crate::services::screens::Consumer;
@@ -28,6 +28,7 @@ pub struct Wakes {
     pub recording: Option<Instant>,
     pub live: Option<Instant>,
     pub access: Option<Instant>,
+    pub power: Option<Instant>,
 }
 
 impl Wakes {
@@ -47,6 +48,7 @@ impl Wakes {
             self.recording,
             self.live,
             self.access,
+            self.power,
         ]
         .into_iter()
         .flatten()
@@ -62,9 +64,9 @@ impl Wakes {
 /// live's wait for a device to play, and the screen hub's checks and the waits for a screen, window
 /// or cast, and the shown source tab's list come before the recording's limits and footer second,
 /// last as `App`'s recording tick was, then the live's limits, footer second and sleep check, last as
-/// `App`'s live tick was, then Access's next gathering during a live (before: after `App`'s tick);
-/// `App`'s display hold runs after the features' ticks until it moves (accepted differences, T019,
-/// T026, T027, T028, T030, T031, T032, T036, T038, T039).
+/// `App`'s live tick was, then Access's next gathering during a live (before: after `App`'s tick),
+/// then the screens-on rule, last as `App`'s 1 s tick was (accepted differences, T019, T026, T027,
+/// T028, T030, T031, T032, T036, T038, T039, T042).
 pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
     [
@@ -81,6 +83,7 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
         due(wakes.recording).then_some(Msg::Recording(recording::Event::Tick)),
         due(wakes.live).then_some(Msg::Live(live::Event::Tick)),
         due(wakes.access).then_some(Msg::Access(access::Event::Tick)),
+        due(wakes.power).then_some(Msg::Power(power::Event::Tick)),
     ]
     .into_iter()
     .flatten()
@@ -109,12 +112,15 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Appearance(appearance::Event::LanguageShown),
         ],
         Note::ShowNotice(notice) => vec![Msg::Notices(notices::Event::Show(notice))],
-        // Until the preview, the recording and the live move, `App` runs the actions: it tells the
-        // screenshot what they show.
-        Note::HotkeyPressed(action) => vec![Msg::Legacy(UserEvent::HotkeyPressed(action))],
+        Note::HotkeyPressed(action) => vec![match action {
+            hotkeys::Action::Screenshot => Msg::Screenshot(screenshot::Event::Take),
+            hotkeys::Action::RecordingScreenshot => Msg::Screenshot(screenshot::Event::TakeOutput(Consumer::Recording)),
+            hotkeys::Action::LiveScreenshot => Msg::Screenshot(screenshot::Event::TakeOutput(Consumer::Live)),
+            hotkeys::Action::Record => Msg::Recording(recording::Event::KeyPressed),
+            hotkeys::Action::Live => Msg::Live(live::Event::GoAsked(live::logic::GoFrom::Hotkey)),
+        }],
         Note::PlaySound(sound) => vec![Msg::Sounds(sounds::Event::Play(sound))],
-        // Until the preview moves, `App` answers this.
-        Note::ScreenshotDue => vec![Msg::Legacy(UserEvent::ScreenshotDue)],
+        Note::ScreenshotDue => vec![Msg::Screenshot(screenshot::Event::Take)],
         // The notices first, as the window's focus reached them before the hotkeys.
         Note::WindowFocus(focused) => {
             let mut msgs = vec![Msg::Notices(notices::Event::Focus(focused))];
@@ -123,18 +129,17 @@ pub fn route(note: Note) -> Vec<Msg> {
             }
             msgs
         }
-        // Until the power's inputs and the preview move, `App` answers these.
-        Note::WindowShown => vec![Msg::Legacy(UserEvent::WindowShown)],
+        Note::WindowShown => vec![Msg::Power(power::Event::Check)],
         // The screens-on rule reads the preview before it closes its device, as before.
         Note::WindowHidden => vec![
-            Msg::Legacy(UserEvent::WindowHidden),
+            Msg::Power(power::Event::Check),
             Msg::Preview(preview::Event::WindowHidden),
         ],
         // The video thread stops and the window goes before the screens-on rule reads it.
         Note::WindowGone => vec![
             Msg::Notices(notices::Event::Focus(false)),
             Msg::Shell(Shell::WindowGone),
-            Msg::Legacy(UserEvent::WindowGone),
+            Msg::Power(power::Event::Check),
         ],
         Note::QuitAsked => vec![Msg::Quit],
         Note::TrayRecordPicked => vec![Msg::Recording(recording::Event::Stop(recording::logic::StopFrom::Tray))],
@@ -165,10 +170,10 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::InfoDue => vec![Msg::Bubbles(bubbles::Event::Show)],
         Note::NewSource => vec![Msg::Bubbles(bubbles::Event::NewSource)],
         Note::ViewTap(consumer, on) => vec![Msg::ScreenSource(screen_source::Event::View(consumer, on))],
-        // The audio state first, as before; until the power moves, `App` tells it.
+        // The audio state first, as before, then the screens-on rule.
         Note::StateShown => vec![
             Msg::PreviewAudio(preview_audio::Event::StateShown),
-            Msg::Legacy(UserEvent::StateShown),
+            Msg::Power(power::Event::Check),
         ],
         // Until the live's panel moves, `App` shows its Audio list again.
         Note::PreviewAudioChanged => vec![Msg::Legacy(UserEvent::PreviewAudioChanged)],
@@ -352,16 +357,36 @@ mod tests {
     }
 
     #[test]
-    fn a_hotkey_press_runs_its_action_in_the_app() {
-        let msgs = route(Note::HotkeyPressed(hotkeys::Action::Record));
+    fn a_hotkey_press_reaches_the_feature_its_action_runs() {
+        let one = |action| {
+            let mut msgs = route(Note::HotkeyPressed(action));
+            assert_eq!(msgs.len(), 1);
+            msgs.remove(0)
+        };
         assert!(matches!(
-            msgs.as_slice(),
-            [Msg::Legacy(UserEvent::HotkeyPressed(hotkeys::Action::Record))]
+            one(hotkeys::Action::Screenshot),
+            Msg::Screenshot(screenshot::Event::Take)
+        ));
+        assert!(matches!(
+            one(hotkeys::Action::RecordingScreenshot),
+            Msg::Screenshot(screenshot::Event::TakeOutput(Consumer::Recording))
+        ));
+        assert!(matches!(
+            one(hotkeys::Action::LiveScreenshot),
+            Msg::Screenshot(screenshot::Event::TakeOutput(Consumer::Live))
+        ));
+        assert!(matches!(
+            one(hotkeys::Action::Record),
+            Msg::Recording(recording::Event::KeyPressed)
+        ));
+        assert!(matches!(
+            one(hotkeys::Action::Live),
+            Msg::Live(live::Event::GoAsked(live::logic::GoFrom::Hotkey))
         ));
     }
 
     #[test]
-    fn a_sound_reaches_the_event_sounds_and_a_due_screenshot_the_app() {
+    fn a_sound_reaches_the_event_sounds_and_a_due_screenshot_the_screenshot() {
         let sound = audio::sound::Sound::Screenshot;
         assert!(matches!(
             route(Note::PlaySound(sound)).as_slice(),
@@ -369,7 +394,7 @@ mod tests {
         ));
         assert!(matches!(
             route(Note::ScreenshotDue).as_slice(),
-            [Msg::Legacy(UserEvent::ScreenshotDue)]
+            [Msg::Screenshot(screenshot::Event::Take)]
         ));
     }
 
@@ -392,13 +417,13 @@ mod tests {
     fn the_window_s_changes_reach_the_app() {
         assert!(matches!(
             route(Note::WindowShown).as_slice(),
-            [Msg::Legacy(UserEvent::WindowShown)]
+            [Msg::Power(power::Event::Check)]
         ));
         // Hidden: the screens-on rule reads the preview before it closes its device.
         assert!(matches!(
             route(Note::WindowHidden).as_slice(),
             [
-                Msg::Legacy(UserEvent::WindowHidden),
+                Msg::Power(power::Event::Check),
                 Msg::Preview(preview::Event::WindowHidden)
             ]
         ));
@@ -414,7 +439,7 @@ mod tests {
             [
                 Msg::Notices(notices::Event::Focus(false)),
                 Msg::Shell(Shell::WindowGone),
-                Msg::Legacy(UserEvent::WindowGone)
+                Msg::Power(power::Event::Check)
             ]
         ));
     }
@@ -536,12 +561,12 @@ mod tests {
     }
 
     #[test]
-    fn the_view_s_state_message_reaches_the_audio_state_then_the_app() {
+    fn the_view_s_state_message_reaches_the_audio_state_then_the_screens_on_rule() {
         assert!(matches!(
             route(Note::StateShown).as_slice(),
             [
                 Msg::PreviewAudio(preview_audio::Event::StateShown),
-                Msg::Legacy(UserEvent::StateShown)
+                Msg::Power(power::Event::Check)
             ]
         ));
     }
@@ -837,9 +862,9 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds_sources_recording_live_access()
+    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds_sources_recording_live_access_power()
      {
-        // Research R8 case 7, the part moved so far.
+        // Research R8 case 7.
         let now = Instant::now();
         let all = Wakes {
             window: Some(now),
@@ -855,6 +880,7 @@ mod tests {
             recording: Some(now),
             live: Some(now),
             access: Some(now),
+            power: Some(now),
         };
         assert!(matches!(
             ticks(all, now).as_slice(),
@@ -871,7 +897,8 @@ mod tests {
                 Msg::SourceTabs(source_tabs::Event::Tick),
                 Msg::Recording(recording::Event::Tick),
                 Msg::Live(live::Event::Tick),
-                Msg::Access(access::Event::Tick)
+                Msg::Access(access::Event::Tick),
+                Msg::Power(power::Event::Tick)
             ]
         ));
         assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
@@ -891,6 +918,7 @@ mod tests {
             recording: None,
             live: None,
             access: None,
+            power: None,
         };
         assert!(matches!(
             ticks(some, now).as_slice(),

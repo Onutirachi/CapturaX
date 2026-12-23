@@ -7,14 +7,17 @@ use crate::core::{Facts, Os};
 use crate::features::notices::logic::NoticeAction;
 
 fn handle_at(shots: &mut Screenshot, event: Event, now: Instant) -> Outs {
+    handle_with(shots, event, now, &Facts::default())
+}
+
+fn handle_with(shots: &mut Screenshot, event: Event, now: Instant, facts: &Facts) -> Outs {
     let mut settings = Settings::default();
     settings.screenshot.folder = "/shots".into();
-    let facts = Facts::default();
     let ctx = Ctx {
         now,
         wall: SystemTime::UNIX_EPOCH,
         settings: &settings,
-        facts: &facts,
+        facts,
         os: Os::Windows,
     };
     shots.handle(event, &ctx)
@@ -24,8 +27,13 @@ fn handle(shots: &mut Screenshot, event: Event) -> Outs {
     handle_at(shots, event, Instant::now())
 }
 
+/// Screenshots with the test video, whose video area always shows an image.
+fn shots() -> Screenshot {
+    Screenshot::new(None, Instant::now(), true)
+}
+
 fn take(shots: &mut Screenshot) -> Option<u64> {
-    match handle(shots, Event::Take { shows_image: true }).as_slice() {
+    match handle(shots, Event::Take).as_slice() {
         [Out::Do(Command::Take(serial))] => Some(*serial),
         [] => None,
         other => panic!("{other:?}"),
@@ -54,8 +62,11 @@ fn a_still() -> capture::Still {
 
 #[test]
 fn requests_follow_the_rules() {
-    let mut shots = Screenshot::default();
-    assert!(handle(&mut shots, Event::Take { shows_image: false }).is_empty());
+    // The video area shows a state: no screenshot.
+    let mut none = Screenshot::default();
+    assert!(handle(&mut none, Event::Take).is_empty());
+    assert_eq!(none.waiting, 0);
+    let mut shots = shots();
     assert_eq!(take(&mut shots), Some(1));
     let file = PathBuf::from("a.png");
     assert_eq!(
@@ -83,7 +94,7 @@ fn requests_follow_the_rules() {
 
 #[test]
 fn a_burst_of_6_takes_4_and_refuses_2() {
-    let mut shots = Screenshot::default();
+    let mut shots = shots();
     let answers: Vec<_> = (0..6).map(|_| take(&mut shots)).collect();
     assert_eq!(answers, [Some(1), Some(2), Some(3), Some(4), None, None]);
     // One done makes room for one more, with the next number.
@@ -94,7 +105,7 @@ fn a_burst_of_6_takes_4_and_refuses_2() {
 
 #[test]
 fn every_failure_has_its_notice() {
-    let mut shots = Screenshot::default();
+    let mut shots = shots();
     for reason in [
         Reason::FolderNotFound,
         Reason::NoPermission,
@@ -121,9 +132,9 @@ fn every_failure_has_its_notice() {
 
 #[test]
 fn a_taken_frame_plays_the_sound_then_is_written() {
-    let mut shots = Screenshot::default();
+    let mut shots = shots();
     let asked = Instant::now();
-    handle_at(&mut shots, Event::Take { shows_image: true }, asked);
+    handle_at(&mut shots, Event::Take, asked);
     let frame = Arc::new(Frame::new(
         1,
         1,
@@ -166,27 +177,32 @@ fn a_taken_frame_plays_the_sound_then_is_written() {
 
 #[test]
 fn an_output_screenshot_needs_its_output_running() {
-    let mut shots = Screenshot::default();
+    let mut shots = shots();
     for (output, wanted) in [
         (Consumer::Recording, EventNotice::NotRecording),
         (Consumer::Live, EventNotice::NotLive),
     ] {
-        let outs = handle(
-            &mut shots,
-            Event::TakeOutput {
-                output,
-                runs: false,
-                pipeline: false,
-            },
-        );
+        let outs = handle(&mut shots, Event::TakeOutput(output));
         assert!(matches!(outs.as_slice(), [Out::Tell(Note::ShowNotice(notice))] if *notice == wanted));
     }
+    // Running: its pipeline is asked for its frame at once.
+    let mut facts = Facts::default();
+    facts.recording.phase = crate::features::recording::logic::Phase::Recording;
+    let outs = handle_with(
+        &mut shots,
+        Event::TakeOutput(Consumer::Recording),
+        Instant::now(),
+        &facts,
+    );
+    assert!(matches!(
+        outs.as_slice(),
+        [Out::Do(Command::AskStill(Consumer::Recording))]
+    ));
     // Between an Apply's two pipelines: nothing, and nothing counted.
     let outs = handle(
         &mut shots,
-        Event::TakeOutput {
+        Event::OutputAsked {
             output: Consumer::Live,
-            runs: true,
             pipeline: false,
         },
     );
@@ -196,19 +212,10 @@ fn an_output_screenshot_needs_its_output_running() {
 
 #[test]
 fn an_output_screenshot_pairs_its_frame_then_flashes_and_writes() {
-    let mut shots = Screenshot::default();
-    let ask = |shots: &mut Screenshot, output| {
-        handle(
-            shots,
-            Event::TakeOutput {
-                output,
-                runs: true,
-                pipeline: true,
-            },
-        )
-    };
+    let mut shots = shots();
+    let ask = |shots: &mut Screenshot, output| handle(shots, Event::OutputAsked { output, pipeline: true });
     let still = |shots: &mut Screenshot, output, still| handle(shots, Event::Still { output, still });
-    // The app asked the pipeline already: nothing more to do until its frame comes.
+    // The executor asked the pipeline: nothing more to do until its frame comes.
     assert!(ask(&mut shots, Consumer::Recording).is_empty());
     assert!(ask(&mut shots, Consumer::Live).is_empty());
     assert_eq!(shots.waiting, 2);
@@ -246,7 +253,7 @@ fn an_output_screenshot_pairs_its_frame_then_flashes_and_writes() {
 fn screenshot_every_asks_on_its_times() {
     let start = Instant::now();
     let every = Duration::from_millis(250);
-    let mut shots = Screenshot::new(Some(every), start);
+    let mut shots = Screenshot::new(Some(every), start, false);
     assert_eq!(shots.next_wake(), Some(start + every));
     assert!(handle_at(&mut shots, Event::Tick, start).is_empty());
     let late = start + every + Duration::from_millis(5);
@@ -255,14 +262,14 @@ fn screenshot_every_asks_on_its_times() {
         [Out::Tell(Note::ScreenshotDue)]
     ));
     assert_eq!(shots.next_wake(), Some(late + every));
-    let mut none = Screenshot::new(None, start);
+    let mut none = Screenshot::new(None, start, false);
     assert_eq!(none.next_wake(), None);
     assert!(handle_at(&mut none, Event::Tick, late).is_empty());
 }
 
 #[test]
 fn exiting_stops_the_worker() {
-    let mut shots = Screenshot::default();
+    let mut shots = shots();
     assert!(matches!(
         handle(&mut shots, Event::Exiting).as_slice(),
         [Out::Do(Command::Stop)]

@@ -126,7 +126,6 @@ const APP_FIELDS: &[&str] = &[
     "process_start",
     "video_started",
     "test_video",
-    "tick_at",
     "sources",
     "screens",
     "instance",

@@ -5,4 +5,4 @@ pub mod io;
 pub mod logic;
 
 pub use io::Io;
-pub use logic::{Event, Power, Seen};
+pub use logic::{Event, Power};

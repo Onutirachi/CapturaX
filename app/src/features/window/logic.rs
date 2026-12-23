@@ -284,6 +284,7 @@ impl Window {
             return vec![Out::Tell(Note::QuitAsked)];
         }
         // The preview and the screens-on rule hear it once the window is hidden.
+        log::info!("window hidden in the tray");
         vec![Out::Tell(Note::WindowHidden), Out::Do(Command::Hide)]
     }
 

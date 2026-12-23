@@ -11,6 +11,7 @@ use audio::sound::Sound;
 
 use crate::core::{Ctx, Logic, NoEdit, Note, Out};
 use crate::features::notices::logic::{EventNotice, Reason};
+use crate::features::preview::logic::PreviewState;
 use crate::render::Frame;
 use crate::services::screens::Consumer;
 
@@ -29,13 +30,17 @@ pub struct Screenshot {
     asked: Vec<(u64, Option<Consumer>, Instant)>,
     /// `--screenshot-every`: a screenshot this often, and the next one's time.
     every: Option<(Duration, Instant)>,
+    /// `--test-video` plays: the video area always shows an image.
+    test_video: bool,
 }
 
 impl Screenshot {
-    /// `every`: `--screenshot-every`, the first one `every` after `now`.
-    pub fn new(every: Option<Duration>, now: Instant) -> Self {
+    /// `every`: `--screenshot-every`, the first one `every` after `now`; `test_video`:
+    /// `--test-video` plays.
+    pub fn new(every: Option<Duration>, now: Instant, test_video: bool) -> Self {
         Self {
             every: every.map(|every| (every, now + every)),
+            test_video,
             ..Self::default()
         }
     }
@@ -81,19 +86,17 @@ pub enum Image {
 #[derive(Debug)]
 pub enum Event {
     /// The preview's screenshot is asked for (screenshot FR-001: the hotkey, the dock button,
-    /// `--screenshot-every`); `shows_image`: the video area shows an image, not a state, and the
-    /// window is not hidden to the tray. Until the preview moves, `App` tells it.
-    Take { shows_image: bool },
+    /// `--screenshot-every`): taken when the video area shows an image, not a state, and the window
+    /// is not hidden to the tray.
+    Take,
     /// The recording's or the live's screenshot is asked for (recording FR-036, direct link
-    /// FR-036); `runs`: that output runs; `pipeline`: it has a pipeline to take the frame from (an
-    /// Apply is between its two). Until the recording and the live move, `App` tells them, and it
-    /// asks a running pipeline for its next frame at once, before a shared key's Record or Live
-    /// stops it ([`Event::Still`] answers, or is dropped when the request is refused).
-    TakeOutput {
-        output: Consumer,
-        runs: bool,
-        pipeline: bool,
-    },
+    /// FR-036): its pipeline is asked for its next frame when that output runs, before a shared
+    /// key's Record or Live, queued behind, stops it.
+    TakeOutput(Consumer),
+    /// The executor's answer: `output`'s pipeline was asked for its next frame ([`Event::Still`]
+    /// answers, or is dropped when the request is refused); none when `pipeline` is false (an
+    /// Apply is between its two).
+    OutputAsked { output: Consumer, pipeline: bool },
     /// The video thread's frame for screenshot `serial`; None: no frame came (500 ms, or the source
     /// closed).
     Frame { serial: u64, frame: Option<Arc<Frame>> },
@@ -114,6 +117,9 @@ pub enum Event {
 pub enum Command {
     /// Asks the video thread for the next frame it presents, for this screenshot.
     Take(u64),
+    /// Asks the output's pipeline for its next frame, when it has one; answers
+    /// [`Event::OutputAsked`].
+    AskStill(Consumer),
     /// Flashes the video area's outline (an output's screenshot; the preview's flashes with its
     /// frame).
     Flash,
@@ -187,7 +193,10 @@ impl Logic for Screenshot {
 
     fn handle(&mut self, event: Event, ctx: &Ctx) -> Outs {
         match event {
-            Event::Take { shows_image } => {
+            Event::Take => {
+                // Hidden to the tray the device is closed, though the state still reads Playing.
+                let preview = &ctx.facts.preview;
+                let shows_image = !preview.hidden() && (self.test_video || preview.state() == PreviewState::Playing);
                 let taken = if shows_image {
                     self.request(None, ctx.now)
                 } else {
@@ -202,23 +211,29 @@ impl Logic for Screenshot {
                     }
                 }
             }
-            Event::TakeOutput { output, runs, .. } if !runs => {
+            Event::TakeOutput(output) => {
+                let runs = match output {
+                    Consumer::Recording => ctx.facts.recording.is_recording(),
+                    Consumer::Live => ctx.facts.live.machine.is_live(),
+                };
+                if runs {
+                    return vec![Out::Do(Command::AskStill(output))];
+                }
                 log::info!("screenshot: {output:?} does not run");
                 vec![Out::Tell(Note::ShowNotice(match output {
                     Consumer::Recording => EventNotice::NotRecording,
                     Consumer::Live => EventNotice::NotLive,
                 }))]
             }
-            Event::TakeOutput {
+            Event::OutputAsked {
                 output,
                 pipeline: false,
-                ..
             } => {
                 // No frame, and as for any other missing one the missing click tells it (FR-008).
                 log::info!("screenshot: {output:?} has no pipeline now");
                 Vec::new()
             }
-            Event::TakeOutput { output, .. } => {
+            Event::OutputAsked { output, .. } => {
                 if let Err(refused) = self.request(Some(output), ctx.now) {
                     log::info!("screenshot: {output:?} not taken ({refused:?})");
                 }

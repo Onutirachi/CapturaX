@@ -225,6 +225,21 @@ impl Io {
                     return vec![Event::Frame { serial, frame: None }];
                 }
             }
+            // At once, before a shared key's Record or Live stops the pipeline.
+            Command::AskStill(output) => {
+                let recorder = shared
+                    .pipelines
+                    .get(output)
+                    .map(crate::panels::running::Running::recorder);
+                let pipeline = recorder.is_some();
+                if let Some(recorder) = recorder {
+                    let proxy = shared.proxy.clone();
+                    recorder.still(move |still| {
+                        let _ = proxy.send_event(Event::Still { output, still });
+                    });
+                }
+                return vec![Event::OutputAsked { output, pipeline }];
+            }
             Command::Flash => shared.inbox.flash(),
             Command::Write {
                 serial,
