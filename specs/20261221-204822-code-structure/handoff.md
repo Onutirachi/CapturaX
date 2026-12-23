@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-23 (T038 3b, commit 2 of 4 done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-23 (T038 3b, commit 3 part 1 done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -25,10 +25,12 @@ its machine, server, pipeline, router keeper, footer, bubble and the Stream pane
 (Devices, Audio, Quality, Title bar, category, the window picked). The pipelines that run are the
 service `app/src/services/pipelines.rs`; the sources' features feed them (`Note::PipelineBuilt`)
 and the audio taps are the inputs' (3a). The view reads the sources itself (3b-1). The device source, the screen source and the
-source tabs let the holds go on the routing table's release (3b-2). `App` still prepares the
-device and screen holds (releasing the other kind through the features at once), runs Start's and
-Go live's source, Apply, **View in preview**, the pending changes, "Starting…", the
-`[record]`/`[live]` lines, and Access.
+source tabs let the holds go on the routing table's release (3b-2). The device source and the
+screen source hold through their executors on `Hold` and tell `Plays` (with the session's mode,
+format and range) or `Ready`, at once when the source already gives frames (3b-3, part 1). `App`
+still chooses the source and asks for it (releasing the other kind through the features at once),
+goes on with Start's and Go live's source on `Plays`/`Ready`, runs Apply, **View in preview**, the
+pending changes, "Starting…", the `[record]`/`[live]` lines, and Access.
 Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 [handoff-history.md](handoff-history.md).
 
@@ -65,6 +67,7 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 10 live, pipelines and taps (T038 3a) | 1460 | 11 |
 | 10 live, the view reads its sources (T038 3b-1) | 1462 | 11 |
 | 10 live, the release on the features (T038 3b-2) | 1463 | 11 |
+| 10 live, the holds on the features (T038 3b-3, part 1) | 1466 | 11 |
 
 Linux after steps 3, 4, 6, 7 and 8: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -78,24 +81,39 @@ to T038 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Done in the last session (2026-12-23)
 
-- T038 3b, commit 2: the release on the features. `device_source::Event::Release` and
-  `screen_source::Event::Release` (were `Released`, told by `App` after its own hub calls) let
-  the hold go through their executors (`Command::Release`); a portal session still alive goes
-  into the cast service's slot (`services::cast::Returned`, lent as `Shared::casts`, an `App`
-  field allowed in `feature_boundary.rs`), and `source_tabs::Event::Return(panel)` asks its
-  executor to take it back (`Command::TakeBack`, answered `HandedBack`). `route::release(consumer)`
-  is the shared list (`View(End)`, `DeviceSource(Release)`, `ScreenSource(Release)`,
-  `SourceTabs(Return)`); `RecordingReleasing` and `LiveReleasing(All)` route the taps, that list,
-  then the consumer's `Released`, with no `App`. `App::recording_releasing`, `live_releasing`,
-  `release_live_sources`, `take_held_screen`, `give_back_cast`, `device_source::io::release`,
-  `UserEvent::RecordingReleasing`/`LiveReleasing` and the `Lives::lower` resets gone;
-  `App::release_sources(consumer)` hands `route::release` at once where a start does not go on;
-  `release_device`/`release_screen` stay for the prepare paths (commit 3). 1463 passed, 11
-  ignored (1 new router test: the live's end lets its device go before it hears it is done);
-  clippy clean. No app run.
+- T038 3b, commit 3, part 1 (`b687a72`): the holds on the features. `device_source::Event::Hold`
+  (device, mode, range) is the executor's `Command::Hold`, answered `Held { playing }` (the hub's
+  mode, format and range, none while it opens); `Change::Plays(Box<Playing>)` carries them, told at
+  `Held` when it already plays, else on the session's `Playing`/`Range` (`Event::Session` carries
+  `playing`, read by `App::session_event`); `Playing` and its `video()` moved into the logic;
+  `device_source::io::hold`, `tap`, `untap` private. `screen_source::Event::Hold` is the executor's
+  `Command::Hold` (the hub's acquire, the panel's lent stream, or the token's cast), answered `Held`,
+  which tells `Ready` when the hold gives frames already. The cast service is `cast::Handover`:
+  `lend`/`borrow` (the tab's stream for Start or Go live, put in by `App::prepare_screen` until the
+  choice moves) beside `put`/`take` (handed back). `App`: `hold_device` asks; `prepare_device` and
+  `prepare_live_device` answer `Waiting`; `recording_video_ready`, `live_device_plays` (the lower
+  output and its log) and `live_video_ready` go on with `Plays`' video; `swapped` shared with
+  `swap_sources`; `prepare_screen` lends the tab's stream and asks; a screen's `Ready` still comes
+  back to Start and Go live, which find it held and ready. 1466 passed, 11 ignored (3 new: the
+  device's and the screen's hold, and a router test of a device that plays at once); clippy clean.
+  No app run.
 
 ## Decisions
 
+- The agent (T038, 3b, commit 3): in two parts, each its own commit: part 1 the holds on the
+  features (done), part 2 the choice in the consumers (next step). A device's `Plays` carries the
+  hub's `Playing` (its mode too: the live's lower output comes from the mode's even size and whole
+  rate, `live::lower_output`, not from the video). The tab's stream reaches the screen source's
+  executor through the cast service (`Handover::lend`), not a note payload (an `OpenCast` owns the
+  portal's descriptor). In part 1 a screen's `Ready` still brings Start and Go live back to the
+  choice, which finds the hold ready; part 2 decides with the consumers' events.
+- The agent (T038, 3b, commit 3, part 1), accepted differences (FR-001 behavior kept): Start, Go
+  live and an Apply go on with the video `Plays` brings, without choosing and holding the device
+  again (before: they ran again, found the same device held and playing, and told `Held` again,
+  whose second `DeviceHeld` changed nothing for the preview); a source that already gives frames
+  answers in the same drain after the hold's queued notes (the preview's lock), not inside the
+  call; a device that opened gets its native height and rate at its `Plays` (before: at that second
+  `Held`).
 - The agent (T038, 3b design, 2026-12-23): the choice and the holds move into the features, as
   queued messages in the same drain (plan decision 3: the hubs are services called by executors,
   their answers come back as events), not a synchronous call: T042 leaves no `App` method to call.
@@ -423,25 +441,27 @@ to T038 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Next step
 
-T038 3b, commit 3 of 4 (design in Decisions, item 3): the hold on a note. Today `App` chooses and
-holds: `recording_source` (`app/src/app/recorder.rs`) and `live_source` (`app/src/app/streamer.rs`)
-pick the kind (`recording::video_choice`, `live_choice`), release the other kind
-(`release_device`/`release_screen`, now thin `handle_now`s of the features' `Release`), then
-`prepare_device`/`prepare_live_device` (`record_device`, `live_device`, the reopen in another mode,
-`source_io::hold`, `device_source::Event::Held` at once) or `prepare_screen`/`reopen_live_screen`
-(`app/src/app/screen_source.rs`: `asked`, the panel's cast taken, the token's cast, the hub's
-acquire, `screen_source::Event::Held` at once), answering `Prepared` to Start, Go live and
-`swap_sources`; `Lives::lower` is set there. `held_device_changed` and `held_screen_changed` (the
-`HeldDeviceChanged`/`HeldScreenChanged` notes through `Msg::Legacy`) and the cancels
-(`cancel_live_wait`, `live_source_not_playing`, `device_not_playing`, `screen_not_ready`,
-`record_key_pressed`) call back into them. Shape to follow: the consumer's logic chooses (its
-executor reads the screens, the windows, the portal and the hub's session for the device) and
-tells `HoldDevice`/`HoldScreen`; the source features hold through their executors and tell
-`Plays`/`Ready` at once when the source already gives frames; Start, Go live, Apply and `LiveSwap`
-become the consumers' events; `HeldDeviceChanged`/`HeldScreenChanged` go straight to them; the
-lower output moves with the live's source. Then commit 4 (the pending changes, "Starting…" and
-the port's lock, **View in preview**'s buttons, the `[record]`/`[live]` lines), T039 (access),
-T040 (router tests and the Linux check of steps 9 and 10).
-Build, clippy and tests per commit on Windows (workspace: `cargo test --workspace`, `cargo clippy
---workspace --all-targets -- -D warnings`). The card stays in the Linux PC (the regression pass later
-keeps its order: Linux half first, then the card moves once to Windows).
+T038 3b, commit 3, part 2 (design in Decisions, item 3, and the commit 3 decision): the choice in
+the consumers. Today `App` chooses: `recording_source` (`app/src/app/recorder.rs`) and
+`live_source`/`live_choice` (`app/src/app/streamer.rs`) pick the kind (`recording::video_choice`),
+release the other kind (`release_device`/`release_screen`), then `prepare_device` /
+`prepare_live_device` (`app/src/app/device_source.rs`: `record_device`, `live_device` with the
+hub's `opened_in`/`alone`, the reopen in another mode, `hold_device`) or `prepare_screen` /
+`prepare_live_screen` / `reopen_live_screen` (`app/src/app/screen_source.rs`: `asked`, a repicked
+portal closed, the tab's stream lent, the empty token's tab shown, `Hold`). Shape to follow:
+Start, Go live, Apply and `LiveSwap` become the consumers' events; what the choice needs is read in
+`features::Bound::handle` as the event is handled (the screens, the windows when one is picked,
+the portal's availability, the source hub's open sessions: mode, range, whether the live holds one
+alone); the consumer's logic chooses and tells, in order, the other kind's (or the old device's, or
+the device to open in another mode) release, then `HoldDevice`/`HoldScreen` (the tab's stream lent
+by the source tabs' executor, routed before the screen source's `Hold`), or goes on at once with a
+screen already held and ready (its video from the facts), or opens the live's screen again at
+another size (`Hold::reapply` with the report's `alone`); `HeldDeviceChanged`/`HeldScreenChanged`
+go straight to the consumers (`Plays`' video; `Ready`'s from the facts; the refusals, cancels,
+missing and back, closed, stopped, minimized); the lower output and `Lives::from` move into the
+live; the empty token's tab is shown through the panels' features. Then commit 4 (the pending
+changes, "Starting…" and the port's lock, **View in preview**'s buttons and `Lives::viewed`, the
+`[record]`/`[live]` lines), T039 (access), T040 (router tests and the Linux check of steps 9 and
+10). Build, clippy and tests per commit on Windows (workspace: `cargo test --workspace`, `cargo
+clippy --workspace --all-targets -- -D warnings`). The card stays in the Linux PC (the regression
+pass later keeps its order: Linux half first, then the card moves once to Windows).

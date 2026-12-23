@@ -524,3 +524,19 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `screen_source::Event::View`); `App::view_sources`, `viewed`, `screen_viewed`, `device_viewed`,
   `view_screen`, `device_plays`, `held_device`, `recording_continues` gone. 1462 passed, 11
   ignored; clippy clean. No app run.
+
+## 2026-12-23: step 10, live, the release on the features (T038 3b-2)
+
+- T038 3b, commit 2 (`617d22e`): `device_source::Event::Release` and `screen_source::Event::Release`
+  (were `Released`, told by `App` after its own hub calls) let the hold go through their executors
+  (`Command::Release`); a portal session still alive goes into the cast service's slot
+  (`services::cast`, lent as `Shared::casts`, an `App` field allowed in `feature_boundary.rs`), and
+  `source_tabs::Event::Return(panel)` asks its executor to take it back (`Command::TakeBack`,
+  answered `HandedBack`). `route::release(consumer)` is the shared list (`View(End)`,
+  `DeviceSource(Release)`, `ScreenSource(Release)`, `SourceTabs(Return)`); `RecordingReleasing` and
+  `LiveReleasing(All)` route the taps, that list, then the consumer's `Released`, with no `App`.
+  `App::recording_releasing`, `live_releasing`, `release_live_sources`, `take_held_screen`,
+  `give_back_cast`, `device_source::io::release`, `UserEvent::RecordingReleasing`/`LiveReleasing`
+  and the `Lives::lower` resets gone; `App::release_sources(consumer)` hands `route::release` at
+  once where a start does not go on. 1463 passed, 11 ignored (1 new router test); clippy clean. No
+  app run.
