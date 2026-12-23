@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-22 (T035) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-22 (T036, first commit) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -16,7 +16,8 @@ and `screen_source` (T031), no interface, hold the recording's and the live's de
 windows and casts; the eighteenth, `source_tabs` (T032), keeps the Record and Stream panels'
 Screens, Windows and Screen or window tabs; the router tests of R8 cases 1 and 4 are in (T033). Its
 Linux check passed (T034, handoff history). Step 9 began: the panels' shared code is in
-`app/src/panels/` (T035); the `recording` feature is next.
+`app/src/panels/` (T035); the `recording` feature has its machine, recorder, encoder table and
+footer (T036, first commit); the Record panel moves next (T036, second commit).
 Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 [handoff-history.md](handoff-history.md).
 
@@ -45,6 +46,7 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 8 source tabs (T032) | 1411 | 11 |
 | 8 router tests (T033) | 1414 | 11 |
 | 9 shared panel code (T035) | 1414 | 11 |
+| 9 recording, first commit (T036) | 1424 | 11 |
 
 Linux after steps 3, 4, 6, 7 and 8: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -58,21 +60,52 @@ to T032 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Done in the last session (2026-12-22)
 
-- T034's summary left this file (its details are in the handoff history).
-- T035, the shared panel code (hygiene B3): `app/src/panel_common.rs` became `app/src/panels/`:
-  `mod.rs` (`Panel`, `chosen_device`, `DeviceRow`, `device_rows`, `device_choice`), `cards.rs`
-  (the source tabs' cards and images, unchanged), `audio.rs` (the Audio list's rows and edits from
-  `record_panel.rs`, with their tests, and one `AudioUi`), `quality.rs` (one `QualitySource`,
-  `QualityRows` with the panel's own rows in `PanelRows::{Record, Stream}`, one `QualityUi`,
-  `typed_mbps`, `mbps_text`) and `ui.rs` (the `bind_shared!` macro for the 20 callbacks both panels
-  share: Audio, Resolution, FPS, Bitrate and the source tabs' cards and cast; the Devices tab's
-  model, the Add device rows, the source's name, the Native items, `move_shown_source`).
-  `record_panel.rs` and `stream_panel.rs` keep each panel's own builders; the two `AudioUi`, the
-  two `QualityUi` and `stream_rows::bind_audio` are gone. The Stream panel's Slint callback
-  `quality-rate-picked` is now `quality-fps-picked`, as the Record panel's. 1414 passed, 11
-  ignored; clippy clean.
+- T035's summary left this file (handoff history).
+- T036, first of two commits (`34c1aae`): `app/src/recording.rs` became
+  `app/src/features/recording/logic.rs` (git mv). The machine is `Machine` with its `Step`s; the
+  feature `Recording` wraps it (`impl Logic`), keeps the encoder table (`Encoders`, from
+  `app/src/app/recorder.rs`), Start's measures and plan, what the footer and the bubble show, and
+  publishes `facts.recording` (phase, footer values, quit, table, live encoder). `io.rs` keeps the
+  recorder (`Running`, its serial filter in `Io::current`), the copies, the probe, the folder
+  (`folder`, `default_folder`, moved from the logic: a platform call) and the measures; `ui.rs`
+  binds the recording bubble's display menu (`SettingChange::RecordingDisplay` gone).
+  `App::recordings` keeps only the window picked, its Audio list and the audio taps;
+  `app/src/app/recorder.rs` is `App`'s glue (Start's source, attach, release, the Record key, the
+  `[record]` line). `UserEvent::{Encoders, Recorder, Copied}` gone; `RecordingBuilt`,
+  `RecordingReleasing`, `RecordingChanged`, `EncodersChanged` reach `App` from the notes of the same
+  names (`WindowAsked` becomes `ShowWindow`). The boundary test allows `screencast::CastKind` and
+  `audio::SYSTEM_IN_PARTS`. 1424 passed, 11 ignored; clippy clean. 10 new tests cover every new
+  `Event` variant and the release order.
 
 ## Decisions
+
+- The agent (T036): T036 is two commits: first the machine, the recorder, the copies, the encoder
+  table and probe, Start's measures and plan, the footer and the bubble; then the Record panel (the
+  Devices rows, the Audio list and its apps, Quality, the window picked with its Audio list, the
+  Title bar switch, `on_source_moved` as an event for both panels, FR-009), which empties
+  `App::recordings` and the `record_*` fields.
+- The agent (T036): until the live moves, `App` keeps the source glue it shares with the live (the
+  device and screen holds, the audio taps). Start: `App` prepares the source and hands
+  `Event::Begin { source, settings }` (the settings in effect, the window's Audio list) at once;
+  the logic asks `Command::Measure`, the executor answers `Event::Measured` (folder made, free space,
+  local time, the names taken, found by `file_name`'s own loop so the check is the same
+  `Path::exists`), the logic plans. The recorder built is told as `Note::RecordingBuilt`; `App`
+  attaches through `All::recording_ref`. A step that needs the sources let go first (end of stream,
+  discard, release, refusal, the exit) asks `Note::RecordingReleasing` and waits, with every step
+  after it, for `App`'s `Event::Released` (`Recording::steps`), so the machine's order holds.
+- The agent (T036): the `[record]` line stays in `App` (`Io::running`) until T037 shares the stats
+  printer with the live. The live reads its encoder from `facts.recording.live_encoder` and tells a
+  failed one as `Event::EncoderFailed`.
+- The agent (T036), accepted differences (FR-001 behavior kept): the footer's second follows the
+  recording's own clock from `Started` (before: `App`'s 1 s grid); the start's and the quit's limits
+  tick by the recording's wake, after the other features' ticks (before: in `about_to_wait`); the
+  steps after a release (the end of stream, the drop, the file removed, the refusal notice) run
+  later in the same drain, once `App` answered, in the same order; what follows a recording outside
+  the panel (the view, the preview's state, the Devices tab, the tray) comes as a queued note after
+  the footer shows (before: inside `show_recording`); the Codec shows a failed encoder's loss from a
+  queued note; the tray's Record when idle and the Linux cast tab show the window from the drain
+  (`ShowWindow`), not in `about_to_wait`; the sounds and notices are notes (queued, same drain).
+
 
 - The agent (T032): the logic keeps no serial or session number. The executor routes a portal
   session's events by serial (`App::cast_news` asks `Io::cast`, which answers the tab's
@@ -238,10 +271,19 @@ to T032 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Next step
 
-T036, the `recording` feature in `app/src/features/recording/` (tasks.md T036): the Record panel
-moves on `app/src/panels/` (its Audio and Quality handling, `record_audio.rs`,
-`record_quality.rs`, `bind_record`; `record.on_source_moved` sends an event and the logic edits
-the model, FR-009, so `bind_shared!`'s `move_shown_source` call moves with it for both panels).
-Build, clippy and tests per task on Windows; the step 9 Linux check comes with step 10's (T040).
-The card stays in the Linux PC (the regression pass later keeps its order: Linux half first, then
-the card moves once to Windows).
+T036, second commit: the Record panel moves into `app/src/features/recording/` on
+`app/src/panels/`: the Devices rows (`App::show_record_devices`, `pick_record_device`,
+`record_panel.rs`), the Audio list (`app/src/app/record_audio.rs`: its edits as `Save`s, the volumes
+to the recorder through the executor), Quality (`app/src/app/record_quality.rs`), the window picked
+with its Audio list (`App::recordings.window`, `window_audio`; `source_picked`'s Record arms), the
+Title bar switch, "Starting…", `bind_record`; `record.on_source_moved` sends an event and the logic
+edits the model (FR-009), so `bind_shared!`'s `move_shown_source` call moves with it for both
+panels. What the panel reads comes as facts (the preview's devices, the preview audio's inputs, the
+holds, the source tabs' casts) or payloads (the screens and windows listed, the apps the watcher
+sees: the app watcher and the icons are shared with the Stream panel until T038, so they may stay in
+`App` and reach the logic as payloads). The audio taps stay in `App` until the live moves; the
+`App` fields `record_devices`, `record_audio`, `record_quality` leave the boundary test's list, and
+`recordings` too if the taps find a home (else it stays, with the taps alone). Build, clippy and
+tests per commit on Windows; the step 9 Linux check comes with step 10's (T040). The card stays in
+the Linux PC (the regression pass later keeps its order: Linux half first, then the card moves
+once to Windows).

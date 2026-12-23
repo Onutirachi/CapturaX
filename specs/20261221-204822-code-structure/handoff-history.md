@@ -404,3 +404,18 @@ Finished sessions moved out of [handoff.md](handoff.md).
     session and Go live opens one from the token. Quit leaves no portal session.
   - No warning or error of ours beyond the expected ones of the card's removal. Settings
     restored, test files removed.
+
+## 2026-12-22: step 9, shared panel code (T035)
+
+- T035, the shared panel code (hygiene B3): `app/src/panel_common.rs` became `app/src/panels/`:
+  `mod.rs` (`Panel`, `chosen_device`, `DeviceRow`, `device_rows`, `device_choice`), `cards.rs`
+  (the source tabs' cards and images, unchanged), `audio.rs` (the Audio list's rows and edits from
+  `record_panel.rs`, with their tests, and one `AudioUi`), `quality.rs` (one `QualitySource`,
+  `QualityRows` with the panel's own rows in `PanelRows::{Record, Stream}`, one `QualityUi`,
+  `typed_mbps`, `mbps_text`) and `ui.rs` (the `bind_shared!` macro for the 20 callbacks both panels
+  share: Audio, Resolution, FPS, Bitrate and the source tabs' cards and cast; the Devices tab's
+  model, the Add device rows, the source's name, the Native items, `move_shown_source`).
+  `record_panel.rs` and `stream_panel.rs` keep each panel's own builders; the two `AudioUi`, the
+  two `QualityUi` and `stream_rows::bind_audio` are gone. The Stream panel's Slint callback
+  `quality-rate-picked` is now `quality-fps-picked`, as the Record panel's. 1414 passed, 11
+  ignored; clippy clean.
