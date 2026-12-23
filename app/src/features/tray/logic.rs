@@ -3,9 +3,10 @@
 //! and which activity it shows. The menu's clicks go to the features they ask for.
 
 use platform::tray::Activity;
+use platform::tray::TrayEvent;
 use settings::Settings;
 
-use crate::core::{Apply, Ctx, Facts, Logic, Out};
+use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
 
 /// The tray icon and the activity shown.
 #[derive(Debug)]
@@ -41,6 +42,8 @@ pub enum Event {
     Activity(Activity),
     /// The interface language changed: the menu's texts are read again.
     LanguageChanged,
+    /// A click on the icon or a menu entry (FR-014a): told to what it asks for.
+    Menu(TrayEvent),
     /// The app exits: the icon goes before the instance name is released (quit sequence).
     Exiting,
 }
@@ -114,6 +117,14 @@ impl Logic for Tray {
             }
             Event::LanguageChanged if self.shown => vec![Out::Do(Command::Relabel)],
             Event::LanguageChanged => Vec::new(),
+            Event::Menu(TrayEvent::Open) => vec![Out::Tell(Note::WindowAsked)],
+            // The recording's file is finished and the live ended first (recording T020, direct
+            // link FR-020).
+            Event::Menu(TrayEvent::Quit) => vec![Out::Tell(Note::QuitAsked)],
+            // Idle: the window with the Record panel; recording: stop (FR-037).
+            Event::Menu(TrayEvent::Record) => vec![Out::Tell(Note::TrayRecordPicked)],
+            // Not live: the window with the Stream panel; live: stop (direct link FR-037).
+            Event::Menu(TrayEvent::Live) => vec![Out::Tell(Note::TrayLivePicked)],
             Event::Exiting => self.sync(false),
         }
     }
@@ -234,6 +245,16 @@ mod tests {
             handle(&mut tray, Event::LanguageChanged, true),
             [Out::Do(Command::Relabel)]
         );
+    }
+
+    #[test]
+    fn the_menu_is_told_to_what_it_asks_for() {
+        let mut tray = Tray::new(true);
+        let mut told = |event| handle(&mut tray, Event::Menu(event), true);
+        assert_eq!(told(TrayEvent::Open), [Out::Tell(Note::WindowAsked)]);
+        assert_eq!(told(TrayEvent::Quit), [Out::Tell(Note::QuitAsked)]);
+        assert_eq!(told(TrayEvent::Record), [Out::Tell(Note::TrayRecordPicked)]);
+        assert_eq!(told(TrayEvent::Live), [Out::Tell(Note::TrayLivePicked)]);
     }
 
     #[test]

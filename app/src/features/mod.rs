@@ -228,18 +228,6 @@ impl All {
     pub fn quit_ready(&self) -> bool {
         self.recording.quit_ready() && self.live.quit_ready()
     }
-
-    /// The screen source's executor, where `App` holds, feeds and lets go of the recording's and the
-    /// live's screens until they move (plan steps 9 and 10).
-    pub fn screen_source_io(&mut self) -> &mut screen_source::Io {
-        &mut self.screen_source_io
-    }
-
-    /// The source tabs' executor, where `App` routes a portal session's events by serial, and takes
-    /// and hands back a panel's stream for Start and Go live, until they move (plan steps 9 and 10).
-    pub fn source_tabs_io(&mut self) -> &mut source_tabs::Io {
-        &mut self.source_tabs_io
-    }
 }
 
 /// The frames `consumer`'s video tap dropped since it began (`tapdrop` of `[record]` and
@@ -292,11 +280,34 @@ impl Features for Bound<'_> {
             | Msg::Tray(_)
             | Msg::View(_)
             | Msg::Window(_)
+            | Msg::Session { .. }
+            | Msg::Cast { .. }
+            | Msg::Shell(_)
             | Msg::Legacy(_) => None,
         }
     }
 
     fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+        // A portal session's event: the tab that asked for it takes it, else the screen source
+        // that holds it (its executor keeps the stream).
+        if let Msg::Cast { serial, event } = msg {
+            match self.all.source_tabs_io.cast(serial, event) {
+                Ok(Some(event)) => self.handle(Msg::SourceTabs(event), ctx, turn),
+                Ok(None) => {}
+                Err(event) => match ctx.facts.screen_source.by_serial(serial) {
+                    Some(consumer) => {
+                        let news = self.all.screen_source_io.cast(consumer, event);
+                        self.handle(
+                            Msg::ScreenSource(screen_source::Event::Cast { serial, news }),
+                            ctx,
+                            turn,
+                        );
+                    }
+                    None => log::debug!("screens: {event:?} of an old portal session left out"),
+                },
+            }
+            return;
+        }
         let Self { all, shared } = self;
         match msg {
             // Whether Access shows, whether the live's server holds the port, and the PC's addresses
@@ -521,6 +532,17 @@ impl Features for Bound<'_> {
                 let outs = all.view.handle(view::logic::Input { event, sources }, ctx);
                 turn.perform(outs, |command| all.view_io.run(command, shared), Msg::View);
             }
+            // The hub's bookkeeping of a session event and what it knows of it, read as it is handled.
+            Msg::Session { number, event } => {
+                let event = device_source::io::session(number, event, shared.sources, ctx.facts);
+                turn.step(
+                    &mut all.device_source,
+                    event,
+                    ctx,
+                    |command| all.device_source_io.run(command, shared),
+                    Msg::DeviceSource,
+                );
+            }
             Msg::DeviceSource(event) => turn.step(
                 &mut all.device_source,
                 event,
@@ -535,9 +557,10 @@ impl Features for Bound<'_> {
                 |command| all.window_io.run(command, shared),
                 Msg::Window,
             ),
-            // `App::dispatch` hands these to today's code; none reaches the features.
+            // `App::drain` hands these to itself; none reaches the features.
             Msg::Legacy(event) => log::error!("router: {event:?} reached the features"),
-            Msg::Tick | Msg::Quit => {}
+            Msg::Shell(shell) => log::error!("router: {shell:?} reached the features"),
+            Msg::Tick | Msg::Quit | Msg::Cast { .. } => {}
         }
     }
 

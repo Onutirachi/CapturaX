@@ -16,11 +16,10 @@ use platform::screencast::{Cast, CastEvent, CastKind, ScreenCast};
 use record::pipeline::{Recorder, VideoInput};
 
 use super::logic::{CastNews, Command, Event, Hold, Holds, Input, Probe, Report, Target};
-use crate::app::UserEvent;
 use crate::features::Shared;
 use crate::features::view::ViewSink;
 use crate::panels::Panel;
-use crate::services::cast::{Handed, OpenCast};
+use crate::services::cast::OpenCast;
 use crate::services::screens::{self, Acquired, Consumer, Key, Slot, WindowState};
 use crate::services::sources::{self, Hub, Sessions, TAP_DEPTH};
 pub use sessions::{OnBuffer, ScreenSessions};
@@ -131,7 +130,7 @@ impl Handles {
         };
         let events = proxy.clone();
         let session = ScreenSession::open(source, size.width, size.height, size.fps, number, move |event| {
-            let _ = events.send_event(UserEvent::Screen { number, event });
+            let _ = events.send_event(Event::Screen { number, event });
         });
         let framed = Arc::new(AtomicBool::new(false));
         let tap = {
@@ -402,10 +401,7 @@ impl Io {
     fn start_cast(&mut self, consumer: Consumer, token: String, serial: u64, proxy: &crate::core::Proxy) {
         let proxy = proxy.clone();
         let cast = ScreenCast::start(Some(token), move |event| {
-            let _ = proxy.send_event(UserEvent::Cast {
-                serial,
-                event: Handed::new(event),
-            });
+            let _ = proxy.send_event(crate::core::Msg::Cast { serial, event });
         });
         if let Some(handles) = self.slot(consumer).as_mut() {
             handles.cast = Some(cast);

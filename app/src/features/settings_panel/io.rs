@@ -36,6 +36,7 @@ impl Io {
                 prefs.set_start_with_system(autostart::state());
             }
             Command::ShowNotificationPosition(position) => ui::show_notification_position(&shared.ui.app, position),
+            Command::Present(presentation) => shared.inbox.set_presentation(presentation),
             Command::PickFolder { folder, current } => {
                 let Some(window) = shared.window else {
                     return vec![Event::PickerShown(false)];

@@ -5,6 +5,7 @@
 use capture::{Device, Mode, RangeChoice};
 
 use super::logic::{Command, Event, Playing};
+use crate::core::Facts;
 use crate::features::Shared;
 use crate::services::screens::Consumer;
 use crate::services::sources::{self, Hub, OnBuffer, Sessions, TAP_DEPTH};
@@ -84,6 +85,35 @@ fn tap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer, on_buffer: OnBuffe
 /// The tap stops pushing; the device stays held (an Apply).
 fn untap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer) {
     hub.untap(id, hub_consumer(consumer));
+}
+
+/// An event of session `number`: the hub keeps what it reports, and the logic gets it with what the
+/// hub knows (the device, what plays), whether the recording records, and the preview's own
+/// session number when the session is the previewed device's. Read as the event is handled.
+pub fn session(number: u64, event: capture::SessionEvent, hub: &mut Hub<Sessions>, facts: &Facts) -> Event {
+    let device = hub.event(number, &event).map(str::to_string);
+    let playing = device
+        .as_deref()
+        .and_then(|device| hub.playing(device))
+        .map(|(mode, (format, matrix), range)| {
+            Box::new(Playing {
+                mode: mode.clone(),
+                format,
+                matrix,
+                range,
+            })
+        });
+    let preview = facts
+        .preview
+        .previewed()
+        .and_then(|(device, session)| (hub.number(device) == Some(number)).then_some(session));
+    Event::Session {
+        device,
+        event,
+        playing,
+        recording: facts.recording.is_recording(),
+        preview,
+    }
 }
 
 /// The frames `consumer`'s tap dropped since it began.

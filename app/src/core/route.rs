@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use super::{Msg, Note};
+use super::{Msg, Note, Shell};
 use crate::app::UserEvent;
 use crate::features::{
     access, appearance, bubbles, device_source, hotkeys, inputs, live, notices, preview, preview_audio, recording,
@@ -130,11 +130,15 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Legacy(UserEvent::WindowHidden),
             Msg::Preview(preview::Event::WindowHidden),
         ],
+        // The video thread stops and the window goes before the screens-on rule reads it.
         Note::WindowGone => vec![
             Msg::Notices(notices::Event::Focus(false)),
+            Msg::Shell(Shell::WindowGone),
             Msg::Legacy(UserEvent::WindowGone),
         ],
         Note::QuitAsked => vec![Msg::Quit],
+        Note::TrayRecordPicked => vec![Msg::Recording(recording::Event::Stop(recording::logic::StopFrom::Tray))],
+        Note::TrayLivePicked => vec![Msg::Live(live::Event::Stop(live::logic::StopFrom::Tray))],
         // The video area's feed first, then the sound: it closes with a session the hub gave, not
         // when the same device opens again at once, where the next open hands it on (FR-018).
         Note::PreviewClosed { session, sound } => {
@@ -148,8 +152,7 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::View(view::Event::PreviewOpened(feed)),
             Msg::PreviewAudio(preview_audio::Event::VideoOpened { session, device }),
         ],
-        // Until the recording and live panels move, `App` answers these.
-        Note::PreviewJoined { number, seen } => vec![Msg::Legacy(UserEvent::PreviewJoined { number, seen })],
+        Note::PreviewJoined { number, seen } => joined(number, seen),
         // The bubbles' wait first: the state message shows them (or not) at once. Until the
         // recording and the live move, `App` hands the view their sources with the state message.
         Note::PreviewState { plays } => vec![
@@ -249,7 +252,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::RecordWindowPicked | Note::LiveWindowPicked => vec![Msg::Legacy(UserEvent::WindowsPicked)],
         Note::RecordSourceChosen | Note::LiveSourceChosen => vec![Msg::SourceTabs(source_tabs::Event::Show)],
         Note::LiveChoicesChanged => vec![Msg::Live(live::Event::ShowPending)],
-        Note::WindowAsked => vec![Msg::Legacy(UserEvent::ShowWindow)],
+        Note::WindowAsked => vec![Msg::Shell(Shell::ShowWindow)],
         Note::LiveStarting => vec![Msg::Notices(notices::Event::LiveStarted)],
         Note::LiveEnded(reason) => vec![Msg::Notices(notices::Event::LiveEnded(reason))],
         // The Record panel's Codec shows the format's next encoder.
@@ -282,10 +285,26 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LiveRouterStarted(started) => vec![Msg::Access(access::Event::RouterStarted(started))],
         Note::LiveRouterFound(state) => vec![Msg::Access(access::Event::RouterFound(state))],
         Note::LiveServerClosed => vec![Msg::Access(access::Event::ServerClosed)],
-        Note::OpeningsSaved => vec![Msg::Legacy(UserEvent::OpeningsSaved)],
+        Note::OpeningsSaved => vec![Msg::Shell(Shell::FlushSettings)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
+}
+
+/// The preview joined a session the recording or the live kept: the events the session sent before
+/// reach its listeners again under its number, as they came (playing, range, first frame).
+fn joined(number: u64, seen: crate::services::sources::Seen) -> Vec<Msg> {
+    log::info!("preview: joined the running session {number}");
+    let playing = seen
+        .playing
+        .map(|(format, matrix)| capture::SessionEvent::Playing { format, matrix });
+    let range = seen.range.map(capture::SessionEvent::Range);
+    let first = seen.first_frame.then_some(capture::SessionEvent::FirstFrame);
+    [playing, range, first]
+        .into_iter()
+        .flatten()
+        .map(|event| Msg::Session { number, event })
+        .collect()
 }
 
 /// `consumer` lets its device and its screen go (its taps went before): **View in preview** returns
@@ -384,13 +403,35 @@ mod tests {
             ]
         ));
         assert!(matches!(route(Note::QuitAsked).as_slice(), [Msg::Quit]));
-        // Gone: event notices go to the system before the window is dropped.
+        assert!(matches!(
+            route(Note::WindowAsked).as_slice(),
+            [Msg::Shell(Shell::ShowWindow)]
+        ));
+        // Gone: event notices go to the system before the window is dropped, then the screens-on
+        // rule reads it gone.
         assert!(matches!(
             route(Note::WindowGone).as_slice(),
             [
                 Msg::Notices(notices::Event::Focus(false)),
+                Msg::Shell(Shell::WindowGone),
                 Msg::Legacy(UserEvent::WindowGone)
             ]
+        ));
+    }
+
+    #[test]
+    fn the_tray_s_record_and_live_reach_their_features_and_the_openings_are_written() {
+        assert!(matches!(
+            route(Note::TrayRecordPicked).as_slice(),
+            [Msg::Recording(recording::Event::Stop(recording::logic::StopFrom::Tray))]
+        ));
+        assert!(matches!(
+            route(Note::TrayLivePicked).as_slice(),
+            [Msg::Live(live::Event::Stop(live::logic::StopFrom::Tray))]
+        ));
+        assert!(matches!(
+            route(Note::OpeningsSaved).as_slice(),
+            [Msg::Shell(Shell::FlushSettings)]
         ));
     }
 
@@ -442,9 +483,24 @@ mod tests {
             ]
         ));
         let seen = crate::services::sources::Seen::default();
+        assert!(route(Note::PreviewJoined { number: 9, seen }).is_empty());
+        let seen = crate::services::sources::Seen {
+            playing: None,
+            range: Some(capture::Range::Full),
+            first_frame: true,
+        };
         assert!(matches!(
             route(Note::PreviewJoined { number: 9, seen }).as_slice(),
-            [Msg::Legacy(UserEvent::PreviewJoined { number: 9, .. })]
+            [
+                Msg::Session {
+                    number: 9,
+                    event: capture::SessionEvent::Range(capture::Range::Full)
+                },
+                Msg::Session {
+                    number: 9,
+                    event: capture::SessionEvent::FirstFrame
+                }
+            ]
         ));
         assert!(matches!(
             route(Note::PreviewState { plays: true }).as_slice(),
@@ -1023,7 +1079,7 @@ mod tests {
     fn the_preview_joining_a_session_opens_its_sound_then_replays_what_it_reported() {
         // Research R8 case 3: once nested (`joined` → `session_event` → `preview_event`), now
         // queued notes in the same drain, in the old order: the video area's feed, the sound, then
-        // the session's earlier events, which `App` hands back to the preview.
+        // the session's earlier events, handed back to the device source.
         let seen = crate::services::sources::Seen {
             playing: Some((capture::PixelFormat::Nv12, capture::Matrix::Bt709)),
             range: Some(capture::Range::Full),
@@ -1045,7 +1101,7 @@ mod tests {
                 msg,
                 Msg::View(view::Event::PreviewOpened(_))
                     | Msg::PreviewAudio(preview_audio::Event::VideoOpened { .. })
-                    | Msg::Legacy(UserEvent::PreviewJoined { .. })
+                    | Msg::Session { .. }
             )
         });
         assert!(matches!(
@@ -1053,8 +1109,19 @@ mod tests {
             [
                 Msg::View(view::Event::PreviewOpened(crate::render::Feed { session: 4, .. })),
                 Msg::PreviewAudio(preview_audio::Event::VideoOpened { session: 1, .. }),
-                Msg::Legacy(UserEvent::PreviewJoined { number: 4, seen: s })
-            ] if *s == seen
+                Msg::Session {
+                    number: 4,
+                    event: capture::SessionEvent::Playing { .. }
+                },
+                Msg::Session {
+                    number: 4,
+                    event: capture::SessionEvent::Range(capture::Range::Full)
+                },
+                Msg::Session {
+                    number: 4,
+                    event: capture::SessionEvent::FirstFrame
+                }
+            ]
         ));
         // The same end state: the preview holds the joined session as its own.
         assert_eq!(router.facts().preview.previews_device(), Some("card"));

@@ -14,13 +14,12 @@ use platform::screencast::{Cast, CastEvent, CastKind, ScreenCast};
 
 use super::logic::{Command, Event, Stream};
 use super::ui::{self, CAST_IMAGE, IMAGE_RADIUS, Icon, MINIMIZED_ICON, NAME_ICON};
-use crate::app::UserEvent;
 use crate::core::Msg;
 use crate::features::Shared;
 use crate::features::screen_source::logic::CastNews;
 use crate::panels::Panel;
 use crate::panels::cards::{self, SourceTab};
-use crate::services::cast::{Handed, OpenCast};
+use crate::services::cast::OpenCast;
 
 /// A picker open, or a saved source being restored.
 struct Asking {
@@ -276,10 +275,7 @@ impl Io {
         let serial = shared.sources.next_number();
         let proxy = shared.proxy.clone();
         let cast = ScreenCast::start(token, move |event| {
-            let _ = proxy.send_event(UserEvent::Cast {
-                serial,
-                event: Handed::new(event),
-            });
+            let _ = proxy.send_event(Msg::Cast { serial, event });
         });
         log::info!(
             "{}: portal session {serial} {}",

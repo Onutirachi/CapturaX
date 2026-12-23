@@ -42,6 +42,10 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
         "tray::Activity",
         "what runs (idle, recording, live, both): an enum the tray and the taskbar button show",
     ),
+    (
+        "tray::TrayEvent",
+        "what the tray icon or its menu asked for (open, quit, record, live): an enum the tray tells on",
+    ),
     ("Hotkey", "a key with its modifiers: parsed, compared and shown, pure"),
     ("Key", "a hotkey's key: an enum"),
     ("Modifier", "a hotkey's modifier: an enum"),

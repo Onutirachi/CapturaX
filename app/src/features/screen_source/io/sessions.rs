@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
 use platform::capture::{GpuCapture, GpuTarget};
 
-use crate::app::UserEvent;
 use crate::features::screen_source::logic::Event;
 use crate::features::view::ViewSink;
 use crate::services::screens::{Backend, Size, Source};
@@ -60,7 +59,7 @@ impl Backend for ScreenSessions {
     fn open(&mut self, source: &Source, size: Size, number: u64) -> Opened {
         let events = self.proxy.clone();
         let on_event = move |event: ScreenEvent| {
-            let _ = events.send_event(UserEvent::Screen { number, event });
+            let _ = events.send_event(Event::Screen { number, event });
         };
         let session = if GpuCapture::full_rate() {
             let target = match *source {
@@ -105,7 +104,7 @@ impl Backend for ScreenSessions {
         }
         let events = self.proxy.clone();
         let on_event = move |event: ScreenEvent| {
-            let _ = events.send_event(UserEvent::Screen { number, event });
+            let _ = events.send_event(Event::Screen { number, event });
         };
         let source = ScreenSource::Duplication { handle };
         Some(Opened {

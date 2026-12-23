@@ -5,7 +5,6 @@ use platform::tray::{self, Activity};
 
 use super::logic::{Command, Event};
 use super::ui;
-use crate::app::UserEvent;
 use crate::features::Shared;
 use crate::icon;
 
@@ -28,7 +27,7 @@ impl Io {
                 let icons = Activity::ALL.map(icon::tray_icons);
                 let proxy = shared.proxy.clone();
                 match tray::create(&icons, &ui::labels(&shared.ui.app), move |event| {
-                    let _ = proxy.send_event(UserEvent::Tray(event));
+                    let _ = proxy.send_event(Event::Menu(event));
                 }) {
                     Ok(tray) => {
                         tray.set_activity(activity);

@@ -177,8 +177,12 @@ pub enum Note {
     /// The window was destroyed to hide it (window, research R11): its video thread stops and it
     /// goes; event notices go to the system.
     WindowGone,
-    /// Closing the window quits: there is no tray (window).
+    /// The app is asked to quit: the window closed with no tray (window), the tray's Quit (tray).
     QuitAsked,
+    /// The tray's Record was picked (tray): stops a recording, else opens the Record panel.
+    TrayRecordPicked,
+    /// The tray's Live was picked (tray): stops a live, else opens the Stream panel.
+    TrayLivePicked,
     /// The preview let its session go, or is about to take another (preview): the video area lets
     /// its frames go; the sound of `session` (one the hub gave) closes when `sound`.
     PreviewClosed { session: Option<u64>, sound: bool },
@@ -316,8 +320,8 @@ pub enum Note {
     /// A choice was made in the Stream panel (live, access): the pending changes follow, once it is
     /// saved.
     LiveChoicesChanged,
-    /// The window is asked to show (recording and live: the tray's Record or Live when idle opens
-    /// the panel).
+    /// The window is asked to show (tray; recording and live: the tray's Record or Live when idle
+    /// opens the panel).
     WindowAsked,
     /// Go live began (live): a "Live ended" not seen yet is forgotten.
     LiveStarting,
@@ -382,8 +386,42 @@ pub enum Msg {
     Tray(tray::Event),
     View(view::Event),
     Window(window::Event),
+    /// An event of capture session `number` (the device hub's): the hub keeps what it reports, then
+    /// the device source hands it on (research R8 case 1).
+    Session {
+        number: u64,
+        event: capture::SessionEvent,
+    },
+    /// An event of portal session `serial` (Linux): a panel's tab's, else the recording's or the
+    /// live's screen source's.
+    Cast {
+        serial: u64,
+        event: platform::screencast::CastEvent,
+    },
+    /// For the router itself: what it does with what it keeps.
+    Shell(Shell),
     /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
     Legacy(UserEvent),
+}
+
+/// What the router does itself with what it keeps (FR-008): the window, its video thread and the
+/// settings file. No feature's state or decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    /// The window is asked to show (another start, the tray, a system notice's button): made again
+    /// when it was destroyed to hide it (research R11).
+    ShowWindow,
+    /// The window was destroyed to hide it (window): its video thread stops, then it goes.
+    WindowGone,
+    /// The settings are written to disk now (the router openings' list, for the cleanup after a
+    /// crash).
+    FlushSettings,
+}
+
+impl From<Shell> for Msg {
+    fn from(shell: Shell) -> Self {
+        Self::Shell(shell)
+    }
 }
 
 impl From<UserEvent> for Msg {

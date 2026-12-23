@@ -1,6 +1,6 @@
 //! The settings panel's own rows: shown from the settings, their callbacks sent as events.
 
-use settings::{NotificationPosition, Settings};
+use settings::{NotificationPosition, Presentation, Settings};
 use slint::ComponentHandle;
 
 use super::io::path;
@@ -16,6 +16,11 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
     prefs.set_start_fullscreen(general.start_fullscreen);
     prefs.set_notification_position(position_index(general.notification_position));
     show_notification_position(app, general.notification_position);
+    // Preview (F58): the segments' order is the enums' order.
+    prefs.set_presentation(match settings.preview.presentation {
+        Presentation::LowestLatency => 0,
+        Presentation::FollowMonitor => 1,
+    });
     prefs.set_version(env!("CARGO_PKG_VERSION").into());
     show_folders(
         app,
@@ -48,6 +53,15 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
     let on = proxy.clone();
     prefs.on_notification_position_changed(move |index| {
         let _ = on.send_event(Event::NotificationPositionPicked(position_choice(index)));
+    });
+    let on = proxy.clone();
+    prefs.on_presentation_changed(move |index| {
+        let presentation = if index == 1 {
+            Presentation::FollowMonitor
+        } else {
+            Presentation::LowestLatency
+        };
+        let _ = on.send_event(Event::PresentationPicked(presentation));
     });
 }
 

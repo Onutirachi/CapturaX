@@ -1,10 +1,7 @@
 //! `App`'s side of the Record and Stream panels' source tabs (`crate::features::source_tabs`) until
 //! the source glue leaves `App` (plan step 10): the Record panel's lock while recording (FR-004),
 //! a pick handed to the recording or the live with its window's app name, the Title bar switches,
-//! both panels' windows picked in this run told to the cards, and a portal session's events routed
-//! by serial.
-
-use platform::screencast::CastEvent;
+//! both panels' windows picked in this run told to the cards.
 
 use super::App;
 use crate::features::source_tabs::logic::{Pick, Picked};
@@ -79,15 +76,6 @@ impl App {
             Panel::Stream => self.live_event(crate::features::live::Event::Show(
                 crate::features::live::logic::Part::Devices,
             )),
-        }
-    }
-
-    /// An event of portal session `serial`: a panel's tab's, else the recording's or the live's.
-    pub(super) fn cast_news(&mut self, serial: u64, event: CastEvent) {
-        match self.features.source_tabs_io().cast(serial, event) {
-            Ok(Some(event)) => self.handle_now(event.into()),
-            Ok(None) => {}
-            Err(event) => self.cast_event(serial, event),
         }
     }
 }

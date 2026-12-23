@@ -248,7 +248,7 @@ fn start(
         let proxy = core::Proxy::new(event_loop.create_proxy());
         listener
             .serve(move || {
-                let _ = proxy.send_event(app::UserEvent::ShowWindow);
+                let _ = proxy.send_event(core::Shell::ShowWindow);
                 platform::can_raise_window()
             })
             .inspect_err(|err| ::log::warn!("single instance: cannot listen: {err}"))

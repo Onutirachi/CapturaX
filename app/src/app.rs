@@ -13,7 +13,7 @@ use winit::window::{Window, WindowId};
 
 use crate::cli::StartupOptions;
 use crate::core::router::Router;
-use crate::core::{Msg, Proxy, route};
+use crate::core::{Msg, Proxy, Shell, route};
 use crate::features;
 use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
@@ -28,11 +28,10 @@ use crate::present_log::{self, Event as LogEvent};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, Prefs, Record, RecordCategory, Stream, StreamCategory, Texts, Ui};
-use platform::tray::{self, Activity, TrayEvent};
+use platform::tray::{self, Activity};
 
 mod apps;
 pub(crate) mod recorder;
-mod screen_source;
 mod source_tabs;
 pub(crate) mod streamer;
 use features::source_tabs::ui::TabsUi;
@@ -50,36 +49,20 @@ const TICK: Duration = Duration::from_secs(1);
 /// crate's threads.
 #[derive(Debug, Clone)]
 pub enum UserEvent {
-    DismissNotice,
-    Setting(SettingChange),
-    /// Another start asked for the window (FR-013): show it, also from the tray, and focus it.
-    ShowWindow,
-    /// A click or a menu entry of the tray icon (FR-014a).
-    Tray(TrayEvent),
     /// The window came on screen, or may have (window): the screens-on rule reads it again.
     WindowShown,
     /// The window was hidden in the tray (window): the preview lets its device go.
     WindowHidden,
-    /// The window was destroyed to hide it (window, research R11): its video thread stops.
+    /// The window was destroyed to hide it (window, research R11): the screens-on rule reads it.
     WindowGone,
     /// The interface language changed (appearance): its texts handed out by Rust are read again.
     LanguageChanged,
-    /// An event of the session with this number.
-    Session {
-        session: u64,
-        event: capture::SessionEvent,
-    },
     /// The right dock's screenshot button (screenshot FR-011).
     Screenshot,
     /// An event notice's button (device FR-027, screenshot FR-008), in the app's balloon or on a
     /// system notification (`system`), which also brings the window back: the action's tag
     /// ([`NoticeAction`]).
-    NoticeAction {
-        tag: String,
-        system: bool,
-    },
-    /// The video thread's summary of the last second (FR-016).
-    Second(crate::stats::Summary),
+    NoticeAction { tag: String, system: bool },
     /// The view showed the video area's state message: the screens-on rule follows (until the
     /// power moves).
     StateShown,
@@ -102,18 +85,6 @@ pub enum UserEvent {
     /// A panel's portal source was restored, or its size is now known (the source tabs'
     /// `PanelCastChanged`).
     PanelCastChanged(Panel),
-    /// An event of a screen session with this number: the recording's or the live's (recording T040,
-    /// direct link T046).
-    Screen {
-        number: u64,
-        event: capture::ScreenEvent,
-    },
-    /// An event of a portal session with this number: the recording's or the live's (Linux,
-    /// recording T040), or a panel's Screen or window tab's (T042).
-    Cast {
-        serial: u64,
-        event: crate::services::cast::Handed<platform::screencast::CastEvent>,
-    },
     /// A recording began or ended: what shows it outside the Record panel follows.
     RecordingChanged(bool),
     /// The window picked in this run for the recording or the live changed: the cards mark both
@@ -122,25 +93,12 @@ pub enum UserEvent {
     /// The live's footer was shown: the tray, the taskbar, **View in preview** and the pending
     /// changes follow (until the Stream panel moves).
     LiveShown,
-    /// The router openings' list was saved: written to disk at once (until the router writes it).
-    OpeningsSaved,
-    /// The preview joined a running session: what it reported before reaches its listeners.
-    PreviewJoined {
-        number: u64,
-        seen: crate::services::sources::Seen,
-    },
     /// The preview's state changed: the state message.
     PreviewState,
     /// The preview handled an event: what follows its device elsewhere is shown again.
     PreviewChanged,
     /// A toolbar menu pick was handled: every menu is shown again even if unchanged.
     MenusPicked,
-}
-
-/// A change made in the settings panel.
-#[derive(Debug, Clone)]
-pub enum SettingChange {
-    Presentation(settings::Presentation),
 }
 
 pub struct App {
@@ -209,8 +167,10 @@ impl App {
         let send = move |event: UserEvent| {
             let _ = proxy.send_event(event);
         };
-        let on = send.clone();
-        ui.app.on_dismiss_notice(move || on(UserEvent::DismissNotice));
+        let on = sender.clone();
+        ui.app.on_dismiss_notice(move || {
+            let _ = on.send_event(features::notices::Event::Dismiss);
+        });
         let on = send.clone();
         ui.app.on_screenshot(move || on(UserEvent::Screenshot));
         let on = send.clone();
@@ -221,7 +181,6 @@ impl App {
             })
         });
         features::source_tabs::ui::init(&Record::get(&ui.app), &Stream::get(&ui.app), &store.get());
-        bind_prefs(&ui, &store, send);
         let settings = store.get();
         appearance::ui::bind(&ui.app, &sender, &settings);
         features::tray::ui::bind(&ui.app, &sender, &settings, tray_available);
@@ -248,8 +207,8 @@ impl App {
                     used_by_others: Box::new(platform::camera_used_by_others),
                 }),
                 on_frame: Arc::new(move |frame| inbox.send_frame(frame)),
-                on_event: Arc::new(move |session, event| {
-                    let _ = proxy.send_event(UserEvent::Session { session, event });
+                on_event: Arc::new(move |number, event| {
+                    let _ = proxy.send_event(Msg::Session { number, event });
                 }),
             })
         };
@@ -409,58 +368,6 @@ impl App {
         self.handle_now(view::Event::ShowState.into());
     }
 
-    /// The preview joined a session that was already open (kept by the recording): it gets the
-    /// events the session sent before, under its own number.
-    fn joined(&mut self, number: u64, seen: crate::services::sources::Seen) {
-        log::info!("preview: joined the running session {number}");
-        if let Some((format, matrix)) = seen.playing {
-            self.session_event(number, capture::SessionEvent::Playing { format, matrix });
-        }
-        if let Some(range) = seen.range {
-            self.session_event(number, capture::SessionEvent::Range(range));
-        }
-        if seen.first_frame {
-            self.session_event(number, capture::SessionEvent::FirstFrame);
-        }
-    }
-
-    /// A session event: the hub keeps what it reports, and the device source hands it to the
-    /// recording and the live, then to the preview for its own session, under its own session
-    /// number (what it opens again comes before the hub's own retry), in that order (research R8
-    /// case 1). Events of other sessions (a closed one, one only the recording holds) do not reach
-    /// the preview. A session lost to No signal that no preview opened again opens again for the
-    /// recording or the live (hardening FR-002). What the hub knows is read here, as the event
-    /// comes, until the recording and the live move.
-    fn session_event(&mut self, number: u64, event: capture::SessionEvent) {
-        let device = self.sources.event(number, &event).map(str::to_string);
-        let playing =
-            device
-                .as_deref()
-                .and_then(|device| self.sources.playing(device))
-                .map(|(mode, (format, matrix), range)| {
-                    Box::new(features::device_source::logic::Playing {
-                        mode: mode.clone(),
-                        format,
-                        matrix,
-                        range,
-                    })
-                });
-        let preview = self
-            .router
-            .facts()
-            .preview
-            .previewed()
-            .and_then(|(device, session)| (self.sources.number(device) == Some(number)).then_some(session));
-        let session = features::device_source::Event::Session {
-            device,
-            event,
-            playing,
-            recording: self.recording().is_recording(),
-            preview,
-        };
-        self.handle_now(session.into());
-    }
-
     /// The system message `renderer-unavailable` (FR-036): its title and text in the resolved
     /// language.
     pub fn renderer_unavailable(&self) -> (slint::SharedString, slint::SharedString) {
@@ -559,8 +466,11 @@ impl App {
         // The `[audio]` line's `t` counts from here, as the `[loop]` line's.
         self.handle_now(preview_audio::Event::VideoStarted.into());
         let proxy = self.proxy.clone();
+        // The bubbles show after the window read its monitor's refresh, while unknown: the window's
+        // answer is handled before the bubbles' second.
         let on_second = Box::new(move |summary| {
-            let _ = proxy.send_event(UserEvent::Second(summary));
+            let _ = proxy.send_event(window::Event::MonitorCheck);
+            let _ = proxy.send_event(bubbles::Event::Second(summary));
         });
         match VideoThread::start(
             window.clone(),
@@ -588,26 +498,6 @@ impl App {
     }
 }
 
-/// The settings panel's rows of features not moved yet: shown from the settings, each change sent
-/// (FR-025, FR-029).
-fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + 'static) {
-    let prefs = ui.app.global::<Prefs>();
-    // Preview (F58): the segments' order is the enums' order.
-    let preview = store.get().preview;
-    prefs.set_presentation(match preview.presentation {
-        settings::Presentation::LowestLatency => 0,
-        settings::Presentation::FollowMonitor => 1,
-    });
-    prefs.on_presentation_changed(move |index| {
-        let presentation = if index == 1 {
-            settings::Presentation::FollowMonitor
-        } else {
-            settings::Presentation::LowestLatency
-        };
-        send(UserEvent::Setting(SettingChange::Presentation(presentation)));
-    });
-}
-
 impl App {
     /// Queues `msg` and drains the queue.
     fn dispatch(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {
@@ -621,6 +511,7 @@ impl App {
         while let Some(msg) = self.router.pop() {
             match msg {
                 Msg::Legacy(event) => self.legacy_event(event_loop, event),
+                Msg::Shell(shell) => self.shell(event_loop, shell),
                 msg => self.handle_with(msg, Some(event_loop)),
             }
         }
@@ -652,6 +543,23 @@ impl App {
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
 
+    /// What the router does itself with what it keeps: the window, its video thread, the settings
+    /// file (FR-008).
+    fn shell(&mut self, event_loop: &ActiveEventLoop, shell: Shell) {
+        match shell {
+            Shell::ShowWindow => self.show_window(event_loop),
+            // The video thread holds the surface: it stops before the window goes. The hold lets go
+            // of the window's surface; it keeps the window alive until then.
+            Shell::WindowGone => {
+                if let Some(mut video) = self.video.take() {
+                    video.stop();
+                }
+                self.window = None;
+            }
+            Shell::FlushSettings => self.store.flush(),
+        }
+    }
+
     /// Today's handling of an event whose code has not moved into a feature yet.
     fn legacy_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         // Slint starts an animation at its clock's time when a property changes, and the clock
@@ -665,15 +573,7 @@ impl App {
                 self.update_power();
                 log::info!("window hidden in the tray");
             }
-            // The video thread holds the surface: it stops before the window goes. The hold lets go
-            // of the window's surface; it keeps the window alive until then.
-            UserEvent::WindowGone => {
-                if let Some(mut video) = self.video.take() {
-                    video.stop();
-                }
-                self.window = None;
-                self.update_power();
-            }
+            UserEvent::WindowGone => self.update_power(),
             UserEvent::Screenshot => {
                 log::info!("screenshot: dock button");
                 self.request_screenshot();
@@ -741,28 +641,6 @@ impl App {
                 NoticeAction::RetryLive => self.go_live(crate::features::live::logic::GoFrom::Panel),
             },
             UserEvent::LanguageChanged => self.language_changed(),
-            UserEvent::DismissNotice => self.router.queue(features::notices::Event::Dismiss.into()),
-            UserEvent::Setting(change) => match change {
-                // Applies at once, without reopening the device (FR-022).
-                SettingChange::Presentation(presentation) => {
-                    self.store.update(|s| s.preview.presentation = presentation);
-                    self.inbox.set_presentation(presentation);
-                }
-            },
-            UserEvent::ShowWindow | UserEvent::Tray(TrayEvent::Open) => self.show_window(event_loop),
-            // The recording's file is finished and the live ended first (recording T020, direct
-            // link FR-020).
-            UserEvent::Tray(TrayEvent::Quit) => self.router.queue(Msg::Quit),
-            // Idle: the window with the Record panel; recording: stop (FR-037).
-            UserEvent::Tray(TrayEvent::Record) => {
-                self.recording_event(recording::Event::Stop(recording::StopFrom::Tray));
-            }
-            // Not live: the window with the Stream panel; live: stop (direct link FR-037).
-            UserEvent::Tray(TrayEvent::Live) => {
-                self.live_event(crate::features::live::logic::Event::Stop(
-                    crate::features::live::logic::StopFrom::Tray,
-                ));
-            }
             UserEvent::RecordApps(running) => self.record_apps(running),
             UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
             UserEvent::SourcePicked(panel, pick) => self.source_picked(panel, pick),
@@ -770,28 +648,13 @@ impl App {
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
             UserEvent::WindowsPicked => self.windows_picked(),
             UserEvent::LiveShown => self.live_shown(),
-            UserEvent::OpeningsSaved => self.store.flush(),
-            UserEvent::Screen { number, event } => self.screen_event(number, event),
-            UserEvent::Cast { serial, event } => {
-                if let Some(event) = event.take() {
-                    self.cast_news(serial, event);
-                }
-            }
-            UserEvent::Session { session, event } => self.session_event(session, event),
             UserEvent::HotkeyPressed(action) => self.hotkey_action(action),
             UserEvent::ScreenshotDue => self.request_screenshot(),
-            // The bubbles show after the window read its monitor's refresh, while unknown: the
-            // window's answer is queued before the bubbles' show.
-            UserEvent::Second(summary) => {
-                self.handle_now(window::Event::MonitorCheck.into());
-                self.handle_now(bubbles::Event::Second(summary).into());
-            }
             // The preview audio heard it first (FR-018); the screens-on rule reads what shows.
             UserEvent::StateShown => self.update_power(),
             UserEvent::PreviewAudioChanged => {
                 self.live_event(features::live::Event::Show(features::live::logic::Part::Audio));
             }
-            UserEvent::PreviewJoined { number, seen } => self.joined(number, seen),
             // The bubbles heard it first and wait for the video's fade-in (preview extras FR-017).
             UserEvent::PreviewState => self.show_preview_state(),
             UserEvent::PreviewChanged => self.preview_changed(),

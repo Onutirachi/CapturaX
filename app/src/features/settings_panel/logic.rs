@@ -1,10 +1,10 @@
 //! The settings panel's own settings (app shell FR-012a, FR-014b, FR-032; screenshot FR-020;
-//! recording FR-033): Start in fullscreen, Start with the system, the notices' corner, and the
-//! Folders category. The other rows are bound by the features they belong to.
+//! recording FR-033; device preview FR-022): Start in fullscreen, Start with the system, the
+//! notices' corner, Presentation, and the Folders category. The other rows are bound by the features they belong to.
 
 use std::path::PathBuf;
 
-use settings::{NotificationPosition, Settings};
+use settings::{NotificationPosition, Presentation, Settings};
 
 use crate::core::{Apply, Ctx, Logic, Out};
 
@@ -91,6 +91,8 @@ pub enum Event {
     StartFullscreenPicked(bool),
     StartWithSystemPicked(bool),
     NotificationPositionPicked(NotificationPosition),
+    /// The Preview category's Presentation (F58).
+    PresentationPicked(Presentation),
     /// A folder row's **Change**: the system's folder dialog.
     FolderChange(Folder),
     /// Whether the folder dialog showed.
@@ -112,6 +114,9 @@ pub enum Command {
     SetStartWithSystem(bool),
     /// Places the in-app notices in their corner, at once for one on screen (FR-032).
     ShowNotificationPosition(NotificationPosition),
+    /// The video thread presents this way from its next frame, without reopening the device
+    /// (FR-022).
+    Present(Presentation),
     /// The system's folder dialog on the folder `current` names.
     PickFolder {
         folder: Folder,
@@ -130,6 +135,7 @@ pub enum Command {
 pub enum Edit {
     StartFullscreen(bool),
     NotificationPosition(NotificationPosition),
+    Presentation(Presentation),
     Folder(Folder, String),
 }
 
@@ -138,6 +144,7 @@ impl Apply for Edit {
         match self {
             Self::StartFullscreen(on) => settings.general.start_fullscreen = *on,
             Self::NotificationPosition(position) => settings.general.notification_position = *position,
+            Self::Presentation(presentation) => settings.preview.presentation = *presentation,
             Self::Folder(folder, setting) => *folder.setting_mut(settings) = setting.clone(),
         }
     }
@@ -166,6 +173,11 @@ impl Logic for SettingsPanel {
             Event::NotificationPositionPicked(position) => vec![
                 Out::Save(Edit::NotificationPosition(position)),
                 Out::Do(Command::ShowNotificationPosition(position)),
+            ],
+            // Applies at once, without reopening the device (FR-022).
+            Event::PresentationPicked(presentation) => vec![
+                Out::Save(Edit::Presentation(presentation)),
+                Out::Do(Command::Present(presentation)),
             ],
             Event::FolderChange(folder) => {
                 if self.picking {
@@ -276,6 +288,18 @@ mod tests {
                 Out::Do(Command::ShowNotificationPosition(NotificationPosition::TopRight))
             ]
         );
+        // Presentation applies at once, without reopening the device.
+        assert_eq!(
+            handle(
+                &mut panel,
+                Event::PresentationPicked(Presentation::FollowMonitor),
+                &settings
+            ),
+            [
+                Out::Save(Edit::Presentation(Presentation::FollowMonitor)),
+                Out::Do(Command::Present(Presentation::FollowMonitor))
+            ]
+        );
     }
 
     #[test]
@@ -370,6 +394,8 @@ mod tests {
         assert!(settings.general.start_fullscreen);
         Edit::NotificationPosition(NotificationPosition::TopLeft).apply(&mut settings);
         assert_eq!(settings.general.notification_position, NotificationPosition::TopLeft);
+        Edit::Presentation(Presentation::FollowMonitor).apply(&mut settings);
+        assert_eq!(settings.preview.presentation, Presentation::FollowMonitor);
         Edit::Folder(Folder::Recordings, "E:/Rec".into()).apply(&mut settings);
         assert_eq!(Folder::Recordings.setting(&settings), "E:/Rec");
         assert_eq!(Folder::Screenshots.setting(&settings), "D:/Shots");
