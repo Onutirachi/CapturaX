@@ -102,13 +102,6 @@ impl App {
         open
     }
 
-    /// A recording or live ended with its portal session alive: the panel's tab keeps it while it
-    /// shows (with a card for it), else it closes.
-    pub(super) fn give_back_cast(&mut self, panel: Panel, open: OpenCast) {
-        let stream = self.features.source_tabs_io().hand_back(panel, open);
-        self.handle_now(Event::HandedBack(panel, stream).into());
-    }
-
     /// Whether the panel's tab holds an open stream to take.
     pub(super) fn panel_cast_open(&self, panel: Panel) -> bool {
         self.router.facts().source_tabs.get(panel).open

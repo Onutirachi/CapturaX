@@ -9,6 +9,7 @@ use crate::features::{
     appearance, bubbles, device_source, hotkeys, inputs, live, notices, preview, preview_audio, recording,
     screen_source, screenshot, sounds, source_tabs, tray, view, window,
 };
+use crate::panels::Panel;
 use crate::services::screens::Consumer;
 
 /// When each feature with a wake asks for its next tick ([`super::Logic::next_wake`]).
@@ -188,13 +189,13 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::ScreenSource(screen_source::Event::Feed(consumer)),
             Msg::Inputs(inputs::Event::Feed { consumer, audio }),
         ],
-        // The taps go first; until the source glue leaves `App`, it releases the recording's device
-        // and screen (it answers `Released`), and shows what follows a recording outside the Record
-        // panel.
-        Note::RecordingReleasing => vec![
-            Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording)),
-            Msg::Legacy(UserEvent::RecordingReleasing),
-        ],
+        // The taps go first, then the device and the screen; the recording hears it is done.
+        Note::RecordingReleasing => {
+            let mut msgs = vec![Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording))];
+            msgs.extend(release(Consumer::Recording));
+            msgs.push(Msg::Recording(recording::Event::Released));
+            msgs
+        }
         Note::RecordingChanged(recording) => vec![Msg::Legacy(UserEvent::RecordingChanged(recording))],
         // Until the live moves, `App` tells the cards both panels' windows.
         Note::RecordWindowPicked | Note::LiveWindowPicked => vec![Msg::Legacy(UserEvent::WindowsPicked)],
@@ -207,24 +208,26 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LiveEncoderFailed(element) => vec![Msg::Recording(recording::Event::EncoderFailed(element))],
         // The live's pages show a minimized window.
         Note::LiveMinimized(minimized) => vec![Msg::Live(live::Event::Minimized(minimized))],
-        // Until the source glue and Access leave `App`, it swaps and releases the live's sources (it
-        // answers `Swapped` and `Released`), shows what follows the footer, tells Access, and writes
+        // Until the source glue and Access leave `App`, it swaps the live's sources (it answers
+        // `Swapped`), shows what follows the footer, tells Access, and writes
         // the settings at once.
         Note::LiveBound(bound) => vec![Msg::Legacy(UserEvent::LiveBound(bound))],
         Note::LiveSwap => vec![Msg::Legacy(UserEvent::LiveSwap)],
         // An Apply stops the feeding (the taps push nothing after the end of stream): the taps, the
         // device's and the screen's, then the live hears it is done. The end lets the taps go,
-        // then `App` the device and the screen.
+        // then the device and the screen.
         Note::LiveReleasing(live::logic::Release::Feeding) => vec![
             Msg::Inputs(inputs::Event::Unfeed(Consumer::Live)),
             Msg::DeviceSource(device_source::Event::Unfeed(Consumer::Live)),
             Msg::ScreenSource(screen_source::Event::Unfeed(Consumer::Live)),
             Msg::Live(live::Event::Released),
         ],
-        Note::LiveReleasing(live::logic::Release::All) => vec![
-            Msg::Inputs(inputs::Event::Unfeed(Consumer::Live)),
-            Msg::Legacy(UserEvent::LiveReleasing),
-        ],
+        Note::LiveReleasing(live::logic::Release::All) => {
+            let mut msgs = vec![Msg::Inputs(inputs::Event::Unfeed(Consumer::Live))];
+            msgs.extend(release(Consumer::Live));
+            msgs.push(Msg::Live(live::Event::Released));
+            msgs
+        }
         Note::LiveShown => vec![Msg::Legacy(UserEvent::LiveShown)],
         Note::LiveRouterStarted(started) => vec![Msg::Legacy(UserEvent::LiveRouterStarted(started))],
         Note::LiveRouterFound(state) => vec![Msg::Legacy(UserEvent::LiveRouterFound(state))],
@@ -233,6 +236,19 @@ pub fn route(note: Note) -> Vec<Msg> {
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
+}
+
+/// `consumer` lets its device and its screen go (its taps went before): **View in preview** returns
+/// to the preview while the source still shows (recording FR-015, direct link FR-004), then the
+/// device, then the screen, window or cast, whose portal session still alive goes back to the
+/// panel's tab. `App` hands these at once where a start does not go on, until the holds move.
+pub fn release(consumer: Consumer) -> [Msg; 4] {
+    [
+        Msg::View(view::Event::End(consumer)),
+        Msg::DeviceSource(device_source::Event::Release(consumer)),
+        Msg::ScreenSource(screen_source::Event::Release(consumer)),
+        Msg::SourceTabs(source_tabs::Event::Return(Panel::of(consumer))),
+    ]
 }
 
 #[cfg(test)]
@@ -551,7 +567,11 @@ mod tests {
             route(Note::RecordingReleasing).as_slice(),
             [
                 Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording)),
-                Msg::Legacy(UserEvent::RecordingReleasing),
+                Msg::View(view::Event::End(Consumer::Recording)),
+                Msg::DeviceSource(device_source::Event::Release(Consumer::Recording)),
+                Msg::ScreenSource(screen_source::Event::Release(Consumer::Recording)),
+                Msg::SourceTabs(source_tabs::Event::Return(Panel::Record)),
+                Msg::Recording(recording::Event::Released),
             ]
         ));
         assert!(matches!(
@@ -567,7 +587,11 @@ mod tests {
             route(Note::LiveReleasing(live::logic::Release::All)).as_slice(),
             [
                 Msg::Inputs(inputs::Event::Unfeed(Consumer::Live)),
-                Msg::Legacy(UserEvent::LiveReleasing),
+                Msg::View(view::Event::End(Consumer::Live)),
+                Msg::DeviceSource(device_source::Event::Release(Consumer::Live)),
+                Msg::ScreenSource(screen_source::Event::Release(Consumer::Live)),
+                Msg::SourceTabs(source_tabs::Event::Return(Panel::Stream)),
+                Msg::Live(live::Event::Released),
             ]
         ));
     }
@@ -963,10 +987,11 @@ mod tests {
         Other(Msg),
         Screen(Msg, Option<screen_source::logic::Stage>),
         Retried(String),
+        Released(String),
     }
 
-    /// The real router with the device source's real logic; its executor records a retry, and
-    /// every other feature only records what reached it.
+    /// The real router with the device source's real logic; its executor records a retry and a
+    /// release, and every other feature only records what reached it.
     #[derive(Default)]
     struct DeviceRun {
         source: device_source::DeviceSource,
@@ -991,8 +1016,10 @@ mod tests {
                 event,
                 ctx,
                 |command| {
-                    if let device_source::logic::Command::RetrySignal(device) = command {
-                        log.push(Step::Retried(device));
+                    match command {
+                        device_source::logic::Command::RetrySignal(device) => log.push(Step::Retried(device)),
+                        device_source::logic::Command::Release { id, .. } => log.push(Step::Released(id)),
+                        _ => {}
                     }
                     Vec::new()
                 },
@@ -1098,6 +1125,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_live_s_end_lets_its_device_go_before_it_hears_it_is_done() {
+        // `App::live_releasing` released the device inside the note, then told the live at once;
+        // now the routing table does it in the same drain, the hub's release before `Released`,
+        // and the preview hears its device free after it, as the queued note it was.
+        let card = "v4l2:card";
+        let store = store();
+        let mut router = Router::new(route);
+        let mut run = DeviceRun::default();
+        router.queue(Msg::DeviceSource(device_source::Event::Held {
+            consumer: Consumer::Live,
+            id: card.into(),
+            native: Some(live::logic::Native { height: 1080, fps: 60 }),
+        }));
+        router.drain(&mut run, &store);
+        run.log.clear();
+        for msg in route(Note::LiveReleasing(live::logic::Release::All)) {
+            router.queue(msg);
+        }
+        router.drain(&mut run, &store);
+        assert!(
+            matches!(
+                run.log.as_slice(),
+                [
+                    Step::Other(Msg::Inputs(inputs::Event::Unfeed(Consumer::Live))),
+                    Step::Other(Msg::View(view::Event::End(Consumer::Live))),
+                    Step::Released(device),
+                    Step::Other(Msg::ScreenSource(screen_source::Event::Release(Consumer::Live))),
+                    Step::Other(Msg::SourceTabs(source_tabs::Event::Return(Panel::Stream))),
+                    Step::Other(Msg::Live(live::Event::Released)),
+                    Step::Other(Msg::Preview(preview::Event::Streamed(None))),
+                ] if device == card
+            ),
+            "{:?}",
+            run.log
+        );
+        assert_eq!(router.facts().device_source.get(Consumer::Live), None);
+    }
+
     /// The real router with the screen source's real logic; its executor answers an open with a
     /// new number, the hub's report says whether the session gave a frame, and every other
     /// feature only records what reached it.
@@ -1176,7 +1242,9 @@ mod tests {
                 outs,
                 |command| match command {
                     Command::Open { consumer, .. } => vec![screen_source::Event::Opened { consumer, number: 9 }],
-                    Command::Feed { .. } | Command::Detach(_) | Command::View { .. } => Vec::new(),
+                    Command::Feed { .. } | Command::Detach(_) | Command::View { .. } | Command::Release { .. } => {
+                        Vec::new()
+                    }
                 },
                 Msg::ScreenSource,
             );

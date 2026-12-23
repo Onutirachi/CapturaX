@@ -156,8 +156,17 @@ fn a_held_source_is_published_until_released() {
         let held = run.held(consumer).expect("held");
         assert_eq!((held.number, held.waiting()), (3, true));
         assert_eq!(held.stage, Stage::Opening(run.now + OPEN_WAIT));
-        assert!(run.handle(Event::Released(consumer)).is_empty());
+        assert_eq!(
+            run.handle(Event::Release(consumer)),
+            [Out::Do(Command::Release {
+                consumer,
+                key: screen().key(),
+                serial: None,
+                ended: false
+            })]
+        );
         assert_eq!(run.held(consumer), None);
+        assert!(run.handle(Event::Release(consumer)).is_empty());
     }
 }
 

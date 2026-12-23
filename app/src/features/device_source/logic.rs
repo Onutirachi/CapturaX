@@ -88,8 +88,9 @@ pub enum Event {
         id: String,
         native: Option<Native>,
     },
-    /// `consumer` let its device go.
-    Released(Consumer),
+    /// `consumer` lets its device go: its tap with it, the hub closing the session when no one else
+    /// holds it (the recording's and the live's release, `App` until they move).
+    Release(Consumer),
     /// A session event the hub kept, for `device` when the session is one it holds; `plays`: the
     /// hub has its format and range; `recording`: the recording records (a held device's errors
     /// count only then); `preview`: the preview's own session number when the event is its
@@ -115,6 +116,11 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     RetrySignal(String),
+    /// `consumer` lets device `id` go in the hub, its tap with it.
+    Release {
+        consumer: Consumer,
+        id: String,
+    },
     /// Device `id`'s tap feeds `consumer`'s pipeline.
     Tap {
         consumer: Consumer,
@@ -172,12 +178,15 @@ impl DeviceSource {
             .collect()
     }
 
-    fn released(&mut self, consumer: Consumer) -> Outs {
+    fn release(&mut self, consumer: Consumer) -> Outs {
         let Some(hold) = self.holds.slot(consumer).take() else {
             return Vec::new();
         };
         log::info!("{}: {} released", consumer.name(), hold.id);
-        vec![Out::Tell(Note::DeviceHeld(consumer, None))]
+        vec![
+            Out::Do(Command::Release { consumer, id: hold.id }),
+            Out::Tell(Note::DeviceHeld(consumer, None)),
+        ]
     }
 
     /// What `event` of `device` changes for `consumer`'s hold, if it holds `device`.
@@ -275,7 +284,7 @@ impl Logic for DeviceSource {
     fn handle(&mut self, event: Event, ctx: &Ctx) -> Outs {
         match event {
             Event::Held { consumer, id, native } => self.held(consumer, id, native, ctx.now),
-            Event::Released(consumer) => self.released(consumer),
+            Event::Release(consumer) => self.release(consumer),
             Event::Session {
                 device,
                 event,

@@ -193,8 +193,7 @@ impl App {
             return;
         }
         log::info!("live: start cancelled while the source opens");
-        self.release_device(Who::Live);
-        self.release_screen(Who::Live);
+        self.release_sources(Who::Live);
     }
 
     /// What Resolution and FPS start from for the device the live holds (FR-010): the mode it runs
@@ -232,8 +231,7 @@ impl App {
             self.live_event(live::Event::SourceError("the chosen source did not open".into()));
             return;
         }
-        self.release_device(Who::Live);
-        self.release_screen(Who::Live);
+        self.release_sources(Who::Live);
         self.live_event(live::Event::Go {
             from: self.lives.from,
             source: None,
@@ -247,22 +245,16 @@ impl App {
         Some(source_io::tap_dropped(&self.sources, &held.id, consumer))
     }
 
-    /// Drops the tap and releases `consumer`'s device: before the recording's end of stream (the
-    /// tap pushes nothing after it), at the live's end, and when a start does not go on.
+    /// Drops the tap and releases `consumer`'s device, when a start does not go on or another
+    /// source takes its place (the recording's and the live's own release is the routing table's,
+    /// `route::release`).
     pub(super) fn release_device(&mut self, consumer: Who) {
         if self.device_hold(consumer).is_none() {
             return;
         }
         // The end returns to the preview (direct link FR-004).
         self.end_view(consumer);
-        let Some(id) = self.device_hold(consumer).map(|held| held.id.clone()) else {
-            return;
-        };
-        source_io::release(&mut self.sources, &id, consumer);
-        if consumer == Who::Live {
-            self.lives.lower = None;
-        }
-        self.handle_now(SourceEvent::Released(consumer).into());
+        self.handle_now(SourceEvent::Release(consumer).into());
     }
 
     /// What changed for `consumer`'s held device (the device source's `HeldDeviceChanged`): Start

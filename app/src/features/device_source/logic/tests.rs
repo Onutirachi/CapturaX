@@ -135,16 +135,22 @@ fn a_device_that_fails_or_does_not_play_in_time_is_refused_recording_first() {
 }
 
 #[test]
-fn a_released_device_tells_the_preview_once() {
+fn a_released_device_leaves_the_hub_and_tells_the_preview_once() {
     for consumer in CONSUMERS {
         let mut run = Run::new();
         run.hold(consumer, Some(NATIVE));
         assert_eq!(
-            run.handle(Event::Released(consumer)),
-            [Out::Tell(Note::DeviceHeld(consumer, None))]
+            run.handle(Event::Release(consumer)),
+            [
+                Out::Do(Command::Release {
+                    consumer,
+                    id: CARD.into()
+                }),
+                Out::Tell(Note::DeviceHeld(consumer, None))
+            ]
         );
         assert_eq!(run.held(consumer), None);
-        assert!(run.handle(Event::Released(consumer)).is_empty());
+        assert!(run.handle(Event::Release(consumer)).is_empty());
     }
 }
 

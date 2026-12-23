@@ -1,9 +1,9 @@
 //! The screen source's executor: the handles of the screen, window or cast each consumer holds
 //! (the portal's session and stream, the feed's last frame, the precise timers) and the screen
 //! hub's calls for them. The hub keeps the screen and window sessions, shared by the consumers
-//! (direct link research R12); a portal cast is the consumer's own. `App` holds and lets go of the
-//! recording's and the live's sources through it, and feeds their pipelines, until they move (plan
-//! steps 9 and 10).
+//! (direct link research R12); a portal cast is the consumer's own. `App` holds the recording's and
+//! the live's sources through it until they move (plan steps 9 and 10); a release is the logic's
+//! command, its portal session still alive left in the cast service for the panel's tab.
 
 pub mod sessions;
 
@@ -19,6 +19,7 @@ use super::logic::{CastNews, Command, Event, Holds, Input, Probe, Report};
 use crate::app::UserEvent;
 use crate::features::Shared;
 use crate::features::view::ViewSink;
+use crate::panels::Panel;
 use crate::services::cast::{Handed, OpenCast};
 use crate::services::screens::{self, Acquired, Consumer, Key, Slot, WindowState};
 use crate::services::sources::{self, Hub, Sessions, TAP_DEPTH};
@@ -240,6 +241,17 @@ impl Io {
                 self.detach(consumer);
                 Vec::new()
             }
+            Command::Release {
+                consumer,
+                key,
+                serial,
+                ended,
+            } => {
+                if let Some(open) = self.release(shared.screens, consumer, key.as_ref(), serial, ended) {
+                    shared.casts.put(Panel::of(consumer), open);
+                }
+                Vec::new()
+            }
             Command::View { consumer, key, on } => {
                 let sink = on.then(|| crate::features::view::io::sink(shared.inbox));
                 self.view(shared.screens, consumer, key.as_ref(), sink);
@@ -434,7 +446,7 @@ impl Io {
 
     /// Lets `consumer`'s source go: its tap stops pushing, it leaves the hub (`key`), and its
     /// portal session `serial`, still alive unless `ended`, is returned.
-    pub fn release(
+    fn release(
         &mut self,
         hub: &mut ScreenHub,
         consumer: Consumer,

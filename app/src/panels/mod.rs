@@ -24,6 +24,16 @@ pub enum Panel {
     Stream,
 }
 
+impl Panel {
+    /// The panel whose Source category chooses `consumer`'s source.
+    pub fn of(consumer: crate::services::screens::Consumer) -> Self {
+        match consumer {
+            crate::services::screens::Consumer::Recording => Panel::Record,
+            crate::services::screens::Consumer::Live => Panel::Stream,
+        }
+    }
+}
+
 /// The device the panel's settings choose: its `device`, or the preview's when that is empty;
 /// none when the panel's source is not a device.
 pub fn chosen_device<'a>(source: RecordSource, device: &'a str, preview: Option<&'a str>) -> Option<&'a str> {

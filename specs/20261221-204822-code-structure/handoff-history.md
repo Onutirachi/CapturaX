@@ -512,3 +512,15 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `pick_live_*`, `drop_live_window`, `show_source_cards` and `portal_source` went. 1454 passed,
   11 ignored (6 new tests: each new `Event` variant, the window's own list, the volume reaching
   the mix, the apps named by the executor, Quality, the Title bar and the category); clippy clean.
+
+## 2026-12-23: step 10, live, pipelines, taps and the view's sources (T038 3a, 3b-1)
+
+- T038, third commit part 3a (`d3fca56`): the pipelines service, the feeds and the audio taps
+  leave `App` (`App::recordings`, `Lives::inputs`, `attach_*`, `detach_*`, `start_tap`,
+  `drop_tap` gone); design and accepted differences in the handoff's Decisions. 1460 passed, 11
+  ignored; clippy clean. No app run.
+- T038 3b design settled (handoff's Decisions); commit 1 (`e409166`): the view reads its sources
+  itself (`view::logic::Input`, `view::io::sources`) and tells its screen taps (`Note::ViewTap` →
+  `screen_source::Event::View`); `App::view_sources`, `viewed`, `screen_viewed`, `device_viewed`,
+  `view_screen`, `device_plays`, `held_device`, `recording_continues` gone. 1462 passed, 11
+  ignored; clippy clean. No app run.

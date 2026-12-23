@@ -3,8 +3,8 @@
 //! live's and an Apply's source, prepared with the device and screen holds the live shares with
 //! the recording (direct link T030, T046; app/src/app/device_source.rs,
 //! app/src/app/screen_source.rs) and handed to the live with the choices it was prepared with;
-//! the sources let go when the live asks; the pending changes; "Starting…" and the port's lock; what follows the live's footer outside the Stream panel; and
-//! Escape over the panel's sheet.
+//! the pending changes; "Starting…" and the port's lock; what follows the live's footer outside
+//! the Stream panel; and Escape over the panel's sheet.
 
 use std::time::Instant;
 
@@ -40,7 +40,8 @@ pub enum StreamUi {
 /// What `App` keeps of the live until the source glue moves.
 #[derive(Default)]
 pub struct Lives {
-    /// The output below the source's, when the Quality asks for one (FR-010).
+    /// The output below the source's, when the Quality asks for one (FR-010): set each time the
+    /// live's source is ready, before [`App::prepared`] reads it, so a release leaves it as is.
     pub(super) lower: Option<live::Lower>,
     /// The pending changes the panel shows.
     shown_pending: live::Pending,
@@ -248,8 +249,7 @@ impl App {
         match self.live_choice(&screens) {
             None => {
                 log::info!("live: the chosen window is gone");
-                self.release_device(ScreenConsumer::Live);
-                self.release_screen(ScreenConsumer::Live);
+                self.release_sources(ScreenConsumer::Live);
                 Prepared::None
             }
             Some(VideoChoice::Device) => {
@@ -310,21 +310,6 @@ impl App {
     /// The live's server holds the port.
     pub(super) fn live_server_bound(&self) -> bool {
         self.features.live_ref().bound()
-    }
-
-    /// Releases the device and the screen [`Self::live_source`] holds, at the end (its audio taps
-    /// went before, `LiveReleasing`), when a start does not become a live, and at the exit (its taps
-    /// let go first).
-    pub(super) fn release_live_sources(&mut self) {
-        self.release_device(ScreenConsumer::Live);
-        self.release_screen(ScreenConsumer::Live);
-    }
-
-    /// The live lets its sources go (`LiveReleasing`, its end; the routing table tells the taps and,
-    /// for an Apply, the feeding itself): released, then told, so what waited for it runs.
-    pub(super) fn live_releasing(&mut self) {
-        self.release_live_sources();
-        self.live_event(Event::Released);
     }
 
     /// The port was bound (`LiveBound`): Access gathers at Go live, the lookup waiting for the

@@ -19,17 +19,8 @@ use crate::features::live::logic as live;
 use crate::features::recording::logic::{self as recording, Event, Refusal, ShownName, VideoChoice};
 use crate::features::screen_source::logic::{Change, Event as ScreenEvent, Hold, PORTAL_SIZE, Stage, Target};
 use crate::panels::Panel;
-use crate::services::cast::OpenCast;
 use crate::services::screens::{self, Consumer};
 use record::pipeline::InputMemory;
-
-/// The panel whose Source category chooses the consumer's source.
-fn panel(consumer: Consumer) -> Panel {
-    match consumer {
-        Consumer::Recording => Panel::Record,
-        Consumer::Live => Panel::Stream,
-    }
-}
 
 /// What `choice` asks for, narrowed by the Resolution and FPS `choices`: the hold of its source, with
 /// its shown name and where its frames are, and its listed size and rate; none for a device.
@@ -131,7 +122,8 @@ impl App {
             if repicked {
                 // Closed, not handed back to the tab: the tab's stream is the new pick's.
                 self.end_view(consumer);
-                if let Some(old) = self.take_held_screen(consumer) {
+                self.handle_now(ScreenEvent::Release(consumer).into());
+                if let Some(old) = self.casts.take(Panel::of(consumer)) {
                     old.close();
                 }
             } else {
@@ -156,7 +148,7 @@ impl App {
             Target::Portal => {
                 // The panel's Screen or window tab's stream, when it shows the card: no second
                 // session.
-                if let Some(open) = self.take_panel_cast(panel(consumer)) {
+                if let Some(open) = self.take_panel_cast(Panel::of(consumer)) {
                     hold.cast_serial = Some(open.serial);
                     let stream = &open.stream;
                     let window = stream.kind == platform::screencast::CastKind::Window;
@@ -289,39 +281,24 @@ impl App {
         )
     }
 
-    /// Takes `consumer`'s screen, window or cast out: its tap stops pushing, it leaves the hub,
-    /// and a portal session still alive is returned.
-    fn take_held_screen(&mut self, consumer: Consumer) -> Option<OpenCast> {
-        let held = self.screen_hold(consumer)?.clone();
-        log::info!("{}: {:?} released", consumer.name(), held.target);
-        let open = self.features.screen_source_io().release(
-            &mut self.screens,
-            consumer,
-            held.target.key().as_ref(),
-            held.cast_serial,
-            held.cast_ended,
-        );
-        self.handle_now(ScreenEvent::Released(consumer).into());
-        open
-    }
-
-    /// Lets `consumer`'s session and cast go: before the recording's end of stream (the tap pushes
-    /// nothing after it), at the live's end, and when a start does not go on. The end returns to
-    /// the preview (direct link FR-004); the panel's tab keeps a portal session still alive while
-    /// it shows.
+    /// Lets `consumer`'s session and cast go when a start does not go on or another source takes
+    /// its place (the recording's and the live's own release is the routing table's,
+    /// `route::release`). The end returns to the preview (direct link FR-004); the panel's tab
+    /// keeps a portal session still alive while it shows.
     pub(super) fn release_screen(&mut self, consumer: Consumer) {
         if self.screen_hold(consumer).is_none() {
             return;
         }
         self.end_view(consumer);
-        if self.screen_hold(consumer).is_none() {
-            return;
-        }
-        if let Some(open) = self.take_held_screen(consumer) {
-            self.give_back_cast(panel(consumer), open);
-        }
-        if consumer == Consumer::Live {
-            self.lives.lower = None;
+        self.handle_now(ScreenEvent::Release(consumer).into());
+        self.handle_now(crate::features::source_tabs::Event::Return(Panel::of(consumer)).into());
+    }
+
+    /// Lets `consumer`'s device and screen go at once, where a start does not go on: what the
+    /// routing table's `RecordingReleasing` and `LiveReleasing` do before the consumer hears it.
+    pub(super) fn release_sources(&mut self, consumer: Consumer) {
+        for msg in crate::core::route::release(consumer) {
+            self.handle_now(msg);
         }
     }
 

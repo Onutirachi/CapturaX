@@ -324,8 +324,10 @@ pub enum Event {
         consumer: Consumer,
         hold: Box<Hold>,
     },
-    /// `consumer` let its source go.
-    Released(Consumer),
+    /// `consumer` lets its source go: its tap stops pushing, it leaves the hub, and its portal
+    /// session, still alive, goes back to the panel's tab (the recording's and the live's release,
+    /// `App` until they move).
+    Release(Consumer),
     /// An event of screen session `number`: the hub's, or a portal's.
     Screen {
         number: u64,
@@ -411,6 +413,14 @@ pub enum Command {
     Feed { consumer: Consumer, framed: bool },
     /// `consumer`'s source stops feeding its pipeline; it stays held.
     Detach(Consumer),
+    /// `consumer` lets its source go: the hub's screen or window `key`, or (none) its portal
+    /// session `serial`, which goes back to the panel's tab unless it `ended`.
+    Release {
+        consumer: Consumer,
+        key: Option<screens::Key>,
+        serial: Option<u64>,
+        ended: bool,
+    },
     /// The view tap on `consumer`'s session: the hub's screen or window `key`, or (none) the
     /// portal's stream; made when `on`, else dropped.
     View {
@@ -787,10 +797,18 @@ impl Logic for ScreenSource {
                 *self.holds.slot(consumer) = Some(*hold);
                 Vec::new()
             }
-            Event::Released(consumer) => {
-                *self.holds.slot(consumer) = None;
-                Vec::new()
-            }
+            Event::Release(consumer) => match self.holds.slot(consumer).take() {
+                Some(held) => {
+                    log::info!("{}: {:?} released", consumer.name(), held.target);
+                    vec![Out::Do(Command::Release {
+                        consumer,
+                        key: held.target.key(),
+                        serial: held.cast_serial,
+                        ended: held.cast_ended,
+                    })]
+                }
+                None => Vec::new(),
+            },
             Event::Screen { number, event } => self.screen(number, &event, &report, ctx.now),
             Event::Frame { number } => self.frame(number, &report.changes),
             Event::Cast { serial, news } => self.cast(serial, news, ctx.now),

@@ -124,8 +124,6 @@ pub enum UserEvent {
         serial: u64,
         event: crate::services::cast::Handed<platform::screencast::CastEvent>,
     },
-    /// The recording lets its sources go: released, then `Released` told (until the live moves).
-    RecordingReleasing,
     /// A recording began or ended: what shows it outside the Record panel follows.
     RecordingChanged(bool),
     /// The window picked in this run for the recording or the live changed: the cards mark both
@@ -141,8 +139,6 @@ pub enum UserEvent {
     LiveBound(bool),
     /// An Apply asks for the chosen source: opened, then `Swapped` told.
     LiveSwap,
-    /// The live lets its sources go (its taps already let go): released, then `Released` told.
-    LiveReleasing,
     /// The live's footer was shown: the tray, the taskbar, **View in preview** and the pending
     /// changes follow (until the Stream panel moves).
     LiveShown,
@@ -234,6 +230,9 @@ pub struct App {
     /// The recording's and the live's pipelines that run; lent to the executors through
     /// `features::Shared`.
     pipelines: crate::services::pipelines::Pipelines,
+    /// The portal sessions let go of while alive, until the panel's tab takes them back; lent to
+    /// the executors through `features::Shared`.
+    casts: crate::services::cast::Returned,
     /// The live (direct link T026).
     lives: streamer::Lives,
     /// The Stream panel's Access category (direct link T035).
@@ -333,6 +332,7 @@ impl App {
             audio: crate::services::audio::Audio::default(),
             apps: crate::services::apps::Apps::default(),
             pipelines: crate::services::pipelines::Pipelines::default(),
+            casts: crate::services::cast::Returned::default(),
             lives: Default::default(),
             access: Default::default(),
             router: Router::new(route::route),
@@ -751,6 +751,7 @@ impl App {
             screens: &mut self.screens,
             apps: &mut self.apps,
             pipelines: &mut self.pipelines,
+            casts: &mut self.casts,
         };
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
@@ -885,14 +886,12 @@ impl App {
             UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
             UserEvent::SourcePicked(panel, pick) => self.source_picked(panel, pick),
             UserEvent::PanelCastChanged(panel) => self.show_devices(panel),
-            UserEvent::RecordingReleasing => self.recording_releasing(),
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
             UserEvent::WindowsPicked => self.windows_picked(),
             UserEvent::LiveChoicesChanged => self.show_pending(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveBound(bound) => self.live_bound(bound),
             UserEvent::LiveSwap => self.swap_live_sources(),
-            UserEvent::LiveReleasing => self.live_releasing(),
             UserEvent::LiveShown => self.live_shown(),
             UserEvent::LiveRouterStarted(started) => self.access_live_router(started),
             UserEvent::LiveRouterFound(state) => self.access_router_state(state),
@@ -1167,7 +1166,10 @@ impl ApplicationHandler<Msg> for App {
         self.dispatch(event_loop, recording::Event::Exiting.into());
         // The live's sources are let go (its taps first), then whatever still runs stops in place.
         self.dispatch(event_loop, features::inputs::Event::Unfeed(ScreenConsumer::Live).into());
-        self.release_live_sources();
+        for msg in route::release(ScreenConsumer::Live) {
+            self.router.queue(msg);
+        }
+        self.drain(event_loop);
         self.dispatch(event_loop, features::live::Event::Exiting.into());
         // The panels' portal sessions close.
         self.dispatch(event_loop, features::source_tabs::Event::Exiting.into());

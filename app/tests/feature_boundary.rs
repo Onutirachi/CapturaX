@@ -108,6 +108,7 @@ const APP_FIELDS: &[&str] = &[
     "audio",
     "apps",
     "pipelines",
+    "casts",
     "features",
     "proxy",
     "store",

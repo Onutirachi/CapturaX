@@ -557,6 +557,11 @@ fn a_stream_taken_by_start_and_handed_back_stays_while_the_tab_shows() {
     run.restored(Panel::Record, "saved");
     assert!(run.handle(Event::Taken(Panel::Record)).is_empty());
     assert!(!run.casts().record.open);
+    // The recording let its source go: the executor takes back what the cast service keeps.
+    assert_eq!(
+        run.handle(Event::Return(Panel::Record)),
+        [Out::Do(Command::TakeBack(Panel::Record))]
+    );
     let stream = Stream {
         name: ShownName::Window,
         window: true,

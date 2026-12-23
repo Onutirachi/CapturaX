@@ -26,7 +26,7 @@
 //! pipeline, an Apply stops their feeding through the routing table): Go live comes from `App` with the source it prepared ([`Event::Go`]), the pipeline
 //! just built is told as [`Note::PipelineBuilt`], an Apply's source is asked as [`Note::LiveSwap`] and
 //! answered by [`Event::Swapped`], and what must follow the sources' release (the pipeline
-//! dropped) waits for `App`'s [`Event::Released`] after [`Note::LiveReleasing`], in the machine's
+//! dropped) waits for [`Event::Released`] after [`Note::LiveReleasing`], in the machine's
 //! order.
 //!
 //! The Stream panel's decisions are in [`panel`]: its rows, the window picked in this run and its
@@ -209,7 +209,7 @@ pub enum Event {
     /// `App` opened the chosen source for an Apply ([`Note::LiveSwap`]): the machine's
     /// [`Event::SourcesReady`].
     Swapped(Box<Source>),
-    /// `App` let the live's sources go, or stopped their feeding (an Apply), as
+    /// The live's sources were let go, or their feeding stopped (an Apply), as
     /// [`Note::LiveReleasing`] asked.
     Released,
     /// An event of the server numbered `serial`.
@@ -955,7 +955,7 @@ pub struct Live {
     mixed: Vec<Mixed>,
     /// `platform::uptime` and the server's chunks at the last event, to notice a sleep.
     seen: (Duration, u64),
-    /// `App` is letting the sources go: the machine's steps wait for [`Event::Released`], in order.
+    /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
     releasing: Option<Release>,
     held: VecDeque<Step>,
     /// The events a step gives back (a pipeline that did not start), handled after the steps.
@@ -991,8 +991,8 @@ impl Live {
         self.steps(steps, ctx)
     }
 
-    /// Runs the machine's steps in order; at the first that waits for the sources' release, `App`
-    /// is asked to let them go and it and the rest wait for [`Event::Released`].
+    /// Runs the machine's steps in order; at the first that waits for the sources' release, the
+    /// sources are asked to go and it and the rest wait for [`Event::Released`].
     fn steps(&mut self, steps: Vec<Step>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         if self.releasing.is_some() {
             self.held.extend(steps);

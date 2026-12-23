@@ -68,6 +68,9 @@ pub struct Shared<'a> {
     /// The recording's and the live's pipelines that run: each built and dropped by its own
     /// executor, fed by the sources' executors (code structure T038).
     pub pipelines: &'a mut crate::services::pipelines::Pipelines,
+    /// The portal sessions a recording or a live let go of while alive, until the panel's tab
+    /// takes them back: put in by the screen source's executor, taken by the source tabs'.
+    pub casts: &'a mut crate::services::cast::Returned,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,
 }

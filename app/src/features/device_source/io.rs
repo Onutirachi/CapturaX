@@ -1,7 +1,7 @@
-//! The device source's executor: the source hub's calls for a consumer's device. `App` holds and
-//! lets go of the recording's and the live's devices through it until the source glue leaves it
-//! (code structure T038); the held device taps into a pipeline just built, from the pipelines
-//! service.
+//! The device source's executor: the source hub's calls for a consumer's device. `App` holds the
+//! recording's and the live's devices through it until the source glue leaves it (code structure
+//! T038); a release is the logic's command; the held device taps into a pipeline just built, from
+//! the pipelines service.
 
 use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice};
 
@@ -28,6 +28,7 @@ impl Io {
             Command::RetrySignal(device) => {
                 shared.sources.retry_signal(&device);
             }
+            Command::Release { consumer, id } => shared.sources.release(&id, hub_consumer(consumer)),
             Command::Tap { consumer, id } => {
                 let Some(video) = shared.pipelines.get(consumer).map(|running| running.recorder().video()) else {
                     return Vec::new();
@@ -70,11 +71,6 @@ pub fn hold(
         matrix,
         range,
     })
-}
-
-/// Lets `consumer`'s device `id` go, its tap with it.
-pub fn release(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer) {
-    hub.release(id, hub_consumer(consumer));
 }
 
 /// Taps `consumer`'s device `id` into `on_buffer`; false when it does not hold it.

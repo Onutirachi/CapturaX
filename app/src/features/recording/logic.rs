@@ -13,7 +13,7 @@
 //! and screen holds it shares with the live: Start comes from `App` with the source it prepared
 //! ([`Event::Begin`]); the recorder just built is told as [`Note::PipelineBuilt`], the sources'
 //! features feed it (the audio taps are the inputs'); and what must follow the sources' release (the end of stream, the
-//! recorder dropped, the file removed) waits for `App`'s [`Event::Released`] after
+//! recorder dropped, the file removed) waits for [`Event::Released`] after
 //! [`Note::RecordingReleasing`], in the machine's order.
 //!
 //! The Record panel's decisions are in [`panel`]: its rows, the window picked in this run and
@@ -562,7 +562,7 @@ pub enum Event {
         saved: Saved,
         result: Result<(), RecordError>,
     },
-    /// `App` let the recording's sources go, after [`Note::RecordingReleasing`]: what waited for it
+    /// The recording's sources were let go, after [`Note::RecordingReleasing`]: what waited for it
     /// runs.
     Released,
     /// The video thread started on an adapter of this vendor (PCI id, 0 unknown): the encoders are
@@ -1156,7 +1156,7 @@ pub struct Recording {
     encoders: Encoders,
     /// The Start under way, waiting for its measures: the source and the settings in effect.
     pending: Option<(Option<SourceVideo>, Box<settings::Recording>)>,
-    /// `App` is letting the sources go: the machine's steps wait for [`Event::Released`], in order.
+    /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
     releasing: bool,
     held: VecDeque<Step>,
     /// The app exits once the sources are let go.
@@ -1187,8 +1187,8 @@ impl Recording {
         &self.machine
     }
 
-    /// Runs the machine's steps in order; at the first that waits for the sources' release, `App`
-    /// is asked to let them go and it and the rest wait for [`Event::Released`].
+    /// Runs the machine's steps in order; at the first that waits for the sources' release, the
+    /// sources are asked to go and it and the rest wait for [`Event::Released`].
     fn steps(&mut self, steps: Vec<Step>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         if self.releasing {
             self.held.extend(steps);

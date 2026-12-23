@@ -1,10 +1,10 @@
 //! `App`'s side of the recording (`crate::features::recording`) until the live moves (code
 //! structure T036, plan step 10): Start's source, prepared with the device and screen holds the
 //! recording shares with the live (T026, app/src/app/device_source.rs; T040,
-//! app/src/app/screen_source.rs), handed to the recording with the settings in effect; the device and
-//! the screen let go when the recording asks (its pipeline is fed by the sources' features); the Record hotkey; the
-//! Record panel's parts shown again with the Stream panel's; what follows a recording outside the
-//! Record panel; "Starting…"; and the `[record]` and `[live]` lines (one printer, T037), from the
+//! app/src/app/screen_source.rs), handed to the recording with the settings in effect (the
+//! routing table lets them go when the recording asks, the sources' features feed its pipeline);
+//! the Record hotkey; the Record panel's parts shown again with the Stream panel's; what follows a
+//! recording outside the Record panel; "Starting…"; and the `[record]` and `[live]` lines (one printer, T037), from the
 //! pipelines service, until the source glue leaves `App` (T038).
 
 use std::time::Instant;
@@ -76,7 +76,7 @@ impl App {
     pub(super) fn record_key_pressed(&mut self) {
         if self.source_waiting() {
             log::info!("recording: start cancelled while the source opens");
-            self.release_sources();
+            self.release_sources(Consumer::Recording);
         } else if self.recording().is_idle() {
             self.start_recording();
         } else {
@@ -116,7 +116,7 @@ impl App {
         match choice {
             None => {
                 log::info!("recording: the chosen window is gone");
-                self.release_sources();
+                self.release_sources(Consumer::Recording);
                 Prepared::None
             }
             Some(VideoChoice::Device) => {
@@ -171,20 +171,6 @@ impl App {
         let running = self.pipelines.get_mut(consumer)?;
         let ratios = running.ratios(tracks);
         running.print_stats(now, elapsed?, tapdrop, ratios, server)
-    }
-
-    /// Releases the device and the screen [`Self::recording_source`] holds (the audio taps went
-    /// before, `RecordingReleasing`): before the end of stream, and when a start does not record.
-    pub(super) fn release_sources(&mut self) {
-        self.release_device(crate::services::screens::Consumer::Recording);
-        self.release_screen(crate::services::screens::Consumer::Recording);
-    }
-
-    /// The recording lets its sources go (`RecordingReleasing`): released, then told, so what
-    /// waited for it runs.
-    pub(super) fn recording_releasing(&mut self) {
-        self.release_sources();
-        self.recording_event(Event::Released);
     }
 
     /// Tray **Quit**, or the window closed to quit: the file is finished first (at most 5 s) and

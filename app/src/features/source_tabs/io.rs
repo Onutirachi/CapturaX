@@ -1,8 +1,8 @@
 //! The source tabs' executor: the lists' worker, the preview images' worker and the images and
 //! icons it made (Windows); each panel's portal session, its stream and the session taking the
-//! card's image (Linux). `App` routes a portal session's events by serial through it, and takes
-//! the panel's stream for Start or Go live and hands it back, until the recording and the live
-//! move (plan steps 9 and 10).
+//! card's image (Linux). `App` routes a portal session's events by serial through it and takes the
+//! panel's stream for Start or Go live, until the recording and the live move (plan steps 9 and
+//! 10); a stream a recording or live let go of while alive comes back from the cast service.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -200,6 +200,11 @@ impl Io {
                 self.portal(panel).image = ui::image(&rgba);
             }
             Command::ClearCastImage(panel) => self.portal(panel).image = slint::Image::default(),
+            Command::TakeBack(panel) => {
+                if let Some(open) = shared.casts.take(panel) {
+                    return vec![Event::HandedBack(panel, self.hand_back(panel, open))];
+                }
+            }
             Command::KeepHandedBack(panel) => {
                 let portal = self.portal(panel);
                 if let Some(open) = portal.returned.take() {
@@ -392,7 +397,7 @@ impl Io {
 
     /// A recording or live ended with its portal session alive: kept until the logic decides
     /// ([`Event::HandedBack`] with what this returns).
-    pub fn hand_back(&mut self, panel: Panel, open: OpenCast) -> Stream {
+    fn hand_back(&mut self, panel: Panel, open: OpenCast) -> Stream {
         let stream = Stream {
             name: crate::features::recording::logic::cast_name(open.stream.kind, &open.stream.name),
             window: open.stream.kind == CastKind::Window,

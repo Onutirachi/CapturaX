@@ -187,7 +187,11 @@ pub enum Event {
     },
     /// Start or Go live took the panel's stream (`App`, after the executor's take).
     Taken(Panel),
-    /// A recording or live ended with its portal session alive, handed to the executor (`App`).
+    /// A recording or live let its source go: a portal session still alive in the cast service
+    /// comes back to the panel's tab.
+    Return(Panel),
+    /// The executor took back a recording's or live's portal session still alive (its answer to
+    /// [`Command::TakeBack`]).
     HandedBack(Panel, Stream),
     Tick,
     /// The app quits: the panels' portal sessions close.
@@ -233,6 +237,9 @@ pub enum Command {
     KeepCastImage(Panel, Still),
     /// The card has no image.
     ClearCastImage(Panel),
+    /// Takes back the portal session the cast service keeps for the panel, if any: answered by
+    /// [`Event::HandedBack`].
+    TakeBack(Panel),
     /// The stream handed back becomes the panel's open stream.
     KeepHandedBack(Panel),
     /// The stream handed back closes.
@@ -693,6 +700,7 @@ impl Logic for SourceTabs {
             Event::Shot { panel, event, .. } => self.shot(panel, event, ctx, &mut outs),
             Event::ShotFrame { panel, still, .. } => self.shot_frame(panel, still, ctx, &mut outs),
             Event::Taken(panel) => self.portal_mut(panel).open = false,
+            Event::Return(panel) => outs.push(Out::Do(Command::TakeBack(panel))),
             Event::HandedBack(panel, stream) => self.handed_back(panel, stream, ctx, &mut outs),
             Event::Tick => {
                 if let (Some((_, tab)), Some(at)) = (self.shown, self.next_list)
