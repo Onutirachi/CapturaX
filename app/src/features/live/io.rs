@@ -193,6 +193,11 @@ impl Io {
                     running.recorder().set_input_range(range);
                 }
             }
+            Command::Stats(ask) => {
+                let server = || self.server_stats();
+                let next = crate::panels::running::stats(shared.pipelines.get_mut(Consumer::Live), ask, Some(&server));
+                return vec![Event::StatsDue(next)];
+            }
             Command::ShowStarting { starting, locked } => {
                 Stream::get(&shared.ui.app).set_starting(starting);
                 crate::ui::Prefs::get(&shared.ui.app).set_streaming_port_locked(locked);

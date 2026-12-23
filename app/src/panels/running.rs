@@ -1,6 +1,7 @@
 //! The pipeline the recording and the live run, one shape for both (code structure T037,
-//! research R2): the `Recorder` with the number its events carry, and with `--stats`
-//! the `[record]` or `[live]` line's plan and clock (contracts/stats.md of both specs).
+//! research R2): the `Recorder` with the number its events carry, and with `--stats` the
+//! `[record]` or `[live]` line's plan and clock (contracts/stats.md of both specs); the line's wake
+//! in each feature's logic and its printing by each executor (code structure T038).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -111,6 +112,88 @@ impl Running {
     }
 }
 
+/// What a feature's logic asks its executor for the stats line (`--stats`): measured at `now`,
+/// the recording's or the live's time (None while it does not run) and the video tap's drops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatsAsk {
+    pub now: Instant,
+    pub elapsed: Option<Duration>,
+    pub tapdrop: u64,
+}
+
+/// The stats line's wake in the recording's and the live's logic: the executor is asked when the
+/// run begins, when its pipeline was built again, and at each line due; it answers when the next
+/// one is due ([`stats`]), none without `--stats`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatsWake {
+    running: bool,
+    at: Option<Instant>,
+}
+
+impl StatsWake {
+    /// When the next line is due.
+    pub fn next_wake(&self) -> Option<Instant> {
+        self.at
+    }
+
+    /// After each event: `elapsed` is the run's time (None while it does not run); `tapdrop` is
+    /// read on a tick only, the one event that prints; `rebuilt`: the pipeline was built again
+    /// while it runs (an Apply), so its new clock starts. The ask, if any.
+    pub fn follow(
+        &mut self,
+        now: Instant,
+        elapsed: Option<Duration>,
+        tapdrop: Option<u64>,
+        rebuilt: bool,
+    ) -> Option<StatsAsk> {
+        let begins = elapsed.is_some() && !self.running;
+        self.running = elapsed.is_some();
+        if !self.running {
+            self.at = None;
+            return None;
+        }
+        let due = tapdrop.is_some() && self.at.is_some_and(|at| now >= at);
+        if !(begins || due || rebuilt) {
+            return None;
+        }
+        self.at = None;
+        Some(StatsAsk {
+            now,
+            elapsed,
+            tapdrop: tapdrop.unwrap_or(0),
+        })
+    }
+
+    /// The executor's answer: the next line is due then (None: no line).
+    pub fn answered(&mut self, at: Option<Instant>) {
+        if self.running {
+            self.at = at;
+        }
+    }
+}
+
+/// The line asked for, printed when due, on `running` (None: no pipeline); `server`: the live's
+/// server stats (None: a recording; a live with no server prints nothing). When the next one is
+/// due.
+pub fn stats(
+    running: Option<&mut Running>,
+    ask: StatsAsk,
+    server: Option<&dyn Fn() -> Option<::live::server::ServerStats>>,
+) -> Option<Instant> {
+    let running = running?;
+    let tracks = match running.stats_due(ask.now, ask.elapsed) {
+        Due::Off => return None,
+        Due::At(at) => return Some(at),
+        Due::Now { tracks } => tracks,
+    };
+    let server = match server {
+        None => None,
+        Some(server) => Some(server()?),
+    };
+    let ratios = running.ratios(tracks);
+    running.print_stats(ask.now, ask.elapsed?, ask.tapdrop, ratios, server)
+}
+
 /// [`Running::stats_due`] on the line's plan and clock.
 fn due(stats: &mut Option<(PipelinePlan, Option<PipelineClock>)>, now: Instant, elapsed: Option<Duration>) -> Due {
     let Some((plan, clock)) = stats.as_mut() else {
@@ -145,6 +228,33 @@ mod tests {
             kbps: 12000,
             tracks: (0..tracks).map(|i| format!("track {i}")).collect(),
         }
+    }
+
+    #[test]
+    fn the_wake_asks_when_the_run_begins_at_each_line_due_and_after_a_rebuild() {
+        let start = Instant::now();
+        let mut wake = StatsWake::default();
+        // Not running: nothing asked.
+        assert_eq!(wake.follow(start, None, None, false), None);
+        // The run begins: asked once, its clock starts.
+        let ask = wake.follow(start, Some(Duration::ZERO), None, false);
+        assert_eq!(ask.map(|ask| ask.tapdrop), Some(0));
+        assert_eq!(wake.follow(start, Some(Duration::ZERO), None, false), None);
+        wake.answered(Some(start + RECORD_PERIOD));
+        assert_eq!(wake.next_wake(), Some(start + RECORD_PERIOD));
+        // Past due but not a tick: not yet; the tick asks with the tap's drops.
+        let due = start + RECORD_PERIOD;
+        assert_eq!(wake.follow(due, Some(RECORD_PERIOD), None, false), None);
+        let ask = wake.follow(due, Some(RECORD_PERIOD), Some(4), false).expect("due");
+        assert_eq!((ask.elapsed, ask.tapdrop), (Some(RECORD_PERIOD), 4));
+        assert_eq!(wake.next_wake(), None);
+        // Rebuilt while running: asked again.
+        wake.answered(Some(due + RECORD_PERIOD));
+        assert!(wake.follow(due, Some(RECORD_PERIOD), None, true).is_some());
+        // The run ends: no wake, and an answer after it is dropped.
+        assert_eq!(wake.follow(due, None, None, false), None);
+        wake.answered(Some(due + RECORD_PERIOD));
+        assert_eq!(wake.next_wake(), None);
     }
 
     #[test]

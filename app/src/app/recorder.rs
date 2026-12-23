@@ -1,14 +1,9 @@
-//! `App`'s side of the recording (`crate::features::recording`) until the stats lines leave it (code
-//! structure T038, commit 4): a notice's **Try again** handed to the recording, the Record panel's
-//! parts shown again with the Stream panel's, what follows a recording outside the Record panel,
-//! and the `[record]` and `[live]` lines (one printer, T037), from the pipelines service.
-
-use std::time::Instant;
+//! `App`'s side of the recording (`crate::features::recording`): a notice's **Try again** handed to
+//! the recording, the Record panel's parts shown again with the Stream panel's, and what follows a
+//! recording outside the Record panel.
 
 use super::App;
 use crate::features::recording::logic::{self as recording, Event};
-use crate::panels::running::Due;
-use crate::services::screens::Consumer;
 
 impl App {
     /// Where the recording is, as it publishes it.
@@ -43,32 +38,6 @@ impl App {
     /// it, then measures and plans.
     pub(super) fn start_recording(&mut self) {
         self.recording_event(Event::StartAsked);
-    }
-
-    /// With `--stats`, the `[record]` line every 5 s while recording or finishing, the `[live]`
-    /// line every 5 s while live (contracts/stats.md of both specs; one printer, T037); when the
-    /// next one is due.
-    pub(super) fn print_pipeline_stats(&mut self, consumer: Consumer, now: Instant) -> Option<Instant> {
-        let elapsed = match consumer {
-            Consumer::Recording => self.recording().status(now).map(|status| status.elapsed),
-            Consumer::Live => self.live().machine.status(now).map(|status| status.elapsed),
-        };
-        let tracks = match self.pipelines.get_mut(consumer)?.stats_due(now, elapsed) {
-            Due::Off => return None,
-            Due::At(at) => return Some(at),
-            Due::Now { tracks } => tracks,
-        };
-        let server = match consumer {
-            Consumer::Recording => None,
-            Consumer::Live => Some(self.features.live_ref().server_stats()?),
-        };
-        let tapdrop = self
-            .device_tap_dropped(consumer)
-            .or_else(|| self.screen_tap_dropped(consumer))
-            .unwrap_or(0);
-        let running = self.pipelines.get_mut(consumer)?;
-        let ratios = running.ratios(tracks);
-        running.print_stats(now, elapsed?, tapdrop, ratios, server)
     }
 
     /// Tray **Quit**, or the window closed to quit: the file is finished first (at most 5 s) and

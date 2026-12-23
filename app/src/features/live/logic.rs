@@ -52,6 +52,7 @@ use crate::features::source_tabs::logic::Pick;
 use crate::panels::DeviceRow;
 use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
 use crate::panels::quality::{QualityRows, QualityUi};
+use crate::panels::running::{StatsAsk, StatsWake};
 use crate::panels::source::{self, Found, NoToken, Prepared, Session};
 use crate::services::screens::Consumer;
 
@@ -231,6 +232,8 @@ pub enum Event {
     /// Whether its held source waits to play or give frames changed ([`Note::SourceWaiting`]):
     /// "Starting…" and the port's lock follow.
     SourceWaiting,
+    /// The executor's answer to [`Command::Stats`]: the next `[live]` line is due then.
+    StatsDue(Option<Instant>),
     /// A choice was saved ([`Note::LiveChoicesChanged`]) or the footer shown ([`Note::LiveShown`],
     /// each second during a live): the pending changes are shown when they changed (FR-006).
     ShowPending,
@@ -931,6 +934,8 @@ pub enum Command {
     },
     /// The panel's orange dots and the footer's **Apply** (FR-006).
     ShowPending(Pending),
+    /// The `[live]` line, printed when due (`--stats`); answered with [`Event::StatsDue`].
+    Stats(StatsAsk),
 }
 
 /// What the footer, the dock and the live bubble show (FR-001, FR-004, FR-038).
@@ -994,6 +999,8 @@ pub struct Input {
     /// What the choice of the source reads of the system and the hubs, for the events that
     /// choose ([`Live::wants_found`]).
     pub found: Option<Box<Found>>,
+    /// The video tap's drops, read on a tick for the `[live]` line (`--stats`).
+    pub tapdrop: Option<u64>,
 }
 
 /// The live feature: the machine and what waits around it.
@@ -1041,6 +1048,8 @@ pub struct Live {
     starting: (bool, bool),
     /// The pending changes the panel shows.
     pending: Pending,
+    /// The `[live]` line's wake (`--stats`).
+    stats: StatsWake,
     /// The output below the source's, when the Quality asks for one (FR-010): set each time the
     /// source is ready, before [`Live::prepared`] reads it.
     lower: Option<Lower>,
@@ -1304,6 +1313,10 @@ impl Live {
                 self.machine_event(Event::SourcesReady, ctx)
             }
             Event::SourceWaiting => Vec::new(),
+            Event::StatsDue(at) => {
+                self.stats.answered(at);
+                Vec::new()
+            }
             Event::ShowPending => found.map(|found| self.show_pending(found, ctx)).unwrap_or_default(),
             Event::Released => self.released(ctx),
             // Access shows the port closed on a refusal, gathers on a bind (FR-013).
@@ -1808,6 +1821,7 @@ impl Logic for Live {
             uptime,
             chunks,
             found,
+            tapdrop,
         } = input;
         let seen = (uptime, chunks);
         let before = std::mem::replace(&mut self.seen, seen);
@@ -1831,15 +1845,28 @@ impl Logic for Live {
         }
         self.status_at = self.next_status(ctx.now);
         outs.extend(self.show_starting(ctx));
+        // A pipeline built again during a live (an Apply) starts its line's clock.
+        let rebuilt = outs.iter().any(|out| matches!(out, Out::Do(Command::Build { .. })));
+        let elapsed = self.machine.status(ctx.now).map(|status| status.elapsed);
+        outs.extend(
+            self.stats
+                .follow(ctx.now, elapsed, tapdrop, rebuilt)
+                .map(|ask| Out::Do(Command::Stats(ask))),
+        );
         outs
     }
 
-    /// The start's limit, the quit's, and the footer's next second.
+    /// The start's limit, the quit's, the footer's next second and the `[live]` line.
     fn next_wake(&self) -> Option<Instant> {
-        [self.machine.start_by(), self.machine.quit_by(), self.status_at]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.machine.start_by(),
+            self.machine.quit_by(),
+            self.status_at,
+            self.stats.next_wake(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn publish(&self, facts: &mut Facts) {
@@ -3100,15 +3127,17 @@ mod tests {
                 uptime,
                 chunks,
                 found: None,
+                tapdrop: None,
             },
             &ctx,
         ))
     }
 
-    /// The outs without "Starting…" and the port's lock, which have their own tests.
+    /// The outs without "Starting…", the port's lock and the `[live]` line's asks, which have their
+    /// own tests.
     fn quiet(outs: Outs) -> Outs {
         outs.into_iter()
-            .filter(|out| !matches!(out, Out::Do(Command::ShowStarting { .. })))
+            .filter(|out| !matches!(out, Out::Do(Command::ShowStarting { .. } | Command::Stats(_))))
             .collect()
     }
 
@@ -3138,6 +3167,7 @@ mod tests {
                 uptime: Duration::ZERO,
                 chunks: 0,
                 found: None,
+                tapdrop: None,
             };
             shown(live.handle(input, &ctx))
         };
@@ -3489,6 +3519,7 @@ mod tests {
             uptime: Duration::ZERO,
             chunks: 0,
             found: None,
+            tapdrop: None,
         };
         let outs = quiet(live.handle(input, &ctx));
         assert_eq!(said(&outs), ["bound", "build", "built", "router-started"]);
@@ -3596,6 +3627,7 @@ mod tests {
             uptime: Duration::ZERO,
             chunks: 0,
             found: None,
+            tapdrop: None,
         };
         let outs = quiet(live.handle(input, &ctx));
         for out in &outs {
@@ -3919,8 +3951,19 @@ mod tests {
             uptime: Duration::ZERO,
             chunks: 0,
             found: found.cloned().map(Box::new),
+            tapdrop: None,
         };
         quiet(live.handle(input, &ctx))
+    }
+
+    #[test]
+    fn an_answer_for_the_live_line_after_the_live_is_dropped() {
+        // Not live: the executor's late answer sets no wake.
+        let settings = settings::Settings::default();
+        let mut live = Live::default();
+        let late = Event::StatsDue(Some(Instant::now()));
+        assert!(on_found(&mut live, late, None, &settings, &Facts::default()).is_empty());
+        assert_eq!(live.next_wake(), None);
     }
 
     fn listed_screen() -> platform::capture::Screen {

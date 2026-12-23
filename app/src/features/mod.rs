@@ -223,11 +223,6 @@ impl All {
         &mut self.screen_source_io
     }
 
-    /// The screen source's executor, read (the feed taps' drops, the portal's session).
-    pub fn screen_source_ref(&self) -> &screen_source::Io {
-        &self.screen_source_io
-    }
-
     /// The source tabs' executor, where `App` routes a portal session's events by serial, and takes
     /// and hands back a panel's stream for Start and Go live, until they move (plan steps 9 and 10).
     pub fn source_tabs_io(&mut self) -> &mut source_tabs::Io {
@@ -238,6 +233,22 @@ impl All {
     pub fn live_ref(&self) -> &live::Io {
         &self.live_io
     }
+}
+
+/// The frames `consumer`'s video tap dropped since it began (`tapdrop` of `[record]` and
+/// `[live]`): its device's, else its screen's across its reopens.
+fn tap_dropped(
+    consumer: crate::services::screens::Consumer,
+    facts: &Facts,
+    shared: &Shared<'_>,
+    screen_io: &screen_source::Io,
+) -> u64 {
+    if let Some(held) = facts.device_source.get(consumer) {
+        return device_source::io::tap_dropped(shared.sources, &held.id, consumer);
+    }
+    facts.screen_source.get(consumer).map_or(0, |held| {
+        screen_io.tap_dropped(shared.screens, consumer, held.target.key().as_ref())
+    })
 }
 
 /// The features and what their executors share, as the router drives them for one message.
@@ -403,7 +414,8 @@ impl Features for Bound<'_> {
                 Msg::Sounds,
             ),
             // An old recorder's event is dropped; a copy that ended lets its handle go. What the
-            // choice of the source reads is read as the event is handled.
+            // choice of the source reads, and on a tick the video tap's drops, are read as the event is
+            // handled.
             Msg::Recording(event) => {
                 if all.recording_io.current(&event, shared.pipelines) {
                     let found = all.recording.wants_found(&event).map(|window| {
@@ -416,13 +428,17 @@ impl Features for Bound<'_> {
                             shared.screens,
                         ))
                     });
-                    let outs = all.recording.handle(recording::logic::Input { event, found }, ctx);
+                    let consumer = crate::services::screens::Consumer::Recording;
+                    let tapdrop = matches!(event, recording::Event::Tick)
+                        .then(|| tap_dropped(consumer, ctx.facts, shared, &all.screen_source_io));
+                    let input = recording::logic::Input { event, found, tapdrop };
+                    let outs = all.recording.handle(input, ctx);
                     turn.perform(outs, |command| all.recording_io.run(command, shared), Msg::Recording);
                 }
             }
             // An old server's or pipeline's event is dropped; the sleep check's uptime, the server's
-            // chunks and what the choice of the source (or the pending changes) reads are read as the
-            // event is handled.
+            // chunks, what the choice of the source (or the pending changes) reads, and on a tick the
+            // video tap's drops, are read as the event is handled.
             Msg::Live(event) => {
                 if all.live_io.current(&event, shared.pipelines) {
                     let found = all.live.wants_found(&event).map(|window| {
@@ -439,11 +455,15 @@ impl Features for Bound<'_> {
                         live::Live::wants_sessions(&event)
                             .then(|| Box::new(source::read_sessions(ctx.facts, shared.sources)))
                     });
+                    let consumer = crate::services::screens::Consumer::Live;
+                    let tapdrop = matches!(event, live::Event::Tick)
+                        .then(|| tap_dropped(consumer, ctx.facts, shared, &all.screen_source_io));
                     let input = live::logic::Input {
                         event,
                         uptime: platform::uptime(),
                         chunks: all.live_io.chunks(),
                         found,
+                        tapdrop,
                     };
                     let outs = all.live.handle(input, ctx);
                     turn.perform(outs, |command| all.live_io.run(command, shared), Msg::Live);

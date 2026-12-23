@@ -169,6 +169,10 @@ impl Io {
                     running.recorder().set_input_range(range);
                 }
             }
+            Command::Stats(ask) => {
+                let next = crate::panels::running::stats(shared.pipelines.get_mut(Consumer::Recording), ask, None);
+                return vec![Event::StatsDue(next)];
+            }
             Command::ShowStarting(starting) => {
                 Record::get(&shared.ui.app).set_starting(starting);
                 shared.request_redraw();

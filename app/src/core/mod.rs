@@ -131,11 +131,11 @@ pub struct Facts {
     /// the live's panel moves).
     pub preview_audio: Arc<preview_audio::logic::Published>,
     /// The devices the recording and the live hold, whether they wait or are missing (device
-    /// source; read by the recording, the live and the view, and by `App` for the stats lines).
+    /// source; read by the recording, the live and the view, and for the stats lines' tap drops).
     pub device_source: device_source::logic::Holds,
     /// The screens, windows and casts the recording and the live hold, and where each is with them
-    /// (screen source; read by the recording, the live and the view, and by `App` for the stats
-    /// lines).
+    /// (screen source; read by the recording, the live and the view, and for the stats lines' tap
+    /// drops).
     pub screen_source: screen_source::logic::Holds,
     /// The panels' portal sources: the card's name and size, whether the tab holds an open stream
     /// (source tabs; read by the recording's Quality, and by `App` until the live's panel moves).

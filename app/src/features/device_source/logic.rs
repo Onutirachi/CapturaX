@@ -72,7 +72,7 @@ pub struct Hold {
 }
 
 /// The recording's and the live's holds: what the device source publishes (read by the
-/// recording, the live and the view; by `App` for the stats lines).
+/// recording, the live and the view, and for the stats lines' tap drops).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Holds {
     pub recording: Option<Hold>,

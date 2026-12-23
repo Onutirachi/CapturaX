@@ -34,7 +34,6 @@ use streamer::StreamingRow;
 
 pub(crate) mod access;
 mod apps;
-mod device_source;
 pub(crate) mod recorder;
 mod screen_source;
 mod source_tabs;
@@ -1078,12 +1077,6 @@ impl ApplicationHandler<Msg> for App {
             self.tick(now);
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
-        // The `[record]` and `[live]` lines (recording T032, direct link T041; one printer, T037).
-        for consumer in [ScreenConsumer::Recording, ScreenConsumer::Live] {
-            if let Some(at) = self.print_pipeline_stats(consumer, now) {
-                wake = Some(wake.map_or(at, |w| w.min(at)));
-            }
-        }
         // Access gathers again every 30 s during a live (direct link T035).
         self.tick_access(now);
         if let Some(at) = self.access_wake() {

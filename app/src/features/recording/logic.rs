@@ -37,6 +37,7 @@ use crate::features::source_tabs::logic::Pick;
 use crate::panels::DeviceRow;
 use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
 use crate::panels::quality::{QualityRows, QualityUi};
+use crate::panels::running::{StatsAsk, StatsWake};
 use crate::panels::source::{self, Found, NoToken, Prepared};
 use crate::services::screens::Consumer;
 
@@ -574,6 +575,8 @@ pub enum Event {
     /// Whether its held source waits to play or give frames changed ([`Note::SourceWaiting`]):
     /// "Starting…" follows.
     SourceWaiting,
+    /// The executor's answer to [`Command::Stats`]: the next `[record]` line is due then.
+    StatsDue(Option<Instant>),
     /// The video thread started on an adapter of this vendor (PCI id, 0 unknown): the encoders are
     /// validated once (research R4).
     Probe(u32),
@@ -628,6 +631,8 @@ pub enum Event {
 pub struct Input {
     pub event: Event,
     pub found: Option<Box<Found>>,
+    /// The video tap's drops, read on a tick for the `[record]` line (`--stats`).
+    pub tapdrop: Option<u64>,
 }
 
 /// The notes as the feature's outs.
@@ -1078,6 +1083,8 @@ pub enum Command {
     InputRange { id: String, range: capture::Range },
     /// **Start** reads "Starting…", or not (FR-003).
     ShowStarting(bool),
+    /// The `[record]` line, printed when due (`--stats`); answered with [`Event::StatsDue`].
+    Stats(StatsAsk),
 }
 
 /// What the footer, the dock and the recording bubble show (FR-003, FR-034).
@@ -1133,13 +1140,11 @@ pub enum Phase {
 }
 
 /// What the recording publishes: where it is, its footer values, whether the app may quit, the
-/// encoder table and the window picked in this run (read by `App` until the live moves: the
-/// screens-on rule, the tray, the live's encoder, the `[record]` line).
+/// encoder table and the window picked in this run (read by `App`: the screens-on rule, the tray;
+/// by the live: its encoder).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Published {
     pub phase: Phase,
-    /// Started at, stopped at (finishing), size.
-    run: Option<(Instant, Option<Instant>, u64)>,
     /// The file is finished or given up on after a quit: the app may exit.
     pub quit: bool,
     /// The encoder table in effect (research R4).
@@ -1159,15 +1164,6 @@ impl Published {
     /// A recording runs or is being finished.
     pub fn is_recording(&self) -> bool {
         self.phase == Phase::Recording
-    }
-
-    /// The elapsed time and the size while recording or finishing.
-    pub fn status(&self, now: Instant) -> Option<Status> {
-        let (started, stopped, size) = self.run?;
-        Some(Status {
-            elapsed: stopped.unwrap_or(now).saturating_duration_since(started),
-            size,
-        })
     }
 }
 
@@ -1192,6 +1188,8 @@ pub struct Recording {
     /// **Start** reads "Starting…": the source opening, or the pipeline waiting for its first frame
     /// (FR-003).
     starting: bool,
+    /// The `[record]` line's wake (`--stats`).
+    stats: StatsWake,
     /// The Record panel.
     panel: panel::Panel,
 }
@@ -1547,7 +1545,7 @@ impl Logic for Recording {
     type Edit = Edit;
 
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
-        let Input { event, found } = input;
+        let Input { event, found, tapdrop } = input;
         let found = found.as_deref();
         let mut outs = match event {
             Event::StartAsked => self.start(found, ctx),
@@ -1577,6 +1575,10 @@ impl Logic for Recording {
                 self.steps(steps, ctx)
             }
             Event::SourceWaiting => Vec::new(),
+            Event::StatsDue(at) => {
+                self.stats.answered(at);
+                Vec::new()
+            }
             Event::Released => self.released(ctx),
             Event::Probe(vendor) => {
                 if self.encoders.validated.is_some() {
@@ -1657,15 +1659,26 @@ impl Logic for Recording {
             self.starting = starting;
             outs.push(Out::Do(Command::ShowStarting(starting)));
         }
+        let elapsed = self.machine.status(ctx.now).map(|status| status.elapsed);
+        outs.extend(
+            self.stats
+                .follow(ctx.now, elapsed, tapdrop, false)
+                .map(|ask| Out::Do(Command::Stats(ask))),
+        );
         outs
     }
 
-    /// The start's limit, the quit's, and the footer's next second.
+    /// The start's limit, the quit's, the footer's next second and the `[record]` line.
     fn next_wake(&self) -> Option<Instant> {
-        [self.machine.start_by(), self.machine.quit_by(), self.status_at]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.machine.start_by(),
+            self.machine.quit_by(),
+            self.status_at,
+            self.stats.next_wake(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn publish(&self, facts: &mut Facts) {
@@ -1677,11 +1690,6 @@ impl Logic for Recording {
                 Phase::Starting
             } else {
                 Phase::Idle
-            },
-            run: match &machine.state {
-                State::Recording(run) => Some((run.started, None, run.size)),
-                State::Finishing { run, stopped, .. } => Some((run.started, Some(*stopped), run.size)),
-                State::Idle | State::Starting { .. } => None,
             },
             quit: self.quit,
             table: self.encoders.table(),
@@ -2806,10 +2814,10 @@ mod tests {
 
     type Outs = Vec<Out<Command, Edit>>;
 
-    /// The outs without "Starting…", which has its own test.
+    /// The outs without "Starting…" and the `[record]` line's asks, which have their own tests.
     fn quiet(outs: Outs) -> Outs {
         outs.into_iter()
-            .filter(|out| !matches!(out, Out::Do(Command::ShowStarting(_))))
+            .filter(|out| !matches!(out, Out::Do(Command::ShowStarting(_) | Command::Stats(_))))
             .collect()
     }
 
@@ -2827,7 +2835,14 @@ mod tests {
                 os: crate::core::Os::Windows,
             };
             recording
-                .handle(Input { event, found: None }, &ctx)
+                .handle(
+                    Input {
+                        event,
+                        found: None,
+                        tapdrop: None,
+                    },
+                    &ctx,
+                )
                 .into_iter()
                 .filter_map(|out| match out {
                     Out::Do(Command::ShowStarting(starting)) => Some(starting),
@@ -2859,7 +2874,14 @@ mod tests {
             facts: &facts,
             os: crate::core::Os::Windows,
         };
-        quiet(recording.handle(Input { event, found: None }, &ctx))
+        quiet(recording.handle(
+            Input {
+                event,
+                found: None,
+                tapdrop: None,
+            },
+            &ctx,
+        ))
     }
 
     fn said(outs: &Outs) -> Vec<&'static str> {
@@ -3126,6 +3148,54 @@ mod tests {
     }
 
     #[test]
+    fn the_record_line_is_asked_at_its_wake_with_the_tap_s_drops() {
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        let settings = settings::Settings::default();
+        let facts = Facts::default();
+        let asks = |recording: &mut Recording, event: Event, now: Instant, tapdrop: Option<u64>| {
+            let ctx = Ctx {
+                now,
+                wall: std::time::SystemTime::UNIX_EPOCH,
+                settings: &settings,
+                facts: &facts,
+                os: crate::core::Os::Windows,
+            };
+            recording
+                .handle(
+                    Input {
+                        event,
+                        found: None,
+                        tapdrop,
+                    },
+                    &ctx,
+                )
+                .into_iter()
+                .filter_map(|out| match out {
+                    Out::Do(Command::Stats(ask)) => Some(ask),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // The executor's answer sets the wake; the tick then asks, with the tap's drops.
+        let due = at + secs(5);
+        assert!(asks(&mut recording, Event::StatsDue(Some(due)), at, None).is_empty());
+        assert!(recording.next_wake().is_some_and(|wake| wake <= due));
+        let asked = asks(&mut recording, Event::Tick, due, Some(3));
+        assert_eq!(
+            asked,
+            [StatsAsk {
+                now: due,
+                elapsed: Some(secs(5)),
+                tapdrop: 3
+            }]
+        );
+        // No `--stats`: no more asks.
+        assert!(asks(&mut recording, Event::StatsDue(None), due, None).is_empty());
+        assert!(asks(&mut recording, Event::Tick, due + secs(5), Some(3)).is_empty());
+    }
+
+    #[test]
     fn the_wake_is_the_footer_s_next_second_or_a_limit_and_the_phase_is_published() {
         let at = Instant::now();
         let mut recording = Recording::default();
@@ -3143,7 +3213,7 @@ mod tests {
         recording.publish(&mut facts);
         assert!(facts.recording.is_recording() && !facts.recording.is_idle());
         assert_eq!(
-            facts.recording.status(at + secs(4)),
+            recording.machine.status(at + secs(4)),
             Some(Status {
                 elapsed: secs(4),
                 size: 0
@@ -3155,7 +3225,7 @@ mod tests {
         assert!(!recording.quit_ready());
         on(&mut recording, Event::Released, at + secs(5));
         recording.publish(&mut facts);
-        assert_eq!(facts.recording.status(at + secs(9)).map(|s| s.elapsed), Some(secs(5)));
+        assert_eq!(recording.machine.status(at + secs(9)).map(|s| s.elapsed), Some(secs(5)));
         on(&mut recording, Event::Tick, at + secs(5) + QUIT_LIMIT);
         on(&mut recording, Event::Released, at + secs(5) + QUIT_LIMIT);
         assert!(recording.quit_ready());
@@ -3175,7 +3245,14 @@ mod tests {
             facts: &facts,
             os: crate::core::Os::Windows,
         };
-        let outs = quiet(recording.handle(Input { event, found: None }, &ctx));
+        let outs = quiet(recording.handle(
+            Input {
+                event,
+                found: None,
+                tapdrop: None,
+            },
+            &ctx,
+        ));
         for out in &outs {
             if let Out::Save(edit) = out {
                 edit.apply(settings);
@@ -3485,7 +3562,14 @@ mod tests {
             os: crate::core::Os::Windows,
         };
         let found = found.cloned().map(Box::new);
-        quiet(recording.handle(Input { event, found }, &ctx))
+        quiet(recording.handle(
+            Input {
+                event,
+                found,
+                tapdrop: None,
+            },
+            &ctx,
+        ))
     }
 
     /// The settings that record `screen`.
