@@ -164,7 +164,7 @@ impl App {
         stream.set_source_tab(cards::CAST_TAB);
         self.store.update(|s| s.live.category = settings::LiveCategory::Source);
         self.ui.app.set_stream_open(true);
-        self.lives.show_window = true;
+        self.router.queue(super::UserEvent::ShowWindow.into());
         self.source_view_changed();
         self.request_redraw();
     }

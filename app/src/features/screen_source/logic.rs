@@ -28,8 +28,8 @@ use capture::ScreenEvent;
 use record::pipeline::InputMemory;
 
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
+use crate::features::live::logic::Native;
 use crate::features::recording::logic::{self as recording, ShownName, SourceVideo};
-use crate::live::Native;
 use crate::services::screens::{self, Consumer, What};
 
 /// How long Start and Go live wait for the session to play.

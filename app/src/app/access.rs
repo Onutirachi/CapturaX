@@ -4,10 +4,10 @@
 //! **Settings**; the **Viewer limit** (FR-017) and the **Password** (FR-018).
 //!
 //! The router is asked first (UPnP, T056): when Access shows before a live, by a check that opens
-//! nothing; during a live, by the thread that keeps its openings (app/src/router.rs). The STUN
-//! lookup (constitution V) runs on a thread of its own, only when Access shows, the dock popover's
-//! Copy link needs the address (FR-002) or a live starts, and only when neither the settings nor the
-//! router give it.
+//! nothing; during a live, by the thread that keeps its openings
+//! (app/src/features/live/router.rs). The STUN lookup (constitution V) runs on a thread of its own,
+//! only when Access shows, the dock popover's Copy link needs the address (FR-002) or a live
+//! starts, and only when neither the settings nor the router give it.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ use slint::{Global, ModelRc, SharedString, VecModel};
 
 use super::streamer::StreamingRow;
 use super::{App, UserEvent};
-use crate::router;
+use crate::features::live::router;
 use crate::stream_panel::{LinkRow, link_row, picked_link};
 use crate::ui::{Stream, StreamCategory};
 

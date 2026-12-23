@@ -6,8 +6,8 @@ use std::time::Instant;
 use super::{Msg, Note};
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, bubbles, device_source, hotkeys, inputs, notices, preview, preview_audio, recording, screen_source,
-    screenshot, sounds, source_tabs, tray, view, window,
+    appearance, bubbles, device_source, hotkeys, inputs, live, notices, preview, preview_audio, recording,
+    screen_source, screenshot, sounds, source_tabs, tray, view, window,
 };
 use crate::services::screens::Consumer;
 
@@ -25,6 +25,7 @@ pub struct Wakes {
     pub screen_source: Option<Instant>,
     pub source_tabs: Option<Instant>,
     pub recording: Option<Instant>,
+    pub live: Option<Instant>,
 }
 
 impl Wakes {
@@ -42,6 +43,7 @@ impl Wakes {
             self.screen_source,
             self.source_tabs,
             self.recording,
+            self.live,
         ]
         .into_iter()
         .flatten()
@@ -56,8 +58,9 @@ impl Wakes {
 /// audio inputs' retries and release waits, the event sounds' timers, and the recording's then the
 /// live's wait for a device to play, and the screen hub's checks and the waits for a screen, window
 /// or cast, and the shown source tab's list come before the recording's limits and footer second,
-/// last as `App`'s recording tick was; `App`'s live tick and display hold run after the features'
-/// ticks until they move (accepted differences, T019, T026, T027, T028, T030, T031, T032, T036).
+/// last as `App`'s recording tick was, then the live's limits, footer second and sleep check, last as
+/// `App`'s live tick was; `App`'s display hold runs after the features' ticks until it moves (accepted
+/// differences, T019, T026, T027, T028, T030, T031, T032, T036, T038).
 pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
     let due = |wake: Option<Instant>| wake.is_some_and(|at| at <= now);
     [
@@ -72,6 +75,7 @@ pub fn ticks(wakes: Wakes, now: Instant) -> Vec<Msg> {
         due(wakes.screen_source).then_some(Msg::ScreenSource(screen_source::Event::Tick)),
         due(wakes.source_tabs).then_some(Msg::SourceTabs(source_tabs::Event::Tick)),
         due(wakes.recording).then_some(Msg::Recording(recording::Event::Tick)),
+        due(wakes.live).then_some(Msg::Live(live::Event::Tick)),
     ]
     .into_iter()
     .flatten()
@@ -185,6 +189,22 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::RecordWindowPicked => vec![Msg::Legacy(UserEvent::RecordWindowPicked)],
         Note::RecordSourceChosen => vec![Msg::SourceTabs(source_tabs::Event::Show)],
         Note::WindowAsked => vec![Msg::Legacy(UserEvent::ShowWindow)],
+        Note::LiveStarting => vec![Msg::Notices(notices::Event::LiveStarted)],
+        Note::LiveEnded(reason) => vec![Msg::Notices(notices::Event::LiveEnded(reason))],
+        // The Record panel's Codec shows the format's next encoder.
+        Note::LiveEncoderFailed(element) => vec![Msg::Recording(recording::Event::EncoderFailed(element))],
+        // Until the source glue, the Stream panel and Access leave `App`, it attaches, swaps and
+        // releases the live's sources (it answers `Swapped` and `Released`), shows what follows the
+        // footer, tells Access, and writes the settings at once.
+        Note::LiveBound(bound) => vec![Msg::Legacy(UserEvent::LiveBound(bound))],
+        Note::LiveBuilt => vec![Msg::Legacy(UserEvent::LiveBuilt)],
+        Note::LiveSwap => vec![Msg::Legacy(UserEvent::LiveSwap)],
+        Note::LiveReleasing(release) => vec![Msg::Legacy(UserEvent::LiveReleasing(release))],
+        Note::LiveShown => vec![Msg::Legacy(UserEvent::LiveShown)],
+        Note::LiveRouterStarted(started) => vec![Msg::Legacy(UserEvent::LiveRouterStarted(started))],
+        Note::LiveRouterFound(state) => vec![Msg::Legacy(UserEvent::LiveRouterFound(state))],
+        Note::LiveServerClosed => vec![Msg::Legacy(UserEvent::LiveServerClosed)],
+        Note::OpeningsSaved => vec![Msg::Legacy(UserEvent::OpeningsSaved)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
@@ -496,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds_sources_recording()
+    fn a_tick_reaches_the_due_features_window_first_then_screenshot_preview_bubbles_audio_inputs_sounds_sources_recording_live()
      {
         // Research R8 case 7, the part moved so far.
         let now = Instant::now();
@@ -512,6 +532,7 @@ mod tests {
             screen_source: Some(now),
             source_tabs: Some(now),
             recording: Some(now),
+            live: Some(now),
         };
         assert!(matches!(
             ticks(all, now).as_slice(),
@@ -526,7 +547,8 @@ mod tests {
                 Msg::DeviceSource(device_source::Event::Tick),
                 Msg::ScreenSource(screen_source::Event::Tick),
                 Msg::SourceTabs(source_tabs::Event::Tick),
-                Msg::Recording(recording::Event::Tick)
+                Msg::Recording(recording::Event::Tick),
+                Msg::Live(live::Event::Tick)
             ]
         ));
         assert_eq!(all.earliest(), Some(now - Duration::from_secs(1)));
@@ -544,6 +566,7 @@ mod tests {
             screen_source: None,
             source_tabs: None,
             recording: None,
+            live: None,
         };
         assert!(matches!(
             ticks(some, now).as_slice(),

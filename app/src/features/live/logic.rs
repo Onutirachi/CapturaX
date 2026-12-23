@@ -1,35 +1,51 @@
-//! The live's state machine (spec 20261210-141616-direct-link, data-model.md "Live", research
-//! R16). Pure: what the server, the pipeline and the user reported go in, commands for the app's
-//! streamer come out. No socket, no GStreamer call, no settings write.
+//! The live (spec 20261210-141616-direct-link; code structure T038): the live's state machine
+//! (data-model.md "Live", research R16) and the feature around it: the port and the password the
+//! server has, the parts still stopping, the sources the running mix holds, the sleep check, what
+//! the footer and the bubble show, and the order of what the machine asks. Pure: what the server,
+//! the pipeline, the router and the user reported go in, commands for the executor and notes for
+//! the others come out. No socket, no GStreamer call, no settings write but through [`Edit`].
 //!
-//! Go live (FR-019): the server is bound first ([`Command::StartServer`], answered by
+//! Go live (FR-019): the server is bound first ([`Step::StartServer`], answered by
 //! [`Event::Bound`]); a refused bind ends the start with no sound. Then the sources, the pipeline
 //! and the router openings start together, and the live begins at the server's first key chunk
 //! ([`Event::Serving`]), whatever the router does. A live that ends goes through `Ending`: the
-//! streamer stops the server, removes the openings and releases the pipeline and the sources, then
-//! answers [`Event::Ended`].
+//! server stops, the openings are removed, the pipeline and the sources released, and
+//! [`Event::Ended`] follows once every part has stopped.
 //!
 //! Apply (FR-006) restarts a live with the saved choices: the server restarts and the old pipeline
-//! goes at once, the changed sources are swapped ([`Command::SwapSources`], answered by
+//! goes at once, the changed sources are swapped ([`Step::SwapSources`], answered by
 //! [`Event::SourcesReady`]), then the new pipeline is built and its first key chunk resumes the
-//! live. The machine keeps the [`Choices`] its pipeline was built with; [`Live::pending`] compares
+//! live. The machine keeps the [`Choices`] its pipeline was built with; [`Machine::pending`] compares
 //! the saved ones with them.
 //!
 //! The Live key is [`Event::GoLive`] from [`GoFrom::Hotkey`] in every state (FR-032): it starts a
 //! live, cancels a start, or stops a live.
+//!
+//! Until the source glue leaves `App`, `App` prepares, attaches and releases the live's sources
+//! (the device and screen holds and the audio taps it shares with the recording), as for the
+//! recording: Go live comes from `App` with the source it prepared ([`Event::Go`]), the pipeline
+//! just built is told as [`Note::LiveBuilt`], an Apply's source is asked as [`Note::LiveSwap`] and
+//! answered by [`Event::Swapped`], and what must follow the sources' release (the pipeline
+//! dropped) waits for `App`'s [`Event::Released`] after [`Note::LiveReleasing`], in the machine's
+//! order.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use ::live::server::{self as server, BindError, Look};
+use ::live::server::{self as server, BindError, Look, ServerEvent};
 use audio::sound::Sound;
 use record::encoders::Encoder;
-use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, Track, Tracks};
+use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, RecordError, RecordEvent, Track, Tracks};
+
+use super::router;
+use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
+use crate::features::notices::EventNotice;
+use crate::services::screens::Consumer;
 
 /// A start without the first key chunk served fails at [`START_LIMIT`] with **Try again**
 /// (FR-033); a pipeline built by an Apply that serves none by then ends the live.
 pub use crate::features::recording::logic::START_LIMIT;
-use crate::features::recording::logic::{Recorded, SourceVideo};
+use crate::features::recording::logic::{Recorded, STATUS_EVERY, SourceVideo};
 
 /// Tray **Quit** or the window closed while live: the app quits when the live has ended, or at
 /// this limit (FR-020). Shorter than [`crate::features::recording::logic::QUIT_LIMIT`] on purpose: a file must be
@@ -127,7 +143,7 @@ pub enum Reason {
     SharingStopped,
 }
 
-/// What goes into [`Live::handle`].
+/// What goes into [`Machine::handle`].
 #[derive(Debug, Clone)]
 pub enum Event {
     /// **Go live**, the popover's Go live, the Live key or a notice's **Try again**; `source` is
@@ -136,20 +152,20 @@ pub enum Event {
         from: GoFrom,
         source: bool,
     },
-    /// [`Command::StartServer`]'s answer: the port bound and the server started, or why not.
+    /// [`Step::StartServer`]'s answer: the port bound and the server started, or why not.
     Bound(Result<(), BindError>),
     /// The server's `Serving`: the first key chunk of a run is served.
     Serving,
     /// The server's `Viewers`.
     Viewers(u32),
     Stop(StopFrom),
-    /// **Apply** (FR-006): `changed` is whether a category is pending ([`Live::pending`]), `source`
+    /// **Apply** (FR-006): `changed` is whether a category is pending ([`Machine::pending`]), `source`
     /// whether the chosen source is available.
     Apply {
         changed: bool,
         source: bool,
     },
-    /// [`Command::SwapSources`]'s answer: the chosen video source gives frames. One that fails to
+    /// [`Step::SwapSources`]'s answer: the chosen video source gives frames. One that fails to
     /// open is a [`Event::SourceError`].
     SourcesReady,
     /// The streamed window was closed.
@@ -169,11 +185,58 @@ pub enum Event {
     Tick,
     /// Tray **Quit**, or the window closed to quit.
     Quit,
+
+    // The feature's own events, around the machine's (code structure T038).
+    /// Go live from `App`, with the source it prepared (None: the chosen one is not available);
+    /// while a live starts or runs, the key's cancel or stop.
+    Go {
+        from: GoFrom,
+        source: Option<Box<Source>>,
+    },
+    /// `App` opened the chosen source for an Apply ([`Note::LiveSwap`]): the machine's
+    /// [`Event::SourcesReady`].
+    Swapped(Box<Source>),
+    /// `App` let the live's sources go, or stopped their feeding (an Apply), as
+    /// [`Note::LiveReleasing`] asked.
+    Released,
+    /// An event of the server numbered `serial`.
+    Server {
+        serial: u64,
+        event: ServerEvent,
+    },
+    /// An event of the live pipeline numbered `serial`.
+    Recorder {
+        serial: u64,
+        event: RecordEvent,
+    },
+    /// The pipeline was not built.
+    BuildFailed(RecordError),
+    /// A server finished stopping on its own thread (`thread`), or in place for want of one.
+    ServerStopped {
+        thread: bool,
+    },
+    /// The router openings are kept for this live (`true`), or not (UPnP off, no local IPv4).
+    RouterStarted(bool),
+    /// What the router keeper or the cleanup said.
+    Router(router::Event),
+    /// A volume reached the running mix (FR-009).
+    VolumeApplied {
+        mixed: Mixed,
+        volume: u8,
+    },
+    /// The live bubble's display menu (FR-038).
+    Display(settings::LiveDisplay),
+    /// The app starts: the openings an earlier run left (a crash during a live) are closed
+    /// (FR-016), even with UPnP now off: the app made them.
+    Clean,
+    /// The app exits: whatever still runs is stopped in place.
+    Exiting,
 }
 
-/// What the app's streamer does for the live.
+/// What the machine asks for the live; the feature turns each into commands for its executor and
+/// notes for the others ([`Live`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {
+pub enum Step {
     /// Tell why Go live did not start a live; the window and the panel stay as they are.
     Refuse(Refusal),
     /// `platform::net::listen` on the port, then `Server::start`; answer with [`Event::Bound`].
@@ -197,7 +260,7 @@ pub enum Command {
     RemoveOpenings,
     /// Drop the live `Recorder` and release the sources.
     Release,
-    /// The state changed, a second passed or the viewers changed: show [`Live::status`]
+    /// The state changed, a second passed or the viewers changed: show [`Machine::status`]
     /// (footer, dock, tray, taskbar, bubble).
     ShowStatus,
     /// "Live ended" with the reason (FR-033).
@@ -356,8 +419,8 @@ fn quality(live: &settings::Live, native: Native) -> (Option<u32>, Option<u32>, 
 }
 
 /// The live's state machine (data-model.md "Live").
-#[derive(Debug)]
-pub struct Live {
+#[derive(Debug, Clone, PartialEq)]
+pub struct Machine {
     state: State,
     /// What the pipeline was built with, at Go live and at each Apply, until the live ends.
     applied: Option<Choices>,
@@ -365,13 +428,13 @@ pub struct Live {
     quit_by: Option<Instant>,
 }
 
-impl Default for Live {
+impl Default for Machine {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Live {
+impl Machine {
     pub fn new() -> Self {
         Self {
             state: State::Idle,
@@ -461,8 +524,8 @@ impl Live {
         }
     }
 
-    pub fn handle(&mut self, event: Event, now: Instant) -> Vec<Command> {
-        use Command as C;
+    pub fn handle(&mut self, event: Event, now: Instant) -> Vec<Step> {
+        use Step as C;
         if matches!(event, Event::Quit) {
             return self.quit(now);
         }
@@ -617,8 +680,8 @@ impl Live {
 
     /// `Quit`: at once when idle; else the live ends first and the app quits at `Ended` or after
     /// [`QUIT_LIMIT`] (checked on `Tick`).
-    fn quit(&mut self, now: Instant) -> Vec<Command> {
-        use Command as C;
+    fn quit(&mut self, now: Instant) -> Vec<Step> {
+        use Step as C;
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => vec![C::Quit],
             State::Starting { bound: false, .. } => vec![C::ShowStatus, C::Quit],
@@ -639,6 +702,552 @@ impl Live {
                 vec![]
             }
         }
+    }
+}
+
+/// The video a live streams, as `App` prepared it (code structure T038): the held source's size,
+/// rate, format and range, the output below it the Quality asks for, and the choices it was
+/// prepared with (the settings in effect, the held cast's pick).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    pub video: SourceVideo,
+    pub lower: Option<Lower>,
+    pub choices: Choices,
+}
+
+/// What `App` lets go of for the live ([`Note::LiveReleasing`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Release {
+    /// An Apply: the taps and the video feeding stop, the sources stay held.
+    Feeding,
+    /// The sources are let go: the end, or a start that did not become a live.
+    All,
+}
+
+/// What the live's executor does.
+#[derive(Debug)]
+pub enum Command {
+    /// `platform::net::listen` on `port`, then `Server::start`; answered by [`Event::Bound`].
+    StartServer {
+        port: u16,
+        password: String,
+        viewer_limit: u32,
+        look: Look,
+    },
+    /// The live `Recorder` on the server's input ([`plan`]); a failure is answered by
+    /// [`Event::BuildFailed`]. `kind` is the `[live]` line's `src`.
+    Build {
+        video: SourceVideo,
+        lower: Option<Lower>,
+        encoder: Encoder,
+        bitrate: Option<u32>,
+        tracks: Vec<Track>,
+        kind: &'static str,
+    },
+    /// The live `Recorder` gets its end of stream and is dropped without waiting (research R16).
+    Drop,
+    /// The router keeper for `port` (FR-016); answered by [`Event::RouterStarted`].
+    OpenRouter {
+        port: u16,
+    },
+    /// The keeper deletes the openings; [`router::Event::Ended`] follows.
+    RemoveOpenings,
+    /// Apply: `Server::restart` with the saved password and the look; the pages reconnect.
+    Restart {
+        password: String,
+        look: Look,
+    },
+    /// `Server::stop` on a thread of its own (up to 1 s); [`Event::ServerStopped`] follows.
+    StopServer,
+    /// The footer, the dock and the live bubble.
+    Show(Shown),
+    OpenPanel,
+    ClosePanel,
+    /// The openings an earlier run left are closed.
+    Clean {
+        openings: Vec<settings::Opening>,
+    },
+    /// At the app's exit: the pipeline, the server and the router openings stopped in place.
+    Exit,
+}
+
+/// What the footer, the dock and the live bubble show (FR-001, FR-004, FR-038).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub live: bool,
+    /// The elapsed time and the viewers while live.
+    pub footer: Option<(String, u32)>,
+    /// The bubble's text, empty when not live.
+    pub bubble: String,
+    /// The bubble's viewers, empty when not live.
+    pub viewers: String,
+}
+
+/// The live's settings edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Edit {
+    /// The live bubble's display (FR-038).
+    Display(settings::LiveDisplay),
+    /// An opening made or closed: the list kept for the cleanup after a crash (FR-016).
+    Openings(router::Event),
+}
+
+impl Apply for Edit {
+    fn apply(&self, settings: &mut settings::Settings) {
+        match self {
+            Self::Display(display) => settings.overlay.live = *display,
+            Self::Openings(event) => router::record(&mut settings.live.openings, event),
+        }
+    }
+}
+
+/// What the live publishes: its machine (where it is, its status, the choices applied), the
+/// sources the running mix holds, and whether the app may quit (read by `App` until the Stream
+/// panel and the source glue move).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Published {
+    pub machine: Machine,
+    pub mixed: Vec<Mixed>,
+    /// The live has ended after a quit, or was not running: the app may exit.
+    pub quit: bool,
+}
+
+/// A live event with what the sleep check measures as it is handled: `platform::uptime` and the
+/// chunks the server has sent (research R16 "Sleep"; `uptime` counts the time the PC slept, the
+/// event's `Instant` may not).
+#[derive(Debug)]
+pub struct Input {
+    pub event: Event,
+    pub uptime: Duration,
+    pub chunks: u64,
+}
+
+/// The live feature: the machine and what waits around it.
+#[derive(Debug, Default)]
+pub struct Live {
+    machine: Machine,
+    /// The source `App` prepared and holds for the live, for the next pipeline.
+    source: Option<Box<Source>>,
+    /// `App` holds sources for the live: they are let go once it is idle again.
+    holds: bool,
+    /// The port of the last start, for "Port <n> unavailable." (FR-033).
+    port: u16,
+    /// The password the server has: the applied one, whatever the settings hold when the pipeline
+    /// is built.
+    password: String,
+    /// The encoder of the last pipeline built, left out of the table when it fails.
+    encoder: Option<&'static str>,
+    /// A pipeline was built and runs.
+    built: bool,
+    /// A server holds the port.
+    server: bool,
+    /// The router openings are kept for this live.
+    router: bool,
+    /// Servers and router openings closing on their own threads: the live has ended when none is
+    /// left.
+    stopping: usize,
+    /// The sources the running pipeline mixes, in mix order: a volume reaches its source through
+    /// it (FR-009); a source added since waits for Apply.
+    mixed: Vec<Mixed>,
+    /// `platform::uptime` and the server's chunks at the last event, to notice a sleep.
+    seen: (Duration, u64),
+    /// `App` is letting the sources go: the machine's steps wait for [`Event::Released`], in order.
+    releasing: Option<Release>,
+    held: VecDeque<Step>,
+    /// The events a step gives back (a pipeline that did not start), handled after the steps.
+    later: VecDeque<Event>,
+    /// The footer's next second, and the next sleep check, while not idle.
+    status_at: Option<Instant>,
+    /// The machine asked to quit.
+    quit: bool,
+}
+
+/// The step that waits for `App` to let go of the live's sources first, and what it lets go of:
+/// the taps push nothing after the end of stream, nor into a pipeline dropped.
+fn waits_for(step: &Step) -> Option<Release> {
+    match step {
+        Step::DropPipeline => Some(Release::Feeding),
+        Step::Release => Some(Release::All),
+        _ => None,
+    }
+}
+
+impl Live {
+    /// The machine, for tests.
+    #[cfg(test)]
+    pub fn machine(&self) -> &Machine {
+        &self.machine
+    }
+
+    /// The machine's steps for `event`.
+    fn machine_event(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let steps = self.machine.handle(event, ctx.now);
+        self.steps(steps, ctx)
+    }
+
+    /// Runs the machine's steps in order; at the first that waits for the sources' release, `App`
+    /// is asked to let them go and it and the rest wait for [`Event::Released`].
+    fn steps(&mut self, steps: Vec<Step>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if self.releasing.is_some() {
+            self.held.extend(steps);
+            return Vec::new();
+        }
+        let mut steps: VecDeque<Step> = steps.into();
+        let mut outs = Vec::new();
+        while let Some(step) = steps.pop_front() {
+            if let Some(release) = waits_for(&step) {
+                self.releasing = Some(release);
+                self.held.push_back(step);
+                self.held.extend(steps);
+                outs.push(Out::Tell(Note::LiveReleasing(release)));
+                return outs;
+            }
+            outs.extend(self.step(step, ctx));
+        }
+        outs
+    }
+
+    /// `App` let the sources go: the step that waited for it runs, then the rest in order.
+    fn released(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let Some(release) = self.releasing.take() else {
+            return Vec::new();
+        };
+        if release == Release::All {
+            self.holds = false;
+        }
+        let mut held = std::mem::take(&mut self.held);
+        let mut outs = held.pop_front().map(|first| self.step(first, ctx)).unwrap_or_default();
+        outs.extend(self.steps(held.into(), ctx));
+        outs
+    }
+
+    /// What one machine step becomes.
+    fn step(&mut self, step: Step, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        match step {
+            Step::Refuse(refusal) => {
+                log::info!("live: not started: {refusal:?}");
+                vec![Out::Tell(Note::ShowNotice(EventNotice::LiveRefused {
+                    refusal,
+                    port: self.port,
+                }))]
+            }
+            Step::StartServer => {
+                self.port = ctx.settings.streaming.port;
+                self.password.clone_from(&ctx.settings.live.password);
+                vec![
+                    Out::Tell(Note::LiveStarting),
+                    Out::Do(Command::StartServer {
+                        port: self.port,
+                        password: self.password.clone(),
+                        viewer_limit: ctx.settings.live.viewer_limit,
+                        look: look(&ctx.settings.preview),
+                    }),
+                ]
+            }
+            Step::OpenSources if self.built => vec![Out::Tell(Note::LiveBuilt)],
+            Step::OpenSources => Vec::new(),
+            Step::BuildPipeline => self.build(ctx),
+            // Nothing waits for the router (FR-019) but Access.
+            Step::OpenRouter if ctx.settings.streaming.upnp => vec![Out::Do(Command::OpenRouter { port: self.port })],
+            Step::OpenRouter => self.router_started(false),
+            Step::RemoveOpenings if std::mem::take(&mut self.router) => {
+                self.stopping += 1;
+                vec![Out::Do(Command::RemoveOpenings)]
+            }
+            Step::RemoveOpenings => Vec::new(),
+            Step::RestartServer if self.server => {
+                self.password.clone_from(&ctx.settings.live.password);
+                vec![Out::Do(Command::Restart {
+                    password: self.password.clone(),
+                    look: look(&ctx.settings.preview),
+                })]
+            }
+            Step::RestartServer => Vec::new(),
+            Step::DropPipeline => {
+                self.built = false;
+                vec![Out::Do(Command::Drop)]
+            }
+            Step::SwapSources => vec![Out::Tell(Note::LiveSwap)],
+            Step::StopServer if std::mem::take(&mut self.server) => {
+                self.stopping += 1;
+                vec![Out::Do(Command::StopServer)]
+            }
+            Step::StopServer => Vec::new(),
+            Step::Release => {
+                self.built = false;
+                self.source = None;
+                vec![Out::Do(Command::Drop)]
+            }
+            Step::ShowStatus => self.show(ctx.settings.overlay.live, ctx.now),
+            Step::ShowEnded(reason) => vec![Out::Tell(Note::LiveEnded(reason))],
+            // The tray's Live when idle (FR-037): the window with the panel.
+            Step::OpenPanel => vec![Out::Do(Command::OpenPanel), Out::Tell(Note::WindowAsked)],
+            Step::ClosePanel => vec![Out::Do(Command::ClosePanel)],
+            Step::PlaySound(sound) => vec![Out::Tell(Note::PlaySound(sound))],
+            Step::Quit => {
+                self.quit = true;
+                Vec::new()
+            }
+        }
+    }
+
+    /// `BuildPipeline`: the live `Recorder` on the server's input, with the live's encoder from
+    /// the shared table; what runs is applied (no category pending).
+    fn build(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let Some(source) = self.source.as_deref().filter(|_| self.server) else {
+            self.later.push_back(Event::SourceError("no source".into()));
+            return Vec::new();
+        };
+        let Some(encoder) = ctx.facts.recording.live_encoder else {
+            log::warn!("live: no H.264 encoder");
+            self.later.push_back(Event::EncoderFailed);
+            return Vec::new();
+        };
+        let (video, lower) = (source.video, source.lower);
+        let mut applied = source.choices.clone();
+        // What really runs: the server's password.
+        applied.live.password.clone_from(&self.password);
+        let in_effect = applied.live.clone();
+        self.machine.set_applied(applied);
+        self.mixed = mixed(&in_effect);
+        let kind = ctx
+            .facts
+            .screen_source
+            .get(Consumer::Live)
+            .map_or("device", |held| held.target.kind());
+        self.encoder = Some(encoder.element);
+        self.built = true;
+        vec![Out::Do(Command::Build {
+            video,
+            lower,
+            encoder,
+            bitrate: in_effect.bitrate,
+            tracks: live_tracks(&in_effect),
+            kind,
+        })]
+    }
+
+    /// A pipeline error as the machine's event, handled after the steps; a failed encoder leaves
+    /// the table for this run (shared with the recording, recording research R4).
+    fn failure(&mut self, error: RecordError) -> Vec<Out<Command, Edit>> {
+        self.built = false;
+        match error {
+            RecordError::EncoderFailed => {
+                let element = self.encoder.unwrap_or_default();
+                log::warn!("live: {element} left out for this run");
+                self.later.push_back(Event::EncoderFailed);
+                // The Record panel's Codec shows the format's next encoder.
+                vec![Out::Tell(Note::LiveEncoderFailed(element))]
+            }
+            other => {
+                self.later.push_back(Event::SourceError(other.to_string()));
+                Vec::new()
+            }
+        }
+    }
+
+    /// The router openings are kept, or not: Access looks the address up only when no router
+    /// gives it (FR-013).
+    fn router_started(&mut self, started: bool) -> Vec<Out<Command, Edit>> {
+        self.router = started;
+        vec![Out::Tell(Note::LiveRouterStarted(started))]
+    }
+
+    /// The footer, the dock and the live bubble (FR-001, FR-004, FR-038), with the bubble's
+    /// `display`; what follows them outside (the tray, the taskbar, **View in preview**, the
+    /// pending changes) is told.
+    fn show(&self, display: settings::LiveDisplay, now: Instant) -> Vec<Out<Command, Edit>> {
+        let status = self.machine.status(now);
+        let shown = Shown {
+            live: self.machine.is_live(),
+            footer: status.map(|status| {
+                (
+                    crate::features::recording::logic::elapsed_text(status.elapsed),
+                    status.viewers,
+                )
+            }),
+            // The bubble shows only during a live (FR-038).
+            bubble: status.map(|status| bubble_text(display, status)).unwrap_or_default(),
+            viewers: status.map(|status| status.viewers.to_string()).unwrap_or_default(),
+        };
+        vec![Out::Do(Command::Show(shown)), Out::Tell(Note::LiveShown)]
+    }
+
+    /// The end is done: ending, the sources let go, and no server or router opening left closing.
+    fn settled(&self) -> bool {
+        matches!(self.machine.state(), State::Ending) && self.stopping == 0 && self.releasing.is_none()
+    }
+
+    /// One event: the feature's own, or the machine's.
+    fn event(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        match event {
+            Event::Go { from, source } => {
+                let available = if self.machine.is_idle() {
+                    let available = source.is_some();
+                    if available {
+                        self.source = source;
+                        self.holds = true;
+                    }
+                    available
+                } else {
+                    true
+                };
+                self.machine_event(
+                    Event::GoLive {
+                        from,
+                        source: available,
+                    },
+                    ctx,
+                )
+            }
+            Event::Swapped(source) => {
+                self.source = Some(source);
+                self.holds = true;
+                self.machine_event(Event::SourcesReady, ctx)
+            }
+            Event::Released => self.released(ctx),
+            // Access shows the port closed on a refusal, gathers on a bind (FR-013).
+            Event::Bound(result) => {
+                self.server = result.is_ok();
+                let mut outs = vec![Out::Tell(Note::LiveBound(result.is_ok()))];
+                outs.extend(self.machine_event(Event::Bound(result), ctx));
+                outs
+            }
+            Event::Server { event, .. } => match event {
+                ServerEvent::Serving => {
+                    log::info!("live: first key chunk served");
+                    self.machine_event(Event::Serving, ctx)
+                }
+                ServerEvent::Viewers(viewers) => {
+                    log::info!("live: {viewers} viewer(s)");
+                    self.machine_event(Event::Viewers(viewers), ctx)
+                }
+            },
+            Event::Recorder { event, .. } => match event {
+                RecordEvent::Failed(error) => {
+                    log::warn!("live: pipeline failed: {error}");
+                    self.failure(error)
+                }
+                RecordEvent::Started => {
+                    log::info!("live: first bytes muxed");
+                    Vec::new()
+                }
+                RecordEvent::Size(_) | RecordEvent::Finished => Vec::new(),
+            },
+            Event::BuildFailed(error) => {
+                log::warn!("live: pipeline not started: {error}");
+                self.failure(error)
+            }
+            Event::ServerStopped { thread } => {
+                self.stopping = self.stopping.saturating_sub(1);
+                if thread && !self.server {
+                    log::info!("live: server stopped");
+                    vec![Out::Tell(Note::LiveServerClosed)]
+                } else {
+                    Vec::new()
+                }
+            }
+            Event::RouterStarted(started) => self.router_started(started),
+            Event::Router(event) => match event {
+                router::Event::Ended => {
+                    log::info!("live: router openings closed");
+                    self.stopping = self.stopping.saturating_sub(1);
+                    Vec::new()
+                }
+                router::Event::Found(state) if self.router => vec![Out::Tell(Note::LiveRouterFound(state))],
+                router::Event::Found(_) => Vec::new(),
+                // Saved at once, for the cleanup after a crash.
+                router::Event::Opened(_) | router::Event::Closed(_) => {
+                    vec![Out::Save(Edit::Openings(event)), Out::Tell(Note::OpeningsSaved)]
+                }
+            },
+            Event::VolumeApplied { mixed, volume } => {
+                self.machine.volume_applied(&mixed, volume);
+                Vec::new()
+            }
+            Event::Display(display) => {
+                let mut outs = vec![Out::Save(Edit::Display(display))];
+                outs.extend(self.show(display, ctx.now));
+                outs
+            }
+            Event::Clean => vec![Out::Do(Command::Clean {
+                openings: ctx.settings.live.openings.clone(),
+            })],
+            Event::Exiting => {
+                if !self.machine.is_idle() {
+                    log::warn!("live: quit before the live had ended");
+                }
+                vec![Out::Do(Command::Exit)]
+            }
+            event => self.machine_event(event, ctx),
+        }
+    }
+
+    /// The footer's next second on the live's own clock while live; every second while it starts or
+    /// ends, so a sleep is noticed.
+    fn next_status(&self, now: Instant) -> Option<Instant> {
+        match self.machine.state() {
+            State::Idle => None,
+            State::Live(run) | State::Applying { run, .. } => {
+                let seconds = now.saturating_duration_since(run.started).as_secs() + 1;
+                Some(run.started + STATUS_EVERY * u32::try_from(seconds).unwrap_or(u32::MAX))
+            }
+            State::Starting { .. } | State::Ending => Some(now + STATUS_EVERY),
+        }
+    }
+}
+
+impl Logic for Live {
+    type Event = Input;
+    type Command = Command;
+    type Edit = Edit;
+
+    /// The event, after a sleep of the PC since the last one; then `Ended` once the end is done;
+    /// then, back to idle with nothing built, the sources `App` held are let go.
+    fn handle(&mut self, input: Input, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let Input { event, uptime, chunks } = input;
+        let seen = (uptime, chunks);
+        let before = std::mem::replace(&mut self.seen, seen);
+        let (gap, chunks) = (seen.0.saturating_sub(before.0), seen.1.saturating_sub(before.1));
+        if !self.machine.is_idle() && slept(gap, chunks) {
+            log::info!("live: the PC slept: {} s with {chunks} chunk(s)", gap.as_secs());
+            self.later.push_back(Event::Sleep);
+        }
+        self.later.push_back(event);
+        let mut outs = Vec::new();
+        while let Some(event) = self.later.pop_front() {
+            outs.extend(self.event(event, ctx));
+            if self.later.is_empty() && self.settled() {
+                self.later.push_back(Event::Ended);
+            }
+        }
+        if self.machine.is_idle() && !self.built && self.holds && self.releasing.is_none() {
+            self.releasing = Some(Release::All);
+            self.source = None;
+            outs.push(Out::Tell(Note::LiveReleasing(Release::All)));
+        }
+        self.status_at = self.next_status(ctx.now);
+        outs
+    }
+
+    /// The start's limit, the quit's, and the footer's next second.
+    fn next_wake(&self) -> Option<Instant> {
+        [self.machine.start_by(), self.machine.quit_by(), self.status_at]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    fn publish(&self, facts: &mut Facts) {
+        facts.live = Published {
+            machine: self.machine.clone(),
+            mixed: self.mixed.clone(),
+            quit: self.quit,
+        };
+    }
+
+    fn quit_ready(&self) -> bool {
+        self.quit
     }
 }
 
@@ -796,13 +1405,13 @@ pub fn plan(
 }
 
 /// One join sound per viewer added, one leave sound per viewer removed (FR-025a).
-fn viewer_sounds(before: u32, after: u32) -> impl Iterator<Item = Command> {
+fn viewer_sounds(before: u32, after: u32) -> impl Iterator<Item = Step> {
     let (sound, count) = if after >= before {
         (Sound::ViewerIn, after - before)
     } else {
         (Sound::ViewerOut, before - after)
     };
-    std::iter::repeat_n(Command::PlaySound(sound), count as usize)
+    std::iter::repeat_n(Step::PlaySound(sound), count as usize)
 }
 
 /// The app's look as the page shows it at the live's (re)start (FR-026): the preview's video
@@ -868,8 +1477,8 @@ fn name(state: &State) -> &'static str {
 
 /// A start that did not become a live: what it started is stopped (no sound: nothing was live),
 /// then its notice, if any.
-fn refused(bound: bool, refusal: Option<Refusal>) -> Vec<Command> {
-    use Command as C;
+fn refused(bound: bool, refusal: Option<Refusal>) -> Vec<Step> {
+    use Step as C;
     let mut commands = if bound {
         vec![C::StopServer, C::RemoveOpenings, C::Release]
     } else {
@@ -882,8 +1491,8 @@ fn refused(bound: bool, refusal: Option<Refusal>) -> Vec<Command> {
 
 /// The end of a live (FR-020, FR-035): the stop sound, "Live ended" when it ended by itself,
 /// then the server, the openings, the pipeline and the sources; `Ended` follows.
-fn end(reason: Option<Reason>) -> (State, Vec<Command>) {
-    use Command as C;
+fn end(reason: Option<Reason>) -> (State, Vec<Step>) {
+    use Step as C;
     let mut commands = vec![C::PlaySound(Sound::LiveStop)];
     commands.extend(reason.map(C::ShowEnded));
     commands.extend([C::StopServer, C::RemoveOpenings, C::Release, C::ShowStatus]);
@@ -894,28 +1503,28 @@ fn end(reason: Option<Reason>) -> (State, Vec<Command>) {
 mod tests {
     use super::*;
 
-    use Command as C;
+    use Step as C;
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
     }
 
-    const TEARDOWN: [Command; 3] = [C::StopServer, C::RemoveOpenings, C::Release];
+    const TEARDOWN: [Step; 3] = [C::StopServer, C::RemoveOpenings, C::Release];
 
     const APPLY: Event = Event::Apply {
         changed: true,
         source: true,
     };
 
-    const RESTART: [Command; 4] = [C::RestartServer, C::DropPipeline, C::SwapSources, C::ShowStatus];
+    const RESTART: [Step; 4] = [C::RestartServer, C::DropPipeline, C::SwapSources, C::ShowStatus];
 
     fn go(from: GoFrom) -> Event {
         Event::GoLive { from, source: true }
     }
 
     /// A machine starting since `at`, the server bound.
-    fn starting(at: Instant) -> Live {
-        let mut machine = Live::new();
+    fn starting(at: Instant) -> Machine {
+        let mut machine = Machine::new();
         machine.handle(go(GoFrom::Panel), at);
         machine.handle(Event::Bound(Ok(())), at);
         assert!(machine.is_starting());
@@ -923,14 +1532,14 @@ mod tests {
     }
 
     /// A machine live since `at`.
-    fn live(at: Instant) -> Live {
+    fn live(at: Instant) -> Machine {
         let mut machine = starting(at);
         machine.handle(Event::Serving, at);
         assert!(machine.is_live());
         machine
     }
 
-    fn ended(reason: Option<Reason>) -> Vec<Command> {
+    fn ended(reason: Option<Reason>) -> Vec<Step> {
         let mut commands = vec![C::PlaySound(Sound::LiveStop)];
         commands.extend(reason.map(C::ShowEnded));
         commands.extend(TEARDOWN);
@@ -940,7 +1549,7 @@ mod tests {
 
     #[test]
     fn go_live_without_a_source_is_refused() {
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         let commands = machine.handle(
             Event::GoLive {
                 from: GoFrom::Panel,
@@ -955,7 +1564,7 @@ mod tests {
     #[test]
     fn go_live_binds_first_then_starts_the_rest_together() {
         let at = Instant::now();
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         assert_eq!(machine.handle(go(GoFrom::Popover), at), [C::StartServer, C::ShowStatus]);
         assert_eq!(
             machine.state(),
@@ -979,7 +1588,7 @@ mod tests {
             (BindError::InUse, Refusal::PortInUse),
             (BindError::Refused("reserved".into()), Refusal::PortRefused),
         ] {
-            let mut machine = Live::new();
+            let mut machine = Machine::new();
             let at = Instant::now();
             machine.handle(go(GoFrom::Panel), at);
             let commands = machine.handle(Event::Bound(Err(error)), at);
@@ -995,7 +1604,7 @@ mod tests {
         let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = holder.local_addr().unwrap().port();
         let at = Instant::now();
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         assert_eq!(machine.handle(go(GoFrom::Panel), at), [C::StartServer, C::ShowStatus]);
         let error = platform::net::listen(port).unwrap_err();
         let commands = machine.handle(Event::Bound(Err(error.into())), at);
@@ -1072,7 +1681,7 @@ mod tests {
             assert!(machine.is_idle());
         }
         // Before the bind's answer nothing was started.
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         machine.handle(go(GoFrom::Panel), Instant::now());
         assert_eq!(machine.handle(go(GoFrom::Hotkey), Instant::now()), [C::ShowStatus]);
         assert!(machine.is_idle());
@@ -1138,7 +1747,7 @@ mod tests {
         assert_eq!(machine.handle(apply(true, false), at), [C::Refuse(Refusal::NoSource)]);
         assert_eq!(machine.state(), &before);
         // Not live: nothing to apply.
-        assert_eq!(Live::new().handle(APPLY, at), []);
+        assert_eq!(Machine::new().handle(APPLY, at), []);
         assert_eq!(starting(at).handle(APPLY, at), []);
         // A second Apply while applying waits for the first.
         machine.handle(APPLY, at);
@@ -1536,7 +2145,7 @@ mod tests {
 
     #[test]
     fn the_tray_opens_the_panel_until_the_live_runs() {
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         assert_eq!(
             machine.handle(Event::Stop(StopFrom::Tray), Instant::now()),
             [C::OpenPanel]
@@ -1552,7 +2161,7 @@ mod tests {
     #[test]
     fn the_hotkey_starts_cancels_and_stops() {
         let at = Instant::now();
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         assert_eq!(machine.handle(go(GoFrom::Hotkey), at), [C::StartServer, C::ShowStatus]);
         machine.handle(Event::Bound(Ok(())), at);
         machine.handle(Event::Serving, at);
@@ -1562,9 +2171,9 @@ mod tests {
 
     #[test]
     fn quit_when_idle_or_before_the_bind_quits_at_once() {
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         assert_eq!(machine.handle(Event::Quit, Instant::now()), [C::Quit]);
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         machine.handle(go(GoFrom::Panel), Instant::now());
         assert_eq!(machine.handle(Event::Quit, Instant::now()), [C::ShowStatus, C::Quit]);
         assert!(machine.is_idle());
@@ -1608,7 +2217,7 @@ mod tests {
     #[test]
     fn the_start_limit_is_known_only_while_starting() {
         let at = Instant::now();
-        let mut machine = Live::new();
+        let mut machine = Machine::new();
         assert_eq!(machine.start_by(), None);
         machine.handle(go(GoFrom::Panel), at);
         assert_eq!(machine.start_by(), Some(at + START_LIMIT));
@@ -1855,6 +2464,400 @@ mod tests {
             ..settings::Live::default()
         };
         assert!(live_tracks(&silent).is_empty());
+    }
+
+    // The feature around the machine (code structure T038).
+
+    type Outs = Vec<Out<Command, Edit>>;
+
+    /// What a test's `handle` reads: the streaming settings' defaults (UPnP on) and the live's
+    /// encoder in the shared table.
+    fn on_at(live: &mut Live, event: Event, now: Instant, uptime: Duration, chunks: u64) -> Outs {
+        use record::encoders::{Codec, Vendor};
+        let settings = settings::Settings::default();
+        let mut facts = Facts::default();
+        facts.recording.live_encoder = Some(Encoder {
+            codec: Codec::H264,
+            element: "x264enc",
+            vendor: Vendor::Software,
+        });
+        let ctx = Ctx {
+            now,
+            wall: std::time::SystemTime::UNIX_EPOCH,
+            settings: &settings,
+            facts: &facts,
+            os: crate::core::Os::Windows,
+        };
+        live.handle(Input { event, uptime, chunks }, &ctx)
+    }
+
+    /// An event with no time slept.
+    fn on(live: &mut Live, event: Event, now: Instant) -> Outs {
+        on_at(live, event, now, Duration::ZERO, 0)
+    }
+
+    fn said(outs: &Outs) -> Vec<&'static str> {
+        outs.iter()
+            .map(|out| match out {
+                Out::Do(Command::StartServer { .. }) => "start-server",
+                Out::Do(Command::Build { .. }) => "build",
+                Out::Do(Command::Drop) => "drop",
+                Out::Do(Command::OpenRouter { .. }) => "open-router",
+                Out::Do(Command::RemoveOpenings) => "remove-openings",
+                Out::Do(Command::Restart { .. }) => "restart",
+                Out::Do(Command::StopServer) => "stop-server",
+                Out::Do(Command::Show(_)) => "show",
+                Out::Do(Command::OpenPanel) => "open-panel",
+                Out::Do(Command::ClosePanel) => "close-panel",
+                Out::Do(Command::Clean { .. }) => "clean",
+                Out::Do(Command::Exit) => "exit",
+                Out::Save(Edit::Display(_)) => "save-display",
+                Out::Save(Edit::Openings(_)) => "save-openings",
+                Out::Tell(Note::LiveStarting) => "starting",
+                Out::Tell(Note::LiveBound(true)) => "bound",
+                Out::Tell(Note::LiveBound(false)) => "not-bound",
+                Out::Tell(Note::LiveBuilt) => "built",
+                Out::Tell(Note::LiveSwap) => "swap",
+                Out::Tell(Note::LiveReleasing(Release::Feeding)) => "stop-feeding",
+                Out::Tell(Note::LiveReleasing(Release::All)) => "releasing",
+                Out::Tell(Note::LiveShown) => "shown",
+                Out::Tell(Note::LiveEnded(_)) => "ended",
+                Out::Tell(Note::LiveEncoderFailed(_)) => "encoder-failed",
+                Out::Tell(Note::LiveRouterStarted(_)) => "router-started",
+                Out::Tell(Note::LiveRouterFound(_)) => "router-found",
+                Out::Tell(Note::LiveServerClosed) => "server-closed",
+                Out::Tell(Note::OpeningsSaved) => "openings-saved",
+                Out::Tell(Note::WindowAsked) => "window",
+                Out::Tell(Note::PlaySound(Sound::LiveStart)) => "sound-start",
+                Out::Tell(Note::PlaySound(Sound::LiveStop)) => "sound-stop",
+                Out::Tell(Note::PlaySound(_)) => "sound-viewer",
+                Out::Tell(Note::ShowNotice(EventNotice::LiveRefused { .. })) => "refused",
+                Out::Tell(_) => "other",
+            })
+            .collect()
+    }
+
+    fn video() -> SourceVideo {
+        SourceVideo {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            format: capture::PixelFormat::Nv12,
+            range: capture::Range::Limited,
+            matrix: Some(capture::Matrix::Bt601),
+            memory: record::pipeline::InputMemory::System,
+        }
+    }
+
+    fn prepared() -> Option<Box<Source>> {
+        Some(Box::new(Source {
+            video: video(),
+            lower: None,
+            choices: choices(),
+        }))
+    }
+
+    fn go_with(from: GoFrom, source: Option<Box<Source>>) -> Event {
+        Event::Go { from, source }
+    }
+
+    fn served() -> Event {
+        Event::Server {
+            serial: 1,
+            event: ServerEvent::Serving,
+        }
+    }
+
+    /// A feature live since `at`, its router openings kept.
+    fn feature_live(at: Instant) -> Live {
+        let mut live = Live::default();
+        on(&mut live, go_with(GoFrom::Panel, prepared()), at);
+        on(&mut live, Event::Bound(Ok(())), at);
+        on(&mut live, Event::RouterStarted(true), at);
+        on(&mut live, served(), at);
+        assert!(live.machine().is_live());
+        live
+    }
+
+    #[test]
+    fn go_live_binds_then_builds_attaches_and_opens_the_router() {
+        let at = Instant::now();
+        let mut live = Live::default();
+        let outs = on(&mut live, go_with(GoFrom::Panel, prepared()), at);
+        assert_eq!(said(&outs), ["starting", "start-server", "show", "shown"]);
+        assert!(matches!(
+            &outs[1],
+            Out::Do(Command::StartServer { port: 8787, viewer_limit, .. }) if *viewer_limit == settings::Live::default().viewer_limit
+        ));
+        let outs = on(&mut live, Event::Bound(Ok(())), at);
+        assert_eq!(said(&outs), ["bound", "build", "built", "open-router"]);
+        assert!(matches!(
+            &outs[1],
+            Out::Do(Command::Build { kind: "device", lower: None, encoder, .. }) if encoder.element == "x264enc"
+        ));
+        assert_eq!(said(&on(&mut live, Event::RouterStarted(true), at)), ["router-started"]);
+        let outs = on(&mut live, served(), at + secs(1));
+        assert_eq!(said(&outs), ["sound-start", "close-panel", "show", "shown"]);
+        // What runs is applied: nothing is pending, and the mix is known.
+        let mut facts = Facts::default();
+        live.publish(&mut facts);
+        assert!(facts.live.machine.is_live());
+        assert_eq!(facts.live.machine.pending(&choices()), NONE);
+        assert_eq!(
+            facts.live.mixed,
+            [
+                Mixed::System,
+                Mixed::Source(settings::AudioSourceKind::Input, "mic".into()),
+                Mixed::Source(settings::AudioSourceKind::App, "game".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn go_live_without_a_source_is_refused_and_holds_nothing() {
+        let at = Instant::now();
+        let mut live = Live::default();
+        assert_eq!(said(&on(&mut live, go_with(GoFrom::Panel, None), at)), ["refused"]);
+        assert!(live.machine().is_idle());
+    }
+
+    #[test]
+    fn a_refused_bind_lets_the_held_source_go() {
+        let at = Instant::now();
+        let mut live = Live::default();
+        on(&mut live, go_with(GoFrom::Panel, prepared()), at);
+        let outs = on(&mut live, Event::Bound(Err(BindError::InUse)), at);
+        assert_eq!(said(&outs), ["not-bound", "refused", "show", "shown", "releasing"]);
+        assert!(matches!(
+            &outs[1],
+            Out::Tell(Note::ShowNotice(EventNotice::LiveRefused {
+                refusal: Refusal::PortInUse,
+                port: 8787
+            }))
+        ));
+        assert!(on(&mut live, Event::Released, at).is_empty());
+        // Nothing is held any more: no second release.
+        assert!(on(&mut live, Event::Tick, at).is_empty());
+    }
+
+    #[test]
+    fn the_end_waits_for_the_release_then_ends_once_every_part_stopped() {
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let outs = on(&mut live, Event::Stop(StopFrom::Button), at + secs(5));
+        assert_eq!(
+            said(&outs),
+            ["sound-stop", "stop-server", "remove-openings", "releasing"]
+        );
+        // The pipeline goes once the sources stopped pushing.
+        let outs = on(&mut live, Event::Released, at + secs(5));
+        assert_eq!(said(&outs), ["drop", "show", "shown"]);
+        assert!(matches!(live.machine().state(), State::Ending));
+        let outs = on(&mut live, Event::ServerStopped { thread: true }, at + secs(6));
+        assert_eq!(said(&outs), ["server-closed"]);
+        assert!(matches!(live.machine().state(), State::Ending));
+        let outs = on(&mut live, Event::Router(router::Event::Ended), at + secs(6));
+        assert_eq!(said(&outs), ["show", "shown"]);
+        assert!(live.machine().is_idle());
+    }
+
+    #[test]
+    fn a_server_stopped_in_place_tells_no_closing() {
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        on(&mut live, Event::Stop(StopFrom::Button), at);
+        on(&mut live, Event::Released, at);
+        on(&mut live, Event::Router(router::Event::Ended), at);
+        let outs = on(&mut live, Event::ServerStopped { thread: false }, at);
+        assert_eq!(said(&outs), ["show", "shown"]);
+        assert!(live.machine().is_idle());
+    }
+
+    #[test]
+    fn apply_stops_the_feeding_then_drops_swaps_and_builds_again() {
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let outs = on(&mut live, APPLY, at + secs(5));
+        assert_eq!(said(&outs), ["restart", "stop-feeding"]);
+        let outs = on(&mut live, Event::Released, at + secs(5));
+        assert_eq!(said(&outs), ["drop", "swap", "show", "shown"]);
+        let mut source = prepared().expect("a source");
+        source.lower = Some(Lower {
+            width: 1280,
+            height: 720,
+            fps: 30,
+        });
+        let outs = on(&mut live, Event::Swapped(source), at + secs(6));
+        assert_eq!(said(&outs), ["build", "built"]);
+        assert!(matches!(&outs[0], Out::Do(Command::Build { lower: Some(lower), .. }) if lower.height == 720));
+        let outs = on(&mut live, served(), at + secs(7));
+        assert_eq!(said(&outs), ["show", "shown"]);
+        assert!(matches!(live.machine().state(), State::Live(run) if run.started == at));
+    }
+
+    #[test]
+    fn a_failed_encoder_leaves_the_table_and_refuses_after_the_release() {
+        let at = Instant::now();
+        let mut live = Live::default();
+        on(&mut live, go_with(GoFrom::Panel, prepared()), at);
+        on(&mut live, Event::Bound(Ok(())), at);
+        let outs = on(&mut live, Event::BuildFailed(RecordError::EncoderFailed), at);
+        assert_eq!(said(&outs), ["encoder-failed", "stop-server", "releasing"]);
+        assert!(matches!(&outs[0], Out::Tell(Note::LiveEncoderFailed("x264enc"))));
+        let outs = on(&mut live, Event::Released, at);
+        assert_eq!(said(&outs), ["drop", "refused", "show", "shown"]);
+        assert!(matches!(
+            &outs[1],
+            Out::Tell(Note::ShowNotice(EventNotice::LiveRefused {
+                refusal: Refusal::EncoderFailed,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn a_pipeline_that_fails_ends_the_live_with_its_reason() {
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let failed = Event::Recorder {
+            serial: 2,
+            event: RecordEvent::Failed(RecordError::Other("gone".into())),
+        };
+        let outs = on(&mut live, failed, at + secs(5));
+        assert_eq!(
+            said(&outs),
+            ["sound-stop", "ended", "stop-server", "remove-openings", "releasing"]
+        );
+        assert!(matches!(&outs[1], Out::Tell(Note::LiveEnded(Reason::SourceError))));
+    }
+
+    #[test]
+    fn a_sleep_goes_in_before_the_event_that_notices_it() {
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        // Awake: 20 s with 200 chunks.
+        let outs = on_at(&mut live, Event::Tick, at + secs(20), secs(20), 200);
+        assert_eq!(said(&outs), ["show", "shown"]);
+        // 60 s more with 10 chunks: a sleep.
+        let outs = on_at(&mut live, Event::Tick, at + secs(80), secs(80), 210);
+        assert_eq!(
+            said(&outs),
+            ["sound-stop", "ended", "stop-server", "remove-openings", "releasing"]
+        );
+        assert!(matches!(&outs[1], Out::Tell(Note::LiveEnded(Reason::Sleep))));
+    }
+
+    #[test]
+    fn the_router_s_word_reaches_access_and_its_openings_are_saved() {
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let found = router::State {
+            router: None,
+            pinhole: None,
+        };
+        assert_eq!(
+            said(&on(&mut live, Event::Router(router::Event::Found(found)), at)),
+            ["router-found"]
+        );
+        let opening = settings::Opening {
+            kind: settings::OpeningKind::Port,
+            router: "http://router/ctl".into(),
+            service: "urn:WANIPConnection:1".into(),
+            id: "8787".into(),
+            client: "192.168.0.2".into(),
+        };
+        let opened = router::Event::Opened(opening.clone());
+        let outs = on(&mut live, Event::Router(opened.clone()), at);
+        assert_eq!(said(&outs), ["save-openings", "openings-saved"]);
+        let mut settings = settings::Settings::default();
+        Edit::Openings(opened).apply(&mut settings);
+        assert_eq!(settings.live.openings, [opening]);
+        // Once the openings are removed, what the router says is no longer the live's.
+        on(&mut live, Event::Stop(StopFrom::Button), at);
+        assert!(on(&mut live, Event::Router(router::Event::Found(found)), at).is_empty());
+    }
+
+    #[test]
+    fn without_upnp_no_router_is_opened() {
+        let at = Instant::now();
+        let mut live = Live::default();
+        on(&mut live, go_with(GoFrom::Panel, prepared()), at);
+        let mut settings = settings::Settings::default();
+        settings.streaming.upnp = false;
+        let mut facts = Facts::default();
+        facts.recording.live_encoder = Some(Encoder {
+            codec: record::encoders::Codec::H264,
+            element: "x264enc",
+            vendor: record::encoders::Vendor::Software,
+        });
+        let ctx = Ctx {
+            now: at,
+            wall: std::time::SystemTime::UNIX_EPOCH,
+            settings: &settings,
+            facts: &facts,
+            os: crate::core::Os::Windows,
+        };
+        let input = Input {
+            event: Event::Bound(Ok(())),
+            uptime: Duration::ZERO,
+            chunks: 0,
+        };
+        let outs = live.handle(input, &ctx);
+        assert_eq!(said(&outs), ["bound", "build", "built", "router-started"]);
+        assert!(matches!(&outs[3], Out::Tell(Note::LiveRouterStarted(false))));
+    }
+
+    #[test]
+    fn the_feature_s_own_events() {
+        let at = Instant::now();
+        let mut live = Live::default();
+        let outs = on(&mut live, Event::Display(settings::LiveDisplay::Viewers), at);
+        assert_eq!(said(&outs), ["save-display", "show", "shown"]);
+        assert!(matches!(&outs[1], Out::Do(Command::Show(shown)) if !shown.live && shown.bubble.is_empty()));
+        assert_eq!(said(&on(&mut live, Event::Clean, at)), ["clean"]);
+        assert_eq!(said(&on(&mut live, Event::Exiting, at)), ["exit"]);
+        // The tray's Live when idle opens the panel in the window.
+        assert_eq!(
+            said(&on(&mut live, Event::Stop(StopFrom::Tray), at)),
+            ["open-panel", "window"]
+        );
+        // A quit when idle: the app may exit.
+        on(&mut live, Event::Quit, at);
+        let mut facts = Facts::default();
+        live.publish(&mut facts);
+        assert!(facts.live.quit && live.quit_ready());
+    }
+
+    #[test]
+    fn a_volume_applied_is_no_longer_pending() {
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let mut saved = choices();
+        saved.live.sources[0].volume = 50;
+        let mixed = Mixed::Source(settings::AudioSourceKind::Input, "mic".into());
+        on(&mut live, Event::VolumeApplied { mixed, volume: 50 }, at);
+        assert_eq!(live.machine().pending(&saved), NONE);
+    }
+
+    #[test]
+    fn the_wake_is_the_footer_s_next_second_while_live_and_none_when_idle() {
+        let at = Instant::now();
+        assert_eq!(Live::default().next_wake(), None);
+        let mut live = feature_live(at);
+        on(&mut live, Event::Tick, at + Duration::from_millis(2500));
+        assert_eq!(live.next_wake(), Some(at + secs(3)));
+    }
+
+    #[test]
+    fn an_old_server_s_or_pipeline_s_event_is_left_out() {
+        let io = super::super::Io::default();
+        assert!(!io.current(&served()));
+        let started = Event::Recorder {
+            serial: 1,
+            event: RecordEvent::Started,
+        };
+        assert!(!io.current(&started));
+        assert!(io.current(&Event::Tick));
     }
 
     #[test]

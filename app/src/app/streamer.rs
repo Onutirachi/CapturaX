@@ -1,28 +1,25 @@
-//! The streamer's wiring (direct link T026), the twin of app/src/app/recorder.rs: the Stream
-//! panel's Go live and Stop go into the live's state machine (app/src/live.rs) and its commands
-//! run here: the port bound and the server started on it, the live `Recorder` built on the
-//! server's input, the footer's status, the notices and the quit that ends the live first.
+//! `App`'s side of the live (`crate::features::live`) until the source glue, the Stream panel and
+//! Access leave it (code structure T038): the Stream panel's footer buttons, Go live's and an
+//! Apply's source, prepared with the device and screen holds the live shares with the recording
+//! (direct link T030, T046; app/src/app/device_source.rs, app/src/app/screen_source.rs) and handed
+//! to the live with the choices it was prepared with; the sources attached to the pipeline just
+//! built, their feeding stopped for an Apply and let go when the live asks; the pending changes;
+//! "Starting…" and the port's lock; and what follows the live's footer outside the Stream panel.
 //!
-//! The sources attach through [`App::live_source`] and [`App::attach_live_sources`], the live's
-//! source-attach hook: a device (T030, app/src/app/live_device.rs), a screen, window or portal
-//! cast (T046, app/src/app/screen_source.rs as the screen hub's `Live` consumer) and the `Input`
-//! sources of `live.sources` through the input hub (T030), System and the apps through captures of
-//! their own (T049), as the recording's.
+//! The sources attach through the live's source-attach hook ([`App::attach_live_sources`]): the
+//! device's or the screen's tap, and the `Input` sources of `live.sources` through the inputs
+//! feature, System and the apps through captures of their own (T049), as the recording's.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use ::live::server::{BindError, Config, Server, ServerEvent};
-use record::pipeline::{RecordError, RecordEvent, Recorder};
+use record::pipeline::Recorder;
 use slint::Global;
 
+use super::App;
 use super::device_source::Prepared;
-use super::{App, UserEvent};
 use crate::features::inputs::TapId;
-use crate::features::notices::EventNotice;
-use crate::features::recording::logic::{self as recording, SourceVideo, VideoChoice};
-use crate::live::{self, Command, Event, GoFrom, StopFrom};
-use crate::panels::running::Running;
-use crate::router;
+use crate::features::live::logic::{self as live, Event, GoFrom, Release};
+use crate::features::recording::logic::{self as recording, VideoChoice};
 use crate::services::screens::Consumer as ScreenConsumer;
 use crate::ui::{Category, Prefs, Stream};
 
@@ -37,7 +34,7 @@ pub enum StreamingRow {
 #[derive(Debug, Clone)]
 pub enum StreamUi {
     GoLive(GoFrom),
-    Stop(StopFrom),
+    Stop(live::StopFrom),
     /// The footer's **Apply** (FR-006).
     Apply,
     /// The footer's **View in preview** / **Back to preview** (FR-004).
@@ -52,20 +49,11 @@ pub enum StreamUi {
     Access(super::access::AccessUi),
 }
 
-/// The live's state in the app.
+/// What `App` keeps of the live until the source glue and the Stream panel move.
 #[derive(Default)]
 pub struct Lives {
-    pub machine: live::Live,
-    /// The server and the number its events carry, from the bind to `StopServer`.
-    server: Option<(u64, Server)>,
-    running: Option<Running>,
-    /// The video the source-attach hook chose at Go live, for the pipeline.
-    video: Option<SourceVideo>,
     /// The output below the source's, when the Quality asks for one (FR-010).
     pub(super) lower: Option<live::Lower>,
-    /// The password the server has: the applied one, whatever the settings hold when the pipeline
-    /// is built.
-    password: String,
     /// The pending changes the panel shows.
     shown_pending: live::Pending,
     /// **View in preview** showed the live when an Apply began: it shows the new source.
@@ -81,52 +69,21 @@ pub struct Lives {
     /// The live's taps of the Audio list's sources (inputs, System, apps), with their index in
     /// the mix.
     inputs: Vec<(usize, TapId)>,
-    /// The sources the running pipeline mixes, in mix order: a volume reaches its source through
-    /// it (FR-009); a source added since waits for Apply.
-    pub(super) mixed: Vec<live::Mixed>,
-    /// The port of the last start, for "Port <n> unavailable." (FR-033).
-    port: u16,
-    /// Servers and router openings closing on their own threads: the live has ended when none is
-    /// left.
-    stopping: usize,
-    /// The live's router openings, from Go live to its end (FR-016).
-    router: Option<router::Keeper>,
-    /// The thread that last talked to the router (an earlier run's openings, or the live before):
-    /// the next live's openings wait for it.
-    router_before: Option<std::thread::JoinHandle<()>>,
-    serial: u64,
-    /// `platform::uptime` and the server's chunks at the last event, to notice a sleep (research
-    /// R16 "Sleep").
-    seen: (Duration, u64),
-    /// Set by `Command::Quit`: the live allows the quit.
-    pub quit: bool,
-    /// Set by `Command::OpenPanel`: the main loop shows the window when it next waits.
-    pub show_window: bool,
 }
 
 impl Lives {
-    /// The live `Recorder` that runs; none while an Apply changes it.
-    pub(super) fn recorder(&self) -> Option<&Recorder> {
-        self.running.as_ref().map(Running::recorder)
-    }
-
-    /// The pipeline that runs, for its `[live]` line (T037).
-    pub(super) fn running(&mut self) -> Option<&mut Running> {
-        self.running.as_mut()
-    }
-
     /// The live's audio taps, with their index in the mix.
     pub(super) fn taps(&self) -> &[(usize, TapId)] {
         &self.inputs
     }
-
-    /// The server's numbers, while it holds the port.
-    pub(super) fn server_stats(&self) -> Option<::live::server::ServerStats> {
-        self.server.as_ref().map(|(_, server)| server.stats())
-    }
 }
 
 impl App {
+    /// Where the live is, as it publishes it.
+    pub(super) fn live(&self) -> &live::Published {
+        &self.router.facts().live
+    }
+
     /// The settings on Streaming with `row` lit until the pointer passes over it or the panel
     /// closes (FR-013, FR-033); the panel takes the place of the Stream panel.
     pub(super) fn open_streaming_settings(&mut self, row: StreamingRow) {
@@ -142,7 +99,7 @@ impl App {
             StreamUi::GoLive(from) => self.go_live(from),
             StreamUi::Stop(from) => self.live_event(Event::Stop(from)),
             StreamUi::Apply => self.apply_live(),
-            StreamUi::View => self.toggle_view(crate::services::screens::Consumer::Live),
+            StreamUi::View => self.toggle_view(ScreenConsumer::Live),
             StreamUi::Device(index) => self.pick_stream_device(index),
             StreamUi::Audio(ui) => self.stream_audio_ui(ui),
             StreamUi::Quality(ui) => self.stream_quality_ui(ui),
@@ -151,33 +108,51 @@ impl App {
         self.show_pending();
     }
 
+    /// Hands an event to the live at once, where today's code needs its answer before it goes on.
+    pub(super) fn live_event(&mut self, event: Event) {
+        self.handle_now(event.into());
+    }
+
     /// **Go live**, the Live key or a notice's **Try again** (FR-019, FR-033): the source is
     /// chosen now, with the saved choices; a start or a live under way takes the event as is (the
     /// key cancels or stops it). A source that opens for the live (a device, a screen, a window,
     /// a cast) comes back here once it gives frames; meanwhile the Live key cancels and the
     /// other buttons are ignored.
     pub(super) fn go_live(&mut self, from: GoFrom) {
-        if self.lives.machine.is_idle() && self.live_source_waiting() {
+        if self.live().machine.is_idle() && self.live_source_waiting() {
             if from == GoFrom::Hotkey {
                 self.cancel_live_wait();
             }
             return;
         }
-        let source = if self.lives.machine.is_idle() {
+        let source = if self.live().machine.is_idle() {
             self.lives.from = from;
-            self.lives.video = match self.live_source() {
-                Prepared::Ready(video) => Some(video),
-                Prepared::Waiting => {
-                    self.show_live();
-                    return;
-                }
+            match self.live_source() {
+                Prepared::Ready(video) => Some(Box::new(self.prepared(video))),
+                Prepared::Waiting => return,
                 Prepared::None => None,
-            };
-            self.lives.video.is_some()
+            }
         } else {
-            true
+            None
         };
-        self.live_event(Event::GoLive { from, source });
+        self.live_event(Event::Go { from, source });
+    }
+
+    /// The source as the live gets it: `video`, the lower output, and the choices it runs with.
+    fn prepared(&self, video: recording::SourceVideo) -> live::Source {
+        let mut choices = self.live_choices();
+        // What really runs: the held cast's pick.
+        if let Some(token) = self
+            .screen_hold(ScreenConsumer::Live)
+            .and_then(|held| held.portal_token())
+        {
+            choices.streamed = live::Streamed::Portal(token.to_owned());
+        }
+        live::Source {
+            video,
+            lower: self.lives.lower,
+            choices,
+        }
     }
 
     /// **Apply** (FR-006): the live restarts with the saved choices, its server, its router openings
@@ -192,14 +167,14 @@ impl App {
 
     /// The categories whose saved choices wait for Apply; none without a live.
     pub(super) fn live_pending(&self) -> live::Pending {
-        self.lives.machine.pending(&self.live_choices())
+        self.live().machine.pending(&self.live_choices())
     }
 
     /// The panel's orange dots and the footer's **Apply** (FR-006), set when they changed. Called
     /// after each choice, and each second during a live for what changes by itself (the preview's
     /// input joining the Audio list, a portal pick's new token).
     pub(super) fn show_pending(&mut self) {
-        let pending = if self.lives.machine.is_live() {
+        let pending = if self.live().machine.is_live() {
             self.live_pending()
         } else {
             live::Pending::default()
@@ -242,7 +217,7 @@ impl App {
         if self.lives.window.is_none()
             && settings.live.source == settings::RecordSource::Screen
             && self.screen_missing(ScreenConsumer::Live)
-            && self.lives.machine.streams_screen(&settings.live.screen)
+            && self.live().machine.streams_screen(&settings.live.screen)
         {
             return false;
         }
@@ -259,19 +234,27 @@ impl App {
         }
     }
 
-    /// `SwapSources` (Apply): the sources not used any more released and the chosen one opened;
-    /// None while it opens, [`Self::live_source_ready`] comes back here.
+    /// `SwapSources` (Apply, `LiveSwap`): **View in preview** noted, then the chosen source.
+    pub(super) fn swap_live_sources(&mut self) {
+        self.lives.viewed = self.viewing() == Some(ScreenConsumer::Live);
+        if let Some(event) = self.swap_sources() {
+            self.live_event(event);
+        }
+    }
+
+    /// The sources not used any more released and the chosen one opened; None while it opens,
+    /// [`Self::live_source_ready`] comes back here.
     fn swap_sources(&mut self) -> Option<Event> {
         match self.live_source() {
             Prepared::Ready(video) => {
-                self.lives.video = Some(video);
+                let source = self.prepared(video);
                 // The view follows: the new source, or the session opened again.
                 if std::mem::take(&mut self.lives.viewed) && self.viewing().is_none() {
                     self.start_view(ScreenConsumer::Live);
                 } else {
                     self.view_changed(ScreenConsumer::Live);
                 }
-                Some(Event::SourcesReady)
+                Some(Event::Swapped(Box::new(source)))
             }
             Prepared::Waiting => None,
             Prepared::None => Some(Event::SourceError("the chosen source is gone".into())),
@@ -280,7 +263,7 @@ impl App {
 
     /// The source that opened for the live gives frames: Go live goes on, or the Apply.
     pub(super) fn live_source_ready(&mut self) {
-        if !self.lives.machine.is_live() {
+        if !self.live().machine.is_live() {
             self.go_live(self.lives.from);
             return;
         }
@@ -334,7 +317,7 @@ impl App {
             self.lives.lower = live::lower_video(video, settings.live.resolution, settings.live.fps);
             log::info!(
                 "live: {} in {}x{}@{}, out {:?}",
-                self.live_kind(),
+                self.screen_kind(ScreenConsumer::Live).unwrap_or("device"),
                 video.width,
                 video.height,
                 video.fps,
@@ -386,45 +369,43 @@ impl App {
         crate::stream_panel::live_in_effect(&self.store.get().live, self.lives.window_audio.as_ref())
     }
 
-    /// The `[live]` line's `src` (contracts/stats.md).
-    fn live_kind(&self) -> &'static str {
-        self.screen_kind(ScreenConsumer::Live).unwrap_or("device")
-    }
-
     /// The pages show "Window minimized" over the last frame, or the live again (FR-007).
     pub(super) fn live_set_minimized(&self, minimized: bool) {
-        if let Some((_, server)) = &self.lives.server {
-            server.set_minimized(minimized);
-        }
+        self.features.live_ref().set_minimized(minimized);
     }
 
     /// The running live takes a new viewer limit (FR-017); 0 is unlimited.
     pub(super) fn live_set_viewer_limit(&self, limit: u32) {
-        if let Some((_, server)) = &self.lives.server {
-            server.set_viewer_limit(limit);
-        }
+        self.features.live_ref().set_viewer_limit(limit);
     }
 
     /// The live `Recorder` that runs.
     pub(super) fn live_recorder(&self) -> Option<&Recorder> {
-        self.lives.recorder()
+        self.features.live_ref().recorder()
     }
 
-    /// The source-attach hook: the chosen video source and the Audio list feed the live
-    /// `Recorder` just built (`OpenSources`, and again after a restart): the device's or the
-    /// screen's tap, and each source of [`live::live_sources`]: an input through the input hub,
-    /// shared with the preview and the recording (research R12); System and the apps through
-    /// captures of their own, per output as the recording's (process loopback per app on Windows,
-    /// CapturaX's own sink on Linux), System leaving out `live.exclude` and the live's app sources.
-    fn attach_live_sources(&mut self) {
+    /// The live's server holds the port.
+    pub(super) fn live_server_bound(&self) -> bool {
+        self.features.live_ref().bound()
+    }
+
+    /// The live built its pipeline (`LiveBuilt`, and again after an Apply): the chosen video
+    /// source and the Audio list feed it: the device's or the screen's tap, and each source of
+    /// [`live::live_sources`]: an input through the inputs feature, shared with the preview and
+    /// the recording (research R12); System and the apps through captures of their own, per output
+    /// as the recording's (process loopback per app on Windows, CapturaX's own sink on Linux),
+    /// System leaving out `live.exclude` and the live's app sources.
+    pub(super) fn attach_live_sources(&mut self) {
+        if self.live_recorder().is_none() {
+            return;
+        }
         self.attach_device(ScreenConsumer::Live);
         self.attach_screen(ScreenConsumer::Live);
         self.drop_live_inputs();
         let in_effect = self.live_settings();
-        let Some(running) = &self.lives.running else {
+        let Some(recorder) = self.live_recorder() else {
             return;
         };
-        let recorder = running.recorder();
         let zero = recorder.zero();
         let sources: Vec<_> = live::live_sources(&in_effect)
             .enumerate()
@@ -445,431 +426,67 @@ impl App {
         }
     }
 
-    /// Releases what [`Self::live_source`] and [`Self::attach_live_sources`] hold, at the end
-    /// and when a start does not become a live.
-    fn release_live_sources(&mut self) {
+    /// Releases what [`Self::live_source`] and [`Self::attach_live_sources`] hold, at the end,
+    /// when a start does not become a live, and at the exit.
+    pub(super) fn release_live_sources(&mut self) {
         self.drop_live_inputs();
         self.release_device(ScreenConsumer::Live);
         self.release_screen(ScreenConsumer::Live);
     }
 
-    /// Hands an event to the live's state machine and runs its commands; an event a command gives
-    /// back (the bind's answer, a pipeline that did not start) is handled after them. Once every
-    /// server has stopped while ending, `Ended` follows. Back to idle, nothing stays held: a
-    /// start refused before the bind (its port) gives no `Release`, but the source was held at Go
-    /// live. A sleep of the PC since the last event goes in first.
-    pub(super) fn live_event(&mut self, event: Event) {
-        let mut events = std::collections::VecDeque::from([event]);
-        let chunks = self
-            .lives
-            .server
-            .as_ref()
-            .map_or(0, |(_, server)| server.stats().chunks);
-        let seen = (platform::uptime(), chunks);
-        let before = std::mem::replace(&mut self.lives.seen, seen);
-        let (gap, chunks) = (seen.0.saturating_sub(before.0), seen.1.saturating_sub(before.1));
-        if !self.lives.machine.is_idle() && live::slept(gap, chunks) {
-            log::info!("live: the PC slept: {} s with {chunks} chunk(s)", gap.as_secs());
-            events.push_front(Event::Sleep);
-        }
-        while let Some(event) = events.pop_front() {
-            for command in self.lives.machine.handle(event, Instant::now()) {
-                if let Some(next) = self.run_live(command) {
-                    events.push_back(next);
-                }
-            }
-            if events.is_empty() && self.live_settled() {
-                events.push_back(Event::Ended);
-            }
-        }
-        if self.lives.machine.is_idle() && self.lives.running.is_none() && !self.live_source_waiting() {
-            self.release_live_sources();
-            self.lives.video = None;
-        }
-    }
-
-    /// The end is done: ending, and no server or router opening left closing.
-    fn live_settled(&self) -> bool {
-        matches!(self.lives.machine.state(), live::State::Ending) && self.lives.stopping == 0
-    }
-
-    fn run_live(&mut self, command: Command) -> Option<Event> {
-        match command {
-            Command::Refuse(refusal) => {
-                log::info!("live: not started: {refusal:?}");
-                self.event_notice(EventNotice::LiveRefused {
-                    refusal,
-                    port: self.lives.port,
-                });
-            }
-            Command::StartServer => {
-                self.router.queue(crate::features::notices::Event::LiveStarted.into());
-                return Some(self.start_server());
-            }
-            Command::OpenSources => {
-                if self.lives.running.is_some() {
-                    self.attach_live_sources();
-                }
-            }
-            Command::BuildPipeline => return self.build_live_pipeline(),
-            Command::OpenRouter => self.open_router(),
-            Command::RemoveOpenings => {
-                if let Some(keeper) = self.lives.router.take() {
-                    self.lives.stopping += 1;
-                    self.lives.router_before = Some(keeper.stop());
-                }
-            }
-            Command::RestartServer => self.restart_server(),
-            Command::DropPipeline => {
-                // The taps push nothing after the end of stream.
+    /// The live lets its sources go (`LiveReleasing`): an Apply stops their feeding (the taps push
+    /// nothing after the end of stream), the end lets them go; then told, so what waited for it
+    /// runs.
+    pub(super) fn live_releasing(&mut self, release: Release) {
+        match release {
+            Release::Feeding => {
                 self.drop_live_inputs();
                 self.detach_live_device();
                 self.detach_screen(ScreenConsumer::Live);
-                self.drop_pipeline();
             }
-            Command::SwapSources => {
-                self.lives.viewed = self.viewing() == Some(ScreenConsumer::Live);
-                return self.swap_sources();
-            }
-            Command::StopServer => self.stop_server(),
-            Command::Release => self.release_live(),
-            Command::ShowStatus => self.show_live(),
-            Command::ShowEnded(reason) => {
-                self.router
-                    .queue(crate::features::notices::Event::LiveEnded(reason).into());
-            }
-            Command::OpenPanel => {
-                self.ui.app.set_stream_open(true);
-                self.lives.show_window = true;
-            }
-            Command::ClosePanel => self.ui.app.set_stream_open(false),
-            Command::PlaySound(effect) => self.play_sound(effect),
-            Command::Quit => self.lives.quit = true,
+            Release::All => self.release_live_sources(),
         }
-        None
+        self.live_event(Event::Released);
     }
 
-    /// `StartServer`: the `[streaming]` port bound (an OS call, constitution IV), then the server
-    /// on it with the `[live]` password and viewer limit.
-    fn start_server(&mut self) -> Event {
-        let settings = self.store.get();
-        let port = settings.streaming.port;
-        self.lives.port = port;
-        let listener = match platform::net::listen(port) {
-            Ok(listener) => listener,
-            Err(e) => {
-                log::warn!("live: port {port} not bound: {e}");
-                // Access shows the port closed (FR-013).
-                self.gather_access(false);
-                return Event::Bound(Err(BindError::from(e)));
-            }
-        };
-        self.lives.serial += 1;
-        let serial = self.lives.serial;
-        let proxy = self.proxy.clone();
-        self.lives.password.clone_from(&settings.live.password);
-        let config = Config {
-            password: settings.live.password.clone(),
-            viewer_limit: settings.live.viewer_limit,
-            look: live::look(&settings.preview),
-            // The delay measurement aid's `/api/time` (research R18, quickstart SC-004).
-            debug_time: std::env::var_os("CAPTURAX_LIVE_DEBUG").is_some_and(|value| value == "1"),
-        };
-        let server = Server::start(listener, config, move |event| {
-            let _ = proxy.send_event(UserEvent::LiveServer { serial, event });
-        });
-        log::info!("live: serving on port {port}");
-        self.lives.server = Some((serial, server));
-        // Access gathers at Go live; the lookup waits for the router (`open_router`, FR-013).
-        self.access_live_started(Instant::now());
-        Event::Bound(Ok(()))
-    }
-
-    /// `BuildPipeline`: the live `Recorder` on the server's input, with the live's encoder from
-    /// the shared table.
-    fn build_live_pipeline(&mut self) -> Option<Event> {
-        let (Some(video), Some((_, server))) = (self.lives.video, &self.lives.server) else {
-            return Some(Event::SourceError("no source".into()));
-        };
-        let Some(encoder) = self.recording().live_encoder else {
-            log::warn!("live: no H.264 encoder");
-            return Some(Event::EncoderFailed);
-        };
-        let mut applied = self.live_choices();
-        // What really runs: the server's password and the held cast's pick.
-        applied.live.password.clone_from(&self.lives.password);
-        if let Some(token) = self
-            .screen_hold(ScreenConsumer::Live)
-            .and_then(|held| held.portal_token())
-        {
-            applied.streamed = live::Streamed::Portal(token.to_owned());
-        }
-        let in_effect = applied.live.clone();
-        self.lives.machine.set_applied(applied);
-        self.lives.mixed = live::mixed(&in_effect);
-        let plan = live::plan(
-            &video,
-            self.lives.lower,
-            encoder,
-            in_effect.bitrate,
-            live::live_tracks(&in_effect),
-            server.input(),
-        );
-        log::info!(
-            "live: plan {}x{}@{} from {}x{}, {} kb/s, {} audio source(s), {}",
-            plan.width,
-            plan.height,
-            plan.fps,
-            video.width,
-            video.height,
-            plan.bitrate_kbps,
-            plan.sources.len(),
-            encoder.element
-        );
-        self.lives.serial += 1;
-        let serial = self.lives.serial;
-        let proxy = self.proxy.clone();
-        match Running::start(serial, plan, self.live_kind(), self.options.stats, move |event| {
-            let _ = proxy.send_event(UserEvent::LiveRecorder { serial, event });
-        }) {
-            Ok(running) => {
-                self.lives.running = Some(running);
-                None
-            }
-            Err(e) => {
-                log::warn!("live: pipeline not started: {e}");
-                Some(self.live_failure(encoder.element, e))
-            }
+    /// The port was bound (`LiveBound`): Access gathers at Go live, the lookup waiting for the
+    /// router (FR-013); or refused: Access shows the port closed.
+    pub(super) fn live_bound(&mut self, bound: bool) {
+        if bound {
+            self.access_live_started(Instant::now());
+        } else {
+            self.gather_access(false);
         }
     }
 
-    /// A pipeline error as the machine's event; a failed encoder leaves the table for this run
-    /// (shared with the recording, recording research R4).
-    fn live_failure(&mut self, element: &'static str, error: RecordError) -> Event {
-        match error {
-            RecordError::EncoderFailed => {
-                log::warn!("live: {element} left out for this run");
-                // The Record panel's Codec shows the format's next encoder.
-                self.recording_event(crate::features::recording::Event::EncoderFailed(element));
-                Event::EncoderFailed
-            }
-            other => Event::SourceError(other.to_string()),
-        }
-    }
-
-    /// `RestartServer` (Apply, FR-006): the pages get `restarting` and wait for the new run, with
-    /// the saved password (a changed one is asked for again) and the preview's look.
-    fn restart_server(&mut self) {
-        let settings = self.store.get();
-        if let Some((_, server)) = &self.lives.server {
-            server.restart(settings.live.password.clone(), live::look(&settings.preview));
-            self.lives.password.clone_from(&settings.live.password);
-        }
-    }
-
-    /// The live `Recorder` gets its end of stream and is dropped without waiting (research R16).
-    fn drop_pipeline(&mut self) {
-        if let Some(running) = self.lives.running.take() {
-            running.recorder().stop();
-        }
-    }
-
-    /// `StopServer` (FR-020): `ended` to the pages and every connection closed, on a thread of its
-    /// own (up to 1 s); `Ended` follows once it is done.
-    fn stop_server(&mut self) {
-        let Some((_, server)) = self.lives.server.take() else {
-            return;
-        };
-        self.lives.stopping += 1;
-        let proxy = self.proxy.clone();
-        let spawned = std::thread::Builder::new().name("live-stop".into()).spawn(move || {
-            server.stop();
-            let _ = proxy.send_event(UserEvent::LiveStopped);
-        });
-        if let Err(e) = spawned {
-            // The thread's closure, and the server with it, was dropped: stopped here.
-            log::warn!("live: no thread to stop the server ({e}); stopped in place");
-            self.lives.stopping -= 1;
-        }
-    }
-
-    /// `OpenRouter` (FR-016): the port and the IPv6 inbound opened on the router, when the settings
-    /// let the app use UPnP; nothing waits for it (FR-019) but Access, which looks the address up
-    /// only when no router gives it.
-    fn open_router(&mut self) {
-        self.start_keeper();
-        self.access_live_router(self.lives.router.is_some());
-    }
-
-    fn start_keeper(&mut self) {
-        if !self.store.get().streaming.upnp {
-            return;
-        }
-        let Some(ipv4) = platform::net::local_ipv4() else {
-            log::info!("live: no local IPv4: no router to open");
-            return;
-        };
-        let pc = router::Pc {
-            port: self.lives.port,
-            ipv4,
-            ipv6: platform::net::global_ipv6(),
-        };
-        let proxy = self.proxy.clone();
-        self.lives.router = router::Keeper::start(pc, self.lives.router_before.take(), move |event| {
-            let _ = proxy.send_event(UserEvent::Router(event));
-        });
-    }
-
-    /// At the app's start: the openings an earlier run left (a crash during a live) are closed
-    /// (FR-016), even with UPnP now off in the settings: the app made them.
-    pub fn clean_router(&mut self) {
-        let proxy = self.proxy.clone();
-        let left = self.store.get().live.openings;
-        self.lives.router_before = router::clean(left, platform::net::local_ipv4(), move |event| {
-            let _ = proxy.send_event(UserEvent::Router(event));
-        });
-    }
-
-    /// An opening made or closed: the settings' list is saved at once, for the cleanup after a
-    /// crash. What the router says goes to Access, while the live runs.
-    pub(super) fn router_event(&mut self, event: router::Event) {
-        match event {
-            router::Event::Ended => {
-                log::info!("live: router openings closed");
-                self.live_part_stopped();
-            }
-            router::Event::Found(state) => {
-                if self.lives.router.is_some() {
-                    self.access_router_state(state);
-                }
-            }
-            router::Event::Opened(_) | router::Event::Closed(_) => {
-                self.store.update(|s| router::record(&mut s.live.openings, &event));
-                self.store.flush();
-            }
-        }
-    }
-
-    /// The server or the router openings finished closing; the live ends with the last.
-    fn live_part_stopped(&mut self) {
-        self.lives.stopping = self.lives.stopping.saturating_sub(1);
-        if self.live_settled() {
-            self.live_event(Event::Ended);
-        }
-    }
-
-    /// A server finished stopping.
-    pub(super) fn live_stopped(&mut self) {
-        log::info!("live: server stopped");
-        self.live_part_stopped();
-        if self.lives.server.is_none() {
-            self.access_live_ended();
-        }
-    }
-
-    /// `Release`: the live `Recorder` gets its end of stream and is dropped, the sources released.
-    fn release_live(&mut self) {
-        self.release_live_sources();
-        self.drop_pipeline();
-        self.lives.video = None;
-    }
-
-    /// The server's event of server `serial`.
-    pub(super) fn live_server_event(&mut self, serial: u64, event: ServerEvent) {
-        if self.lives.server.as_ref().is_none_or(|(s, _)| *s != serial) {
-            log::debug!("live: {event:?} of an old server left out");
-            return;
-        }
-        match event {
-            ServerEvent::Serving => {
-                log::info!("live: first key chunk served");
-                self.live_event(Event::Serving);
-            }
-            ServerEvent::Viewers(viewers) => {
-                log::info!("live: {viewers} viewer(s)");
-                self.live_event(Event::Viewers(viewers));
-            }
-        }
-    }
-
-    /// The live's server holds the port.
-    pub(super) fn live_server_bound(&self) -> bool {
-        self.lives.server.is_some()
-    }
-
-    /// The live recorder's event `event` of recorder `serial`.
-    pub(super) fn live_recorder_event(&mut self, serial: u64, event: RecordEvent) {
-        let Some(running) = self.lives.running.as_ref().filter(|r| r.serial() == serial) else {
-            log::debug!("live: {event:?} of an old pipeline left out");
-            return;
-        };
-        match event {
-            RecordEvent::Failed(error) => {
-                log::warn!("live: pipeline failed: {error}");
-                let element = running.encoder();
-                let event = self.live_failure(element, error);
-                self.live_event(event);
-            }
-            RecordEvent::Started => log::info!("live: first bytes muxed"),
-            RecordEvent::Size(_) | RecordEvent::Finished => {}
-        }
-    }
-
-    /// The footer, the dock and the live bubble (FR-001, FR-004, FR-038): live, starting, the
-    /// elapsed time and the viewers; the tray and the taskbar (FR-037).
-    pub(super) fn show_live(&mut self) {
-        let stream = Stream::get(&self.ui.app);
-        let machine = &self.lives.machine;
-        stream.set_live(machine.is_live());
-        let starting = machine.is_starting() || (machine.is_idle() && self.live_source_waiting());
-        stream.set_starting(starting);
-        // The port is the live's until its server has closed (FR-030).
-        Prefs::get(&self.ui.app).set_streaming_port_locked(starting || !machine.is_idle());
-        let status = machine.status(Instant::now());
-        if let Some(status) = status {
-            stream.set_elapsed(crate::features::recording::logic::elapsed_text(status.elapsed).into());
-            stream.set_viewers(i32::try_from(status.viewers).unwrap_or(i32::MAX));
-        }
-        // The bubble shows only during a live (FR-038).
-        let bubble = status
-            .map(|status| live::bubble_text(self.store.get().overlay.live, status))
-            .unwrap_or_default();
-        self.ui.app.set_info_live(bubble.into());
-        let viewers = status.map(|status| status.viewers.to_string()).unwrap_or_default();
-        self.ui.app.set_info_live_viewers(viewers.into());
+    /// The live's footer was shown (`LiveShown`): the tray and the taskbar (FR-037), **View in
+    /// preview** (FR-004) and the pending changes follow.
+    pub(super) fn live_shown(&mut self) {
         self.show_activity();
-        // **View in preview** shows during a live (FR-004).
         self.show_view();
         self.show_pending();
         self.request_redraw();
     }
 
-    /// When the main loop must wake for the live: a start's limit or a quit's (the device's wait
-    /// is the device source's).
-    pub(super) fn live_wake(&self) -> Option<Instant> {
-        let machine = &self.lives.machine;
-        [machine.start_by(), machine.quit_by()].into_iter().flatten().min()
-    }
-
-    /// A start's or a quit's limit reached (a `Tick` hands it to the machine).
-    pub(super) fn tick_live(&mut self, now: Instant) {
-        let machine = &self.lives.machine;
-        let due = [machine.start_by(), machine.quit_by()].into_iter().flatten().min();
-        if due.is_some_and(|at| now >= at) {
-            self.live_event(Event::Tick);
+    /// **Go live** reads "Starting…" while a start is under way: the source opening, or the
+    /// server waiting for its first key chunk (FR-004); the port is the live's until its server
+    /// has closed (FR-030). Checked on every loop turn.
+    pub(super) fn show_live_starting(&self) {
+        let machine = &self.live().machine;
+        let starting = machine.is_starting() || (machine.is_idle() && self.live_source_waiting());
+        let locked = starting || !machine.is_idle();
+        let stream = Stream::get(&self.ui.app);
+        let prefs = Prefs::get(&self.ui.app);
+        if stream.get_starting() != starting || prefs.get_streaming_port_locked() != locked {
+            stream.set_starting(starting);
+            prefs.set_streaming_port_locked(locked);
+            self.request_redraw();
         }
     }
 
-    /// At quit: whatever still runs is stopped in place (the server within 1 s, the router openings
-    /// within 2 s).
-    pub(super) fn drop_lives(&mut self) {
-        if !self.lives.machine.is_idle() {
-            log::warn!("live: quit before the live had ended");
-        }
-        self.release_live();
-        self.lives.server = None;
-        if let Some(keeper) = self.lives.router.take() {
-            keeper.quit();
-        }
+    /// At the app's start: the openings an earlier run left (a crash during a live) are closed
+    /// (FR-016).
+    pub fn clean_router(&mut self) {
+        self.live_event(Event::Clean);
     }
 }

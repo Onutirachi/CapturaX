@@ -1,5 +1,5 @@
 //! The pipeline the recording and the live run, one shape for both (code structure T037,
-//! research R2): the `Recorder` with the number its events carry, its encoder, and with `--stats`
+//! research R2): the `Recorder` with the number its events carry, and with `--stats`
 //! the `[record]` or `[live]` line's plan and clock (contracts/stats.md of both specs).
 
 use std::time::{Duration, Instant};
@@ -12,8 +12,6 @@ use crate::stats::{PipelineClock, PipelinePlan, PipelineSample};
 pub struct Running {
     serial: u64,
     recorder: Recorder,
-    /// Its encoder's element, left out of the table when it fails.
-    encoder: &'static str,
     /// With `--stats`: the line's plan, and its clock once the recording or the live runs.
     stats: Option<(PipelinePlan, Option<PipelineClock>)>,
 }
@@ -39,12 +37,10 @@ impl Running {
         stats: bool,
         on_event: impl Fn(RecordEvent) + Send + Sync + 'static,
     ) -> Result<Self, RecordError> {
-        let encoder = plan.encoder.element;
         let stats = stats.then(|| (PipelinePlan::new(src, &plan), None));
         Ok(Self {
             serial,
             recorder: Recorder::start(plan, on_event)?,
-            encoder,
             stats,
         })
     }
@@ -55,10 +51,6 @@ impl Running {
 
     pub fn recorder(&self) -> &Recorder {
         &self.recorder
-    }
-
-    pub fn encoder(&self) -> &'static str {
-        self.encoder
     }
 
     /// Whether the line is due at `now`; `elapsed` is the recording's or the live's time, None

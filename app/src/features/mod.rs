@@ -10,6 +10,7 @@ pub mod bubbles;
 pub mod device_source;
 pub mod hotkeys;
 pub mod inputs;
+pub mod live;
 pub mod notices;
 pub mod power;
 pub mod preview;
@@ -92,6 +93,8 @@ pub struct All {
     hotkeys_io: hotkeys::Io,
     inputs: inputs::Inputs,
     inputs_io: inputs::Io,
+    live: live::Live,
+    live_io: live::Io,
     notices: notices::Notices,
     notices_io: notices::Io,
     power: power::Power,
@@ -147,6 +150,8 @@ impl All {
             hotkeys_io: hotkeys::Io::default(),
             inputs: inputs::Inputs::default(),
             inputs_io: inputs::Io::default(),
+            live: live::Live::default(),
+            live_io: live::Io::default(),
             notices: notices::Notices::default(),
             notices_io: notices::Io,
             power: power::Power::default(),
@@ -195,6 +200,7 @@ impl All {
             screen_source: self.screen_source.next_wake(),
             source_tabs: self.source_tabs.next_wake(),
             recording: self.recording.next_wake(),
+            live: self.live.next_wake(),
         }
     }
 
@@ -227,7 +233,7 @@ impl All {
     }
 
     /// The recording's executor, where `App` reaches the recorder to attach its sources, and prints
-    /// the `[record]` line, until the live moves and the stats printer is shared (plan step 10).
+    /// the `[record]` line, until the source glue and the taps leave it.
     pub fn recording_io(&mut self) -> &mut recording::Io {
         &mut self.recording_io
     }
@@ -235,6 +241,17 @@ impl All {
     /// The recording's executor, read (the recorder).
     pub fn recording_ref(&self) -> &recording::Io {
         &self.recording_io
+    }
+
+    /// The live's executor, where `App` reaches the pipeline to attach its sources and prints the
+    /// `[live]` line, until the source glue and the taps leave it.
+    pub fn live_io(&mut self) -> &mut live::Io {
+        &mut self.live_io
+    }
+
+    /// The live's executor, read (the pipeline, the server).
+    pub fn live_ref(&self) -> &live::Io {
+        &self.live_io
     }
 
     /// A tap's follower ratio, for the recording's and the live's `[record]` lines.
@@ -262,6 +279,7 @@ impl Features for Bound<'_> {
             | Msg::DeviceSource(_)
             | Msg::Hotkeys(_)
             | Msg::Inputs(_)
+            | Msg::Live(_)
             | Msg::Notices(_)
             | Msg::Power(_)
             | Msg::Preview(_)
@@ -416,6 +434,19 @@ impl Features for Bound<'_> {
                     );
                 }
             }
+            // An old server's or pipeline's event is dropped; the sleep check's uptime and the
+            // server's chunks are read as the event is handled.
+            Msg::Live(event) => {
+                if all.live_io.current(&event) {
+                    let input = live::logic::Input {
+                        event,
+                        uptime: platform::uptime(),
+                        chunks: all.live_io.chunks(),
+                    };
+                    let outs = all.live.handle(input, ctx);
+                    turn.perform(outs, |command| all.live_io.run(command, shared), Msg::Live);
+                }
+            }
             // An event of a closed image session is dropped.
             Msg::SourceTabs(event) => {
                 if all.source_tabs_io.current(&event) {
@@ -465,6 +496,7 @@ impl Features for Bound<'_> {
     fn publish(&self, facts: &mut Facts) {
         self.all.device_source.publish(facts);
         self.all.hotkeys.publish(facts);
+        self.all.live.publish(facts);
         self.all.preview.publish(facts);
         self.all.preview_audio.publish(facts);
         self.all.recording.publish(facts);

@@ -12,7 +12,6 @@ use winit::keyboard::Key;
 use winit::window::{Window, WindowId};
 
 use crate::cli::StartupOptions;
-use crate::core::Note;
 use crate::core::router::Router;
 use crate::core::{Msg, Proxy, route};
 use crate::features;
@@ -20,7 +19,7 @@ use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
 use crate::features::hotkeys;
 use crate::features::inputs::TapId;
-use crate::features::notices::logic::{EventNotice, Notice, NoticeAction};
+use crate::features::notices::logic::{Notice, NoticeAction};
 use crate::features::preview::{self, logic::PreviewState};
 use crate::features::recording::logic::{self as recording, Recorded};
 use crate::features::window::{self, logic::Action, logic::Showing};
@@ -140,20 +139,26 @@ pub enum UserEvent {
     RecordWindowPicked,
     /// The Stream panel's Go live and Stop (direct link FR-004).
     StreamUi(StreamUi),
-    /// An event of the live's server with this number.
-    LiveServer {
-        serial: u64,
-        event: ::live::server::ServerEvent,
-    },
-    /// An event of the live's pipeline with this number.
-    LiveRecorder {
-        serial: u64,
-        event: record::pipeline::RecordEvent,
-    },
-    /// A live's server finished stopping (direct link FR-020).
-    LiveStopped,
-    /// A router opening made or closed (direct link FR-016).
-    Router(crate::router::Event),
+    /// The live's port was bound, or refused: Access gathers, or shows it closed (until Access
+    /// moves).
+    LiveBound(bool),
+    /// The live built its pipeline: its sources attach (until the source glue leaves `App`).
+    LiveBuilt,
+    /// An Apply asks for the chosen source: opened, then `Swapped` told.
+    LiveSwap,
+    /// The live lets its sources go, or stops their feeding: done, then `Released` told.
+    LiveReleasing(features::live::logic::Release),
+    /// The live's footer was shown: the tray, the taskbar, **View in preview** and the pending
+    /// changes follow (until the Stream panel moves).
+    LiveShown,
+    /// The live's router openings are kept, or not (until Access moves).
+    LiveRouterStarted(bool),
+    /// What the live's router says now (until Access moves).
+    LiveRouterFound(features::live::router::State),
+    /// The live's server closed (until Access moves).
+    LiveServerClosed,
+    /// The router openings' list was saved: written to disk at once (until the router writes it).
+    OpeningsSaved,
     /// What the router says before a live on `port`; none without a router (direct link FR-013).
     RouterChecked {
         port: u16,
@@ -188,8 +193,6 @@ pub enum UserEvent {
 #[derive(Debug, Clone)]
 pub enum SettingChange {
     Presentation(settings::Presentation),
-    /// The live bubble's display (direct link FR-038).
-    LiveDisplay(settings::LiveDisplay),
     /// The Stream panel's category, opened next time (direct link FR-003).
     LiveCategory(settings::LiveCategory),
     /// The Streaming category's Port, 1024–65535 (direct link FR-030).
@@ -286,14 +289,6 @@ impl App {
                 system: false,
             })
         });
-        let overlay = store.get().overlay;
-        ui.app.set_live_display(crate::live::bubble_index(overlay.live));
-        let on = send.clone();
-        ui.app.on_live_display_changed(move |index| {
-            on(UserEvent::Setting(SettingChange::LiveDisplay(
-                crate::live::bubble_display(index),
-            )));
-        });
         features::source_tabs::ui::init(&Record::get(&ui.app), &Stream::get(&ui.app), &store.get());
         let on = send.clone();
         bind_stream(&ui, &store, on);
@@ -309,6 +304,7 @@ impl App {
         backdrop::ui::bind(&ui.app, &sender, &settings);
         preview_audio::ui::bind(&ui.app, &sender, &settings);
         features::recording::ui::bind(&ui.app, &sender, &settings);
+        features::live::ui::bind(&ui.app, &sender, &settings);
         // The Presentation setting reaches the video thread before it starts (FR-022).
         let inbox = Arc::new(Inbox::default());
         inbox.set_presentation(store.get().preview.presentation);
@@ -360,16 +356,13 @@ impl App {
     /// The tray's icon and its Record and Live items, and the taskbar button's icon, follow what
     /// runs (recording FR-037, FR-038; direct link FR-037): told to the tray.
     fn show_activity(&mut self) {
-        let activity = Activity::new(self.recording().is_recording(), self.lives.machine.is_live());
+        let activity = Activity::new(self.recording().is_recording(), self.live().machine.is_live());
         self.router.queue(features::tray::Event::Activity(activity).into());
     }
 
-    /// The main loop's tick: the live's footer and the screens-on rule. The
-    /// preview and the preview audio have their own wakes.
+    /// The main loop's tick: the screens-on rule. The other features have their own wakes.
     fn tick(&mut self, now: Instant) {
         self.tick_at = now + TICK;
-        // The live's footer time (direct link T026).
-        self.live_event(crate::live::Event::Tick);
         self.update_power();
     }
 
@@ -390,7 +383,7 @@ impl App {
                 None => playing,
             },
             recording: self.recording().is_recording(),
-            live: self.lives.machine.is_live(),
+            live: self.live().machine.is_live(),
         };
         self.router.queue(features::power::Event::Seen(seen).into());
     }
@@ -424,15 +417,6 @@ impl App {
         self.preview_changed();
     }
 
-    /// Tells the user of an event, a device joining or leaving (FR-027) or a screenshot's outcome
-    /// (screenshot FR-008): told to the notices, which show it in the app's balloon while the
-    /// window has focus, else as a system notification.
-    fn event_notice(&mut self, notice: EventNotice) {
-        for msg in route::route(Note::ShowNotice(notice)) {
-            self.router.queue(msg);
-        }
-    }
-
     /// Runs a hotkey's action.
     fn hotkey_action(&mut self, action: hotkeys::Action) {
         match action {
@@ -440,7 +424,7 @@ impl App {
             hotkeys::Action::RecordingScreenshot => self.request_output_screenshot(ScreenConsumer::Recording),
             hotkeys::Action::LiveScreenshot => self.request_output_screenshot(ScreenConsumer::Live),
             hotkeys::Action::Record => self.record_key_pressed(),
-            hotkeys::Action::Live => self.go_live(crate::live::GoFrom::Hotkey),
+            hotkeys::Action::Live => self.go_live(crate::features::live::logic::GoFrom::Hotkey),
         }
     }
 
@@ -465,7 +449,7 @@ impl App {
                 self.recording().is_recording(),
                 self.features.recording_ref().recorder(),
             ),
-            ScreenConsumer::Live => (self.lives.machine.is_live(), self.lives.recorder()),
+            ScreenConsumer::Live => (self.live().machine.is_live(), self.live_recorder()),
         };
         let pipeline = recorder.is_some();
         if let (true, Some(recorder)) = (runs, recorder) {
@@ -483,7 +467,7 @@ impl App {
         let held = |consumer| view::logic::Held {
             running: match consumer {
                 ScreenConsumer::Recording => self.recording().is_recording(),
-                ScreenConsumer::Live => self.lives.machine.is_live(),
+                ScreenConsumer::Live => self.live().machine.is_live(),
             },
             screen: self.screen_hold(consumer).is_some(),
             device: self.held_device(consumer).map(str::to_string),
@@ -575,12 +559,6 @@ impl App {
     /// viewed source's.
     fn show_preview_state(&mut self) {
         self.handle_now(view::Event::ShowState(self.view_sources()).into());
-    }
-
-    /// Plays an event sound at once (screenshot FR-010), for the recording and the live until they
-    /// move (plan steps 9 and 10): the event sounds decide where.
-    pub(super) fn play_sound(&mut self, effect: ::audio::sound::Sound) {
-        self.handle_now(features::sounds::Event::Play(effect).into());
     }
 
     /// Starts a recording's or the live's tap on `recorded` into `input`, from the recording's or
@@ -866,13 +844,13 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     });
     let on = send.clone();
     stream.on_go_live(move |popover| {
-        use crate::live::GoFrom;
+        use crate::features::live::logic::GoFrom;
         let from = if popover { GoFrom::Popover } else { GoFrom::Panel };
         on(UserEvent::StreamUi(StreamUi::GoLive(from)));
     });
     let on = send.clone();
     stream.on_stop(move |popover| {
-        use crate::live::StopFrom;
+        use crate::features::live::logic::StopFrom;
         let from = if popover { StopFrom::Popover } else { StopFrom::Button };
         on(UserEvent::StreamUi(StreamUi::Stop(from)));
     });
@@ -1062,7 +1040,7 @@ impl App {
                     self.request_redraw();
                 }
                 // Go live again with the saved choices, the window left as it is (FR-033).
-                NoticeAction::RetryLive => self.go_live(crate::live::GoFrom::Panel),
+                NoticeAction::RetryLive => self.go_live(crate::features::live::logic::GoFrom::Panel),
             },
             UserEvent::LanguageChanged => self.language_changed(),
             UserEvent::DismissNotice => self.router.queue(features::notices::Event::Dismiss.into()),
@@ -1089,10 +1067,6 @@ impl App {
                     self.store.update(|s| s.preview.presentation = presentation);
                     self.inbox.set_presentation(presentation);
                 }
-                SettingChange::LiveDisplay(display) => {
-                    self.store.update(|s| s.overlay.live = display);
-                    self.show_live();
-                }
                 SettingChange::LiveCategory(category) => {
                     self.store.update(|s| s.live.category = category);
                     self.show_stream_quality();
@@ -1108,7 +1082,9 @@ impl App {
             }
             // Not live: the window with the Stream panel; live: stop (direct link FR-037).
             UserEvent::Tray(TrayEvent::Live) => {
-                self.live_event(crate::live::Event::Stop(crate::live::StopFrom::Tray));
+                self.live_event(crate::features::live::logic::Event::Stop(
+                    crate::features::live::logic::StopFrom::Tray,
+                ));
             }
             UserEvent::RecordUi(ui) => self.record_ui(ui),
             UserEvent::RecordApps(running) => self.record_apps(running),
@@ -1120,10 +1096,15 @@ impl App {
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
             UserEvent::RecordWindowPicked => self.windows_picked(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
-            UserEvent::LiveServer { serial, event } => self.live_server_event(serial, event),
-            UserEvent::LiveRecorder { serial, event } => self.live_recorder_event(serial, event),
-            UserEvent::LiveStopped => self.live_stopped(),
-            UserEvent::Router(event) => self.router_event(event),
+            UserEvent::LiveBound(bound) => self.live_bound(bound),
+            UserEvent::LiveBuilt => self.attach_live_sources(),
+            UserEvent::LiveSwap => self.swap_live_sources(),
+            UserEvent::LiveReleasing(release) => self.live_releasing(release),
+            UserEvent::LiveShown => self.live_shown(),
+            UserEvent::LiveRouterStarted(started) => self.access_live_router(started),
+            UserEvent::LiveRouterFound(state) => self.access_router_state(state),
+            UserEvent::LiveServerClosed => self.access_live_ended(),
+            UserEvent::OpeningsSaved => self.store.flush(),
             UserEvent::RouterChecked { port, router } => self.router_checked(port, router),
             UserEvent::Stun(address) => self.stun_answered(address),
             UserEvent::Screen { number, event } => self.screen_event(number, event),
@@ -1329,10 +1310,6 @@ impl ApplicationHandler<Msg> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // The live asked to show the window with its panel (direct link T026).
-        if std::mem::take(&mut self.lives.show_window) {
-            self.show_window(event_loop);
-        }
         // Keep Slint timers and animations running between video frames, so they do not step at
         // the video's frame rate. Read before updating: an update clears the flag until the next
         // draw reads the animated properties again. The window saves a changed placement and
@@ -1351,19 +1328,14 @@ impl ApplicationHandler<Msg> for App {
             self.tick(now);
         }
         wake = Some(wake.map_or(self.tick_at, |w| w.min(self.tick_at)));
-        // Start's "Starting…" (FR-003).
+        // Start's and Go live's "Starting…" (recording FR-003, direct link FR-004).
         self.show_record_starting();
+        self.show_live_starting();
         // The `[record]` and `[live]` lines (recording T032, direct link T041; one printer, T037).
         for consumer in [ScreenConsumer::Recording, ScreenConsumer::Live] {
             if let Some(at) = self.print_pipeline_stats(consumer, now) {
                 wake = Some(wake.map_or(at, |w| w.min(at)));
             }
-        }
-        // A start with no key chunk served fails at its limit, a quit waiting for the live's end
-        // gives up at its own (direct link T026).
-        self.tick_live(now);
-        if let Some(at) = self.live_wake() {
-            wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         // Access gathers again every 30 s during a live (direct link T035).
         self.tick_access(now);
@@ -1380,7 +1352,7 @@ impl ApplicationHandler<Msg> for App {
             wake = Some(wake.map_or(at, |w| w.min(at)));
         }
         // Quit once the recording's file is finished and the live has ended.
-        if self.recording().quit && self.lives.quit {
+        if self.recording().quit && self.live().quit {
             event_loop.exit();
             return;
         }
@@ -1398,7 +1370,9 @@ impl ApplicationHandler<Msg> for App {
         self.dispatch(event_loop, preview::Event::Exiting.into());
         // A recorder still running keeps what it wrote; the copies under way are cancelled.
         self.dispatch(event_loop, recording::Event::Exiting.into());
-        self.drop_lives();
+        // The live's sources are let go, then whatever still runs stops in place.
+        self.release_live_sources();
+        self.dispatch(event_loop, features::live::Event::Exiting.into());
         // The panels' portal sessions close.
         self.dispatch(event_loop, features::source_tabs::Event::Exiting.into());
         self.screens.close_all();

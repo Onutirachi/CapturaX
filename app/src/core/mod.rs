@@ -14,8 +14,8 @@ use settings::Settings;
 
 use crate::app::UserEvent;
 use crate::features::{
-    appearance, backdrop, bubbles, device_source, hotkeys, inputs, notices, power, preview, preview_audio, recording,
-    screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
+    appearance, backdrop, bubbles, device_source, hotkeys, inputs, live, notices, power, preview, preview_audio,
+    recording, screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
 };
 
 pub mod proxy;
@@ -143,6 +143,10 @@ pub struct Facts {
     /// the window picked in this run with its Audio list (recording; read by `App` until the live
     /// moves).
     pub recording: recording::logic::Published,
+    /// Where the live is (its machine: state, status, the choices applied), the sources its mix
+    /// holds, and whether the app may quit (live; read by `App` until the Stream panel and the
+    /// source glue move).
+    pub live: live::logic::Published,
     /// A value the router's tests publish and read.
     #[cfg(test)]
     pub probe: u32,
@@ -259,8 +263,34 @@ pub enum Note {
     /// The recording's source was chosen in the Record panel (recording): both panels' cards show
     /// it.
     RecordSourceChosen,
-    /// The window is asked to show (recording: the tray's Record when idle opens the panel).
+    /// The window is asked to show (recording and live: the tray's Record or Live when idle opens
+    /// the panel).
     WindowAsked,
+    /// Go live began (live): a "Live ended" not seen yet is forgotten.
+    LiveStarting,
+    /// The live's port was bound, or refused (live): Access gathers, or shows it closed.
+    LiveBound(bool),
+    /// The live built its pipeline (live): its sources attach.
+    LiveBuilt,
+    /// An Apply asks for the chosen source (live): it is opened and handed back.
+    LiveSwap,
+    /// The live lets its sources go, or stops their feeding (live): the pipeline is dropped after.
+    LiveReleasing(live::logic::Release),
+    /// The live's footer was shown (live): the tray, the taskbar, **View in preview** and the
+    /// pending changes follow.
+    LiveShown,
+    /// A live ended by itself (live): "Live ended" names the reason.
+    LiveEnded(live::logic::Reason),
+    /// The live's encoder failed (live): it leaves the shared table for this run.
+    LiveEncoderFailed(&'static str),
+    /// The live's router openings are kept, or not (live): Access looks the address up without.
+    LiveRouterStarted(bool),
+    /// What the live's router says now (live): Access shows it.
+    LiveRouterFound(live::router::State),
+    /// The live's server closed (live): Access shows the live ended.
+    LiveServerClosed,
+    /// The router openings' list was saved (live): written at once, for the cleanup after a crash.
+    OpeningsSaved,
     /// A note the router's tests send.
     #[cfg(test)]
     Probe(u32),
@@ -279,6 +309,7 @@ pub enum Msg {
     DeviceSource(device_source::Event),
     Hotkeys(hotkeys::Event),
     Inputs(inputs::Event),
+    Live(live::Event),
     Notices(notices::Event),
     Power(power::Event),
     Preview(preview::Event),
@@ -413,5 +444,11 @@ impl From<source_tabs::Event> for Msg {
 impl From<recording::Event> for Msg {
     fn from(event: recording::Event) -> Self {
         Self::Recording(event)
+    }
+}
+
+impl From<live::Event> for Msg {
+    fn from(event: live::Event) -> Self {
+        Self::Live(event)
     }
 }

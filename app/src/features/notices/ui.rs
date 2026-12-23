@@ -89,7 +89,7 @@ pub fn event_text(notice: &EventNotice, texts: &Texts<'_>) -> SharedString {
         EventNotice::NotLive => texts.get_notice_not_live(),
         EventNotice::LiveRefused { refusal, port } => live_refusal_text(texts, refusal, *port),
         EventNotice::LiveEnded(reason) => {
-            use crate::live::Reason as R;
+            use crate::features::live::logic::Reason as R;
             let reason = match reason {
                 R::WindowClosed => texts.get_recording_window_closed(),
                 R::SourceError => texts.get_live_source_error(),
@@ -103,8 +103,8 @@ pub fn event_text(notice: &EventNotice, texts: &Texts<'_>) -> SharedString {
 }
 
 /// Why Go live did not start a live (direct link FR-033).
-fn live_refusal_text(texts: &Texts<'_>, refusal: &crate::live::Refusal, port: u16) -> SharedString {
-    use crate::live::Refusal as R;
+fn live_refusal_text(texts: &Texts<'_>, refusal: &crate::features::live::logic::Refusal, port: u16) -> SharedString {
+    use crate::features::live::logic::Refusal as R;
     match refusal {
         R::PortInUse | R::PortRefused => texts.invoke_live_port_unavailable(port.to_string().into()),
         R::NoSource => texts.get_live_no_source(),

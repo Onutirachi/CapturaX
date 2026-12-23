@@ -7,8 +7,8 @@
 use slint::Global;
 
 use super::App;
+use crate::features::live::logic::Mixed;
 use crate::features::recording::logic::{self as recording, ShownName, VideoChoice};
-use crate::live::Mixed;
 use crate::panels::audio::{self as list, AudioRows, AudioUi, InputChoice};
 use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
 use crate::panels::{self, DeviceRow, Panel};
@@ -430,10 +430,14 @@ impl App {
 
     /// A volume reaches the running live at once (FR-009, D8), when the source is in its mix.
     fn live_volume(&mut self, source: &Mixed, volume: u8) {
-        let index = stream_panel::mix_index(&self.lives.mixed, source);
+        let index = stream_panel::mix_index(&self.live().mixed, source);
         if let (Some(index), Some(recorder)) = (index, self.live_recorder()) {
             recorder.set_volume(index, f32::from(volume) / 100.0);
-            self.lives.machine.volume_applied(source, volume);
+            let applied = crate::features::live::Event::VolumeApplied {
+                mixed: source.clone(),
+                volume,
+            };
+            self.router.queue(applied.into());
         }
     }
 

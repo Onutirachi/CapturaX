@@ -7,7 +7,7 @@ use capture::Device;
 use live::links::{Card, Found, Path, Tag, links};
 use settings::{Live, LiveLink, Recording, Settings};
 
-use crate::live::Mixed;
+use crate::features::live::logic::Mixed;
 use crate::panels::audio::{self, AudioRows, InputChoice, KnownApp, WindowAudio};
 use crate::panels::quality::{PanelRows, QualityRows, QualitySource};
 use crate::panels::{self, DeviceRow};

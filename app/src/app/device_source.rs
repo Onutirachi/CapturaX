@@ -19,10 +19,10 @@ use super::App;
 use crate::features::device_source::Event as SourceEvent;
 use crate::features::device_source::io::{self as source_io, Playing};
 use crate::features::device_source::logic::{Change, Hold};
+use crate::features::live::logic as live;
 use crate::features::preview::logic as preview;
 use crate::features::recording::logic::{Event, Refusal, SourceVideo};
 use crate::features::view::logic::{Shows, Viewed};
-use crate::live;
 use crate::services::screens::Consumer as Who;
 use crate::services::sources::{Consumer, OnBuffer};
 
@@ -191,14 +191,13 @@ impl App {
     /// cancelled, without a notice (FR-032). During an Apply only the picker comes here: nothing
     /// is shared any more, the live ends.
     pub(super) fn cancel_live_wait(&mut self) {
-        if self.lives.machine.is_live() {
+        if self.live().machine.is_live() {
             self.live_event(live::Event::SharingStopped);
             return;
         }
         log::info!("live: start cancelled while the source opens");
         self.release_device(Who::Live);
         self.release_screen(Who::Live);
-        self.show_live();
     }
 
     /// What Resolution and FPS start from for the device the live holds (FR-010): the mode it runs
@@ -232,17 +231,16 @@ impl App {
     /// The wait for the live's source ran out, or it failed to open: Go live is refused with "No
     /// source to stream" (FR-033); an Apply ends the live (FR-006).
     pub(super) fn live_source_not_playing(&mut self) {
-        if self.lives.machine.is_live() {
+        if self.live().machine.is_live() {
             self.live_event(live::Event::SourceError("the chosen source did not open".into()));
             return;
         }
         self.release_device(Who::Live);
         self.release_screen(Who::Live);
-        self.live_event(live::Event::GoLive {
+        self.live_event(live::Event::Go {
             from: self.lives.from,
-            source: false,
+            source: None,
         });
-        self.show_live();
     }
 
     /// Feeds the recorder or the live's `Recorder` just built: the device's tap into its video

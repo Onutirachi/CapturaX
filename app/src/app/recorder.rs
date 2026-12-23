@@ -153,11 +153,11 @@ impl App {
 
     /// With `--stats`, the `[record]` line every 5 s while recording or finishing, the `[live]`
     /// line every 5 s while live (contracts/stats.md of both specs; one printer, T037); when the
-    /// next one is due. The taps it reads stay in `App` until the live moves (T038).
+    /// next one is due. The taps it reads stay in `App` until the source glue leaves it.
     pub(super) fn print_pipeline_stats(&mut self, consumer: Consumer, now: Instant) -> Option<Instant> {
         let elapsed = match consumer {
             Consumer::Recording => self.recording().status(now).map(|status| status.elapsed),
-            Consumer::Live => self.lives.machine.status(now).map(|status| status.elapsed),
+            Consumer::Live => self.live().machine.status(now).map(|status| status.elapsed),
         };
         let tracks = match self.pipeline(consumer)?.stats_due(now, elapsed) {
             Due::Off => return None,
@@ -166,7 +166,7 @@ impl App {
         };
         let (taps, server) = match consumer {
             Consumer::Recording => (self.recordings.inputs.as_slice(), None),
-            Consumer::Live => (self.lives.taps(), Some(self.lives.server_stats()?)),
+            Consumer::Live => (self.lives.taps(), Some(self.features.live_ref().server_stats()?)),
         };
         let mut ratios = vec![None; tracks];
         for &(index, tap) in taps {
@@ -186,7 +186,7 @@ impl App {
     fn pipeline(&mut self, consumer: Consumer) -> Option<&mut Running> {
         match consumer {
             Consumer::Recording => self.features.recording_io().running(),
-            Consumer::Live => self.lives.running(),
+            Consumer::Live => self.features.live_io().running(),
         }
     }
 
@@ -237,7 +237,7 @@ impl App {
     /// the live ended (at most 3 s, direct link FR-020); the app quits once both allow it.
     pub(super) fn quit(&mut self) {
         self.recording_event(Event::Quit);
-        self.live_event(crate::live::Event::Quit);
+        self.live_event(crate::features::live::Event::Quit);
     }
 
     /// Hands an event to the recording at once, where today's code needs its answer before it

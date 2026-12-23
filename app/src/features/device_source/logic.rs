@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use capture::{Range, SessionEvent};
 
 use crate::core::{Ctx, Facts, Logic, NoEdit, Note, Out};
-use crate::live::Native;
+use crate::features::live::logic::Native;
 use crate::services::screens::Consumer;
 
 /// How long Start and Go live wait for a device opened for them to play.

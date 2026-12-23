@@ -15,11 +15,11 @@ use std::time::Instant;
 
 use super::App;
 use super::device_source::Prepared;
+use crate::features::live::logic as live;
 use crate::features::recording::logic::{self as recording, Event, Refusal, ShownName, VideoChoice};
 use crate::features::screen_source::logic::{Change, Event as ScreenEvent, Hold, PORTAL_SIZE, Stage, Target};
 use crate::features::view::ViewSink;
 use crate::features::view::logic::{Shows, Viewed};
-use crate::live;
 use crate::panels::Panel;
 use crate::services::cast::OpenCast;
 use crate::services::screens::{self, Consumer, WindowState};
@@ -86,7 +86,7 @@ impl App {
     fn screen_runs(&self, consumer: Consumer) -> bool {
         match consumer {
             Consumer::Recording => !self.recording().is_idle(),
-            Consumer::Live => !self.lives.machine.is_idle(),
+            Consumer::Live => !self.live().machine.is_idle(),
         }
     }
 
@@ -186,7 +186,7 @@ impl App {
                             self.show_cast_tab();
                             Prepared::Waiting
                         }
-                        Consumer::Live if self.lives.machine.is_idle() && self.lives.from != live::GoFrom::Panel => {
+                        Consumer::Live if self.live().machine.is_idle() && self.lives.from != live::GoFrom::Panel => {
                             // The key or the popover: the panel shows its tab, where Choose asks
                             // (direct link FR-032, FR-034).
                             log::info!("live: no portal token; showing the Screen or window tab");
@@ -316,7 +316,7 @@ impl App {
         };
         let recorder = match consumer {
             Consumer::Recording => self.features.recording_ref().recorder(),
-            Consumer::Live => self.lives.recorder(),
+            Consumer::Live => self.live_recorder(),
         };
         if let Some(recorder) = recorder {
             let io = self.features.screen_source_ref();

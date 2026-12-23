@@ -133,7 +133,7 @@ pub enum Event {
     /// A live started: the end of an earlier one is old news.
     LiveStarted,
     /// A live ended by itself (direct link FR-033).
-    LiveEnded(crate::live::Reason),
+    LiveEnded(crate::features::live::logic::Reason),
     /// The interface language changed: the notices on screen are read again.
     LanguageChanged,
 }
@@ -239,21 +239,21 @@ pub enum EventNotice {
     /// Direct link FR-033: Go live did not start a live; `port` is the start's, for "Port <n>
     /// unavailable.".
     LiveRefused {
-        refusal: crate::live::Refusal,
+        refusal: crate::features::live::logic::Refusal,
         port: u16,
     },
     /// Direct link FR-033: the live ended by itself.
-    LiveEnded(crate::live::Reason),
+    LiveEnded(crate::features::live::logic::Reason),
 }
 
 /// A live that ended by itself while the window had no focus (direct link FR-033): its system
 /// notification is easy to miss, so the app shows it too, once, when the window gets focus.
 #[derive(Debug, Default)]
-pub struct UnseenEnd(Option<crate::live::Reason>);
+pub struct UnseenEnd(Option<crate::features::live::logic::Reason>);
 
 impl UnseenEnd {
     /// A live ended by itself.
-    pub fn ended(&mut self, reason: crate::live::Reason, focused: bool) {
+    pub fn ended(&mut self, reason: crate::features::live::logic::Reason, focused: bool) {
         self.0 = (!focused).then_some(reason);
     }
 
@@ -263,7 +263,7 @@ impl UnseenEnd {
     }
 
     /// The window got focus: the end to show now.
-    pub fn focused(&mut self) -> Option<crate::live::Reason> {
+    pub fn focused(&mut self) -> Option<crate::features::live::logic::Reason> {
         self.0.take()
     }
 }
@@ -326,9 +326,9 @@ impl EventNotice {
             Self::NotRecording | Self::NotLive => None,
             // Where a start that did not become a live is fixed (direct link FR-033).
             Self::LiveRefused { refusal, .. } => refusal.action().map(|action| match action {
-                crate::live::Action::Settings => NoticeAction::LiveSettings,
-                crate::live::Action::ChooseSource => NoticeAction::LiveSource,
-                crate::live::Action::TryAgain => NoticeAction::RetryLive,
+                crate::features::live::logic::Action::Settings => NoticeAction::LiveSettings,
+                crate::features::live::logic::Action::ChooseSource => NoticeAction::LiveSource,
+                crate::features::live::logic::Action::TryAgain => NoticeAction::RetryLive,
             }),
             Self::LiveEnded(_) => None,
         }
@@ -493,7 +493,7 @@ mod tests {
         }
         // A Go live that did not start a live: the button leads to the fix (direct link FR-033);
         // a live that ended by itself has none.
-        use crate::live::Refusal as LiveRefusal;
+        use crate::features::live::logic::Refusal as LiveRefusal;
         let live_refusals = [
             (LiveRefusal::PortInUse, Some(NoticeAction::LiveSettings)),
             (LiveRefusal::PortRefused, Some(NoticeAction::LiveSettings)),
@@ -509,7 +509,7 @@ mod tests {
             assert_eq!(refused.kind(), "live-failed");
             assert_eq!(refused.action(), action, "{refusal:?}");
         }
-        let ended = EventNotice::LiveEnded(crate::live::Reason::Sleep);
+        let ended = EventNotice::LiveEnded(crate::features::live::logic::Reason::Sleep);
         assert_eq!(ended.kind(), "live-ended");
         assert_eq!(ended.action(), None);
         // The reason changes the text only.
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn an_end_without_focus_shows_once_at_the_next_focus() {
-        use crate::live::Reason;
+        use crate::features::live::logic::Reason;
         let mut unseen = UnseenEnd::default();
         assert_eq!(unseen.focused(), None);
         unseen.ended(Reason::Sleep, false);
@@ -676,7 +676,7 @@ mod tests {
 
     #[test]
     fn a_live_ended_unseen_shows_again_at_the_next_focus() {
-        use crate::live::Reason;
+        use crate::features::live::logic::Reason;
         let ended = EventNotice::LiveEnded(Reason::Sleep);
         let mut notices = Notices::default();
         assert_eq!(
