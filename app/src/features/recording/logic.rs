@@ -15,6 +15,9 @@
 //! [`Note::RecordingBuilt`], and what must follow the sources' release (the end of stream, the
 //! recorder dropped, the file removed) waits for `App`'s [`Event::Released`] after
 //! [`Note::RecordingReleasing`], in the machine's order.
+//!
+//! The Record panel's decisions are in [`panel`]: its rows, the window picked in this run and
+//! its Audio list, every choice saved as an [`Edit`].
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -28,7 +31,15 @@ use settings::{RecordCodec, RecordingDisplay};
 
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
 use crate::features::notices::EventNotice;
+use crate::features::source_tabs::logic::Pick;
+use crate::panels::DeviceRow;
+use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
+use crate::panels::quality::{QualityRows, QualityUi};
 use crate::services::screens::Consumer;
+
+pub mod panel;
+
+pub use panel::{AppTarget, Listed, Part};
 
 /// Start is refused below this much free space in the folder (edge cases).
 pub const MIN_FREE: u64 = 1_000_000_000;
@@ -566,6 +577,40 @@ pub enum Event {
     /// The app exits: a recorder still running keeps what it wrote (F22), the copies under way are
     /// cancelled, the recorded files kept (data-model.md).
     Exiting,
+    /// `App` asks a part of the Record panel shown again when it changed (the preview's devices,
+    /// the panel opened, a recording began or ended).
+    Show(Part),
+    /// The panel's rows are shown again even if unchanged (a toolbar pick, the language).
+    MenusReset,
+    /// The panel's category, opened next time (FR-002).
+    Category(settings::RecordCategory),
+    /// A row of the Devices tab, by its index in the rows last shown (FR-007).
+    Device(usize),
+    /// The Audio category (FR-016 to FR-022).
+    Audio(AudioUi),
+    /// A choice in the Quality category (FR-023 to FR-026).
+    Quality(QualityUi),
+    /// The Screens and Windows tabs' Title bar switch (FR-009).
+    TitleBar(bool),
+    /// A pick in the panel's source tab, from `App` with the name the app watcher gives a picked
+    /// window's app (FR-008 to FR-010, FR-018a).
+    Picked {
+        pick: Pick,
+        name: Option<String>,
+    },
+    /// What the executor listed for the Quality category; None while it does not show.
+    Screens(Option<Listed>),
+    /// The known apps the executor listed for the Audio list; `stale`: an icon changed.
+    KnownApps {
+        known: Vec<KnownApp>,
+        stale: bool,
+    },
+    /// The app a typed or picked executable names (None: not an executable); `exclude`: Choose
+    /// apps leaves it out of System, else Add app adds it.
+    AppResolved {
+        app: Option<AppChoice>,
+        exclude: bool,
+    },
 }
 
 /// What the machine asks, in order: the feature turns each step into commands for its executor
@@ -984,6 +1029,29 @@ pub enum Command {
     Probe(Option<Vendor>),
     /// The app exits: drop the recorder and cancel the copies, the recorded files kept.
     Exit,
+    /// The Devices tab's rows (FR-007).
+    ShowDevices(Vec<DeviceRow>),
+    /// List the known apps of this list in effect, answered with [`Event::KnownApps`].
+    ListAudio(Box<settings::Recording>),
+    /// The Audio category's rows and sheets (FR-016, FR-017).
+    ShowAudio(AudioRows),
+    /// While Quality shows, list the screens, the windows (`windows`) and whether the portal casts
+    /// (`portal`: the source is a screen); answered with [`Event::Screens`].
+    ListScreens { windows: bool, portal: bool },
+    /// The Quality category's rows (FR-023 to FR-026).
+    ShowQuality(QualityRows),
+    /// The Title bar switch shows this value (FR-009).
+    ShowTitleBar(bool),
+    /// Move a row of the shown Audio list at once, so the dropped row stays where it was dropped.
+    MoveShown { from: usize, to: usize },
+    /// A recorded track's volume, 0–100, reaches the recorder that runs (FR-022).
+    Volume { track: usize, volume: u8 },
+    /// Open the system's dialog for an executable (FR-017); its answer comes as [`Event::Audio`].
+    Browse,
+    /// The executable dialog answered.
+    DialogClosed,
+    /// Name a typed or picked executable, answered with [`Event::AppResolved`].
+    ResolveApp { text: String, target: AppTarget },
 }
 
 /// What the footer, the dock and the recording bubble show (FR-003, FR-034).
@@ -999,16 +1067,29 @@ pub struct Shown {
 }
 
 /// A settings change of the recording.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
     /// The recording bubble's display (FR-034).
     Display(RecordingDisplay),
+    /// The Record panel's choices (FR-002, FR-007 to FR-026): the recording settings as changed.
+    Recording(Box<settings::Recording>),
+    /// The mode a device not in the preview records in (FR-024).
+    RecordMode { id: String, name: String, mode: String },
+    /// The Color range a device not in the preview records in (FR-024).
+    RecordRange {
+        id: String,
+        name: String,
+        range: settings::ColorRange,
+    },
 }
 
 impl Apply for Edit {
     fn apply(&self, settings: &mut settings::Settings) {
-        match *self {
-            Self::Display(display) => settings.overlay.recording = display,
+        match self {
+            Self::Display(display) => settings.overlay.recording = *display,
+            Self::Recording(recording) => settings.recording = (**recording).clone(),
+            Self::RecordMode { id, name, mode } => settings.touch_device(id, name).record_mode = mode.clone(),
+            Self::RecordRange { id, name, range } => settings.touch_device(id, name).record_range = *range,
         }
     }
 }
@@ -1025,9 +1106,9 @@ pub enum Phase {
     Recording,
 }
 
-/// What the recording publishes: where it is, its footer values, whether the app may quit, and
-/// the encoder table (read by `App` until the live and the Record panel move: the screens-on rule,
-/// the tray, the Quality category, the live's encoder, the `[record]` line).
+/// What the recording publishes: where it is, its footer values, whether the app may quit, the
+/// encoder table and the window picked in this run (read by `App` until the live moves: the
+/// screens-on rule, the tray, the live's encoder, the `[record]` line, Start's source).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Published {
     pub phase: Phase,
@@ -1039,6 +1120,9 @@ pub struct Published {
     pub table: Vec<Encoder>,
     /// The live's encoder (direct link FR-011).
     pub live_encoder: Option<Encoder>,
+    /// The window picked in this run (FR-014) and its Audio list (FR-018a), for Start's source.
+    pub window: Option<u64>,
+    pub window_audio: Option<WindowAudio>,
 }
 
 impl Published {
@@ -1083,6 +1167,8 @@ pub struct Recording {
     status_at: Option<Instant>,
     /// The machine asked to quit: the file is finished or given up on.
     quit: bool,
+    /// The Record panel.
+    panel: panel::Panel,
 }
 
 /// A machine's step that runs only once `App` let the recording's sources go: the taps push
@@ -1167,7 +1253,7 @@ impl Recording {
                 log::warn!("recording: {element} left out for this run");
                 self.encoders.mark_failed(element);
                 // Codec shows the format's next encoder, or loses the format (FR-025).
-                vec![Out::Tell(Note::EncodersChanged)]
+                self.panel.show(Part::Quality, ctx.settings, ctx.facts)
             }
             Step::Copy { path, saved } => vec![Out::Do(Command::Copy { path, saved })],
             Step::ShowSaved(saved) => vec![Out::Tell(Note::ShowNotice(EventNotice::RecordingSaved(saved)))],
@@ -1285,13 +1371,51 @@ impl Logic for Recording {
                 self.encoders.validated = Some(None);
                 vec![Out::Do(Command::Probe(self.encoders.preferred))]
             }
+            // Codec shows the table (FR-025).
             Event::Encoders(validated) => {
                 self.encoders.validated = Some(Some(validated));
-                vec![Out::Tell(Note::EncodersChanged)]
+                self.panel.show(Part::Quality, ctx.settings, ctx.facts)
             }
             Event::EncoderFailed(element) => {
                 self.encoders.mark_failed(element);
-                vec![Out::Tell(Note::EncodersChanged)]
+                self.panel.show(Part::Quality, ctx.settings, ctx.facts)
+            }
+            Event::Show(part) => self.panel.show(part, ctx.settings, ctx.facts),
+            Event::MenusReset => {
+                self.panel.forget();
+                Vec::new()
+            }
+            Event::Category(category) => self.panel.category(category, &mut ctx.settings.clone(), ctx.facts),
+            Event::Device(index) if self.machine.is_idle() => {
+                self.panel.pick_device(index, &mut ctx.settings.clone(), ctx.facts)
+            }
+            Event::Audio(ui) => {
+                let idle = self.machine.is_idle();
+                self.panel.audio(ui, idle, &mut ctx.settings.clone(), ctx.facts)
+            }
+            Event::Quality(ui) => {
+                let idle = self.machine.is_idle();
+                self.panel.quality(ui, idle, &mut ctx.settings.clone(), ctx.facts)
+            }
+            Event::TitleBar(on) => {
+                let idle = self.machine.is_idle();
+                self.panel.title_bar(on, idle, &mut ctx.settings.clone())
+            }
+            Event::Picked { pick, name } if self.machine.is_idle() => {
+                self.panel
+                    .picked(pick, name.as_deref(), &mut ctx.settings.clone(), ctx.facts)
+            }
+            // Refused while recording (FR-004).
+            Event::Device(_) | Event::Picked { .. } => Vec::new(),
+            Event::Screens(listed) => {
+                let table = self.encoders.table();
+                self.panel.screens(listed.as_ref(), ctx.settings, ctx.facts, &table)
+            }
+            Event::KnownApps { known, stale } => self.panel.known_apps(&known, stale, ctx.settings, ctx.facts),
+            Event::AppResolved { app, exclude } => {
+                let idle = self.machine.is_idle();
+                self.panel
+                    .app_resolved(app.as_ref(), exclude, idle, &mut ctx.settings.clone(), ctx.facts)
             }
             Event::Display(display) => {
                 let mut outs = vec![Out::Save(Edit::Display(display))];
@@ -1341,6 +1465,8 @@ impl Logic for Recording {
             quit: self.quit,
             table: self.encoders.table(),
             live_encoder: self.encoders.live(),
+            window: self.panel.window,
+            window_audio: self.panel.window_audio.clone(),
         };
     }
 
@@ -2491,7 +2617,8 @@ mod tests {
                 Out::Tell(Note::RecordingReleasing) => "releasing",
                 Out::Tell(Note::RecordingChanged(true)) => "began",
                 Out::Tell(Note::RecordingChanged(false)) => "ended",
-                Out::Tell(Note::EncodersChanged) => "encoders",
+                Out::Do(Command::ListScreens { .. }) => "list-screens",
+                Out::Do(_) => "panel",
                 Out::Tell(Note::WindowAsked) => "window",
                 Out::Tell(Note::PlaySound(Sound::RecordStart)) => "sound-start",
                 Out::Tell(Note::PlaySound(Sound::RecordStop)) => "sound-stop",
@@ -2674,12 +2801,15 @@ mod tests {
         ));
         // Once per run.
         assert!(on(&mut recording, Event::Probe(0x10de), at).is_empty());
-        assert_eq!(said(&on(&mut recording, Event::Encoders(table()), at)), ["encoders"]);
+        assert_eq!(
+            said(&on(&mut recording, Event::Encoders(table()), at)),
+            ["list-screens"]
+        );
         assert_eq!(published(&recording).table, table());
         // The live's failed encoder leaves the table for the recording too.
         assert_eq!(
             said(&on(&mut recording, Event::EncoderFailed("nvh264enc"), at)),
-            ["encoders"]
+            ["list-screens"]
         );
         assert_eq!(published(&recording).table, [table()[1]]);
         assert_eq!(published(&recording).live_encoder, None);
@@ -2706,7 +2836,7 @@ mod tests {
         assert_eq!(said(&outs), ["releasing"]);
         assert_eq!(
             said(&on(&mut recording, Event::Released, at)),
-            ["discard", "encoders", "not-started", "show"]
+            ["discard", "list-screens", "not-started", "show"]
         );
         assert!(published(&recording).table.is_empty());
     }
@@ -2776,5 +2906,309 @@ mod tests {
         assert!(recording.quit_ready());
         recording.publish(&mut facts);
         assert!(facts.recording.quit && facts.recording.is_idle());
+    }
+
+    // The Record panel (code structure T036, second commit).
+
+    /// Hands `event` to the feature with `settings`, applying what it saves, as the router does.
+    fn on_panel(recording: &mut Recording, event: Event, settings: &mut settings::Settings) -> Outs {
+        let facts = Facts::default();
+        let ctx = Ctx {
+            now: Instant::now(),
+            wall: std::time::SystemTime::UNIX_EPOCH,
+            settings,
+            facts: &facts,
+            os: crate::core::Os::Windows,
+        };
+        let outs = recording.handle(event, &ctx);
+        for out in &outs {
+            if let Out::Save(edit) = out {
+                edit.apply(settings);
+            }
+        }
+        outs
+    }
+
+    fn listed_audio(outs: &Outs) -> Option<&settings::Recording> {
+        outs.iter().find_map(|out| match out {
+            Out::Do(Command::ListAudio(r)) => Some(&**r),
+            _ => None,
+        })
+    }
+
+    fn app_choice(key: &str, name: &str) -> AppChoice {
+        AppChoice {
+            key: key.into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn the_panel_shows_each_part_when_it_changed_and_again_after_a_reset() {
+        let mut recording = Recording::default();
+        let mut settings = settings::Settings::default();
+        let outs = on_panel(&mut recording, Event::Show(Part::Devices), &mut settings);
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Do(Command::ShowDevices(rows)),
+                Out::Do(Command::ListScreens {
+                    windows: false,
+                    portal: false
+                })
+            ] if rows.is_empty()
+        ));
+        // Unchanged: only Quality is listed again.
+        let outs = on_panel(&mut recording, Event::Show(Part::Devices), &mut settings);
+        assert_eq!(said(&outs), ["list-screens"]);
+        assert!(listed_audio(&on_panel(&mut recording, Event::Show(Part::Audio), &mut settings)).is_some());
+        assert_eq!(
+            said(&on_panel(&mut recording, Event::Show(Part::Quality), &mut settings)),
+            ["list-screens"]
+        );
+        // Quality while it does not show: nothing; while it shows, its rows when they changed.
+        assert!(on_panel(&mut recording, Event::Screens(None), &mut settings).is_empty());
+        let listed = || Event::Screens(Some(Listed::default()));
+        let outs = on_panel(&mut recording, listed(), &mut settings);
+        assert!(
+            matches!(outs.as_slice(), [Out::Do(Command::ShowQuality(rows))] if rows.source == crate::panels::quality::QualitySource::None)
+        );
+        assert!(on_panel(&mut recording, listed(), &mut settings).is_empty());
+        // The Audio list's rows when they changed, again when an icon changed.
+        let known = || Event::KnownApps {
+            known: Vec::new(),
+            stale: false,
+        };
+        let outs = on_panel(&mut recording, known(), &mut settings);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if rows.system));
+        assert!(on_panel(&mut recording, known(), &mut settings).is_empty());
+        let stale = Event::KnownApps {
+            known: Vec::new(),
+            stale: true,
+        };
+        assert_eq!(on_panel(&mut recording, stale, &mut settings).len(), 1);
+        // A reset shows every part again even if unchanged.
+        assert!(on_panel(&mut recording, Event::MenusReset, &mut settings).is_empty());
+        assert_eq!(
+            said(&on_panel(&mut recording, Event::Show(Part::Devices), &mut settings)),
+            ["panel", "list-screens"]
+        );
+        assert_eq!(on_panel(&mut recording, listed(), &mut settings).len(), 1);
+        assert_eq!(on_panel(&mut recording, known(), &mut settings).len(), 1);
+    }
+
+    #[test]
+    fn a_window_picked_has_its_own_audio_list_until_another_source_is_chosen() {
+        let mut recording = Recording::default();
+        let mut settings = settings::Settings::default();
+        settings.recording.source = settings::RecordSource::Screen;
+        let pick = Pick::Window {
+            handle: 7,
+            app: "discord".into(),
+        };
+        let outs = on_panel(
+            &mut recording,
+            Event::Picked {
+                pick: pick.clone(),
+                name: Some("Discord".into()),
+            },
+            &mut settings,
+        );
+        assert!(
+            outs.iter()
+                .any(|out| matches!(out, Out::Tell(Note::RecordWindowPicked)))
+        );
+        assert!(
+            outs.iter()
+                .any(|out| matches!(out, Out::Tell(Note::RecordSourceChosen)))
+        );
+        assert!(outs.iter().any(|out| matches!(
+            out,
+            Out::Do(Command::ListScreens {
+                windows: true,
+                portal: false
+            })
+        )));
+        // The saved choice becomes the device; the list in effect is the window's app alone.
+        assert_eq!(settings.recording.source, settings::RecordSource::Device);
+        let window_list = listed_audio(&outs).expect("the Audio list shown again");
+        assert!(!window_list.system);
+        assert_eq!(window_list.sources.len(), 1);
+        assert_eq!(window_list.sources[0].name, "Discord");
+        let mut facts = Facts::default();
+        recording.publish(&mut facts);
+        assert_eq!(facts.recording.window, Some(7));
+        assert!(facts.recording.window_audio.is_some());
+        // An edit goes to the window's list, not to the saved one.
+        let outs = on_panel(&mut recording, Event::Audio(AudioUi::System(true)), &mut settings);
+        assert!(listed_audio(&outs).is_some_and(|r| r.system && r.sources.len() == 1));
+        assert!(settings.recording.sources.is_empty());
+        // The same window again keeps its list.
+        let outs = on_panel(&mut recording, Event::Picked { pick, name: None }, &mut settings);
+        assert!(listed_audio(&outs).is_none());
+        // A screen: saved, the window and its list dropped, the saved list shown again.
+        let outs = on_panel(
+            &mut recording,
+            Event::Picked {
+                pick: Pick::Screen("DISPLAY2".into()),
+                name: None,
+            },
+            &mut settings,
+        );
+        assert!(listed_audio(&outs).is_some_and(|r| r.sources.is_empty() && r.system));
+        assert_eq!(settings.recording.source, settings::RecordSource::Screen);
+        assert_eq!(settings.recording.screen, "DISPLAY2");
+        recording.publish(&mut facts);
+        assert_eq!(
+            (facts.recording.window, facts.recording.window_audio.as_ref()),
+            (None, None)
+        );
+        // The portal's cast: saved as a screen.
+        settings.recording.source = settings::RecordSource::Device;
+        let cast = Event::Picked {
+            pick: Pick::Cast,
+            name: None,
+        };
+        on_panel(&mut recording, cast, &mut settings);
+        assert_eq!(settings.recording.source, settings::RecordSource::Screen);
+    }
+
+    #[test]
+    fn while_recording_the_panel_keeps_its_choices_but_the_volumes() {
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        let mut settings = settings::Settings::default();
+        let before = settings.clone();
+        let pick = Event::Picked {
+            pick: Pick::Screen("DISPLAY2".into()),
+            name: None,
+        };
+        assert!(on_panel(&mut recording, pick, &mut settings).is_empty());
+        assert!(on_panel(&mut recording, Event::Device(0), &mut settings).is_empty());
+        let outs = on_panel(&mut recording, Event::TitleBar(false), &mut settings);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowTitleBar(on))] if *on == before.recording.title_bar));
+        on_panel(&mut recording, Event::Audio(AudioUi::System(false)), &mut settings);
+        on_panel(&mut recording, Event::Audio(AudioUi::Remove(0)), &mut settings);
+        let resolved = Event::AppResolved {
+            app: Some(app_choice("obs", "OBS")),
+            exclude: false,
+        };
+        on_panel(&mut recording, resolved, &mut settings);
+        assert_eq!(settings, before);
+        // System's volume reaches the recorder (System is its first track) and is saved.
+        let outs = on_panel(&mut recording, Event::Audio(AudioUi::SystemVolume(150)), &mut settings);
+        assert!(
+            outs.iter()
+                .any(|out| matches!(out, Out::Do(Command::Volume { track: 0, volume: 100 })))
+        );
+        assert_eq!(settings.recording.system_volume, 100);
+        // A moved row moves in the shown list (the callback only tells it), and stays saved as was.
+        let outs = on_panel(&mut recording, Event::Audio(AudioUi::Move(0, 1)), &mut settings);
+        assert!(matches!(outs[0], Out::Do(Command::MoveShown { from: 0, to: 1 })));
+        assert!(!outs.iter().any(|out| matches!(out, Out::Save(_))));
+    }
+
+    #[test]
+    fn typed_and_picked_apps_are_named_by_the_executor_then_added_or_excluded() {
+        let mut recording = Recording::default();
+        let mut settings = settings::Settings::default();
+        let outs = on_panel(
+            &mut recording,
+            Event::Audio(AudioUi::TypedApp("obs".into())),
+            &mut settings,
+        );
+        assert!(
+            outs.iter().any(
+                |out| matches!(out, Out::Do(Command::ResolveApp { text, target: AppTarget::Add }) if text == "obs")
+            )
+        );
+        let outs = on_panel(
+            &mut recording,
+            Event::Audio(AudioUi::ExcludedApp("discord".into())),
+            &mut settings,
+        );
+        assert!(outs.iter().any(
+            |out| matches!(out, Out::Do(Command::ResolveApp { text, target: AppTarget::Exclude }) if text == "discord")
+        ));
+        assert!(
+            on_panel(&mut recording, Event::Audio(AudioUi::Browse), &mut settings)
+                .iter()
+                .any(|out| matches!(out, Out::Do(Command::Browse)))
+        );
+        let picked = Event::Audio(AudioUi::Picked(Some("C:/Apps/obs64.exe".into())));
+        let outs = on_panel(&mut recording, picked, &mut settings);
+        assert!(matches!(outs[0], Out::Do(Command::DialogClosed)));
+        assert!(matches!(
+            &outs[1],
+            Out::Do(Command::ResolveApp {
+                target: AppTarget::Sheet,
+                ..
+            })
+        ));
+        let resolved = Event::AppResolved {
+            app: Some(app_choice("obs", "OBS")),
+            exclude: false,
+        };
+        on_panel(&mut recording, resolved, &mut settings);
+        assert!(settings.recording.sources.iter().any(|s| s.id == "obs"));
+        let excluded = Event::AppResolved {
+            app: Some(app_choice("discord", "Discord")),
+            exclude: true,
+        };
+        on_panel(&mut recording, excluded, &mut settings);
+        assert!(settings.recording.exclude.contains(&"discord".to_string()));
+        // Not an executable: nothing changes, the list shows again.
+        let before = settings.clone();
+        let none = Event::AppResolved {
+            app: None,
+            exclude: false,
+        };
+        assert!(listed_audio(&on_panel(&mut recording, none, &mut settings)).is_some());
+        assert_eq!(settings, before);
+    }
+
+    #[test]
+    fn quality_choices_title_bar_and_category_are_saved() {
+        let mut recording = Recording::default();
+        let mut settings = settings::Settings::default();
+        // Without rows shown, a choice does nothing.
+        assert!(on_panel(&mut recording, Event::Quality(QualityUi::Auto(false)), &mut settings).is_empty());
+        on_panel(&mut recording, Event::Screens(Some(Listed::default())), &mut settings);
+        let outs = on_panel(&mut recording, Event::Quality(QualityUi::Auto(false)), &mut settings);
+        assert!(settings.recording.bitrate.is_some());
+        // Quality and the Devices tab show again.
+        assert_eq!(said(&outs), ["save", "list-screens", "panel", "list-screens"]);
+        let outs = on_panel(&mut recording, Event::TitleBar(false), &mut settings);
+        assert!(!settings.recording.title_bar);
+        assert!(matches!(outs.last(), Some(Out::Do(Command::ShowTitleBar(false)))));
+        let outs = on_panel(
+            &mut recording,
+            Event::Category(settings::RecordCategory::Quality),
+            &mut settings,
+        );
+        assert_eq!(settings.recording.category, settings::RecordCategory::Quality);
+        assert_eq!(said(&outs), ["save", "list-screens"]);
+        // A device row not shown: nothing.
+        assert!(on_panel(&mut recording, Event::Device(3), &mut settings).is_empty());
+    }
+
+    #[test]
+    fn the_device_edits_touch_the_device_s_record_choices() {
+        let mut settings = settings::Settings::default();
+        Edit::RecordMode {
+            id: "v4l2:1".into(),
+            name: "Cam".into(),
+            mode: "1280x720@60".into(),
+        }
+        .apply(&mut settings);
+        Edit::RecordRange {
+            id: "v4l2:1".into(),
+            name: "Cam".into(),
+            range: settings::ColorRange::Full,
+        }
+        .apply(&mut settings);
+        let device = settings.device("v4l2:1").expect("the device's choices");
+        assert_eq!(device.record_mode, "1280x720@60");
+        assert_eq!(device.record_range, settings::ColorRange::Full);
     }
 }

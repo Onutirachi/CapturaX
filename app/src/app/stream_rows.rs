@@ -273,7 +273,7 @@ impl App {
                 self.store.update(|s| s.live = live);
             }
         }
-        let (_, known) = self.known_app_lists();
+        let known = self.live_known_apps();
         let settings = self.store.get();
         let rows = stream_panel::audio_rows(&inputs, &known, &settings, self.lives.window_audio.as_ref());
         if self.stream_rows.audio.as_ref() == Some(&rows) {
@@ -287,12 +287,18 @@ impl App {
         stream.set_no_inputs(rows.inputs.is_empty());
         crate::ui::sync_rows(
             &stream.get_audio_sources(),
-            rows.sources.iter().map(|s| self.audio_source_row(s)).collect(),
+            rows.sources
+                .iter()
+                .map(|s| panels::ui::audio_source_row(&self.apps, s))
+                .collect(),
             |m| stream.set_audio_sources(m),
         );
         crate::ui::sync_rows(
             &stream.get_app_rows(),
-            rows.apps.iter().map(|r| self.app_sheet_row(r)).collect(),
+            rows.apps
+                .iter()
+                .map(|r| panels::ui::app_sheet_row(&self.apps, r))
+                .collect(),
             |m| stream.set_app_rows(m),
         );
         crate::ui::sync_rows(&stream.get_input_rows(), panels::ui::input_sheet_rows(&rows), |m| {
@@ -329,9 +335,14 @@ impl App {
             AudioUi::Remove(index) => self.edit_live_audio(true, |r| {
                 list::remove_source(r, index);
             }),
-            AudioUi::Move(from, to) => self.edit_live_audio(false, |r| {
-                list::move_source(r, from, to);
-            }),
+            // The shown row moves at once, so the dropped row stays where it was dropped (FR-009 of
+            // code structure: the callback only tells it).
+            AudioUi::Move(from, to) => {
+                panels::ui::move_shown_source(&Stream::get(&self.ui.app).get_audio_sources(), from, to);
+                self.edit_live_audio(false, |r| {
+                    list::move_source(r, from, to);
+                });
+            }
             AudioUi::AddInput(index) => {
                 let Some(row) = self.stream_rows.audio.as_ref().and_then(|rows| rows.inputs.get(index)) else {
                     return;
@@ -359,7 +370,7 @@ impl App {
                 });
             }
             AudioUi::TypedApp(text) => {
-                if let Some(app) = super::record_audio::typed_app(&text) {
+                if let Some(app) = crate::services::apps::typed_app(&text) {
                     self.edit_live_audio(true, |r| {
                         list::add_app(r, &app);
                     });
@@ -375,16 +386,17 @@ impl App {
                 });
             }
             AudioUi::ExcludedApp(text) => {
-                if let Some(app) = super::record_audio::typed_app(&text) {
+                if let Some(app) = crate::services::apps::typed_app(&text) {
                     self.edit_live_audio(false, |r| {
                         list::exclude_app(r, &app);
                     });
                 }
             }
-            AudioUi::Browse => self.browse_app(Panel::Stream),
+            AudioUi::Browse => self.browse_live_app(),
             AudioUi::Picked(picked) => {
-                self.app_dialog_closed();
-                let Some(app) = picked.and_then(|path| super::record_audio::typed_app(&path.to_string_lossy())) else {
+                self.apps.dialog_closed();
+                let Some(app) = picked.and_then(|path| crate::services::apps::typed_app(&path.to_string_lossy()))
+                else {
                     return;
                 };
                 // The sheet that opened the dialog: Choose apps excludes, Add app adds.

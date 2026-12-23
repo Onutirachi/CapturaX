@@ -6,7 +6,7 @@
 use slint::{Model, ModelRc, SharedString, VecModel};
 
 use super::DeviceRow;
-use super::audio::AudioRows;
+use super::audio::{self, AppRow, AudioRows, KnownState, SourceRow};
 use super::quality::QualitySource;
 use crate::features::recording::logic::ShownName;
 use crate::ui::{AudioSheetRow, MenuItem, RecordAudioSource, RecordDevice, Texts};
@@ -16,11 +16,11 @@ use crate::ui::{AudioSheetRow, MenuItem, RecordAudioSource, RecordDevice, Texts}
 /// Quality category's Resolution, FPS and Bitrate, and the source tabs' cards and cast. Each
 /// callback only builds an event: `audio`, `quality` and `tabs` turn the panel's
 /// [`super::audio::AudioUi`], [`super::quality::QualityUi`] and source tabs' `TabsUi` into the
-/// app's event, and `send` sends it. A moved source row moves in the shown list at once, so the
-/// dropped row stays where it was dropped ([`move_shown_source`]).
+/// app's event, and `send` sends it (FR-009 of code structure: a moved source row is moved in the
+/// shown list by whoever handles the event, [`move_shown_source`]).
 macro_rules! bind_shared {
     ($panel:ident, $app:expr, $send:expr, audio: $audio:expr, quality: $quality:expr, tabs: $tabs:expr $(,)?) => {{
-        use slint::{ComponentHandle as _, Global as _};
+        use slint::Global as _;
         use $crate::features::source_tabs::ui::TabsUi;
         use $crate::panels::Panel;
         use $crate::panels::audio::AudioUi;
@@ -45,19 +45,10 @@ macro_rules! bind_shared {
         let on = send.clone();
         global.on_source_removed(move |i| index(i).into_iter().for_each(|i| on(audio(AudioUi::Remove(i)))));
         let on = send.clone();
-        let weak = app.as_weak();
         global.on_source_moved(move |from, to| {
-            let (Some(from), Some(to)) = (index(from), index(to)) else {
-                return;
-            };
-            if let Some(app) = weak.upgrade() {
-                $crate::panels::ui::move_shown_source(
-                    &app.global::<$crate::ui::$panel>().get_audio_sources(),
-                    from,
-                    to,
-                );
+            if let (Some(from), Some(to)) = (index(from), index(to)) {
+                on(audio(AudioUi::Move(from, to)));
             }
-            on(audio(AudioUi::Move(from, to)));
         });
         let on = send.clone();
         global.on_input_added(move |i| index(i).into_iter().for_each(|i| on(audio(AudioUi::AddInput(i)))));
@@ -122,6 +113,42 @@ pub fn device_model(rows: &[DeviceRow], texts: &Texts) -> ModelRc<RecordDevice> 
         })
         .collect();
     ModelRc::new(VecModel::from(model))
+}
+
+/// A source row of either panel's Audio list, an app with its icon or letter.
+pub fn audio_source_row(apps: &crate::services::apps::Apps, s: &SourceRow) -> RecordAudioSource {
+    let app = s.kind == settings::AudioSourceKind::App;
+    RecordAudioSource {
+        name: s.name.as_str().into(),
+        app,
+        icon: if app { apps.image(&s.id) } else { Default::default() },
+        // Shown when the app has no icon of its own.
+        letter: if app {
+            audio::initial(&s.name).into()
+        } else {
+            Default::default()
+        },
+        volume: i32::from(s.volume),
+        track: i32::try_from(s.track).unwrap_or(0),
+    }
+}
+
+/// A row of either panel's Add app and Choose apps sheets.
+pub fn app_sheet_row(apps: &crate::services::apps::Apps, r: &AppRow) -> AudioSheetRow {
+    AudioSheetRow {
+        name: r.app.name.as_str().into(),
+        input: false,
+        icon: apps.image(&r.app.key),
+        letter: audio::initial(&r.app.name).into(),
+        state: match r.state {
+            KnownState::Playing => "playing",
+            KnownState::Open => "open",
+            KnownState::Closed => "closed",
+        }
+        .into(),
+        added: r.own_track,
+        in_system: r.in_system,
+    }
 }
 
 /// The **Add device** sheet's rows: every input, those in the list checked.

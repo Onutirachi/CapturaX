@@ -37,16 +37,13 @@ use settings::AudioSourceKind;
 use streamer::StreamingRow;
 
 mod access;
+mod apps;
 mod device_source;
-mod record_audio;
-mod record_quality;
-mod recorder;
+pub(crate) mod recorder;
 mod screen_source;
 mod source_tabs;
 mod stream_rows;
 mod streamer;
-use crate::panels::audio::AudioUi;
-use crate::panels::quality::QualityUi;
 use features::source_tabs::ui::TabsUi;
 use recorder::RecordUi;
 use streamer::StreamUi;
@@ -106,13 +103,10 @@ pub enum UserEvent {
     ScreenshotDue,
     /// A hotkey's action (screenshot FR-012), until the features it runs move.
     HotkeyPressed(hotkeys::Action),
-    /// The Record panel's Start and Stop (recording FR-003).
+    /// The Record panel's Start and **View in preview** (recording FR-003, FR-015).
     RecordUi(RecordUi),
-    /// The Record panel's Audio category (recording FR-016).
-    RecordAudio(AudioUi),
-    /// A choice in the Record panel's Quality category (T059).
-    RecordQuality(QualityUi),
-    /// The app watcher's list while the Record panel is open (recording FR-017, FR-020).
+    /// The app watcher's list while the Record or the Stream panel is open (recording FR-017,
+    /// FR-020).
     RecordApps(Vec<platform::apps::App>),
     /// The Record and Stream panels' source tabs: the Screens and Windows tabs (recording FR-008,
     /// FR-009; direct link FR-007) and the Linux Screen or window tab (recording FR-010).
@@ -141,8 +135,9 @@ pub enum UserEvent {
     RecordingReleasing,
     /// A recording began or ended: what shows it outside the Record panel follows.
     RecordingChanged(bool),
-    /// The encoder table changed: Codec shows it again (until the Record panel moves).
-    EncodersChanged,
+    /// The window picked in this run for the recording changed: the cards mark both panels'
+    /// windows (until the live moves).
+    RecordWindowPicked,
     /// The Stream panel's Go live and Stop (direct link FR-004).
     StreamUi(StreamUi),
     /// An event of the live's server with this number.
@@ -195,8 +190,6 @@ pub enum SettingChange {
     Presentation(settings::Presentation),
     /// The live bubble's display (direct link FR-038).
     LiveDisplay(settings::LiveDisplay),
-    /// The Record panel's category, opened next time (recording FR-002).
-    RecordCategory(settings::RecordCategory),
     /// The Stream panel's category, opened next time (direct link FR-003).
     LiveCategory(settings::LiveCategory),
     /// The Streaming category's Port, 1024–65535 (direct link FR-030).
@@ -227,14 +220,6 @@ pub struct App {
     video_started: bool,
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
-    /// The Record panel's device rows last shown, whose picks index them (recording FR-007).
-    record_devices: Option<Vec<crate::panels::DeviceRow>>,
-    /// The Record panel's Audio category last shown, whose picks index it (recording FR-016).
-    record_audio: Option<crate::panels::audio::AudioRows>,
-    /// The Quality rows last shown, while the category shows.
-    record_quality: Option<crate::panels::quality::QualityRows>,
-    /// The apps the Audio category offers, while the Record panel is open (recording FR-017).
-    record_apps: record_audio::RecordApps,
     /// The Stream panel's rows last shown (direct link T031–T033).
     stream_rows: stream_rows::StreamRows,
     /// The next tick.
@@ -249,7 +234,10 @@ pub struct App {
     /// The audio platform's shared part (the monitor, the preview's bridge, the sessions closing);
     /// lent to the executors through `features::Shared`.
     audio: crate::services::audio::Audio,
-    /// The recording, its recorder, encoders and copies (recording T020).
+    /// The apps the panels' Audio lists offer (recording FR-017, direct link FR-009); lent to the
+    /// executors through `features::Shared`.
+    apps: crate::services::apps::Apps,
+    /// The recording's audio taps, until the live moves (recording T020).
     recordings: recorder::Recordings,
     /// The live (direct link T026).
     lives: streamer::Lives,
@@ -306,8 +294,7 @@ impl App {
                 crate::live::bubble_display(index),
             )));
         });
-        let on = send.clone();
-        bind_record(&ui, &store, on);
+        features::source_tabs::ui::init(&Record::get(&ui.app), &Stream::get(&ui.app), &store.get());
         let on = send.clone();
         bind_stream(&ui, &store, on);
         bind_prefs(&ui, &store, send);
@@ -350,11 +337,7 @@ impl App {
             inbox,
             video_started: false,
             test_video: None,
-            record_devices: None,
             stream_rows: stream_rows::StreamRows::default(),
-            record_audio: None,
-            record_quality: None,
-            record_apps: record_audio::RecordApps::default(),
             tick_at: Instant::now(),
             screens: crate::services::screens::Hub::new(features::screen_source::io::ScreenSessions::new(
                 sender.clone(),
@@ -363,6 +346,7 @@ impl App {
             sources,
             instance,
             audio: crate::services::audio::Audio::default(),
+            apps: crate::services::apps::Apps::default(),
             recordings: Default::default(),
             lives: Default::default(),
             access: Default::default(),
@@ -429,62 +413,12 @@ impl App {
         self.router.facts().preview.previews_device()
     }
 
-    /// Shows the Record panel's device rows when they changed (recording FR-007): a device came
-    /// or left, the preview's device or its mode changed, a choice was saved, a recording began
-    /// or ended.
-    fn show_record_devices(&mut self) {
-        self.show_stream_devices();
-        let recorded = self.held_device(ScreenConsumer::Recording);
-        let preview = &self.router.facts().preview;
-        let rows = crate::record_panel::device_rows(
-            preview.devices(),
-            preview.previews_device(),
-            recorded,
-            self.recordings.window.is_some(),
-            &self.store.get(),
-        );
-        self.show_record_quality();
-        if self.record_devices.as_ref() == Some(&rows) {
-            return;
-        }
-        let texts = Texts::get(&self.ui.app);
-        Record::get(&self.ui.app).set_devices(panels::ui::device_model(&rows, &texts));
-        self.record_devices = Some(rows);
-        self.request_redraw();
-    }
-
-    /// A device picked in the Devices tab: saved as the recording's source (FR-007, FR-014),
-    /// refused while recording (FR-004).
-    fn pick_record_device(&mut self, index: usize) {
-        if !self.recording().is_idle() {
-            return;
-        }
-        let Some(id) = self
-            .record_devices
-            .as_ref()
-            .and_then(|rows| rows.get(index))
-            .map(|row| row.id.clone())
-        else {
-            return;
-        };
-        let device = panels::device_choice(&id, self.previews_device());
-        self.drop_record_window();
-        self.store.update(|s| {
-            s.recording.source = settings::RecordSource::Device;
-            s.recording.device = device;
-        });
-        self.show_record_devices();
-        self.show_source_cards();
-    }
-
     /// Shows the menus outside the preview again even if unchanged (after a toolbar pick, which
     /// the preview shows again itself, and after a language change): a select marks the row picked
     /// itself, which the choices may not follow.
     fn reset_menus(&mut self) {
         self.handle_now(preview_audio::Event::MenusReset.into());
-        self.record_devices = None;
-        self.record_audio = None;
-        self.record_quality = None;
+        self.handle_now(recording::Event::MenusReset.into());
         self.stream_rows = stream_rows::StreamRows::default();
         self.show_stream_audio();
         self.preview_changed();
@@ -1002,50 +936,6 @@ fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clon
     );
 }
 
-/// The Record panel's state (recording FR-002): the last category used, its changes saved.
-fn bind_record(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
-    let record = ui.app.global::<Record>();
-    record.set_category(match store.get().recording.category {
-        settings::RecordCategory::Source => RecordCategory::Source,
-        settings::RecordCategory::Audio => RecordCategory::Audio,
-        settings::RecordCategory::Quality => RecordCategory::Quality,
-    });
-    let on = send.clone();
-    record.on_category_changed(move |category| {
-        let category = match category {
-            RecordCategory::Source => settings::RecordCategory::Source,
-            RecordCategory::Audio => settings::RecordCategory::Audio,
-            RecordCategory::Quality => settings::RecordCategory::Quality,
-        };
-        on(UserEvent::Setting(SettingChange::RecordCategory(category)));
-    });
-    let stream = Stream::get(&ui.app);
-    features::source_tabs::ui::init(&record, &stream, &store.get());
-    record_quality::init(&record, &send);
-    let on = send.clone();
-    record.on_start(move || on(UserEvent::RecordUi(RecordUi::Start)));
-    let on = send.clone();
-    record.on_device_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::RecordUi(RecordUi::Device(index)));
-        }
-    });
-    let on = send.clone();
-    record.on_stop(move || on(UserEvent::RecordUi(RecordUi::Stop)));
-    let on = send.clone();
-    record.on_view(move || on(UserEvent::RecordUi(RecordUi::View)));
-    let on = send.clone();
-    record.on_view_changed(move || on(UserEvent::SourceTabs(TabsUi::ViewChanged)));
-    panels::ui::bind_shared!(
-        Record,
-        &ui.app,
-        send,
-        audio: UserEvent::RecordAudio,
-        quality: UserEvent::RecordQuality,
-        tabs: UserEvent::SourceTabs,
-    );
-}
-
 impl App {
     /// Queues `msg` and drains the queue.
     fn dispatch(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {
@@ -1083,6 +973,7 @@ impl App {
             sources: &mut self.sources,
             audio: &mut self.audio,
             screens: &mut self.screens,
+            apps: &mut self.apps,
         };
         self.router.handle(msg, &mut self.features.bind(shared), &self.store);
     }
@@ -1202,10 +1093,6 @@ impl App {
                     self.store.update(|s| s.overlay.live = display);
                     self.show_live();
                 }
-                SettingChange::RecordCategory(category) => {
-                    self.store.update(|s| s.recording.category = category);
-                    self.show_record_quality();
-                }
                 SettingChange::LiveCategory(category) => {
                     self.store.update(|s| s.live.category = category);
                     self.show_stream_quality();
@@ -1224,8 +1111,6 @@ impl App {
                 self.live_event(crate::live::Event::Stop(crate::live::StopFrom::Tray));
             }
             UserEvent::RecordUi(ui) => self.record_ui(ui),
-            UserEvent::RecordAudio(ui) => self.record_audio_ui(ui),
-            UserEvent::RecordQuality(ui) => self.record_quality_ui(ui),
             UserEvent::RecordApps(running) => self.record_apps(running),
             UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
             UserEvent::SourcePicked(panel, pick) => self.source_picked(panel, pick),
@@ -1233,7 +1118,7 @@ impl App {
             UserEvent::RecordingBuilt => self.attach_sources(),
             UserEvent::RecordingReleasing => self.recording_releasing(),
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
-            UserEvent::EncodersChanged => self.show_record_quality(),
+            UserEvent::RecordWindowPicked => self.windows_picked(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveServer { serial, event } => self.live_server_event(serial, event),
             UserEvent::LiveRecorder { serial, event } => self.live_recorder_event(serial, event),

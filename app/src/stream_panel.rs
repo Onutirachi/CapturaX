@@ -1,6 +1,6 @@
 //! The Stream panel's models (direct link FR-007 to FR-010): what its rows show, built from the
-//! app's state and `[live]`, without Slint, as app/src/record_panel.rs for the Record panel; the
-//! rows both panels share come from app/src/panels/. app/src/app/stream_rows.rs turns them into
+//! app's state and `[live]`, without Slint, as app/src/features/recording/logic/panel.rs for the
+//! Record panel; the rows both panels share come from app/src/panels/. app/src/app/stream_rows.rs turns them into
 //! the panel's models.
 
 use capture::Device;

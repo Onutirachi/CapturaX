@@ -13,7 +13,6 @@ mod live;
 mod log;
 mod panels;
 mod present_log;
-mod record_panel;
 mod render;
 mod router;
 mod services;

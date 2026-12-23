@@ -2,7 +2,7 @@
 //! source the panel would take, its Resolution and FPS items, the Bitrate with its **Automatic**
 //! switch, and each panel's own rows (the Record panel's device Mode, Color range, Codec and its
 //! estimate; the Stream panel's "≈ X Mbps/viewer"). Each panel builds its rows
-//! (`record_panel::quality_rows`, `stream_panel::quality_rows`); the types are one.
+//! (`recording::logic::panel::quality_rows`, `stream_panel::quality_rows`); the types are one.
 
 use crate::features::preview::logic::Item;
 use crate::features::recording::logic::ShownName;

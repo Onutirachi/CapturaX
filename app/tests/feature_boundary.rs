@@ -106,6 +106,7 @@ const APP_FIELDS: &[&str] = &[
     // The router's own.
     "router",
     "audio",
+    "apps",
     "features",
     "proxy",
     "store",
@@ -119,10 +120,6 @@ const APP_FIELDS: &[&str] = &[
     "process_start",
     "video_started",
     "test_video",
-    "record_devices",
-    "record_audio",
-    "record_quality",
-    "record_apps",
     "stream_rows",
     "tick_at",
     "sources",

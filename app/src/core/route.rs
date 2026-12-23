@@ -150,7 +150,7 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::PreviewAudio(preview_audio::Event::StateShown),
             Msg::Legacy(UserEvent::StateShown),
         ],
-        // Until the recording's and the live's panels move, `App` shows their Audio lists again.
+        // Until the live's panel moves, `App` shows its Audio list again.
         Note::PreviewAudioChanged => vec![Msg::Legacy(UserEvent::PreviewAudioChanged)],
         // What the audio inputs hear of the preview audio's session.
         Note::AudioMonitor(event) => vec![Msg::Inputs(inputs::Event::Monitor(event))],
@@ -172,7 +172,8 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::DeviceSignalLost(device) => vec![Msg::DeviceSource(device_source::Event::RetrySignal(device))],
         // Until the recording and the live move, `App` acts on their held screen's changes.
         Note::HeldScreenChanged(consumer, change) => vec![Msg::Legacy(UserEvent::HeldScreen { consumer, change })],
-        // Until the recording and the live move, `App` makes a pick the panel's source and shows it.
+        // Until the live moves, `App` makes a Stream panel's pick its source, and hands a Record
+        // panel's to the recording with the name the app watcher gives a picked window's app.
         Note::SourcePicked(panel, pick) => vec![Msg::Legacy(UserEvent::SourcePicked(panel, pick))],
         Note::PanelCastChanged(panel) => vec![Msg::Legacy(UserEvent::PanelCastChanged(panel))],
         // Until the live moves, `App` attaches and releases the recording's sources (it answers
@@ -180,7 +181,9 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::RecordingBuilt => vec![Msg::Legacy(UserEvent::RecordingBuilt)],
         Note::RecordingReleasing => vec![Msg::Legacy(UserEvent::RecordingReleasing)],
         Note::RecordingChanged(recording) => vec![Msg::Legacy(UserEvent::RecordingChanged(recording))],
-        Note::EncodersChanged => vec![Msg::Legacy(UserEvent::EncodersChanged)],
+        // Until the live moves, `App` tells the cards both panels' windows.
+        Note::RecordWindowPicked => vec![Msg::Legacy(UserEvent::RecordWindowPicked)],
+        Note::RecordSourceChosen => vec![Msg::SourceTabs(source_tabs::Event::Show)],
         Note::WindowAsked => vec![Msg::Legacy(UserEvent::ShowWindow)],
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
@@ -469,6 +472,18 @@ mod tests {
         assert!(matches!(
             route(Note::PanelCastChanged(Panel::Record)).as_slice(),
             [Msg::Legacy(UserEvent::PanelCastChanged(Panel::Record))]
+        ));
+    }
+
+    #[test]
+    fn the_record_panel_s_choices_reach_the_cards() {
+        assert!(matches!(
+            route(Note::RecordWindowPicked).as_slice(),
+            [Msg::Legacy(UserEvent::RecordWindowPicked)]
+        ));
+        assert!(matches!(
+            route(Note::RecordSourceChosen).as_slice(),
+            [Msg::SourceTabs(source_tabs::Event::Show)]
         ));
     }
 

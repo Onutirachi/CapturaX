@@ -1,8 +1,9 @@
 //! `App`'s side of the Record and Stream panels' source tabs (`crate::features::source_tabs`) until
-//! the recording and the live move (plan steps 9 and 10): the Record panel's lock while recording
-//! (FR-004), what a pick makes the panel's source, the window picked in this run, the Title bar
-//! switches, the panel's portal stream taken by Start or Go live and handed back, and the panels
-//! shown on their Screen or window tab.
+//! the live moves (plan step 10): the Record panel's lock while recording (FR-004), the Stream
+//! panel's picks and Title bar switch, a Record panel's pick handed to the recording with its
+//! window's app name, both panels' windows picked in this run told to the cards, the panel's
+//! portal stream taken by Start or Go live and handed back, and the panels shown on their Screen
+//! or window tab.
 
 use platform::screencast::CastEvent;
 use slint::Global;
@@ -40,10 +41,7 @@ impl App {
             TabsUi::CastPicked(panel) if free(self, panel) => self.handle_now(Event::CastPicked(panel).into()),
             TabsUi::Screen(..) | TabsUi::Window(..) | TabsUi::Choose(_) | TabsUi::CastPicked(_) => {}
             TabsUi::TitleBar(Panel::Record, on) => {
-                if self.recording().is_idle() {
-                    self.store.update(|s| s.recording.title_bar = on);
-                }
-                Record::get(&self.ui.app).set_title_bar(self.store.get().recording.title_bar);
+                self.handle_now(crate::features::recording::Event::TitleBar(on).into());
             }
             // Never locked; a live that runs keeps its session until Apply (FR-006).
             TabsUi::TitleBar(Panel::Stream, on) => {
@@ -68,43 +66,23 @@ impl App {
     /// The windows picked in this run changed: the cards mark them.
     pub(super) fn windows_picked(&mut self) {
         let picked = Picked {
-            record: self.recordings.window,
+            record: self.recording().window,
             live: self.lives.window,
         };
         self.handle_now(Event::WindowsPicked(picked).into());
     }
 
-    /// A pick in a panel's source tab becomes its source.
+    /// A pick in a panel's source tab becomes its source: the Record panel's is the recording's,
+    /// with the name the app watcher gives a picked window's app (FR-018a).
     pub(super) fn source_picked(&mut self, panel: Panel, pick: Pick) {
-        if panel == Panel::Record && !self.recording().is_idle() {
-            return;
-        }
         match (panel, pick) {
-            // A screen: saved as the recording's source (FR-008, FR-014); a window picked before is
-            // dropped.
-            (Panel::Record, Pick::Screen(path)) => {
-                self.drop_record_window();
-                self.store.update(|s| {
-                    s.recording.source = settings::RecordSource::Screen;
-                    s.recording.screen = path;
-                });
-            }
-            // A window: recorded until another choice or the app's end, never saved; the saved
-            // choice becomes the device, so the next run starts on it (FR-014, data-model.md). The
-            // Audio list becomes the window's app alone, unsaved; another window starts again from
-            // its own app (FR-018a).
-            (Panel::Record, Pick::Window { handle, app }) => {
-                let same = self.recordings.window == Some(handle);
-                self.recordings.window = Some(handle);
-                self.windows_picked();
-                self.store
-                    .update(|s| s.recording.source = settings::RecordSource::Device);
-                if !same {
-                    let name = self.running_app_name(&app);
-                    self.recordings.window_audio =
-                        crate::panels::audio::window_audio(&self.store.get().recording, &app, name.as_deref());
-                    self.show_record_audio();
-                }
+            (Panel::Record, pick) => {
+                let name = match &pick {
+                    Pick::Window { app, .. } => self.apps.running_name(app),
+                    Pick::Screen(_) | Pick::Cast => None,
+                };
+                self.handle_now(crate::features::recording::Event::Picked { pick, name }.into());
+                return;
             }
             // The live's: saved, the picked window forgotten; a window is its source until another
             // choice or the app's end, never saved (direct link FR-007).
@@ -112,11 +90,6 @@ impl App {
             (Panel::Stream, Pick::Window { handle, app }) => self.pick_live_window(handle, &app),
             // The panel's portal source: saved as `source = "screen"`, a window picked in this run
             // forgotten.
-            (Panel::Record, Pick::Cast) => {
-                self.drop_record_window();
-                self.store
-                    .update(|s| s.recording.source = settings::RecordSource::Screen);
-            }
             (Panel::Stream, Pick::Cast) => {
                 self.drop_live_window();
                 self.store.update(|s| s.live.source = settings::RecordSource::Screen);

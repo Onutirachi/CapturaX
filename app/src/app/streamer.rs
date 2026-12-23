@@ -360,7 +360,7 @@ impl App {
         self.windows_picked();
         self.store.update(|s| s.live.source = settings::RecordSource::Device);
         if !same {
-            let name = self.running_app_name(app_key);
+            let name = self.apps.running_name(app_key);
             let view = crate::stream_panel::audio_view(&self.store.get(), None);
             self.lives.window_audio = crate::panels::audio::window_audio(&view, app_key, name.as_deref());
             self.show_stream_audio();

@@ -1,7 +1,7 @@
 //! The recording's executor (recording T020; code structure T036): the `Recorder` built from the
 //! plan with the number its events carry, the end of stream, the copies into plain MP4s under way
 //! (FR-028), the encoder probe (research R4), the measurements Start needs, and the footer, the
-//! dock and the bubble shown. Until the stats printer is shared with the live (T037), `App` prints
+//! dock and the bubble shown, and the Record panel ([`super::panel`]). Until the stats printer is shared with the live (T037), `App` prints
 //! the `[record]` line from [`Io::running`].
 
 use std::path::PathBuf;
@@ -13,6 +13,7 @@ use slint::Global as _;
 use super::logic::{Command, Event, Measures, Shown};
 use crate::core::Msg;
 use crate::features::Shared;
+use crate::panels::audio::AudioUi;
 use crate::stats::{RecordClock, RecordPlan};
 use crate::ui::Record;
 
@@ -166,6 +167,28 @@ impl Io {
                     let _ = proxy.send_event(Msg::Recording(Event::Encoders(validated)));
                 });
             }
+            Command::ShowDevices(rows) => super::panel::show_devices(&rows, shared),
+            Command::ListAudio(r) => return vec![super::panel::list_audio(&r, shared)],
+            Command::ShowAudio(rows) => super::panel::show_audio(&rows, shared),
+            Command::ListScreens { windows, portal } => {
+                return vec![super::panel::list_screens(windows, portal, shared)];
+            }
+            Command::ShowQuality(rows) => super::panel::show_quality(&rows, shared),
+            Command::ShowTitleBar(on) => super::panel::show_title_bar(on, shared),
+            Command::MoveShown { from, to } => super::panel::move_shown(from, to, shared),
+            Command::Volume { track, volume } => {
+                if let Some(running) = &self.running {
+                    running.recorder.set_volume(track, f32::from(volume) / 100.0);
+                }
+            }
+            Command::Browse => {
+                let proxy = shared.proxy.clone();
+                shared.apps.browse(shared.window, move |picked| {
+                    let _ = proxy.send_event(Msg::Recording(Event::Audio(AudioUi::Picked(picked))));
+                });
+            }
+            Command::DialogClosed => shared.apps.dialog_closed(),
+            Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
             Command::Exit => {
                 if self.running.is_some() {
                     log::warn!("recording: quit before the file was finished; it keeps what was written");

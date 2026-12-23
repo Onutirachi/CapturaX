@@ -127,8 +127,8 @@ pub struct Facts {
     /// bubbles, and by `App` until the power and the live move).
     pub view: view::logic::Published,
     /// The computer's audio inputs, the preview's input, and the output the event sounds play on
-    /// (preview audio; read by the event sounds, and by `App` until the recording's and the live's
-    /// panels move).
+    /// (preview audio; read by the event sounds and the Record panel's Audio list, and by `App` until
+    /// the live's panel moves).
     pub preview_audio: Arc<preview_audio::logic::Published>,
     /// The devices the recording and the live hold, whether they wait or are missing (device
     /// source; read by `App` until the recording and the live move).
@@ -137,10 +137,11 @@ pub struct Facts {
     /// (screen source; read by `App` until the recording and the live move).
     pub screen_source: screen_source::logic::Holds,
     /// The panels' portal sources: the card's name and size, whether the tab holds an open stream
-    /// (source tabs; read by `App` until the recording's and the live's panels move).
+    /// (source tabs; read by the recording's Quality, and by `App` until the live's panel moves).
     pub source_tabs: source_tabs::logic::Casts,
-    /// Where the recording is, its footer values, whether the app may quit, and the encoder table
-    /// (recording; read by `App` until the live and the Record panel move).
+    /// Where the recording is, its footer values, whether the app may quit, the encoder table, and
+    /// the window picked in this run with its Audio list (recording; read by `App` until the live
+    /// moves).
     pub recording: recording::logic::Published,
     /// A value the router's tests publish and read.
     #[cfg(test)]
@@ -253,8 +254,11 @@ pub enum Note {
     RecordingReleasing,
     /// A recording began, or ended (recording): what shows it outside the Record panel follows.
     RecordingChanged(bool),
-    /// The encoder table changed (recording): Codec shows it again.
-    EncodersChanged,
+    /// The window picked in this run for the recording changed (recording): the cards mark it.
+    RecordWindowPicked,
+    /// The recording's source was chosen in the Record panel (recording): both panels' cards show
+    /// it.
+    RecordSourceChosen,
     /// The window is asked to show (recording: the tray's Record when idle opens the panel).
     WindowAsked,
     /// A note the router's tests send.

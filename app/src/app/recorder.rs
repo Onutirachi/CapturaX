@@ -1,10 +1,10 @@
-//! `App`'s side of the recording (`crate::features::recording`) until the live and the Record
-//! panel move (code structure T036, plan step 10): Start's source, prepared with the device and
-//! screen holds the recording shares with the live (T026, app/src/app/device_source.rs; T040,
+//! `App`'s side of the recording (`crate::features::recording`) until the live moves (code
+//! structure T036, plan step 10): Start's source, prepared with the device and screen holds the
+//! recording shares with the live (T026, app/src/app/device_source.rs; T040,
 //! app/src/app/screen_source.rs), handed to the recording with the settings in effect; the sources
 //! attached to the recorder just built and let go when the recording asks; the Record hotkey; the
-//! window picked in this run with its Audio list; what follows a recording outside the Record
-//! panel; and the `[record]` line, until the stats printer is shared (T037).
+//! Record panel's parts shown again with the Stream panel's; what follows a recording outside the
+//! Record panel; "Starting…"; and the `[record]` line, until the stats printer is shared (T037).
 
 use std::time::Instant;
 
@@ -17,25 +17,17 @@ use crate::features::recording::logic::{self as recording, Event, VideoChoice};
 use crate::stats::{RecordClock, RecordSample};
 use crate::ui::Record;
 
-/// The Record panel's footer buttons (FR-003) and its choices.
+/// The Record panel's footer buttons that need `App` until the live moves (FR-003, FR-015).
 #[derive(Debug, Clone, Copy)]
 pub enum RecordUi {
     Start,
-    Stop,
     /// **View in preview** / **Back to preview** (FR-015).
     View,
-    /// A row of the Devices tab, by its index in the rows last shown (FR-007).
-    Device(usize),
 }
 
-/// What `App` keeps of the recording until the Record panel and the live move: the window picked
-/// in this run with its Audio list, and the recording's audio taps.
+/// What `App` keeps of the recording until the live moves: the recording's audio taps.
 #[derive(Default)]
 pub struct Recordings {
-    /// The window picked on the Windows tab in this run (its `HWND`); never saved (FR-014).
-    pub window: Option<u64>,
-    /// The Audio list while that window is chosen (FR-018a): its app alone at first; never saved.
-    pub window_audio: Option<crate::panels::audio::WindowAudio>,
     /// The recording taps of the Audio list's inputs, with their source number in the plan.
     inputs: Vec<(usize, TapId)>,
 }
@@ -50,27 +42,34 @@ impl App {
     /// (FR-018a).
     pub(super) fn recording_settings(&self) -> settings::Settings {
         let mut settings = self.store.get();
-        settings.recording =
-            crate::panels::audio::audio_in_effect(&settings.recording, self.recordings.window_audio.as_ref());
+        let window_audio = self.recording().window_audio.as_ref();
+        settings.recording = crate::panels::audio::audio_in_effect(&settings.recording, window_audio);
         settings
     }
 
-    /// A screen, a device or the portal's cast chosen: the window picked before is dropped, and
-    /// the saved Audio list shows again (FR-018a).
-    pub(super) fn drop_record_window(&mut self) {
-        self.recordings.window = None;
-        self.windows_picked();
-        if self.recordings.window_audio.take().is_some() {
-            self.show_record_audio();
-        }
+    /// The Record panel's Devices tab (and its Quality) shown again when it changed (recording
+    /// FR-007), with the Stream panel's.
+    pub(super) fn show_record_devices(&mut self) {
+        self.show_stream_devices();
+        self.recording_event(Event::Show(recording::Part::Devices));
+    }
+
+    /// The Record panel's Audio list (and its Quality) shown again when it changed (FR-016), with
+    /// the Stream panel's.
+    pub(super) fn show_record_audio(&mut self) {
+        self.show_stream_audio();
+        self.recording_event(Event::Show(recording::Part::Audio));
+    }
+
+    /// The Record panel's Quality shown again when it changed (FR-023).
+    pub(super) fn show_record_quality(&mut self) {
+        self.recording_event(Event::Show(recording::Part::Quality));
     }
 
     pub(super) fn record_ui(&mut self, ui: RecordUi) {
         match ui {
             RecordUi::Start => self.start_recording(),
-            RecordUi::Stop => self.recording_event(Event::Stop(recording::StopFrom::Button)),
             RecordUi::View => self.toggle_view(crate::services::screens::Consumer::Recording),
-            RecordUi::Device(index) => self.pick_record_device(index),
         }
     }
 
@@ -110,11 +109,12 @@ impl App {
         let portal = settings.recording.source == settings::RecordSource::Screen
             && platform::screencast::ScreenCast::available();
         let screens = platform::capture::screens();
-        let windows = match self.recordings.window {
+        let window = self.recording().window;
+        let windows = match window {
             Some(_) => platform::capture::windows(),
             None => Vec::new(),
         };
-        let choice = recording::video_choice(&settings.recording, &screens, self.recordings.window, &windows, portal);
+        let choice = recording::video_choice(&settings.recording, &screens, window, &windows, portal);
         match choice {
             None => {
                 log::info!("recording: the chosen window is gone");
