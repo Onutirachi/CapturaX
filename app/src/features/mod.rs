@@ -63,7 +63,7 @@ pub struct Shared<'a> {
     /// service the screen source's executor calls.
     pub screens: &'a mut screen_source::ScreenHub,
     /// The apps the panels' Audio lists offer (the app watcher's list, the icons, the executable
-    /// dialog); a service the recording's executor calls, and `App` for the Stream panel.
+    /// dialog); a service the recording's and the live's executors call.
     pub apps: &'a mut crate::services::apps::Apps,
     /// `--stats`: the timed stages are printed too.
     pub stats: bool,

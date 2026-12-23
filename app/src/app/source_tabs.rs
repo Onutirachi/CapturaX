@@ -1,15 +1,13 @@
 //! `App`'s side of the Record and Stream panels' source tabs (`crate::features::source_tabs`) until
-//! the live moves (plan step 10): the Record panel's lock while recording (FR-004), the Stream
-//! panel's picks and Title bar switch, a Record panel's pick handed to the recording with its
-//! window's app name, both panels' windows picked in this run told to the cards, the panel's
-//! portal stream taken by Start or Go live and handed back, and the panels shown on their Screen
-//! or window tab.
+//! the source glue leaves `App` (plan step 10): the Record panel's lock while recording (FR-004),
+//! a pick handed to the recording or the live with its window's app name, the Title bar switches,
+//! both panels' windows picked in this run told to the cards, the panel's portal stream taken by
+//! Start or Go live and handed back, and the panels shown on their Screen or window tab.
 
 use platform::screencast::CastEvent;
 use slint::Global;
 
 use super::App;
-use crate::features::recording::logic::ShownName;
 use crate::features::source_tabs::logic::{Pick, Picked};
 use crate::features::source_tabs::ui::TabsUi;
 use crate::features::source_tabs::{self, Event};
@@ -43,11 +41,8 @@ impl App {
             TabsUi::TitleBar(Panel::Record, on) => {
                 self.handle_now(crate::features::recording::Event::TitleBar(on).into());
             }
-            // Never locked; a live that runs keeps its session until Apply (FR-006).
             TabsUi::TitleBar(Panel::Stream, on) => {
-                self.store.update(|s| s.live.title_bar = on);
-                Stream::get(&self.ui.app).set_title_bar(self.store.get().live.title_bar);
-                self.show_pending();
+                self.handle_now(crate::features::live::Event::TitleBar(on).into());
             }
         }
     }
@@ -58,52 +53,36 @@ impl App {
         self.handle_now(Event::Viewed(view).into());
     }
 
-    /// Shows both panels' cards again (a choice changed).
-    pub(super) fn show_source_cards(&mut self) {
-        self.handle_now(Event::Show.into());
-    }
-
     /// The windows picked in this run changed: the cards mark them.
     pub(super) fn windows_picked(&mut self) {
         let picked = Picked {
             record: self.recording().window,
-            live: self.lives.window,
+            live: self.live().window,
         };
         self.handle_now(Event::WindowsPicked(picked).into());
     }
 
-    /// A pick in a panel's source tab becomes its source: the Record panel's is the recording's,
-    /// with the name the app watcher gives a picked window's app (FR-018a).
+    /// A pick in a panel's source tab becomes its source: the Record panel's the recording's, the
+    /// Stream panel's the live's, with the name the app watcher gives a picked window's app
+    /// (recording FR-018a, direct link FR-009).
     pub(super) fn source_picked(&mut self, panel: Panel, pick: Pick) {
-        match (panel, pick) {
-            (Panel::Record, pick) => {
-                let name = match &pick {
-                    Pick::Window { app, .. } => self.apps.running_name(app),
-                    Pick::Screen(_) | Pick::Cast => None,
-                };
-                self.handle_now(crate::features::recording::Event::Picked { pick, name }.into());
-                return;
-            }
-            // The live's: saved, the picked window forgotten; a window is its source until another
-            // choice or the app's end, never saved (direct link FR-007).
-            (Panel::Stream, Pick::Screen(path)) => self.pick_live_screen(&path),
-            (Panel::Stream, Pick::Window { handle, app }) => self.pick_live_window(handle, &app),
-            // The panel's portal source: saved as `source = "screen"`, a window picked in this run
-            // forgotten.
-            (Panel::Stream, Pick::Cast) => {
-                self.drop_live_window();
-                self.store.update(|s| s.live.source = settings::RecordSource::Screen);
-            }
+        let name = match &pick {
+            Pick::Window { app, .. } => self.apps.running_name(app),
+            Pick::Screen(_) | Pick::Cast => None,
+        };
+        match panel {
+            Panel::Record => self.handle_now(crate::features::recording::Event::Picked { pick, name }.into()),
+            Panel::Stream => self.handle_now(crate::features::live::Event::Picked { pick, name }.into()),
         }
-        self.show_source_cards();
-        self.show_devices(panel);
     }
 
     /// The panel's Devices tab (and its Quality's source) shown again.
     pub(super) fn show_devices(&mut self, panel: Panel) {
         match panel {
             Panel::Record => self.show_record_devices(),
-            Panel::Stream => self.show_stream_devices(),
+            Panel::Stream => self.live_event(crate::features::live::Event::Show(
+                crate::features::live::logic::Part::Devices,
+            )),
         }
     }
 
@@ -133,12 +112,6 @@ impl App {
     /// Whether the panel's tab holds an open stream to take.
     pub(super) fn panel_cast_open(&self, panel: Panel) -> bool {
         self.router.facts().source_tabs.get(panel).open
-    }
-
-    /// The portal source the panel's card shows: its shown name and its own size (0 × 0 when not
-    /// known), for the Quality category (recording FR-023, direct link FR-010).
-    pub(super) fn portal_source(&self, panel: Panel) -> Option<(ShownName, (u32, u32))> {
-        self.router.facts().source_tabs.get(panel).source.clone()
     }
 
     /// Linux, Start with the portal's source and nothing to restore: the Record panel on the tab,

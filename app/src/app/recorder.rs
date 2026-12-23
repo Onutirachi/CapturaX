@@ -52,14 +52,18 @@ impl App {
     /// The Record panel's Devices tab (and its Quality) shown again when it changed (recording
     /// FR-007), with the Stream panel's.
     pub(super) fn show_record_devices(&mut self) {
-        self.show_stream_devices();
+        self.live_event(crate::features::live::Event::Show(
+            crate::features::live::logic::Part::Devices,
+        ));
         self.recording_event(Event::Show(recording::Part::Devices));
     }
 
     /// The Record panel's Audio list (and its Quality) shown again when it changed (FR-016), with
     /// the Stream panel's.
     pub(super) fn show_record_audio(&mut self) {
-        self.show_stream_audio();
+        self.live_event(crate::features::live::Event::Show(
+            crate::features::live::logic::Part::Audio,
+        ));
         self.recording_event(Event::Show(recording::Part::Audio));
     }
 

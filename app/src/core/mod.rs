@@ -263,6 +263,13 @@ pub enum Note {
     /// The recording's source was chosen in the Record panel (recording): both panels' cards show
     /// it.
     RecordSourceChosen,
+    /// The window picked in this run for the live changed (live): the cards mark it.
+    LiveWindowPicked,
+    /// The live's source was chosen in the Stream panel (live): both panels' cards show it.
+    LiveSourceChosen,
+    /// A choice was made in the Stream panel (live): the pending changes follow (until the source
+    /// glue leaves `App`).
+    LiveChoicesChanged,
     /// The window is asked to show (recording and live: the tray's Record or Live when idle opens
     /// the panel).
     WindowAsked,

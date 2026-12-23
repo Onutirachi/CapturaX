@@ -1,7 +1,7 @@
 //! The Audio list both panels show (recording FR-016 to FR-022, direct link FR-009): System, the
 //! sources the user added, the **Add device**, **Add app** and **Choose apps** sheets, the known
 //! apps, a picked window's own list, and their edits. The Stream panel reads the live's list as
-//! recording settings (`stream_panel::audio_view`) so these serve it too. Built without Slint.
+//! recording settings (`live::logic::panel::audio_view`) so these serve it too. Built without Slint.
 
 use platform::apps::{App, AppState};
 use platform::capture::Rgba;
@@ -117,7 +117,7 @@ pub fn source_track(r: &Recording, index: usize) -> u32 {
 }
 
 /// The Audio category's rows of a list read as recording settings (the Record panel's
-/// `recording`, or the live's, `stream_panel::audio_view`), the inputs present now and the known
+/// `recording`, or the live's, `live::logic::panel::audio_view`), the inputs present now and the known
 /// apps ([`known_apps`]). A source shows the name it was added with, also while its input is
 /// absent or its app closed.
 pub fn list_rows(inputs: &[InputChoice], known: &[KnownApp], r: &Recording) -> AudioRows {

@@ -28,6 +28,9 @@
 //! answered by [`Event::Swapped`], and what must follow the sources' release (the pipeline
 //! dropped) waits for `App`'s [`Event::Released`] after [`Note::LiveReleasing`], in the machine's
 //! order.
+//!
+//! The Stream panel's decisions are in [`panel`]: its rows, the window picked in this run and its
+//! Audio list, every choice saved at once.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -40,7 +43,16 @@ use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, RecordError, Reco
 use super::router;
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
 use crate::features::notices::EventNotice;
+use crate::features::recording::logic::AppTarget;
+use crate::features::source_tabs::logic::Pick;
+use crate::panels::DeviceRow;
+use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
+use crate::panels::quality::{QualityRows, QualityUi};
 use crate::services::screens::Consumer;
+
+pub mod panel;
+
+pub use panel::{Listed, Part};
 
 /// A start without the first key chunk served fails at [`START_LIMIT`] with **Try again**
 /// (FR-033); a pipeline built by an Apply that serves none by then ends the live.
@@ -231,6 +243,40 @@ pub enum Event {
     Clean,
     /// The app exits: whatever still runs is stopped in place.
     Exiting,
+    // The Stream panel (direct link FR-003, FR-007 to FR-010; code structure T038).
+    /// `App` asks a part of the panel shown again when it changed (the preview's devices or
+    /// inputs, the panel opened, a recording began or ended).
+    Show(Part),
+    /// The panel's rows are shown again even if unchanged (a toolbar pick, the language).
+    MenusReset,
+    /// The panel's category, opened next time (FR-003).
+    Category(settings::LiveCategory),
+    /// A device picked in the Source category's Devices tab (FR-007), by its row.
+    Device(usize),
+    /// A change in the Audio category (FR-009).
+    Audio(AudioUi),
+    /// A choice in the Quality category (FR-010).
+    Quality(QualityUi),
+    /// The Screens and Windows tabs' Title bar switch (FR-007).
+    TitleBar(bool),
+    /// A pick in the panel's source tab, from `App` with the name the app watcher gives a picked
+    /// window's app.
+    Picked {
+        pick: Pick,
+        name: Option<String>,
+    },
+    /// What Quality needs, listed by the executor (None: Quality does not show).
+    Screens(Option<Listed>),
+    /// The known apps of the list in effect; `stale`: an icon changed since the panel last showed.
+    KnownApps {
+        known: Vec<KnownApp>,
+        stale: bool,
+    },
+    /// A typed or picked executable named (None: not an executable), to exclude or to add.
+    AppResolved {
+        app: Option<AppChoice>,
+        exclude: bool,
+    },
 }
 
 /// What the machine asks for the live; the feature turns each into commands for its executor and
@@ -365,7 +411,7 @@ pub struct Native {
 /// What a live runs with, or would after Apply (data-model.md "Live", `applied`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choices {
-    /// The settings in effect (`stream_panel::live_in_effect`: a picked window's Audio list).
+    /// The settings in effect (`panel::live_in_effect`: a picked window's Audio list).
     pub live: settings::Live,
     pub streamed: Streamed,
     pub native: Native,
@@ -769,6 +815,45 @@ pub enum Command {
     },
     /// At the app's exit: the pipeline, the server and the router openings stopped in place.
     Exit,
+    /// The Devices tab's rows (FR-007).
+    ShowDevices(Vec<DeviceRow>),
+    /// List the known apps of this list in effect, answered with [`Event::KnownApps`].
+    ListAudio(Box<settings::Recording>),
+    /// The Audio category's rows and sheets (FR-009).
+    ShowAudio(AudioRows),
+    /// List what Quality needs while it shows (`windows`: a window is picked; `portal`: the source
+    /// is a screen; `device`: the live's device, whose session is read); answered with
+    /// [`Event::Screens`].
+    ListScreens {
+        windows: bool,
+        portal: bool,
+        device: Option<String>,
+    },
+    /// The Quality category's rows (FR-010).
+    ShowQuality(QualityRows),
+    /// The Title bar switch (FR-007).
+    ShowTitleBar(bool),
+    /// Move a row of the shown Audio list (the callback only tells it).
+    MoveShown {
+        from: usize,
+        to: usize,
+    },
+    /// A source's volume reaches the running live's mix at `index` (FR-009); answered with
+    /// [`Event::VolumeApplied`] when a live pipeline runs.
+    Volume {
+        mixed: Mixed,
+        index: usize,
+        volume: u8,
+    },
+    /// Open the system's dialog for an executable (FR-009, recording FR-017).
+    Browse,
+    /// The dialog closed.
+    DialogClosed,
+    /// Name a typed or picked executable, answered with [`Event::AppResolved`].
+    ResolveApp {
+        text: String,
+        target: AppTarget,
+    },
 }
 
 /// What the footer, the dock and the live bubble show (FR-001, FR-004, FR-038).
@@ -790,6 +875,10 @@ pub enum Edit {
     Display(settings::LiveDisplay),
     /// An opening made or closed: the list kept for the cleanup after a crash (FR-016).
     Openings(router::Event),
+    /// The Stream panel's choices (FR-003, FR-007 to FR-010): the live settings as changed.
+    Live(Box<settings::Live>),
+    /// The apps both panels' Audio lists know, as the Stream panel changed them (FR-009).
+    KnownApps(Vec<settings::KnownApp>),
 }
 
 impl Apply for Edit {
@@ -797,19 +886,25 @@ impl Apply for Edit {
         match self {
             Self::Display(display) => settings.overlay.live = *display,
             Self::Openings(event) => router::record(&mut settings.live.openings, event),
+            Self::Live(live) => settings.live.clone_from(live),
+            Self::KnownApps(apps) => settings.recording.apps.clone_from(apps),
         }
     }
 }
 
 /// What the live publishes: its machine (where it is, its status, the choices applied), the
-/// sources the running mix holds, and whether the app may quit (read by `App` until the Stream
-/// panel and the source glue move).
+/// sources the running mix holds, whether the app may quit, and the window picked in this run
+/// with its Audio list (read by `App` until the source glue moves: Go live's and Apply's source,
+/// the pending changes, the cards).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Published {
     pub machine: Machine,
     pub mixed: Vec<Mixed>,
     /// The live has ended after a quit, or was not running: the app may exit.
     pub quit: bool,
+    /// The window picked in this run (FR-007) and its Audio list (FR-009).
+    pub window: Option<u64>,
+    pub window_audio: Option<WindowAudio>,
 }
 
 /// A live event with what the sleep check measures as it is handled: `platform::uptime` and the
@@ -860,6 +955,8 @@ pub struct Live {
     status_at: Option<Instant>,
     /// The machine asked to quit.
     quit: bool,
+    /// The Stream panel.
+    panel: panel::Panel,
 }
 
 /// The step that waits for `App` to let go of the live's sources first, and what it lets go of:
@@ -1179,7 +1276,40 @@ impl Live {
                 }
                 vec![Out::Do(Command::Exit)]
             }
+            Event::Show(part) => self.panel.show(part, &mut ctx.settings.clone(), ctx.facts),
+            Event::MenusReset => {
+                self.panel.forget();
+                Vec::new()
+            }
+            Event::Category(category) => self.panel.category(category, &mut ctx.settings.clone(), ctx.facts),
+            Event::Screens(listed) => self.panel.screens(listed.as_ref(), ctx.settings, ctx.facts),
+            Event::KnownApps { known, stale } => self.panel.known_apps(&known, stale, ctx.settings, ctx.facts),
+            // A choice: the pending changes follow (FR-006).
+            Event::Device(_)
+            | Event::Audio(_)
+            | Event::Quality(_)
+            | Event::TitleBar(_)
+            | Event::Picked { .. }
+            | Event::AppResolved { .. } => {
+                let mut outs = self.choice(event, ctx);
+                outs.push(Out::Tell(Note::LiveChoicesChanged));
+                outs
+            }
             event => self.machine_event(event, ctx),
+        }
+    }
+
+    /// A choice in the Stream panel, saved at once whatever the live does (FR-006).
+    fn choice(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        let settings = &mut ctx.settings.clone();
+        match event {
+            Event::Device(index) => self.panel.pick_device(index, settings, ctx.facts),
+            Event::Audio(ui) => self.panel.audio(ui, &self.mixed, settings, ctx.facts),
+            Event::Quality(ui) => self.panel.quality(ui, settings, ctx.facts),
+            Event::TitleBar(on) => self.panel.title_bar(on, settings),
+            Event::Picked { pick, name } => self.panel.picked(pick, name.as_deref(), settings, ctx.facts),
+            Event::AppResolved { app, exclude } => self.panel.app_resolved(app.as_ref(), exclude, settings, ctx.facts),
+            _ => Vec::new(),
         }
     }
 
@@ -1243,6 +1373,8 @@ impl Logic for Live {
             machine: self.machine.clone(),
             mixed: self.mixed.clone(),
             quit: self.quit,
+            window: self.panel.window,
+            window_audio: self.panel.window_audio.clone(),
         };
     }
 
@@ -1268,7 +1400,7 @@ pub fn lower_output(running: &capture::Mode, resolution: Option<u32>, fps: Optio
     let source = crate::features::recording::logic::screen_video(
         running.width,
         running.height,
-        crate::stream_panel::whole_fps(running),
+        panel::whole_fps(running),
         record::pipeline::InputMemory::System,
     );
     lower_video(&source, resolution, fps)
@@ -1293,12 +1425,12 @@ pub fn lower_video(source: &SourceVideo, resolution: Option<u32>, fps: Option<u3
 /// at least as tall as the chosen height and at least as fast as the chosen rate (none chosen: the
 /// largest), else its largest.
 pub fn open_mode(modes: &[capture::Mode], resolution: Option<u32>, fps: Option<u32>) -> Option<capture::Mode> {
-    let largest = crate::stream_panel::largest_mode(modes)?;
+    let largest = panel::largest_mode(modes)?;
     let height = resolution.unwrap_or(largest.height);
-    let rate = fps.unwrap_or_else(|| crate::stream_panel::whole_fps(largest));
+    let rate = fps.unwrap_or_else(|| panel::whole_fps(largest));
     modes
         .iter()
-        .filter(|m| m.height >= height && crate::stream_panel::whole_fps(m) >= rate)
+        .filter(|m| m.height >= height && panel::whole_fps(m) >= rate)
         .min_by(|a, b| {
             (a.height, a.width)
                 .cmp(&(b.height, b.width))
@@ -1310,7 +1442,7 @@ pub fn open_mode(modes: &[capture::Mode], resolution: Option<u32>, fps: Option<u
 
 /// The live's audio sources (FR-009), in mix order: System when on (every app but the excluded
 /// ones and those with a source of their own), then the list: inputs and apps. `live` is the
-/// settings in effect (`stream_panel::live_in_effect`: a picked window's list).
+/// settings in effect (`panel::live_in_effect`: a picked window's list).
 pub fn live_sources(live: &settings::Live) -> impl Iterator<Item = Recorded<'_>> {
     live.system
         .then_some(Recorded::System)
@@ -2511,6 +2643,14 @@ mod tests {
                 Out::Do(Command::ClosePanel) => "close-panel",
                 Out::Do(Command::Clean { .. }) => "clean",
                 Out::Do(Command::Exit) => "exit",
+                Out::Do(Command::ListScreens { .. }) => "list-screens",
+                Out::Do(Command::ListAudio(_)) => "list-audio",
+                Out::Do(_) => "panel",
+                Out::Save(Edit::Live(_)) => "save",
+                Out::Save(Edit::KnownApps(_)) => "save-apps",
+                Out::Tell(Note::LiveWindowPicked) => "window-picked",
+                Out::Tell(Note::LiveSourceChosen) => "source-chosen",
+                Out::Tell(Note::LiveChoicesChanged) => "choices",
                 Out::Save(Edit::Display(_)) => "save-display",
                 Out::Save(Edit::Openings(_)) => "save-openings",
                 Out::Tell(Note::LiveStarting) => "starting",
@@ -2884,5 +3024,314 @@ mod tests {
             assert_eq!(bubble_display(bubble_index(display)), display);
         }
         assert_eq!(bubble_display(-1), D::TimeViewers);
+    }
+    // The Stream panel (code structure T038, second commit).
+
+    /// Hands `event` to the feature with `settings`, applying what it saves, as the router does.
+    fn on_panel(live: &mut Live, event: Event, settings: &mut settings::Settings) -> Outs {
+        let facts = Facts::default();
+        let ctx = Ctx {
+            now: Instant::now(),
+            wall: std::time::SystemTime::UNIX_EPOCH,
+            settings,
+            facts: &facts,
+            os: crate::core::Os::Windows,
+        };
+        let input = Input {
+            event,
+            uptime: Duration::ZERO,
+            chunks: 0,
+        };
+        let outs = live.handle(input, &ctx);
+        for out in &outs {
+            if let Out::Save(edit) = out {
+                edit.apply(settings);
+            }
+        }
+        outs
+    }
+
+    fn listed_audio(outs: &Outs) -> Option<&settings::Recording> {
+        outs.iter().find_map(|out| match out {
+            Out::Do(Command::ListAudio(r)) => Some(&**r),
+            _ => None,
+        })
+    }
+
+    fn app_choice(key: &str, name: &str) -> crate::panels::audio::AppChoice {
+        crate::panels::audio::AppChoice {
+            key: key.into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn the_stream_panel_shows_each_part_when_it_changed_and_again_after_a_reset() {
+        let mut live = Live::default();
+        let mut settings = settings::Settings::default();
+        let outs = on_panel(&mut live, Event::Show(Part::Devices), &mut settings);
+        assert_eq!(said(&outs), ["panel", "list-screens"]);
+        assert!(matches!(
+            outs[1],
+            Out::Do(Command::ListScreens {
+                windows: false,
+                portal: false,
+                device: None
+            })
+        ));
+        assert_eq!(
+            said(&on_panel(&mut live, Event::Show(Part::Devices), &mut settings)),
+            ["list-screens"]
+        );
+        assert_eq!(
+            said(&on_panel(&mut live, Event::Show(Part::Audio), &mut settings)),
+            ["list-audio", "list-screens"]
+        );
+        assert_eq!(
+            said(&on_panel(&mut live, Event::Show(Part::Quality), &mut settings)),
+            ["list-screens"]
+        );
+        // Quality not showing: nothing read, nothing shown.
+        assert!(on_panel(&mut live, Event::Screens(None), &mut settings).is_empty());
+        let listed = || Event::Screens(Some(Listed::default()));
+        let outs = on_panel(&mut live, listed(), &mut settings);
+        assert!(
+            matches!(outs.as_slice(), [Out::Do(Command::ShowQuality(rows))] if rows.source == crate::panels::quality::QualitySource::None)
+        );
+        assert!(on_panel(&mut live, listed(), &mut settings).is_empty());
+        let known = || Event::KnownApps {
+            known: Vec::new(),
+            stale: false,
+        };
+        assert!(matches!(
+            on_panel(&mut live, known(), &mut settings).as_slice(),
+            [Out::Do(Command::ShowAudio(_))]
+        ));
+        assert!(on_panel(&mut live, known(), &mut settings).is_empty());
+        let stale = Event::KnownApps {
+            known: Vec::new(),
+            stale: true,
+        };
+        assert_eq!(on_panel(&mut live, stale, &mut settings).len(), 1);
+        // After a reset every part shows again.
+        assert!(on_panel(&mut live, Event::MenusReset, &mut settings).is_empty());
+        assert_eq!(
+            said(&on_panel(&mut live, Event::Show(Part::Devices), &mut settings)),
+            ["panel", "list-screens"]
+        );
+        assert_eq!(on_panel(&mut live, listed(), &mut settings).len(), 1);
+        assert_eq!(on_panel(&mut live, known(), &mut settings).len(), 1);
+    }
+
+    #[test]
+    fn a_window_picked_for_the_live_has_its_own_audio_list_until_another_source_is_chosen() {
+        let mut live = Live::default();
+        let mut settings = settings::Settings::default();
+        settings.live.source = settings::RecordSource::Screen;
+        let pick = Pick::Window {
+            handle: 7,
+            app: "discord".into(),
+        };
+        let picked = |pick: Pick, name: Option<&str>| Event::Picked {
+            pick,
+            name: name.map(str::to_owned),
+        };
+        let outs = on_panel(&mut live, picked(pick.clone(), Some("Discord")), &mut settings);
+        let told = said(&outs);
+        for note in ["window-picked", "source-chosen", "choices"] {
+            assert!(told.contains(&note), "{told:?}");
+        }
+        assert_eq!(told.last(), Some(&"choices"));
+        // The saved choice becomes the device; the list in effect is the window's app alone.
+        assert_eq!(settings.live.source, settings::RecordSource::Device);
+        let window_list = listed_audio(&outs).expect("the Audio list shown again");
+        assert!(!window_list.system);
+        assert_eq!(window_list.sources.len(), 1);
+        assert_eq!(window_list.sources[0].name, "Discord");
+        let mut facts = Facts::default();
+        live.publish(&mut facts);
+        assert_eq!(facts.live.window, Some(7));
+        assert!(facts.live.window_audio.is_some());
+        // An edit goes to the window's list, not to the saved one; the paired input may still join.
+        let outs = on_panel(&mut live, Event::Audio(AudioUi::Remove(0)), &mut settings);
+        assert!(listed_audio(&outs).is_some_and(|r| r.sources.is_empty()));
+        assert!(settings.live.sources.is_empty() && !settings.live.paired_added);
+        // The same window again keeps its list.
+        let outs = on_panel(&mut live, picked(pick, None), &mut settings);
+        assert!(listed_audio(&outs).is_none());
+        // A screen: saved, the window and its list dropped, the saved list shown again.
+        let outs = on_panel(&mut live, picked(Pick::Screen("DISPLAY2".into()), None), &mut settings);
+        assert!(listed_audio(&outs).is_some_and(|r| r.sources.is_empty() && r.system));
+        assert_eq!(settings.live.source, settings::RecordSource::Screen);
+        assert_eq!(settings.live.screen, "DISPLAY2");
+        live.publish(&mut facts);
+        assert_eq!((facts.live.window, facts.live.window_audio.as_ref()), (None, None));
+        // The portal's cast: saved as a screen.
+        settings.live.source = settings::RecordSource::Device;
+        on_panel(&mut live, picked(Pick::Cast, None), &mut settings);
+        assert_eq!(settings.live.source, settings::RecordSource::Screen);
+    }
+
+    #[test]
+    fn during_a_live_every_choice_is_saved_and_a_volume_reaches_the_mix() {
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let mut settings = settings::Settings::default();
+        // Nothing locks (FR-006): the choices are saved, the pending changes follow.
+        let outs = on_panel(&mut live, Event::Audio(AudioUi::System(false)), &mut settings);
+        assert!(!settings.live.system);
+        assert_eq!(said(&outs).last(), Some(&"choices"));
+        on_panel(&mut live, Event::Audio(AudioUi::System(true)), &mut settings);
+        // System is the mix's first source: its volume reaches it, and is saved.
+        let outs = on_panel(&mut live, Event::Audio(AudioUi::SystemVolume(150)), &mut settings);
+        assert!(outs.iter().any(|out| matches!(
+            out,
+            Out::Do(Command::Volume {
+                mixed: Mixed::System,
+                index: 0,
+                volume: 100
+            })
+        )));
+        assert_eq!(settings.live.system_volume, 100);
+        // A source not in the mix waits for Apply.
+        crate::panels::audio::push_input(&mut settings.live.sources, "new", "New");
+        let outs = on_panel(&mut live, Event::Audio(AudioUi::Volume(0, 50)), &mut settings);
+        assert!(!outs.iter().any(|out| matches!(out, Out::Do(Command::Volume { .. }))));
+        assert_eq!(settings.live.sources[0].volume, 50);
+        // A moved row moves in the shown list (the callback only tells it), and is saved.
+        let outs = on_panel(&mut live, Event::Audio(AudioUi::Move(0, 1)), &mut settings);
+        assert!(matches!(outs[0], Out::Do(Command::MoveShown { from: 0, to: 1 })));
+        // The volume applied by the executor reaches the machine.
+        assert!(
+            on_panel(
+                &mut live,
+                Event::VolumeApplied {
+                    mixed: Mixed::System,
+                    volume: 100
+                },
+                &mut settings
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_live_s_typed_and_picked_apps_are_named_by_the_executor_then_added_or_excluded() {
+        let mut live = Live::default();
+        let mut settings = settings::Settings::default();
+        let outs = on_panel(&mut live, Event::Audio(AudioUi::TypedApp("obs".into())), &mut settings);
+        assert!(
+            outs.iter().any(
+                |out| matches!(out, Out::Do(Command::ResolveApp { text, target: AppTarget::Add }) if text == "obs")
+            )
+        );
+        let outs = on_panel(
+            &mut live,
+            Event::Audio(AudioUi::ExcludedApp("discord".into())),
+            &mut settings,
+        );
+        assert!(outs.iter().any(
+            |out| matches!(out, Out::Do(Command::ResolveApp { text, target: AppTarget::Exclude }) if text == "discord")
+        ));
+        assert!(
+            on_panel(&mut live, Event::Audio(AudioUi::Browse), &mut settings)
+                .iter()
+                .any(|out| matches!(out, Out::Do(Command::Browse)))
+        );
+        let picked = Event::Audio(AudioUi::Picked(Some("C:/Apps/obs64.exe".into())));
+        let outs = on_panel(&mut live, picked, &mut settings);
+        assert!(matches!(outs[0], Out::Do(Command::DialogClosed)));
+        assert!(matches!(
+            &outs[1],
+            Out::Do(Command::ResolveApp {
+                target: AppTarget::Sheet,
+                ..
+            })
+        ));
+        let resolved = Event::AppResolved {
+            app: Some(app_choice("obs", "OBS")),
+            exclude: false,
+        };
+        let outs = on_panel(&mut live, resolved, &mut settings);
+        assert!(settings.live.sources.iter().any(|s| s.id == "obs"));
+        assert!(!said(&outs).contains(&"save-apps"));
+        // The list edited by the user: the paired input does not join by itself after.
+        assert!(settings.live.paired_added);
+        let excluded = Event::AppResolved {
+            app: Some(app_choice("discord", "Discord")),
+            exclude: true,
+        };
+        let outs = on_panel(&mut live, excluded, &mut settings);
+        assert_eq!(settings.live.exclude, ["discord"]);
+        assert!(settings.recording.exclude.is_empty());
+        // The known apps are one list for both panels.
+        assert!(said(&outs).contains(&"save-apps"));
+        assert!(settings.recording.apps.iter().any(|a| a.key == "discord"));
+        // Not an executable: nothing changes, the list shows again.
+        let before = settings.clone();
+        let none = Event::AppResolved {
+            app: None,
+            exclude: false,
+        };
+        assert!(listed_audio(&on_panel(&mut live, none, &mut settings)).is_some());
+        assert_eq!(settings, before);
+    }
+
+    #[test]
+    fn the_live_s_quality_title_bar_and_category_are_saved() {
+        let mut live = Live::default();
+        let mut settings = settings::Settings::default();
+        // Without rows shown, a choice does nothing.
+        assert_eq!(
+            said(&on_panel(
+                &mut live,
+                Event::Quality(QualityUi::Auto(false)),
+                &mut settings
+            )),
+            ["choices"]
+        );
+        on_panel(&mut live, Event::Screens(Some(Listed::default())), &mut settings);
+        // Off: the field starts from the automatic value of 1080p60.
+        let outs = on_panel(&mut live, Event::Quality(QualityUi::Auto(false)), &mut settings);
+        let auto = record::bitrate::live_auto_kbps(1080, 60).div_ceil(1000).clamp(1, 50);
+        assert_eq!(settings.live.bitrate, Some(auto));
+        assert_eq!(said(&outs), ["save", "list-screens", "choices"]);
+        // The Record panel's own choices do nothing, and the rows stay.
+        on_panel(&mut live, Event::Screens(Some(Listed::default())), &mut settings);
+        assert_eq!(
+            said(&on_panel(&mut live, Event::Quality(QualityUi::Codec(1)), &mut settings)),
+            ["choices"]
+        );
+        on_panel(&mut live, Event::Quality(QualityUi::Mbps("80".into())), &mut settings);
+        assert_eq!(settings.live.bitrate, Some(50));
+        let outs = on_panel(&mut live, Event::TitleBar(true), &mut settings);
+        assert!(settings.live.title_bar);
+        assert_eq!(said(&outs), ["save", "panel", "choices"]);
+        let outs = on_panel(
+            &mut live,
+            Event::Category(settings::LiveCategory::Quality),
+            &mut settings,
+        );
+        assert_eq!(settings.live.category, settings::LiveCategory::Quality);
+        assert_eq!(said(&outs), ["save", "list-screens"]);
+        // A device row not shown: nothing but the pending changes.
+        assert_eq!(said(&on_panel(&mut live, Event::Device(3), &mut settings)), ["choices"]);
+    }
+
+    #[test]
+    fn the_live_s_panel_edits_apply_to_the_settings() {
+        let mut settings = settings::Settings::default();
+        let live = settings::Live {
+            device: "v4l2:1".into(),
+            ..settings::Live::default()
+        };
+        Edit::Live(Box::new(live)).apply(&mut settings);
+        assert_eq!(settings.live.device, "v4l2:1");
+        let apps = vec![settings::KnownApp {
+            key: "obs".into(),
+            name: "OBS".into(),
+        }];
+        Edit::KnownApps(apps.clone()).apply(&mut settings);
+        assert_eq!(settings.recording.apps, apps);
     }
 }

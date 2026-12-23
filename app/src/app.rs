@@ -24,7 +24,7 @@ use crate::features::preview::{self, logic::PreviewState};
 use crate::features::recording::logic::{self as recording, Recorded};
 use crate::features::window::{self, logic::Action, logic::Showing};
 use crate::features::{backdrop, bubbles, preview_audio, view};
-use crate::panels::{self, Panel};
+use crate::panels::Panel;
 use crate::present_log::{self, Event as LogEvent};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::services::screens::Consumer as ScreenConsumer;
@@ -35,14 +35,13 @@ use settings::AudioSourceKind;
 
 use streamer::StreamingRow;
 
-mod access;
+pub(crate) mod access;
 mod apps;
 mod device_source;
 pub(crate) mod recorder;
 mod screen_source;
 mod source_tabs;
-mod stream_rows;
-mod streamer;
+pub(crate) mod streamer;
 use features::source_tabs::ui::TabsUi;
 use recorder::RecordUi;
 use streamer::StreamUi;
@@ -134,9 +133,12 @@ pub enum UserEvent {
     RecordingReleasing,
     /// A recording began or ended: what shows it outside the Record panel follows.
     RecordingChanged(bool),
-    /// The window picked in this run for the recording changed: the cards mark both panels'
-    /// windows (until the live moves).
-    RecordWindowPicked,
+    /// The window picked in this run for the recording or the live changed: the cards mark both
+    /// panels' windows (until the source glue leaves `App`).
+    WindowsPicked,
+    /// A choice was made in the Stream panel: the pending changes follow (until the source glue
+    /// leaves `App`).
+    LiveChoicesChanged,
     /// The Stream panel's Go live and Stop (direct link FR-004).
     StreamUi(StreamUi),
     /// The live's port was bound, or refused: Access gathers, or shows it closed (until Access
@@ -193,8 +195,6 @@ pub enum UserEvent {
 #[derive(Debug, Clone)]
 pub enum SettingChange {
     Presentation(settings::Presentation),
-    /// The Stream panel's category, opened next time (direct link FR-003).
-    LiveCategory(settings::LiveCategory),
     /// The Streaming category's Port, 1024–65535 (direct link FR-030).
     StreamingPort(u16),
     /// The Streaming category's UPnP switch (direct link FR-030).
@@ -223,8 +223,6 @@ pub struct App {
     video_started: bool,
     /// The test video's session and the precise timers that pace it.
     test_video: Option<(capture::Session, platform::TimerGuard)>,
-    /// The Stream panel's rows last shown (direct link T031–T033).
-    stream_rows: stream_rows::StreamRows,
     /// The next tick.
     tick_at: Instant,
     /// The capture sessions, shared by the preview, the recording and the live (recording research
@@ -290,8 +288,6 @@ impl App {
             })
         });
         features::source_tabs::ui::init(&Record::get(&ui.app), &Stream::get(&ui.app), &store.get());
-        let on = send.clone();
-        bind_stream(&ui, &store, on);
         bind_prefs(&ui, &store, send);
         let settings = store.get();
         appearance::ui::bind(&ui.app, &sender, &settings);
@@ -333,7 +329,6 @@ impl App {
             inbox,
             video_started: false,
             test_video: None,
-            stream_rows: stream_rows::StreamRows::default(),
             tick_at: Instant::now(),
             screens: crate::services::screens::Hub::new(features::screen_source::io::ScreenSessions::new(
                 sender.clone(),
@@ -412,8 +407,8 @@ impl App {
     fn reset_menus(&mut self) {
         self.handle_now(preview_audio::Event::MenusReset.into());
         self.handle_now(recording::Event::MenusReset.into());
-        self.stream_rows = stream_rows::StreamRows::default();
-        self.show_stream_audio();
+        self.live_event(features::live::Event::MenusReset);
+        self.live_event(features::live::Event::Show(features::live::logic::Part::Audio));
         self.preview_changed();
     }
 
@@ -822,98 +817,6 @@ fn bind_prefs(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone
     });
 }
 
-/// The Stream panel's state (direct link FR-003): the last category used, Source the first time,
-/// its changes saved. Opening the panel opens no device or capture.
-fn bind_stream(ui: &Ui, store: &settings::Store, send: impl Fn(UserEvent) + Clone + 'static) {
-    let stream = ui.app.global::<Stream>();
-    stream.set_category(match store.get().live.category {
-        settings::LiveCategory::Source => StreamCategory::Source,
-        settings::LiveCategory::Audio => StreamCategory::Audio,
-        settings::LiveCategory::Quality => StreamCategory::Quality,
-        settings::LiveCategory::Access => StreamCategory::Access,
-    });
-    let on = send.clone();
-    stream.on_category_changed(move |category| {
-        let category = match category {
-            StreamCategory::Source => settings::LiveCategory::Source,
-            StreamCategory::Audio => settings::LiveCategory::Audio,
-            StreamCategory::Quality => settings::LiveCategory::Quality,
-            StreamCategory::Access => settings::LiveCategory::Access,
-        };
-        on(UserEvent::Setting(SettingChange::LiveCategory(category)));
-    });
-    let on = send.clone();
-    stream.on_go_live(move |popover| {
-        use crate::features::live::logic::GoFrom;
-        let from = if popover { GoFrom::Popover } else { GoFrom::Panel };
-        on(UserEvent::StreamUi(StreamUi::GoLive(from)));
-    });
-    let on = send.clone();
-    stream.on_stop(move |popover| {
-        use crate::features::live::logic::StopFrom;
-        let from = if popover { StopFrom::Popover } else { StopFrom::Button };
-        on(UserEvent::StreamUi(StreamUi::Stop(from)));
-    });
-    let on = send.clone();
-    stream.on_apply(move || on(UserEvent::StreamUi(StreamUi::Apply)));
-    let on = send.clone();
-    stream.on_view(move || on(UserEvent::StreamUi(StreamUi::View)));
-    let on = send.clone();
-    stream.on_device_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::StreamUi(StreamUi::Device(index)));
-        }
-    });
-    // Access (direct link T035): shown or hidden, a path picked, Copy and the card's button. The
-    // panel opening or closing also starts or stops the Source category's cards (T047).
-    let cards = UserEvent::SourceTabs;
-    let on = send.clone();
-    stream.on_view_changed(move || {
-        on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Shown)));
-        on(cards(TabsUi::ViewChanged));
-    });
-    let on = send.clone();
-    stream.on_source_view_changed(move || on(cards(TabsUi::ViewChanged)));
-    let on = send.clone();
-    stream.on_link_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Path(index))));
-        }
-    });
-    let on = send.clone();
-    stream.on_copy_link(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Copy))));
-    let on = send.clone();
-    stream.on_popover_opened(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Popover))));
-    let on = send.clone();
-    stream.on_viewer_limit_picked(move |index| {
-        if let Ok(index) = usize::try_from(index) {
-            on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::ViewerLimit(
-                index,
-            ))));
-        }
-    });
-    let limit = store.get().live.viewer_limit;
-    let chosen = settings::LIVE_VIEWER_LIMITS.iter().position(|&l| l == limit);
-    stream.set_viewer_limit(chosen.unwrap_or(0) as i32);
-    let on = send.clone();
-    stream.on_password_edited(move |text| {
-        on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Password(
-            text.into(),
-        ))));
-    });
-    stream.set_password(store.get().live.password.into());
-    let on = send.clone();
-    stream.on_link_settings(move || on(UserEvent::StreamUi(StreamUi::Access(access::AccessUi::Settings))));
-    panels::ui::bind_shared!(
-        Stream,
-        &ui.app,
-        send,
-        audio: |ui| UserEvent::StreamUi(StreamUi::Audio(ui)),
-        quality: |ui| UserEvent::StreamUi(StreamUi::Quality(ui)),
-        tabs: UserEvent::SourceTabs,
-    );
-}
-
 impl App {
     /// Queues `msg` and drains the queue.
     fn dispatch(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {
@@ -1067,11 +970,6 @@ impl App {
                     self.store.update(|s| s.preview.presentation = presentation);
                     self.inbox.set_presentation(presentation);
                 }
-                SettingChange::LiveCategory(category) => {
-                    self.store.update(|s| s.live.category = category);
-                    self.show_stream_quality();
-                    self.access_ui(access::AccessUi::Shown);
-                }
             },
             UserEvent::ShowWindow | UserEvent::Tray(TrayEvent::Open) => self.show_window(event_loop),
             // A recording is finished first (recording T020).
@@ -1094,7 +992,8 @@ impl App {
             UserEvent::RecordingBuilt => self.attach_sources(),
             UserEvent::RecordingReleasing => self.recording_releasing(),
             UserEvent::RecordingChanged(recording) => self.recording_changed(recording),
-            UserEvent::RecordWindowPicked => self.windows_picked(),
+            UserEvent::WindowsPicked => self.windows_picked(),
+            UserEvent::LiveChoicesChanged => self.show_pending(),
             UserEvent::StreamUi(ui) => self.stream_ui(ui),
             UserEvent::LiveBound(bound) => self.live_bound(bound),
             UserEvent::LiveBuilt => self.attach_live_sources(),
@@ -1126,7 +1025,9 @@ impl App {
             }
             // The preview audio heard it first (FR-018); the screens-on rule reads what shows.
             UserEvent::StateShown => self.update_power(),
-            UserEvent::PreviewAudioChanged => self.show_stream_audio(),
+            UserEvent::PreviewAudioChanged => {
+                self.live_event(features::live::Event::Show(features::live::logic::Part::Audio));
+            }
             UserEvent::PreviewJoined { number, seen } => self.joined(number, seen),
             // The bubbles heard it first and wait for the video's fade-in (preview extras FR-017).
             UserEvent::PreviewState => self.show_preview_state(),

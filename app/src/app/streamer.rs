@@ -1,10 +1,11 @@
-//! `App`'s side of the live (`crate::features::live`) until the source glue, the Stream panel and
-//! Access leave it (code structure T038): the Stream panel's footer buttons, Go live's and an
-//! Apply's source, prepared with the device and screen holds the live shares with the recording
-//! (direct link T030, T046; app/src/app/device_source.rs, app/src/app/screen_source.rs) and handed
-//! to the live with the choices it was prepared with; the sources attached to the pipeline just
-//! built, their feeding stopped for an Apply and let go when the live asks; the pending changes;
-//! "Starting…" and the port's lock; and what follows the live's footer outside the Stream panel.
+//! `App`'s side of the live (`crate::features::live`) until the source glue and Access leave it
+//! (code structure T038, T039): the Stream panel's Go live, Apply and **View in preview**, Go
+//! live's and an Apply's source, prepared with the device and screen holds the live shares with
+//! the recording (direct link T030, T046; app/src/app/device_source.rs,
+//! app/src/app/screen_source.rs) and handed to the live with the choices it was prepared with;
+//! the sources attached to the pipeline just built, their feeding stopped for an Apply and let go
+//! when the live asks; the pending changes; "Starting…" and the port's lock; what follows the live's footer outside the Stream panel; and
+//! Escape over the panel's sheet.
 //!
 //! The sources attach through the live's source-attach hook ([`App::attach_live_sources`]): the
 //! device's or the screen's tap, and the `Input` sources of `live.sources` through the inputs
@@ -21,7 +22,7 @@ use crate::features::inputs::TapId;
 use crate::features::live::logic::{self as live, Event, GoFrom, Release};
 use crate::features::recording::logic::{self as recording, VideoChoice};
 use crate::services::screens::Consumer as ScreenConsumer;
-use crate::ui::{Category, Prefs, Stream};
+use crate::ui::{Category, Prefs, RecordSheet, Stream};
 
 /// A Streaming row the settings open lit (FR-013, FR-033): its `Prefs.streaming-flag`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,26 +31,20 @@ pub enum StreamingRow {
     PublicAddress = 1,
 }
 
-/// The Stream panel's footer buttons (FR-004), also in the dock's popover (FR-002).
+/// The Stream panel's buttons that need `App` until the source glue leaves it (FR-004, also in the
+/// dock's popover, FR-002), and the Access category until it moves (T039).
 #[derive(Debug, Clone)]
 pub enum StreamUi {
     GoLive(GoFrom),
-    Stop(live::StopFrom),
     /// The footer's **Apply** (FR-006).
     Apply,
     /// The footer's **View in preview** / **Back to preview** (FR-004).
     View,
-    /// A device picked in the Source category's Devices tab (FR-007).
-    Device(usize),
-    /// A change in the Audio category (FR-009).
-    Audio(crate::panels::audio::AudioUi),
-    /// A choice in the Quality category (FR-010).
-    Quality(crate::panels::quality::QualityUi),
     /// A change in the Access category (FR-012).
     Access(super::access::AccessUi),
 }
 
-/// What `App` keeps of the live until the source glue and the Stream panel move.
+/// What `App` keeps of the live until the source glue moves.
 #[derive(Default)]
 pub struct Lives {
     /// The output below the source's, when the Quality asks for one (FR-010).
@@ -58,12 +53,6 @@ pub struct Lives {
     shown_pending: live::Pending,
     /// **View in preview** showed the live when an Apply began: it shows the new source.
     viewed: bool,
-    /// The window picked for the live in this run, never saved (FR-007, recording FR-014); set
-    /// by the Source category's Windows tab.
-    pub(super) window: Option<u64>,
-    /// The Audio list while that window is picked (FR-009, recording FR-018a): its app alone at
-    /// first; never saved.
-    pub(super) window_audio: Option<crate::panels::audio::WindowAudio>,
     /// Where the last Go live was asked: a start that waits for its source comes back with it.
     pub(super) from: GoFrom,
     /// The live's taps of the Audio list's sources (inputs, System, apps), with their index in
@@ -97,12 +86,8 @@ impl App {
     pub(super) fn stream_ui(&mut self, ui: StreamUi) {
         match ui {
             StreamUi::GoLive(from) => self.go_live(from),
-            StreamUi::Stop(from) => self.live_event(Event::Stop(from)),
             StreamUi::Apply => self.apply_live(),
             StreamUi::View => self.toggle_view(ScreenConsumer::Live),
-            StreamUi::Device(index) => self.pick_stream_device(index),
-            StreamUi::Audio(ui) => self.stream_audio_ui(ui),
-            StreamUi::Quality(ui) => self.stream_quality_ui(ui),
             StreamUi::Access(ui) => self.access_ui(ui),
         }
         self.show_pending();
@@ -171,8 +156,8 @@ impl App {
     }
 
     /// The panel's orange dots and the footer's **Apply** (FR-006), set when they changed. Called
-    /// after each choice, and each second during a live for what changes by itself (the preview's
-    /// input joining the Audio list, a portal pick's new token).
+    /// after each choice (`LiveChoicesChanged`), and each second during a live for what changes by
+    /// itself (the preview's input joining the Audio list, a portal pick's new token).
     pub(super) fn show_pending(&mut self) {
         let pending = if self.live().machine.is_live() {
             self.live_pending()
@@ -204,7 +189,7 @@ impl App {
             .or_else(|| self.live_device_native())
             .unwrap_or(live::Native { height: 0, fps: 0 });
         live::Choices {
-            streamed: live::Streamed::chosen(&live, self.lives.window, preview, portal),
+            streamed: live::Streamed::chosen(&live, self.live().window, preview, portal),
             native,
             live,
         }
@@ -214,7 +199,7 @@ impl App {
     /// a screen that is unplugged (its last frame went with the old pipeline).
     fn live_source_available(&self) -> bool {
         let settings = self.store.get();
-        if self.lives.window.is_none()
+        if self.live().window.is_none()
             && settings.live.source == settings::RecordSource::Screen
             && self.screen_missing(ScreenConsumer::Live)
             && self.live().machine.streams_screen(&settings.live.screen)
@@ -300,11 +285,12 @@ impl App {
         let settings = self.store.get();
         let portal =
             settings.live.source == settings::RecordSource::Screen && platform::screencast::ScreenCast::available();
-        let windows = match self.lives.window {
+        let window = self.live().window;
+        let windows = match window {
             Some(_) => platform::capture::windows(),
             None => Vec::new(),
         };
-        recording::video_choice(&settings.live, screens, self.lives.window, &windows, portal)
+        recording::video_choice(&settings.live, screens, window, &windows, portal)
     }
 
     /// A screen, window or cast for the live, through the screen hub; once ready, the output
@@ -327,46 +313,10 @@ impl App {
         prepared
     }
 
-    /// A screen picked in the Source category's Screens tab (FR-007): saved as the live's
-    /// source, the picked window forgotten.
-    pub(super) fn pick_live_screen(&mut self, path: &str) {
-        self.drop_live_window();
-        self.store.update(|s| {
-            s.live.source = settings::RecordSource::Screen;
-            s.live.screen = path.to_owned();
-        });
-    }
-
-    /// A window picked in the Windows tab: the live's source for this run, never saved; the saved
-    /// choice becomes the device, so the next run starts on it (FR-007, as recording FR-014). The
-    /// Audio list becomes the window's app alone, unsaved; another window starts again from its
-    /// own app (FR-009, recording FR-018a).
-    pub(super) fn pick_live_window(&mut self, handle: u64, app_key: &str) {
-        let same = self.lives.window == Some(handle);
-        self.lives.window = Some(handle);
-        self.windows_picked();
-        self.store.update(|s| s.live.source = settings::RecordSource::Device);
-        if !same {
-            let name = self.apps.running_name(app_key);
-            let view = crate::stream_panel::audio_view(&self.store.get(), None);
-            self.lives.window_audio = crate::panels::audio::window_audio(&view, app_key, name.as_deref());
-            self.show_stream_audio();
-        }
-    }
-
-    /// A screen, a device or the portal's cast chosen: the window picked before is dropped, and
-    /// the saved Audio list shows again (FR-009, recording FR-018a).
-    pub(super) fn drop_live_window(&mut self) {
-        self.lives.window = None;
-        self.windows_picked();
-        if self.lives.window_audio.take().is_some() {
-            self.show_stream_audio();
-        }
-    }
-
     /// The live settings with the Audio list in effect: while a window is picked, its own list.
     pub(super) fn live_settings(&self) -> settings::Live {
-        crate::stream_panel::live_in_effect(&self.store.get().live, self.lives.window_audio.as_ref())
+        let window_audio = self.live().window_audio.as_ref();
+        live::panel::live_in_effect(&self.store.get().live, window_audio)
     }
 
     /// The pages show "Window minimized" over the last frame, or the live again (FR-007).
@@ -482,6 +432,18 @@ impl App {
             prefs.set_streaming_port_locked(locked);
             self.request_redraw();
         }
+    }
+
+    /// Escape over a sheet of the Audio category closes the sheet, not the panel. True when it
+    /// did.
+    pub(super) fn close_stream_sheet(&mut self) -> bool {
+        let stream = Stream::get(&self.ui.app);
+        if !self.ui.app.get_stream_open() || stream.get_sheet() == RecordSheet::None {
+            return false;
+        }
+        stream.set_sheet(RecordSheet::None);
+        self.request_redraw();
+        true
     }
 
     /// At the app's start: the openings an earlier run left (a crash during a live) are closed

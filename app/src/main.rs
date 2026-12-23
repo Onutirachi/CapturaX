@@ -16,7 +16,6 @@ mod render;
 mod services;
 mod shadows;
 mod stats;
-mod stream_panel;
 mod ui;
 
 use std::time::{Duration, Instant};

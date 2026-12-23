@@ -1,6 +1,6 @@
 //! The Stream panel's Access category (direct link T035, FR-012 to FR-014): what is found about
 //! the PC gathered when Access shows, at Go live and every 30 s during a live, the **Link** row
-//! built from it (app/src/stream_panel.rs), the choice saved as `live.link`, Copy and the card's
+//! built from it ([`link_row`]), the choice saved as `live.link`, Copy and the card's
 //! **Settings**; the **Viewer limit** (FR-017) and the **Password** (FR-018).
 //!
 //! The router is asked first (UPnP, T056): when Access shows before a live, by a check that opens
@@ -12,14 +12,13 @@
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use ::live::links::{Card, CardAction, Found, Mapping, RouterFound};
+use ::live::links::{Card, CardAction, Found, Mapping, Path, RouterFound, Tag, links};
 use settings::LiveLink;
 use slint::{Global, ModelRc, SharedString, VecModel};
 
 use super::streamer::StreamingRow;
 use super::{App, UserEvent};
 use crate::features::live::router;
-use crate::stream_panel::{LinkRow, link_row, picked_link};
 use crate::ui::{Stream, StreamCategory};
 
 /// How often a live gathers again (FR-013, research R12).
@@ -377,5 +376,198 @@ impl App {
             self.access.next = Some(now + REGATHER);
             self.gather_access(false);
         }
+    }
+}
+
+/// The Access category's **Link** row (FR-012 to FR-014): the segmented control's paths, the
+/// chosen one, the field's link and its tag, card and Copy. The tag and the card are codes the
+/// panel turns into its texts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkRow {
+    /// The paths the control offers, in its order: IPv4, IPv6 when the PC has one, Local network.
+    pub paths: Vec<LiveLink>,
+    /// The chosen path's index in `paths`.
+    pub current: usize,
+    /// `http://<address>:<port>`; empty while the address is unknown ("IPv4 unknown").
+    pub url: String,
+    pub tag: LinkTag,
+    pub card: Option<Card>,
+    pub copy: bool,
+    /// The address is not known yet: a check may still find it.
+    pub unknown: bool,
+}
+
+/// The tag beside the field, as the panel shows it (FR-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTag {
+    None = 0,
+    Upnp = 1,
+    Cgnat = 2,
+    PortClosed = 3,
+    /// The amber one: the address is known (STUN), the port may need forwarding.
+    NoUpnpKnown = 4,
+    /// The red one: the address is unknown.
+    NoUpnp = 5,
+}
+
+/// The **Link** row from what was found and `live.link`. A saved path that is not offered (IPv6
+/// without a global address) shows IPv4. While the IPv4 address is still unknown and its lookup has
+/// not answered (`unanswered`: under way, or not made yet), the field shows no tag and no card: the
+/// answer decides them.
+pub fn link_row(found: &Found, chosen: LiveLink, unanswered: bool) -> LinkRow {
+    let links = links(found);
+    let paths: Vec<LiveLink> = links
+        .iter()
+        .flatten()
+        .map(|link| match link.path {
+            Path::Ipv4 => LiveLink::Ipv4,
+            Path::Ipv6 => LiveLink::Ipv6,
+            Path::Local => LiveLink::Local,
+        })
+        .collect();
+    let current = paths.iter().position(|path| *path == chosen).unwrap_or(0);
+    let Some(link) = links.into_iter().flatten().nth(current) else {
+        return LinkRow {
+            paths,
+            current,
+            url: String::new(),
+            tag: LinkTag::None,
+            card: None,
+            copy: false,
+            unknown: false,
+        };
+    };
+    let url = link.url().unwrap_or_default();
+    let pending = unanswered && url.is_empty() && link.path == Path::Ipv4;
+    let tag = match link.tag {
+        _ if pending => LinkTag::None,
+        None => LinkTag::None,
+        Some(Tag::Upnp) => LinkTag::Upnp,
+        Some(Tag::Cgnat) => LinkTag::Cgnat,
+        Some(Tag::PortClosed) => LinkTag::PortClosed,
+        Some(Tag::NoUpnp { known: true }) => LinkTag::NoUpnpKnown,
+        Some(Tag::NoUpnp { known: false }) => LinkTag::NoUpnp,
+    };
+    LinkRow {
+        paths,
+        current,
+        url,
+        tag,
+        card: link.card.filter(|_| !pending),
+        copy: link.copy,
+        unknown: pending,
+    }
+}
+
+/// The path at `index` of the row's control, to save as `live.link`.
+pub fn picked_link(row: &LinkRow, index: usize) -> Option<LiveLink> {
+    row.paths.get(index).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found() -> Found {
+        Found {
+            upnp_enabled: true,
+            port: 8787,
+            local_ipv4: Some("192.168.0.10".parse().unwrap()),
+            ..Found::default()
+        }
+    }
+
+    #[test]
+    fn link_row_shows_the_stun_address_with_the_amber_tag() {
+        let found = Found {
+            stun: Some("203.0.113.7".parse().unwrap()),
+            ..found()
+        };
+        let row = link_row(&found, LiveLink::Ipv4, false);
+        assert_eq!(row.paths, vec![LiveLink::Ipv4, LiveLink::Local]);
+        assert_eq!(row.current, 0);
+        assert_eq!(row.url, "http://203.0.113.7:8787");
+        assert_eq!(row.tag, LinkTag::NoUpnpKnown);
+        assert_eq!(row.card, None);
+        assert!(row.copy);
+    }
+
+    #[test]
+    fn link_row_without_an_address_is_unknown_with_its_card() {
+        let row = link_row(&found(), LiveLink::Ipv4, false);
+        assert_eq!(row.url, "");
+        assert_eq!(row.tag, LinkTag::NoUpnp);
+        assert_eq!(row.card, Some(Card::NoUpnp));
+        assert!(!row.copy && !row.unknown);
+    }
+
+    #[test]
+    fn link_row_waits_for_the_lookup_before_its_tag_and_card() {
+        let row = link_row(&found(), LiveLink::Ipv4, true);
+        assert_eq!(row.url, "");
+        assert_eq!(row.tag, LinkTag::None);
+        assert_eq!(row.card, None);
+        assert!(!row.copy && row.unknown);
+        // A known address keeps its state while a new lookup runs.
+        let held = Found {
+            port_held_elsewhere: true,
+            stun: Some("203.0.113.7".parse().unwrap()),
+            ..found()
+        };
+        let row = link_row(&held, LiveLink::Ipv4, true);
+        assert_eq!(row.tag, LinkTag::PortClosed);
+        assert_eq!(row.card, Some(Card::PortClosed));
+        assert!(!row.unknown);
+        // Only the IPv4 address is looked up.
+        let offline = Found {
+            local_ipv4: None,
+            ..Found::default()
+        };
+        let row = link_row(&offline, LiveLink::Local, true);
+        assert!(!row.copy && !row.unknown);
+    }
+
+    #[test]
+    fn link_row_public_address_has_no_tag() {
+        let found = Found {
+            public_address: Some("me.example.org".into()),
+            ..found()
+        };
+        let row = link_row(&found, LiveLink::Ipv4, true);
+        assert_eq!(row.url, "http://me.example.org:8787");
+        assert_eq!(row.tag, LinkTag::None);
+        assert!(row.copy);
+    }
+
+    #[test]
+    fn link_row_local_network_and_a_missing_ipv6() {
+        let row = link_row(&found(), LiveLink::Local, false);
+        assert_eq!(row.current, 1);
+        assert_eq!(row.url, "http://192.168.0.10:8787");
+        assert_eq!(row.tag, LinkTag::None);
+        assert!(row.copy);
+        // IPv6 saved but not offered: IPv4 shows.
+        assert_eq!(link_row(&found(), LiveLink::Ipv6, false).current, 0);
+        let with_ipv6 = Found {
+            global_ipv6: Some("2001:db8::1".parse().unwrap()),
+            ..found()
+        };
+        let row = link_row(&with_ipv6, LiveLink::Ipv6, false);
+        assert_eq!(row.paths, vec![LiveLink::Ipv4, LiveLink::Ipv6, LiveLink::Local]);
+        assert_eq!(row.url, "http://[2001:db8::1]:8787");
+        assert_eq!(picked_link(&row, 2), Some(LiveLink::Local));
+        assert_eq!(picked_link(&row, 3), None);
+    }
+
+    #[test]
+    fn link_row_upnp_off_hides_the_tag() {
+        let found = Found {
+            upnp_enabled: false,
+            stun: Some("203.0.113.7".parse().unwrap()),
+            ..found()
+        };
+        let row = link_row(&found, LiveLink::Ipv4, false);
+        assert_eq!(row.tag, LinkTag::None);
+        assert!(row.copy);
     }
 }

@@ -186,8 +186,9 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::RecordingReleasing => vec![Msg::Legacy(UserEvent::RecordingReleasing)],
         Note::RecordingChanged(recording) => vec![Msg::Legacy(UserEvent::RecordingChanged(recording))],
         // Until the live moves, `App` tells the cards both panels' windows.
-        Note::RecordWindowPicked => vec![Msg::Legacy(UserEvent::RecordWindowPicked)],
-        Note::RecordSourceChosen => vec![Msg::SourceTabs(source_tabs::Event::Show)],
+        Note::RecordWindowPicked | Note::LiveWindowPicked => vec![Msg::Legacy(UserEvent::WindowsPicked)],
+        Note::RecordSourceChosen | Note::LiveSourceChosen => vec![Msg::SourceTabs(source_tabs::Event::Show)],
+        Note::LiveChoicesChanged => vec![Msg::Legacy(UserEvent::LiveChoicesChanged)],
         Note::WindowAsked => vec![Msg::Legacy(UserEvent::ShowWindow)],
         Note::LiveStarting => vec![Msg::Notices(notices::Event::LiveStarted)],
         Note::LiveEnded(reason) => vec![Msg::Notices(notices::Event::LiveEnded(reason))],
@@ -496,14 +497,22 @@ mod tests {
     }
 
     #[test]
-    fn the_record_panel_s_choices_reach_the_cards() {
+    fn the_record_and_stream_panels_choices_reach_the_cards() {
+        for note in [Note::RecordWindowPicked, Note::LiveWindowPicked] {
+            assert!(matches!(
+                route(note).as_slice(),
+                [Msg::Legacy(UserEvent::WindowsPicked)]
+            ));
+        }
+        for note in [Note::RecordSourceChosen, Note::LiveSourceChosen] {
+            assert!(matches!(
+                route(note).as_slice(),
+                [Msg::SourceTabs(source_tabs::Event::Show)]
+            ));
+        }
         assert!(matches!(
-            route(Note::RecordWindowPicked).as_slice(),
-            [Msg::Legacy(UserEvent::RecordWindowPicked)]
-        ));
-        assert!(matches!(
-            route(Note::RecordSourceChosen).as_slice(),
-            [Msg::SourceTabs(source_tabs::Event::Show)]
+            route(Note::LiveChoicesChanged).as_slice(),
+            [Msg::Legacy(UserEvent::LiveChoicesChanged)]
         ));
     }
 

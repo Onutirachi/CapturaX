@@ -1,8 +1,9 @@
 //! The live's executor (direct link T026; code structure T038): the port bound and the server
 //! started on it, with the number its events carry; the live `Recorder` built on the server's
-//! input; the router keeper and the cleanup of an earlier run's openings; and the footer, the dock
-//! and the live bubble shown. `App` attaches the sources to [`Io::recorder`] and prints the
-//! `[live]` line from [`Io::running`] until the source glue and the taps leave it.
+//! input; the router keeper and the cleanup of an earlier run's openings; the footer, the dock
+//! and the live bubble shown; and the Stream panel ([`super::panel`]). `App` attaches the sources
+//! to [`Io::recorder`] and prints the `[live]` line from [`Io::running`] until the source glue and
+//! the taps leave it.
 
 use std::thread::JoinHandle;
 
@@ -14,6 +15,7 @@ use super::logic::{Command, Event, Shown};
 use super::router;
 use crate::core::Msg;
 use crate::features::Shared;
+use crate::panels::audio::AudioUi;
 use crate::panels::running::Running;
 use crate::ui::Stream;
 
@@ -172,6 +174,31 @@ impl Io {
                     let _ = proxy.send_event(Msg::Live(Event::Router(event)));
                 });
             }
+            Command::ShowDevices(rows) => super::panel::show_devices(&rows, shared),
+            Command::ListAudio(r) => return vec![super::panel::list_audio(&r, shared)],
+            Command::ShowAudio(rows) => super::panel::show_audio(&rows, shared),
+            Command::ListScreens {
+                windows,
+                portal,
+                device,
+            } => return vec![super::panel::list_screens(windows, portal, device.as_deref(), shared)],
+            Command::ShowQuality(rows) => super::panel::show_quality(&rows, shared),
+            Command::ShowTitleBar(on) => super::panel::show_title_bar(on, shared),
+            Command::MoveShown { from, to } => super::panel::move_shown(from, to, shared),
+            Command::Volume { mixed, index, volume } => {
+                if let Some(running) = &self.running {
+                    running.recorder().set_volume(index, f32::from(volume) / 100.0);
+                    return vec![Event::VolumeApplied { mixed, volume }];
+                }
+            }
+            Command::Browse => {
+                let proxy = shared.proxy.clone();
+                shared.apps.browse(shared.window, move |picked| {
+                    let _ = proxy.send_event(Msg::Live(Event::Audio(AudioUi::Picked(picked))));
+                });
+            }
+            Command::DialogClosed => shared.apps.dialog_closed(),
+            Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
             // Whatever still runs is stopped in place (the server within 1 s, the router openings
             // within 2 s).
             Command::Exit => {

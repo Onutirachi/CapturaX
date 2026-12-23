@@ -120,7 +120,7 @@ impl App {
         let playing = source_io::hold(&mut self.sources, device, mode, range, consumer);
         let native = playing.as_ref().map(|playing| live::Native {
             height: playing.mode.height,
-            fps: crate::stream_panel::whole_fps(&playing.mode),
+            fps: crate::features::live::logic::panel::whole_fps(&playing.mode),
         });
         self.handle_now(
             SourceEvent::Held {
@@ -215,10 +215,10 @@ impl App {
             return Some(held.native);
         }
         let largest = capture::device::find(&held.id, self.router.facts().preview.devices())
-            .and_then(|device| crate::stream_panel::largest_mode(&device.modes));
+            .and_then(|device| crate::features::live::logic::panel::largest_mode(&device.modes));
         Some(largest.map_or(held.native, |mode| live::Native {
             height: mode.height,
-            fps: crate::stream_panel::whole_fps(mode),
+            fps: crate::features::live::logic::panel::whole_fps(mode),
         }))
     }
 

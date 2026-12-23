@@ -1,15 +1,14 @@
-//! `App`'s side of the apps both panels' Audio lists offer (`crate::services::apps`) until the live
-//! moves (code structure T038): the app watcher runs while the Record or the Stream panel is open
-//! (both list the apps, recording FR-017, direct link FR-009), the apps seen playing are remembered
-//! (FR-020's Closed apps), and the Stream panel's known apps and executable dialog. The Record
-//! panel's own sheet closes with the panel or on Escape.
+//! `App`'s side of the apps both panels' Audio lists offer (`crate::services::apps`) until the
+//! source glue leaves `App` (code structure T038): the app watcher runs while the Record or the
+//! Stream panel is open (both list the apps, recording FR-017, direct link FR-009) and the apps seen
+//! playing are remembered (FR-020's Closed apps). The Record panel's own sheet closes with the panel
+//! or on Escape.
 
 use platform::apps::App as RunningApp;
-use slint::{ComponentHandle, Global};
+use slint::Global;
 
 use super::{App, UserEvent};
-use crate::panels::Panel;
-use crate::panels::audio::{self, AudioUi, KnownApp};
+use crate::panels::audio;
 use crate::ui::{Record, RecordSheet};
 
 impl App {
@@ -17,6 +16,9 @@ impl App {
     /// a closed Record panel drops its sheet (the Stream panel's drops its own in Slint).
     pub(super) fn apps_view_changed(&mut self) {
         self.show_record_quality();
+        self.live_event(crate::features::live::Event::Show(
+            crate::features::live::logic::Part::Quality,
+        ));
         let record_open = self.ui.app.get_record_open();
         let open = record_open || self.ui.app.get_stream_open();
         if !record_open && Record::get(&self.ui.app).get_sheet() != RecordSheet::None {
@@ -56,27 +58,5 @@ impl App {
         });
         self.apps.seen(running);
         self.show_record_audio();
-    }
-
-    /// The known apps of the live's list (direct link FR-009); the Stream panel's rows show again
-    /// when an icon changed.
-    pub(super) fn live_known_apps(&mut self) -> Vec<KnownApp> {
-        let view = crate::stream_panel::audio_view(&self.store.get(), self.lives.window_audio.as_ref());
-        let scale = self.ui.app.window().scale_factor();
-        let known = self.apps.known(Panel::Stream, &view, scale);
-        if self.apps.take_stale(Panel::Stream) {
-            self.stream_rows.forget_audio();
-        }
-        known
-    }
-
-    /// Opens the system's dialog for an executable (FR-017) for the Stream panel's sheet, which
-    /// gets the answer; one at a time.
-    pub(super) fn browse_live_app(&mut self) {
-        let proxy = self.proxy.clone();
-        self.apps.browse(self.window.as_ref(), move |picked| {
-            let event = UserEvent::StreamUi(super::streamer::StreamUi::Audio(AudioUi::Picked(picked)));
-            let _ = proxy.send_event(event);
-        });
     }
 }
