@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-23 (T038 first commit done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-23 (T038 second commit done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -20,9 +20,10 @@ Linux check passed (T034, handoff history). Step 9 is done on Windows: the panel
 encoder table, footer and the whole Record panel; the apps both Audio lists offer are the service
 `app/src/services/apps.rs`. Its Linux check comes with step 10's (T040). Step 10 began: the
 recording and the live share one pipeline shape and stats printer (`app/src/panels/running.rs`,
-T037); the twentieth feature, `live` (T038, first of three commits), has its machine, server,
-pipeline, router keeper, footer and bubble; `App` still prepares, attaches and releases its sources,
-shows the Stream panel and runs Access.
+T037); the twentieth feature, `live` (T038, two of three commits), has its machine, server,
+pipeline, router keeper, footer, bubble and the Stream panel's rows and choices (Devices, Audio,
+Quality, Title bar, category, the window picked); `App` still prepares, attaches and releases its
+sources, runs Go live, Apply, **View in preview** and the pending changes, and Access.
 Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 [handoff-history.md](handoff-history.md).
 
@@ -55,6 +56,7 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 9 recording, Record panel (T036) | 1431 | 11 |
 | 10 one pipeline shape (T037) | 1433 | 11 |
 | 10 live, first commit (T038) | 1448 | 11 |
+| 10 live, Stream panel (T038) | 1454 | 11 |
 
 Linux after steps 3, 4, 6, 7 and 8: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -68,21 +70,34 @@ to T038 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Done in the last session (2026-12-23)
 
-- T037's summary left this file (handoff history).
 - T038, first commit (`2bb055e`): the live's machine, server, pipeline and router keeper are the
-  feature `live` (`app/src/features/live/`); details in the handoff history. 1448 passed, 11
-  ignored; clippy clean.
+  feature `live` (`app/src/features/live/`). 1448 passed, 11 ignored.
+- T038, second commit (`5f274e1`): the Stream panel is the live's (`logic/panel.rs`, `panel.rs`,
+  `ui.rs`); details in the handoff history. 1454 passed, 11 ignored; clippy clean.
 
 ## Decisions
 
 - The agent (T038): three commits, not two: (1) the machine, the server, the pipeline and the
-  router keeper (done); (2) the Stream panel (`stream_panel.rs`, `app/src/app/stream_rows.rs`,
-  `bind_stream`, `StreamUi`, the window picked and its Audio list, `from`, the pending changes
-  and `viewed`) into the live feature, as T036's second commit; (3) the source glue and the taps
-  leave `App` for both the recording and the live (`App::recording_source`/`live_source`,
-  `attach_*`, `release_*`, `Lives::lower` and the taps, "Starting…" and the port's lock, and
-  `App::print_pipeline_stats`, which becomes each feature's own line by its wake), since the glue
-  is shared and moving it for the live alone would split it.
+  router keeper (done); (2) the Stream panel's rows and choices and the window picked with its
+  Audio list (done); (3) the source glue and the taps leave `App` for both the recording and the
+  live (`App::recording_source`/`live_source`, `attach_*`, `release_*`, `Lives::lower` and the
+  taps, "Starting…" and the port's lock, and `App::print_pipeline_stats`, which becomes each
+  feature's own line by its wake), with Go live, Apply, **View in preview** (`StreamUi`, as
+  `RecordUi`), `from`, `viewed` and the pending changes (`live_choices` needs the held sources'
+  native size and the hub), since the glue is shared and moving it for the live alone would
+  split it.
+- The agent (T038, second commit): the Quality source needs the capture hub (the session open for
+  the live's device and whether the live alone holds it): the logic names the device in
+  `ListScreens { device }` and the executor answers `Listed.device` (`Opened`), as the screens.
+  The panel's choices are saved whole (`Edit::Live`), the known apps apart (`Edit::KnownApps`);
+  every Stream panel choice tells `LiveChoicesChanged`, so `App` shows the pending changes.
+- The agent (T038, second commit), accepted differences (FR-001 behavior kept): Quality is read
+  and shown only while the Stream panel shows it (before: whenever the Devices rows were shown,
+  also hidden; `App::apps_view_changed` shows it when the panel opens, as the Record panel's);
+  the pending changes follow a choice as a queued note (same drain) and no longer follow the
+  Devices rows being shown again (a change by itself shows within the second, by `LiveShown`);
+  a pick, the Title bar and a typed app reach the live as events and the cards as queued notes;
+  the Audio list and Quality show once the executor answered (same drain).
 - The agent (T038): the sleep check keeps `platform::uptime` (read in `features::Bound::handle`
   as each live event is handled, with the server's chunks, `live::logic::Input`), not
   `Ctx::wall`: the wall clock jumps when the time is set, and `uptime` is what `main` measures
@@ -328,14 +343,13 @@ to T038 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Next step
 
-T038's second commit (plan step 10): the Stream panel into `app/src/features/live/`, as T036's
-second commit did for the Record panel: `app/src/stream_panel.rs` becomes the logic's panel
-(`logic/panel.rs`: its rows, the window picked in this run and its Audio list, the pending changes
-shown, every choice saved as an `Edit`), `app/src/app/stream_rows.rs` the executor's side
-(`panel.rs`), and `bind_stream` with `StreamUi` the feature's `ui.rs`; the apps service serves
-both panels. Read first: `app/src/app/streamer.rs` (what `App` still keeps of the live),
-`app/src/features/recording/logic/panel.rs` and `app/src/features/recording/panel.rs` (the
-pattern). Then the third commit (the source glue and the taps leave `App` for both features; see
-Decisions, T038), then T039 (access), T040 (router tests and the Linux check of steps 9 and 10).
+T038's third commit (plan step 10): the source glue and the taps leave `App` for both the recording
+and the live (see Decisions, T038): what `app/src/app/recorder.rs`, `app/src/app/streamer.rs`,
+`app/src/app/device_source.rs` and `app/src/app/screen_source.rs` keep of preparing, attaching and
+releasing the sources, Start, Go live, Apply, **View in preview**, the pending changes, "Starting…"
+and the `[record]`/`[live]` lines. Read those four files first, then the recording's and the live's
+`logic.rs` where they talk to `App` (`Begin`, `Go`, `Swapped`, `Released`, the `*Built`,
+`*Releasing` and `LiveSwap` notes). Then T039 (access), T040 (router tests and the Linux check of
+steps 9 and 10).
 Build, clippy and tests per commit on Windows. The card stays in the Linux PC (the regression pass
 later keeps its order: Linux half first, then the card moves once to Windows).

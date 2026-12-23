@@ -491,3 +491,24 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `App::event_notice`, `App::play_sound` and `Running::encoder` went (no reader left). 1448
   passed, 11 ignored (15 new tests: every new `Event` variant, the release order, the end once
   every part stopped, the sleep, UPnP off, the old server's events); clippy clean.
+
+## 2026-12-23: step 10, live, Stream panel (T038)
+
+- T038, second of three commits (`5f274e1`): `app/src/stream_panel.rs` became the logic's
+  `app/src/features/live/logic/panel.rs` (`Panel`: the rows last shown, the window picked in this
+  run and its Audio list; `Part`, `Listed`, `Opened`; its pure rules and tests, in
+  `logic/panel/tests.rs`); `app/src/app/stream_rows.rs` became the executor's
+  `app/src/features/live/panel.rs`; `bind_stream` became `features::live::ui::bind`. New live
+  events `Show`, `MenusReset`, `Category`, `Device`, `Audio`, `Quality`, `TitleBar`, `Picked`,
+  `Screens`, `KnownApps`, `AppResolved`; commands `ShowDevices`, `ListAudio`, `ShowAudio`,
+  `ListScreens { windows, portal, device }`, `ShowQuality`, `ShowTitleBar`, `MoveShown`, `Volume`
+  (answered `VolumeApplied` when a pipeline runs), `Browse`, `DialogClosed`, `ResolveApp`; edits
+  `Live` (the live settings whole) and `KnownApps` (`recording.apps`, one list for both panels).
+  `facts.live` publishes `window` and `window_audio`. Notes `LiveWindowPicked` and
+  `LiveSourceChosen` route as the Record panel's (`UserEvent::RecordWindowPicked` became
+  `WindowsPicked`); `LiveChoicesChanged` asks `App` for the pending changes. The Link row
+  (`LinkRow`, `link_row`, `picked_link`, their tests) went to `app/src/app/access.rs`, moving with
+  T039. `SettingChange::LiveCategory`, `App::stream_rows`, `live_known_apps`, `browse_live_app`,
+  `pick_live_*`, `drop_live_window`, `show_source_cards` and `portal_source` went. 1454 passed,
+  11 ignored (6 new tests: each new `Event` variant, the window's own list, the volume reaching
+  the mix, the apps named by the executor, Quality, the Title bar and the category); clippy clean.
