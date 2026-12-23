@@ -468,3 +468,26 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `recording_sample`, `print_live_stats` and `live_tap_dropped` became one
   `App::print_pipeline_stats(consumer, now)` (app/src/app/recorder.rs), called for the recording
   then the live, as before. 1433 passed, 11 ignored (2 new tests); clippy clean.
+
+## 2026-12-23: step 10, live, first commit (T038)
+
+- T038, first of three commits (`2bb055e`): `app/src/live.rs` became
+  `app/src/features/live/logic.rs` and `app/src/router.rs` became `app/src/features/live/router.rs`
+  (git mv). The machine is `Machine` with its `Step`s; the feature `Live` wraps it (`impl Logic`,
+  `Event` = `Input { event, uptime, chunks }`): the port and the password the server has, the
+  encoder of the last pipeline, whether a pipeline, a server and the router openings run, the parts
+  still stopping (`Ended` follows when none is left and the sources are let go), the mix
+  (`Mixed`), the sleep check, the footer's second, and the steps held while `App` lets the sources
+  go (`Release::Feeding` for an Apply, `Release::All` for the end, as the recording's `steps`). It
+  publishes `facts.live` (`Published { machine, mixed, quit }`). `io.rs` keeps the server (with
+  its serial filter in `Io::current`), the live `Running`, the router keeper and the cleanup;
+  `ui.rs` binds the live bubble's display menu (`SettingChange::LiveDisplay` gone).
+  `UserEvent::{LiveServer, LiveRecorder, LiveStopped, Router}` gone (their events are `Msg::Live`);
+  new notes `LiveStarting`, `LiveEnded` (to the notices), `LiveEncoderFailed` (to the recording),
+  and to `App` until the glue, the Stream panel and Access move: `LiveBound`, `LiveBuilt`,
+  `LiveSwap`, `LiveReleasing`, `LiveShown`, `LiveRouterStarted`, `LiveRouterFound`,
+  `LiveServerClosed`, `OpeningsSaved` (`App` flushes the settings). `App` keeps in `Lives` the
+  window picked, its Audio list, `from`, `lower`, the taps, the pending shown and `viewed`;
+  `App::event_notice`, `App::play_sound` and `Running::encoder` went (no reader left). 1448
+  passed, 11 ignored (15 new tests: every new `Event` variant, the release order, the end once
+  every part stopped, the sleep, UPnP off, the old server's events); clippy clean.
