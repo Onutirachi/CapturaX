@@ -612,3 +612,64 @@ Finished sessions moved out of [handoff.md](handoff.md).
   `CastTabShown { view, window }` (tells `WindowAsked` when the panel opened, then the view as
   `Viewed`); `App::show_cast_tab` and `UserEvent::CastTab` gone. 1485 passed, 11 ignored (10 new);
   clippy clean. No app run.
+
+## 2026-12-23: step 10, access (T039)
+
+- T039, one commit (`9831fc0`, `refactor: move Access into its own feature`).
+  `app/src/features/access/`: the logic (`Access`: what was found, the lookups, the copy that
+  waits, the live's UPnP switch, the next gathering as its wake; `link_row`, `picked_link`,
+  `public_address_valid` and their tests moved in), the executor (the PC's addresses and the port's
+  holder, `router::check` and the STUN thread, answered `CheckFailed`/`LookupFailed` when no thread
+  starts, the clipboard, the rows) and the interface (Access's own callbacks and the settings'
+  Streaming rows; the live's `category_changed` and `view_changed` tell `access::Event::Shown`).
+  `features::Bound::handle` reads whether Access shows, the live's `bound()` and, when the event
+  gathers (`Access::wants_net`), the PC's side. `LiveBound`, `LiveRouterStarted`,
+  `LiveRouterFound`, `LiveServerClosed` route to Access; `Note::ViewerLimitPicked` to
+  `live::Event::ViewerLimit` (`Command::SetViewerLimit`). Gone: `app/src/app/access.rs`,
+  `App.access`, `StreamUi`, `StreamingRow` in `App`, `open_streaming_settings`,
+  `live_set_viewer_limit`, `live_server_bound`, `live_bound`, `tick_access`, `access_wake`,
+  `UserEvent::StreamUi`/`LiveBound`/`LiveRouterStarted`/`LiveRouterFound`/`LiveServerClosed`/
+  `RouterChecked`/`Stun`, the Streaming `SettingChange`s, `All::live_ref`; the boundary test's
+  list lost `access`. 1495 passed, 11 ignored (10 new); clippy clean. No app run.
+
+## 2026-12-23: steps 9 and 10, Linux check (T040)
+
+- On `4317b80` (CachyOS, KDE Wayland, card in the Linux PC): fmt and clippy (workspace) clean,
+  1476 passed, 0 failed, 10 ignored (Windows 1495: the same 19 Windows-only tests), release build
+  green. Steps 9 and 10 add no R8 case, so no router test came with this check. Release runs with
+  `--stats`, driven over SSH with `ydotool` and screenshots (output in `~/capx/out/t040x`):
+  - The card: Go live from the Stream panel (instant, the preview's session joined) and a recording
+    by the Record key; a headless viewer pulled the stream. Copy put the link in the clipboard
+    (`http://<public IPv4>:8787`, read through Klipper). The viewer limit set to 1 during the live
+    was saved and a new viewer was refused (403) while one watched.
+  - Apply to another size: 720p picked during the live showed the pending dot on Quality and
+    Apply; Apply rebuilt the pipeline at 1280x720 from the card's 1920x1080 and the dot went.
+    Apply to another source: the Screen or window tab's Choose, the portal's picker, the screen;
+    Apply took the panel's portal session (no second picker) and let the card go for the live (kept
+    for the preview and the recording). View in preview showed the live's screen session; an Apply
+    to 480p moved the view to the new session (852x480) by itself; Back to preview returned the
+    card. The headless viewers end at each Apply (the page gets `restarting` then `live` and
+    reconnects, as designed; the script does not reconnect).
+  - Stats lines: `[record]` and `[live]` every 5 s, with the source, the encoder and the size each
+    Apply gave (`src=device` 1920x1080, then 1280x720, then `src=portal` 1280x720 and 852x480).
+  - Access: when shown it checked the router (the real one gives no UPnP answer: `no router`,
+    the row's "No UPnP" chip) and the STUN lookup gave the public IPv4. During the live the PC's
+    addresses were read again every 30 s exactly (strace: `/proc/net/route`, netlink,
+    `/proc/net/if_inet6` at :48, :18, :48), without a lookup. With the fake IGD
+    (`~/capx/fakeigd.py`) the row showed its address and a green UPnP chip; Go live mapped the port
+    (`AddPortMapping 8787`) and Stop removed it (`DeletePortMapping`).
+  - The settings' Streaming rows: Port 8788, UPnP off and a Public address were saved and the Link
+    row followed them (`http://teste.example.org:8788`, no chip); set back through the same rows.
+    During a live the Port field is locked (padlock).
+  - The empty token's tab: the Live key with the live's source on a screen and no token opened the
+    Stream panel on Screen or window (`no portal token; showing the Screen or window tab`), no
+    picker. "Starting…": the Record key with a refused token opened the picker, and while it was
+    open the Record popover's Start was grayed with the tooltip "Iniciando…". A window: picked
+    there, the recording reopened it at its own size (1720x720) and saved a plain MP4 (H.264
+    1720x720@60, 3 AAC tracks, 8.9 s; the new token saved). The card's recording: H.264
+    1920x1080@60, 3 AAC tracks, 347.6 s.
+  - No warning or error in the app's log. Settings restored, test files removed.
+  - The test PC, not the app: at the start no window got pointer events from `ydotool` (KWin moved
+    the cursor, but neither CapturaX nor a fresh `kcalc` got `wl_pointer` events; a reference run
+    without the app). Killing `kwin_wayland` (its wrapper restarts it; Plasma 6.8 apps reconnect)
+    fixed it.

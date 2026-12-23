@@ -197,7 +197,8 @@ the boundary test passes with a shorter `App` field list after each task.
   gathering, lookups, next gather as a wake time, the row; `public_address_valid` binds a pure
   function of the logic;
   results: handoff history, 2026-12-23 T039, and handoff.md
-- [ ] T040 Linux check over SSH (as T015)
+- [x] T040 Linux check over SSH (as T015); results: handoff history, 2026-12-23 steps 9 and 10
+  Linux check (T040)
 
 ### Step 11: the router alone
 

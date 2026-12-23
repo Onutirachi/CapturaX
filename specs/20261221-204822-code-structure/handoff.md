@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-23 (T039 done: the access feature) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-23 (T040 done: the Linux check of steps 9 and 10) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -18,7 +18,8 @@ Screens, Windows and Screen or window tabs; the router tests of R8 cases 1 and 4
 Linux check passed (T034, handoff history). Step 9 is done on Windows: the panels' shared code is in
 `app/src/panels/` (T035); the nineteenth feature, `recording` (T036), has its machine, recorder,
 encoder table, footer and the whole Record panel; the apps both Audio lists offer are the service
-`app/src/services/apps.rs`. Its Linux check comes with step 10's (T040). Step 10 began: the
+`app/src/services/apps.rs`. Step 10 is done, and the Linux check of steps 9 and 10 passed
+(T040, handoff history): the
 recording and the live share one pipeline shape and stats printer (`app/src/panels/running.rs`,
 T037); the twentieth feature, `live` (T038, done), has its machine, server, pipeline, router keeper, footer, bubble and the Stream panel's rows and choices
 (Devices, Audio, Quality, Title bar, category, the window picked). The pipelines that run are the
@@ -80,34 +81,25 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 10 live, the empty token's tab (T038 4d) | 1485 | 11 |
 | 10 access (T039) | 1495 | 11 |
 
-Linux after steps 3, 4, 6, 7 and 8: handoff history (T024: 1304 passed, 10 ignored, and a run with
+Linux after steps 3, 4, 6, 7, 8 and 10: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
 passed, 10 ignored, and a run with the card: the event sounds, the output-only session, a
 recording with the card's input, System and an app track, a preview input switch while it
 records; step 8: 1395 passed, 10 ignored, and runs with the card: the card shared and on its own
 for a recording and a live, missing and back; the portal's picker, cancel, saved token, the system
-stopping each sharing; the Screen or window tab's restore, Change, take and hand back, close).
+stopping each sharing; the Screen or window tab's restore, Change, take and hand back, close;
+steps 9 and 10 (T040): 1476 passed, 10 ignored, and runs with the card: a live and a recording of
+the card, Apply to another size and to the portal's screen, View in preview across an Apply, the
+stats lines, Access with the real router and the fake IGD, the settings' Streaming rows and the
+port's lock, the empty token's tab, "Starting…" while the picker is open, a recording of a window).
 Linux not checked after step 5 alone (covered by the step 6 run). No app run on Windows for T026
-to T038 (as T018: build, clippy and tests per step; the Linux runs covered them).
+to T039 (as T018: build, clippy and tests per step; the Linux runs covered them).
 
 ## Done in the last session (2026-12-23)
 
-- T039, one commit (`refactor: move Access into its own feature`). `app/src/features/access/`:
-  the logic (`Access`: what was found, the lookups, the copy that waits, the live's UPnP switch, the
-  next gathering as its wake; `link_row`, `picked_link`, `public_address_valid` and their tests
-  moved in), the executor (the PC's addresses and the port's holder, `router::check` and the STUN
-  thread, answered `CheckFailed`/`LookupFailed` when no thread starts, the clipboard, the rows) and
-  the interface (Access's own callbacks and the settings' Streaming rows; the live's
-  `category_changed` and `view_changed` tell `access::Event::Shown`). `features::Bound::handle`
-  reads whether Access shows, the live's `bound()` and, when the event gathers
-  (`Access::wants_net`), the PC's side. `LiveBound`, `LiveRouterStarted`, `LiveRouterFound`,
-  `LiveServerClosed` route to Access; `Note::ViewerLimitPicked` to `live::Event::ViewerLimit`
-  (`Command::SetViewerLimit`). Gone: `app/src/app/access.rs`, `App.access`, `StreamUi`,
-  `StreamingRow` in `App`, `open_streaming_settings`, `live_set_viewer_limit`, `live_server_bound`,
-  `live_bound`, `tick_access`, `access_wake`, `UserEvent::StreamUi`/`LiveBound`/`LiveRouterStarted`/
-  `LiveRouterFound`/`LiveServerClosed`/`RouterChecked`/`Stun`, the Streaming `SettingChange`s,
-  `All::live_ref`; the boundary test's list lost `access`. 1495 passed, 11 ignored (10 new); clippy
-  clean. No app run.
+- T040, no code: the Linux check of steps 9 and 10 passed; details in the handoff history. The
+  test PC's pointer was stuck at first (no window got pointer events; fixed by killing
+  `kwin_wayland`, which its wrapper restarts): not the app.
 
 ## Decisions
 
@@ -505,12 +497,9 @@ to T038 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Next step
 
-T040: the router tests and the Linux check of steps 9 and 10 over SSH, with the card: a recording
-and a live of the card, a screen, a window and the portal; Apply to another source and another
-size; the empty token's tab; View in preview across an Apply; "Starting…" and the port's lock; the
-pending changes; the `--stats` lines; Access (the link, Copy, the router check and the lookup, the
-30 s gathering during a live, the viewer limit during a live, the settings' Port, UPnP and Public
-address rows). Then T041 (Quit as a router step) and T042 (the last of `App`). Build, clippy and
+T041 (Quit as a router step: `Msg::Quit` to every feature, exit when every `quit_ready()` holds,
+the recording's and the live's `QUIT_LIMIT` as wake times, R8 case 6 test), then T042 (the last of
+`App`). Build, clippy and
 tests per commit on Windows (workspace: `cargo test --workspace`,
 `cargo clippy --workspace --all-targets -- -D warnings`). The card stays in the Linux PC (the
 regression pass later keeps its order: Linux half first, then the card moves once to Windows).
