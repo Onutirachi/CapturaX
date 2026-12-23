@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-23 (T036 done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-23 (T037 done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -18,7 +18,9 @@ Screens, Windows and Screen or window tabs; the router tests of R8 cases 1 and 4
 Linux check passed (T034, handoff history). Step 9 is done on Windows: the panels' shared code is in
 `app/src/panels/` (T035); the nineteenth feature, `recording` (T036), has its machine, recorder,
 encoder table, footer and the whole Record panel; the apps both Audio lists offer are the service
-`app/src/services/apps.rs`. Its Linux check comes with step 10's (T040).
+`app/src/services/apps.rs`. Its Linux check comes with step 10's (T040). Step 10 began: the
+recording and the live share one pipeline shape and stats printer (`app/src/panels/running.rs`,
+T037).
 Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 [handoff-history.md](handoff-history.md).
 
@@ -49,6 +51,7 @@ Everything else still runs in `App` through `Msg::Legacy`. Earlier sessions:
 | 9 shared panel code (T035) | 1414 | 11 |
 | 9 recording, first commit (T036) | 1424 | 11 |
 | 9 recording, Record panel (T036) | 1431 | 11 |
+| 10 one pipeline shape (T037) | 1433 | 11 |
 
 Linux after steps 3, 4, 6, 7 and 8: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -58,17 +61,24 @@ records; step 8: 1395 passed, 10 ignored, and runs with the card: the card share
 for a recording and a live, missing and back; the portal's picker, cancel, saved token, the system
 stopping each sharing; the Screen or window tab's restore, Change, take and hand back, close).
 Linux not checked after step 5 alone (covered by the step 6 run). No app run on Windows for T026
-to T036 (as T018: build, clippy and tests per step; the Linux runs covered them).
+to T037 (as T018: build, clippy and tests per step; the Linux runs covered them).
 
 ## Done in the last session (2026-12-23)
 
-- T036's first commit's summary left this file (handoff history).
-- T036, second commit (`d90f607`): the Record panel moved into `app/src/features/recording/`
-  (`logic/panel.rs` decides, `panel.rs` shows and lists, `ui.rs` binds); the apps service; the
-  `App` fields `record_devices`, `record_audio`, `record_quality`, `record_apps` gone. Details in
-  the handoff history. 1431 passed, 11 ignored; clippy clean.
+- T036's second commit's summary left this file (handoff history).
+- T037 (`20d4071`): one `Running` (`app/src/panels/running.rs`), one clock and sample
+  (`PipelineClock`, `PipelineSample`, `PipelinePlan` in `app/src/stats.rs`) and one printer
+  (`App::print_pipeline_stats`) for the `[record]` and `[live]` lines. Details in the handoff
+  history. 1433 passed, 11 ignored; clippy clean.
 
 ## Decisions
+
+- The agent (T037): R2's "one event loop" is the router's drain: the recording's own loop went
+  with T036; the live's (`App::live_event`, with its sleep check) goes when the live moves
+  (T038), not before. The printer reads the taps, so it stays an `App` method until the taps
+  leave `App` in T038; then it becomes the features' wake (each feature's executor prints its own
+  line through `Running`). The line's kind is chosen by the sample's `server` (None: `[record]`).
+  The recording's `Running` now also keeps its encoder (unused there; the live reads it).
 
 - The agent (T036, second commit): the logic keeps the panel's rows, the window picked and its
   Audio list (published in `facts.recording` for Start's source); what needs the system is asked of
@@ -282,11 +292,13 @@ to T036 (as T018: build, clippy and tests per step; the Linux runs covered them)
 
 ## Next step
 
-T037 (plan step 10): one recorder and live shape (research R2): one event loop, one `Running`
-struct and one stats printer shared by the recording and the live, in `app/src/stats.rs` or
-`app/src/panels/`; the `[record]` line leaves `App` (`App::print_record_stats`,
-`recording_sample`) with the `[live]` one. Then T038 (the live, with its panel on
-`app/src/panels/` and the apps service; the source glue and the taps leave `App`, and "Starting…"
-with them), T039 (access), T040 (router tests and the Linux check of steps 9 and 10). Build, clippy
-and tests per commit on Windows. The card stays in the Linux PC (the regression pass later keeps
-its order: Linux half first, then the card moves once to Windows).
+T038 (plan step 10): the live in `app/src/features/live/` (the `Live` machine from
+`app/src/live.rs`, `app/src/stream_panel.rs` on `app/src/panels/`, `app/src/app/streamer.rs`,
+`app/src/app/stream_rows.rs`, `app/src/router.rs`, `bind_stream`), on the shared `Running`
+(`app/src/panels/running.rs`) and the apps service; `App::live_event`'s loop goes into the
+router; the source glue and the taps leave `App`, and "Starting…" and `App::print_pipeline_stats`
+with them (each feature prints its own line by its wake). Likely two commits, as T036 (machine,
+server and pipeline first; then the Stream panel). Then T039 (access), T040 (router tests and the
+Linux check of steps 9 and 10). Build, clippy and tests per commit on Windows. The card stays in
+the Linux PC (the regression pass later keeps its order: Linux half first, then the card moves
+once to Windows).

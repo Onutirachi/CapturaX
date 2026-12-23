@@ -455,3 +455,16 @@ Finished sessions moved out of [handoff.md](handoff.md).
   gone, `Note::RecordWindowPicked` (to `App`, which tells the cards both panels' windows) and
   `Note::RecordSourceChosen` (to the source tabs' `Show`) added. 1431 passed, 11 ignored; clippy
   clean; 7 new tests (every new `Event` variant, the two routes).
+
+## 2026-12-23: step 10, one pipeline shape (T037)
+
+- T037 (`20d4071`): one `Running` for the recording and the live in
+  `app/src/panels/running.rs` (serial, `Recorder`, encoder, `--stats` plan and clock;
+  `Running::start` builds it, `stats_due` and `print_stats` pace and print the line, the pure
+  `due` tested). One clock and sample in `app/src/stats.rs`: `PipelinePlan` (was `RecordPlan`),
+  `PipelineSample` (`server: None` gives `[record]` with `size=`, `Some` gives `[live]` with
+  `chunks= out= viewers= skips=`), `PipelineClock` (was `RecordClock` and `LiveClock`); the lines
+  are byte for byte as before (the format tests unchanged). `App::print_record_stats`,
+  `recording_sample`, `print_live_stats` and `live_tap_dropped` became one
+  `App::print_pipeline_stats(consumer, now)` (app/src/app/recorder.rs), called for the recording
+  then the live, as before. 1433 passed, 11 ignored (2 new tests); clippy clean.

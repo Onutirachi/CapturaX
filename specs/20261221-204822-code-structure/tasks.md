@@ -184,8 +184,9 @@ the boundary test passes with a shorter `App` field list after each task.
 
 ### Step 10: live and access
 
-- [ ] T037 [US3] One recorder/live shape: one event loop, one `Running` struct and one stats
-  printer shared by recording and live (R2), in `app/src/stats.rs` or `app/src/panels/`
+- [x] T037 [US3] One recorder/live shape: one event loop, one `Running` struct and one stats
+  printer shared by recording and live (R2), in `app/src/stats.rs` or `app/src/panels/`;
+  results: handoff history, 2026-12-23 T037
 - [ ] T038 [US2] `live` in `app/src/features/live/`: the `Live` machine from `app/src/live.rs`,
   `app/src/stream_panel.rs` on the shared panel code, `app/src/app/streamer.rs`,
   `app/src/app/stream_rows.rs`, `app/src/router.rs`, `bind_stream`; port, stopping parts, mixed,
