@@ -115,3 +115,30 @@ C920 is not on this PC. Scripts `d1.sh` to `d5.sh`; every step ran on both build
 | 7 | Windows only |
 | 8 | Two identical devices (two virtual cameras with one name): "Same Cam" and "Same Cam (2)", on both builds |
 | 1080p120 with the PS5 at 60 Hz | Not checkable here (no PS5 on the Linux PC) |
+
+#### Preview audio ("States and closing", "Acceptance")
+
+The card's audio input carries a 440 Hz tone played on the PC's HDMI output (the card's input);
+the app plays on a null sink `capx-test`, recorded with `pw-record` and cut into steps by marks
+(level per 20 ms window); where the output moves, the app's stream is read from `pactl`
+(`pw-record` itself follows the system default, so its recording does not show a move). Scripts
+`pa1.sh` (states), `pa2.sh` (acceptance), `pa3.sh` (closes); `an.py`, `an2.py` (levels). States
+and acceptance ran on both builds; every log line, sound step and screenshot the same as `main`
+(the screenshots differ only in the panel's clock, the FPS bubble and the card's own live
+picture of this screen).
+
+| Step | Result |
+|---|---|
+| No paired audio (EN, PT) | Virtual Cam with Auto: `Auto (none)` / `Auto (nenhum)`, menu card `No paired audio` / `Choose an input` (`Sem áudio pareado` / `Escolha uma entrada`), silent; the card's input picked: Playing 196–197 ms after the pick, sound in the recording |
+| Disconnected (EN, PT) | the card's input on the Virtual Cam, the card's USB device unbound: `Disconnected` tag, card `Device disconnected` / `Waiting to reconnect` (`Desconectado`, `Aguardando reconexão`), the row marked; silence; bound again: Playing 131–135 ms after the input returned, sound back. While unbound the Auto row reads `Auto (ezcap…)` though it read `Auto (none)` before: the same on `main` |
+| Output fallback (EN, PT) | `capx-test` chosen, its module unloaded: card `CapturaX-Test` / `Using the system default` (`Usando a saída padrão`), the row marked `Disconnected`, the sound on the default output; loaded again: back on `capx-test`, the row unmarked |
+| Blocked, In use, Failed | Windows only (T051-T053) |
+| US1.1 | The card opens with Auto: Playing 121 ms after its video session, on the chosen output, no choice made |
+| US1.3 | Mode 1080p60 → 720p60 → 1080p60, range Full, Limited, Auto, the Device and Audio menus, the settings panel with Light and Português, then Automatic for both: `video session N on the same device keeps the audio session`, no silent 20 ms window in the recording, `[audio] gap_ms=0.0` every second (8 ms once, at the start) |
+| US1.4 | Card → Virtual Cam → card: the old session closes (3–4 ms) before the new plays, sound back after one 20 ms window; hidden in the tray (keep in tray): the audio closes with the video (35 ms); tray Activate: plays again; tray menu Quit: `closed 1–2 ms into the quit` |
+| US2 | Mute: silent at once, unmute: the same level; the wheel: −8 notches 100 → 60, to 0 silent, +8 to 40; the button shows the muted speaker at Mudo/Muted and at 0 %; volume 40 and muted kept after a restart, unmuted at the same level |
+| US3.1, 3.2 | The menu lists Auto (naming the pair or none), every input, No audio, the outputs, the current marked; the Virtual Cam keeps its own input (the card's), the card its Auto |
+| US3.3 | System default picked: on the default (onboard) output; the default switched to `capx-test`, back, and again: the app's stream follows each time (`pactl`), no reopening |
+| US3.4 | `capx-test` as the saved output at start plays there (the states run); missing: as Output fallback |
+| US4.5 | Settings: General, Appearance, Preview, Folders, Hotkeys, Streaming, About: no Audio category |
+| Closing | 101 closes in a row with sound, branch build, English and Portuguese alternating: 90 by switching the card and the Virtual Cam (`closed in` 1 ms ×68, 2 ×10, 3 ×8, 4 ×4), 11 by the close button (`closed 1–2 ms into the quit`); no `did not close`, every session reached Playing, no hang, `pactl` answers |

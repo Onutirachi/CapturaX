@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-24 (T048 in progress: App shell and Device preview done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-24 (T048 in progress: App shell, Device preview and Preview audio done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -146,27 +146,39 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## T048 progress (Linux regression pass, agent part)
 
-- Done, every step the same as `main` or as expected: **App shell** and **Device preview**
-  ([measurements.md](measurements.md), "Regression pass"). One finding, the same on `main`, so not
-  a regression: `chmod 000` on the card's node shows "Nenhum dispositivo", not the blocked state
-  (tell the maintainer at the end of T048, with where it belongs).
+- Done, every step the same as `main` or as expected: **App shell**, **Device preview** and
+  **Preview audio** ([measurements.md](measurements.md), "Regression pass"). One finding, the
+  same on `main`, so not a regression: `chmod 000` on the card's node shows "Nenhum dispositivo",
+  not the blocked state (tell the maintainer at the end of T048, with where it belongs). Noted, the
+  same on `main`: while the card is unbound, the Virtual Cam's Auto row reads `Auto (ezcap…)`
+  (before: `Auto (none)`); mention it with the other finding.
 - Method: the branch build with its own settings; the device a virtual camera (`/dev/video10`)
   showing a still picture (`~/capx/t048/still.sh`, `still_on`), so screenshots repeat; visual
   steps run on both builds and compared pixel by pixel (only the panel's clock and the latency
   figure differ); the card "unplugged" by unbinding its USB device 4-3 (alone on its
   controller). Helpers in `~/capx/t048/lib.sh` (`run b|m`, `quit`, `win` and `setgeo` through
   KWin, `snap`, `kq`, `dlgok`); scripts `a1.sh`-`a6.sh` (App shell), `d1.sh`-`d5.sh` (Device
-  preview). Pitfalls: a virtual camera loaded while the app runs is not seen as plugged (use the
+  preview), `pa1.sh`-`pa3.sh` (Preview audio). Pitfalls: a virtual camera loaded while the app runs is not seen as plugged (use the
   card's unbind); keep the ssh timeout above the script's length (a cut run can leave the card
   unbound: check `/sys/bus/usb/drivers/usb/4-3`); the second start's "already open" kdialog must
   be OK'd (`dlgok`): killing it makes the app try zenity and wait.
+- Sound without a person: a tone on the PC's HDMI output (`alsa_output.pci-0000_01_00.1.hdmi-stereo`)
+  reaches the card's input; the app plays on a null sink `capx-test` recorded with `pw-record`
+  and marks (`an2.py` levels per step). `pw-record` follows the system default even with a
+  target: read an output move from `pactl list sink-inputs` (the app's stream has
+  `media-role:game`). Never pick the HDMI output as the app's output (feedback into the card).
+  Screen coordinates (window at 100,157, 1720×720): toolbar selects Device 490,232, Mode 800,232,
+  Range 1115,232, Audio 1425,232 (show it first: glide to 960,300 then 960,200); volume button
+  144,559 (click mutes, wheel 5 points a notch); settings 144,613 (glide over 144,560 first). The
+  Device menu keeps a fixed order (card 298, Virtual Cam 348).
 - Left for the end of the Linux pass: sleep and wake with the preview (`rtcwake`), both builds.
-- For T049 from these two specs: only the picture and sound themselves.
+- For T049 from these three specs: only the picture and sound themselves (Preview audio: the
+  sound by ear, no clicks, the delay feel).
 
 ## Next step
 
-T048 continues with **Preview audio** ("States and closing", "Acceptance"), then Screenshot,
-Preview extras, Recording, Direct link and Hardening (quickstart §4), the same way, on the branch
+T048 continues with **Screenshot** ("Manual checks"), then Preview extras, Recording, Direct link
+and Hardening (quickstart §4), the same way, on the branch
 build (`~/capx/sbs/branch/`, its own `capturax.toml`), results in `measurements.md` ("same as
 `main`" or the difference; a difference is checked on `main`'s build, `~/capx/sbs/main/`, before it
 is called a regression); then sleep and wake. Collect the
