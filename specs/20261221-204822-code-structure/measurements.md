@@ -169,3 +169,39 @@ the system notification's timing and the moving test video.
 | 14 | Pastas › Alterar: KDE's "Selecionar pasta" in the current folder; a vfat image on `/mnt/capxusb` picked: stored as `/mnt/capxusb`, Restaurar shown; Abrir opens Dolphin there; two in one second: `…` and `… (2)`; Mostrar on the notice opens Dolphin with the newest selected; Restaurar: `default`. Same as `main` |
 | 15 | Drive unmounted: "sem permissão"; mount point removed: "pasta não encontrada" (`cannot make /mnt/capxusb`); read-only: "sem permissão"; each "Copiada para a área de transferência" with Configurações, which opens the panel on Pastas. Same as `main` |
 | 16 | English light and Portuguese dark: the saved and failure notices, the dock's tooltip, the Folders and Hotkeys rows. Same as `main` (screenshots) |
+
+#### Preview extras ("Manual checks")
+
+The virtual camera's still picture (a blue-to-orange gradient) for the light, the bubbles and the
+layouts; the card (the PC's own screen, a 440 Hz tone on its input, the app on `capx-test` at volume
+60) for hiding the preview. Scripts `pe1.sh` (1, 1a, 2, 4, 6, 12–14, 16, 17), `pe2.sh` (5, 7–10),
+`pe3.sh` (2, 3, 11), `pe4.sh` (15), `cmp.sh` (the pixel compare). Every step ran on both builds; the
+glow is read as the mean colour of a patch of each bar. Script outputs (glow colours, saved settings,
+what holds the device, log lines, sound per step) are the same on both builds; the 92 screenshots
+differ only in the panel's clock, the FPS bubble's figure (which moves the bubbles beside it by its
+width), the card's live picture of this screen and hover fades caught at another moment.
+
+| # | Result |
+|---|---|
+| 1 | Bulb clicked at 1720 × 720: the bars take the picture's side colours (glow L 186,145,91 from 13,14,18), orange chip; resting on it opens the popover after 300 ms, no tooltip |
+| 1a | Slider 100 → 50 → wheel −3 (35) → 0 (no glow) ; off, then the slider moved: on again at 70; restart: 70 kept; Tab ×6 focuses the bulb, ←×2 60, →×3 75, Space off and on, 75 saved |
+| 2 | Shadow "With ambient light": shown with the light, gone when the bulb turns it off. Scene changes (`pe3`, a 12 s loop of three two-colour scenes): the glow settles within 0.4–0.8 s of the first screenshot showing the new scene (`main` 0.5 s); the glow updates 54–60 times a second on both |
+| 3 | White frames at 4.5, 5.5, 6.5, 7.5 s of the bright scene: the glow's luminance in that scene stays within 105–119 of a median 109 (`main` 108–120 of 108), a trace of at most ~10 levels; the dark scene keeps a dark glow (41,44,92 / 93,43,47), never off |
+| 4 | 1200 × 700, 1720 × 400: the glow follows the bars in the first screenshot; fullscreen 16:9: no bars, no glow; the virtual camera at 1440 × 1080: glow at the sides |
+| 5 | Card unbound: no glow in the "desconectado" state; the bulb still toggles; hidden: no glow; the light kept after restarts (1a) |
+| 6 | Dark and light, Theme and Black backgrounds, watermark on: glow under the watermark and the shadow; same as `main` (screenshots) |
+| 7 | Hidden: "Preview oculto" with its icon, no bubbles; the card released at once (`fuser`: nothing) and read by another program (`gst-launch v4l2src`, exit 0); sound silent; the screenshot button dimmed with its tooltip, a click and the key take nothing (`not taken (NoImage)`, no notice, as the screenshot spec's FR-008 says) |
+| 8 | Shown: same device and mode, first frame 443–530 ms, the sound back at the same level. While hidden the toolbar names the hidden device, range reads "Auto" alone; the Virtual Cam, then the card, 1280 × 720 and Completa picked: nothing opened; shown: the card in 1280 × 720 with Completa (484 ms). Hidden with the Virtual Cam picked, the card unbound and bound: "conectado · Abrir"; Abrir shows the preview with the card (394 ms) |
+| 9 | Hidden: the unbind and bind give their notices ("desconectado", "reconectado"), nothing opens; closed to the tray and Activate: still hidden, nothing held; restart: still hidden, the card not held |
+| 10 | Show and hide 120 ms apart on the card: `Hidden -> Opening -> Hidden`, no first frame, nothing held. No device (Virtual Cam removed, card unbound): "Nenhum dispositivo", the button dimmed, a click does nothing |
+| 11 | 30 s each: hidden CPU 0.00–0.03 %, GPU 0 %; no source CPU 0.00–0.03 %, GPU 0–0.6 % (playing the still picture: 9.5–9.7 % CPU, 3 % GPU) |
+| 12 | Latency bubble hovered: pin and settings buttons; pinned; controls hidden: only the latency bubble, packed in its corner |
+| 13 | Dragged to the top left: the corner glows, an orange slot; dropped: saved `top-left = ["latency"]`; mode dragged before source: `["mode", "source", …]`; both kept after the restart |
+| 14 | Press without moving: nothing; Alt+Tab mid-drag: the drag cancelled, order unchanged |
+| 15 | A bubble in every corner at 640 × 360, 800 × 520, 1280 × 720 and fullscreen, dark Portuguese and light English; the settings panel over them; a device notice in each corner: no overlap; same as `main` (screenshots) |
+| 16 | Restaurar: all at the bottom right in today's order, only recording and live pinned |
+| 17 | English and Portuguese: Hide preview/Ocultar preview, Show preview, Preview hidden/Preview oculto, Pin, Unpin, Info bubbles/Bolhas de informação, Reset/Restaurar on screen; "Ambient light" and "Ambient light intensity" in `capturax.po`, unchanged since `main` |
+
+One log difference, not a behaviour: when the current device comes back, "session N: opening" and
+the "Reconnected" notice share a millisecond and are written in the other order (the notices as
+queued messages, T042's accepted differences); "window hidden in the tray" likewise.
