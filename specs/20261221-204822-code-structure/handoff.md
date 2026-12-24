@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-24 (T048 in progress: App shell, Device preview, Preview audio, Screenshot, Preview extras done, Recording in part) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-24 (T048 in progress: App shell, Device preview, Preview audio, Screenshot, Preview extras, Recording done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -160,15 +160,18 @@ regression pass, T046-T053, covers T041 and T042).
   KWin, `snap`, `kq`, `dlgok`); scripts `a1.sh`-`a6.sh` (App shell), `d1.sh`-`d5.sh` (Device
   preview), `pa1.sh`-`pa3.sh` (Preview audio), `ss1.sh`, `ss10.sh`, `ss14.sh`-`ss16.sh`
   (Screenshot; 13 by hand), `pe1.sh`-`pe4.sh` (Preview extras), `cmp.sh <prefix>` (b vs m screenshots,
-  6 % fuzz). **Recording** (in progress): checks 1–4, 9–12, 14–16 done, the same as `main`
+  6 % fuzz). **Recording**: done, every check the same as `main`
   ([measurements.md](measurements.md), "Recording"); scripts `rlib.sh` (helpers: `setup`, `fresh`,
-  `files`, `probe`, `reckey`, `sink`, `notif`), `r1.sh`-`r7.sh`, `bands.py` (tone level per track).
-  Left: 6 (a window by the portal: cover, resize, minimize, restore, close), 8 (picker the first
-  time, not the second; KDE's Finalizar), 7 + 13 together (one unattended run per build: the
-  portal's screen 1080p60 with mpv playing `~/capx/gta25.mkv` fullscreen, ≥ 99.5 % frames, the size
-  against the estimate, `kscreen-doctor` DPMS off and on mid-way; 10 min per build, T047 already gave
-  10-minute runs), 17 (a small loop filesystem, as `~/capx/lnx/small.sh`), 18 (640 × 360, both
-  themes and languages, screenshots b vs m). Record panel coordinates (window 100,157 1720 × 720):
+  `files`, `probe`, `reckey`, `sink`, `notif`), `r1.sh`-`r11.sh`, `bands.py` (tone level per track).
+  Noted, the same on `main` (mention with the other findings): on Linux a closed window ends the
+  recording as "Compartilhamento encerrado" (the portal does not tell it from a stopped sharing),
+  a minimized window keeps sending frames (no "Janela minimizada"), and a monitor turned off (DPMS)
+  gives black frames with no "missing" notice (KWin keeps the screen). KDE's picker (`r8.sh`):
+  the window `org.freedesktop.impl.portal.desktop.kde` at 591,134; the screen's card 960,365, the
+  first window's 777,640; KDE's sharing indicator is the Breeze-red (`#DA4453`) dot in the tray
+  (its x moves; `r8.sh`'s `dot`), its menu's Finalizar 37 px right and at y 1011. At 640 × 360
+  (window 100,100): dock Record 696,361, the panel's Fonte 140,224, Áudio 140,271, Qualidade
+  140,319, its close 705,166 (`r11.sh`). Record panel coordinates (window 100,157 1720 × 720):
   dock Record 1776,560 (Live 1776,614); panel 580,270 800 × 540; Fonte 654,356, Áudio 654,404,
   Qualidade 670,452, Start 1294,752; Dispositivos 855,345, Tela ou janela 967,345 (its card 930,447);
   rows: card 940,397, Virtual Cam 940,461; Áudio: System apps 1068,450, System slider 1106–1200 at
@@ -203,15 +206,16 @@ regression pass, T046-T053, covers T041 and T042).
   Atalhos 548); Pastas' Alterar 1127,357, Abrir 1227,357, Restaurar 1297,357; a bottom-left
   notice's first button 352,835.
 - Left for the end of the Linux pass: sleep and wake with the preview (`rtcwake`), both builds.
-- For T049 from these five specs: only the picture and sound themselves (Preview audio: the
+- For T049 from these six specs: only the picture and sound themselves (Preview audio: the
   sound by ear, no clicks, the delay feel; Screenshot: the outline flash and the capture sound,
   the paste in Discord or WhatsApp Web; Preview extras: the glow's smoothness by eye with a game,
-  the C920's light off within 1 s of Hide, the bubbles' grab and closed hands).
+  the C920's light off within 1 s of Hide, the bubbles' grab and closed hands; Recording: a file
+  played with sound in VLC, the system player and a browser).
 
 ## Next step
 
-T048 continues with **Recording**'s checks 6, 8, 7 + 13, 17 and 18 (above), then Direct link
-and Hardening (quickstart §4), the same way, on the branch
+T048 continues with **Direct link** ("Network", "Manual acceptance") and **Hardening**
+("Manual") (quickstart §4), the same way, on the branch
 build (`~/capx/sbs/branch/`, its own `capturax.toml`), results in `measurements.md` ("same as
 `main`" or the difference; a difference is checked on `main`'s build, `~/capx/sbs/main/`, before it
 is called a regression); then sleep and wake. Collect the
