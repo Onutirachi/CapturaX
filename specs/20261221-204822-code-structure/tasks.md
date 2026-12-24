@@ -229,8 +229,8 @@ the boundary test passes with a shorter `App` field list after each task.
 **Goal**: SC-001 and SC-002 on both systems. Linux half first with the card there; the card moves
 once.
 
-- [ ] T046 [US1] Linux: build `main` at `8a2fa9d` and the branch side by side over SSH, the same
-  settings file in each (quickstart §3)
+- [x] T046 [US1] Linux: build `main` at `8a2fa9d` and the branch side by side over SSH, the same
+  settings file in each (quickstart §3); [measurements.md](measurements.md)
 - [ ] T047 [US1] Linux §3.2 unattended: preview + recording of the card + live of the portal
   screen, 10 min, twice per build, `--stats`, ffprobe and viewer chunks; results in
   `specs/20261221-204822-code-structure/measurements.md`
