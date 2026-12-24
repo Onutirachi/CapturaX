@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-24 (T045 done: SC-005 audit) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-24 (T046-T047 done: Linux builds, §3.2 pass) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -85,35 +85,18 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Done in the last session (2026-12-24)
 
-- T045, the SC-005 audit. Zero left of each kind after one commit:
-  - R2 duplicates, each searched by name: `START_WAIT` once (device source), `START_LIMIT` once
-    (the live re-exports the recording's), `QUIT_LIMIT` two values on purpose (decision), one
-    `typed_mbps`, `chosen_device`, `QualitySource`/`QualityRows` (`panels/`), one `Running` and
-    its `print_stats` (`panels/running.rs`; `render::print_stats` is the stats writer it calls),
-    no `*_screen_gone`/`*_audio_ui`/`show_*_quality` pairs, `platform::keep_displays_on` gone
-    (`DisplayHold` only, in the power), the glow values checked by `app/tests/glow_values.rs`.
-    Found and fixed: `who()` twice in `source_tabs` (logic and executor; the executor now uses the
-    logic's). Kept, not duplicates: `record_device`/`live_device` and the live's `live_alone`
-    (the recording joins the preview's session, the live picks a mode); five one-line callback
-    bindings on both the `Record` and `Stream` globals (two Slint types, each to its own
-    feature's event; the shared ones are bound once in `panels/ui.rs`).
-  - Lint exceptions: 35 `allow`/`expect` attributes in `app/` and `crates/`, every one with a
-    `reason` (the library crates warn on one without, `allow_attributes_without_reason`). None
-    stale: every `allow(dead_code)` and the `allow(clippy::too_many_arguments)` turned into
-    `expect` in a scratch copy, `cargo clippy --workspace -- -D warnings` (the app's code, no
-    tests) passed on Windows and on Linux (branch sent by bundle, the scratch patch applied and
-    taken back there), so each still suppresses a warning on the system it names; the `expect`s
-    check themselves. The `\x27` escapes in `core/router.rs`'s reasons were folded back into
-    T042's commit as plain apostrophes.
-  - Slint values (Perl scripts in the session's scratch folder, not committed): 1742
-    declarations; every global member read as `Global.member` or through Rust's `get_`/`invoke_`,
-    every callback invoked and handled, every component property read inside its component or
-    through a named instance, every struct field and enum value read. Found and removed:
-    `Toggle.has-focus` (an `out` property nothing read, since the app shell). Kept:
-    `Palette.ground-black`, read only by `app/tests/contrast.rs` as the ground the state message
-    tones are checked on (the renderer paints the black itself), like the glow values' test.
-  - Windows: fmt, clippy (`--all-targets -D warnings`), 1512 passed, 11 ignored.
-- T044 (scratch check): [handoff-history.md](handoff-history.md), "step 12, scratch check".
+- T045 (SC-005 audit): [handoff-history.md](handoff-history.md), "step 12, SC-005 audit".
+- T046: `main` at `8a2fa9d` (worktree `~/Projetos/CapturaX-main`) and the branch at `b21ab80`
+  built on the Linux PC with one target folder; the binaries in `~/capx/sbs/main/` and
+  `~/capx/sbs/branch/`, each run with its own `capturax.toml` written from `~/capx/sbs/base.toml`.
+  Kept for T048 and T049. [measurements.md](measurements.md).
+- T047, §3.2 on Linux, four 10-minute runs (main, branch, main, branch): pass. Frames, gaps,
+  chunks, drops and the viewer's stream the same in all four; one figure 0.1 ms past the bound
+  (b1's p95 of the per-second `ready_ms` max) taken as noise; the live's repeated frames (the
+  portal giving no new screen frame) come in bursts at random moments in both builds. Table:
+  [measurements.md](measurements.md). Scripts `~/capx/sbs/t047.sh` (`DUR`, arguments
+  `label:main|branch`) and `t047-an.sh`; the live of the portal starts with the saved token
+  (`~/capx/sbs/token`, carried from run to run), no picker.
 
 ## Decisions
 
@@ -163,11 +146,12 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Next step
 
-T046, the regression pass, Linux half (the card is in the Linux PC): build `main` at `8a2fa9d` and
-the branch side by side over SSH with the same settings file (quickstart §3), then T047 (§3.2
-unattended, 10 min twice per build, results in `measurements.md`) and T048 (§4, the agent's part
-over SSH). T049 is the maintainer's sitting on Linux, announced before it starts. Then the card
-moves once to Windows (T050) for T051-T053. The Linux clone is at `e42de3a`, from before this session's
-autosquash (T042's commit was rewritten): send a new bundle and fetch it with a forced refspec
-(`git fetch /tmp/capturax.bundle +feat/20261221-204822-code-structure:feat/20261221-204822-code-structure`
-from another branch, or `git pull --rebase`); the clone has no local changes.
+T048, the regression pass on Linux, the agent's part over SSH (quickstart §4): each earlier spec's
+steps in the order of the table, on the branch build (`~/capx/sbs/branch/`, its own
+`capturax.toml`), results in `measurements.md` ("same as `main`" or the difference; a difference
+is checked on `main`'s build, `~/capx/sbs/main/`, before it is called a regression). It is long:
+it may take more than one session; write in the handoff which spec's steps are done. Collect the
+steps that need a person (picture, sound, tray, the C920 unplug; the C920 is not on the Linux PC
+now) for T049, the maintainer's sitting, announced before it starts. Then the card moves once to
+Windows (T050) for T051-T053. The Linux clone is at `b21ab80` (send a new bundle if the branch
+moves; fetch from a detached HEAD, since `main` is a local branch there too).
