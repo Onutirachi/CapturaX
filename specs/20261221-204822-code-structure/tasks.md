@@ -205,9 +205,9 @@ the boundary test passes with a shorter `App` field list after each task.
 - [x] T041 [US2] Quit as a router step (FR-010): `Msg::Quit` to every feature, exit when every
   `quit_ready()` holds, recording and live keep their `QUIT_LIMIT` as a wake time; R8 case 6 test
   (recording, then live); decisions: handoff, T041
-- [ ] T042 [US2] The last `App` fields and methods go from `app/src/app.rs` and `app/src/app/`;
+- [x] T042 [US2] The last `App` fields and methods go from `app/src/app.rs` and `app/src/app/`;
   `Msg::Legacy` and `UserEvent` removed; `app/src/ui.rs` keeps generic Slint helpers only; the
-  boundary test's field list equals the allowed one (SC-003)
+  boundary test's field list equals the allowed one (SC-003); decisions: handoff, T042
 
 **Checkpoint**: `App` is the router; every feature in its folder; R2 list merged.
 
