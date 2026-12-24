@@ -205,3 +205,27 @@ width), the card's live picture of this screen and hover fades caught at another
 One log difference, not a behaviour: when the current device comes back, "session N: opening" and
 the "Reconnected" notice share a millisecond and are written in the other order (the notices as
 queued messages, T042's accepted differences); "window hidden in the tray" likewise.
+
+#### Recording ("Manual checks"; in progress)
+
+The card (the PC's own screen) as the preview, the app on `capx-test`, a test folder per build
+(`~/capx/t048/rec-b`, `rec-m`). Scripts `rlib.sh` (helpers), `r1.sh` (1), `r2.sh` (2, window shown),
+`r3.sh` (2 in the tray, unwritable folder, no source; 16), `r4.sh` (15, 14, 3), `r5.sh` (4), `r6.sh`
+(9–11, with `bands.py`), `r7.sh` (12). Every step ran on both builds; the screenshots differ only in
+the panel's clock and the card's live picture of this screen (seen through the panels); the script
+outputs (saved settings, files, tracks, levels, log lines, sounds) are the same but for times and
+sizes.
+
+| # | Result |
+|---|---|
+| 1 | First time (no recording settings): Fonte › Dispositivos, the card checked with **Preview**; Áudio: Mix and System only. Adicionar dispositivo lists the onboard input and the card's; the card's added as track 3, saved, kept after a restart and after picking the Virtual Cam and the card again. Same as `main` |
+| 2 | Start from the panel: the panel closes, the start sound (−15.6 dBFS) 0.3 s after the click; REC bubble with time and size, the dock's button red with a stop beside it, Mode and Range locked "Em uso pela gravação"; the panel meanwhile: footer dot, time, size, stop, everything locked; the bubble's menu Tempo, Tamanho, Tempo e tamanho, Só REC. Record key: stop sound, finished 15–30 ms after the key, plain MP4 copied in 89–214 ms, no other file; "Gravação salva … Mostrar"; Mostrar opens Dolphin on the file (`FileManager1.ShowItems`). The 60 s files: H.264 1920 × 1080 60 fps, tracks Mix, System, the card's input titled, decode with no error, seek to 30 s. In the tray: the key records and stops without showing the window, the tray icon changes while recording, system notifications "Gravação salva"; folder made read-only: "Gravação não iniciada: Pasta sem permissão de escrita" with Configurações, which opens Settings › Pastas with Gravações lit until the pointer passes; no source (card unbound, no Virtual Cam): "Nenhuma fonte para gravar · Escolher fonte", which opens the panel on Dispositivos; no sound for either refusal. Same as `main` (one `main` run's Mostrar click missed, the script's: on the rerun it opens Dolphin) |
+| 3 | 10 `kill -9` 15–43 s after the start, per build: every file decodes with no error, lost 0.27–0.72 s (`main` 0.27–0.93 s) |
+| 4 | Levels image fullscreen in mpv on the HDMI: preview 0 → 0, 255 → 253/255/255, 16 → 14/16.8/15.3; the file within 3 levels of the preview; the branch and `main` within 0.4 of each other |
+| 5, 6a | Windows only (T051–T053) |
+| 9, 10 | Tones: an app (gst-launch, 1 kHz) in System, paplay 3 kHz on the HDMI into the card, mpv 5 kHz as its own track, pw-play 7.3 kHz, paplay and pw-play excluded. Tracks Mix, System, the card, the onboard input, mpv, each titled; System has 1 kHz (−11 dB) and the rest ≥ 89 dB below, the card's track only 3 kHz, mpv's only 5 kHz, Mix all three, the input noise below −108 dB. Choose apps: gst-launch on, mpv **Faixa própria** disabled, paplay and pw-play off. Same as `main` (levels within 0.1 dB) |
+| 11 | System's slider clicked to 26 % while recording: the file's 1 kHz drops 11.7 dB at 0.10 s after the click's mark (`main` the same); delete and Add device do nothing while recording |
+| 12 | Virtual Cam (not in the preview): Mode menu (Automático, Modos) and Range open; the card: Mode and Range locked "Em uso no preview"; Codec H.264 and HEVC, NVIDIA; Bitrate 8: "≈ 3.8 GB por hora" (12: 5.6); the portal's screen (saved token): Resolution Nativa (1080p), 720p; FPS Nativo, 120, 60, 30. Same as `main` (the toolbar's Mode menu after closing the panel did not open from the script on either build) |
+| 14 | `CAPTURAX_ENCODER=software`: Codec lists only H.264 Software; the card at 1920 × 1080 30 fps: `x264enc` 8000 kbps, 901 frames in 30.05 s. Same as `main` |
+| 15 | Windows only: where the desktop owns the keys (KDE's portal) a key runs one action (hotkeys `registered`); the Recording screenshot set to the Screenshot's key: one picture per press, recording or not, the same on `main` |
+| 16 | Tray menu Abrir, Gravar, Ao vivo, Sair; Gravar shows the window with the panel; while recording Parar gravação, which stops it with the window minimized (no taskbar badge on Linux). Same as `main` |

@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-24 (T048 in progress: App shell, Device preview, Preview audio, Screenshot and Preview extras done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-24 (T048 in progress: App shell, Device preview, Preview audio, Screenshot, Preview extras done, Recording in part) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -160,7 +160,24 @@ regression pass, T046-T053, covers T041 and T042).
   KWin, `snap`, `kq`, `dlgok`); scripts `a1.sh`-`a6.sh` (App shell), `d1.sh`-`d5.sh` (Device
   preview), `pa1.sh`-`pa3.sh` (Preview audio), `ss1.sh`, `ss10.sh`, `ss14.sh`-`ss16.sh`
   (Screenshot; 13 by hand), `pe1.sh`-`pe4.sh` (Preview extras), `cmp.sh <prefix>` (b vs m screenshots,
-  6 % fuzz). Pitfalls: the preview button toggles, so check the state first (`pe2.sh`'s `hide`/`show`
+  6 % fuzz). **Recording** (in progress): checks 1–4, 9–12, 14–16 done, the same as `main`
+  ([measurements.md](measurements.md), "Recording"); scripts `rlib.sh` (helpers: `setup`, `fresh`,
+  `files`, `probe`, `reckey`, `sink`, `notif`), `r1.sh`-`r7.sh`, `bands.py` (tone level per track).
+  Left: 6 (a window by the portal: cover, resize, minimize, restore, close), 8 (picker the first
+  time, not the second; KDE's Finalizar), 7 + 13 together (one unattended run per build: the
+  portal's screen 1080p60 with mpv playing `~/capx/gta25.mkv` fullscreen, ≥ 99.5 % frames, the size
+  against the estimate, `kscreen-doctor` DPMS off and on mid-way; 10 min per build, T047 already gave
+  10-minute runs), 17 (a small loop filesystem, as `~/capx/lnx/small.sh`), 18 (640 × 360, both
+  themes and languages, screenshots b vs m). Record panel coordinates (window 100,157 1720 × 720):
+  dock Record 1776,560 (Live 1776,614); panel 580,270 800 × 540; Fonte 654,356, Áudio 654,404,
+  Qualidade 670,452, Start 1294,752; Dispositivos 855,345, Tela ou janela 967,345 (its card 930,447);
+  rows: card 940,397, Virtual Cam 940,461; Áudio: System apps 1068,450, System slider 1106–1200 at
+  450, Adicionar dispositivo 905,506 with System alone (its list: card's input 1008,461, Concluir
+  1266,749); Quality: Mode/Resolution 1180,417, FPS 1180,475, Codec 1215,534, Automático 1294,595,
+  Mbps field 1100,595. A bottom-left in-app notice's button 561,827 ("Mostrar"), "Escolher fonte"
+  415,833; KDE's notification button 1198,962; REC bubble 1712,835, its settings button 1734,780
+  (glide up from the bubble). Tray menu by D-Bus (`r3.sh` `layout`, `menu <label>`). The SSH shell is
+  fish: send scripts with `'bash -s' <<'EOF'`. Pitfalls: the preview button toggles, so check the state first (`pe2.sh`'s `hide`/`show`
   read the last `preview state` line); a KWin `setgeo` sometimes misses (rerun the shot); `top` needs
   `LC_ALL=C` (comma decimals); no `bc` there.
   More pitfalls: a virtual camera loaded while the app runs is not seen as plugged (use the
@@ -193,7 +210,7 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Next step
 
-T048 continues with **Recording** ("Manual checks"), then Direct link
+T048 continues with **Recording**'s checks 6, 8, 7 + 13, 17 and 18 (above), then Direct link
 and Hardening (quickstart §4), the same way, on the branch
 build (`~/capx/sbs/branch/`, its own `capturax.toml`), results in `measurements.md` ("same as
 `main`" or the difference; a difference is checked on `main`'s build, `~/capx/sbs/main/`, before it
