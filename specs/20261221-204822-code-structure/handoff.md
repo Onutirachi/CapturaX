@@ -1,10 +1,10 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-23 (T044 done: scratch check) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-24 (T045 done: SC-005 audit) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-3 (T001-T042) are built: plan steps 1 to 11 are done; T043, the coverage pass, and T044, the scratch check, too. Twenty-one features live in
+Phases 1-3 (T001-T042) are built: plan steps 1 to 11 are done; T043, the coverage pass, T044, the scratch check, and T045, the SC-005 audit, too (phase 4 done). Twenty-one features live in
 `app/src/features/` (`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`,
 `screenshot`, `window`, `preview`, `bubbles`, `backdrop`, `view`, `preview_audio`, `inputs`,
 `sounds`, `device_source`, `screen_source`, `source_tabs`, `recording`, `live`, `access`), each
@@ -66,6 +66,7 @@ sessions and the decisions of T010-T041: [handoff-history.md](handoff-history.md
 | 11 test video to the view, `App` the router (T042, 5) | 1510 | 11 |
 | 12 coverage pass (T043) | 1512 | 11 |
 | 12 scratch check (T044, no code committed) | 1512 | 11 |
+| 12 SC-005 audit (T045) | 1512 | 11 |
 
 Linux after steps 3, 4, 6, 7, 8 and 10: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -82,21 +83,37 @@ Linux not checked after step 5 alone (covered by the step 6 run). No app run on 
 to T042 (as T018: build, clippy and tests per step; the Linux runs covered them up to T040, the
 regression pass, T046-T053, covers T041 and T042).
 
-## Done in the last session (2026-12-23)
+## Done in the last session (2026-12-24)
 
-- T044, the scratch check (SC-006, quickstart §2). Each scratch change made
-  `cargo test -p capturax --test feature_boundary` fail naming file and line, then was edited back
-  (files copied aside and restored; the boundary test passes again, 5 of 5):
-  - `let _ = std::time::Instant::now();` in `appearance/logic.rs` → `feature_logic_does_no_input_
-    or_output`: "app/src/features/appearance/logic.rs:91: `Instant::now` in a feature's logic…".
-  - `use slint::ComponentHandle;` there → the same test: "app/src/features/appearance/logic.rs:13:
-    `slint` in a feature's logic…".
-  - A `TryAgain2` variant in `preview/logic/machine.rs`'s `Event` (its two `match`es extended so
-    it compiles), written only in `preview/logic/tests.rs` as the outer `Event::TryAgain2` →
-    `every_event_variant_is_tested`: "app/src/features/preview/logic/machine.rs:62:
-    `Event::TryAgain2` is never written in its file's tests". The T043 tightening holds: a name in
-    the outer file's tests does not cover the machine's variant.
-- T043 (coverage pass): [handoff-history.md](handoff-history.md), "step 12, coverage pass".
+- T045, the SC-005 audit. Zero left of each kind after one commit:
+  - R2 duplicates, each searched by name: `START_WAIT` once (device source), `START_LIMIT` once
+    (the live re-exports the recording's), `QUIT_LIMIT` two values on purpose (decision), one
+    `typed_mbps`, `chosen_device`, `QualitySource`/`QualityRows` (`panels/`), one `Running` and
+    its `print_stats` (`panels/running.rs`; `render::print_stats` is the stats writer it calls),
+    no `*_screen_gone`/`*_audio_ui`/`show_*_quality` pairs, `platform::keep_displays_on` gone
+    (`DisplayHold` only, in the power), the glow values checked by `app/tests/glow_values.rs`.
+    Found and fixed: `who()` twice in `source_tabs` (logic and executor; the executor now uses the
+    logic's). Kept, not duplicates: `record_device`/`live_device` and the live's `live_alone`
+    (the recording joins the preview's session, the live picks a mode); five one-line callback
+    bindings on both the `Record` and `Stream` globals (two Slint types, each to its own
+    feature's event; the shared ones are bound once in `panels/ui.rs`).
+  - Lint exceptions: 35 `allow`/`expect` attributes in `app/` and `crates/`, every one with a
+    `reason` (the library crates warn on one without, `allow_attributes_without_reason`). None
+    stale: every `allow(dead_code)` and the `allow(clippy::too_many_arguments)` turned into
+    `expect` in a scratch copy, `cargo clippy --workspace -- -D warnings` (the app's code, no
+    tests) passed on Windows and on Linux (branch sent by bundle, the scratch patch applied and
+    taken back there), so each still suppresses a warning on the system it names; the `expect`s
+    check themselves. The `\x27` escapes in `core/router.rs`'s reasons were folded back into
+    T042's commit as plain apostrophes.
+  - Slint values (Perl scripts in the session's scratch folder, not committed): 1742
+    declarations; every global member read as `Global.member` or through Rust's `get_`/`invoke_`,
+    every callback invoked and handled, every component property read inside its component or
+    through a named instance, every struct field and enum value read. Found and removed:
+    `Toggle.has-focus` (an `out` property nothing read, since the app shell). Kept:
+    `Palette.ground-black`, read only by `app/tests/contrast.rs` as the ground the state message
+    tones are checked on (the renderer paints the black itself), like the glow values' test.
+  - Windows: fmt, clippy (`--all-targets -D warnings`), 1512 passed, 11 ignored.
+- T044 (scratch check): [handoff-history.md](handoff-history.md), "step 12, scratch check".
 
 ## Decisions
 
@@ -146,8 +163,11 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Next step
 
-T045, the SC-005 audit: search for each R2 duplicate, `allow` without a reason and unused Slint
-values; zero left; result in the handoff. Build, clippy and tests per commit on Windows
-(`cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`). The card
-stays in the Linux PC (the regression pass keeps its order: Linux half first, T046-T049, then the
-card moves once to Windows, T050-T053).
+T046, the regression pass, Linux half (the card is in the Linux PC): build `main` at `8a2fa9d` and
+the branch side by side over SSH with the same settings file (quickstart §3), then T047 (§3.2
+unattended, 10 min twice per build, results in `measurements.md`) and T048 (§4, the agent's part
+over SSH). T049 is the maintainer's sitting on Linux, announced before it starts. Then the card
+moves once to Windows (T050) for T051-T053. The Linux clone is at `e42de3a`, from before this session's
+autosquash (T042's commit was rewritten): send a new bundle and fetch it with a forced refspec
+(`git fetch /tmp/capturax.bundle +feat/20261221-204822-code-structure:feat/20261221-204822-code-structure`
+from another branch, or `git pull --rebase`); the clone has no local changes.

@@ -707,6 +707,21 @@ Finished sessions moved out of [handoff.md](handoff.md).
   sources' `Change` variants are all produced in their tests. Not a check: every `Note` in a router
   test (today all 74 are; left as is, outside the contract).
 
+## 2026-12-23: step 12, scratch check (T044)
+
+- T044, the scratch check (SC-006, quickstart §2). Each scratch change made
+  `cargo test -p capturax --test feature_boundary` fail naming file and line, then was edited back
+  (files copied aside and restored; the boundary test passes again, 5 of 5):
+  - `let _ = std::time::Instant::now();` in `appearance/logic.rs` → `feature_logic_does_no_input_
+    or_output`: "app/src/features/appearance/logic.rs:91: `Instant::now` in a feature's logic…".
+  - `use slint::ComponentHandle;` there → the same test: "app/src/features/appearance/logic.rs:13:
+    `slint` in a feature's logic…".
+  - A `TryAgain2` variant in `preview/logic/machine.rs`'s `Event` (its two `match`es extended so
+    it compiles), written only in `preview/logic/tests.rs` as the outer `Event::TryAgain2` →
+    `every_event_variant_is_tested`: "app/src/features/preview/logic/machine.rs:62:
+    `Event::TryAgain2` is never written in its file's tests". The T043 tightening holds: a name in
+    the outer file's tests does not cover the machine's variant.
+
 ## Decisions T010-T041 (moved out of the handoff on 2026-12-23)
 
 The per-task decisions and accepted differences (FR-001) of steps 3 to 11 up to T041, kept for

@@ -351,7 +351,7 @@ pub struct SourceTabs {
 }
 
 /// The panel's name in the log.
-fn who(panel: Panel) -> &'static str {
+pub(super) fn who(panel: Panel) -> &'static str {
     match panel {
         Panel::Record => "record panel",
         Panel::Stream => "stream panel",

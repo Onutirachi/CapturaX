@@ -220,8 +220,9 @@ the boundary test passes with a shorter `App` field list after each task.
   and an untested `Event` variant each make `cargo test -p capturax --test feature_boundary` fail
   naming file and line; edit the scratch change back (SC-006); result in the handoff
   (results: handoff, "Done in the last session")
-- [ ] T045 [US3] Audit SC-005: search for each R2 duplicate, `allow` without a reason and unused
+- [x] T045 [US3] Audit SC-005: search for each R2 duplicate, `allow` without a reason and unused
   Slint values; zero left; result in the handoff
+  (results: handoff, "Done in the last session")
 
 ## Phase 5: Everything works as before (plan steps 13-14) — US1
 

@@ -12,7 +12,7 @@ use capture::{ScreenSession, ScreenSource, Tap};
 use platform::capture::{Rgba, Thumbnail, Thumbnails};
 use platform::screencast::{Cast, CastEvent, CastKind, ScreenCast};
 
-use super::logic::{Command, Event, Stream};
+use super::logic::{Command, Event, Stream, who};
 use super::ui::{self, CAST_IMAGE, IMAGE_RADIUS, Icon, MINIMIZED_ICON, NAME_ICON};
 use crate::core::Msg;
 use crate::features::Shared;
@@ -92,14 +92,6 @@ impl std::fmt::Debug for Io {
             .field("images", &self.images.len())
             .field("icons", &self.icons.len())
             .finish()
-    }
-}
-
-/// The panel's name in the log.
-fn who(panel: Panel) -> &'static str {
-    match panel {
-        Panel::Record => "record panel",
-        Panel::Stream => "stream panel",
     }
 }
 
