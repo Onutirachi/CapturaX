@@ -52,3 +52,66 @@ first minute (104, 96, 81 … per 5 s), b1 in its last 80 s (from t = 8:40, up t
 others a few at the start and one now and then. The preview, the card's recording and the
 system's journal show nothing at those moments. Read as the screen source's (KWin's screen cast
 pacing), not the build's; the screen sharing is not code this spec moved apart from its executor.
+
+### Regression pass, agent part (T048, §4)
+
+2026-12-24, on the branch build (`~/capx/sbs/branch/`, `b21ab80`; the later commits are docs) with
+its own `capturax.toml` from the base file, the device a virtual camera (`/dev/video10`,
+v4l2loopback) showing a still picture so that screenshots repeat. Driven over SSH with `ydotool`,
+KWin scripts (the window's geometry and state), D-Bus (the tray item and its menu) and
+`spectacle`. Where a step is visual, the same script ran on `main`'s build and the screenshots
+were compared pixel by pixel (6 % fuzz, the box of the differences). Scripts and screenshots:
+`~/capx/t048/` (`lib.sh`, `a1.sh` to `a6.sh`, `out/`).
+
+#### App shell ("Manual acceptance")
+
+| # | Result |
+|---|---|
+| 1 | Window in 0.65 s, Portuguese (the system's) and dark (the system's) |
+| 2 | Moved by the title bar; double click maximizes and restores; dragged from maximized it restores under the pointer; each edge and corner stops at 640 × 360 |
+| 3 | F11 and the dock's button enter and leave fullscreen; with the device menu open, Esc closes the menu (still fullscreen), the next leaves fullscreen, the third does nothing (app running) |
+| 4 | Controls hide between 1 and 2.6 s after the pointer leaves and come back at the top; with a toolbar control focused by the keyboard (after Esc on its menu) they stay. Same as `main` (both cases measured on both builds) |
+| 5 | 640 × 360, 799 × 519 and 800 × 520 with the controls shown: same as `main` (screenshots) |
+| 6 | Windows only (T052/T053) |
+| 7 | English and Portuguese, light, dark, Automatic following the system's BreezeLight and BreezeDark, the open language and theme menus: same as `main` (screenshots) |
+| 8 | Start in fullscreen switched on in the panel, closed by the window's button: saved next to the executable, restart in fullscreen |
+| 9 | The folder copied elsewhere: the copied settings used |
+| 10 | Read-only folder: notice "Configurações em outra pasta … /home/clandini/.config/capturax"; a change made there is kept after a restart (`~/.config/capturax/capturax.toml`, removed after the test) |
+| 11 | Garbage settings: starts with the defaults, notice "Configurações danificadas", `capturax.toml.damaged-<n>` kept |
+| 12 | Start fullscreen on: fullscreen; `--windowed`: windowed; off with `--fullscreen`: fullscreen |
+| 13 | Keep in tray: the close button hides (process alive); the tray item's Activate shows the window; a second start while hidden shows it (and the "already open" message, OK'd); the menu's Open shows it, Quit quits. Same as `main` |
+| 14 | Start with the system writes `~/.config/autostart/capturax.desktop` (`Exec=… --autostart`); started from that line with the tray on: only the tray item; tray off: the window; the entry deleted: the panel's switch reads off. Same as `main`. The sign-out itself not done: the session runs the same line |
+| 15 | Second start while open: the "already open" message (kdialog), the process ends at OK, the window stays. Same as `main` |
+| 16 | 150 %: same as `main` (screenshots); moving between monitors of different scale not checkable (one monitor) |
+| 17 | Not checkable (one monitor) |
+| 18 | Tab 16 times from the video: focus ring and tooltips on each control, same as `main` (screenshots) |
+
+Screenshots of the 35 visual stops differ from `main` only in the panel's clock and the latency
+bubble's figure.
+
+#### Device preview ("First checks", "Manual acceptance")
+
+The card's input is the Linux PC's own HDMI output (no PS5 on this PC). "Unplugging" the card is
+its USB device (4-3, alone on the card's controller) unbound and bound again in software; the
+C920 is not on this PC. Scripts `d1.sh` to `d5.sh`; every step ran on both builds.
+
+| Step | Result |
+|---|---|
+| First checks 1 | `--list-devices` output identical to `main`'s (the card's automatic and listed modes, the virtual camera, the audio inputs, outputs and pairing) |
+| First checks 2 | No `[preview]` table: the card opens in 1920x1080@60; toolbar same as `main` |
+| First checks 3 | `--stats`: `[source]` NV12, `limited(auto)` then `full(auto)`; `[loop]` lines |
+| US1 | Restart: same device and mode. Range Auto → Full → Limited → back to Auto (`full(auto)`), each applied at once (`[source]` line) |
+| US2 | Device and mode menus same as `main` (screenshots: Automatic with resolved modes, Modes largest first, no screens). Mode switch to 1280x720@60: first frame 398 ms (`main` 399); to the virtual camera 8 ms (`main` 4); back to the card in its own 1280x720 (404 ms). With the device menu open the card leaves and comes back in the list within 3 s, with the "desconectado"/"conectado · Abrir" notices; same as `main` |
+| US3 | The latency bubble's hover buttons, its display menu (Medida, Medida + estimada, Total); Total kept after a restart ("~43 ms no total"); same as `main` |
+| US4 no devices | "Nenhum dispositivo" in the video and the menu; the card bound again opens by itself (first frame 402 ms); same as `main` |
+| US4 blocked | `chmod 000` on the card's node: "Nenhum dispositivo", not the blocked state; **the same on `main`** (the node is not listed at all once it cannot be opened). Not a regression; noted for the maintainer |
+| US4 in use | `gst-launch-1.0 v4l2src` holding the card: "Em uso" with Tentar novamente; after it quits, Tentar novamente plays (first frame 528 ms; `main` 444) |
+| US4 unplug while playing | "desconectado · Aguardando reconexão"; bound again: first frame 437 ms after the bind, same mode (1920x1080@60) |
+| US4 notices | Window focused: in-app balloons "desconectado", "conectado · Abrir"; a quick unbind and bind gives one balloon with the latest message; another app focused, minimized, hidden in the tray: system notifications (D-Bus `Notify`: the same texts, the `open`/"Abrir" action on "conectado"); the balloon's Abrir opens the card; its × and a click on it close it; the system notification's Abrir shows the window and opens the card. Same as `main` |
+| US4 placement | Each corner picked in General › Posição das notificações moves the balloon at once, under the toolbar at the top, in the bubble row at the bottom right; same at 640 × 360. Same as `main` (screenshots) |
+| US4 settings notices | Covered by App shell 10 and 11 |
+| US5 | Seguir o monitor: `[present] mode=fifo-follow`, `rep` > 0; back to Menor latência: `mode=mailbox`; no reopening. The G-SYNC cursor is Windows (T053) |
+| 6 | Hidden in the tray the device is released (only the camera's writer holds it), shown again it reopens; minimize and restore: frames continue. Same as `main`. Sleep and wake: at the end of the Linux pass |
+| 7 | Windows only |
+| 8 | Two identical devices (two virtual cameras with one name): "Same Cam" and "Same Cam (2)", on both builds |
+| 1080p120 with the PS5 at 60 Hz | Not checkable here (no PS5 on the Linux PC) |
