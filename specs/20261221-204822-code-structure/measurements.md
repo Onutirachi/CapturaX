@@ -234,3 +234,41 @@ sizes.
 | 16 | Tray menu Abrir, Gravar, Ao vivo, Sair; Gravar shows the window with the panel; while recording Parar gravação, which stops it with the window minimized (no taskbar badge on Linux). Same as `main` |
 | 17 | The folder on a 1.3 GB FAT loop image (`r10.sh`): with 941 MB free the Record key is refused, "Menos de 1 GB livre em /mnt/capxdisk · Configurações", no file; with 1.36 GB free it records the card (12 Mbps) and another file then leaves 60 MB: 47 s in, `filesink` "No space left", "recording: failed: the disk is full", the file kept as recorded (no room for the plain copy), "Gravação salva: … · Disco cheio · Mostrar"; the file plays to its last whole fragment (only the cut one at the end fails to decode). Same as `main` |
 | 18 | 640 × 360, dark Portuguese and light English (`r11.sh`, the steps of the recording's `lnx/small.sh`, its dock click moved to the Record button's place now): the compact panel's Fonte (both tabs), Áudio (scrolled), Adicionar dispositivo, Adicionar app, Apps no áudio do sistema, Qualidade (scrolled), the REC bubble, the panel while recording (footer time, size, stop), the saved notice; every text translated (Devices, Screen or window, Track, Source, Volume, Mix, All sources together, Add device, Add app, Apps in system audio, Color range, Automatic, "≈ 5.6 GB per hour", Recording saved, Show). Branch against `main` pixel by pixel: 18 of 24 identical, the rest differ only in the recording's size, the file name's time and the live picture (≤ 276 pixels). Same as `main` |
+
+#### Direct link ("Network", "Manual acceptance")
+
+The card as the live's source (the PC's own screen), the app on `capx-test`, UPnP off unless said.
+Scripts `llib.sh` (helpers on top of `rlib.sh`), `l1.sh` (US1, Access), `l2.sh` (Network), `l3.sh`
+(US4, US5), `l4.sh` (server probe), `l5.sh` (sleep), `l6.sh` (the live screenshot). Viewers: `curl`
+(`~/capx/viewer.sh`) and the page in headless Chrome on the same PC (`~/capx/us2.mjs`); the fake router
+`~/capx/fakeigd.py`; `hold_port` and `probe` from the direct link's examples. Every step ran on both
+builds; the screenshots differ only in the clock and the live picture of this screen, the outputs
+and the log lines but for times.
+
+| Step | Result |
+|---|---|
+| US1, first opening | Fonte with the card checked (**Preview**), Áudio System and the card's input, Qualidade 1920 × 1080 and 60 with the Preview tag, 6 Mbps automatic, "≈ 6.1 Mbps/espectador"; Acesso the STUN address, no tag (UPnP off) |
+| US1, Go live | first key chunk 0.26 s after the click; the bubble `AO VIVO · <eye> 2` with a `curl` viewer and the page (plays in 0.33–0.34 s) |
+| US1, Stop and back | the port closed at once; the page "ended", then playing again by itself after the next Go live (0.21 s to the first chunk), not reloaded by the script |
+| Password, viewer limit | typed in Acesso (password, limit 1), saved at once; a wrong and an empty password 401, the right one 200; a second viewer `403 {"full":true}` while the first plays (H.264 1920 × 1080 and AAC); the password not in the log |
+| Network: the fake router | Acesso its address with the green **UPnP**; Go live maps 8787, Stop deletes it (`openings = []`); killed while live: the opening stays in the file and the next start removes it ("1 opening(s) left by an earlier run", `cleaned port 8787`); Sair from the tray while live: deleted, the app exits |
+| Network: no router, UPnP off, public address | no answer: STUN's address with the amber **Sem UPnP**; UPnP off: no tag, the router asked nothing; Copy puts `http://<STUN IPv4>:8787` in the clipboard, with a public address `http://teste.example.org:8787` |
+| Network: port held (`hold_port`) | Acesso red **Porta fechada** and "Porta 8787 indisponível." with Configurações, Copy off; Go live refused (no server), the notice with Configurações, which opens Transmissão with Porta lit |
+| Network: IPv6 | a made-up global address on the card: **IPv4 · IPv6 · Rede local** offered |
+| US4, dots and Apply | System off: a dot on Áudio and Aplicar; on again: none; System off and 720p: dots on Áudio and Qualidade, kept after the panel is closed and opened; Aplicar: `plan 1280x720@60 … 4000 kb/s, 1 audio source(s)`, the dots and the button gone; back to native and System: `plan 1920x1080@60 … 2 audio source(s)`; the page followed both Applies without a reload |
+| US4, the port locked | Configurações › Transmissão during the live: the port grayed with the padlock; 9000 typed: nothing, 8787 kept |
+| US5, the Live key, the tray | the window closed to the tray: the Live key starts the live (no window), again stops it, the port free; tray menu Abrir, Gravar, Ao vivo, Sair; with a live and a recording Parar gravação and Parar transmissão; each stops alone, the other going on |
+| US5, the live screenshot | its action invoked through kglobalaccel (no key on KDE by default): "Live does not run" without a live and after it; during the live one 1920 × 1080 PNG per press, the window minimized too (the system's notice), three quick presses three numbered PNGs |
+| Server probe (SC-008) | 3 runs from the LAN address and one over `::1`: only refusals, the answers the same line by line on both builds; the settings file, `/api/status` and the app's open files unchanged; the viewer played through (68 s) |
+| Sleep (edge case) | suspend to RAM for 20 s (`rtcwake`) during a live: at the wake "the PC slept", the notice "Transmissão encerrada" (Sleep), the port free; the preview back; the Live key then starts a new live |
+
+#### Hardening ("Manual")
+
+Scripts `h1.sh` (1, 4), `h2.sh` (3), `h3.sh` (5). 2 (the window's pointer) is Windows only.
+
+| # | Result |
+|---|---|
+| 1 | The simulated card (the Virtual Cam, its writer stopped 10 s): preview `no frame for 3.1 s after frames flowed`, **No signal**, then **Disconnected** while v4l2loopback refuses the open and Playing again at the next list read after the writer is back (as in the hardening's own run); while recording: "missing: NoSignal", "back", the file 24.56 s for the whole recording, decodes with no error. Same as `main`; the branch's log line adds "; the last frame holds" |
+| 3 | KDE's requested inhibitions, read 8 s after each change: preview "CapturaX: preview"; hidden none; a live with the preview hidden "CapturaX: live"; stopped none; a recording "CapturaX: recording"; stopped none; shown "CapturaX: preview"; the app quit none. Same as `main`. KDE lists an inhibition only once it has lasted about 5 s (checks after 3 s read none on both builds) |
+| 4 | A 40 s recording with System (a 1 kHz tone) and mpv on its own track: no `cut` line; tracks Mix, System, mpv, the card's input; decodes with no error. Same as `main` |
+| 5 | Firefox picked and recorded, then closed: the Record key opens the picker once; the screen picked there records (1920 × 1080), and the next Record uses it with no picker. Same as `main` |

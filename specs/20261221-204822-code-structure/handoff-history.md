@@ -1134,3 +1134,98 @@ the regression pass (T046-T053), which judges a difference against them.
   - Windows: fmt, clippy (`--all-targets -D warnings`), 1512 passed, 11 ignored.
 - T044 (scratch check): [handoff-history.md](handoff-history.md), "step 12, scratch check".
 
+
+## 2026-12-24: T046, T047 (moved out of the handoff)
+
+- T045 (SC-005 audit): [handoff-history.md](handoff-history.md), "step 12, SC-005 audit".
+- T046: `main` at `8a2fa9d` (worktree `~/Projetos/CapturaX-main`) and the branch at `b21ab80`
+  built on the Linux PC with one target folder; the binaries in `~/capx/sbs/main/` and
+  `~/capx/sbs/branch/`, each run with its own `capturax.toml` written from `~/capx/sbs/base.toml`.
+  Kept for T048 and T049. [measurements.md](measurements.md).
+- T047, §3.2 on Linux, four 10-minute runs (main, branch, main, branch): pass. Frames, gaps,
+  chunks, drops and the viewer's stream the same in all four; one figure 0.1 ms past the bound
+  (b1's p95 of the per-second `ready_ms` max) taken as noise; the live's repeated frames (the
+  portal giving no new screen frame) come in bursts at random moments in both builds. Table:
+  [measurements.md](measurements.md). Scripts `~/capx/sbs/t047.sh` (`DUR`, arguments
+  `label:main|branch`) and `t047-an.sh`; the live of the portal starts with the saved token
+  (`~/capx/sbs/token`, carried from run to run), no picker.
+
+
+## 2026-12-24: T048, Linux regression pass, agent part (moved out of the handoff)
+
+The notes kept while it ran (method, helpers, coordinates, pitfalls); the results are in
+[measurements.md](measurements.md), "Regression pass". The Direct link and Hardening steps added the
+scripts `llib.sh`, `l1.sh`-`l6.sh`, `h1.sh`-`h3.sh` (Stream panel at 580,270: tabs x 654, y 356 + 48
+per row; Start 1294,752, Aplicar 1161,753; Acesso: Copy 1296,413, limit 1196,482 (its rows y 538 +
+38 each), password 1196,540; Áudio: System switch 1294,386; Qualidade: Resolution 1196,418 (720p
+1196,512, native 1196,474); Configurações › Transmissão 662,596, Porta 1268,354). After Stop the
+panel stays open: Esc before the next dock click. KDE lists an inhibition only after about 5 s;
+read `RequestedInhibitions` (busctl) or `org.freedesktop.PowerManagement.Inhibit.HasInhibit`, not
+`/ScreenSaver`. `mpv` in a script reads its stdin: run scripts with `< /dev/null`. A KDE action with
+no key is invoked with `kglobalaccel` `invokeShortcut`.
+
+- Done, every step the same as `main` or as expected: **App shell**, **Device preview**, **Preview extras**,
+  **Preview audio** and **Screenshot** ([measurements.md](measurements.md), "Regression pass"). One finding, the
+  same on `main`, so not a regression: `chmod 000` on the card's node shows "Nenhum dispositivo",
+  not the blocked state (tell the maintainer at the end of T048, with where it belongs). Noted, the
+  same on `main`: while the card is unbound, the Virtual Cam's Auto row reads `Auto (ezcap…)`
+  (before: `Auto (none)`); mention it with the other finding.
+- Method: the branch build with its own settings; the device a virtual camera (`/dev/video10`)
+  showing a still picture (`~/capx/t048/still.sh`, `still_on`), so screenshots repeat; visual
+  steps run on both builds and compared pixel by pixel (only the panel's clock and the latency
+  figure differ); the card "unplugged" by unbinding its USB device 4-3 (alone on its
+  controller). Helpers in `~/capx/t048/lib.sh` (`run b|m`, `quit`, `win` and `setgeo` through
+  KWin, `snap`, `kq`, `dlgok`); scripts `a1.sh`-`a6.sh` (App shell), `d1.sh`-`d5.sh` (Device
+  preview), `pa1.sh`-`pa3.sh` (Preview audio), `ss1.sh`, `ss10.sh`, `ss14.sh`-`ss16.sh`
+  (Screenshot; 13 by hand), `pe1.sh`-`pe4.sh` (Preview extras), `cmp.sh <prefix>` (b vs m screenshots,
+  6 % fuzz). **Recording**: done, every check the same as `main`
+  ([measurements.md](measurements.md), "Recording"); scripts `rlib.sh` (helpers: `setup`, `fresh`,
+  `files`, `probe`, `reckey`, `sink`, `notif`), `r1.sh`-`r11.sh`, `bands.py` (tone level per track).
+  Noted, the same on `main` (mention with the other findings): on Linux a closed window ends the
+  recording as "Compartilhamento encerrado" (the portal does not tell it from a stopped sharing),
+  a minimized window keeps sending frames (no "Janela minimizada"), and a monitor turned off (DPMS)
+  gives black frames with no "missing" notice (KWin keeps the screen). KDE's picker (`r8.sh`):
+  the window `org.freedesktop.impl.portal.desktop.kde` at 591,134; the screen's card 960,365, the
+  first window's 777,640; KDE's sharing indicator is the Breeze-red (`#DA4453`) dot in the tray
+  (its x moves; `r8.sh`'s `dot`), its menu's Finalizar 37 px right and at y 1011. At 640 × 360
+  (window 100,100): dock Record 696,361, the panel's Fonte 140,224, Áudio 140,271, Qualidade
+  140,319, its close 705,166 (`r11.sh`). Record panel coordinates (window 100,157 1720 × 720):
+  dock Record 1776,560 (Live 1776,614); panel 580,270 800 × 540; Fonte 654,356, Áudio 654,404,
+  Qualidade 670,452, Start 1294,752; Dispositivos 855,345, Tela ou janela 967,345 (its card 930,447);
+  rows: card 940,397, Virtual Cam 940,461; Áudio: System apps 1068,450, System slider 1106–1200 at
+  450, Adicionar dispositivo 905,506 with System alone (its list: card's input 1008,461, Concluir
+  1266,749); Quality: Mode/Resolution 1180,417, FPS 1180,475, Codec 1215,534, Automático 1294,595,
+  Mbps field 1100,595. A bottom-left in-app notice's button 561,827 ("Mostrar"), "Escolher fonte"
+  415,833; KDE's notification button 1198,962; REC bubble 1712,835, its settings button 1734,780
+  (glide up from the bubble). Tray menu by D-Bus (`r3.sh` `layout`, `menu <label>`). The SSH shell is
+  fish: send scripts with `'bash -s' <<'EOF'`. Pitfalls: the preview button toggles, so check the state first (`pe2.sh`'s `hide`/`show`
+  read the last `preview state` line); a KWin `setgeo` sometimes misses (rerun the shot); `top` needs
+  `LC_ALL=C` (comma decimals); no `bc` there.
+  More pitfalls: a virtual camera loaded while the app runs is not seen as plugged (use the
+  card's unbind); keep the ssh timeout above the script's length (a cut run can leave the card
+  unbound: check `/sys/bus/usb/drivers/usb/4-3`); the second start's "already open" kdialog must
+  be OK'd (`dlgok`): killing it makes the app try zenity and wait. `lib.sh`'s moves are relative
+  to `/tmp/capx.pos`: start a script's clicks with `home` (a wrong saved position misses by the
+  difference). A KDE key change reaches the app only from System Settings (the portal's signal),
+  not from kglobalaccel's D-Bus.
+- Sound without a person: a tone on the PC's HDMI output (`alsa_output.pci-0000_01_00.1.hdmi-stereo`)
+  reaches the card's input; the app plays on a null sink `capx-test` recorded with `pw-record`
+  and marks (`an2.py` levels per step). `pw-record` follows the system default even with a
+  target: read an output move from `pactl list sink-inputs` (the app's stream has
+  `media-role:game`). Never pick the HDMI output as the app's output (feedback into the card).
+  Screen coordinates (window at 100,157, 1720×720): toolbar selects Device 490,232, Mode 800,232,
+  Range 1115,232, Audio 1425,232 (show it first: glide to 960,300 then 960,200); volume button
+  144,559 (click mutes, wheel 5 points a notch); settings 144,613 (glide over 144,560 first). The
+  Device menu: card 298, Virtual Cam 348 while showing; while hidden the short list has Virtual Cam
+  288, card 340. Card mode 1280×720 row 700,684; range Completa 1012,331. Bulb 144,507 (slider
+  204-345 at y 506); right dock preview button 1776,452; latency bubble 1736,834 (its pin 1715,780);
+  Settings › Preview: Restaurar 1262,586; a "conectado" notice's Abrir 510,835. Right dock's camera 1776,506
+  (glide over the top first); settings categories x 662, y 356 + 48 per row (Pastas 500,
+  Atalhos 548); Pastas' Alterar 1127,357, Abrir 1227,357, Restaurar 1297,357; a bottom-left
+  notice's first button 352,835.
+- Left for the end of the Linux pass: sleep and wake with the preview (`rtcwake`), both builds.
+- For T049 from these six specs: only the picture and sound themselves (Preview audio: the
+  sound by ear, no clicks, the delay feel; Screenshot: the outline flash and the capture sound,
+  the paste in Discord or WhatsApp Web; Preview extras: the glow's smoothness by eye with a game,
+  the C920's light off within 1 s of Hide, the bubbles' grab and closed hands; Recording: a file
+  played with sound in VLC, the system player and a browser).

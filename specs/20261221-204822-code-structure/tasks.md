@@ -234,8 +234,9 @@ once.
 - [x] T047 [US1] Linux §3.2 unattended: preview + recording of the card + live of the portal
   screen, 10 min, twice per build, `--stats`, ffprobe and viewer chunks; results in
   `specs/20261221-204822-code-structure/measurements.md` (done: pass)
-- [ ] T048 [US1] Linux §4 regression pass, agent part over SSH (ydotool, spectacle, KWin scripts,
+- [X] T048 [US1] Linux §4 regression pass, agent part over SSH (ydotool, spectacle, KWin scripts,
   null sinks, logs), each earlier spec's steps; results in `measurements.md`
+  (done: every step the same as `main`; measurements.md, "Regression pass")
 - [ ] T049 [US1] Linux maintainer sitting (announced before it starts): §3.1 glass-to-glass clips
   of both builds, picture, sound, tray, C920 unplug; analysis with `tools/latency` into
   `specs/20261221-204822-code-structure/measurements/`
