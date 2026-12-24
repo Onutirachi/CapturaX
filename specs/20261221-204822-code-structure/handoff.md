@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-24 (T048 in progress: App shell, Device preview and Preview audio done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-24 (T048 in progress: App shell, Device preview, Preview audio and Screenshot done) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -146,8 +146,8 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## T048 progress (Linux regression pass, agent part)
 
-- Done, every step the same as `main` or as expected: **App shell**, **Device preview** and
-  **Preview audio** ([measurements.md](measurements.md), "Regression pass"). One finding, the
+- Done, every step the same as `main` or as expected: **App shell**, **Device preview**,
+  **Preview audio** and **Screenshot** ([measurements.md](measurements.md), "Regression pass"). One finding, the
   same on `main`, so not a regression: `chmod 000` on the card's node shows "Nenhum dispositivo",
   not the blocked state (tell the maintainer at the end of T048, with where it belongs). Noted, the
   same on `main`: while the card is unbound, the Virtual Cam's Auto row reads `Auto (ezcap…)`
@@ -158,10 +158,14 @@ regression pass, T046-T053, covers T041 and T042).
   figure differ); the card "unplugged" by unbinding its USB device 4-3 (alone on its
   controller). Helpers in `~/capx/t048/lib.sh` (`run b|m`, `quit`, `win` and `setgeo` through
   KWin, `snap`, `kq`, `dlgok`); scripts `a1.sh`-`a6.sh` (App shell), `d1.sh`-`d5.sh` (Device
-  preview), `pa1.sh`-`pa3.sh` (Preview audio). Pitfalls: a virtual camera loaded while the app runs is not seen as plugged (use the
+  preview), `pa1.sh`-`pa3.sh` (Preview audio), `ss1.sh`, `ss10.sh`, `ss14.sh`-`ss16.sh`
+  (Screenshot; 13 by hand). Pitfalls: a virtual camera loaded while the app runs is not seen as plugged (use the
   card's unbind); keep the ssh timeout above the script's length (a cut run can leave the card
   unbound: check `/sys/bus/usb/drivers/usb/4-3`); the second start's "already open" kdialog must
-  be OK'd (`dlgok`): killing it makes the app try zenity and wait.
+  be OK'd (`dlgok`): killing it makes the app try zenity and wait. `lib.sh`'s moves are relative
+  to `/tmp/capx.pos`: start a script's clicks with `home` (a wrong saved position misses by the
+  difference). A KDE key change reaches the app only from System Settings (the portal's signal),
+  not from kglobalaccel's D-Bus.
 - Sound without a person: a tone on the PC's HDMI output (`alsa_output.pci-0000_01_00.1.hdmi-stereo`)
   reaches the card's input; the app plays on a null sink `capx-test` recorded with `pw-record`
   and marks (`an2.py` levels per step). `pw-record` follows the system default even with a
@@ -170,14 +174,18 @@ regression pass, T046-T053, covers T041 and T042).
   Screen coordinates (window at 100,157, 1720×720): toolbar selects Device 490,232, Mode 800,232,
   Range 1115,232, Audio 1425,232 (show it first: glide to 960,300 then 960,200); volume button
   144,559 (click mutes, wheel 5 points a notch); settings 144,613 (glide over 144,560 first). The
-  Device menu keeps a fixed order (card 298, Virtual Cam 348).
+  Device menu keeps a fixed order (card 298, Virtual Cam 348). Right dock's camera 1776,506
+  (glide over the top first); settings categories x 662, y 356 + 48 per row (Pastas 500,
+  Atalhos 548); Pastas' Alterar 1127,357, Abrir 1227,357, Restaurar 1297,357; a bottom-left
+  notice's first button 352,835.
 - Left for the end of the Linux pass: sleep and wake with the preview (`rtcwake`), both builds.
-- For T049 from these three specs: only the picture and sound themselves (Preview audio: the
-  sound by ear, no clicks, the delay feel).
+- For T049 from these four specs: only the picture and sound themselves (Preview audio: the
+  sound by ear, no clicks, the delay feel; Screenshot: the outline flash and the capture sound,
+  the paste in Discord or WhatsApp Web).
 
 ## Next step
 
-T048 continues with **Screenshot** ("Manual checks"), then Preview extras, Recording, Direct link
+T048 continues with **Preview extras** ("Manual checks"), then Recording, Direct link
 and Hardening (quickstart §4), the same way, on the branch
 build (`~/capx/sbs/branch/`, its own `capturax.toml`), results in `measurements.md` ("same as
 `main`" or the difference; a difference is checked on `main`'s build, `~/capx/sbs/main/`, before it

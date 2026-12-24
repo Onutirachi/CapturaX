@@ -142,3 +142,30 @@ picture of this screen).
 | US3.4 | `capx-test` as the saved output at start plays there (the states run); missing: as Output fallback |
 | US4.5 | Settings: General, Appearance, Preview, Folders, Hotkeys, Streaming, About: no Audio category |
 | Closing | 101 closes in a row with sound, branch build, English and Portuguese alternating: 90 by switching the card and the Virtual Cam (`closed in` 1 ms ×68, 2 ×10, 3 ×8, 4 ×4), 11 by the close button (`closed 1–2 ms into the quit`); no `did not close`, every session reached Playing, no hang, `pactl` answers |
+
+#### Screenshot ("Manual checks")
+
+The device the virtual camera's still picture, so every 1080p file is the same bytes: the 16 files
+of each build share one MD5 (`d74cc306…`), the branch's and `main`'s alike. The capture sound
+recorded from the null sink `capx-test` chosen as the app's output. Scripts `ss1.sh` (1, 2, 4–10),
+`ss10.sh` (10 alone), `ss14.sh`, `ss15.sh`, `ss16.sh`; 13 driven by hand over SSH. Every step ran
+on both builds: log lines the same but for the times, screenshots differ only in the panel's clock,
+the system notification's timing and the moving test video.
+
+| # | Result |
+|---|---|
+| 1 | Window focused: capture sound (−16.4 dBFS peak), the outline drawn in a print right after the key, "Captura de tela salva" with Mostrar; 1920×1080 file (taken +2–16 ms, rgb 66–69 ms, png 2 ms); pasted in Dolphin: the same pixels as the file. Same as `main` |
+| 2 | kcalc focused over the window: system notification "Captura de tela salva", kcalc keeps the focus; minimized: the same, no flash. Same as `main` |
+| 3 | Windows only (T053) |
+| 4 | Held 2 s: one screenshot. Same as `main` |
+| 5 | 6 presses (ydotool, ≈ 70 ms apart): 6 written in order, ` (2)`, ` (3)` in one second; the limit of 4 waiting not reached at this pace, on both builds |
+| 6 | 700 × 420 with the toolbar, docks and bubbles, then fullscreen: both files the same bytes as the others (no interface, no outline). Same as `main` |
+| 7 | Test video 3840x2160@30: notice 341 ms after the key (taken +29, rgb 264 ms; `main` 325 ms, taken +12, rgb 265 ms) |
+| 8 | Card unbound ("desconectado" state): the key gives `not taken (NoImage)`, no sound, no notice; the dock's button dimmed with its tooltip, a click does nothing. Same as `main` |
+| 9 | Closed to the tray: `not taken (NoImage)`, no notification. Same as `main` |
+| 10 | Output `capx-test` (not the default): sound −16.4 dBFS with the preview muted and at 5 %; the Virtual Cam's audio "none": output-only session, −21.5 dBFS peak (the same on `main`). Exclusive is Windows only |
+| 11, 12 | Wayland: the keys are the desktop's (13) |
+| 13 | KDE binding and desktop entry removed: the start writes the hidden entry and KDE asks for the 5 keys; OK → `screenshot on Ctrl+Shift+F8`, the key with kcalc focused saves and kcalc keeps the focus; Hotkeys row with the desktop's keys, no Clear or Reset; a click on the key opens System Settings › Shortcuts on CapturaX; Ctrl+Shift+F7 added and F8 unchecked there, Apply → the app logs `screenshot on Ctrl+Shift+F7`, F8 does nothing, F7 saves; row and dock tooltip follow. Restart: no question, F7 kept. `main`'s build from its folder: "desktop entry … now names this program", `Exec` its path, F7 works; the branch again: `Exec` back. Row and tooltip the same as `main`'s. A key set with kglobalaccel's D-Bus alone does not reach the app (no portal signal; the test's own method, not a finding). The binding restored to Ctrl+Shift+F8 |
+| 14 | Pastas › Alterar: KDE's "Selecionar pasta" in the current folder; a vfat image on `/mnt/capxusb` picked: stored as `/mnt/capxusb`, Restaurar shown; Abrir opens Dolphin there; two in one second: `…` and `… (2)`; Mostrar on the notice opens Dolphin with the newest selected; Restaurar: `default`. Same as `main` |
+| 15 | Drive unmounted: "sem permissão"; mount point removed: "pasta não encontrada" (`cannot make /mnt/capxusb`); read-only: "sem permissão"; each "Copiada para a área de transferência" with Configurações, which opens the panel on Pastas. Same as `main` |
+| 16 | English light and Portuguese dark: the saved and failure notices, the dock's tooltip, the Folders and Hotkeys rows. Same as `main` (screenshots) |
