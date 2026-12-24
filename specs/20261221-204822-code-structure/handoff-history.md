@@ -680,6 +680,14 @@ Finished sessions moved out of [handoff.md](handoff.md).
 - T041: the quit as a router step, one commit; the R8 case 6 router test with the recording's and
   the live's real logic (`core/route.rs`).
 
+## 2026-12-23: step 11, `App` the router (T042)
+
+- T042 in five commits (`be1acc4`, `f8a3d78`, `dca723d`, `f10b884`, `257eb90`): the inputs straight
+  to their features; the power and the screenshot read the facts; what follows the preview, the
+  recording and the live routed in `core/route.rs`; the panels' view, the app watcher, the sheets'
+  Escape and the notices' buttons in their features; the test video in the view, `ui.rs`'s
+  feature helpers in their features, the final field list. Decisions: handoff.
+
 ## Decisions T010-T041 (moved out of the handoff on 2026-12-23)
 
 The per-task decisions and accepted differences (FR-001) of steps 3 to 11 up to T041, kept for

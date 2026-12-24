@@ -135,7 +135,7 @@ be read in one place and is tested.
 | Check | File | Fails when |
 |---|---|---|
 | Feature boundary (FR-015) | `app/tests/feature_boundary.rs` | a `features/*/logic.rs` (or `logic/*.rs` outside `tests.rs`) names `slint`, `winit`, `platform::` (other than its data types on the allow list), `std::thread`, `std::fs`, `std::net`, `std::process`, `Instant::now`, `SystemTime::now`, `gstreamer`/`gst::`, a crate's I/O entry points on the deny list (`capture::Monitor`, `record::Recorder`, `live::Server`...), `crate::ui`, `super::io` or `super::ui`; names the file and the line |
-| Event coverage (FR-016) | same file | a variant of a feature's `Event` enum is never written as `Event::<Variant>` in that feature's tests |
+| Event coverage (FR-016) | same file | a variant of an `Event` enum in a feature's logic is never written as `Event::<Variant>`, outside a comment, in the tests of its own file (`logic.rs`'s with `logic/tests.rs`) |
 | Router has no feature state (SC-003) | same file | `App`'s struct has a field outside the allowed list (window, video thread, shared services, the features, the executors, the queue, the facts, the store) |
 | Glow values (FR-012) | `crates/live/tests` or `app/tests` | a constant of `viewer/src/glow.ts` differs from `app/src/render/glow.rs` |
 | Dead code and lints (FR-014) | CI `clippy -D warnings`, `unreachable_pub` on the library crates | an unused item, a `pub` used only inside its crate, an `allow` without a `reason` |

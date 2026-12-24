@@ -1174,6 +1174,32 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn the_live_s_start_and_end_reach_the_notices_and_its_encoder_the_record_panel() {
+        assert!(matches!(
+            route(Note::LiveStarting).as_slice(),
+            [Msg::Notices(notices::Event::LiveStarted)]
+        ));
+        assert!(matches!(
+            route(Note::LiveEnded(live::logic::Reason::Sleep)).as_slice(),
+            [Msg::Notices(notices::Event::LiveEnded(live::logic::Reason::Sleep))]
+        ));
+        // The Record panel's Codec shows the format's next encoder.
+        assert!(matches!(
+            route(Note::LiveEncoderFailed("nvh264enc")).as_slice(),
+            [Msg::Recording(recording::Event::EncoderFailed("nvh264enc"))]
+        ));
+    }
+
+    #[test]
+    fn the_preview_s_output_reaches_the_event_sounds() {
+        use crate::features::preview_audio::logic::OutputState;
+        assert!(matches!(
+            route(Note::PreviewOutput(OutputState::Open)).as_slice(),
+            [Msg::Sounds(sounds::Event::PreviewOutput(OutputState::Open))]
+        ));
+    }
+
     /// The real router and routing table with the preview's real logic; its executor is a fake
     /// hub, which answers an open at once, and every other feature only records what reached it.
     struct PreviewRun {

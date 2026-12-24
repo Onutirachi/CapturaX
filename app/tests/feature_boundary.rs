@@ -3,7 +3,8 @@
 //!
 //! - a feature's logic does no input or output: `features/*/logic.rs` and `features/*/logic/*.rs`
 //!   (their tests aside) name none of [`DENIED`];
-//! - every variant of a feature's `Event` is written as `Event::<Variant>` in its logic's tests;
+//! - every variant of each `Event` in a feature's logic is written as `Event::<Variant>`, outside a
+//!   comment, in the tests of its own file (`logic.rs`'s with `logic/tests.rs`);
 //! - `App` holds exactly the fields of [`APP_FIELDS`], the router's own (SC-003).
 //!
 //! Each failure names the file and the line.
@@ -356,30 +357,29 @@ fn every_event_variant_is_tested() {
     let mut failures = Vec::new();
     for feature in feature_folders() {
         let (logic, test_files) = logic_files(&feature);
-        let mut tests = String::new();
-        let mut variants = Vec::new();
+        // `logic/tests.rs` is `logic.rs`'s test module.
+        let outer_tests: String = test_files.iter().map(|file| read(file)).collect();
         for file in &logic {
-            let (code, inline) = split_tests(&read(file));
-            tests.push_str(&inline);
-            variants.extend(
-                event_variants(&code)
-                    .into_iter()
-                    .map(|(line, name)| (file.clone(), line, name)),
-            );
-        }
-        for file in &test_files {
-            tests.push_str(&read(file));
-        }
-        for (file, line, name) in variants {
-            let written = format!("Event::{name}");
-            let used = tests
-                .match_indices(&written)
-                .any(|(at, _)| tests[at + written.len()..].chars().next().is_none_or(|c| !is_word(c)));
-            if !used {
-                failures.push(format!(
-                    "{}:{line}: `Event::{name}` is never written in the feature's tests",
-                    shown(&file)
-                ));
+            let (code, mut tests) = split_tests(&read(file));
+            if file.file_name().is_some_and(|n| n == "logic.rs") {
+                tests.push_str(&outer_tests);
+            }
+            // A test's comment does not count.
+            let tests: String = tests
+                .lines()
+                .map(|line| format!("{}\n", without_comment(line)))
+                .collect();
+            for (line, name) in event_variants(&code) {
+                let written = format!("Event::{name}");
+                let used = tests
+                    .match_indices(&written)
+                    .any(|(at, _)| tests[at + written.len()..].chars().next().is_none_or(|c| !is_word(c)));
+                if !used {
+                    failures.push(format!(
+                        "{}:{line}: `Event::{name}` is never written in its file's tests",
+                        shown(file)
+                    ));
+                }
             }
         }
     }

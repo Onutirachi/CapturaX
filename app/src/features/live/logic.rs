@@ -3499,7 +3499,12 @@ mod tests {
         assert_eq!(said(&outs), ["save-openings", "openings-saved"]);
         let mut settings = settings::Settings::default();
         Edit::Openings(opened).apply(&mut settings);
-        assert_eq!(settings.live.openings, [opening]);
+        assert_eq!(settings.live.openings, std::slice::from_ref(&opening));
+        let closed = router::Event::Closed(opening);
+        let outs = on(&mut live, Event::Router(closed.clone()), at);
+        assert_eq!(said(&outs), ["save-openings", "openings-saved"]);
+        Edit::Openings(closed).apply(&mut settings);
+        assert!(settings.live.openings.is_empty());
         // Once the openings are removed, what the router says is no longer the live's.
         on(&mut live, Event::Stop(StopFrom::Button), at);
         assert!(on(&mut live, Event::Router(router::Event::Found(found)), at).is_empty());
