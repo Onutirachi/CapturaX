@@ -215,10 +215,11 @@ the boundary test passes with a shorter `App` field list after each task.
 
 - [x] T043 [US4] Coverage pass: every `Event` variant of every feature written in its tests,
   every R8 case tested in `app/src/core/route.rs` (FR-016, SC-004); fill the gaps
-  (results: handoff, "Done in the last session")
-- [ ] T044 [US4] Scratch check (quickstart §2): `Instant::now()`, `use slint::ComponentHandle;`
+  (results: handoff history, "step 12, coverage pass")
+- [x] T044 [US4] Scratch check (quickstart §2): `Instant::now()`, `use slint::ComponentHandle;`
   and an untested `Event` variant each make `cargo test -p capturax --test feature_boundary` fail
   naming file and line; edit the scratch change back (SC-006); result in the handoff
+  (results: handoff, "Done in the last session")
 - [ ] T045 [US3] Audit SC-005: search for each R2 duplicate, `allow` without a reason and unused
   Slint values; zero left; result in the handoff
 

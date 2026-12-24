@@ -1,10 +1,10 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-23 (T043 done: coverage pass) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-23 (T044 done: scratch check) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Phases 1-3 (T001-T042) are built: plan steps 1 to 11 are done; T043, the coverage pass, too. Twenty-one features live in
+Phases 1-3 (T001-T042) are built: plan steps 1 to 11 are done; T043, the coverage pass, and T044, the scratch check, too. Twenty-one features live in
 `app/src/features/` (`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`,
 `screenshot`, `window`, `preview`, `bubbles`, `backdrop`, `view`, `preview_audio`, `inputs`,
 `sounds`, `device_source`, `screen_source`, `source_tabs`, `recording`, `live`, `access`), each
@@ -65,6 +65,7 @@ sessions and the decisions of T010-T041: [handoff-history.md](handoff-history.md
 | 11 panels' view, app watcher, notice buttons (T042, 4) | 1509 | 11 |
 | 11 test video to the view, `App` the router (T042, 5) | 1510 | 11 |
 | 12 coverage pass (T043) | 1512 | 11 |
+| 12 scratch check (T044, no code committed) | 1512 | 11 |
 
 Linux after steps 3, 4, 6, 7, 8 and 10: handoff history (T024: 1304 passed, 10 ignored, and a run with
 the card: tray hide and show, a recording with View in preview and Back to preview; step 7: 1346
@@ -83,22 +84,19 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Done in the last session (2026-12-23)
 
-- T043, the coverage pass. Every variant of the 23 `Event` enums in the features' logic (21
-  features; `preview` and `preview_audio` also have their machine's) is sent in a test, outside a
-  comment; the ones written once were read one by one: each is a real send or a helper that
-  sends. The seven R8 cases each have a router test in `core/route.rs` (1 `a_device_session_event_
-  reaches_the_recording_then_the_live_then_the_preview_then_the_retry`, 2 `a_new_device_reaches_the_
-  hub_before_the_preview_opens_it`, 3 `the_preview_joining_a_session_…`, 4 `a_screen_s_first_frame_
-  …` and `a_screen_that_plays_…`, 5 `an_audio_pick_is_saved_…`, 6 `a_quit_reaches_…`, 7 `a_tick_
-  reaches_the_due_features_…`). Gaps filled: four `Note`s routed but never in a router test
-  (`LiveStarting`, `LiveEnded`, `LiveEncoderFailed`, `PreviewOutput`: two new tests), and the
-  live's handling of `router::Event::Closed` (in the router's own tests, never sent to the live).
-  The boundary check was tightened: it pooled a feature's tests, so `preview`'s and
-  `preview_audio`'s two enums could hide each other's untested variant (shared names: `Monitor`,
-  `Session`, `TryAgain`, `VideoChosen`…), and a comment counted; now each enum is checked against
-  its own file's tests (`logic.rs`'s with `logic/tests.rs`), comments out (contract updated). The
-  sources' `Change` variants are all produced in their tests. Not a check: every `Note` in a router
-  test (today all 74 are; left as is, outside the contract).
+- T044, the scratch check (SC-006, quickstart §2). Each scratch change made
+  `cargo test -p capturax --test feature_boundary` fail naming file and line, then was edited back
+  (files copied aside and restored; the boundary test passes again, 5 of 5):
+  - `let _ = std::time::Instant::now();` in `appearance/logic.rs` → `feature_logic_does_no_input_
+    or_output`: "app/src/features/appearance/logic.rs:91: `Instant::now` in a feature's logic…".
+  - `use slint::ComponentHandle;` there → the same test: "app/src/features/appearance/logic.rs:13:
+    `slint` in a feature's logic…".
+  - A `TryAgain2` variant in `preview/logic/machine.rs`'s `Event` (its two `match`es extended so
+    it compiles), written only in `preview/logic/tests.rs` as the outer `Event::TryAgain2` →
+    `every_event_variant_is_tested`: "app/src/features/preview/logic/machine.rs:62:
+    `Event::TryAgain2` is never written in its file's tests". The T043 tightening holds: a name in
+    the outer file's tests does not cover the machine's variant.
+- T043 (coverage pass): [handoff-history.md](handoff-history.md), "step 12, coverage pass".
 
 ## Decisions
 
@@ -148,11 +146,8 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Next step
 
-T044, the scratch check (quickstart §2): an `Instant::now()` in a feature's `logic.rs`, then
-`use slint::ComponentHandle;`, then an untested `Event` variant (try one in `preview/logic/machine.rs`
-named as an outer variant, e.g. a new `TryAgain2` tested only in `logic/tests.rs`, to see the
-tightened check) each make `cargo test -p capturax --test feature_boundary` fail naming file and
-line; edit back. Then T045 (the SC-005 audit). Build, clippy and tests per commit on Windows
+T045, the SC-005 audit: search for each R2 duplicate, `allow` without a reason and unused Slint
+values; zero left; result in the handoff. Build, clippy and tests per commit on Windows
 (`cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`). The card
 stays in the Linux PC (the regression pass keeps its order: Linux half first, T046-T049, then the
 card moves once to Windows, T050-T053).

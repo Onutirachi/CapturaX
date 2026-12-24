@@ -688,6 +688,25 @@ Finished sessions moved out of [handoff.md](handoff.md).
   Escape and the notices' buttons in their features; the test video in the view, `ui.rs`'s
   feature helpers in their features, the final field list. Decisions: handoff.
 
+## 2026-12-23: step 12, coverage pass (T043)
+
+- T043, the coverage pass. Every variant of the 23 `Event` enums in the features' logic (21
+  features; `preview` and `preview_audio` also have their machine's) is sent in a test, outside a
+  comment; the ones written once were read one by one: each is a real send or a helper that
+  sends. The seven R8 cases each have a router test in `core/route.rs` (1 `a_device_session_event_
+  reaches_the_recording_then_the_live_then_the_preview_then_the_retry`, 2 `a_new_device_reaches_the_
+  hub_before_the_preview_opens_it`, 3 `the_preview_joining_a_session_…`, 4 `a_screen_s_first_frame_
+  …` and `a_screen_that_plays_…`, 5 `an_audio_pick_is_saved_…`, 6 `a_quit_reaches_…`, 7 `a_tick_
+  reaches_the_due_features_…`). Gaps filled: four `Note`s routed but never in a router test
+  (`LiveStarting`, `LiveEnded`, `LiveEncoderFailed`, `PreviewOutput`: two new tests), and the
+  live's handling of `router::Event::Closed` (in the router's own tests, never sent to the live).
+  The boundary check was tightened: it pooled a feature's tests, so `preview`'s and
+  `preview_audio`'s two enums could hide each other's untested variant (shared names: `Monitor`,
+  `Session`, `TryAgain`, `VideoChosen`…), and a comment counted; now each enum is checked against
+  its own file's tests (`logic.rs`'s with `logic/tests.rs`), comments out (contract updated). The
+  sources' `Change` variants are all produced in their tests. Not a check: every `Note` in a router
+  test (today all 74 are; left as is, outside the contract).
+
 ## Decisions T010-T041 (moved out of the handoff on 2026-12-23)
 
 The per-task decisions and accepted differences (FR-001) of steps 3 to 11 up to T041, kept for
