@@ -34,8 +34,12 @@ impl Run {
         self.tabs.handle(event, &ctx)
     }
 
+    /// The view handled, without the panels told what shows (its last out, checked on its own).
     fn view(&mut self, view: View) -> Outs {
-        self.handle(Event::Viewed(view))
+        let mut outs = self.handle(Event::Viewed(view));
+        let told = outs.pop();
+        assert!(matches!(told, Some(Out::Tell(Note::PanelsViewed { .. }))), "{told:?}");
+        outs
     }
 
     fn casts(&self) -> Casts {
@@ -657,4 +661,34 @@ fn the_cast_tab_asked_shows_in_the_source_category_and_the_window_when_it_opened
         window: false,
     });
     assert!(!outs.contains(&Out::Tell(Note::WindowAsked)));
+}
+
+#[test]
+fn the_view_is_read_then_told_and_the_record_panel_locks_while_recording() {
+    let mut run = Run::new();
+    assert_eq!(run.handle(Event::ViewChanged), [Out::Do(Command::ReadView)]);
+    let view = View {
+        record_open: true,
+        ..View::default()
+    };
+    let outs = run.handle(Event::Viewed(view));
+    assert_eq!(
+        outs.last(),
+        Some(&Out::Tell(Note::PanelsViewed {
+            record: true,
+            stream: false
+        }))
+    );
+    // While recording the Record panel's tabs pick nothing (FR-004); the Stream panel's still do.
+    run.handle(Event::Screens(vec![screen("a", 0)]));
+    run.facts.recording.phase = crate::features::recording::logic::Phase::Recording;
+    for event in [
+        Event::PickScreen(Panel::Record, 0),
+        Event::PickWindow(Panel::Record, 0),
+        Event::Choose(Panel::Record),
+        Event::CastPicked(Panel::Record),
+    ] {
+        assert!(run.handle(event).is_empty());
+    }
+    assert!(!run.handle(Event::PickScreen(Panel::Stream, 0)).is_empty());
 }

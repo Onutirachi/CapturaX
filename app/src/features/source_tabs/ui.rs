@@ -1,7 +1,6 @@
 //! The source tabs' part of the interface: what the panels' Source categories show, the tabs'
-//! starting state, the cards and the Linux card. The tabs' clicks reach `App` through the panels'
-//! callbacks ([`TabsUi`]) until the recording and the live move (plan steps 9, 10): the Record panel
-//! locks while recording.
+//! starting state, the cards and the Linux card. The tabs' clicks come through the panels' callbacks
+//! ([`TabsUi`]), each turned into its feature's event ([`msg`]).
 
 use std::collections::HashMap;
 
@@ -10,6 +9,7 @@ use platform::screencast::ScreenCast;
 use slint::{ComponentHandle, Global};
 
 use super::logic::{Cards, CastCard, PanelCards, View};
+use crate::core::Msg;
 use crate::features::recording::logic::ShownName;
 use crate::panels::Panel;
 use crate::panels::cards::{self, ScreenCard, SourceTab, WindowCard};
@@ -35,6 +35,21 @@ pub enum TabsUi {
     Choose(Panel),
     /// Linux: a click on the card.
     CastPicked(Panel),
+}
+
+/// The event a source tab's click is: the source tabs' own, the Title bar switch the recording's or
+/// the live's.
+pub fn msg(ui: TabsUi) -> Msg {
+    use super::logic::Event;
+    match ui {
+        TabsUi::ViewChanged => Event::ViewChanged.into(),
+        TabsUi::Screen(panel, index) => Event::PickScreen(panel, index).into(),
+        TabsUi::Window(panel, index) => Event::PickWindow(panel, index).into(),
+        TabsUi::Choose(panel) => Event::Choose(panel).into(),
+        TabsUi::CastPicked(panel) => Event::CastPicked(panel).into(),
+        TabsUi::TitleBar(Panel::Record, on) => crate::features::recording::Event::TitleBar(on).into(),
+        TabsUi::TitleBar(Panel::Stream, on) => crate::features::live::Event::TitleBar(on).into(),
+    }
 }
 
 /// A window's app icon: the pixels it was made from, then the name line's and the minimized
@@ -70,6 +85,8 @@ pub fn view(app: &AppWindow) -> View {
         cards: shown_card_tab(app),
         record_cast: cast_tab_shown(app, Panel::Record),
         stream_cast: cast_tab_shown(app, Panel::Stream),
+        record_open: app.get_record_open(),
+        stream_open: app.get_stream_open(),
     }
 }
 

@@ -6,9 +6,8 @@ use settings::Settings;
 use slint::Global as _;
 
 use super::logic::{Event, StopFrom, bubble_display, bubble_index};
-use crate::app::UserEvent;
 use crate::core::{Msg, Proxy};
-use crate::features::source_tabs::ui::TabsUi;
+use crate::features::source_tabs::ui::{self as tabs, TabsUi};
 use crate::panels::quality::QualityUi;
 use crate::ui::{AppWindow, Record, RecordCategory};
 
@@ -58,7 +57,7 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
         )))
     });
     let on = send.clone();
-    record.on_view_changed(move || on(UserEvent::SourceTabs(TabsUi::ViewChanged).into()));
+    record.on_view_changed(move || on(tabs::msg(TabsUi::ViewChanged)));
     // Quality's callbacks only the Record panel has: Mode, Color range and Codec.
     let index = |i: i32| usize::try_from(i).ok();
     let quality = |ui: QualityUi| Msg::from(Event::Quality(ui));
@@ -74,6 +73,6 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
         send,
         audio: |ui| Msg::from(Event::Audio(ui)),
         quality: quality,
-        tabs: |ui| Msg::from(UserEvent::SourceTabs(ui)),
+        tabs: tabs::msg,
     );
 }

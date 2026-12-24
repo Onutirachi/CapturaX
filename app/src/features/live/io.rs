@@ -17,7 +17,7 @@ use crate::panels::audio::AudioUi;
 use crate::panels::running::Running;
 use crate::services::pipelines::Pipelines;
 use crate::services::screens::Consumer;
-use crate::ui::Stream;
+use crate::ui::{RecordSheet, Stream, StreamCategory};
 
 /// The live's handles.
 #[derive(Default)]
@@ -156,6 +156,21 @@ impl Io {
             Command::Show(shown) => show(&shown, shared),
             Command::OpenPanel => shared.ui.app.set_stream_open(true),
             Command::ClosePanel => shared.ui.app.set_stream_open(false),
+            Command::CloseSheet => {
+                let stream = Stream::get(&shared.ui.app);
+                if stream.get_sheet() != RecordSheet::None {
+                    stream.set_sheet(RecordSheet::None);
+                    shared.request_redraw();
+                }
+            }
+            // The devices lit until the pointer passes over them.
+            Command::ShowSource => {
+                let stream = Stream::get(&shared.ui.app);
+                stream.set_category(StreamCategory::Source);
+                stream.set_devices_flag(true);
+                shared.ui.app.set_stream_open(true);
+                shared.request_redraw();
+            }
             Command::Clean { openings } => {
                 let proxy = shared.proxy.clone();
                 self.router_before = router::clean(openings, platform::net::local_ipv4(), move |event| {

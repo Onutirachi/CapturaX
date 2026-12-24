@@ -7,7 +7,6 @@ use settings::Settings;
 use slint::Global as _;
 
 use super::logic::{Event, GoFrom, StopFrom, bubble_display, bubble_index};
-use crate::app::UserEvent;
 use crate::core::{Msg, Proxy};
 use crate::features::source_tabs::ui::TabsUi;
 use crate::ui::{AppWindow, Stream, StreamCategory};
@@ -72,7 +71,7 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
     });
     // Access shows or hides (direct link T035); the panel opening or closing also starts or stops
     // the Source category's cards (T047).
-    let cards = |ui: TabsUi| Msg::from(UserEvent::SourceTabs(ui));
+    let cards = crate::features::source_tabs::ui::msg;
     let on = send.clone();
     stream.on_view_changed(move || {
         on(access());

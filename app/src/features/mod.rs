@@ -1,8 +1,5 @@
 //! The app's features, each in its own folder with its logic, executor and interface (code
 //! structure FR-002, data-model.md "Feature"), and the set the router drives.
-//!
-//! Features move in one by one (plan steps 3 to 11); until then their code stays in `App` and
-//! their events reach it as `Msg::Legacy`.
 
 pub mod access;
 pub mod appearance;
@@ -293,8 +290,7 @@ impl Features for Bound<'_> {
             | Msg::Window(_)
             | Msg::Session { .. }
             | Msg::Cast { .. }
-            | Msg::Shell(_)
-            | Msg::Legacy(_) => None,
+            | Msg::Shell(_) => None,
         }
     }
 
@@ -587,8 +583,7 @@ impl Features for Bound<'_> {
                 |command| all.window_io.run(command, shared),
                 Msg::Window,
             ),
-            // `App::drain` hands these to itself; none reaches the features.
-            Msg::Legacy(event) => log::error!("router: {event:?} reached the features"),
+            // `App::drain` hands it to itself; it never reaches the features.
             Msg::Shell(shell) => log::error!("router: {shell:?} reached the features"),
             Msg::Tick | Msg::Quit | Msg::Cast { .. } => {}
         }

@@ -9,7 +9,8 @@ use winit::window::{CursorIcon, ResizeDirection, Window};
 
 use super::logic::{Action, Edge, Event, OwnKey, Pointer, placement};
 use crate::core::Proxy;
-use crate::ui::{AppWindow, Menus, WindowState};
+use crate::panels::Panel;
+use crate::ui::{AppWindow, Menus, Record, RecordSheet, Stream, WindowState};
 
 /// Binds the title bar's buttons (FR-006).
 pub fn bind(app: &AppWindow, proxy: &Proxy) {
@@ -41,6 +42,17 @@ pub fn open(app: &AppWindow) -> (bool, bool) {
     let menu = app.global::<Menus>().get_open();
     let panel = app.get_settings_open() || app.get_record_open() || app.get_stream_open();
     (menu, panel)
+}
+
+/// The open Record or Stream panel whose sheet shows (recording FR-017).
+pub fn sheet(app: &AppWindow) -> Option<Panel> {
+    if app.get_record_open() && app.global::<Record>().get_sheet() != RecordSheet::None {
+        Some(Panel::Record)
+    } else if app.get_stream_open() && app.global::<Stream>().get_sheet() != RecordSheet::None {
+        Some(Panel::Stream)
+    } else {
+        None
+    }
 }
 
 /// The window is neither hidden nor minimized; where the system does not say (minimized on

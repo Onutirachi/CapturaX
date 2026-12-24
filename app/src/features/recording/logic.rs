@@ -623,6 +623,18 @@ pub enum Event {
         app: Option<AppChoice>,
         exclude: bool,
     },
+    /// Which of the Record and Stream panels show: the app watcher runs while one does (FR-017,
+    /// direct link FR-009); a closed Record panel drops its sheet.
+    PanelsViewed {
+        record: bool,
+        stream: bool,
+    },
+    /// The app watcher's list while it runs (FR-017, FR-020).
+    Apps(Vec<platform::apps::App>),
+    /// Escape over the panel's sheet: the sheet closes, not the panel (FR-017).
+    CloseSheet,
+    /// A notice's button for the source (FR-035b): the panel opens on Source.
+    SourceAsked,
 }
 
 /// A recording event with what the choice of its source reads of the system and the hubs, for the
@@ -1083,6 +1095,16 @@ pub enum Command {
     InputRange { id: String, range: capture::Range },
     /// **Start** reads "Starting…", or not (FR-003).
     ShowStarting(bool),
+    /// Run the app watcher, its lists answered with [`Event::Apps`] (FR-017).
+    WatchApps,
+    /// Stop the app watcher; the rows' grips forget their cursor.
+    StopApps,
+    /// The apps the watcher listed, for the Audio lists (FR-017).
+    SeenApps(Vec<platform::apps::App>),
+    /// Close the panel's sheet.
+    CloseSheet,
+    /// Open the panel on Source with the devices lit (FR-035b).
+    ShowSource,
     /// The `[record]` line, printed when due (`--stats`); answered with [`Event::StatsDue`].
     Stats(StatsAsk),
 }
@@ -1189,6 +1211,8 @@ pub struct Recording {
     stats: StatsWake,
     /// The Record panel.
     panel: panel::Panel,
+    /// The app watcher runs: the Record or the Stream panel shows.
+    watching: bool,
 }
 
 /// A machine's step that runs only once the recording's sources were let go: the taps push
@@ -1225,6 +1249,24 @@ impl Recording {
                 return outs;
             }
             outs.extend(self.step(step, ctx));
+        }
+        outs
+    }
+
+    /// The panels' view changed: a closed Record panel drops its sheet; the app watcher runs while
+    /// a panel is `open`, and its stop shows the lists again.
+    fn panels_viewed(&mut self, record: bool, open: bool) -> Vec<Out<Command, Edit>> {
+        let mut outs = Vec::new();
+        if !record {
+            outs.push(Out::Do(Command::CloseSheet));
+        }
+        if open && !self.watching {
+            self.watching = true;
+            outs.push(Out::Do(Command::WatchApps));
+        } else if !open && self.watching {
+            self.watching = false;
+            outs.push(Out::Do(Command::StopApps));
+            outs.push(Out::Tell(Note::AppsChanged));
         }
         outs
     }
@@ -1631,6 +1673,11 @@ impl Logic for Recording {
                 self.panel
                     .app_resolved(app.as_ref(), exclude, idle, &mut ctx.settings.clone(), ctx.facts)
             }
+            Event::PanelsViewed { record, stream } => self.panels_viewed(record, record || stream),
+            Event::Apps(running) if self.watching => self.panel.apps(running, &mut ctx.settings.clone()),
+            Event::Apps(_) => Vec::new(),
+            Event::CloseSheet => vec![Out::Do(Command::CloseSheet)],
+            Event::SourceAsked => self.panel.source_asked(&mut ctx.settings.clone()),
             Event::Display(display) => {
                 let mut outs = vec![Out::Save(Edit::Display(display))];
                 outs.extend(self.show(display, ctx.now));
@@ -3255,6 +3302,69 @@ mod tests {
             }
         }
         outs
+    }
+
+    #[test]
+    fn the_app_watcher_runs_while_a_panel_shows_and_its_playing_apps_are_remembered() {
+        use platform::apps::{App, AppState};
+        let mut recording = Recording::default();
+        let mut settings = settings::Settings::default();
+        let playing = || {
+            vec![App {
+                key: "game".into(),
+                name: "Game".into(),
+                icon: None,
+                state: AppState::Playing,
+            }]
+        };
+        // No list while no panel shows.
+        assert!(on_panel(&mut recording, Event::Apps(playing()), &mut settings).is_empty());
+        let viewed = |record, stream| Event::PanelsViewed { record, stream };
+        assert!(matches!(
+            on_panel(&mut recording, viewed(false, true), &mut settings).as_slice(),
+            [Out::Do(Command::CloseSheet), Out::Do(Command::WatchApps)]
+        ));
+        assert!(on_panel(&mut recording, viewed(true, false), &mut settings).is_empty());
+        // A playing app is remembered once; the rows follow each list.
+        let outs = on_panel(&mut recording, Event::Apps(playing()), &mut settings);
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Save(Edit::Recording(_)),
+                Out::Do(Command::SeenApps(_)),
+                Out::Tell(Note::AppsChanged)
+            ]
+        ));
+        assert_eq!(settings.recording.apps.len(), 1);
+        let outs = on_panel(&mut recording, Event::Apps(playing()), &mut settings);
+        assert!(matches!(
+            outs.as_slice(),
+            [Out::Do(Command::SeenApps(_)), Out::Tell(Note::AppsChanged)]
+        ));
+        // Both panels closed: the watcher stops and the lists show again.
+        assert!(matches!(
+            on_panel(&mut recording, viewed(false, false), &mut settings).as_slice(),
+            [
+                Out::Do(Command::CloseSheet),
+                Out::Do(Command::StopApps),
+                Out::Tell(Note::AppsChanged)
+            ]
+        ));
+        assert!(on_panel(&mut recording, Event::Apps(playing()), &mut settings).is_empty());
+    }
+
+    #[test]
+    fn a_notice_s_source_opens_the_panel_on_source_and_escape_closes_the_sheet() {
+        let mut recording = Recording::default();
+        let mut settings = settings::Settings::default();
+        settings.recording.category = settings::RecordCategory::Audio;
+        let outs = on_panel(&mut recording, Event::SourceAsked, &mut settings);
+        assert_eq!(settings.recording.category, settings::RecordCategory::Source);
+        assert!(matches!(outs.last(), Some(Out::Do(Command::ShowSource))));
+        assert!(matches!(
+            on_panel(&mut recording, Event::CloseSheet, &mut settings).as_slice(),
+            [Out::Do(Command::CloseSheet)]
+        ));
     }
 
     fn listed_audio(outs: &Outs) -> Option<&settings::Recording> {

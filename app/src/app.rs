@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Global};
+use slint::Global;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
@@ -18,7 +18,7 @@ use crate::features;
 use crate::features::appearance;
 use crate::features::appearance::logic::theme::SystemTheme;
 use crate::features::hotkeys;
-use crate::features::notices::logic::{Notice, NoticeAction};
+use crate::features::notices::logic::Notice;
 use crate::features::preview;
 use crate::features::recording::logic as recording;
 use crate::features::window::{self, logic::Action, logic::Showing};
@@ -26,35 +26,13 @@ use crate::features::{backdrop, bubbles, preview_audio, view};
 use crate::present_log::{self, Event as LogEvent};
 use crate::render::{Inbox, Presentation, VideoThread};
 use crate::services::screens::Consumer as ScreenConsumer;
-use crate::ui::{Category, Prefs, Record, RecordCategory, Stream, StreamCategory, Texts, Ui};
+use crate::ui::{Record, Stream, Texts, Ui};
 use platform::tray;
-
-mod apps;
-pub(crate) mod recorder;
-mod source_tabs;
-pub(crate) mod streamer;
-use features::source_tabs::ui::TabsUi;
 
 /// Exit code when no renderer could start (contracts/cli.md).
 pub const EXIT_NO_RENDERER: i32 = 2;
 /// Exit code when `--test-video` cannot play: GStreamer or `videotestsrc` is missing.
 pub const EXIT_NO_TEST_VIDEO: i32 = 69;
-
-/// Events reaching the main thread from the UI's callbacks, the platform layer and the capture
-/// crate's threads.
-#[derive(Debug, Clone)]
-pub enum UserEvent {
-    /// An event notice's button (device FR-027, screenshot FR-008), in the app's balloon or on a
-    /// system notification (`system`), which also brings the window back: the action's tag
-    /// ([`NoticeAction`]).
-    NoticeAction { tag: String, system: bool },
-    /// The app watcher's list while the Record or the Stream panel is open (recording FR-017,
-    /// FR-020).
-    RecordApps(Vec<platform::apps::App>),
-    /// The Record and Stream panels' source tabs: the Screens and Windows tabs (recording FR-008,
-    /// FR-009; direct link FR-007) and the Linux Screen or window tab (recording FR-010).
-    SourceTabs(TabsUi),
-}
 
 pub struct App {
     options: StartupOptions,
@@ -118,9 +96,6 @@ impl App {
         );
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
         let sender = proxy.clone();
-        let send = move |event: UserEvent| {
-            let _ = proxy.send_event(event);
-        };
         let on = sender.clone();
         ui.app.on_dismiss_notice(move || {
             let _ = on.send_event(features::notices::Event::Dismiss);
@@ -130,12 +105,12 @@ impl App {
             log::info!("screenshot: dock button");
             let _ = on.send_event(features::screenshot::Event::Take);
         });
-        let on = send.clone();
+        let on = sender.clone();
         ui.app.on_event_notice_action(move |tag| {
-            on(UserEvent::NoticeAction {
+            let _ = on.send_event(features::notices::Event::Action {
                 tag: tag.into(),
                 system: false,
-            })
+            });
         });
         features::source_tabs::ui::init(&Record::get(&ui.app), &Stream::get(&ui.app), &store.get());
         let settings = store.get();
@@ -213,6 +188,12 @@ impl App {
         self.router.queue(features::notices::Event::Settings(notice).into());
     }
 
+    /// At the app's start: the openings an earlier run left (a crash during a live) are closed
+    /// (FR-016).
+    pub fn clean_router(&mut self) {
+        self.handle_now(features::live::Event::Clean.into());
+    }
+
     fn request_redraw(&self) {
         if let Some(w) = &self.window {
             w.request_redraw();
@@ -244,14 +225,8 @@ impl App {
             return false;
         };
         let (menu_open, panel_open) = window::ui::open(&self.ui.app);
-        // A sheet over the Record or Stream panel closes before the panel (recording FR-017).
-        if key == window::logic::OwnKey::Escape
-            && !menu_open
-            && (self.close_record_sheet() || self.close_stream_sheet())
-        {
-            return true;
-        }
-        match window::logic::own_key(key, menu_open, panel_open, w.fullscreen().is_some()) {
+        let sheet = window::ui::sheet(&self.ui.app);
+        match window::logic::own_key(key, menu_open, sheet, panel_open, w.fullscreen().is_some()) {
             Some(event) => {
                 self.dispatch(event_loop, event.into());
                 true
@@ -329,7 +304,6 @@ impl App {
     fn drain(&mut self, event_loop: &ActiveEventLoop) {
         while let Some(msg) = self.router.pop() {
             match msg {
-                Msg::Legacy(event) => self.legacy_event(event_loop, event),
                 Msg::Shell(shell) => self.shell(event_loop, shell),
                 msg => self.handle_with(msg, Some(event_loop)),
             }
@@ -376,80 +350,6 @@ impl App {
                 self.window = None;
             }
             Shell::FlushSettings => self.store.flush(),
-        }
-    }
-
-    /// Today's handling of an event whose code has not moved into a feature yet.
-    fn legacy_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
-        // Slint starts an animation at its clock's time when a property changes, and the clock
-        // moves only when timers are updated: after the app was idle it is old, so a change made
-        // here would start an animation already partly or fully over. Move it to now first.
-        self.ui.update_timers();
-        match event {
-            UserEvent::NoticeAction { tag, system } => match NoticeAction::from_tag(&tag) {
-                NoticeAction::Open(device) => {
-                    // Chosen before the window shows: while hidden, the preview opens it when shown.
-                    self.router.queue(preview::Event::NoticeOpen(device).into());
-                    if system {
-                        self.show_window(event_loop);
-                    }
-                }
-                NoticeAction::Show(path) => platform::show_file(&path),
-                action @ (NoticeAction::Settings | NoticeAction::RecordingFolder) => {
-                    if system {
-                        self.show_window(event_loop);
-                    }
-                    // The screenshots' or the recordings' folder row, lit until the pointer passes
-                    // over it (FR-008, recording FR-035b); also when the panel is already open.
-                    let prefs = self.ui.app.global::<Prefs>();
-                    prefs.set_settings_category(Category::Folders);
-                    prefs.set_folder_flag(i32::from(action == NoticeAction::RecordingFolder));
-                    self.ui.app.set_settings_open(true);
-                    self.request_redraw();
-                }
-                NoticeAction::RecordSource => {
-                    if system {
-                        self.show_window(event_loop);
-                    }
-                    // The Record panel on its source category with the devices lit (recording
-                    // FR-035b), saved as a pick.
-                    let record = self.ui.app.global::<Record>();
-                    record.set_category(RecordCategory::Source);
-                    record.set_devices_flag(true);
-                    self.store
-                        .update(|s| s.recording.category = settings::RecordCategory::Source);
-                    self.ui.app.set_record_open(true);
-                    self.request_redraw();
-                }
-                // A new start as the hotkey's: the window left as it is (recording FR-035b).
-                NoticeAction::RetryRecording => self.start_recording(),
-                NoticeAction::LiveSettings => {
-                    if system {
-                        self.show_window(event_loop);
-                    }
-                    // The settings on Streaming with the Port row lit (direct link FR-033).
-                    features::access::ui::open_streaming_settings(
-                        &self.ui.app,
-                        features::access::logic::StreamingRow::Port,
-                    );
-                    self.request_redraw();
-                }
-                NoticeAction::LiveSource => {
-                    if system {
-                        self.show_window(event_loop);
-                    }
-                    // The Stream panel on Source (direct link FR-033), saved as a pick.
-                    Stream::get(&self.ui.app).set_category(StreamCategory::Source);
-                    Stream::get(&self.ui.app).set_devices_flag(true);
-                    self.store.update(|s| s.live.category = settings::LiveCategory::Source);
-                    self.ui.app.set_stream_open(true);
-                    self.request_redraw();
-                }
-                // Go live again with the saved choices, the window left as it is (FR-033).
-                NoticeAction::RetryLive => self.go_live(crate::features::live::logic::GoFrom::Panel),
-            },
-            UserEvent::RecordApps(running) => self.record_apps(running),
-            UserEvent::SourceTabs(ui) => self.source_tabs_ui(ui),
         }
     }
 }
@@ -541,6 +441,10 @@ impl ApplicationHandler<Msg> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {
+        // Slint starts an animation at its clock's time when a property changes, and the clock
+        // moves only when timers are updated: after the app was idle it is old, so a change made
+        // here would start an animation already partly or fully over. Move it to now first.
+        self.ui.update_timers();
         self.dispatch(event_loop, msg);
     }
 

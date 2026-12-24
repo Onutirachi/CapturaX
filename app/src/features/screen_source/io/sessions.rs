@@ -1,6 +1,6 @@
 //! The screen hub's backend (direct link T045, research R12): [`capture::ScreenSession`]s for
 //! screens and windows (Windows), numbered from the app's shared counter, their events and first
-//! frame sent to the event loop as [`UserEvent::Screen`] and the screen source's [`Event::Frame`].
+//! frame sent to the event loop as the screen source's [`Event::Screen`] and [`Event::Frame`].
 //!
 //! On Windows 11 24H2 and later a session is fed by the platform's own Windows Graphics Capture at
 //! the screen's full rate (direct link FR-043, research R21); before, a screen goes through DXGI

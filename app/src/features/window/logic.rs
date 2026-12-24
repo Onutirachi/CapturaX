@@ -19,6 +19,7 @@ pub use placement::{Placed, Rect};
 
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
 use crate::features::backdrop::Look;
+use crate::panels::Panel;
 
 /// The refresh interval before a monitor's is read.
 pub const DEFAULT_REFRESH: Duration = Duration::from_millis(16);
@@ -52,10 +53,18 @@ pub enum OwnKey {
     Escape,
 }
 
-/// The event an own key leads to, given what is open; `None` when Slint gets the key.
-pub fn own_key(key: OwnKey, menu_open: bool, panel_open: bool, fullscreen: bool) -> Option<Event> {
+/// The event an own key leads to, given what is open; `None` when Slint gets the key. A sheet over
+/// the Record or Stream panel (`sheet`) closes before the panel (recording FR-017).
+pub fn own_key(
+    key: OwnKey,
+    menu_open: bool,
+    sheet: Option<Panel>,
+    panel_open: bool,
+    fullscreen: bool,
+) -> Option<Event> {
     match key {
         OwnKey::F11 => Some(Event::Fullscreen(!fullscreen)),
+        OwnKey::Escape if !menu_open && sheet.is_some() => sheet.map(Event::SheetEscaped),
         OwnKey::Escape => match frame::escape(menu_open, panel_open, fullscreen) {
             Escape::ToSlint | Escape::Nothing => None,
             Escape::ClosePanel => Some(Event::ClosePanels),
@@ -77,6 +86,8 @@ pub enum Event {
     Fullscreen(bool),
     /// Esc closes the open panel (FR-007).
     ClosePanels,
+    /// Esc over the sheet of this panel: the panel closes its sheet (recording FR-017).
+    SheetEscaped(Panel),
     /// The window comes on screen.
     Show(Showing),
     Focused(bool),
@@ -355,6 +366,7 @@ impl Logic for Window {
             Event::SnapPress(on) => vec![Out::Do(Command::SnapPress(on)), Out::Do(Command::Redraw)],
             Event::Fullscreen(on) => self.set_fullscreen(on, now),
             Event::ClosePanels => vec![Out::Do(Command::ClosePanels)],
+            Event::SheetEscaped(panel) => vec![Out::Tell(Note::SheetEscaped(panel))],
             Event::Show(showing) => self.show(showing, ctx),
             Event::Focused(focused) => {
                 // Where event notices go (FR-027): the app's balloon while focused.

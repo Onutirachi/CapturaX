@@ -5,6 +5,7 @@
 //! recording but the volumes (FR-004). What both panels share is in app/src/panels/.
 
 use capture::Device;
+use platform::apps::App;
 use settings::{AudioSourceKind, Recording, Settings};
 
 use super::{Command, Edit};
@@ -328,6 +329,28 @@ impl Panel {
         let mut outs = Vec::new();
         save_recording(&mut outs, settings, |r| r.category = category);
         outs.extend(self.show(Part::Quality, settings, facts));
+        outs
+    }
+
+    /// A notice's button for the source (FR-035b): the panel opens on Source with the devices lit,
+    /// saved as a pick.
+    pub fn source_asked(&mut self, settings: &mut Settings) -> Outs {
+        let mut outs = Vec::new();
+        save_recording(&mut outs, settings, |r| r.category = settings::RecordCategory::Source);
+        outs.push(Out::Do(Command::ShowSource));
+        outs
+    }
+
+    /// The app watcher's list while a panel is open: the apps playing are remembered (FR-020's
+    /// Closed apps), saved only when that changed; the lists show again.
+    pub fn apps(&mut self, running: Vec<App>, settings: &mut Settings) -> Outs {
+        let mut outs = Vec::new();
+        let mut recording = settings.recording.clone();
+        if audio::remember_playing(&mut recording, &running) {
+            save(&mut outs, settings, Edit::Recording(Box::new(recording)));
+        }
+        outs.push(Out::Do(Command::SeenApps(running)));
+        outs.push(Out::Tell(Note::AppsChanged));
         outs
     }
 

@@ -199,6 +199,7 @@ impl Io {
                 self.portal(panel).image = ui::image(&rgba);
             }
             Command::ClearCastImage(panel) => self.portal(panel).image = slint::Image::default(),
+            Command::ReadView => return vec![Event::Viewed(ui::view(&shared.ui.app))],
             Command::Lend(panel) => {
                 if let Some(open) = self.take(panel) {
                     shared.casts.lend(panel, open);

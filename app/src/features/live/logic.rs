@@ -275,9 +275,13 @@ pub enum Event {
     /// A **Viewer limit** was picked: a running live takes it at once, 0 unlimited (FR-017).
     ViewerLimit(u32),
     // The Stream panel (direct link FR-003, FR-007 to FR-010; code structure T038).
-    /// `App` asks a part of the panel shown again when it changed (the preview's devices or
-    /// inputs, the panel opened, a recording began or ended).
+    /// A part of the panel shown again when it changed (the preview's devices or inputs, the panel
+    /// opened, a recording began or ended).
     Show(Part),
+    /// Escape over the panel's sheet: the sheet closes, not the panel.
+    CloseSheet,
+    /// A notice's button for the source (FR-033): the panel opens on Source.
+    SourceAsked,
     /// The panel's rows are shown again even if unchanged (a toolbar pick, the language).
     MenusReset,
     /// The panel's category, opened next time (FR-003).
@@ -881,6 +885,10 @@ pub enum Command {
     Clean {
         openings: Vec<settings::Opening>,
     },
+    /// Close the panel's sheet.
+    CloseSheet,
+    /// Open the panel on Source with the devices lit (FR-033).
+    ShowSource,
     /// At the app's exit: the pipeline, the server and the router openings stopped in place.
     Exit,
     /// The pages show "Window minimized", or the live again.
@@ -1402,6 +1410,8 @@ impl Live {
                 Vec::new()
             }
             Event::Category(category) => self.panel.category(category, &mut ctx.settings.clone(), ctx.facts),
+            Event::CloseSheet => vec![Out::Do(Command::CloseSheet)],
+            Event::SourceAsked => self.panel.source_asked(&mut ctx.settings.clone()),
             Event::Screens(listed) => self.panel.screens(listed.as_ref(), ctx.settings, ctx.facts),
             Event::KnownApps { known, stale } => self.panel.known_apps(&known, stale, ctx.settings, ctx.facts),
             // A choice: the pending changes follow (FR-006).
@@ -3640,6 +3650,20 @@ mod tests {
             }
         }
         outs
+    }
+
+    #[test]
+    fn a_notice_s_source_opens_the_panel_on_source_and_escape_closes_the_sheet() {
+        let mut live = Live::default();
+        let mut settings = settings::Settings::default();
+        settings.live.category = settings::LiveCategory::Audio;
+        let outs = on_panel(&mut live, Event::SourceAsked, &mut settings);
+        assert_eq!(settings.live.category, settings::LiveCategory::Source);
+        assert!(matches!(outs.last(), Some(Out::Do(Command::ShowSource))));
+        assert!(matches!(
+            on_panel(&mut live, Event::CloseSheet, &mut settings).as_slice(),
+            [Out::Do(Command::CloseSheet)]
+        ));
     }
 
     fn listed_audio(outs: &Outs) -> Option<&settings::Recording> {

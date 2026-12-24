@@ -53,6 +53,8 @@ pub enum Event {
     Copy,
     /// The card's **Settings**.
     Settings,
+    /// An event notice's **Settings** (FR-033): the settings on Streaming with the Port row lit.
+    PortAsked,
     /// A **Viewer limit** picked, by its index in [`settings::LIVE_VIEWER_LIMITS`].
     ViewerLimit(usize),
     /// The **Password** field's text, at each edit.
@@ -234,6 +236,7 @@ impl Logic for Access {
                     self.put_link(&mut s);
                 }
             }
+            Event::PortAsked => s.outs.push(Out::Do(Command::OpenSettings(StreamingRow::Port))),
             Event::Settings => {
                 let action = self
                     .row
@@ -366,6 +369,7 @@ impl Access {
             Event::Popover | Event::LiveBound(_) | Event::ServerClosed | Event::RouterChecked { .. } => true,
             Event::Path(_)
             | Event::Settings
+            | Event::PortAsked
             | Event::ViewerLimit(_)
             | Event::Password(_)
             | Event::RouterStarted(_)
@@ -1001,6 +1005,15 @@ mod tests {
         run.send(Event::Shown);
         assert_eq!(
             run.send(Event::Settings),
+            [Out::Do(Command::OpenSettings(StreamingRow::Port))]
+        );
+    }
+
+    #[test]
+    fn a_notice_s_settings_open_the_port_row() {
+        let mut run = Run::new();
+        assert_eq!(
+            run.send(Event::PortAsked),
             [Out::Do(Command::OpenSettings(StreamingRow::Port))]
         );
     }

@@ -53,6 +53,10 @@ pub struct View {
     pub record_cast: bool,
     /// The Stream panel's.
     pub stream_cast: bool,
+    /// The Record panel is open.
+    pub record_open: bool,
+    /// The Stream panel is open.
+    pub stream_open: bool,
 }
 
 impl View {
@@ -135,12 +139,15 @@ impl Casts {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// A panel opened or closed, or another category or tab shows (`App` reads the view).
+    /// A panel opened or closed, or another category or tab shows: the executor reads the view.
+    ViewChanged,
+    /// The executor's answer: what the panels show.
     Viewed(View),
-    /// The cards show again: a choice changed (`App`).
+    /// The cards show again: a choice changed.
     Show,
-    /// A Screens card was clicked, by its index in the cards last shown (`App`, while the panel is
-    /// free: the Record panel locks while recording, FR-004).
+    /// A Screens card was clicked, by its index in the cards last shown (taken while the panel is
+    /// free: the Record panel locks while recording, FR-004; the Stream panel never locks, a live
+    /// keeps its source until Apply, direct link FR-006).
     PickScreen(Panel, usize),
     /// A Windows card was clicked.
     PickWindow(Panel, usize),
@@ -152,9 +159,9 @@ pub enum Event {
     ListFailed,
     /// A preview image taken.
     Image(Thumbnail, Rgba),
-    /// **Choose** or **Change** (`App`, while the panel is free).
+    /// **Choose** or **Change** (taken while the panel is free).
     Choose(Panel),
-    /// A click on the Linux card (`App`, while the panel is free).
+    /// A click on the Linux card (taken while the panel is free).
     CastPicked(Panel),
     /// An event of the panel's portal session: the picker's or the restore's answer (`asked`), else
     /// of its open stream (`App`, which routes it by its serial through the executor).
@@ -204,6 +211,8 @@ pub enum Event {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// Reads what the panels show, answered [`Event::Viewed`].
+    ReadView,
     /// Reads the tab's list on a worker.
     List(SourceTab),
     /// The items whose preview images are taken; nothing while no card tab shows.
@@ -655,8 +664,22 @@ impl Logic for SourceTabs {
 
     fn handle(&mut self, event: Event, ctx: &Ctx) -> Outs {
         let mut outs = Vec::new();
+        // The Record panel locks while recording (FR-004).
+        let locked = |panel| panel == Panel::Record && !ctx.facts.recording.is_idle();
         match event {
-            Event::Viewed(view) => self.viewed(view, ctx, &mut outs),
+            Event::PickScreen(panel, _)
+            | Event::PickWindow(panel, _)
+            | Event::Choose(panel)
+            | Event::CastPicked(panel)
+                if locked(panel) => {}
+            Event::ViewChanged => outs.push(Out::Do(Command::ReadView)),
+            Event::Viewed(view) => {
+                self.viewed(view, ctx, &mut outs);
+                outs.push(Out::Tell(Note::PanelsViewed {
+                    record: view.record_open,
+                    stream: view.stream_open,
+                }));
+            }
             Event::Show => self.show(ctx, &mut outs),
             Event::PickScreen(panel, index) => {
                 if let Some(screen) = self.screens.get(index) {

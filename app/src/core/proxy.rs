@@ -5,7 +5,7 @@ use winit::event_loop::EventLoopProxy;
 use super::Msg;
 
 /// Sends a [`Msg`] to the main loop, which wakes and hands it to the router. Anything that
-/// converts into a `Msg` (today's `UserEvent` too) may be sent.
+/// converts into a `Msg` may be sent.
 #[derive(Debug, Clone)]
 pub struct Proxy(EventLoopProxy<Msg>);
 

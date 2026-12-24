@@ -291,6 +291,15 @@ impl Panel {
         outs
     }
 
+    /// A notice's button for the source (FR-033): the panel opens on Source with the devices lit,
+    /// saved as a pick.
+    pub fn source_asked(&mut self, settings: &mut Settings) -> Outs {
+        let mut outs = Vec::new();
+        save_live(&mut outs, settings, |l| l.category = settings::LiveCategory::Source);
+        outs.push(Out::Do(Command::ShowSource));
+        outs
+    }
+
     /// What the Audio category asked (FR-009): saved in `[live]` at once, or while a window is
     /// picked made to its own list. A volume also reaches a running live at once, when its source
     /// is in the mix (`mixed`, D8); the rest waits for Apply. Any edit of the list counts as the

@@ -4,9 +4,11 @@
 use std::time::Instant;
 
 use super::{Msg, Note, Shell};
+use crate::features::notices::logic::NoticeAction;
+use crate::features::settings_panel::logic::Folder;
 use crate::features::{
     access, appearance, bubbles, device_source, hotkeys, inputs, live, notices, power, preview, preview_audio,
-    recording, screen_source, screenshot, sounds, source_tabs, tray, view, window,
+    recording, screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
 };
 use crate::panels::Panel;
 use crate::services::screens::Consumer;
@@ -248,6 +250,19 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Recording(recording::Event::Show(recording::logic::Part::Devices)),
         ],
         Note::PanelCastChanged(Panel::Stream) => vec![Msg::Live(live::Event::Show(live::logic::Part::Devices))],
+        // Quality shows again in both panels, then the recording follows which panel is open.
+        Note::PanelsViewed { record, stream } => vec![
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+            Msg::Live(live::Event::Show(live::logic::Part::Quality)),
+            Msg::Recording(recording::Event::PanelsViewed { record, stream }),
+        ],
+        Note::AppsChanged => vec![
+            Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Audio)),
+        ],
+        Note::SheetEscaped(Panel::Record) => vec![Msg::Recording(recording::Event::CloseSheet)],
+        Note::SheetEscaped(Panel::Stream) => vec![Msg::Live(live::Event::CloseSheet)],
+        Note::NoticeActed(action) => noticed(action),
         // The pipeline just built is fed: its video by the device or the screen held, then its audio
         // by the inputs' taps (an Apply's old taps let go first).
         Note::PipelineBuilt { consumer, audio } => vec![
@@ -319,6 +334,22 @@ pub fn route(note: Note) -> Vec<Msg> {
         #[cfg(test)]
         Note::Probe(_) => Vec::new(),
     }
+}
+
+/// What an event notice's button asks for, told to its feature (device FR-027, screenshot FR-008,
+/// recording FR-035b, direct link FR-033). **Show** is the notices' own.
+fn noticed(action: NoticeAction) -> Vec<Msg> {
+    vec![match action {
+        NoticeAction::Open(device) => Msg::Preview(preview::Event::NoticeOpen(device)),
+        NoticeAction::Show(_) => return Vec::new(),
+        NoticeAction::Settings => Msg::SettingsPanel(settings_panel::Event::FoldersAsked(Folder::Screenshots)),
+        NoticeAction::RecordingFolder => Msg::SettingsPanel(settings_panel::Event::FoldersAsked(Folder::Recordings)),
+        NoticeAction::RecordSource => Msg::Recording(recording::Event::SourceAsked),
+        NoticeAction::RetryRecording => Msg::Recording(recording::Event::StartAsked),
+        NoticeAction::LiveSettings => Msg::Access(access::Event::PortAsked),
+        NoticeAction::LiveSource => Msg::Live(live::Event::SourceAsked),
+        NoticeAction::RetryLive => Msg::Live(live::Event::GoAsked(live::logic::GoFrom::Panel)),
+    }]
 }
 
 /// What follows the preview's device outside the preview, after each event it handled: the Audio
@@ -965,6 +996,78 @@ mod tests {
         assert!(matches!(
             route(Note::SourceWaiting(Consumer::Live)).as_slice(),
             [Msg::Live(live::Event::SourceWaiting)]
+        ));
+    }
+
+    #[test]
+    fn the_panels_view_the_apps_the_sheets_and_the_notices_buttons_reach_their_features() {
+        assert!(matches!(
+            route(Note::PanelsViewed {
+                record: true,
+                stream: false
+            })
+            .as_slice(),
+            [
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+                Msg::Live(live::Event::Show(live::logic::Part::Quality)),
+                Msg::Recording(recording::Event::PanelsViewed {
+                    record: true,
+                    stream: false
+                })
+            ]
+        ));
+        assert!(matches!(
+            route(Note::AppsChanged).as_slice(),
+            [
+                Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Audio))
+            ]
+        ));
+        assert!(matches!(
+            route(Note::SheetEscaped(Panel::Record)).as_slice(),
+            [Msg::Recording(recording::Event::CloseSheet)]
+        ));
+        assert!(matches!(
+            route(Note::SheetEscaped(Panel::Stream)).as_slice(),
+            [Msg::Live(live::Event::CloseSheet)]
+        ));
+        let acted = |action| route(Note::NoticeActed(action));
+        assert!(matches!(
+            acted(NoticeAction::Open("card".into())).as_slice(),
+            [Msg::Preview(preview::Event::NoticeOpen(id))] if id == "card"
+        ));
+        assert!(acted(NoticeAction::Show("shot.png".into())).is_empty());
+        assert!(matches!(
+            acted(NoticeAction::Settings).as_slice(),
+            [Msg::SettingsPanel(settings_panel::Event::FoldersAsked(
+                Folder::Screenshots
+            ))]
+        ));
+        assert!(matches!(
+            acted(NoticeAction::RecordingFolder).as_slice(),
+            [Msg::SettingsPanel(settings_panel::Event::FoldersAsked(
+                Folder::Recordings
+            ))]
+        ));
+        assert!(matches!(
+            acted(NoticeAction::RecordSource).as_slice(),
+            [Msg::Recording(recording::Event::SourceAsked)]
+        ));
+        assert!(matches!(
+            acted(NoticeAction::RetryRecording).as_slice(),
+            [Msg::Recording(recording::Event::StartAsked)]
+        ));
+        assert!(matches!(
+            acted(NoticeAction::LiveSettings).as_slice(),
+            [Msg::Access(access::Event::PortAsked)]
+        ));
+        assert!(matches!(
+            acted(NoticeAction::LiveSource).as_slice(),
+            [Msg::Live(live::Event::SourceAsked)]
+        ));
+        assert!(matches!(
+            acted(NoticeAction::RetryLive).as_slice(),
+            [Msg::Live(live::Event::GoAsked(live::logic::GoFrom::Panel))]
         ));
     }
 

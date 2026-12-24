@@ -10,7 +10,7 @@ use super::logic::{Command, Event, Folder};
 use super::ui;
 use crate::core::Proxy;
 use crate::features::Shared;
-use crate::ui::Prefs;
+use crate::ui::{Category, Prefs};
 
 /// The folder a setting names: the path, or the system's default for it.
 pub fn path(folder: Folder, setting: &str) -> PathBuf {
@@ -61,6 +61,12 @@ impl Io {
                     log::warn!("{} folder {}: {err}", folder.name(), current.display());
                 }
                 platform::open_folder(&current);
+            }
+            Command::OpenFolders(folder) => {
+                prefs.set_settings_category(Category::Folders);
+                prefs.set_folder_flag(folder.row());
+                shared.ui.app.set_settings_open(true);
+                shared.request_redraw();
             }
             Command::ShowFolders(folders) => {
                 ui::show_folders(&shared.ui.app, &folders);

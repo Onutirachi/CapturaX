@@ -49,6 +49,10 @@ impl Io {
                 return Vec::new();
             }
             Command::Retext(notice) => ui::retext(app, &notice),
+            Command::ShowFile(path) => {
+                platform::show_file(&path);
+                return Vec::new();
+            }
         }
         shared.request_redraw();
         Vec::new()

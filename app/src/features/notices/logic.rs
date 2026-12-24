@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use record::pipeline::RecordError;
 
-use crate::core::{Ctx, Logic, NoEdit, Out};
+use crate::core::{Ctx, Logic, NoEdit, Note, Out};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -136,6 +136,10 @@ pub enum Event {
     LiveEnded(crate::features::live::logic::Reason),
     /// The interface language changed: the notices on screen are read again.
     LanguageChanged,
+    /// An event notice's button (device FR-027, screenshot FR-008), in the app's balloon or on a
+    /// system notification (`system`), which also brings the window back: the action's tag
+    /// ([`NoticeAction`]).
+    Action { tag: String, system: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +152,8 @@ pub enum Command {
     ShowSystem(EventNotice),
     /// The event notice balloon's texts in the language shown.
     Retext(EventNotice),
+    /// The file manager on this file, selected (screenshot FR-009).
+    ShowFile(PathBuf),
 }
 
 type Outs = Vec<Out<Command, NoEdit>>;
@@ -204,7 +210,30 @@ impl Logic for Notices {
                 outs.extend(self.shown.clone().map(|notice| Out::Do(Command::Retext(notice))));
                 outs
             }
+            Event::Action { tag, system } => action(NoticeAction::from_tag(&tag), system),
         }
+    }
+}
+
+/// What an event notice's button does: the file shown, or the action told to the feature it asks
+/// for; a system notification's button brings the window back first, except for **Try again**,
+/// which starts as the hotkey does and leaves the window as it is (recording FR-035b, direct link
+/// FR-033). **Open** chooses the device before the window shows: while hidden, the preview opens it
+/// when shown.
+fn action(action: NoticeAction, system: bool) -> Outs {
+    let shown = Out::Tell(Note::WindowAsked);
+    let told = |action| Out::Tell(Note::NoticeActed(action));
+    match action {
+        NoticeAction::Show(path) => vec![Out::Do(Command::ShowFile(path))],
+        NoticeAction::RetryRecording | NoticeAction::RetryLive => vec![told(action)],
+        NoticeAction::Open(_) => [Some(told(action)), system.then_some(shown)]
+            .into_iter()
+            .flatten()
+            .collect(),
+        _ => [system.then_some(shown), Some(told(action))]
+            .into_iter()
+            .flatten()
+            .collect(),
     }
 }
 
@@ -721,5 +750,48 @@ mod tests {
                 Out::Do(Command::Retext(EventNotice::NotLive))
             ]
         );
+    }
+
+    #[test]
+    fn a_button_tells_its_action_after_the_window_or_shows_the_file() {
+        let mut notices = Notices::default();
+        let mut act = |action: NoticeAction, system| {
+            handle(
+                &mut notices,
+                Event::Action {
+                    tag: action.tag(),
+                    system,
+                },
+            )
+        };
+        let shown = Out::Tell(Note::WindowAsked);
+        let told = |action| Out::Tell(Note::NoticeActed(action));
+        assert_eq!(
+            act(NoticeAction::Show(PathBuf::from("a.png")), true),
+            [Out::Do(Command::ShowFile(PathBuf::from("a.png")))]
+        );
+        // Open chooses the device before the window shows.
+        assert_eq!(
+            act(NoticeAction::Open("card".into()), true),
+            [told(NoticeAction::Open("card".into())), shown.clone()]
+        );
+        assert_eq!(
+            act(NoticeAction::Open("card".into()), false),
+            [told(NoticeAction::Open("card".into()))]
+        );
+        for action in [
+            NoticeAction::Settings,
+            NoticeAction::RecordingFolder,
+            NoticeAction::RecordSource,
+            NoticeAction::LiveSettings,
+            NoticeAction::LiveSource,
+        ] {
+            assert_eq!(act(action.clone(), true), [shown.clone(), told(action.clone())]);
+            assert_eq!(act(action.clone(), false), [told(action)]);
+        }
+        // Try again leaves the window as it is.
+        for action in [NoticeAction::RetryRecording, NoticeAction::RetryLive] {
+            assert_eq!(act(action.clone(), true), [told(action)]);
+        }
     }
 }

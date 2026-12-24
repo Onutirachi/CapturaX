@@ -46,6 +46,10 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
         "tray::TrayEvent",
         "what the tray icon or its menu asked for (open, quit, record, live): an enum the tray tells on",
     ),
+    (
+        "apps::App",
+        "an app the watcher lists (key, name, icon pixels, playing or not): plain data the panels' Audio lists read",
+    ),
     ("Hotkey", "a key with its modifiers: parsed, compared and shown, pure"),
     ("Key", "a hotkey's key: an enum"),
     ("Modifier", "a hotkey's modifier: an enum"),

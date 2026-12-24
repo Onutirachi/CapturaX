@@ -12,7 +12,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use settings::Settings;
 
-use crate::app::UserEvent;
 use crate::features::{
     access, appearance, backdrop, bubbles, device_source, hotkeys, inputs, live, notices, power, preview,
     preview_audio, recording, screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
@@ -293,6 +292,18 @@ pub enum Note {
     SourceChanged(crate::services::screens::Consumer),
     /// A panel's source tab picked a screen, a window or the portal's source (source tabs).
     SourcePicked(crate::panels::Panel, source_tabs::logic::Pick),
+    /// What the panels show was read (source tabs): `record`, `stream`, whether each panel is open.
+    /// Quality shows again, a closed Record panel drops its sheet, and the app watcher runs while
+    /// either is open (recording FR-017, direct link FR-009).
+    PanelsViewed { record: bool, stream: bool },
+    /// The apps the Audio lists offer changed (recording: the app watcher's list, or it stopped):
+    /// both panels' Audio lists show again.
+    AppsChanged,
+    /// Escape over a panel's open sheet (window): the sheet closes, not the panel (recording
+    /// FR-017).
+    SheetEscaped(crate::panels::Panel),
+    /// An event notice's button asks for this action (notices): told to the feature it is for.
+    NoticeActed(notices::logic::NoticeAction),
     /// A panel's portal source was restored, or its size is now known (source tabs): its Devices
     /// tab and Quality show it again.
     PanelCastChanged(crate::panels::Panel),
@@ -396,8 +407,6 @@ pub enum Msg {
     },
     /// For the router itself: what it does with what it keeps.
     Shell(Shell),
-    /// An event for code that has not moved into a feature yet: today's `UserEvent` match.
-    Legacy(UserEvent),
 }
 
 /// What the router does itself with what it keeps (FR-008): the window, its video thread and the
@@ -417,12 +426,6 @@ pub enum Shell {
 impl From<Shell> for Msg {
     fn from(shell: Shell) -> Self {
         Self::Shell(shell)
-    }
-}
-
-impl From<UserEvent> for Msg {
-    fn from(event: UserEvent) -> Self {
-        Self::Legacy(event)
     }
 }
 

@@ -17,7 +17,7 @@ use crate::panels::audio::AudioUi;
 use crate::panels::running::Running;
 use crate::services::pipelines::Pipelines;
 use crate::services::screens::Consumer;
-use crate::ui::Record;
+use crate::ui::{Record, RecordCategory, RecordSheet};
 
 /// The folder for `[recording] folder` (data-model.md "Settings", research R16): the path, or the
 /// system's Videos folder plus `CapturaX`, as the screenshots folder.
@@ -135,6 +135,32 @@ impl Io {
             Command::Show(shown) => show(&shown, shared),
             Command::OpenPanel => shared.ui.app.set_record_open(true),
             Command::ClosePanel => shared.ui.app.set_record_open(false),
+            Command::WatchApps => {
+                let proxy = shared.proxy.clone();
+                shared.apps.watch(move |running| {
+                    let _ = proxy.send_event(Msg::Recording(Event::Apps(running)));
+                });
+            }
+            Command::StopApps => {
+                shared.apps.stop();
+                crate::ui::Grips::get(&shared.ui.app).set_cursor(0);
+            }
+            Command::SeenApps(running) => shared.apps.seen(running),
+            Command::CloseSheet => {
+                let record = Record::get(&shared.ui.app);
+                if record.get_sheet() != RecordSheet::None {
+                    record.set_sheet(RecordSheet::None);
+                    shared.request_redraw();
+                }
+            }
+            // The devices lit until the pointer passes over them.
+            Command::ShowSource => {
+                let record = Record::get(&shared.ui.app);
+                record.set_category(RecordCategory::Source);
+                record.set_devices_flag(true);
+                shared.ui.app.set_record_open(true);
+                shared.request_redraw();
+            }
             Command::Probe(preferred) => {
                 let proxy = shared.proxy.clone();
                 record::encoders::probe_encoders(preferred, move |validated| {

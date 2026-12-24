@@ -58,11 +58,6 @@ fn slot(panel: Panel) -> usize {
 }
 
 impl Apps {
-    /// Whether the watcher runs.
-    pub fn watching(&self) -> bool {
-        self.watcher.is_some()
-    }
-
     /// Starts the watcher; `on_list` gets each list it reports.
     pub fn watch(&mut self, on_list: impl Fn(Vec<RunningApp>) + Send + Sync + 'static) {
         if self.watcher.is_none() {

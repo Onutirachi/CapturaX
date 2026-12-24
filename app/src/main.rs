@@ -239,7 +239,7 @@ fn start(
             rgba: icon.rgba,
         },
         move |tag| {
-            let _ = proxy.send_event(app::UserEvent::NoticeAction { tag, system: true });
+            let _ = proxy.send_event(features::notices::Event::Action { tag, system: true });
         },
     );
     // The listener thread hands `show` to the main loop and answers whether the platform lets the

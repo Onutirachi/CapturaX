@@ -152,19 +152,38 @@ fn the_leave_deadline_follows_the_monitor_s_refresh() {
 
 #[test]
 fn own_keys_follow_the_escape_order() {
-    assert_eq!(own_key(OwnKey::F11, true, true, false), Some(Event::Fullscreen(true)));
-    assert_eq!(own_key(OwnKey::F11, false, false, true), Some(Event::Fullscreen(false)));
-    assert_eq!(own_key(OwnKey::Escape, true, true, true), None);
-    assert_eq!(own_key(OwnKey::Escape, false, true, true), Some(Event::ClosePanels));
     assert_eq!(
-        own_key(OwnKey::Escape, false, false, true),
+        own_key(OwnKey::F11, true, None, true, false),
+        Some(Event::Fullscreen(true))
+    );
+    assert_eq!(
+        own_key(OwnKey::F11, false, None, false, true),
         Some(Event::Fullscreen(false))
     );
-    assert_eq!(own_key(OwnKey::Escape, false, false, false), None);
+    assert_eq!(own_key(OwnKey::Escape, true, None, true, true), None);
+    assert_eq!(
+        own_key(OwnKey::Escape, false, None, true, true),
+        Some(Event::ClosePanels)
+    );
+    assert_eq!(
+        own_key(OwnKey::Escape, false, None, false, true),
+        Some(Event::Fullscreen(false))
+    );
+    assert_eq!(own_key(OwnKey::Escape, false, None, false, false), None);
+    // A sheet closes before its panel; an open menu still takes Escape first.
+    assert_eq!(
+        own_key(OwnKey::Escape, false, Some(Panel::Stream), true, true),
+        Some(Event::SheetEscaped(Panel::Stream))
+    );
+    assert_eq!(own_key(OwnKey::Escape, true, Some(Panel::Record), true, false), None);
     let mut window = opened(Instant::now());
     assert_eq!(
         handle_at(&mut window, Event::ClosePanels, Instant::now()),
         [Out::Do(Command::ClosePanels)]
+    );
+    assert_eq!(
+        handle_at(&mut window, Event::SheetEscaped(Panel::Record), Instant::now()),
+        [Out::Tell(Note::SheetEscaped(Panel::Record))]
     );
 }
 

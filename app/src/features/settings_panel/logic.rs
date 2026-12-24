@@ -103,6 +103,9 @@ pub enum Event {
     FolderOpen(Folder),
     /// **Reset**: the default folder again.
     FolderReset(Folder),
+    /// An event notice's **Settings**: the panel on Folders with the folder's row lit until the
+    /// pointer passes over it (screenshot FR-008, recording FR-035b), also when already open.
+    FoldersAsked(Folder),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +132,8 @@ pub enum Command {
         current: String,
     },
     ShowFolders(Folders),
+    /// The panel open on Folders with the folder's row lit.
+    OpenFolders(Folder),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +225,7 @@ impl Logic for SettingsPanel {
                 }),
                 Out::Do(Command::ShowFolders(Folders::of(ctx.settings))),
             ],
+            Event::FoldersAsked(folder) => vec![Out::Do(Command::OpenFolders(folder))],
             Event::FolderReset(folder) => {
                 log::info!("{} folder: default", folder.name());
                 save_folder(folder, settings::DEFAULT_FOLDER, ctx)
@@ -384,6 +390,15 @@ mod tests {
                     settings::DEFAULT_FOLDER
                 )))
             ]
+        );
+    }
+
+    #[test]
+    fn a_notice_opens_the_folders_on_its_row() {
+        let mut panel = SettingsPanel::default();
+        assert_eq!(
+            handle(&mut panel, Event::FoldersAsked(Folder::Recordings), &settings()),
+            [Out::Do(Command::OpenFolders(Folder::Recordings))]
         );
     }
 
