@@ -22,8 +22,19 @@ pub fn sink(inbox: &Arc<Inbox>) -> ViewSink {
     Arc::new(move |frame| inbox.send_frame(frame))
 }
 
-#[derive(Debug, Default)]
-pub struct Io;
+/// The view's executor: it keeps the test video's session and the precise timers that pace it.
+#[derive(Default)]
+pub struct Io {
+    test_video: Option<(capture::Session, platform::TimerGuard)>,
+}
+
+impl std::fmt::Debug for Io {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Io")
+            .field("test_video", &self.test_video.is_some())
+            .finish()
+    }
+}
 
 impl Io {
     pub fn run(&mut self, command: Command, shared: &mut Shared) -> Vec<Event> {
@@ -37,6 +48,27 @@ impl Io {
                 }
             }
             Command::ShowState(state) => ui::show_state(&shared.ui.app, &state),
+            Command::PlayTestVideo(video) => {
+                let inbox = Arc::clone(shared.inbox);
+                let session = capture::Session::test_video(
+                    video.width,
+                    video.height,
+                    video.fps,
+                    0,
+                    move |frame| inbox.send_frame(frame),
+                    |event| log::info!("test video: {event:?}"),
+                );
+                // Paces `videotestsrc` evenly on Windows (app shell research R9).
+                self.test_video = Some((session, platform::precise_timers()));
+                // It plays at once; else the video area waits as when opening (main.slint's initial
+                // state).
+                shared.ui.app.set_preview_state("playing".into());
+            }
+            Command::CloseTestVideo => {
+                if let Some((session, _timers)) = self.test_video.take() {
+                    session.close();
+                }
+            }
         }
         Vec::new()
     }

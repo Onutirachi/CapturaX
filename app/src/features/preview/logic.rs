@@ -5,9 +5,9 @@
 //! the picks index), and the session the preview holds in the source hub.
 //!
 //! The camera access a decision reads comes with each event (the executor reads it as the event is
-//! handled, [`Input`]). What other code still in `App` does when the preview opens or closes a
-//! session (the video thread's feed, the sound, the bubbles) is told as notes; the state message
-//! the video area shows, which **View in preview** overrides, stays in `App` until the view moves.
+//! handled, [`Input`]). What the others do when the preview opens or closes a session (the video
+//! thread's feed, the sound, the bubbles) is told as notes; the state message the video area shows,
+//! which **View in preview** overrides, is the view's.
 
 pub mod machine;
 
@@ -451,7 +451,7 @@ impl Preview {
     }
 
     /// The state shows: the range (named only while video shows, preview extras FR-010b), the
-    /// preview button, and the state message `App` composes.
+    /// preview button, and the state message the view composes.
     fn show_state(&self, step: &mut Step) {
         let state = self.machine.state();
         self.show_range(step);

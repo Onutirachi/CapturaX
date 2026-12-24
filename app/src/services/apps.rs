@@ -1,8 +1,7 @@
 //! The apps both panels' Audio lists offer (recording FR-017, FR-020; direct link FR-009): the app
 //! watcher while the Record or the Stream panel is open, what it last reported, a closed app's icon
 //! looked up once per run, each known app's image, and the executable dialog (one at a time). Lent
-//! to the executors through [`crate::features::Shared`]; `App` uses it for the Stream panel until the
-//! live moves (code structure T038).
+//! to the executors through [`crate::features::Shared`].
 
 use std::collections::HashMap;
 use std::path::PathBuf;

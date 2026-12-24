@@ -1,8 +1,8 @@
 //! The source tabs' executor: the lists' worker, the preview images' worker and the images and
 //! icons it made (Windows); each panel's portal session, its stream and the session taking the
-//! card's image (Linux). `App` routes a portal session's events by serial through it and takes the
-//! panel's stream for Start or Go live, until the recording and the live move (plan steps 9 and
-//! 10); a stream a recording or live let go of while alive comes back from the cast service.
+//! card's image (Linux). A portal session's events are routed by serial through it; the panel's stream
+//! is lent for Start or Go live, and one a recording or live let go of while alive comes back, through
+//! the cast service.
 
 use std::collections::HashMap;
 use std::sync::Arc;

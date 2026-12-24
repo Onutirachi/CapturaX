@@ -107,7 +107,7 @@ pub fn device_model(rows: &[DeviceRow], texts: &Texts) -> ModelRc<RecordDevice> 
         .map(|row| RecordDevice {
             item: MenuItem {
                 checked: row.item.current,
-                ..crate::ui::menu_item(&row.item, texts)
+                ..crate::features::preview::ui::menu_item(&row.item, texts)
             },
             preview: row.preview,
         })

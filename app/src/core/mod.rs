@@ -111,23 +111,22 @@ pub struct Facts {
     pub tray_shown: bool,
     /// Which window key events the hotkeys take (hotkeys; read by the window's key handling).
     pub window_keys: hotkeys::WindowKeys,
-    /// The window was destroyed to hide it in the tray (window; read by `App` to make it again).
+    /// The window was destroyed to hide it in the tray (window; read by the router to make it again).
     pub window_gone: bool,
-    /// The pointer is on an edge where a press resizes the window (window; read by `App` to keep
-    /// the press from Slint).
+    /// The pointer is on an edge where a press resizes the window (window; read by the router to
+    /// keep the press from Slint).
     pub window_edge: bool,
     /// The refresh interval the window's monitor reports, `None` when unknown (window; read by
     /// the latency estimate).
     pub monitor_refresh: Option<Duration>,
-    /// What the video area shows, the devices and the open one (preview; read by `App` until the
-    /// readers move: the power, the bubbles, the screenshot, the recording, the live).
+    /// What the video area shows, the devices and the open one (preview; read by the power, the
+    /// screenshot, the preview audio, the view, the recording and the live).
     pub preview: Arc<preview::logic::Published>,
     /// Whose source the video area shows and what the bubbles describe of it (view; read by the
-    /// bubbles, and by `App` until the power and the live move).
+    /// power).
     pub view: view::logic::Published,
     /// The computer's audio inputs, the preview's input, and the output the event sounds play on
-    /// (preview audio; read by the event sounds and the Record panel's Audio list, and by `App` until
-    /// the live's panel moves).
+    /// (preview audio; read by the event sounds and the Stream panel's Audio list).
     pub preview_audio: Arc<preview_audio::logic::Published>,
     /// The devices the recording and the live hold, whether they wait or are missing (device
     /// source; read by the recording, the live and the view, and for the stats lines' tap drops).
@@ -137,13 +136,15 @@ pub struct Facts {
     /// drops).
     pub screen_source: screen_source::logic::Holds,
     /// The panels' portal sources: the card's name and size, whether the tab holds an open stream
-    /// (source tabs; read by the recording's Quality, and by `App` until the live's panel moves).
+    /// (source tabs; read by both panels' Quality and the live).
     pub source_tabs: source_tabs::logic::Casts,
     /// Where the recording is, its footer values, the encoder table, and the window picked in this
-    /// run with its Audio list (recording; read by `App` until the live moves).
+    /// run with its Audio list (recording; read by the live, the power, the
+    /// screenshot, the tray, the source tabs and the view).
     pub recording: recording::logic::Published,
     /// Where the live is (its machine: state, status, the choices applied), the sources its mix
-    /// holds (live; read by `App` until the Stream panel and the source glue move).
+    /// holds (live; read by the power, the
+    /// screenshot, the tray, the source tabs and the view).
     pub live: live::logic::Published,
     /// A value the router's tests publish and read.
     #[cfg(test)]

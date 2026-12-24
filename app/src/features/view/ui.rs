@@ -35,10 +35,10 @@ pub fn show_state(app: &AppWindow, state: &State) {
     let texts = Texts::get(app);
     let (id, title, detail) = match &state.message {
         Message::Preview { state, name, waiting } => {
-            let (id, title, detail) = crate::ui::state_message(state, name, platform::IS_WINDOWS, &texts);
+            let (id, title, detail) = state_message(state, name, platform::IS_WINDOWS, &texts);
             (if *waiting { "opening" } else { id }, title, detail)
         }
-        Message::Viewed { shows, name } => crate::ui::viewed_message(*shows, name, &texts),
+        Message::Viewed { shows, name } => viewed_message(*shows, name, &texts),
     };
     app.set_preview_state(id.into());
     app.set_state_title(title.into());
@@ -57,5 +57,79 @@ pub fn screen_name(name: &ShownName, texts: &Texts) -> String {
         ShownName::ScreenNumber(n) => texts.invoke_screen_number(i32::try_from(*n).unwrap_or(i32::MAX)).into(),
         ShownName::Screen => texts.get_screen().into(),
         ShownName::Window => texts.get_window().into(),
+    }
+}
+
+/// What the video area shows for a preview state (data-model.md "Preview state", research R13):
+/// the state id of `main.slint`, the title and the detail. `name` is the state's device name;
+/// `windows` picks Blocked's texts (the privacy switch on Windows, the device node on Linux).
+pub fn state_message(
+    state: &crate::features::preview::logic::PreviewState,
+    name: &str,
+    windows: bool,
+    texts: &Texts,
+) -> (&'static str, String, String) {
+    use crate::features::preview::logic::PreviewState as S;
+    let name = slint::SharedString::from(name);
+    let (id, title, detail) = match state {
+        S::Playing => ("playing", Default::default(), Default::default()),
+        S::NoSource => ("no-source", Default::default(), Default::default()),
+        // Its title is main.slint's, as the shell's `no-source` (preview extras FR-008).
+        S::Hidden => ("hidden", Default::default(), Default::default()),
+        S::NoDevices => (
+            "no-devices",
+            texts.get_preview_no_devices(),
+            texts.get_preview_no_devices_detail(),
+        ),
+        // No text: the video area fades, then shows the progress ring (research R17).
+        S::Opening(_) => ("opening", Default::default(), Default::default()),
+        S::Disconnected(_) => (
+            "disconnected",
+            texts.invoke_preview_disconnected(name),
+            texts.get_preview_disconnected_detail(),
+        ),
+        S::Blocked { .. } if windows => (
+            "blocked",
+            texts.get_preview_blocked(),
+            texts.get_preview_blocked_detail(),
+        ),
+        // Linux: the node that could not be opened, else the device's name.
+        S::Blocked { node, .. } => (
+            "blocked",
+            texts.invoke_preview_cannot_open(node.as_deref().map_or(name, Into::into)),
+            texts.get_preview_no_permission(),
+        ),
+        S::InUse(_) => (
+            "in-use",
+            texts.get_preview_in_use(),
+            texts.invoke_preview_in_use_detail(name),
+        ),
+        S::NoSignal(_) => (
+            "no-signal",
+            texts.get_preview_no_signal(),
+            texts.get_preview_no_signal_detail(),
+        ),
+        S::Failed(_) => ("failed", texts.invoke_preview_cannot_open(name), Default::default()),
+    };
+    (id, title.into(), detail.into())
+}
+
+/// The video area while **View in preview** shows the recording's source (recording FR-015): its
+/// frames (`playing`), "Window minimized" (FR-013) or the source's disconnected state (FR-013a),
+/// both with "Recording continues" and no action.
+pub fn viewed_message(shows: super::logic::Shows, name: &str, texts: &Texts) -> (&'static str, String, String) {
+    use super::logic::Shows;
+    match shows {
+        Shows::Video => ("playing", String::new(), String::new()),
+        Shows::Minimized => (
+            "window-minimized",
+            texts.get_window_minimized().into(),
+            texts.get_recording_continues().into(),
+        ),
+        Shows::Missing => (
+            "viewed-disconnected",
+            texts.invoke_preview_disconnected(name.into()).into(),
+            texts.get_recording_continues().into(),
+        ),
     }
 }

@@ -127,7 +127,12 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
             quality.preview = *preview;
             quality.preview_lock = *preview;
             quality.device = true;
-            quality.modes = model(modes.iter().map(|i| crate::ui::menu_item(i, &texts)).collect());
+            quality.modes = model(
+                modes
+                    .iter()
+                    .map(|i| crate::features::preview::ui::menu_item(i, &texts))
+                    .collect(),
+            );
             let current = modes.iter().position(|i| i.current).map_or(-1, index);
             record.set_quality_mode(current);
             record.set_quality_range(match range {

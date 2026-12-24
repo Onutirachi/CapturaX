@@ -2,10 +2,6 @@
 
 mod app;
 mod cli;
-#[expect(
-    dead_code,
-    reason = "the contract's parts are used as features move in (code structure plan steps 3 to 11)"
-)]
 mod core;
 mod features;
 mod icon;

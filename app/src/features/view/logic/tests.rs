@@ -429,3 +429,24 @@ fn the_screen_taps_follow_what_shows() {
     run.handle(input(Event::End(Consumer::Live), sources(true)));
     assert!(!run.facts.view.device_plays);
 }
+
+#[test]
+fn the_test_video_plays_as_the_preview_s_session_and_stops_at_the_exit() {
+    let mut run = Run::new();
+    let video = TestVideo {
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        gpu_performance: false,
+    };
+    let feed = Feed {
+        session: 0,
+        fps: 60.0,
+        gpu_performance: false,
+    };
+    assert_eq!(
+        commands(&run.handle(Event::TestVideo(video))),
+        [&Command::SetSession(Some(feed)), &Command::PlayTestVideo(video)]
+    );
+    assert_eq!(commands(&run.handle(Event::Exiting)), [&Command::CloseTestVideo]);
+}

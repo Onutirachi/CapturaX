@@ -68,7 +68,7 @@ impl View {
     }
 }
 
-/// What a panel's tab picked, for `App` to make the panel's source.
+/// What a panel's tab picked, for the recording or the live to make the panel's source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     /// A screen by its path: saved.
@@ -120,8 +120,8 @@ pub struct PanelCast {
     pub open: bool,
 }
 
-/// Both panels' portal sources: what the source tabs publish (read by `App` until the recording
-/// and the live move).
+/// Both panels' portal sources: what the source tabs publish (read by both panels' Quality and the
+/// live).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Casts {
     pub record: PanelCast,
@@ -164,7 +164,7 @@ pub enum Event {
     /// A click on the Linux card (taken while the panel is free).
     CastPicked(Panel),
     /// An event of the panel's portal session: the picker's or the restore's answer (`asked`), else
-    /// of its open stream (`App`, which routes it by its serial through the executor).
+    /// of its open stream (routed by its serial through the executor).
     Cast {
         panel: Panel,
         asked: bool,

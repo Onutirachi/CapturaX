@@ -67,7 +67,7 @@ pub fn show_toolbar(app: &AppWindow, toolbar: &Toolbar) -> bool {
 pub fn show_menus(app: &AppWindow, (devices, modes): &Menus) {
     let texts = Texts::get(app);
     let model = |items: &[Item]| {
-        let rows: Vec<MenuItem> = items.iter().map(|i| crate::ui::menu_item(i, &texts)).collect();
+        let rows: Vec<MenuItem> = items.iter().map(|i| menu_item(i, &texts)).collect();
         slint::ModelRc::new(slint::VecModel::from(rows))
     };
     let current = |items: &[Item]| {
@@ -80,4 +80,63 @@ pub fn show_menus(app: &AppWindow, (devices, modes): &Menus) {
     app.set_mode(current(modes));
     app.set_devices(model(devices));
     app.set_modes(model(modes));
+}
+
+/// A row of the device or mode menu as Slint shows it, its named texts read from the catalog.
+pub fn menu_item(item: &Item, texts: &Texts) -> MenuItem {
+    use super::logic::Label;
+    let text = match &item.text {
+        Label::Plain(text) => text.as_str().into(),
+        Label::NoDevices => texts.get_preview_no_devices(),
+        Label::Automatic => texts.get_modes_automatic(),
+        Label::Modes => texts.get_modes_native(),
+        Label::Auto(choice) => auto_name(choice, texts),
+    };
+    let detail = item
+        .detail
+        .as_ref()
+        .map_or_else(Default::default, |d| match &d.automatic {
+            Some(choice) => texts.invoke_mode_auto_detail(auto_name(choice, texts), d.mode.as_str().into()),
+            None => d.mode.as_str().into(),
+        });
+    let (tag, tag_kind, aspect) = item.tags.map_or_else(Default::default, |t| {
+        let aspect = t.aspect.to_string().into();
+        match t.name {
+            Some(name) => (
+                name.into(),
+                t.family.map_or_else(|| "custom".into(), |f| f.to_string().into()),
+                aspect,
+            ),
+            None => (texts.get_custom_resolution(), "custom".into(), aspect),
+        }
+    });
+    MenuItem {
+        text,
+        kind: if item.text.is_header() {
+            "header".into()
+        } else {
+            Default::default()
+        },
+        detail,
+        rate: item
+            .rate
+            .as_ref()
+            .map_or_else(Default::default, |r| texts.invoke_rate(r.as_str().into())),
+        tag,
+        tag_kind,
+        aspect,
+        disabled: item.disabled,
+        ..Default::default()
+    }
+}
+
+/// The name of an automatic mode choice; a manual one has none.
+fn auto_name(choice: &capture::mode::ModeChoice, texts: &Texts) -> slint::SharedString {
+    use capture::mode::ModeChoice as C;
+    match choice {
+        C::AutoSource => texts.get_mode_auto_source(),
+        C::AutoMaxResolution => texts.get_mode_auto_max_resolution(),
+        C::AutoMaxFps => texts.get_mode_auto_max_fps(),
+        C::Manual { .. } => Default::default(),
+    }
 }

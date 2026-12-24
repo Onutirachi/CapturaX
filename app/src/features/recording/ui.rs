@@ -1,6 +1,6 @@
 //! The recording's interface: the Record panel (recording FR-002 to FR-026) and the recording
 //! bubble's display menu (FR-034). Each callback only turns the action into an event (code
-//! structure FR-009). **View in preview** goes to the view; the source tabs still go to `App`.
+//! structure FR-009). **View in preview** goes to the view, the source tabs' clicks to the source tabs.
 
 use settings::Settings;
 use slint::Global as _;

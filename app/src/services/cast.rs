@@ -54,8 +54,8 @@ impl Slots {
 }
 
 /// The portal sessions handed between the panels' tabs and the recording's and the live's screen
-/// source (code structure T038): a tab's stream lent for Start or Go live (put in by `App` until the
-/// choice moves, taken by the screen source's executor), and one a recording or a live let go of
+/// source (code structure T038): a tab's stream lent for Start or Go live (put in by the source tabs'
+/// executor, taken by the screen source's), and one a recording or a live let go of
 /// while still alive, until the tab takes it back (put in by the screen source's executor, taken by
 /// the source tabs').
 #[derive(Default)]

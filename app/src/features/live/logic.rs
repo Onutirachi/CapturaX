@@ -987,8 +987,8 @@ impl Apply for Edit {
 }
 
 /// What the live publishes: its machine (where it is, its status, the choices applied), the
-/// sources the running mix holds, and the window picked in this run
-/// with its Audio list (read by `App` for the cards).
+/// sources the running mix holds, and the window picked in this run with its Audio list (read by
+/// the source tabs for the cards).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Published {
     pub machine: Machine,

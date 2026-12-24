@@ -4,8 +4,7 @@
 //! - a feature's logic does no input or output: `features/*/logic.rs` and `features/*/logic/*.rs`
 //!   (their tests aside) name none of [`DENIED`];
 //! - every variant of a feature's `Event` is written as `Event::<Variant>` in its logic's tests;
-//! - `App` holds only the fields of [`APP_FIELDS`]: the list shrinks as features move out of it,
-//!   so a field gone from `App` must leave the list too.
+//! - `App` holds exactly the fields of [`APP_FIELDS`], the router's own (SC-003).
 //!
 //! Each failure names the file and the line.
 
@@ -107,32 +106,35 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
     ),
 ];
 
-/// The fields `App` may hold. The router's own (the window, the video thread, the shared services,
-/// the features, the executors, the queue, the facts, the store), and until plan step 11 the fields
-/// of code that has not moved into a feature yet (the baseline's 81, handoff "Baseline").
+/// The fields `App` may hold, all the router's own (SC-003): no feature's state. A new field needs a
+/// reason here.
 const APP_FIELDS: &[&str] = &[
-    // The router's own.
+    // The queue with the facts, the features with their executors, the settings file.
     "router",
+    "features",
+    "store",
+    // The way into the loop from other threads.
+    "proxy",
+    // The window, its Slint bridge, its video thread with its inbox, and whether that thread
+    // started once (only the first logs the time to its first picture).
+    "window",
+    "ui",
+    "video",
+    "inbox",
+    "video_started",
+    // The shared services the executors are lent (`features::Shared`).
     "audio",
     "apps",
     "pipelines",
     "casts",
-    "features",
-    "proxy",
-    "store",
-    "ui",
-    "window",
-    "video",
-    "inbox",
-    "exit_code",
-    // Not moved yet.
-    "options",
-    "process_start",
-    "video_started",
-    "test_video",
     "sources",
     "screens",
+    // System handles: the single-instance listener.
     "instance",
+    // The start: the command line, the process's start time, the exit code.
+    "options",
+    "process_start",
+    "exit_code",
 ];
 
 fn app_folder() -> PathBuf {

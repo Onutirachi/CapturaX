@@ -172,6 +172,17 @@ pub struct View {
 }
 
 /// An event with the recording's and the live's sources as they are when it is handled.
+/// `--test-video`: a moving picture played as the preview's session, without a device (app shell
+/// contracts/cli.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestVideo {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// The GPU request, only for comparison runs (`--stats`, contracts/platform.md).
+    pub gpu_performance: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     pub event: Event,
@@ -207,6 +218,10 @@ pub enum Event {
     /// The Apply's new source gives frames ([`Note::LiveSwapped`]): the view follows it, the new
     /// source or the session opened again.
     Swapped,
+    /// At the start with `--test-video`: the test video plays in the video area.
+    TestVideo(TestVideo),
+    /// The app exits: the test video stops.
+    Exiting,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -222,18 +237,22 @@ pub enum Command {
     },
     ShowControls(Controls),
     ShowState(State),
+    /// Play the test video, paced by the precise timers (app shell research R9).
+    PlayTestVideo(TestVideo),
+    /// Stop the test video.
+    CloseTestVideo,
 }
 
 /// What the view tells others: whose source the video area shows, and what of it.
 #[derive(Debug, Clone, Default)]
 pub struct Published {
-    /// The recording's or the live's source shows instead of the preview's (read by `App`: the
-    /// power and the live until they move).
+    /// The recording's or the live's source shows instead of the preview's (read by the
+    /// power).
     pub viewing: Option<Consumer>,
     /// What the bubbles describe of the viewed source.
     pub shown: Option<Shown>,
-    /// The viewed source is a device whose video shows (read by `App`'s screens-on rule until the
-    /// power reads the facts itself).
+    /// The viewed source is a device whose video shows (read by the power's
+    /// screens-on rule).
     pub device_plays: bool,
 }
 
@@ -265,6 +284,16 @@ fn tap(consumer: Consumer, sources: &Sources, on: bool) -> Option<Out<Command, N
 }
 
 impl View {
+    /// The preview's session (or the test video's) opened: its frames show unless another source is
+    /// viewed.
+    fn preview_opened(&mut self, feed: Feed) -> Outs {
+        self.preview_feed = Some(feed);
+        if self.viewing.is_some() {
+            return Vec::new();
+        }
+        vec![Out::Do(Command::SetSession(Some(feed)))]
+    }
+
     /// Lets `consumer`'s viewed source go: its device no longer presented for the view.
     fn stop(&mut self, consumer: Consumer, sources: &Sources, outs: &mut Outs) {
         log::info!("{}: back to preview", consumer.name());
@@ -471,13 +500,18 @@ impl Logic for View {
             }
             Event::Show => self.show(&sources, ctx),
             Event::ShowState => self.show_state(&sources, ctx),
-            Event::PreviewOpened(feed) => {
-                self.preview_feed = Some(feed);
-                if self.viewing.is_some() {
-                    return Vec::new();
-                }
-                vec![Out::Do(Command::SetSession(Some(feed)))]
+            Event::PreviewOpened(feed) => self.preview_opened(feed),
+            // Through the capture crate in NV12, like a device; no device is opened.
+            Event::TestVideo(video) => {
+                let mut outs = self.preview_opened(Feed {
+                    session: 0,
+                    fps: f64::from(video.fps),
+                    gpu_performance: video.gpu_performance,
+                });
+                outs.push(Out::Do(Command::PlayTestVideo(video)));
+                outs
             }
+            Event::Exiting => vec![Out::Do(Command::CloseTestVideo)],
             // While another source shows, its frames stay (recording FR-015).
             Event::PreviewClosed => {
                 self.preview_feed = None;

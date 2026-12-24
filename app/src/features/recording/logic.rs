@@ -589,7 +589,7 @@ pub enum Event {
     /// The app exits: a recorder still running keeps what it wrote (F22), the copies under way are
     /// cancelled, the recorded files kept (data-model.md).
     Exiting,
-    /// `App` asks a part of the Record panel shown again when it changed (the preview's devices,
+    /// A part of the Record panel shown again when it changed (the preview's devices,
     /// the panel opened, a recording began or ended).
     Show(Part),
     /// The panel's rows are shown again even if unchanged (a toolbar pick, the language).
@@ -1162,7 +1162,8 @@ pub enum Phase {
 }
 
 /// What the recording publishes: where it is, its footer values, the encoder table and the window
-/// picked in this run (read by `App`: the screens-on rule, the tray; by the live: its encoder).
+/// picked in this run (read by the power, the tray, the screenshot, the view and the source tabs; by
+/// the live: its encoder).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Published {
     pub phase: Phase,

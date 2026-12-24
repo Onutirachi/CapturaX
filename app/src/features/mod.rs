@@ -36,7 +36,7 @@ use crate::panels::source;
 use crate::render::{Inbox, VideoThread};
 use crate::ui::Ui;
 
-/// What more than one executor uses, lent by `App` for one message (contracts/feature.md
+/// What more than one executor uses, lent by the router for one message (contracts/feature.md
 /// "Executor"). The settings store is not here: only the router writes it (FR-006).
 pub struct Shared<'a> {
     /// The Slint component and its drawing.
@@ -84,7 +84,7 @@ impl Shared<'_> {
     }
 }
 
-/// Every moved feature with its executor, in the router's fixed order.
+/// Every feature with its executor, in the router's fixed order.
 #[derive(Debug)]
 pub struct All {
     access: access::Access,
@@ -186,7 +186,7 @@ impl All {
             tray: tray::Tray::new(tray_available),
             tray_io: tray::Io::default(),
             view: view::View::default(),
-            view_io: view::Io,
+            view_io: view::Io::default(),
             window: window::Window::new(Instant::now()),
             window_io: window::Io::default(),
         }

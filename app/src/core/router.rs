@@ -35,9 +35,23 @@ pub trait Features {
     fn publish(&self, facts: &mut Facts);
 
     /// The earliest [`Logic::next_wake`] of every feature.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the app reads its features' wakes and quit itself (`features::All`); the router's tests through this"
+        )
+    )]
     fn next_wake(&self) -> Option<Instant>;
 
     /// Whether every feature lets the app exit ([`Logic::quit_ready`]).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the app reads its features' wakes and quit itself (`features::All`); the router's tests through this"
+        )
+    )]
     fn quit_ready(&self) -> bool;
 }
 
@@ -128,6 +142,10 @@ impl<M: Debug> Router<M> {
     }
 
     /// Handles every queued message, and every message they lead to, until the queue is empty.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the app drains itself, to do the router's own work (`Shell`)")
+    )]
     pub fn drain<F: Features<Msg = M>>(&mut self, features: &mut F, store: &Store) {
         while let Some(msg) = self.pop() {
             self.handle(msg, features, store);
@@ -135,6 +153,10 @@ impl<M: Debug> Router<M> {
     }
 
     /// [`Router::drain`] at a given time.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the app drains itself, to do the router's own work (`Shell`)")
+    )]
     pub fn drain_at<F: Features<Msg = M>>(&mut self, features: &mut F, store: &Store, now: Instant) {
         while let Some(msg) = self.pop() {
             self.handle_at(msg, features, store, now, SystemTime::now());

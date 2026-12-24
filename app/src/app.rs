@@ -45,8 +45,6 @@ pub struct App {
     inbox: Arc<Inbox>,
     /// A video thread was started: only the first one logs the time to its first present.
     video_started: bool,
-    /// The test video's session and the precise timers that pace it.
-    test_video: Option<(capture::Session, platform::TimerGuard)>,
     /// The capture sessions, shared by the preview, the recording and the live (recording research
     /// R1); lent to the executors through `features::Shared`.
     sources: crate::services::sources::Hub<crate::services::sources::Sessions>,
@@ -68,7 +66,7 @@ pub struct App {
     casts: crate::services::cast::Handover,
     /// The queue every message goes through (FR-008).
     router: Router<Msg>,
-    /// The features that have moved out of `App`, with their executors.
+    /// The features, with their executors.
     features: features::All,
     proxy: Proxy,
     pub exit_code: i32,
@@ -153,7 +151,6 @@ impl App {
             video: None,
             inbox,
             video_started: false,
-            test_video: None,
             screens: crate::services::screens::Hub::new(features::screen_source::io::ScreenSessions::new(
                 sender.clone(),
                 sources.numbers(),
@@ -299,8 +296,8 @@ impl App {
         self.drain(event_loop);
     }
 
-    /// Handles every queued message: a moved feature's goes to the router, an unmoved one to
-    /// today's handling, in the queue's order (FR-008).
+    /// Handles every queued message in the queue's order (FR-008): a feature's goes to the router's
+    /// features, the router's own ([`Shell`]) is done here.
     fn drain(&mut self, event_loop: &ActiveEventLoop) {
         while let Some(msg) = self.router.pop() {
             match msg {
@@ -310,8 +307,8 @@ impl App {
         }
     }
 
-    /// Hands a moved feature's message to the router now. Besides the drain, only where today's
-    /// code must keep an order the queue would change, until that code moves.
+    /// Hands a message to the router now, outside a drain: in the start sequence and while the window
+    /// is made, where what follows needs its answer first.
     fn handle_now(&mut self, msg: Msg) {
         self.handle_with(msg, None);
     }
@@ -377,39 +374,20 @@ impl ApplicationHandler<Msg> for App {
                 event_loop.exit();
                 return;
             }
-            // Through the capture crate in NV12, like a device (contracts/cli.md); no device is
-            // opened.
             // The GPU request only for comparison runs (contracts/platform.md).
-            self.handle_now(
-                view::Event::PreviewOpened(crate::render::Feed {
-                    session: 0,
-                    fps: f64::from(size.fps),
-                    gpu_performance: self.options.stats,
-                })
-                .into(),
-            );
-            let inbox = self.inbox.clone();
-            let session = capture::Session::test_video(
-                size.width,
-                size.height,
-                size.fps,
-                0,
-                move |frame| inbox.send_frame(frame),
-                |event| log::info!("test video: {event:?}"),
-            );
-            // Paces `videotestsrc` evenly on Windows (app shell research R9).
-            self.test_video = Some((session, platform::precise_timers()));
+            let video = view::logic::TestVideo {
+                width: size.width,
+                height: size.height,
+                fps: size.fps,
+                gpu_performance: self.options.stats,
+            };
+            self.handle_now(view::Event::TestVideo(video).into());
         } else {
             // The device monitor starts; a preview hidden by the user shows its state at once
             // (preview extras FR-011).
             self.dispatch(event_loop, preview::Event::Started.into());
             // After the video monitor (plan "Startup and quit").
             self.dispatch(event_loop, preview_audio::Event::Started.into());
-        }
-        // The test video plays at once; else the video area waits as when opening until the
-        // monitor's first list (main.slint's initial state).
-        if self.test_video.is_some() {
-            self.ui.app.set_preview_state("playing".into());
         }
         self.dispatch(event_loop, hotkeys::Event::Started.into());
         self.dispatch(event_loop, features::tray::Event::Started.into());
@@ -589,9 +567,7 @@ impl ApplicationHandler<Msg> for App {
         self.dispatch(event_loop, features::inputs::Event::Exiting.into());
         self.dispatch(event_loop, features::sounds::Event::Exiting.into());
         self.dispatch(event_loop, preview_audio::Event::Exiting.into());
-        if let Some((test_video, _timers)) = self.test_video.take() {
-            test_video.close();
-        }
+        self.dispatch(event_loop, view::Event::Exiting.into());
         if let Some(mut video) = self.video.take() {
             video.stop();
         }
