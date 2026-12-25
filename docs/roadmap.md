@@ -299,6 +299,10 @@ hardware. Details and sources: the #10b folder's `diagnosis/bugs.md`, `hygiene.m
   session limit); its check is not cut by a cold driver (the 1 s budget starts after it opens).
 - Disconnected or Failed is decided by the device list's own event, not a fixed 1 s wait.
 - Linux: the first PipeWire connection is retried like a lost one, with a state in the UI.
+- Linux: a capture device whose node cannot be opened for lack of permission (`chmod 000`) shows
+  the blocked state, not **No device**; while a device is gone (unbound), the Virtual Cam's Auto
+  audio row does not name another device's input (it reads `Auto (ezcap…)`, before `Auto (none)`).
+  Found by #10b's regression pass (T048), the same on `main` (maintainer, 2026-12-25).
 - Windows exclusive output skips a write on a timed-out wait.
 - The live's server: IPv6 clients are counted by /64 (one home network cannot fill the address
   table and lock new viewers out, or try passwords without limit), a full table drops the oldest
