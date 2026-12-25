@@ -368,6 +368,19 @@ element. The existing panels move to it; the fixes of #17 come after and use it.
 
 ### 11. Server
 
+Goal for #11 and #12: the most robust and reliable solution, proven by tests (maintainer,
+2026-12-25). Research from zero: compare how established projects and the standards solve it, and
+measure the candidates. The old app's solution is a stopgap: it may be one of the candidates, and is
+adopted only if it wins the comparison and the tests, never because it already works.
+
+Situations met in real use, which the chosen solution must pass on real networks:
+
+- A viewer behind CGNAT, with the streamer behind a restrictive NAT too.
+- A connection that fails: the viewer page says so, distinct from "not live".
+- Several viewers at once on a busy streamer's PC, for longer than 15 minutes: small text on the
+  screen stays readable for all of them.
+- Short network drops, repeated: the live returns to its full quality by itself.
+
 ```text
 /speckit-specify Self-hosted server (see docs/roadmap.md #11): covers the server side of
 F34-F37 and F53 from docs/product.md: signaling, viewer page, TURN fallback, passwords (server
@@ -378,6 +391,8 @@ other projects behind a shared reverse proxy.
 ```
 
 ### 12. Peer-to-peer live
+
+The research and the cases of #11 cover this spec too.
 
 ```text
 /speckit-specify Peer-to-peer live (see docs/roadmap.md #12): covers the app side of F34, F36
