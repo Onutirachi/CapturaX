@@ -240,7 +240,7 @@ once.
 - [X] T049 [US1] Linux maintainer sitting (announced before it starts): §3.1 glass-to-glass clips
   of both builds, picture, sound, tray, C920 unplug; analysis with `tools/latency` into
   `specs/20261221-204822-code-structure/measurements/` (done: pass; measurements.md, "Maintainer sitting")
-- [ ] T050 [US1] The card moves to the Windows PC (maintainer, once)
+- [X] T050 [US1] The card moves to the Windows PC (maintainer, once)
 - [ ] T051 [US1] Windows: both builds side by side and §3.2 unattended (live of a screen), as T046-T047
 - [ ] T052 [US1] Windows §4 regression pass, agent part (logs, files, the viewer page in a headless
   browser); results in `measurements.md`

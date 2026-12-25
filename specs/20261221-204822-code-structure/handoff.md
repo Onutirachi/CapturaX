@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-25 (T051 builds done on Windows; the card still on the Linux PC: next T050, then T051 §3.2) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-25 (T050 done: the card is on the Windows PC; T051 builds done, next its §3.2 runs) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -147,8 +147,10 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Next step
 
-The Linux half is done (T046-T049). T050: the maintainer moves the card to the Windows PC (open
-both cases), once. Then on Windows, as on Linux:
+The Linux half is done (T046-T049) and the card is on the Windows PC (T050, 2026-12-25). Windows gave
+its HDMI input a new endpoint ID, `{738879dd-9943-4095-9df1-6721bf0873bb}`: set in
+`target\t051\base.toml`; any other settings file still holding `{6a35270e-…}` needs the same (the
+maintainer's own settings: add the input again in the panels). On Windows, as on Linux:
 
 1. T051: the builds are done (measurements.md, "Windows"; rebuild the branch only if code changes);
    run `target\t051\t051.ps1 m1:main b1:branch m2:main b2:branch` (foreground, about 45 min, ask
