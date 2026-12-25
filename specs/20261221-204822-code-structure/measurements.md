@@ -326,3 +326,35 @@ otherwise come back through it).
   H.264 with System and the card's HDMI input, the live of the AOC screen at 60 fps, no password, no
   UPnP, Keep in tray off). The §3.2 script: `target\t051\t051.ps1`; its analysis runs on the CachyOS
   PC (`target\t051\analyze.sh`, T047's).
+
+### Recording and live with the preview, unattended (T051, §3.2)
+
+2026-12-25, 19:40 to 20:22, in the order m1 (`main`), b1 (branch), m2 (`main`), b2 (branch), each
+10 min, as T047: the preview on the card (1920x1080@60, Lowest latency), a recording of the card
+(NVENC H.264 12 Mbps, System and the card's input), a live of the AOC screen (NVENC H.264 1080p60
+6 Mbps) and one headless viewer (`curl`, the events stream and `live.mp4`), `--stats`. The PS5 played
+a 30 min video (it ended during m2). Script: `target\t051\t051.ps1 -Seconds 600 m1:main b1:branch
+m2:main b2:branch` (`-Seconds` must be named, else it takes the first run's label). The stats and
+logs are in `target\t051\out\` and `~/capx/sbs/win/`; the videos were deleted after the analysis.
+
+| | m1 | b1 | m2 | b2 |
+|---|---|---|---|---|
+| Preview `ready_ms` median / p95 of the max / max | 0.80 / 1.2 / 1.5 | 0.80 / 1.2 / 1.4 | 0.80 / 1.3 / 1.6 | 0.70 / 1.2 / 1.7 |
+| Preview `lat_ms` median, received / presented, repl | 2.0, 35028 / 35027, 0 | 2.0, 34851 / 34850, 0 | 2.0, 35030 / 35029, 0 | 2.0, 35031 / 35030, 0 |
+| Preview lines counted (one per second) | 584 | 581 | 584 | 584 |
+| Preview audio: gaps, drops, mean wait | 0, 0, 10.9 ms | 0, 0, 11.0 ms | 0, 0, 11.1 ms | 0, 0, 11.0 ms |
+| Recorder pushed / repeated / tap drops / queue max | 36007 / 40 / 0 / 0 | 36005 / 40 / 0 / 0 | 36006 / 40 / 0 / 1 | 36005 / 39 / 0 / 0 |
+| Recording file: frames, gaps over 1.5 frames, max gap | 36025, 0, 16.7 ms | 36016, 0, 16.7 ms | 36014, 0, 16.7 ms | 36008, 0, 16.7 ms |
+| Live pushed / tap drops / skips / chunks | 35714 / 0 / 0 / 5951 | 35714 / 0 / 0 / 5951 | 35713 / 0 / 0 / 5951 | 35713 / 0 / 0 / 5951 |
+| Live repeated (no new screen frame) | 23949 | 21895 | 29990 | 33877 |
+| Viewer: frames, gaps, chunks, bytes | 34686, 0, 5781, 302 MB | 34734, 0, 5789, 165 MB | 34740, 0, 5790, 324 MB | 34740, 0, 5790, 260 MB |
+| Warnings and errors in the log | none | none | none | none |
+
+Every recording: H.264 and 3 AAC tracks, a plain MP4. Result: **pass**. The counts are the same or
+within a few frames, and `ready_ms` within 0.1 ms of `main`'s two runs.
+
+- b1's 3 lines fewer are its start: the first log line came about 2 s after the process started, and
+  the next 1 s later (22 ms in m1). The lines are one per second with no jump in every run. Not seen
+  in b2; read as the first run of a new binary on this PC, not proven.
+- The live's repeated frames and the viewer's bytes follow what the AOC screen showed (a still screen
+  gives no new frame), not the build: m2 and b2, mostly still, are at about 286 of 300 per 5 s.

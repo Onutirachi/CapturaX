@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-25 (T050 done: the card is on the Windows PC; T051 builds done, next its §3.2 runs) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-25 (T050 and T051 done: the card is on the Windows PC, the §3.2 runs pass; next T052) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -152,11 +152,10 @@ its HDMI input a new endpoint ID, `{738879dd-9943-4095-9df1-6721bf0873bb}`: set 
 `target\t051\base.toml`; any other settings file still holding `{6a35270e-…}` needs the same (the
 maintainer's own settings: add the input again in the panels). On Windows, as on Linux:
 
-1. T051: the builds are done (measurements.md, "Windows"; rebuild the branch only if code changes);
-   run `target\t051\t051.ps1 m1:main b1:branch m2:main b2:branch` (foreground, about 45 min, ask
-   first), then copy `target\t051\out` to `~/capx/sbs/win/` and run `analyze.sh m1 b1 m2 b2` there.
+1. T051: done, pass (measurements.md, "Windows"). Both builds are in `target\sbs\main` and
+   `target\sbs\branch` (rebuild the branch only if code changes); base settings: `target\t051\base.toml`.
 2. T052: the §4 regression pass, agent part (logs, files, the viewer page in a headless browser);
-   results in `measurements.md`.
+   results in `measurements.md`. Next; warn before its foreground parts.
 3. T053: the maintainer's Windows sitting, announced before it starts: §3.1 clips of both builds
    (presentation Lowest latency, restore Follow monitor after), picture and sound on `Voicemeeter VAIO3
    Input`, tray, global hotkeys, the C920 unplugged and back, as T049.

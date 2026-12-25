@@ -241,7 +241,7 @@ once.
   of both builds, picture, sound, tray, C920 unplug; analysis with `tools/latency` into
   `specs/20261221-204822-code-structure/measurements/` (done: pass; measurements.md, "Maintainer sitting")
 - [X] T050 [US1] The card moves to the Windows PC (maintainer, once)
-- [ ] T051 [US1] Windows: both builds side by side and §3.2 unattended (live of a screen), as T046-T047
+- [X] T051 [US1] Windows: both builds side by side and §3.2 unattended (live of a screen), as T046-T047 (done: pass; measurements.md, "Windows")
 - [ ] T052 [US1] Windows §4 regression pass, agent part (logs, files, the viewer page in a headless
   browser); results in `measurements.md`
 - [ ] T053 [US1] Windows maintainer sitting: §3.1 clips, picture and sound on `Voicemeeter VAIO3
