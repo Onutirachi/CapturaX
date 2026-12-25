@@ -272,3 +272,43 @@ Scripts `h1.sh` (1, 4), `h2.sh` (3), `h3.sh` (5). 2 (the window's pointer) is Wi
 | 3 | KDE's requested inhibitions, read 8 s after each change: preview "CapturaX: preview"; hidden none; a live with the preview hidden "CapturaX: live"; stopped none; a recording "CapturaX: recording"; stopped none; shown "CapturaX: preview"; the app quit none. Same as `main`. KDE lists an inhibition only once it has lasted about 5 s (checks after 3 s read none on both builds) |
 | 4 | A 40 s recording with System (a 1 kHz tone) and mpv on its own track: no `cut` line; tracks Mix, System, mpv, the card's input; decodes with no error. Same as `main` |
 | 5 | Firefox picked and recorded, then closed: the Record key opens the picker once; the screen picked there records (1920 × 1080), and the next Record uses it with no picker. Same as `main` |
+
+### Maintainer sitting (T049, §3.1 and what needs eyes or ears)
+
+2026-12-25, the maintainer at the Linux PC, the agent driving the app over SSH (`~/capx/t049/`).
+
+#### Glass-to-glass latency (§3.1, SC-002)
+
+The PS5 showing `flash.html` through the card at 1920x1080@60 (NV12), each build fullscreen (F11)
+with `--stats`, presentation Lowest latency, the pointer off the video; one 25 s clip per build at
+240 fps (Galaxy S23 FE), `main` then the branch, analyzed with `--fps 240`
+([summary.md](measurements/summary.md), samples in
+[video-samples.csv](measurements/video-samples.csv)).
+
+| Build | n | Median | p95 | Min | Max |
+|---|---|---|---|---|---|
+| `main` | 20 | 30.5 | 33.1 | 25.5 | 34.1 |
+| branch | 23 | **29.9** | 33.3 | 25.1 | 34.0 |
+
+**Pass**: the branch's median is 0.6 ms below `main`'s (the bound: at most 2 ms above). Both as the
+device preview's Linux run L4 (30.1 / 34.4). The `--stats` of the same runs, from 15 s (after
+F11) for 190 s each: `ready_ms` median 0.8 and p95 of the per-second max 0.9 on both, `lat_ms`
+median 9.9 on both, every frame received presented (`main` 11396, the branch 11453, no
+replacement), the GPU at P0 throughout ([raw/t049/](measurements/raw/t049/)).
+
+#### Picture, sound, tray, C920 (the branch build)
+
+| Spec | Check | Result |
+|---|---|---|
+| Preview audio | the PS5's sound by ear on the onboard analog output (a speaker plugged in for the sitting) | clean, no clicks, the delay natural. A hiss on the speaker stays the same with the app's stream muted in the mixer: the analog cable's, not ours |
+| Preview extras | the ambient light at 100 % with a game | smooth, follows the picture |
+| Preview extras | the bubbles: open hand on hover, closed while dragged, dropped in another corner and back | as expected |
+| Preview extras | the C920's light at Hide | off at once (`Playing -> Hidden`, the device released) and back at Show (first frame in 0.4 s) |
+| Screenshot | Ctrl+Shift+F8: the outline flash, the capture sound, a paste in Discord or WhatsApp Web | as expected, the paste shows the picture |
+| Recording | a 20 s recording of the card (1080p60, 1202 frames, three AAC tracks) in VLC 3.0.24 (installed for the check), Haruna (KDE's player) and Firefox | plays with sound in all three. Haruna goes on to the folder's other files (its own playlist of the folder) |
+| Direct link | the page in Firefox on that PC, sound after the speaker; the phone on Wi-Fi and Windows' browser through `http://192.168.0.30:8787/` | plays with sound everywhere. Other devices reached it only after a ufw rule for 8787/tcp (CachyOS's ufw denies incoming; left in place at the maintainer's request; the Configure firewall action of #13 covers Linux) |
+| Tray | the icon during a live, then during a recording (Keep in tray on) | each state shown |
+| Device preview | the C920 plugged in (notice "Conectado"), picked, unplugged and plugged back | `Disconnected`, then `Playing` 0.3 s after the replug |
+
+During the live the System track was turned off with Apply (Firefox's sound on the same output would
+otherwise come back through it).

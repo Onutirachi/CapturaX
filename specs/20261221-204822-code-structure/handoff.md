@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-24 (T048 done: the Linux regression pass, agent part; next T049) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-25 (T049 done: the Linux maintainer sitting, pass; next T050, the card to Windows) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -83,22 +83,21 @@ Linux not checked after step 5 alone (covered by the step 6 run). No app run on 
 to T042 (as T018: build, clippy and tests per step; the Linux runs covered them up to T040, the
 regression pass, T046-T053, covers T041 and T042).
 
-## Done in the last session (2026-12-24)
+## Done in the last session (2026-12-25)
 
-- T048 (Linux §4 regression pass, agent part): done, every step of the eight specs the same as
-  `main` or as expected, sleep and wake included ([measurements.md](measurements.md), "Regression
-  pass"). The notes kept while it ran (method, helpers, coordinates, pitfalls):
-  [handoff-history.md](handoff-history.md), "T048". Scripts and screenshots: `~/capx/t048/`.
-  Differences seen, none of them behaviour: some log lines in another order within a millisecond
-  (T042's accepted differences); the branch's "missing: NoSignal; the last frame holds" (`main`:
-  "missing: NoSignal").
-- Findings to tell the maintainer, the same on `main`, so not regressions (asked where they belong,
-  2026-12-24, no answer yet): `chmod 000` on the card's node shows "Nenhum dispositivo", not the
-  blocked state; while the card is unbound, the Virtual Cam's Auto audio row reads `Auto (ezcap…)`
-  (before: `Auto (none)`). From the system, not ours (Linux portal and KWin): a closed window ends a
-  recording as "Compartilhamento encerrado", a minimized window keeps sending frames (no "Janela
-  minimizada"), a monitor turned off gives black frames with no notice.
-- T046 and T047: [handoff-history.md](handoff-history.md), "T046, T047".
+- T049 (the maintainer's Linux sitting): done, pass ([measurements.md](measurements.md),
+  "Maintainer sitting"). Glass to glass: `main` median 30.5 ms (p95 33.1), the branch 29.9 ms
+  (p95 33.3); the `--stats` of both runs the same. Every eyes-or-ears check of the eight specs as
+  expected (preview audio, glow, bubbles, the C920's light at Hide, screenshot and paste, a
+  recording in VLC, Haruna and Firefox, the page in Firefox, on the phone and on Windows, the tray
+  with a live and a recording, the C920 unplugged and back). Scripts and logs: `~/capx/t049/`.
+- Left on the Linux PC: a ufw rule allowing 8787/tcp (the maintainer asked to keep it); VLC
+  installed; a speaker on the onboard analog output (now the default sink). The branch's
+  `capturax.toml` in `~/capx/sbs/branch/` has Keep in tray on (rewritten from the base file by
+  `conf` at each run).
+- Roadmap (committed alone, the UI review hunks still unstaged): T048's two findings in #10c; #13's
+  Configure firewall action covers Linux (the maintainer wants the option).
+- T048: [handoff-history.md](handoff-history.md), "T048 done".
 
 ## Decisions
 
@@ -148,18 +147,13 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Next step
 
-T049, the maintainer's sitting on the Linux PC, announced before it starts (one sitting, the agent
-drives the app over SSH, both builds from `~/capx/sbs/`):
+The Linux half is done (T046-T049). T050: the maintainer moves the card to the Windows PC (open
+both cases), once. Then on Windows, as on Linux:
 
-1. §3.1 glass-to-glass clips of both builds (the phone at 240 fps), analysed with `tools/latency`
-   into `measurements/`.
-2. What needs eyes or ears from the eight specs: Preview audio (the sound by ear, no clicks, the
-   delay feel); Screenshot (the outline flash and the capture sound, a paste in Discord or WhatsApp
-   Web); Preview extras (the glow's smoothness with a game, the C920's light off within 1 s of
-   Hide, the bubbles' grab and closed hands); Recording (a file played with sound in VLC, the
-   system player and a browser); Direct link (the page in Firefox on that PC with sound after the
-   speaker, the phone through the link); the tray icon's look with a live and a recording.
-3. The C920 plugged into the Linux PC for its unplug and replug (preview Disconnected and back).
-
-Then the card moves once to Windows (T050) for T051-T053. The Linux clone is at `b21ab80` (send a
-new bundle if the branch moves; fetch from a detached HEAD, since `main` is a local branch there too).
+1. T051: `main` at `8a2fa9d` and the branch's last commit built side by side (two folders, one
+   settings file copied into each), §3.2 unattended (a live of a screen), as T046-T047.
+2. T052: the §4 regression pass, agent part (logs, files, the viewer page in a headless browser);
+   results in `measurements.md`.
+3. T053: the maintainer's Windows sitting, announced before it starts: §3.1 clips of both builds
+   (presentation Lowest latency, restore Follow monitor after), picture and sound on `Voicemeeter VAIO3
+   Input`, tray, global hotkeys, the C920 unplugged and back, as T049.

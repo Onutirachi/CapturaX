@@ -1229,3 +1229,17 @@ no key is invoked with `kglobalaccel` `invokeShortcut`.
   the paste in Discord or WhatsApp Web; Preview extras: the glow's smoothness by eye with a game,
   the C920's light off within 1 s of Hide, the bubbles' grab and closed hands; Recording: a file
   played with sound in VLC, the system player and a browser).
+
+
+## 2026-12-24: T048 done (moved out of the handoff on 2026-12-25)
+
+- T048 (Linux §4 regression pass, agent part): done, every step of the eight specs the same as
+  `main` or as expected, sleep and wake included ([measurements.md](measurements.md), "Regression
+  pass"). Differences seen, none of them behaviour: some log lines in another order within a
+  millisecond (T042's accepted differences); the branch's "missing: NoSignal; the last frame holds"
+  (`main`: "missing: NoSignal").
+- Findings, the same on `main`: `chmod 000` on the card's node shows "Nenhum dispositivo", not the
+  blocked state; while the card is unbound, the Virtual Cam's Auto audio row reads `Auto (ezcap…)`.
+  The maintainer (2026-12-25): both go to #10c (written in the roadmap). From the system, not ours
+  (noted only): a closed window ends a recording as "Compartilhamento encerrado", a minimized
+  window keeps sending frames, a monitor turned off gives black frames with no notice.
