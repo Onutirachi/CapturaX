@@ -312,3 +312,17 @@ replacement), the GPU at P0 throughout ([raw/t049/](measurements/raw/t049/)).
 
 During the live the System track was turned off with Apply (Firefox's sound on the same output would
 otherwise come back through it).
+
+## Windows (Windows 11, RTX 5070 Ti)
+
+### Builds (T051)
+
+- 2026-12-25: `main` at `8a2fa9d` in a worktree (`D:\Arquivos\Projetos\CapturaX-main`) and the
+  branch at `5148898`, `cargo build --release -p capturax` one after the other with one target
+  folder apart from the daily one (`target\sbs-build`), 3 min 34 s and 2 min 29 s, no warning. The
+  binaries copied to `target\sbs\main\` and `target\sbs\branch\`, each run with its own
+  `capturax.toml` copied from one base file (`target\t051\base.toml`: the maintainer's settings with
+  the card's preview shown at 1920x1080@60, presentation Lowest latency, the recording of the card in
+  H.264 with System and the card's HDMI input, the live of the AOC screen at 60 fps, no password, no
+  UPnP, Keep in tray off). The §3.2 script: `target\t051\t051.ps1`; its analysis runs on the CachyOS
+  PC (`target\t051\analyze.sh`, T047's).

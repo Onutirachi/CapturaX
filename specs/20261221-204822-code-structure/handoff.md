@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-25 (T049 done: the Linux maintainer sitting, pass; next T050, the card to Windows) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-25 (T051 builds done on Windows; the card still on the Linux PC: next T050, then T051 §3.2) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -150,8 +150,9 @@ regression pass, T046-T053, covers T041 and T042).
 The Linux half is done (T046-T049). T050: the maintainer moves the card to the Windows PC (open
 both cases), once. Then on Windows, as on Linux:
 
-1. T051: `main` at `8a2fa9d` and the branch's last commit built side by side (two folders, one
-   settings file copied into each), §3.2 unattended (a live of a screen), as T046-T047.
+1. T051: the builds are done (measurements.md, "Windows"; rebuild the branch only if code changes);
+   run `target\t051\t051.ps1 m1:main b1:branch m2:main b2:branch` (foreground, about 45 min, ask
+   first), then copy `target\t051\out` to `~/capx/sbs/win/` and run `analyze.sh m1 b1 m2 b2` there.
 2. T052: the §4 regression pass, agent part (logs, files, the viewer page in a headless browser);
    results in `measurements.md`.
 3. T053: the maintainer's Windows sitting, announced before it starts: §3.1 clips of both builds
