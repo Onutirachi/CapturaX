@@ -389,6 +389,10 @@ once the user sets a server that accepts them (F36; spec 20261210-141616-direct-
 
 ### 13. Packaging and updates
 
+The **Configure firewall** action also covers Linux: a distro firewall (ufw enabled with incoming
+denied on CachyOS; firewalld on others) blocks the live's port from other devices while the page
+opens on the PC itself (maintainer, 2026-12-25, from #10b's Linux sitting).
+
 ```text
 /speckit-specify Packaging and updates (see docs/roadmap.md #13): covers the installer and
 firewall parts of F41, F44 and F45 from docs/product.md: Windows installer, Linux AppImage,
