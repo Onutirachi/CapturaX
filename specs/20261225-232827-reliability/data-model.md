@@ -1,0 +1,88 @@
+# Data Model: Reliability
+
+**Spec**: [spec.md](spec.md) | **Research**: [research.md](research.md)
+
+Nothing here is saved to disk: every record lives in memory, and settings do not change.
+
+## Backoff (pure, shared by video and audio)
+
+| Field | Meaning |
+|---|---|
+| `failed_at` | moment of the failure; every time below counts from it |
+| `tries` | tries already made |
+| `limit` | 60 s for the preview, none for a recording or a live |
+
+Next try: 1 s after the failure, then 2 s after the last try, then every 5 s. A try takes place only
+after the one before has ended. **Try again** makes the next try now and does not move the limit.
+
+## Reconnection (`device_source`, one per video device)
+
+| Field | Meaning |
+|---|---|
+| `device` | the hub's device id, with its mode |
+| `backoff` | as above |
+| `preview` | whether the preview still waits for it (false after 60 s, or when it left) |
+
+**Starts** when a session that had delivered a first frame ends with an error and the device is still
+listed. **Lives** while the preview waits or a recording or live holds the device.
+
+| Event | Result |
+|---|---|
+| Try succeeds (first frame) | record dropped; every consumer plays; the preview joins even if it had given up |
+| Try fails | next step of the backoff |
+| Try finds the device in use | the preview shows **In use** and stops waiting; a recording or a live goes on |
+| 60 s pass | the preview shows the failed state and stops waiting; a recording or a live goes on |
+| `Removed` | record dropped; Disconnected, with today's rule for its return |
+| User picks another device or mode, or hides the preview | the preview stops waiting |
+| No one waits or holds it | record dropped |
+| Fails again after playing | new record, from 1 s |
+
+## Preview state (one new)
+
+`Reconnecting(device)`: title "Reconnecting", the device's name, **Try again**. Entered only from
+`Playing`. Leaves to `Playing`, `InUse`, `Failed`, `Disconnected`, or what the user chose.
+
+## Audio state (two new)
+
+| State | Shown | Entered | Leaves |
+|---|---|---|---|
+| `Reconnecting(name)` | tag and card "Reconnecting", **Try again** | a side that was playing is `Reset` | `Playing`; `InUse`; `Disconnected`; after 60 s, `Failed`, or for a chosen output the default output, as today |
+| `Unavailable` (Linux) | tag "Unavailable", card "Audio unavailable / Waiting for PipeWire" | no PipeWire connection | the normal states, once connected |
+
+Input and output each have their own backoff. With both waiting, the card names the input.
+
+## Audio error (one new)
+
+`Reset`: a stream that was running lost its device while the endpoint stayed active, or stalled for 2 s.
+Never returned by an open.
+
+## Encoder failure
+
+| Kind | When | Effect |
+|---|---|---|
+| Repeats | element missing, format refused, unsupported device, version or parameter | left out for the run |
+| Passing | everything else | skipped by the **Try again** of its notice, once |
+
+`skip_once` holds at most one encoder per output (recording, live). Start and Go live clear it.
+
+## Pacer tolerance
+
+`tolerance`: 100 ms for a file, 0 for the live, fixed when the pacer is made. Slot deadline = slot end
++ learned delay + 1 ms + tolerance.
+
+## Client record (the live's server)
+
+| Field | Meaning |
+|---|---|
+| key | IPv4 address, or IPv6 /64 network |
+| `open` | open connections (at most 64) |
+| `bucket` | request rate (30 a second, 400 at once) |
+| `last_seen` | for forgetting (10 min) and for eviction |
+
+Wrong passwords are kept in a table with the same key and size limit (4,096). One more record, for the
+whole server, holds the times of the wrong passwords of the last minute.
+
+## Suspended time
+
+A duration that only grows, from the start of the app. A feature that keeps the last value it saw knows
+a sleep happened, and for how long.

@@ -4,31 +4,32 @@
 
 ## State
 
-The spec is written and waits for the maintainer's approval. No plan and no code yet.
+The spec is approved. The plan is written and waits for the maintainer's approval. No code yet.
 
 ## Done in the last session
 
-- Spec and its checklist, from the roadmap's #10c and the code structure spec's diagnosis.
-- T056 marked done in the code structure spec (PR #17 merged on 2026-12-25).
+- Both open questions answered (option A each) and recorded in the spec's Clarifications.
+- [plan.md](plan.md), [research.md](research.md), [data-model.md](data-model.md),
+  [contracts/](contracts/) and [quickstart.md](quickstart.md). The sources the diagnosis cited from
+  memory were opened, except the ones no decision here uses.
+- Checked on the Linux PC: a blocked camera's name stays readable (research R10). Cleaned up after.
 
 ## Decisions
 
-- The maintainer's decisions (2026-12-21 and 25) are in the spec's Clarifications.
-- The agent, open to the maintainer's correction: the audio follows the same 60 s as the picture; a
-  device found in use while reconnecting stops the preview's retries, not a recording's or a live's;
-  a third stream of one key closes the oldest; a device prepared again takes its real state, for a
-  recording and a live alike.
+- The maintainer's decisions are in the spec's Clarifications.
+- The agent's, open to correction, are in the plan's "Design decisions". The ones a user could notice:
+  the audio follows the same 60 s as the picture; a device found in use stops the preview's tries, not
+  a recording's; past 20 wrong passwords a minute every password answer is 2 s late.
+- The maintainer asked about the third stream of one key: tab handover does not change. The limit is
+  the server's, against programs that reuse a key; 2 because a handover overlaps for a moment.
 - The uncommitted `docs/roadmap.md` hunks (UI review: #10e's mockup, #18, #19) are not part of this
   spec: never stage them here.
 
 ## Open questions
 
-1. FR-014: after a passing encoder failure, **Try again** uses the next encoder for that attempt
-   (recommended, written in the spec), or the same one again, or Start changes encoder by itself.
-2. FR-025: the Linux text with no sound service: "Audio unavailable / Waiting for PipeWire"
-   (recommended, written in the spec), or without naming PipeWire.
+None. Not proven yet, each with its step in the plan: `mp4mux` with late video (step 3), and modern
+standby, which no PC here has (step 10).
 
 ## Next step
 
-The maintainer answers the two questions and approves the spec; then `/speckit-plan`. The plan opens
-the sources marked `[?]` in the code structure's research.md R6 before relying on them.
+The maintainer approves the plan; then `/speckit-tasks`.

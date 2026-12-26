@@ -1,0 +1,205 @@
+# Research: Reliability
+
+**Spec**: [spec.md](spec.md) | **Date**: 2026-12-25
+
+The faults and their evidence are in the code structure spec's
+[research.md](../20261221-204822-code-structure/research.md) (R4, R6) and
+[diagnosis/](../20261221-204822-code-structure/diagnosis/). This file holds what was checked for this
+plan and what it decides. Sources were opened on 2026-12-25 from each project's main branch, unless a
+line says otherwise. **Not proven** marks what the implementation must still check.
+
+## R1. When to reopen a source, and for how long (FR-001 to FR-003, FR-005, FR-007)
+
+**What others do**
+
+| Project | On a device that fails | Source |
+|---|---|---|
+| GStreamer `fallbacksrc` | restarts the source after `restart-timeout` 5 s, gives up after `retry-timeout` 60 s (defaults) | gst-plugins-rs `fallbacksrc` |
+| OBS win-wasapi | retries every 3 s (`RECONNECT_INTERVAL`), with no end | `win-wasapi.cpp` |
+| OBS win-dshow | nothing: "handle disconnections and reconnections" is a TODO in its header | `win-dshow.cpp` |
+| Chromium Media Foundation capture | restarts up to 2 times (`kMaxD3DRestarts`) when the graphics device is removed; any other error ends the capture | `video_capture_device_mf_win.cc` |
+
+**Decision**: 1 s, 2 s, then every 5 s; the preview gives up 60 s after the failure, a recording or a
+live does not. One pure `Backoff` serves video and audio. The `device_source` feature owns one
+Reconnection per device, because it already sees every session event of the device hub, whichever
+consumer holds the device. A try is one step in a fixed order: the preview first, then the hub reopens
+the device only if it is still lost. The hub gives the new session all the old one's taps, so one
+reopening serves every consumer. Rule: [contracts/reconnection.md](contracts/reconnection.md).
+
+**Rationale**: the maintainer's numbers sit within what `fallbacksrc` and OBS use; the shorter first
+steps suit a preview someone is looking at. One owner is what makes FR-007 true by construction.
+Today's signal retry already uses this order (preview first), with tests.
+
+**Alternatives**: `fallbacksrc` itself (it wraps the source inside the pipeline: our capture hands
+frames to a mailbox outside GStreamer, and it would add an element to the preview's path); a timer per
+consumer (reopens twice at once); the retry inside the hub (a service with no `next_wake`, not pure).
+
+## R2. Disconnected or failed (FR-006)
+
+Today the session's error thread sleeps 1 s, then asks the device list. **Decision**: it waits for the
+list's own `Removed` event of that device and stops waiting when it comes; 1 s is only the upper
+bound. The event carries the moment of the failure, and the tries count from that moment, not from the
+end of the wait. A `Removed` that comes later turns Reconnecting, or the failed state, into
+Disconnected, and a record of tries is dropped.
+
+**Alternatives**: no wait at all (an unplug would flash **Reconnecting** before **disconnected**, a
+visible change); asking the list repeatedly (a slower version of the event).
+
+## R3. Windows audio that is reset (FR-004, FR-005, FR-017)
+
+Today every "device invalidated" error on an endpoint that is still active is read as **Device in
+use**. **Decision**:
+
+- A new error, `Reset`: a stream that *was running* got an invalidated device, a stopped service or
+  invalidated resources, or stalled for 2 s, and the endpoint is still active. `InUse` stays for an
+  open refused because the device is in use.
+- Another app taking the device for itself first looks like a reset; the first try, 1 s later, gets
+  the "in use" answer and shows **Device in use** (US1 scenario 5).
+- Input and output reopen each on their own, with the existing `ReopenInput` and `ReopenOutput`, so an
+  audio service restart brings both back without one waiting for the other.
+- After 60 s the audio shows its failed state; a chosen output then falls back to the default, as
+  today. The recording's and the live's inputs use the same steps with no end (today: every 2 s).
+- Exclusive output: the wait says whether the device asked for sound. When it did not, nothing is
+  written; after 2 s of that the stream counts as `Reset`.
+
+**Rationale**: OBS treats an invalidated device the same way (log and retry). **Alternative**: reopen
+at once on a reset: the endpoint is often not usable yet, and FR-001 asks for one pace.
+
+## R4. A frame up to 100 ms late (FR-008, FR-009)
+
+`Pacer` fills an output slot when its deadline passes: the slot's end, plus the learned delay of the
+source, plus 1 ms. **Decision**: it gets a tolerance when it is made: 100 ms for a file, 0 for the
+live. A frame that arrives still fills any earlier empty slot at once, so nothing waits when frames
+are on time. What this needs around it:
+
+- **Queue**: the tap to a file recording is 2 frames deep and drops the oldest. A burst after a stall
+  would be lost there, so the file's tap holds 100 ms of frames at the source's rate, with a limit
+  (2 to 32 frames). The live keeps 2.
+- **Stop**: Stop marks the end time, waits at most 100 ms for frames captured before it, fills the
+  slots up to that time, and only then ends the file.
+- **Muxer**: `mp4mux` is an aggregator and the video now reaches it up to 100 ms later than the sound.
+  Reading `qtmux.c` did not settle whether it can go on without a late video pad. The video `appsrc`
+  of a file therefore reports the added wait as its `min-latency`. **Not proven**: the first
+  implementation step of US2 is a test with held-back video and on-time sound that checks the file.
+
+**Memory**: at 4K60 in NV12 a frame is about 12 MB, so 100 ms is about 75 MB in the worst case, only
+during a stall. At 1080p60 it is about 19 MB.
+
+**Alternatives**: raising the learned delay's limit (it would also delay the live); a queue inside the
+pipeline (the repeat is decided before it).
+
+## R5. Tests that do not depend on the machine (FR-026)
+
+The four tests push frames on the wall clock and compare against a pacer that reads the wall clock, so
+a slow machine changes the result. **Decision**: `Feeder` takes its time from a value given at
+construction. The product passes real time. The tests pass a simulated one: "now" is the frame's own
+time plus a fixed delay, the pacer is ticked before each frame, no timer thread runs, and the pipeline's
+sources are not live and block when full, so nothing is dropped however slow the machine is. The exact
+checks stay. A generous time limit only stops a hung test. One smoke test stays in real time and checks
+only what holds anywhere: the file plays, has both tracks, its length is within its source's, and its
+times always go up.
+
+The simulated mode is a Cargo feature of `record` named `test-support`, turned on only by
+dev-dependencies, so the product cannot be built with it by accident.
+
+**Alternatives**: GStreamer's `GstTestClock` (drives the pipeline's clock, not our pacer, which is
+where the dependence is); wider margins (hides real shifts, against US6 scenario 2); reruns in CI.
+
+## R6. Encoder failures (FR-014, FR-015)
+
+`nvenc` in GStreamer 1.28 reports every failure to open or start as the same `STREAM/ENCODE` error;
+only its debug text, with NVIDIA's status name, tells them apart (`gstnvencoder.cpp`).
+
+**Decision**: a pure function says whether a failure **repeats**: the element cannot be created, the
+format is refused, or the text names an unsupported device, version or parameter. Everything else is
+**passing**, an unknown text included: a wrong "passing" costs one more failed try, a wrong
+"repeats" costs the encoder until the app restarts. A passing failure is remembered only for the
+**Try again** of its own notice, which becomes an event of its own (today it is the same event as
+Start). Start and Go live always begin with the first encoder.
+
+The check gets two limits: 10 s to open, then today's 1 s to encode. 10 s is a safety limit, not a
+measurement; the check runs off the main loop and other encoders are not held back by it.
+**To confirm at implementation**: the panel still opens at once while a check runs.
+
+**Alternatives**: skipping the encoder for some minutes (Q1's other options, not chosen); asking the
+driver for free sessions (NVIDIA only, and true only for that instant).
+
+## R7. PipeWire not running at start (FR-016)
+
+Today the PipeWire thread ends if its first connection fails, while a later loss is retried every 1 s.
+**Decision**: the first failure enters the same 1 s retry; the thread ends only if its own loop cannot
+be made. A new event says connected or not, and the audio choice shows **Unavailable** while it is not,
+also after a later loss.
+
+## R8. Internal errors (FR-010 to FR-013)
+
+- **Panics**: a hook set where the log starts writes the thread's name, the message, the place and a
+  backtrace, then calls the default hook. The release build keeps unwinding, so a thread's panic does
+  not end the app.
+- **Server**: `Server::start` returns an error instead of panicking when a thread cannot start; the
+  live shows "Live not started" with the reason (the existing `Refusal::Other`).
+- **Properties**: a value for a GStreamer property is parsed first with gstreamer-rs's fallible
+  `value_from_property_str`; an unknown property or value is logged and skipped. Today
+  `set_property_from_str` panics.
+- **Locks**: `crates/record/src/pipeline.rs` has the only four locks in product code that panic when
+  another thread panicked while holding them (searched in every crate). They take the data as it is,
+  like the others already do.
+
+## R9. The live's server (FR-018 to FR-022)
+
+| Point | Decision | Basis |
+|---|---|---|
+| Client | IPv4 address, or IPv6 network /64, after an IPv4 address written as IPv6 is turned back into IPv4 | Mastodon does `ip.mask(64)` (`rack_attack.rb`); RFC 6177 gives a site at least one /64 |
+| Full table (4,096) | drop the idle record (nothing open) unused the longest; refuse when all are in use | FR-019. The table of wrong passwords gets the same limit |
+| All wrong passwords | past 20 in the last minute, every password answer comes 2 s late, right or wrong | a delay, not a refusal, so an attacker cannot lock friends out |
+| Streams per key | 2; a third closes the oldest `/live.mp4` of that key | 2, not 1: a handover between tabs overlaps for a moment |
+| Slow requests | above 96 of 128 connections, a request's head has 1 s instead of 5 s | FR-022. Apache's `mod_reqtimeout` limits the same thing (20 to 40 s, minimum rate), with no evidence that it shortens under load: the shortening is ours |
+| Kept places | the last 16 of 128 serve only requests with a valid key; others get `503` | the key is in the request (`k=`), so it can only be checked after connecting |
+| All 128 taken | the connection waiting the longest with no request in progress is closed for the new one | without it an accepted viewer could not present its key |
+
+**Known limit**: the 2 s delay does not stop many parallel tries. With 112 places for requests without
+a key, an attacker with many networks gets at most about 56 tries a second. The per-client wait still
+applies to each network. Refusing instead would give that attacker a way to lock everyone out.
+
+## R10. A device the user may not open, on Linux (FR-023)
+
+GStreamer's v4l2 device provider lists only nodes it can open, so a blocked device is invisible to it.
+**Checked** on the Linux PC (2026-12-25) with a `v4l2loopback` device and `chmod 000`, as the normal
+user, then removed: opening gives "permission denied", while its name
+(`/sys/class/video4linux/<node>/name`), its number and its udev record
+(`/run/udev/data/c<major>:<minor>`, with `ID_V4L_CAPABILITIES=:capture:…`) stay readable.
+
+**Decision**: a platform function returns the capture nodes that exist but refuse access, with their
+names. The preview shows **Blocked** naming one when it is the wanted device, or when no other device
+is listed. Nodes whose capabilities do not include capture are left out.
+
+**Auto audio row**: `auto_name()` gives the name of the disconnected input even when the choice is not
+Auto. It uses that name only when the choice is Auto.
+
+## R11. The tray menu, and a real sleep (FR-024)
+
+**Tray**: `tray-icon` shows the menu with `TrackPopupMenu`, which runs its own message loop on the
+thread that made the icon until the menu closes. Today that is the main thread, and winit's timers do
+not run inside that loop. **Decision**: the icon and its menu live on a thread of their own. Changes
+to the menu are sent to it and applied after an open menu closes; clicks come back as today's events.
+
+**Sleep**: today a gap of 10 s between 1 s ticks counts as a sleep, for the preview; the live compares
+the system's uptime with what the server sent. **Decision**: the platform says how long the PC has been
+suspended since the app started, and only the growth of that number is a sleep.
+
+- **Linux**: `CLOCK_BOOTTIME` minus `CLOCK_MONOTONIC` (the first counts suspended time, the second does
+  not).
+- **Windows**: `PowerRegisterSuspendResumeNotification` with a callback; the time between suspend and
+  resume is measured with `QueryInterruptTime`, which counts sleep. Chromium registers for these
+  notifications because PCs with modern standby send the suspend message only to programs that do
+  (`power_monitor`). The function is already in the `windows` crate the project uses.
+- The live keeps its 5 s limit; the preview reopens after any real sleep, with its 30 s rule.
+
+**Alternatives**: `QueryInterruptTime` minus `QueryUnbiasedInterruptTime` (as Chromium's
+`time_win.cc` describes; simpler, but **not proven** on modern standby, where laptops could lose
+today's behavior); a longer gap (a menu can stay open longer than any limit).
+
+## R12. A device marked missing (FR-024)
+
+The live clears the mark when it prepares a device again and the recording does not. **Decision**:
+neither clears nor keeps it: both set it from the hub's real state at that moment.

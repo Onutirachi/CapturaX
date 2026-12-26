@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-25
 
-**Status**: Draft
+**Status**: Approved (2026-12-25)
 
 **Input**: User description: "Reliability (see docs/roadmap.md #10c): the faults in our own code
 found by the diagnosis of spec 20261221-204822-code-structure: sources that fail while listed reopen
@@ -42,6 +42,13 @@ What breaks only on other PCs, systems or networks is the next spec (#10d Compat
 - Q: Where do the regression pass's findings go (the Linux blocked state, the Auto audio row, the
   Windows tray menu), and the *missing* mark that only the live clears? → A: Here.
 - Q: And the shorter wait for a request when the live's server is nearly full? → A: Here.
+
+### Session 2026-12-25 (approval)
+
+- Q: After a passing encoder failure, what does **Try again** do? → A: It uses the next encoder, for
+  that attempt only; the next Start or Go live tries the first one again (FR-014).
+- Q: What does the audio choice say on Linux with no sound service? → A: "Audio unavailable / Waiting
+  for PipeWire" (FR-025).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -278,7 +285,7 @@ reason.
   After a passing failure, **Try again** MUST use the next encoder for that attempt only, and the
   next Start or Go live tries the first one again.
 - **FR-015**: The time limit of the encoder check MUST start when the encoder is open. Opening has a
-  longer limit of its own, so a stuck driver cannot hold the check for ever.
+  longer limit of its own (10 s), so a stuck driver cannot hold the check for ever.
 - **FR-016**: On Linux, a sound service that does not answer at start MUST be tried again like one
   lost later. While there is no connection, the audio choice MUST show it (FR-025).
 - **FR-017**: On Windows, an exclusive output MUST be written only when it asks for sound. A stall of
@@ -290,11 +297,12 @@ reason.
   client by its network (/64), and an IPv4 client by its address.
 - **FR-019**: A full address list MUST drop the idle entry unused the longest to take a new one.
 - **FR-020**: Wrong passwords from all addresses together MUST have a limit: past 20 in a minute,
-  every password try waits 2 s, on top of the wait per address, until the rate falls. Viewers already
-  accepted are not affected.
+  every password try, right or wrong, is answered 2 s late, on top of the wait per address, until the
+  rate falls. No try is refused for it, so nobody can lock friends out. Viewers already accepted are
+  not affected.
 - **FR-021**: One viewer key MUST play at most 2 streams; a third closes the oldest.
-- **FR-022**: Some connections MUST be kept for requests with a valid key, and the time allowed for a
-  request to arrive MUST drop from 5 s to 1 s when more than three quarters of the connections are
+- **FR-022**: The last 16 of the 128 connections MUST be kept for requests with a valid key, and the
+  time allowed for a request to arrive MUST drop from 5 s to 1 s when more than three quarters of the connections are
   taken.
 
 **True states (US5)**
@@ -367,8 +375,8 @@ reason.
 - The failed state's text is today's "Cannot open {device}" (the roadmap calls it "Could not open").
 - The audio choice gives up after the same 60 s as the preview's picture; the two are independent.
 - The numbers in FR-015, FR-017 and FR-020 to FR-022 that the roadmap does not give (2 s, 20 a minute,
-  three quarters, 1 s, closing the oldest stream) come from the diagnosis. The plan may adjust them
-  with a source or a measurement, and updates this spec first.
+  three quarters, 1 s, closing the oldest stream) come from the diagnosis; the 10 s and the 16 places
+  come from the plan. A change to any of them updates this spec first.
 - A camera that breaks while listed cannot be forced at will on real hardware (it was seen once, by
   chance): simulated devices carry US1's video, on both systems.
 - The capture card stays on the Windows PC, and nothing here needs it on Linux: a virtual camera

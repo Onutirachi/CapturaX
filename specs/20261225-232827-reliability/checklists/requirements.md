@@ -34,5 +34,5 @@
 - The spec names a few system terms (PipeWire, IPv6 /64, exclusive output, encoder) because the
   roadmap's decisions, the interface or the acceptance use them. Accepted, as in earlier specs.
 - User Story 6 serves the maintainer, not the user: it is part of the roadmap's entry.
-- Two choices were filled with a recommended default and wait for the maintainer: FR-014's
-  **Try again** and FR-025's Linux audio text.
+- FR-014's **Try again** and FR-025's Linux audio text: the maintainer chose the recommended option
+  (2026-12-25).
