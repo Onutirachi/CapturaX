@@ -244,6 +244,13 @@ impl VideoInput {
     pub fn push(&self, buffer: gst::Buffer, captured: Instant) {
         self.feeder.push(buffer, captured);
     }
+
+    /// [`push`](Self::push) for a frame that reaches the recorder at `arrival`, on simulated time
+    /// only ([`Recorder::start_simulated`]).
+    #[cfg(feature = "test-support")]
+    pub fn push_arriving(&self, buffer: gst::Buffer, captured: Instant, arrival: Instant) {
+        self.feeder.push_arriving(buffer, captured, arrival);
+    }
 }
 
 /// One source's audio input: a single stream, or System summed from parts (research R10).

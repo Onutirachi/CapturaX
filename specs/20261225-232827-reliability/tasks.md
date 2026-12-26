@@ -86,7 +86,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 - [x] T016 [US2] Stop in `crates/record/src/{feeder,pipeline}.rs`: marks the end time, waits at most
   100 ms for frames captured before it, fills the slots up to it, then ends the file; tests with a
   frame on its way and with one that never comes
-- [ ] T017 [US2] SC-003's test in `crates/record/tests/pipeline.rs` on simulated time: 60 s at 60 fps,
+- [x] T017 [US2] SC-003's test in `crates/record/tests/pipeline.rs` on simulated time: 60 s at 60 fps,
   frames held back up to 90 ms at random (fixed seed), 0 repeated and 0 lost
 
 ## Phase 5: A lost device comes back, video (plan step 4; US1, P1) 🎯 MVP

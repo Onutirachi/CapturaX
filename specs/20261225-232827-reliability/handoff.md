@@ -4,8 +4,8 @@
 
 ## State
 
-Phases 1 to 3 are done (T001 to T011), and T012, T013, T015 and T016 of phase 4. Tests now: Windows 1532
-passed, Linux 1513, none failed; fmt, clippy (both systems) and the release build (Windows) are clean.
+Phases 1 to 4 are done (T001 to T017; T014 was dropped). Tests now: Windows 1533
+passed, Linux 1514, none failed; fmt, clippy (both systems) and the release build (Windows) are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -14,11 +14,12 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T016: Stop marks the end; the feeder ends the file by itself, at the first of: a frame captured
-  after Stop, the slot of Stop's moment sent, or 100 ms. It never blocks. A live does not wait.
-- The app let the video source go before the end of stream, so no late frame could come. Now
-  `Note::RecordingStopping` lets only the sound's taps go, then Stop; the source goes once the file is
-  finished (`RecordingReleasing`), so a device stays open for that moment more (research R4).
+- T017: `sixty_seconds_of_late_frames_are_all_in_the_file` (`crates/record/tests/pipeline.rs`): 3600
+  frames, 0 repeated, 0 lost, read back from the file. `push_arriving` gives a frame its own arrival on
+  simulated time.
+- One frame in 30 is held back, the others are on time. With every frame late the test also passed
+  without the tolerance, as the feeder learns a constant delay; as it is, without the tolerance it
+  gives 7 repeated and 7 lost.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -39,9 +40,9 @@ None. Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T017 (SC-003's test), which ends phase 4. Frames held back by different times need more than
-`Time::Simulated`'s fixed delay: give each push its own arrival. A simulated Stop ends at the last frame
-pushed, without waiting.
+T018 and T019 (they can go side by side), which start phase 5, the MVP: a lost device comes back. Read
+[contracts/reconnection.md](contracts/reconnection.md) and "Reconnection" in
+[data-model.md](data-model.md) first.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

@@ -441,6 +441,23 @@ impl Feeder {
             #[cfg(feature = "test-support")]
             Time::Simulated { delay } => pts + delay.as_nanos() as u64,
         };
+        self.arrive(buffer, pts, now);
+    }
+
+    /// [`push`](Self::push) on simulated time, for a frame with its own arrival instead of the fixed
+    /// delay. Arrivals never go back.
+    #[cfg(feature = "test-support")]
+    pub fn push_arriving(&self, buffer: gst::Buffer, captured: Instant, arrival: Instant) {
+        debug_assert!(matches!(self.time, Time::Simulated { .. }), "only on simulated time");
+        self.arrive(
+            buffer,
+            elapsed_ns(self.start, captured),
+            elapsed_ns(self.start, arrival),
+        );
+    }
+
+    /// A source frame stamped `pts` reached the feeder at `now`.
+    fn arrive(&self, buffer: gst::Buffer, pts: u64, now: u64) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.halted {
             return;

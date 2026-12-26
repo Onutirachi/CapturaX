@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T016: Stop marks the end; the feeder ends the file by itself, at the first of: a frame captured
+  after Stop, the slot of Stop's moment sent, or 100 ms. It never blocks. A live does not wait.
+- The app let the video source go before the end of stream, so no late frame could come. Now
+  `Note::RecordingStopping` lets only the sound's taps go, then Stop; the source goes once the file is
+  finished (`RecordingReleasing`), so a device stays open for that moment more (research R4).
+
+Before that:
+
 - T013: `Pacer::new` and `Feeder::new` take a `tolerance`; `Output::tolerance` (`pipeline.rs`) gives
   `FILE_TOLERANCE` (100 ms) to a file and zero to the live, whose deadlines are today's.
 - Five new tests. Without the tolerance in the deadline three fail; the other two hold the choice

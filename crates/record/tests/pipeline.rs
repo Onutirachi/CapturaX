@@ -200,20 +200,25 @@ fn push(
             frame += 1;
         } else {
             for (source, pulled) in inputs.iter().zip(audio) {
-                let buffer = pulled.pull();
-                let map = buffer.map_readable().unwrap();
-                let samples: Vec<f32> = map
-                    .as_slice()
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|b| f32::from_le_bytes(*b))
-                    .collect();
-                source.push(&samples, next);
+                push_packet(source, pulled, next);
             }
             packet += 1;
         }
     }
+}
+
+/// Pushes the next packet of `pulled` into `source`, captured at `pts` ns since the recording's zero.
+fn push_packet(source: &pipeline::AudioInput, pulled: &Pulled, pts: u64) {
+    let buffer = pulled.pull();
+    let map = buffer.map_readable().unwrap();
+    let samples: Vec<f32> = map
+        .as_slice()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    source.push(&samples, pts);
 }
 
 /// Waits for `Finished`, failing on `Failed`; returns how long it took.
@@ -499,6 +504,77 @@ fn thirty_seconds_of_1080p30_with_two_sources() {
     let copied = read_back(&path);
     assert_eq!(kinds_and_titles(&copied), expected);
     assert_ends_at(&copied, 30.0);
+}
+
+/// When each of `frames` frames at `fps` reaches the recorder, in ns since the recording's zero:
+/// [`SIMULATED_DELAY`] after its capture, but one in 30 is held back up to `most` ns, at random (the
+/// same every run), and those behind it wait for it. Most are on time on purpose: the feeder learns
+/// a delay that every frame has, and the file's tolerance would not be tested.
+fn held_back(frames: u64, fps: u64, most: u64) -> Vec<u64> {
+    let usual = SIMULATED_DELAY.as_nanos() as u64;
+    let mut state = 7u64;
+    let mut random = |bound: u64| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (state >> 33) % bound
+    };
+    let mut last = 0;
+    (0..frames)
+        .map(|frame| {
+            let held = random(30) == 0;
+            let delay = if held { usual + random(most - usual + 1) } else { usual };
+            last = last.max(frame * 1_000_000_000 / fps + delay);
+            last
+        })
+        .collect()
+}
+
+/// SC-003 of the reliability spec: frames that reach the recorder late, each by its own time, are all
+/// in the file, each in its own slot.
+#[test]
+fn sixty_seconds_of_late_frames_are_all_in_the_file() {
+    const SECONDS: u64 = 60;
+    const FPS: u64 = 60;
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan(dir.path(), 360, FPS as u32, &[("System", 1.0)]);
+    let path = plan.output.file().unwrap().to_path_buf();
+    let (video, audio) = sources(&plan);
+    let (recorder, events) = start_simulated(plan);
+    let zero = recorder.zero();
+    let input = recorder.video();
+    let arrivals = held_back(SECONDS * FPS, FPS, 90 * MS);
+    // The sound is on time: each frame comes after the packets captured before its arrival.
+    let mut packets = 0;
+    let push_sound = |until: u64, packets: &mut u64| {
+        while *packets * PACKET_NS < until.min(SECONDS * 1_000_000_000) {
+            push_packet(&recorder.audio(0).unwrap(), &audio[0], *packets * PACKET_NS);
+            *packets += 1;
+        }
+    };
+    for (frame, &arrival) in arrivals.iter().enumerate() {
+        push_sound(arrival, &mut packets);
+        let captured = frame as u64 * 1_000_000_000 / FPS;
+        input.push_arriving(
+            video.pull(),
+            zero + Duration::from_nanos(captured),
+            zero + Duration::from_nanos(arrival),
+        );
+    }
+    push_sound(u64::MAX, &mut packets);
+    recorder.stop();
+    finished(&events, LIMIT);
+    let counts = recorder.stats().video;
+    drop(recorder);
+    assert_eq!((counts.pushed, counts.repeated, counts.dropped), (SECONDS * FPS, 0, 0));
+
+    let (mut times, _) = played(&path, "video");
+    times.sort_unstable();
+    assert_eq!(times.len() as u64, SECONDS * FPS);
+    // The file's clock may round a time.
+    for (frame, &time) in times.iter().enumerate() {
+        let slot = frame as u64 * 1_000_000_000 / FPS;
+        assert!(time.abs_diff(slot) < MS, "frame {frame} plays at {time} ns, not {slot}");
+    }
+    assert_ends_at(&read_back(&path), SECONDS as f64);
 }
 
 /// The times of every decoded buffer of the first `video` or `audio` track of `path`, in the
