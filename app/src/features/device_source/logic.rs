@@ -174,6 +174,8 @@ pub enum Event {
     /// The preview no longer waits for the device: the user picked another device or mode, or hid
     /// the preview, or a try found another state.
     PreviewLeft(String),
+    /// The PC woke from sleep.
+    Woke,
     /// The preview's **Try again** while it reconnects to the device: a try starts now, unless one is
     /// on its way.
     TryAgain(String),
@@ -228,6 +230,8 @@ pub struct DeviceSource {
     holds: Holds,
     /// The devices being tried again, by id.
     reconnections: BTreeMap<String, Reconnection>,
+    /// When the PC last woke from sleep.
+    woke_at: Option<Instant>,
 }
 
 impl DeviceSource {
@@ -409,10 +413,13 @@ impl DeviceSource {
                 record.preview_until = None;
             }
         } else if failure.played {
-            let preview_until = (previewed && preview_waits).then(|| failure.at + PREVIEW_LIMIT);
+            // The time asleep is not time spent trying: a session that failed as the PC fell asleep
+            // may tell it only after the wake.
+            let since = self.woke_at.map_or(failure.at, |woke| failure.at.max(woke));
+            let preview_until = (previewed && preview_waits).then(|| since + PREVIEW_LIMIT);
             if preview_until.is_some() || self.is_held(device) {
                 log::info!("reconnection: {device} failed ({:?}); trying again", failure.error);
-                let backoff = Backoff::new(failure.at, None);
+                let backoff = Backoff::new(since, None);
                 self.reconnections
                     .insert(device.to_string(), Reconnection { backoff, preview_until });
             }
@@ -547,6 +554,10 @@ impl Logic for DeviceSource {
                 if let Some(record) = self.reconnections.get_mut(&device) {
                     record.preview_until = None;
                 }
+                Vec::new()
+            }
+            Event::Woke => {
+                self.woke_at = Some(ctx.now);
                 Vec::new()
             }
             Event::TryAgain(device) => self.try_again(&device, ctx.now),

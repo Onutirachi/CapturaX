@@ -296,6 +296,17 @@ today's behavior); a longer gap (a menu can stay open longer than any limit).
   there (cause not found); [another project](https://github.com/myn/deskhopplus/issues/292) measured that
   the window form does arrive, on one PC. If a user reports it, the window form is the next thing to try.
 
+**As built (T047)**: both features keep the last `suspended()` they saw and act on its growth: the preview on
+any, the live on more than 5 s, whose count of the server's chunks is gone. `platform::uptime` is gone too;
+`Ctx.wall` stays, for the name of a screenshot's file. In the app on CachyOS (debug build, a virtual camera,
+a preview and a live, 2026-12-26):
+
+| Case | Result |
+|---|---|
+| The app stopped for 12 s (`SIGSTOP`) | no sleep; the live goes on (the camera shows No signal and is back in 50 ms) |
+| Suspend to idle (`s2idle`) | "slept 14.2 s", once: the live ended for the sleep as the app ran again, the preview played 1.2 s later |
+| Suspend to RAM (`deep`) | "slept 14.3 s", once: the same, the preview played 1.0 s later |
+
 ## R12. A device marked missing (FR-024)
 
 The live clears the mark when it prepares a device again and the recording does not. **Decision**:

@@ -37,6 +37,7 @@ Step 3 after step 2 is what guarantees a single reopening (FR-007).
 6. Another device, another mode or Hide ends the preview's part only.
 7. For any sequence of the events above, the hub never has two openings of one device at once.
 8. A device that plays one frame and fails, again and again, is never tried more than once a second.
+9. A failure from before a wake, told after it, counts from the wake: tries and the preview's 60 s.
 
 ## Audio (Windows)
 

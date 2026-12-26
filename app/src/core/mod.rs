@@ -81,7 +81,7 @@ pub enum Out<C, E> {
 pub struct Ctx<'a> {
     /// The event's time, taken by the router.
     pub now: Instant,
-    /// The wall clock, only where a wall-clock gap is the decision (sleep detection).
+    /// The wall clock, only for a name with the date and time (a screenshot's file).
     pub wall: SystemTime,
     pub settings: &'a Settings,
     pub facts: &'a Facts,
@@ -261,6 +261,8 @@ pub enum Note {
     TryDeviceAgain(String),
     /// The preview no longer reconnects to this device, which does not play (preview).
     PreviewLeftDevice(String),
+    /// The PC woke from sleep (preview).
+    SystemWoke,
     /// The time the preview waits for this lost device is over (device source, reliability FR-002).
     PreviewGaveUp(String),
     /// This lost device plays again in a session the preview does not hold (device source): the

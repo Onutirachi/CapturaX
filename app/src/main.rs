@@ -116,6 +116,8 @@ fn run() -> i32 {
         store.save_soon();
     }
     follow_autostart();
+    // The PC's sleeps count from the first call.
+    platform::suspended();
     // After the instance claim: a second start must not empty the running one's log.
     if let Some(path) = &options.present_log
         && let Err(err) = present_log::start(path)

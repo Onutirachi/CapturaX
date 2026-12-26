@@ -210,6 +210,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         ],
         Note::TryDeviceAgain(device) => vec![Msg::DeviceSource(device_source::Event::TryAgain(device))],
         Note::PreviewLeftDevice(device) => vec![Msg::DeviceSource(device_source::Event::PreviewLeft(device))],
+        Note::SystemWoke => vec![Msg::DeviceSource(device_source::Event::Woke)],
         Note::PreviewGaveUp(device) => vec![Msg::Preview(preview::Event::GaveUp(device))],
         Note::DeviceBack(device) => vec![Msg::Preview(preview::Event::DeviceBack(device))],
         Note::HeldScreenChanged(Consumer::Recording, change) => {
@@ -785,6 +786,10 @@ mod tests {
             [Msg::DeviceSource(device_source::Event::PreviewLeft(id))] if id == "v4l2:1"
         ));
         assert!(matches!(
+            route(Note::SystemWoke).as_slice(),
+            [Msg::DeviceSource(device_source::Event::Woke)]
+        ));
+        assert!(matches!(
             route(Note::PreviewGaveUp("v4l2:1".into())).as_slice(),
             [Msg::Preview(preview::Event::GaveUp(id))] if id == "v4l2:1"
         ));
@@ -1309,6 +1314,7 @@ mod tests {
                 event,
                 camera: capture::Access::Allowed,
                 refused: Vec::new(),
+                suspended: Duration::ZERO,
             };
             // As `features::Bound` drives it: its answers are events, its input carries the access.
             let outs = self.preview.handle(input, ctx);
@@ -1751,6 +1757,7 @@ mod tests {
                         event,
                         camera: capture::Access::Allowed,
                         refused: Vec::new(),
+                        suspended: Duration::ZERO,
                     };
                     let outs = self.preview.handle(input, ctx);
                     turn.perform(
@@ -2089,9 +2096,13 @@ mod tests {
             let hub = &mut self.hub;
             match msg {
                 Msg::Preview(event) => {
-                    let camera = capture::Access::Allowed;
-                    let refused = Vec::new();
-                    let outs = self.preview.handle(preview::Input { event, camera, refused }, ctx);
+                    let input = preview::Input {
+                        event,
+                        camera: capture::Access::Allowed,
+                        refused: Vec::new(),
+                        suspended: Duration::ZERO,
+                    };
+                    let outs = self.preview.handle(input, ctx);
                     turn.perform(outs, |command| preview_command(command, hub), Msg::Preview);
                 }
                 Msg::Session { number, event } => {
@@ -2117,8 +2128,7 @@ mod tests {
                     if let Some(live) = &mut self.live {
                         let input = live::logic::Input {
                             event,
-                            uptime: Duration::ZERO,
-                            chunks: 0,
+                            suspended: Duration::ZERO,
                             found: None,
                             tapdrop: None,
                         };
@@ -2711,8 +2721,7 @@ mod tests {
                     self.log.push(Msg::Live(event.clone()));
                     let input = live::logic::Input {
                         event,
-                        uptime: Duration::ZERO,
-                        chunks: 0,
+                        suspended: Duration::ZERO,
                         found: None,
                         tapdrop: None,
                     };

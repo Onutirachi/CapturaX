@@ -191,12 +191,6 @@ pub fn qpc() -> i64 {
     os::qpc()
 }
 
-/// The time since the system started, what it slept included (direct link research R16): `Instant`
-/// leaves the sleep out on Linux. A change of the clock does not move it.
-pub fn uptime() -> std::time::Duration {
-    os::uptime()
-}
-
 /// How long the PC has slept (suspended or hibernated), counted from the first call (reliability
 /// research R11). It only grows, and only a sleep moves it: a paused or busy app does not. A sleep
 /// under 10 s may be added a moment after the app runs again, with the system's word of the wake.
@@ -289,9 +283,9 @@ mod tests {
 
     #[test]
     fn uptime_runs_with_time() {
-        let (before, at) = (uptime(), std::time::Instant::now());
+        let (before, at) = (os::uptime(), std::time::Instant::now());
         std::thread::sleep(std::time::Duration::from_millis(100));
         // Windows moves it at each timer tick, up to 15.6 ms apart.
-        assert!((uptime() - before).abs_diff(at.elapsed()) < std::time::Duration::from_millis(50));
+        assert!((os::uptime() - before).abs_diff(at.elapsed()) < std::time::Duration::from_millis(50));
     }
 }

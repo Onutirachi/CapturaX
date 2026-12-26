@@ -13,7 +13,7 @@ pub mod machine;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use capture::mode::ModeChoice;
 use capture::session::SessionEvent;
@@ -33,9 +33,6 @@ use crate::services::sources::Seen;
 
 /// How often the preview's wake comes: a wake from sleep is noticed, and the waits below are read.
 pub const TICK: Duration = Duration::from_secs(1);
-/// A tick this much later than due, by the wall clock, means the system slept: the process does
-/// not run meanwhile, and on Linux `Instant` does not count the suspended time.
-pub const WAKE_GAP: Duration = Duration::from_secs(10);
 /// How long after a wake a device that does not open is tried again (device preview FR-014).
 pub const WAKE_TRIES: Duration = Duration::from_secs(30);
 /// How often the device list is read again while the preview waits for a device (research R1),
@@ -102,13 +99,15 @@ pub enum Event {
     Exiting,
 }
 
-/// An event with the camera access read as it is handled, and the devices this user may not open
-/// (Linux; empty on Windows).
+/// An event with what is read as it is handled: the camera access, the devices this user may not open
+/// (Linux; empty on Windows) and how long the PC has slept since the app started
+/// (`platform::suspended`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     pub event: Event,
     pub camera: Access,
     pub refused: Vec<BlockedCamera>,
+    pub suspended: Duration,
 }
 
 /// The toolbar's device and mode menus, whose rows the picks index.
@@ -334,9 +333,8 @@ pub struct Preview {
     relisting: Option<bool>,
     relist_queued: Option<bool>,
     tick_at: Instant,
-    /// The wall clock at the last tick (a wake from sleep); `None` before the first, so a slow
-    /// start is not taken for a sleep.
-    tick_wall: Option<SystemTime>,
+    /// How long the PC had slept at the last tick: more now is a wake from sleep.
+    suspended: Duration,
     /// The next 3 s re-read while the preview waits for a device.
     relist_at: Instant,
     /// When a wake's reopening tries end ([`WAKE_TRIES`]).
@@ -362,7 +360,7 @@ impl Preview {
             relisting: None,
             relist_queued: None,
             tick_at: now,
-            tick_wall: None,
+            suspended: Duration::ZERO,
             relist_at: now,
             wake_over_at: None,
         }
@@ -536,17 +534,14 @@ impl Preview {
     /// The 1 s wake: a wake from sleep opens the device again (spec edge case); while the preview
     /// waits for a device the list is read again every 3 s (research R1), and while a listed device
     /// is blocked camera access is read every 3 s (FR-021).
-    fn tick(&mut self, camera: Access, refused: &BTreeSet<String>, wall: SystemTime, step: &mut Step) {
+    fn tick(&mut self, camera: Access, refused: &BTreeSet<String>, suspended: Duration, step: &mut Step) {
         let now = step.now;
-        let since = self
-            .tick_wall
-            .replace(wall)
-            .and_then(|last| wall.duration_since(last).ok())
-            .unwrap_or_default();
+        let slept = suspended.saturating_sub(std::mem::replace(&mut self.suspended, suspended));
         self.tick_at = now + TICK;
-        if since > WAKE_GAP {
-            log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
+        if !slept.is_zero() {
+            log::info!("woke from sleep: the PC slept {:.1} s", slept.as_secs_f64());
             self.wake_over_at = Some(now + WAKE_TRIES);
+            step.tell(Note::SystemWoke);
             self.run(machine::Event::Resumed, step);
         }
         if self.wake_over_at.take_if(|at| now >= *at).is_some() {
@@ -670,7 +665,12 @@ impl Logic for Preview {
     type Edit = Edit;
 
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Outs {
-        let Input { event, camera, refused } = input;
+        let Input {
+            event,
+            camera,
+            refused,
+            suspended,
+        } = input;
         self.machine.set_access(camera);
         let refused_ids: BTreeSet<String> = refused.iter().map(|camera| camera.id.clone()).collect();
         self.monitor_refused.extend(refused_ids.iter().cloned());
@@ -772,7 +772,7 @@ impl Logic for Preview {
                 self.menus = None;
                 self.show_toolbar(&mut step);
             }
-            Event::Tick => self.tick(camera, &refused_ids, ctx.wall, &mut step),
+            Event::Tick => self.tick(camera, &refused_ids, suspended, &mut step),
             Event::Exiting => {
                 // The session stops first, so no frame arrives during the rest of the quit.
                 let closed = self.held.take().and_then(|held| held.number.map(|_| held.session));

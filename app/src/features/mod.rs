@@ -402,6 +402,7 @@ impl Features for Bound<'_> {
                     event,
                     camera: preview::io::camera_access(),
                     refused: platform::blocked_cameras(),
+                    suspended: platform::suspended(),
                 };
                 let outs = all.preview.handle(input, ctx);
                 turn.perform(outs, |command| all.preview_io.run(command, shared), Msg::Preview);
@@ -494,9 +495,8 @@ impl Features for Bound<'_> {
                 }
             }
             // A picked window's app is named; an old server's or pipeline's event is dropped; the
-            // sleep check's uptime, the server's
-            // chunks, what the choice of the source (or the pending changes) reads, and on a tick the
-            // video tap's drops, are read as the event is handled.
+            // time the PC slept, what the choice of the source (or the pending changes) reads, and on a
+            // tick the video tap's drops, are read as the event is handled.
             Msg::Live(event) => {
                 let event = match event {
                     live::Event::Picked { pick, .. } => {
@@ -525,8 +525,7 @@ impl Features for Bound<'_> {
                         .then(|| tap_dropped(consumer, ctx.facts, shared, &all.screen_source_io));
                     let input = live::logic::Input {
                         event,
-                        uptime: platform::uptime(),
-                        chunks: all.live_io.chunks(),
+                        suspended: platform::suspended(),
                         found,
                         tapdrop,
                     };

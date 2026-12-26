@@ -679,6 +679,29 @@ fn try_again_starts_the_next_try_now() {
 }
 
 #[test]
+fn the_time_asleep_is_not_time_spent_trying() {
+    // The session failed as the PC fell asleep, the live kept it, and the preview joined it at the
+    // wake: its error is told only then (reliability T055).
+    let mut run = Run::new();
+    run.hold(Consumer::Live, true);
+    let asleep = run.now;
+    run.now += secs(72.0);
+    run.handle(Event::Woke);
+    run.now += secs(4.6);
+    let error = SessionEvent::Error(Failure {
+        error: broken(),
+        at: asleep,
+        played: true,
+    });
+    run.preview_event(error, true);
+    run.handle(Event::Release(Consumer::Live));
+    assert_eq!(run.tries(60.0, &broken(), true)[..3], [0.0, 2.0, 7.0]);
+    // 60 s from the wake, 4.6 s of them gone at the report.
+    assert_eq!(run.gave_up.len(), 1);
+    assert!((run.gave_up[0] - 55.4).abs() < 0.001, "{:?}", run.gave_up);
+}
+
+#[test]
 fn a_device_that_left_as_its_try_started_is_not_opened() {
     let mut run = Run::new();
     run.hold(Consumer::Recording, true);

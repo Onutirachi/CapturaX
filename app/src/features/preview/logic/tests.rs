@@ -39,10 +39,10 @@ struct Run {
     preview: Preview,
     settings: Settings,
     start: Instant,
-    /// The time from the start of the next event, on both clocks unless `wall` is moved.
+    /// The time from the start of the next event.
     at: Duration,
-    /// How much further the wall clock is than `at` (a sleep).
-    slept: Duration,
+    /// How long the PC has slept.
+    suspended: Duration,
     camera: Access,
     refused: Vec<BlockedCamera>,
 }
@@ -55,7 +55,7 @@ impl Run {
             settings: Settings::default(),
             start,
             at: Duration::ZERO,
-            slept: Duration::ZERO,
+            suspended: Duration::ZERO,
             camera: Access::Allowed,
             refused: Vec::new(),
         }
@@ -65,7 +65,7 @@ impl Run {
         let facts = Facts::default();
         let ctx = Ctx {
             now: self.start + self.at,
-            wall: SystemTime::UNIX_EPOCH + self.at + self.slept,
+            wall: SystemTime::UNIX_EPOCH + self.at,
             settings: &self.settings,
             facts: &facts,
             os: Os::Windows,
@@ -74,6 +74,7 @@ impl Run {
             event,
             camera: self.camera,
             refused: self.refused.clone(),
+            suspended: self.suspended,
         };
         let outs = self.preview.handle(input, &ctx);
         for out in &outs {
@@ -501,7 +502,7 @@ fn a_language_change_shows_the_menus_again() {
 }
 
 #[test]
-fn a_gap_on_the_wall_clock_is_a_sleep_and_the_device_opens_again() {
+fn after_a_sleep_the_device_opens_again() {
     let mut run = Run::listed(vec![card()]);
     assert_eq!(run.preview.next_wake(), Some(run.start));
     run.handle_at(Event::Tick, Duration::ZERO);
@@ -509,14 +510,15 @@ fn a_gap_on_the_wall_clock_is_a_sleep_and_the_device_opens_again() {
     // On time: nothing.
     let outs = run.handle_at(Event::Tick, SECOND);
     assert!(outs.is_empty());
-    // 20 s more on the wall clock than the tick's time: the system slept.
-    run.slept = 20 * SECOND;
+    // The PC slept, however shortly: once per sleep.
+    run.suspended = 3 * SECOND;
     let outs = run.handle_at(Event::Tick, 2 * SECOND);
     assert_eq!(opened(&outs), Some(2));
+    assert!(notes(&outs).contains(&&Note::SystemWoke));
     // An error after the wake is a disconnect.
     let mut woken = Run::listed(vec![card()]);
     woken.handle_at(Event::Tick, Duration::ZERO);
-    woken.slept = 20 * SECOND;
+    woken.suspended = 20 * SECOND;
     woken.handle_at(Event::Tick, SECOND);
     let error = |session| Event::Session {
         session,
@@ -530,6 +532,19 @@ fn a_gap_on_the_wall_clock_is_a_sleep_and_the_device_opens_again() {
     }
     run.handle_at(error(2), 33 * SECOND);
     assert_eq!(run.facts().preview.state(), PreviewState::InUse("card".into()));
+}
+
+#[test]
+fn a_paused_app_is_not_a_sleep() {
+    let mut run = Run::listed(vec![card()]);
+    // A slow start, then a minute with no tick (a menu open, a busy PC).
+    assert!(run.handle_at(Event::Tick, 20 * SECOND).is_empty());
+    assert!(run.handle_at(Event::Tick, 80 * SECOND).is_empty());
+    assert_eq!(run.preview.next_wake(), Some(run.start + 81 * SECOND));
+    // Nor is the count of a sleep already seen.
+    run.suspended = 20 * SECOND;
+    assert_eq!(opened(&run.handle_at(Event::Tick, 81 * SECOND)), Some(2));
+    assert_eq!(opened(&run.handle_at(Event::Tick, 200 * SECOND)), None);
 }
 
 #[test]

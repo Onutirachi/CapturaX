@@ -262,6 +262,7 @@ reason.
   reopened by the app in the same mode, about 1 s after the failure, then 2 s, then every 5 s.
 - **FR-002**: While it does, the preview MUST show **Reconnecting** with **Try again** (tries at
   once). After 60 s without success it MUST stop and show the failed state (device preview FR-019).
+  The time the PC sleeps does not count: a failure from before a wake counts from the wake.
 - **FR-003**: A recording or a live of the device MUST keep the last frame, keep trying at FR-001's
   pace for as long as it runs, and take the device's frames when they return (recording FR-013a);
   the recording's notice counts that time as source missing, as today.

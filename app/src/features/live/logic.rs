@@ -72,18 +72,8 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
 /// After an Apply the viewers reconnect: no viewer sound until this long after the live resumes
 /// (FR-025a).
 pub const QUIET_AFTER_APPLY: Duration = Duration::from_secs(10);
-/// A longer sleep of the PC ends the live (spec edge case).
+/// A sleep of the PC longer than this ends the live (spec edge case).
 const SLEEP_LIMIT: Duration = Duration::from_secs(5);
-
-/// What a chunk lasts (crates/record's `STREAM_CHUNK`).
-const CHUNK: Duration = Duration::from_millis(100);
-
-/// Whether the PC slept in the last `gap` (of `platform::uptime`), in which the server got `chunks`
-/// new chunks (research R16 "Sleep"): they came out while it was awake.
-pub fn slept(gap: Duration, chunks: u64) -> bool {
-    let awake = CHUNK.saturating_mul(u32::try_from(chunks).unwrap_or(u32::MAX));
-    gap.saturating_sub(awake) > SLEEP_LIMIT
-}
 
 /// Where Go live was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -194,7 +184,7 @@ pub enum Event {
     SourceError(String),
     /// The pipeline failed: the encoder stopped working or never started.
     EncoderFailed,
-    /// The PC slept ([`slept`]): handed in before whatever else the sleep brought.
+    /// The PC slept more than [`SLEEP_LIMIT`]: handed in before whatever else the sleep brought.
     Sleep,
     /// The streamer finished the end: server stopped, openings removed, pipeline and sources
     /// released.
@@ -1001,14 +991,13 @@ pub struct Published {
     pub window_audio: Option<WindowAudio>,
 }
 
-/// A live event with what the sleep check measures as it is handled: `platform::uptime` and the
-/// chunks the server has sent (research R16 "Sleep"; `uptime` counts the time the PC slept, the
-/// event's `Instant` may not); and, for a choice of the source, what the system and the hubs show.
+/// A live event with how long the PC has slept since the app started, read as it is handled
+/// (`platform::suspended`, reliability research R11); and, for a choice of the source, what the system
+/// and the hubs show.
 #[derive(Debug)]
 pub struct Input {
     pub event: Event,
-    pub uptime: Duration,
-    pub chunks: u64,
+    pub suspended: Duration,
     /// What the choice of the source reads of the system and the hubs, for the events that
     /// choose ([`Live::wants_found`]).
     pub found: Option<Box<Found>>,
@@ -1052,8 +1041,8 @@ pub struct Live {
     /// The sources the running pipeline mixes, in mix order: a volume reaches its source through
     /// it (FR-009); a source added since waits for Apply.
     mixed: Vec<Mixed>,
-    /// `platform::uptime` and the server's chunks at the last event, to notice a sleep.
-    seen: (Duration, u64),
+    /// How long the PC had slept at the last event, to notice a sleep.
+    suspended: Duration,
     /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
     releasing: Option<Release>,
     held: VecDeque<Step>,
@@ -1861,16 +1850,13 @@ impl Logic for Live {
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         let Input {
             event,
-            uptime,
-            chunks,
+            suspended,
             found,
             tapdrop,
         } = input;
-        let seen = (uptime, chunks);
-        let before = std::mem::replace(&mut self.seen, seen);
-        let (gap, chunks) = (seen.0.saturating_sub(before.0), seen.1.saturating_sub(before.1));
-        if !self.machine.is_idle() && slept(gap, chunks) {
-            log::info!("live: the PC slept: {} s with {chunks} chunk(s)", gap.as_secs());
+        let slept = suspended.saturating_sub(std::mem::replace(&mut self.suspended, suspended));
+        if !self.machine.is_idle() && slept > SLEEP_LIMIT {
+            log::info!("live: the PC slept {:.1} s", slept.as_secs_f64());
             self.later.push_back(Event::Sleep);
         }
         self.later.push_back(event);
@@ -2797,18 +2783,6 @@ mod tests {
     }
 
     #[test]
-    fn a_sleep_is_a_gap_the_chunks_do_not_fill() {
-        // A tick as any other, and one of an Apply, with no chunk.
-        assert!(!slept(secs(1), 10));
-        assert!(!slept(secs(1), 0));
-        // 20 s asleep: the chunks of the second before it and of the wake.
-        assert!(slept(secs(21), 12));
-        // The app was busy for 20 s; the encoder was not.
-        assert!(!slept(secs(20), 200));
-        assert!(!slept(SLEEP_LIMIT, 0));
-    }
-
-    #[test]
     fn what_a_sleep_broke_does_not_name_the_reason() {
         let at = Instant::now();
         for broken in [
@@ -3163,7 +3137,7 @@ mod tests {
 
     /// What a test's `handle` reads: the streaming settings' defaults (UPnP on) and the live's
     /// encoder in the shared table.
-    fn on_at(live: &mut Live, event: Event, now: Instant, uptime: Duration, chunks: u64) -> Outs {
+    fn on_at(live: &mut Live, event: Event, now: Instant, suspended: Duration) -> Outs {
         use record::encoders::{Codec, Vendor};
         let settings = settings::Settings::default();
         let mut facts = Facts::default();
@@ -3182,8 +3156,7 @@ mod tests {
         quiet(live.handle(
             Input {
                 event,
-                uptime,
-                chunks,
+                suspended,
                 found: None,
                 tapdrop: None,
             },
@@ -3222,8 +3195,7 @@ mod tests {
             };
             let input = Input {
                 event,
-                uptime: Duration::ZERO,
-                chunks: 0,
+                suspended: Duration::ZERO,
                 found: None,
                 tapdrop: None,
             };
@@ -3260,7 +3232,7 @@ mod tests {
 
     /// An event with no time slept.
     fn on(live: &mut Live, event: Event, now: Instant) -> Outs {
-        on_at(live, event, now, Duration::ZERO, 0)
+        on_at(live, event, now, Duration::ZERO)
     }
 
     fn said(outs: &Outs) -> Vec<&'static str> {
@@ -3513,16 +3485,32 @@ mod tests {
     fn a_sleep_goes_in_before_the_event_that_notices_it() {
         let at = Instant::now();
         let mut live = feature_live(at);
-        // Awake: 20 s with 200 chunks.
-        let outs = on_at(&mut live, Event::Tick, at + secs(20), secs(20), 200);
-        assert_eq!(said(&outs), ["show", "shown"]);
-        // 60 s more with 10 chunks: a sleep.
-        let outs = on_at(&mut live, Event::Tick, at + secs(80), secs(80), 210);
+        // The app was paused for 20 s, then the PC slept for 5 s, then again: the live goes on.
+        for (now, slept) in [(20, 0), (26, 5), (32, 10)] {
+            let outs = on_at(&mut live, Event::Tick, at + secs(now), secs(slept));
+            assert_eq!(said(&outs), ["show", "shown"]);
+        }
+        // More than 5 s, and what it broke is the event that comes: the reason is the sleep.
+        let slept = secs(15) + Duration::from_millis(1);
+        let outs = on_at(&mut live, Event::SourceError("gone".into()), at + secs(33), slept);
         assert_eq!(
             said(&outs),
             ["sound-stop", "ended", "stop-server", "remove-openings", "releasing"]
         );
         assert!(matches!(&outs[1], Out::Tell(Note::LiveEnded(Reason::Sleep))));
+    }
+
+    #[test]
+    fn a_sleep_before_the_live_does_not_end_it() {
+        let at = Instant::now();
+        let mut live = Live::default();
+        on_at(&mut live, Event::Tick, at, secs(60));
+        let mut live = Live {
+            suspended: live.suspended,
+            ..feature_live(at)
+        };
+        let outs = on_at(&mut live, Event::Tick, at + secs(1), secs(60));
+        assert_eq!(said(&outs), ["show", "shown"]);
     }
 
     #[test]
@@ -3582,8 +3570,7 @@ mod tests {
         };
         let input = Input {
             event: Event::Bound(Ok(())),
-            uptime: Duration::ZERO,
-            chunks: 0,
+            suspended: Duration::ZERO,
             found: None,
             tapdrop: None,
         };
@@ -3693,8 +3680,7 @@ mod tests {
         };
         let input = Input {
             event,
-            uptime: Duration::ZERO,
-            chunks: 0,
+            suspended: Duration::ZERO,
             found: None,
             tapdrop: None,
         };
@@ -4042,8 +4028,7 @@ mod tests {
         };
         let input = Input {
             event,
-            uptime: Duration::ZERO,
-            chunks: 0,
+            suspended: Duration::ZERO,
             found: found.cloned().map(Box::new),
             tapdrop: None,
         };

@@ -2,6 +2,12 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T046: `platform::suspended()` says how long the PC has slept since the first call. Windows: the system's
+  suspend and resume notices; Linux: the difference of its two clocks (corrected in T047's session).
+- Five tests on Windows, four on Linux; each of nine broken variants fails at least one (FR-027).
+
+Before that:
+
 - T045: a device prepared again is missing or present by the hub's real state, by one rule for the
   recording and the live; before, the live always cleared the mark and the recording always kept it. The
   two `#10c` notes are gone (research R12, "As built (T045)").

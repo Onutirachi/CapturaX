@@ -49,11 +49,6 @@ impl Io {
         self.server.as_ref().map(|(_, server)| server.stats())
     }
 
-    /// The chunks the server has sent, for the sleep check.
-    pub fn chunks(&self) -> u64 {
-        self.server_stats().map_or(0, |stats| stats.chunks)
-    }
-
     /// The live's server holds the port.
     pub fn bound(&self) -> bool {
         self.server.is_some()
