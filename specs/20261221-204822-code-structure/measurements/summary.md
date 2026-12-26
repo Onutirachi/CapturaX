@@ -12,6 +12,13 @@ Delays in ms, relative to the reference (the passthrough display for video).
 | branch | fullscreen | 23 | 29.9 | 33.3 | 25.1 | 34.0 | n/a |
 | main | fullscreen | 20 | 30.5 | 33.1 | 25.5 | 34.1 | n/a |
 
+### windows, 1920x1080@60 NV12
+
+| Path | Variant | n | Median | p95 | Min | Max | Dropped |
+|---|---|---|---|---|---|---|---|
+| branch | fullscreen | 25 | 29.7 | 33.0 | 26.3 | 33.4 | n/a |
+| main | fullscreen | 24 | 29.2 | 31.7 | 26.2 | 32.8 | n/a |
+
 ## Audio
 
 No audio samples yet.

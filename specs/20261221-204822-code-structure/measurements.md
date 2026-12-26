@@ -486,3 +486,25 @@ Not done on Windows: UPnP with the fake router (done on Linux, T048), a public a
 
 2 (pointer) and 4 (no `cut` in any recording's log): pass, same. Not done: 1 (No signal, needs the
 C920) and 3 (the screens kept on: `powercfg /requests` needs an administrator): T053.
+
+### Maintainer sitting (T053, §3.1 and what needs eyes or ears)
+
+2026-12-25, the maintainer at the Windows PC, both builds from fresh copies of `target\t051\base.toml`
+with the sound on `Voicemeeter VAIO3 Input` (exclusive).
+
+#### Glass-to-glass latency (§3.1, SC-002)
+
+Method as T049: the PS5 showing `flash.html` through the card at 1920x1080@60 (NV12), each build
+fullscreen with `--stats`, presentation Lowest latency (`mailbox`), one 25 s clip per build at
+240 fps, `main` then the branch ([summary.md](measurements/summary.md)).
+
+| Build | n | Median | p95 | Min | Max |
+|---|---|---|---|---|---|
+| `main` | 24 | 29.2 | 31.7 | 26.2 | 32.8 |
+| branch | 25 | **29.7** | 33.0 | 26.3 | 33.4 |
+
+**Pass**: the branch's median is 0.5 ms above `main`'s (the bound: at most 2 ms above). The
+`--stats` of the same runs, from 15 s (369 s of `main`, 275 s of the branch): `ready_ms` median 0.7
+and `lat_ms` median 2.0 on both; p95 of the per-second `ready_ms` max 1.1 on `main` and 1.4 on the
+branch; every frame received presented (`main` 22140, the branch 16500, no replacement)
+([raw/t053/](measurements/raw/t053/)).
