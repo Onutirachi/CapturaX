@@ -4,8 +4,8 @@
 
 ## State
 
-Phases 1 to 5 are done (T001 to T026; T014 was dropped): a lost video device comes back by itself.
-Phase 6 (Windows audio) has T027 to T030. Tests now: Windows 1604 passed, Linux 1577, none failed; fmt, clippy (both systems) and the Windows
+Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
+audio device come back by themselves. Tests now (T030; T031 changed no code): Windows 1604 passed, Linux 1577, none failed; fmt, clippy (both systems) and the Windows
 release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
@@ -15,17 +15,11 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T030: a recording's or a live's input that fails is tried at 1, 3, 8, 13 s... with no end, whatever
-  the error (in use and blocked too), in place of every 2 s. The tries last until a capture reports
-  `Opened`; then a new failure starts at 1 s again.
-- A removal ends the tries, and the device's return opens it at once (before, a failure other than
-  `Gone` could wait out its 2 s). While the preview opens the same input, or releases it, the try
-  waits; the preview's samples end the tries.
-- Proven by unit tests with simulated time only, as T029: no real service restart was run.
-- T059 (the maintainer's decision): the router tests in `app/src/features/live/router.rs` wait for the
-  second renewal, or for both openings, in place of 250 and 50 ms. With the router's thread 300 ms late,
-  five of the old tests fail and none of the new; 50 of 50 runs passed on Windows with every processor
-  busy. Only tests changed.
+- T031: the audio's Reconnecting tag, card and **Try again** needed no change in the look. Seen by the
+  agent in both themes, in the full and the icon toolbar, with the pt-BR texts and a long device name.
+- They were rendered with `slint-viewer --screenshot`, which opens no window, from the real toolbar and
+  menu with sample rows. Not seen in the running app, nor by the maintainer; the images are
+  `scratch/t031-*.png` (not in git). The shadows are not drawn there.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -57,9 +51,7 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T031: the tag, the card and **Try again** are written (T029); what is left is to see them on screen, in
-both themes, and fix the look. It opens the app's window: ask the maintainer first. Then phase 7
-(encoders), from T032.
+Phase 7 (encoders), from T032.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

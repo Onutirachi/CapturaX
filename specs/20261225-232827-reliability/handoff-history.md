@@ -2,6 +2,20 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T030: a recording's or a live's input that fails is tried at 1, 3, 8, 13 s... with no end, whatever
+  the error (in use and blocked too), in place of every 2 s. The tries last until a capture reports
+  `Opened`; then a new failure starts at 1 s again.
+- A removal ends the tries, and the device's return opens it at once (before, a failure other than
+  `Gone` could wait out its 2 s). While the preview opens the same input, or releases it, the try
+  waits; the preview's samples end the tries.
+- Proven by unit tests with simulated time only, as T029: no real service restart was run.
+- T059 (the maintainer's decision): the router tests in `app/src/features/live/router.rs` wait for the
+  second renewal, or for both openings, in place of 250 and 50 ms. With the router's thread 300 ms late,
+  five of the old tests fail and none of the new; 50 of 50 runs passed on Windows with every processor
+  busy. Only tests changed.
+
+Before that:
+
 - T029: a preview side that is `Reset` shows Reconnecting and is tried at 1, 3, 8, 13 s... on the same
   device and in its mode, each side with its own times. In use ends the tries; after 60 s the input or
   the default output fails, and a chosen output gives way to the default. `Removed` ends them at once.

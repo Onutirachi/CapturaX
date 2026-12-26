@@ -149,7 +149,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
   tests of each
 - [x] T030 [US1] `app/src/features/inputs/logic/hub.rs`: a recording's and a live's inputs use
   `Backoff` with no limit in place of the fixed 2 s `RETRY`; adapt its tests to the new times
-- [ ] T031 [US1] The audio tag and card "Reconnecting" with **Try again** in
+- [x] T031 [US1] The audio tag and card "Reconnecting" with **Try again** in
   `app/src/features/preview_audio/ui.rs`, `app/ui/texts.slint` and `capturax.po` (texts of T024)
 
 ## Phase 7: Encoders (plan step 6; US3, P2)
