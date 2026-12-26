@@ -135,7 +135,7 @@ other, except that 5 uses step 4's `Backoff` and its **Reconnecting** texts.
 
 | Risk | Answer |
 |---|---|
-| `mp4mux` writes on without the late video, or the sound's queue fills | Step 3 begins with the test that shows it; the source reports its added wait. If that is not enough, the plan changes before the code. |
+| `mp4mux` writes on without the late video, or the sound's queue fills | Settled by T012: it waits for the late video and loses nothing; no latency to report (research R4). |
 | 100 ms of 4K frames use memory on a busy PC (about 75 MB) | Only during a stall, and the tap has a limit of 32 frames. |
 | The tray on another thread loses an update or stays after exit | Updates go through one queue; dropping the tray waits for its thread; checked with the menu open. |
 | An encoder text not seen before is misread | It counts as passing: one more failed try at worst; the log keeps the text. |

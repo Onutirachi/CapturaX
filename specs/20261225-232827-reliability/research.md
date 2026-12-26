@@ -77,10 +77,14 @@ are on time. What this needs around it:
   (2 to 32 frames). The live keeps 2.
 - **Stop**: Stop marks the end time, waits at most 100 ms for frames captured before it, fills the
   slots up to that time, and only then ends the file.
-- **Muxer**: `mp4mux` is an aggregator and the video now reaches it up to 100 ms later than the sound.
-  Reading `qtmux.c` did not settle whether it can go on without a late video pad. The video `appsrc`
-  of a file therefore reports the added wait as its `min-latency`. **Not proven**: the first
-  implementation step of US2 is a test with held-back video and on-time sound that checks the file.
+- **Muxer**: nothing to change (T012, 2026-12-26). `mp4mux` waits for every track that has not ended
+  and never gives up on a late one: `GstAggregator` uses a deadline only when the element gives
+  `get_next_time`, and `gstqtmux.c` does not (read in GitHub's mirror of `main`; the log of 1.28.8
+  shows no wait with a deadline either). Measured on the product's pipeline in real time, 60 fps,
+  sound on time, frames released in bursts every 100, 400 and 1000 ms, x264 with and without its own
+  latency: every packet that entered the muxer is in the file, same bytes and times, with
+  `min-latency` 0 and 100 ms alike (the 1000 ms case ran only with 100 ms). So the video `appsrc` keeps `min-latency` 0. The limit is the
+  inputs' 1 s queue: with 3 s bursts frames and sound are dropped there, before the muxer.
 
 **Memory**: at 4K60 in NV12 a frame is about 12 MB, so 100 ms is about 75 MB in the worst case, only
 during a stall. At 1080p60 it is about 19 MB.

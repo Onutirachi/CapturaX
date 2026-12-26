@@ -1626,4 +1626,166 @@ mod tests {
         assert!(parts.lock().stopped);
         let _ = parts.pipeline.set_state(gst::State::Null);
     }
+
+    /// A packet's time (ns) and bytes.
+    type Packets = Vec<(u64, Vec<u8>)>;
+
+    /// Records `seconds` of 60 fps video and one sound in real time through the product's pipeline,
+    /// past the feeder: every packet of sound is on time and every frame waits for the next multiple
+    /// of `hold`, so it is late by up to `hold` and they come in bursts. Returns what entered the
+    /// muxer and what the file holds, per track (video, mix, source).
+    fn hold_back_video(hold: Duration, seconds: u64) -> [Vec<Packets>; 2] {
+        const FPS: u64 = 60;
+        const PACKET: u64 = 10_000_000;
+        gst::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late.mp4");
+        let plan = Plan {
+            output: Output::File(path.clone()),
+            tracks: Tracks::Separate,
+            audio_kbps: RECORDING_AUDIO_KBPS,
+            input_size: None,
+            // An encoder that holds no frames, so none of its latency hides the wait.
+            live: true,
+            width: 320,
+            height: 180,
+            fps: FPS as u32,
+            input_format: capture::PixelFormat::Nv12,
+            input_memory: InputMemory::System,
+            input_range: capture::Range::Limited,
+            input_matrix: None,
+            encoder: Encoder {
+                codec: Codec::H264,
+                element: "x264enc",
+                vendor: crate::encoders::Vendor::Software,
+            },
+            bitrate_kbps: 1000,
+            sources: vec![Track {
+                title: "System".into(),
+                volume: 1.0,
+                parts: false,
+            }],
+        };
+        let built = build(&plan, Arc::new(|_| {}), Arc::default()).unwrap();
+        let mux = built
+            .pipeline
+            .iterate_elements()
+            .into_iter()
+            .flatten()
+            .find(|e| e.factory().is_some_and(|f| f.name() == "mp4mux"))
+            .unwrap();
+        let entered: Vec<Arc<Mutex<Packets>>> = mux.sink_pads().iter().map(collect).collect();
+
+        let clock = gst::SystemClock::obtain();
+        built.pipeline.use_clock(Some(&clock));
+        built.pipeline.set_start_time(gst::ClockTime::NONE);
+        built.pipeline.set_base_time(clock.time());
+        let zero = Instant::now();
+        built.pipeline.set_state(gst::State::Playing).unwrap();
+
+        let hold = hold.as_nanos() as u64;
+        let mut arrivals: Vec<(u64, Option<u64>, u64)> = (0..seconds * FPS)
+            .map(|frame| {
+                let pts = frame * 1_000_000_000 / FPS;
+                ((pts / hold + 1) * hold, Some(frame), pts)
+            })
+            .chain((0..seconds * 1_000_000_000 / PACKET).map(|n| (n * PACKET, None, n * PACKET)))
+            .collect();
+        arrivals.sort();
+        for (arrival, frame, pts) in arrivals {
+            std::thread::sleep((zero + Duration::from_nanos(arrival)).saturating_duration_since(Instant::now()));
+            match frame {
+                Some(frame) => {
+                    let mut buffer = gst::Buffer::from_mut_slice(vec![(frame * 4 % 256) as u8; 320 * 180 * 3 / 2]);
+                    let stamped = buffer.get_mut().unwrap();
+                    stamped.set_pts(gst::ClockTime::from_nseconds(pts));
+                    stamped.set_duration(gst::ClockTime::from_nseconds(1_000_000_000 / FPS));
+                    built.video_source.push_buffer(buffer).unwrap();
+                }
+                None => {
+                    let samples: Vec<f32> = (0..960).map(|i| ((pts + i) as f32).sin() * 0.3).collect();
+                    built.audio[0].push(&samples, pts);
+                }
+            }
+        }
+        built.video_source.end_of_stream().unwrap();
+        built.audio[0].end();
+        play_out(&built.pipeline);
+
+        let reader = gst::parse::launch(&format!(
+            "filesrc location=\"{}\" ! qtdemux name=d",
+            path.to_string_lossy().replace('\\', "/")
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let held: Arc<Mutex<Vec<Arc<Mutex<Packets>>>>> = Arc::default();
+        let (weak, tracks) = (reader.downgrade(), held.clone());
+        reader.by_name("d").unwrap().connect_pad_added(move |_, pad| {
+            tracks.lock().unwrap().push(collect(pad));
+            let sink = gst::ElementFactory::make("fakesink")
+                .property("async", false)
+                .build()
+                .unwrap();
+            weak.upgrade().unwrap().add(&sink).unwrap();
+            sink.sync_state_with_parent().unwrap();
+            pad.link(&sink.static_pad("sink").unwrap()).unwrap();
+        });
+        reader.set_state(gst::State::Playing).unwrap();
+        play_out(&reader);
+        let take =
+            |tracks: &[Arc<Mutex<Packets>>]| tracks.iter().map(|t| std::mem::take(&mut *t.lock().unwrap())).collect();
+        let held = held.lock().unwrap();
+        [take(&entered), take(&held)]
+    }
+
+    /// Every buffer that passes `pad` from now on.
+    fn collect(pad: &gst::Pad) -> Arc<Mutex<Packets>> {
+        let packets: Arc<Mutex<Packets>> = Arc::default();
+        let into = packets.clone();
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            if let Some(gst::PadProbeData::Buffer(buffer)) = &info.data {
+                let bytes = buffer.map_readable().unwrap().to_vec();
+                into.lock().unwrap().push((buffer.pts().unwrap().nseconds(), bytes));
+            }
+            gst::PadProbeReturn::Ok
+        });
+        packets
+    }
+
+    /// Waits for `pipeline`'s end of stream and closes it.
+    fn play_out(pipeline: &gst::Pipeline) {
+        let message = pipeline.bus().unwrap().timed_pop_filtered(
+            gst::ClockTime::from_seconds(60),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        pipeline.set_state(gst::State::Null).unwrap();
+        let message = message.expect("the stream ends");
+        assert!(matches!(message.view(), gst::MessageView::Eos(_)), "{message:?}");
+    }
+
+    /// The gate of the late-frame tolerance (reliability research R4): `mp4mux` waits for the late
+    /// video, whatever latency the inputs declare, and writes every frame and all the sound.
+    #[test]
+    fn a_file_keeps_everything_when_the_video_is_late() {
+        let [entered, held] = hold_back_video(Duration::from_millis(100), 2);
+        // 120 frames; 2 s of sound in packets of 1024 samples, in the mix and in the source's track.
+        assert_eq!(entered.iter().map(Vec::len).collect::<Vec<_>>(), [120, 94, 94]);
+        assert_eq!(held.len(), entered.len());
+        for (track, (entered, held)) in entered.iter().zip(&held).enumerate() {
+            assert_eq!(held.len(), entered.len(), "track {track}");
+            for (index, (entered_packet, held_packet)) in entered.iter().zip(held).enumerate() {
+                assert!(
+                    entered_packet.1 == held_packet.1,
+                    "track {track}: packet {index} changed"
+                );
+                // From the track's first packet: x264enc's times start at 1000 h.
+                let (want, got) = (entered_packet.0 - entered[0].0, held_packet.0 - held[0].0);
+                assert!(
+                    want.abs_diff(got) <= 1000,
+                    "track {track}: packet {index} at {got}, not {want} ns"
+                );
+            }
+        }
+    }
 }

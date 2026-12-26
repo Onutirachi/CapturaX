@@ -4,8 +4,8 @@
 
 ## State
 
-Phases 1 to 3 are done (T001 to T011). Tests now: Windows 1519 passed, Linux 1500, none failed; fmt,
-clippy (both systems) and the release build (Windows) are clean.
+Phases 1 to 3 are done (T001 to T011), and phase 4's gate (T012). Tests now: Windows 1520 passed,
+Linux 1501, none failed; fmt, clippy (both systems) and the release build (Windows) are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -13,6 +13,14 @@ clippy (both systems) and the release build (Windows) are clean.
 The number passed never drops.
 
 ## Done in the last session
+
+- T012, the gate, passed: `mp4mux` waits for late video and loses nothing, whatever latency the inputs
+  declare (research R4). T014 (the added `min-latency`) is dropped as not needed.
+- The test, `a_file_keeps_everything_when_the_video_is_late`, is a unit test in
+  `crates/record/src/pipeline.rs`: it pushes past the feeder, which would repeat the late frames
+  today. It failed when the loss was forced (3 s bursts).
+
+Before that:
 
 - T008: `log::log_panics` (`app/src/log.rs`): thread, place, message and backtrace in one log line, then
   the default hook. The log writes to stderr without `eprint!`, whose panic would lock the hook.
@@ -48,13 +56,12 @@ Before that:
 
 ## Open questions
 
-None. Not proven yet, each with its step in the plan: `mp4mux` with late video (step 3), and modern
-standby, which no PC here has (step 10).
+None. Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-Phase 4 (T012 to T017, the recording waits for a late frame). T012 is a gate: if `mp4mux` fails it, the plan changes before the code. For T012 and T017, frames held back
-by different times need more than `Time::Simulated`'s fixed delay: give each push its own arrival.
+T013 (the `Pacer`'s tolerance), then T015 to T017. For T017, frames held back by different times need
+more than `Time::Simulated`'s fixed delay: give each push its own arrival.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows), `r-linux.sh <log>`
 (sends the branch's commits, tests and clippy on the Linux PC), `r-load.sh` (the runs under load).

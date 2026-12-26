@@ -72,16 +72,13 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 **Goal**: a frame up to 100 ms late is in the file at its own time.
 **Independent test**: 60 s at 60 fps with frames held back by up to 90 ms: 0 repeated, 0 lost.
 
-- [ ] T012 [US2] **Gate**: test in `crates/record/tests/pipeline.rs` with held-back video and on-time
-  sound into `mp4mux`, the video `appsrc` reporting 100 ms more `min-latency`: the file keeps every
-  frame and sound sample. If it does not, stop, write why in `research.md` R4 and change the plan
-  before any code
+- [x] T012 [US2] **Gate**: test with held-back video and on-time sound into `mp4mux`: the file keeps
+  every frame and sound sample. Passed; in `crates/record/src/pipeline.rs`, past the feeder (research R4)
 - [ ] T013 [US2] `Pacer` in `crates/record/src/feeder.rs` gets `tolerance`, fixed when made: 100 ms for
   a file, 0 for the live; slot deadline = slot end + learned delay + 1 ms + tolerance. Tests: 90 ms
   late is kept, 150 ms late is repeated once, on-time frames wait for nothing, the live's deadlines
   are today's (FR-008, FR-009)
-- [ ] T014 [US2] The file pipeline in `crates/record/src/pipeline.rs` reports the added `min-latency`
-  proven in T012; the live's does not change
+- [x] T014 [US2] Dropped: the file pipeline needs no added `min-latency` (T012, research R4)
 - [ ] T015 [US2] Tap depth given by the consumer, in place of `TAP_DEPTH` alone
   (`app/src/services/sources.rs`): 2 for the live, 100 ms of frames at the source's rate, 2 to 32, for
   a file; in `app/src/features/device_source/io.rs`, `app/src/features/screen_source/io.rs` and
