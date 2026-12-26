@@ -13,7 +13,7 @@
 
 use std::time::{Duration, Instant};
 
-use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
+use capture::{Device, DeviceError, Failure, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
 use record::pipeline::InputMemory;
 
 use crate::core::{Ctx, Facts, Logic, NoEdit, Note, Out};
@@ -262,7 +262,7 @@ impl DeviceSource {
                     hold.native = playing.native();
                     Some(Change::Plays(Box::new(playing.clone())))
                 }
-                (SessionEvent::Error(error), _) => {
+                (SessionEvent::Error(Failure { error, .. }), _) => {
                     log::warn!("{name}: {device} did not open: {error:?}");
                     Some(Change::Failed)
                 }
@@ -273,7 +273,7 @@ impl DeviceSource {
         let follows = consumer == Consumer::Live || recording;
         match event {
             SessionEvent::Range(range) => Some(Change::Range(*range)),
-            SessionEvent::Error(error) if follows && !hold.missing => {
+            SessionEvent::Error(Failure { error, .. }) if follows && !hold.missing => {
                 log::warn!("{name}: {device} missing: {error:?}; the last frame holds");
                 hold.missing = true;
                 Some(Change::Missing)
@@ -303,7 +303,7 @@ impl DeviceSource {
                 }
             }
         }
-        let signal = event == SessionEvent::Error(capture::DeviceError::NoSignal);
+        let signal = matches!(&event, SessionEvent::Error(failure) if failure.error == DeviceError::NoSignal);
         if let Some(session) = preview {
             outs.push(Out::Tell(Note::PreviewSessionEvent { session, event }));
         }

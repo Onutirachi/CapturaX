@@ -1661,7 +1661,7 @@ mod tests {
 
         // No signal: both hold the last frame, the preview shows it, then the session opens again.
         run.log.clear();
-        let lost = capture::SessionEvent::Error(capture::DeviceError::NoSignal);
+        let lost = capture::SessionEvent::Error(capture::Failure::now(capture::DeviceError::NoSignal, true));
         router.queue(session(lost.clone()));
         router.drain(&mut run, &store);
         assert!(

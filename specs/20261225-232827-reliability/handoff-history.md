@@ -2,6 +2,15 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T017: `sixty_seconds_of_late_frames_are_all_in_the_file` (`crates/record/tests/pipeline.rs`): 3600
+  frames, 0 repeated, 0 lost, read back from the file. `push_arriving` gives a frame its own arrival on
+  simulated time.
+- One frame in 30 is held back, the others are on time. With every frame late the test also passed
+  without the tolerance, as the feeder learns a constant delay; as it is, without the tolerance it
+  gives 7 repeated and 7 lost.
+
+Before that:
+
 - T016: Stop marks the end; the feeder ends the file by itself, at the first of: a frame captured
   after Stop, the slot of Stop's moment sent, or 100 ms. It never blocks. A live does not wait.
 - The app let the video source go before the end of stream, so no late frame could come. Now

@@ -1,7 +1,7 @@
 use std::time::SystemTime;
 
 use capture::mode::Format;
-use capture::{DeviceError, Matrix, PixelFormat};
+use capture::{DeviceError, Failure, Matrix, PixelFormat};
 
 use super::*;
 use crate::core::Os;
@@ -412,7 +412,7 @@ fn try_again_and_a_notice_s_open_reach_the_machine() {
     let mut run = Run::listed(vec![card(), webcam()]);
     let outs = run.handle(Event::Session {
         session: 1,
-        event: SessionEvent::Error(DeviceError::InUse),
+        event: SessionEvent::Error(Failure::now(DeviceError::InUse, true)),
     });
     assert!(has(&outs, &Command::Close));
     // The running monitor may still list a device that left: one re-read.
@@ -475,7 +475,7 @@ fn a_gap_on_the_wall_clock_is_a_sleep_and_the_device_opens_again() {
     woken.handle_at(Event::Tick, SECOND);
     let error = |session| Event::Session {
         session,
-        event: SessionEvent::Error(DeviceError::InUse),
+        event: SessionEvent::Error(Failure::now(DeviceError::InUse, true)),
     };
     woken.handle_at(error(2), 2 * SECOND);
     assert_eq!(woken.facts().preview.state(), PreviewState::Disconnected("card".into()));
@@ -538,7 +538,7 @@ fn camera_access_back_starts_the_monitor_again_or_reopens_the_blocked_device() {
     run.camera = Access::Denied;
     run.handle(Event::Session {
         session: 1,
-        event: SessionEvent::Error(DeviceError::Blocked { node: None }),
+        event: SessionEvent::Error(Failure::now(DeviceError::Blocked { node: None }, true)),
     });
     run.handle(Event::Relisted {
         devices: vec![card()],

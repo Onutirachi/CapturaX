@@ -8,9 +8,11 @@
 //! `gst_device_provider_factory_get` and `gst_device_monitor_remove_provider` in GStreamer core).
 //! Every read of the list goes through the running monitor ([`listed_now`]).
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use gst::prelude::*;
 
@@ -20,6 +22,45 @@ use crate::mode;
 
 /// The running monitor, for [`listed_now`].
 static RUNNING: Mutex<Option<gst::DeviceMonitor>> = Mutex::new(None);
+
+/// The devices the system reported removed and not added since.
+pub(crate) static DEPARTED: Departed = Departed::new();
+
+/// Which devices left, for a session's error to wait for (reliability FR-006, research R2).
+pub(crate) struct Departed {
+    ids: Mutex<BTreeSet<String>>,
+    changed: Condvar,
+}
+
+impl Departed {
+    const fn new() -> Self {
+        Self {
+            ids: Mutex::new(BTreeSet::new()),
+            changed: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn removed(&self, id: &str) {
+        let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        ids.insert(id.to_string());
+        self.changed.notify_all();
+    }
+
+    fn added(&self, id: &str) {
+        self.ids.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+    }
+
+    /// Waits until the device `id` is reported removed, `limit` at most; at once when it already
+    /// was. Returns whether it was.
+    pub(crate) fn wait(&self, id: &str, limit: Duration) -> bool {
+        let ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        let (ids, _) = self
+            .changed
+            .wait_timeout_while(ids, limit, |ids| !ids.contains(id))
+            .unwrap_or_else(PoisonError::into_inner);
+        ids.contains(id)
+    }
+}
 
 /// What the monitor reports.
 #[derive(Debug, Clone, PartialEq)]
@@ -140,6 +181,7 @@ fn run(
                 let Some(device) = describe(&added.device()) else {
                     continue;
                 };
+                DEPARTED.added(&device.id);
                 let Ok(mut known) = known.lock() else { continue };
                 if device::find(&device.id, &known).is_some() {
                     // Windows re-probes every device on each arrival.
@@ -161,6 +203,8 @@ fn run(
                 let Some(id) = device::identity(&device::properties(&gone)) else {
                     continue;
                 };
+                // Before `known`, which a re-read may already have without it.
+                DEPARTED.removed(&id);
                 let Ok(mut known) = known.lock() else { continue };
                 let before = known.len();
                 known.retain(|d| d.id != id);
@@ -232,4 +276,57 @@ fn describe(gst_device: &gst::Device) -> Option<Device> {
         signal: None,
         gst: Some(gst_device.clone()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn a_removal_before_the_wait_ends_it_at_once() {
+        let departed = Departed::new();
+        departed.removed("card");
+        let started = Instant::now();
+        assert!(departed.wait("card", LONG));
+        assert!(started.elapsed() < LONG / 2);
+    }
+
+    #[test]
+    fn a_removal_during_the_wait_ends_it() {
+        let departed = Departed::new();
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                departed.removed("webcam");
+                departed.removed("card");
+            });
+            assert!(departed.wait("card", LONG));
+        });
+        assert!(started.elapsed() < LONG / 2);
+    }
+
+    #[test]
+    fn a_removal_after_the_wait_is_kept_for_the_next() {
+        let departed = Departed::new();
+        let limit = Duration::from_millis(50);
+        let started = Instant::now();
+        departed.removed("webcam");
+        assert!(!departed.wait("card", limit), "another device's does not count");
+        assert!(started.elapsed() >= limit);
+        departed.removed("card");
+        assert!(departed.wait("card", Duration::ZERO));
+    }
+
+    #[test]
+    fn a_device_that_came_back_is_not_departed() {
+        let departed = Departed::new();
+        departed.removed("card");
+        departed.added("card");
+        assert!(!departed.wait("card", Duration::ZERO));
+    }
 }

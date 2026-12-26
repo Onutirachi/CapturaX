@@ -14,6 +14,7 @@ use crate::analysis::{self, RangeChoice, RangeDetector};
 use crate::device::Device;
 use crate::frame::{self, Frame, Matrix, PixelFormat, Plane, PlanePool, Range};
 use crate::mode::{Format, Mode};
+use crate::monitor::{self, DEPARTED};
 use crate::tap::{Tap, Taps};
 
 /// Why a device cannot play (research R6).
@@ -92,10 +93,10 @@ impl ErrorCode {
     }
 }
 
-/// How long an error after Playing was asked for waits on Windows before the device list is read:
-/// the list still has an unplugged device for a moment after its error, which read as Failed before
-/// Disconnected (T044, research R6).
-const LISTED_AFTER: Duration = Duration::from_secs(1);
+/// The longest an error after Playing was asked for waits on Windows for the device's removal: the
+/// system reports an unplugged device a moment after its error, which read as Failed before
+/// Disconnected (T044, research R6; reliability FR-006).
+const REMOVED_WITHIN: Duration = Duration::from_secs(1);
 
 /// No frame this long after Playing → [`DeviceError::NoSignal`].
 pub const NO_SIGNAL_AFTER: Duration = Duration::from_secs(5);
@@ -159,6 +160,28 @@ fn node_in(text: &str) -> Option<String> {
     (node.len() > "/dev/".len()).then(|| node.to_string())
 }
 
+/// A session's end, as [`SessionEvent::Error`] reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub error: DeviceError,
+    /// When the device failed; the report may come later (the wait for its removal).
+    pub at: Instant,
+    /// Whether the session had delivered a frame by then: only such a device is tried again
+    /// (reliability FR-001, FR-005).
+    pub played: bool,
+}
+
+impl Failure {
+    /// A failure at this moment.
+    pub fn now(error: DeviceError, played: bool) -> Self {
+        Self {
+            error,
+            at: Instant::now(),
+            played,
+        }
+    }
+}
+
 /// What a session reports, on a GStreamer thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
@@ -171,7 +194,7 @@ pub enum SessionEvent {
     FirstFrame,
     /// The range in use changed.
     Range(Range),
-    Error(DeviceError),
+    Error(Failure),
 }
 
 type FrameSink = dyn Fn(Frame) + Send + Sync;
@@ -214,10 +237,15 @@ impl Shared {
     }
 
     /// Reports one error per session: the first one is what went wrong.
-    fn fail(&self, error: DeviceError) {
+    fn fail(&self, failure: Failure) {
         if !self.errored.swap(true, Ordering::SeqCst) {
-            self.event(SessionEvent::Error(error));
+            self.event(SessionEvent::Error(failure));
         }
+    }
+
+    /// [`Shared::fail`] with a failure at this moment.
+    fn fail_now(&self, error: DeviceError) {
+        self.fail(Failure::now(error, self.first_frame.load(Ordering::SeqCst)));
     }
 }
 
@@ -283,7 +311,7 @@ impl Session {
             }),
             None => this
                 .shared
-                .fail(DeviceError::Failed(format!("{} has no GStreamer device", device.name))),
+                .fail_now(DeviceError::Failed(format!("{} has no GStreamer device", device.name))),
         }
         log::info!(
             "session {session}: opening {} ({}) in {} {}",
@@ -363,7 +391,7 @@ impl Session {
                     Ok(pipeline) => pipeline,
                     Err(text) => {
                         log::error!("session {}: {text}", shared.session);
-                        shared.fail(DeviceError::Failed(text));
+                        shared.fail_now(DeviceError::Failed(text));
                         return;
                     }
                 };
@@ -376,10 +404,10 @@ impl Session {
                 }
                 if let Err(err) = pipeline.set_state(gst::State::Playing) {
                     log::error!("session {}: cannot play: {err}", shared.session);
-                    // The bus error, posted before this returns, is being mapped (on Windows a
-                    // second later, after reading camera access and the list): it decides.
+                    // The bus error, posted before this returns, is being mapped (on Windows up
+                    // to a second later, after the wait for the removal): it decides.
                     if !shared.mapping.load(Ordering::SeqCst) {
-                        shared.fail(DeviceError::Failed(err.to_string()));
+                        shared.fail_now(DeviceError::Failed(err.to_string()));
                     }
                 }
                 if shared.closed.load(Ordering::SeqCst) {
@@ -395,7 +423,7 @@ impl Session {
             });
         if let Err(err) = spawned {
             self.shared
-                .fail(DeviceError::Failed(format!("cannot start a thread: {err}")));
+                .fail_now(DeviceError::Failed(format!("cannot start a thread: {err}")));
         }
     }
 
@@ -647,7 +675,7 @@ fn wait_for_signal(shared: &Shared) {
             shared.session,
             NO_SIGNAL_AFTER.as_secs()
         );
-        shared.fail(DeviceError::NoSignal);
+        shared.fail_now(DeviceError::NoSignal);
         return;
     }
     let ended = || shared.closed.load(Ordering::SeqCst) || shared.errored.load(Ordering::SeqCst);
@@ -661,7 +689,7 @@ fn wait_for_signal(shared: &Shared) {
                 shared.session,
                 now.saturating_sub(last).as_secs_f64()
             );
-            shared.fail(DeviceError::NoSignal);
+            shared.fail_now(DeviceError::NoSignal);
             return;
         }
     }
@@ -670,6 +698,12 @@ fn wait_for_signal(shared: &Shared) {
 /// Whether the last frame, `last` after the session opened, is [`STALL_AFTER`] old at `now`.
 fn stalled(now: Duration, last: Duration) -> bool {
     now.saturating_sub(last) >= STALL_AFTER
+}
+
+/// Whether the failed device `id` is still there: a removal reported by then, or within the `wait`,
+/// wins over what `listed` says. No device of its own (the test video) counts as there.
+fn still_listed(id: Option<&str>, wait: bool, listed: impl FnOnce(&str) -> bool) -> bool {
+    id.is_none_or(|id| !(wait && DEPARTED.wait(id, REMOVED_WITHIN)) && listed(id))
 }
 
 /// Logs every error and warning with its debug text; the first error ends the session, mapped
@@ -698,23 +732,23 @@ fn on_message(shared: &Arc<Shared>, message: &gst::Message) {
                 .map(|at| at.elapsed());
             let code = ErrorCode::of(&err.error());
             let message = err.error().to_string();
-            // On Windows a device asked to play may be leaving: the list is read once it caught
-            // up, on a thread of its own (a close meanwhile must not wait for it).
+            // The tries count from here, not from the end of the wait (reliability research R2).
+            let at = Instant::now();
+            let played = shared.first_frame.load(Ordering::SeqCst);
+            // On Windows a device asked to play may be leaving: its removal is waited for, on a
+            // thread of its own (a close meanwhile must not wait for it).
             let wait = shared.context.windows && since_playing.is_some();
             let shared = Arc::clone(shared);
             let decide = move || {
-                if wait {
-                    std::thread::sleep(LISTED_AFTER);
-                    if shared.closed.load(Ordering::SeqCst) {
-                        return;
-                    }
+                // Read again from the providers: the monitor's own list may lag the device leaving.
+                let still_listed = still_listed(shared.device_id.as_deref(), wait, |id| {
+                    // A close during the wait needs no list.
+                    !shared.closed.load(Ordering::SeqCst) && monitor::listed_now().iter().any(|device| device.id == id)
+                });
+                if wait && shared.closed.load(Ordering::SeqCst) {
+                    return;
                 }
                 let access = (shared.context.access)();
-                // Read again from the providers: the monitor's own list may lag the device leaving.
-                let still_listed = shared
-                    .device_id
-                    .as_ref()
-                    .is_none_or(|id| crate::monitor::listed_now().iter().any(|device| &device.id == id));
                 let error = map_error(
                     shared.context.windows,
                     code,
@@ -733,7 +767,7 @@ fn on_message(shared: &Arc<Shared>, message: &gst::Message) {
                     "session {}: mapped to {error:?} (since playing {since_playing:?}, listed {still_listed}, access {access:?})",
                     shared.session
                 );
-                shared.fail(error);
+                shared.fail(Failure { error, at, played });
             };
             if !wait {
                 decide();
@@ -989,6 +1023,8 @@ fn range_of(info: &gst_video::VideoInfo) -> Option<Range> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
 
     fn windows(code: ErrorCode, listed: bool, access: Access, used: bool) -> DeviceError {
@@ -1168,5 +1204,98 @@ mod tests {
             of(gst::glib::Error::new(gst::ResourceError::Write, "x")),
             ErrorCode::Other
         );
+    }
+
+    /// A Windows session of the device `id`, asked to play, and what it reports.
+    fn asked_to_play(id: &str, played: bool) -> (Session, mpsc::Receiver<SessionEvent>) {
+        gst::init().expect("GStreamer");
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let context = ErrorContext {
+            windows: true,
+            ..ErrorContext::none()
+        };
+        let session = Session::new(
+            RangeChoice::Auto,
+            1,
+            Some(id.to_string()),
+            context,
+            Box::new(|_| {}),
+            Box::new(move |event| {
+                let _ = tx.lock().unwrap().send(event);
+            }),
+        );
+        *session.shared.play_requested.lock().unwrap() = Some(Instant::now());
+        session.shared.first_frame.store(played, Ordering::SeqCst);
+        (session, rx)
+    }
+
+    fn device_fails(session: &Session) {
+        let message = gst::message::Error::new(gst::StreamError::Failed, "Internal data stream error.");
+        on_message(&session.shared, &message);
+    }
+
+    fn failure(rx: &mpsc::Receiver<SessionEvent>) -> Failure {
+        match rx.recv_timeout(Duration::from_secs(20)).expect("an error") {
+            SessionEvent::Error(failure) => failure,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failure_tells_its_own_moment_and_whether_it_played() {
+        for played in [true, false] {
+            // Never reported removed: the whole wait, then the list, which does not have it.
+            let (session, rx) = asked_to_play("never-removed", played);
+            let before = Instant::now();
+            device_fails(&session);
+            let after = Instant::now();
+            // A frame still on its way does not change what had come by the failure.
+            session.shared.first_frame.store(true, Ordering::SeqCst);
+            let failure = failure(&rx);
+            assert!(before.elapsed() >= REMOVED_WITHIN);
+            assert!(failure.at >= before && failure.at <= after, "not the report's moment");
+            assert_eq!((failure.error, failure.played), (DeviceError::Gone, played));
+        }
+    }
+
+    #[test]
+    fn a_removal_before_or_during_the_wait_is_gone() {
+        DEPARTED.removed("removed-before");
+        let (session, rx) = asked_to_play("removed-before", true);
+        device_fails(&session);
+        assert_eq!(failure(&rx).error, DeviceError::Gone);
+
+        let (session, rx) = asked_to_play("removed-during", true);
+        device_fails(&session);
+        DEPARTED.removed("removed-during");
+        assert_eq!(failure(&rx).error, DeviceError::Gone);
+    }
+
+    #[test]
+    fn a_reported_removal_wins_over_a_list_that_still_has_the_device() {
+        DEPARTED.removed("still-listed-before");
+        assert!(!still_listed(Some("still-listed-before"), true, |_| true));
+
+        let removal = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            DEPARTED.removed("still-listed-during");
+        });
+        assert!(!still_listed(Some("still-listed-during"), true, |_| true));
+        removal.join().unwrap();
+
+        // With no removal reported, the list decides.
+        assert!(still_listed(Some("still-listed"), true, |_| true));
+        assert!(!still_listed(Some("not-listed"), false, |_| false));
+        assert!(still_listed(None, true, |_| false));
+    }
+
+    #[test]
+    fn a_close_during_the_wait_reports_nothing() {
+        let (session, rx) = asked_to_play("closed", true);
+        device_fails(&session);
+        session.close();
+        DEPARTED.removed("closed");
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
     }
 }

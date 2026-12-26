@@ -4,8 +4,8 @@
 
 ## State
 
-Phases 1 to 4 are done (T001 to T017; T014 was dropped). Tests now: Windows 1533
-passed, Linux 1514, none failed; fmt, clippy (both systems) and the release build (Windows) are clean.
+Phases 1 to 4 are done (T001 to T017; T014 was dropped), and T018 and T019 of phase 5. Tests now: Windows 1547
+passed, Linux 1528, none failed; fmt and clippy (both systems) are clean; release build: see Next step.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -14,12 +14,13 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T017: `sixty_seconds_of_late_frames_are_all_in_the_file` (`crates/record/tests/pipeline.rs`): 3600
-  frames, 0 repeated, 0 lost, read back from the file. `push_arriving` gives a frame its own arrival on
-  simulated time.
-- One frame in 30 is held back, the others are on time. With every frame late the test also passed
-  without the tolerance, as the feeder learns a constant delay; as it is, without the tolerance it
-  gives 7 repeated and 7 lost.
+- T018: `Backoff` (`app/src/core/backoff.rs`): the owner asks `next_try` and `gives_up_at` for its
+  timer, then calls `start_due` or `try_again`, and `try_failed` when a try ends. Steps count from the
+  start of the try before; one that takes longer than its step is followed at once. Nothing uses it yet: an
+  `expect(dead_code)` in `core/mod.rs` makes clippy fail until T021 removes it.
+- T019: `SessionEvent::Error` carries `Failure { error, at, played }`; T021 starts a record only when
+  `played`, from `at`. The monitor keeps the devices reported removed (`monitor::DEPARTED`), and the
+  Windows error thread waits for that, 1 s at most, then reads the list as before.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -40,9 +41,12 @@ None. Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T018 and T019 (they can go side by side), which start phase 5, the MVP: a lost device comes back. Read
+T020 (`Hub`: reopen a device only if it is still lost, with all its taps), then T021 and T022. Read
 [contracts/reconnection.md](contracts/reconnection.md) and "Reconnection" in
 [data-model.md](data-model.md) first.
+
+The release build on Windows was not run after T019: the maintainer's `capturax.exe` had a live with a
+viewer. Run it with T020.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

@@ -299,15 +299,15 @@ fn no_frame_within_five_seconds_is_no_signal() {
     let session = Session::test_without_frames(3, move |event| {
         let _ = tx.lock().unwrap().send(event);
     });
-    let error = loop {
+    let failure = loop {
         match rx.recv_timeout(Duration::from_secs(10)).expect("an error within 10 s") {
-            SessionEvent::Error(error) => break error,
+            SessionEvent::Error(failure) => break failure,
             SessionEvent::FirstFrame => panic!("num-buffers=0 gave a frame"),
             _ => {}
         }
     };
     let waited = started.elapsed();
-    assert_eq!(error, DeviceError::NoSignal);
+    assert_eq!((failure.error, failure.played), (DeviceError::NoSignal, false));
     assert!(waited >= Duration::from_secs(5), "after {waited:?}");
     assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "one error only");
     session.close();
@@ -324,15 +324,15 @@ fn frames_that_stop_are_no_signal_after_three_seconds() {
         let _ = tx.lock().unwrap().send((Instant::now(), event));
     });
     let mut first = None;
-    let (at, error) = loop {
+    let (at, failure) = loop {
         match rx.recv_timeout(Duration::from_secs(10)).expect("an error within 10 s") {
             (at, SessionEvent::FirstFrame) => first = Some(at),
-            (at, SessionEvent::Error(error)) => break (at, error),
+            (at, SessionEvent::Error(failure)) => break (at, failure),
             _ => {}
         }
     };
     let first = first.expect("frames before the stall");
-    assert_eq!(error, DeviceError::NoSignal);
+    assert_eq!((failure.error, failure.played), (DeviceError::NoSignal, true));
     // 15 frames at 30 fps end about 0.5 s after the first; the stall is 3 s later.
     let waited = at - first;
     assert!(waited >= Duration::from_secs(3), "after {waited:?}");

@@ -94,11 +94,11 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 **Goal**: a device that breaks while listed returns by itself to the preview, a recording and a live.
 **Independent test**: SC-001 with a simulated device and simulated time.
 
-- [ ] T018 [P] [US1] `app/src/core/backoff.rs`: pure `Backoff` (`failed_at`, `tries`, `limit`): 1 s
+- [x] T018 [P] [US1] `app/src/core/backoff.rs`: pure `Backoff` (`failed_at`, `tries`, `limit`): 1 s
   after the failure, 2 s after the last try, then every 5 s, never before the last try ended; limit
   60 s for the preview, none for a recording or a live; **Try again** makes the next try now and does
   not move the limit (FR-001, FR-002); tests of reconnection rules 2 and 8
-- [ ] T019 [P] [US1] `crates/capture/src/{session,monitor}.rs`: the error thread waits for the
+- [x] T019 [P] [US1] `crates/capture/src/{session,monitor}.rs`: the error thread waits for the
   device's `Removed` instead of sleeping, 1 s at most (FR-006); the error carries the moment of the
   failure and whether a first frame had come; tests with `Removed` before, during and after the wait
 - [ ] T020 [US1] `Hub` in `app/src/services/sources.rs`: reopen a device only if it is still lost, with

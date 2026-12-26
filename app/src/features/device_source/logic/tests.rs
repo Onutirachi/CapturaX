@@ -1,6 +1,6 @@
 use std::time::{Instant, SystemTime};
 
-use capture::{DeviceError, Matrix, PixelFormat};
+use capture::{Matrix, PixelFormat};
 
 use super::*;
 use crate::core::Os;
@@ -193,7 +193,7 @@ fn a_device_that_fails_or_does_not_play_in_time_is_refused_recording_first() {
     let mut run = Run::new();
     run.hold(Consumer::Live, false);
     run.hold(Consumer::Recording, false);
-    let error = SessionEvent::Error(DeviceError::InUse);
+    let error = SessionEvent::Error(Failure::now(DeviceError::InUse, true));
     assert_eq!(
         run.session(error, false, false),
         [
@@ -270,7 +270,7 @@ fn the_range_in_use_reaches_the_consumer_once_it_plays() {
 fn the_live_follows_a_missing_device_and_its_return() {
     let mut run = Run::new();
     run.hold(Consumer::Live, true);
-    let lost = SessionEvent::Error(DeviceError::Gone);
+    let lost = SessionEvent::Error(Failure::now(DeviceError::Gone, true));
     assert_eq!(
         run.session(lost.clone(), true, false),
         [changed(Consumer::Live, Change::Missing)]
@@ -289,7 +289,7 @@ fn the_live_follows_a_missing_device_and_its_return() {
 fn the_recording_follows_a_missing_device_only_while_it_records() {
     let mut run = Run::new();
     run.hold(Consumer::Recording, true);
-    let lost = SessionEvent::Error(DeviceError::Gone);
+    let lost = SessionEvent::Error(Failure::now(DeviceError::Gone, true));
     assert!(run.session(lost.clone(), true, false).is_empty());
     assert_eq!(
         run.session(lost, true, true),
@@ -308,7 +308,7 @@ fn preparing_again_forgets_a_missing_device_for_the_live_only() {
     let mut run = Run::new();
     run.hold(Consumer::Recording, true);
     run.hold(Consumer::Live, true);
-    run.session(SessionEvent::Error(DeviceError::Gone), true, true);
+    run.session(SessionEvent::Error(Failure::now(DeviceError::Gone, true)), true, true);
     run.hold(Consumer::Recording, true);
     run.hold(Consumer::Live, true);
     assert!(run.held(Consumer::Recording).is_some_and(|held| held.missing));
@@ -321,7 +321,7 @@ fn a_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the
     let mut run = Run::new();
     run.hold(Consumer::Recording, true);
     run.hold(Consumer::Live, true);
-    let event = SessionEvent::Error(DeviceError::NoSignal);
+    let event = SessionEvent::Error(Failure::now(DeviceError::NoSignal, true));
     let outs = run.handle(Event::Session {
         device: Some(CARD.into()),
         event: event.clone(),
@@ -361,7 +361,7 @@ fn a_session_no_one_holds_reaches_only_the_preview() {
     // A closed session: no device; No signal is not retried without one.
     let outs = run.handle(Event::Session {
         device: None,
-        event: SessionEvent::Error(DeviceError::NoSignal),
+        event: SessionEvent::Error(Failure::now(DeviceError::NoSignal, true)),
         playing: None,
         recording: true,
         preview: None,

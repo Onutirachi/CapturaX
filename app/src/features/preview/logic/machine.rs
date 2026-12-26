@@ -3,7 +3,7 @@
 //! camera access read for the event go in, commands come out. No GStreamer call, no settings write.
 
 use capture::mode::{self, ModeChoice, Tags};
-use capture::session::{DeviceError, SessionEvent};
+use capture::session::{DeviceError, Failure, SessionEvent};
 use capture::{Access, Device, Matrix, Mode, MonitorEvent, PixelFormat, Range, RangeChoice};
 use settings::{ColorRange, Settings};
 
@@ -1115,7 +1115,7 @@ impl Machine {
                     }
                 }
             }
-            SessionEvent::Error(error) => {
+            SessionEvent::Error(Failure { error, .. }) => {
                 let id = open.device.clone();
                 log::warn!("preview: session {session} on {id} failed: {error:?}");
                 self.again = Some(Again::of(open));
@@ -1708,7 +1708,7 @@ mod tests {
         let out = p.handle(
             Event::Session {
                 session,
-                event: SessionEvent::Error(DeviceError::Failed("boom".into())),
+                event: SessionEvent::Error(Failure::now(DeviceError::Failed("boom".into()), true)),
             },
             &settings,
         );
@@ -1726,7 +1726,7 @@ mod tests {
     fn error(session: u64, error: DeviceError) -> Event {
         Event::Session {
             session,
-            event: SessionEvent::Error(error),
+            event: SessionEvent::Error(Failure::now(error, true)),
         }
     }
 
@@ -2217,7 +2217,7 @@ mod tests {
         let out = p.handle(
             Event::Session {
                 session: first,
-                event: SessionEvent::Error(DeviceError::Gone),
+                event: SessionEvent::Error(Failure::now(DeviceError::Gone, true)),
             },
             &settings,
         );

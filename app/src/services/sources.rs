@@ -352,9 +352,9 @@ impl<B: Backend> Hub<B> {
             SessionEvent::Playing { format, matrix } => entry.seen.playing = Some((*format, *matrix)),
             SessionEvent::FirstFrame => entry.seen.first_frame = true,
             SessionEvent::Range(range) => entry.seen.range = Some(*range),
-            SessionEvent::Error(error) => {
+            SessionEvent::Error(failure) => {
                 entry.lost = true;
-                entry.signal = *error == capture::DeviceError::NoSignal;
+                entry.signal = failure.error == capture::DeviceError::NoSignal;
             }
         }
         Some(device)
@@ -649,7 +649,10 @@ mod tests {
         hub.set_viewed("card", true);
         assert!(take(&log).is_empty());
         // Reopened when the device comes back: still viewed, so it presents.
-        hub.event(1, &SessionEvent::Error(capture::DeviceError::Gone));
+        hub.event(
+            1,
+            &SessionEvent::Error(capture::Failure::now(capture::DeviceError::Gone, true)),
+        );
         assert_eq!(hub.added(&card()), Some(2));
         assert!(!take(&log).contains(&Call::Presenting(2, false)));
         // The preview joining and leaving leaves it presenting while viewed.
@@ -680,7 +683,10 @@ mod tests {
             (mode.height, format, range),
             (1080, (PixelFormat::Nv12, Matrix::Bt709), Range::Full)
         );
-        hub.event(number, &SessionEvent::Error(capture::DeviceError::Gone));
+        hub.event(
+            number,
+            &SessionEvent::Error(capture::Failure::now(capture::DeviceError::Gone, true)),
+        );
         assert!(hub.playing("card").is_none());
         // Reopened, it plays again once it reports.
         let number = hub.added(&card()).unwrap();
@@ -746,7 +752,10 @@ mod tests {
         hub.event(1, &SessionEvent::FirstFrame);
         // Not lost: nothing to do.
         assert_eq!(hub.added(&card()), None);
-        hub.event(1, &SessionEvent::Error(capture::DeviceError::Gone));
+        hub.event(
+            1,
+            &SessionEvent::Error(capture::Failure::now(capture::DeviceError::Gone, true)),
+        );
         // The preview closes on its error.
         hub.release("card", Preview);
         take(&log);
@@ -783,12 +792,18 @@ mod tests {
         hub.tap("card", Recording, 9);
         hub.event(1, &SessionEvent::FirstFrame);
         // Another error waits for the device to be listed again.
-        hub.event(1, &SessionEvent::Error(capture::DeviceError::Failed("x".into())));
+        hub.event(
+            1,
+            &SessionEvent::Error(capture::Failure::now(capture::DeviceError::Failed("x".into()), true)),
+        );
         take(&log);
         assert_eq!(hub.retry_signal("card"), None);
         assert!(take(&log).is_empty());
         // No signal opens again at once, with the tap.
-        hub.event(1, &SessionEvent::Error(capture::DeviceError::NoSignal));
+        hub.event(
+            1,
+            &SessionEvent::Error(capture::Failure::now(capture::DeviceError::NoSignal, true)),
+        );
         assert_eq!(hub.retry_signal("card"), Some(2));
         assert_eq!(
             take(&log),
@@ -806,7 +821,10 @@ mod tests {
         );
         // Not lost any more: nothing to retry; its own No signal retries again.
         assert_eq!(hub.retry_signal("card"), None);
-        hub.event(2, &SessionEvent::Error(capture::DeviceError::NoSignal));
+        hub.event(
+            2,
+            &SessionEvent::Error(capture::Failure::now(capture::DeviceError::NoSignal, true)),
+        );
         assert_eq!(hub.retry_signal("card"), Some(3));
         assert_eq!(hub.retry_signal("other"), None);
     }
@@ -817,7 +835,10 @@ mod tests {
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
         hub.event(1, &SessionEvent::FirstFrame);
-        hub.event(1, &SessionEvent::Error(capture::DeviceError::NoSignal));
+        hub.event(
+            1,
+            &SessionEvent::Error(capture::Failure::now(capture::DeviceError::NoSignal, true)),
+        );
         hub.release("card", Preview);
         take(&log);
         // The preview opens it again: a new session that presents.
@@ -871,7 +892,10 @@ mod tests {
         assert_eq!(hub.tap_dropped("card", Live), 3);
 
         // Lost and back: both taps on the new session, not presenting without the preview.
-        hub.event(1, &SessionEvent::Error(capture::DeviceError::Gone));
+        hub.event(
+            1,
+            &SessionEvent::Error(capture::Failure::now(capture::DeviceError::Gone, true)),
+        );
         hub.release("card", Preview);
         take(&log);
         assert_eq!(hub.added(&card()), Some(2));
