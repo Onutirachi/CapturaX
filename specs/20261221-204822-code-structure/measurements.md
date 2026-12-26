@@ -358,3 +358,131 @@ within a few frames, and `ready_ms` within 0.1 ms of `main`'s two runs.
   in b2; read as the first run of a new binary on this PC, not proven.
 - The live's repeated frames and the viewer's bytes follow what the AOC screen showed (a still screen
   gives no new frame), not the build: m2 and b2, mostly still, are at about 286 of 300 per 5 s.
+
+### Regression pass, agent part (T052, §4)
+
+2026-12-25, `main` (`8a2fa9d`) and the branch (`b21ab80`; the later commits are docs) from
+`target\sbs\`, each with its own `capturax.toml` from `target\t051\base.toml`, the card with the PS5
+as the device. Every step ran on both builds with the same script (Python driving Win32: mouse,
+keys, window, screenshots compared pixel by pixel). Scripts and logs: `target\t052\` (`lib.py`,
+`go.sh`, `out\*.log`); the screenshots, recordings and sound files were deleted after the analysis,
+since they showed the maintainer's desktop.
+
+Result: **pass**. No step behaves differently from `main`; "same" below means the same on both
+builds. What was not done is listed under each spec.
+
+#### Command line
+
+`--list-devices` and `--help`: same, apart from the log's times.
+
+#### App shell ("Manual acceptance")
+
+| # | Result (same on both) |
+|---|---|
+| 1 | Window in 1.1 to 1.2 s (one start at 1.69 s) |
+| 2 | Move, double click to maximize and restore, drag from maximized; each edge and corner stops at 640 × 360 |
+| 3, 4 | F11, the dock's button, Esc (menu, then fullscreen, then nothing); the controls hide and return |
+| 5, 7 | 640 × 360, 799 × 519, 800 × 520; English and Portuguese; light, dark, Automatic following the system |
+| 6 | Win+Left snaps to 960 × 1022 and Win+Right comes back; F11 twice from the snap; drag to the left edge |
+| 8, 12 | Start in fullscreen kept after a restart; `--windowed`, `--fullscreen` |
+| 9, 10, 11 | Copied folder uses its settings; read-only folder: notice, settings in `%APPDATA%\capturax`, kept after a restart; damaged settings: notice and the `.damaged-*` copy |
+| 13, 15 | Close to the tray; a second start shows the window, hidden or covered, and ends with code 0 in 0.1 s |
+| 14 | The Run entry is `"…\capturax.exe" --autostart`; started from that line: tray only with the tray on, the window with it off; the entry removed: the panel reads off |
+| 18 | 16 Tab stops |
+
+The 41 screenshots differ only in the desktop behind the window's 1 px edge, one tab's hover fade
+and the live picture. Not done: 16 (150 %, two scales), 17 (a monitor removed), the sign-out of 14.
+
+#### Device preview ("First checks", "Manual acceptance")
+
+| Step | Result (same on both unless figures are given) |
+|---|---|
+| Start | No `[preview]` table: 1920x1080@60 NV12, `full(auto)`; first frame 488 to 489 ms |
+| Range, mode | Limited and Auto; 720p60 and back, first frame 447 to 514 ms |
+| Card and C920, 12 switches, two runs | 13 of 13 sessions play. The card closes in 18 to 31 ms; the C920 in 303 to 335 ms on `main` and 361 to 389 ms on the branch in the first run, 312 to 334 and 321 to 340 in the second, with the order of the builds reversed |
+| Latency bubble | Total kept after a restart |
+| Presentation | `mailbox` → `fifo-follow` (`rep` > 0) → `mailbox`, no reopening |
+| In use | The card held by `gst-launch-1.0`: "Em uso"; released, Tentar novamente plays |
+| Minimize, tray | Frames continue after minimize; in the tray the device is released, shown again it plays in 479 to 487 ms |
+| Microphone access off in Windows | No change while playing; at start the "Bloqueado" tag; back on, it plays |
+
+- A log line that reads differently, not a slower switch: "first frame N ms after the choice" for
+  the card after the C920 is 807 to 869 ms on the branch and 485 to 513 ms on `main`. The branch
+  counts from the choice; `main` counted from after the C920 had closed (its 303 to 335 ms are left
+  out). With the close added, `main` is at about the same figure as the branch.
+- Camera access switched off through the registry (`NonPackaged` = `Deny`) had no effect on either
+  build, so the camera's "Bloqueado" state is **not covered**: T053, through Windows Settings.
+- Not done: the C920 unplugged, sleep and wake (T053).
+
+#### Preview audio ("States and closing", "Acceptance")
+
+Measured on `Steam Streaming Speakers`, an output nothing else used, against the card's own input.
+Not on `Voicemeeter VAIO3 Input`: its strip has B3 off in Voicemeeter now, so B3 recorded silence
+(Voicemeeter was not changed). The maintainer's path by ear is T053.
+
+| Step | Result (same on both) |
+|---|---|
+| Level | The output equals the input within about 0.1 dB in the steady steps: playing, minimized, restored, shown again |
+| Mute, volume | Mute silent, unmute at the same level; 60 % about −9 dB, 40 % about −16 dB, 0 % silent; both kept after a restart |
+| Hidden | Silent |
+| Exclusive | Opens on VAIO3 (I24, 2 ms) |
+| Closing | 5 to 19 ms on a switch, 8 to 10 ms into the quit; no "did not close", no warning |
+
+#### Screenshot ("Manual checks")
+
+Same: flash, notice, a 1920 × 1080 PNG and the same pixels in the clipboard; with another app in
+front the focus stays there, and minimized a system notice shows; the key held for 2 s gives one
+file; a small window and fullscreen still give 1080p; hidden in the tray, `not taken (NoImage)`; the
+Hotkeys rows and key field.
+
+- Six fast presses: 5 written and 1 refused on `main`, 6 written on the branch. The limit is 4
+  waiting to be written, so the count depends on the disk (a hard disk: one file took 558 ms to
+  write in one run and 1132 ms in the other); not a difference in the code's rule.
+- Not done: 3 (over a game), 11 and 12 (setting another key), 14 (the folder picker), 15 (a drive
+  removed).
+
+#### Preview extras ("Manual checks")
+
+Same: the light's button and popover, slider, wheel, 0 as off, moving it while off turns it on, the
+arrows and Space; no bars in fullscreen; bubbles by hover, pinned, dragged to another corner and
+reordered, kept after a restart, Alt+Tab cancelling a drag, Reset; the four corners at 640 × 360,
+800 × 520 and 1280 × 720 in both themes and languages without overlap; hide and show, hide while the
+device opens, hidden kept after a restart with the device released. A changed setting reaches the
+file in under 1 s on both, and one followed at once by the close button is kept.
+
+#### Recording ("Manual checks")
+
+| Step | Result (same on both unless figures are given) |
+|---|---|
+| Panel | First opening, Add device, Screens, Windows, Quality; the small panel (18 screenshots) |
+| Start and stop | Starts in about 0.1 s, the bubble, the locks, stop by the key, the saved notice, Mostrar opens the folder; from the tray no window shows |
+| Folder not writable | Not started, logged |
+| Shared screenshot key | 2 PNGs while recording, 1 when not |
+| Killed while recording, 10 times each | Every file decodes with 0 errors; lost at the end 0.07 to 1.00 s on `main`, 0.04 to 1.00 s on the branch |
+| Software encoder | Only H.264 Software offered; records |
+| A window | The pointer only while the window is in front; resized with bars; "Janela minimizada"; "Janela fechada" ends it; 0 decode errors |
+| A screen | 1920x1080@144 for 12 s, 1729 and 1730 frames |
+| Tracks | A 1 kHz tone only in System, a 5 kHz one only in its app's track, the excluded app's 7.3 kHz in none; System at 26 % is −11.7 dB, from the same moment |
+
+Not done: 17 (disk full), 7 (monitor off), 4 (the levels' picture). The long recording is T051's
+(four 10 min runs), not repeated here. The system notice for the folder that cannot be written was
+not visible in the screenshots of either build: T053.
+
+#### Direct link ("Network", "Manual acceptance")
+
+| Step | Result (same on both) |
+|---|---|
+| Panel and start | Every tab; first key chunk 0.25 s after Go live; the port field locks |
+| Apply during a live | 1280x720@60 at 4000 kb/s, 1 audio source; the page (headless Chrome) follows |
+| Page at Stop | Shows "ended". Its log stops before showing whether it played again at the next Go live: **not covered** |
+| Live and live screenshot keys | From the tray, starts and stops with no window; one file per press, minimized too; "Live does not run" after the end |
+| Access | Empty or wrong password 401, right 200, second viewer over the limit 403; the password is not in the log |
+| Probe | Every answer a refusal and equal to `main`'s; settings and status unchanged, the viewer kept |
+| Port already taken | Not started, with its notice |
+
+Not done on Windows: UPnP with the fake router (done on Linux, T048), a public address, IPv6, sleep.
+
+#### Hardening ("Manual")
+
+2 (pointer) and 4 (no `cut` in any recording's log): pass, same. Not done: 1 (No signal, needs the
+C920) and 3 (the screens kept on: `powercfg /requests` needs an administrator): T053.

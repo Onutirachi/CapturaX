@@ -1243,3 +1243,20 @@ no key is invoked with `kglobalaccel` `invokeShortcut`.
   The maintainer (2026-12-25): both go to #10c (written in the roadmap). From the system, not ours
   (noted only): a closed window ends a recording as "Compartilhamento encerrado", a minimized
   window keeps sending frames, a monitor turned off gives black frames with no notice.
+
+## 2026-12-25: T049 to T051 done
+
+- T049 (the maintainer's Linux sitting): done, pass ([measurements.md](measurements.md),
+  "Maintainer sitting"). Glass to glass: `main` median 30.5 ms (p95 33.1), the branch 29.9 ms
+  (p95 33.3); the `--stats` of both runs the same. Every eyes-or-ears check of the eight specs as
+  expected (preview audio, glow, bubbles, the C920's light at Hide, screenshot and paste, a
+  recording in VLC, Haruna and Firefox, the page in Firefox, on the phone and on Windows, the tray
+  with a live and a recording, the C920 unplugged and back). Scripts and logs: `~/capx/t049/`.
+- Left on the Linux PC: a ufw rule allowing 8787/tcp (the maintainer asked to keep it); VLC
+  installed; a speaker on the onboard analog output (now the default sink). The branch's
+  `capturax.toml` in `~/capx/sbs/branch/` has Keep in tray on (rewritten from the base file by
+  `conf` at each run).
+- Roadmap (committed alone, the UI review hunks still unstaged): T048's two findings in #10c; #13's
+  Configure firewall action covers Linux (the maintainer wants the option).
+- T048: [handoff-history.md](handoff-history.md), "T048 done".
+- T050: the card moved to the Windows PC. T051: the §3.2 runs pass (measurements.md, "Windows").

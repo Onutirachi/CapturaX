@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-25 (T050 and T051 done: the card is on the Windows PC, the §3.2 runs pass; next T052) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-25 (T052 done: the Windows regression pass, agent part, passes; next T053) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -85,19 +85,11 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Done in the last session (2026-12-25)
 
-- T049 (the maintainer's Linux sitting): done, pass ([measurements.md](measurements.md),
-  "Maintainer sitting"). Glass to glass: `main` median 30.5 ms (p95 33.1), the branch 29.9 ms
-  (p95 33.3); the `--stats` of both runs the same. Every eyes-or-ears check of the eight specs as
-  expected (preview audio, glow, bubbles, the C920's light at Hide, screenshot and paste, a
-  recording in VLC, Haruna and Firefox, the page in Firefox, on the phone and on Windows, the tray
-  with a live and a recording, the C920 unplugged and back). Scripts and logs: `~/capx/t049/`.
-- Left on the Linux PC: a ufw rule allowing 8787/tcp (the maintainer asked to keep it); VLC
-  installed; a speaker on the onboard analog output (now the default sink). The branch's
-  `capturax.toml` in `~/capx/sbs/branch/` has Keep in tray on (rewritten from the base file by
-  `conf` at each run).
-- Roadmap (committed alone, the UI review hunks still unstaged): T048's two findings in #10c; #13's
-  Configure firewall action covers Linux (the maintainer wants the option).
-- T048: [handoff-history.md](handoff-history.md), "T048 done".
+- T052 (Windows regression pass, agent part): done, pass ([measurements.md](measurements.md),
+  "Regression pass, agent part (T052, §4)"). Both builds ran every step; none behaves differently.
+  Scripts and logs: `target\t052\` (the older folders `cachy`, `lan`, `pm`, `target`, `void` there
+  are from another spec).
+- T049, T050, T051: [handoff-history.md](handoff-history.md), "T049 to T051 done".
 
 ## Decisions
 
@@ -154,8 +146,17 @@ maintainer's own settings: add the input again in the panels). On Windows, as on
 
 1. T051: done, pass (measurements.md, "Windows"). Both builds are in `target\sbs\main` and
    `target\sbs\branch` (rebuild the branch only if code changes); base settings: `target\t051\base.toml`.
-2. T052: the §4 regression pass, agent part (logs, files, the viewer page in a headless browser);
-   results in `measurements.md`. Next; warn before its foreground parts.
-3. T053: the maintainer's Windows sitting, announced before it starts: §3.1 clips of both builds
-   (presentation Lowest latency, restore Follow monitor after), picture and sound on `Voicemeeter VAIO3
-   Input`, tray, global hotkeys, the C920 unplugged and back, as T049.
+2. T052: done, pass (measurements.md).
+3. **T053, next**: the maintainer's Windows sitting, announced before it starts: §3.1 clips of both
+   builds (presentation Lowest latency, restore Follow monitor after), picture and sound on
+   `Voicemeeter VAIO3 Input` (its strip has B3 off in Voicemeeter: ask to switch it on if B3 is
+   recorded), tray icon and menu, global hotkeys with a game in front, the C920 unplugged and back,
+   as T049. Also what T052 could not cover:
+   - camera access switched off in Windows Settings (the registry had no effect): "Bloqueado";
+   - No signal on the C920, the screens kept on (`powercfg /requests` as administrator), sleep and wake;
+   - the system notice when the recording folder cannot be written, with the window in the tray;
+   - the viewer page playing again after Stop and a second Go live;
+   - setting another screenshot key, the folder picker.
+   Start both builds from fresh copies of `target\t051\base.toml`: their `capturax.toml` hold T052's
+   test settings.
+4. Then T054 (research against FR-018) and T055 (docs); T056 only when the maintainer asks.
