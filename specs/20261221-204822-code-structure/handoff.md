@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-25 (T052 done: the Windows regression pass, agent part, passes; next T053) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-25 (T053 done: the Windows sitting passes; next T054) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -85,11 +85,16 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Done in the last session (2026-12-25)
 
-- T052 (Windows regression pass, agent part): done, pass ([measurements.md](measurements.md),
-  "Regression pass, agent part (T052, §4)"). Both builds ran every step; none behaves differently.
-  Scripts and logs: `target\t052\` (the older folders `cachy`, `lan`, `pm`, `target`, `void` there
-  are from another spec).
-- T049, T050, T051: [handoff-history.md](handoff-history.md), "T049 to T051 done".
+- T053 (the maintainer's Windows sitting): done, pass ([measurements.md](measurements.md),
+  "Maintainer sitting (T053…)"). Glass to glass: `main` median 29.2 ms, the branch 29.7 ms (bound:
+  +2 ms). Nothing behaves differently from `main`. Not covered: No signal on Windows.
+- Found, the same on `main`, not fixed here (maintainer, 2026-12-25): the tray menu held open stalls
+  the main loop and then reads as a wake from sleep. In the roadmap's #10c.
+- The ezcap gives no frames after the PC sleeps, without CapturaX too: the card's own fault. It was
+  left in that state; a restart of the PC should bring it back (not tried).
+- Scripts and logs: `target\t053\` (`go.py <m|b> <clip|play|stop>`), `target\t052\v1.py`; the
+  sitting's test recording and screenshots are in `target\t053\out\`.
+- T049 to T052: [handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -139,24 +144,14 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Next step
 
-The Linux half is done (T046-T049) and the card is on the Windows PC (T050, 2026-12-25). Windows gave
-its HDMI input a new endpoint ID, `{738879dd-9943-4095-9df1-6721bf0873bb}`: set in
-`target\t051\base.toml`; any other settings file still holding `{6a35270e-…}` needs the same (the
-maintainer's own settings: add the input again in the panels). On Windows, as on Linux:
+Phase 5 is done on both systems (T046-T053). The card stays on the Windows PC.
 
-1. T051: done, pass (measurements.md, "Windows"). Both builds are in `target\sbs\main` and
-   `target\sbs\branch` (rebuild the branch only if code changes); base settings: `target\t051\base.toml`.
-2. T052: done, pass (measurements.md).
-3. **T053, next**: the maintainer's Windows sitting, announced before it starts: §3.1 clips of both
-   builds (presentation Lowest latency, restore Follow monitor after), picture and sound on
-   `Voicemeeter VAIO3 Input` (its strip has B3 off in Voicemeeter: ask to switch it on if B3 is
-   recorded), tray icon and menu, global hotkeys with a game in front, the C920 unplugged and back,
-   as T049. Also what T052 could not cover:
-   - camera access switched off in Windows Settings (the registry had no effect): "Bloqueado";
-   - No signal on the C920, the screens kept on (`powercfg /requests` as administrator), sleep and wake;
-   - the system notice when the recording folder cannot be written, with the window in the tray;
-   - the viewer page playing again after Stop and a second Go live;
-   - setting another screenshot key, the folder picker.
-   Start both builds from fresh copies of `target\t051\base.toml`: their `capturax.toml` hold T052's
-   test settings.
-4. Then T054 (research against FR-018) and T055 (docs); T056 only when the maintainer asks.
+1. **T054, next**: check [research.md](research.md) against FR-018 (every area has finding, sources,
+   verdict and the spec handling it, unchecked sources marked) and add what the moves taught.
+2. T055: docs (`AGENTS.md` status, `docs/roadmap.md` #10b built, this handoff). The uncommitted UI
+   review changes in `docs/roadmap.md` are never staged here.
+3. T056 only when the maintainer asks: push, pull request, CI.
+
+The maintainer's own settings file may still hold the card's old HDMI input
+`{6a35270e-…}`; Windows now lists it as `{738879dd-9943-4095-9df1-6721bf0873bb}` (add the input
+again in the panels).

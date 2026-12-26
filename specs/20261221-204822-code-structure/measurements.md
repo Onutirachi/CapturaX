@@ -523,6 +523,7 @@ By eye and ear unless the log is named; each step was also checked in the app's 
 | Device preview, Preview extras | the C920 unplugged and back, Hide and Show with it | `Disconnected`, then the first frame 0.4 s after it is back; its light follows Hide and Show |
 | Screenshot | another key set and reset; the folder picker and Reset | the new key works after it is set, the default one after Reset; one file in the picked folder |
 | Recording | a folder that cannot be written, the window in the tray | not started, `RecordingNotStarted(NotWritable) -> system` |
+| Direct link | the page after Stop and a second Go live (agent: headless Chrome, the Live key) | shows "ended" and plays again by itself, 5 s after the second live's first chunk or less (it asks every 5 s) |
 | Hardening | `powercfg /requests` as administrator | `CapturaX: preview` under DISPLAY and SYSTEM while it plays, gone while it is hidden |
 | Device preview | camera access off in Windows Settings and back on | `Blocked`, then playing again by itself 0.5 s after the app saw the access back |
 | Device preview | sleep (about 40 s) and wake | the wake is noticed and the card reopened when Windows lists it again, but it gives no frames: **Could not open**, the same on Try again. The card's, not ours (below) |

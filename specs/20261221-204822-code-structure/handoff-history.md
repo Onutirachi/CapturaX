@@ -1260,3 +1260,10 @@ no key is invoked with `kglobalaccel` `invokeShortcut`.
   Configure firewall action covers Linux (the maintainer wants the option).
 - T048: [handoff-history.md](handoff-history.md), "T048 done".
 - T050: the card moved to the Windows PC. T051: the §3.2 runs pass (measurements.md, "Windows").
+
+## 2026-12-25: T052 done (moved out of the handoff)
+
+- T052 (Windows regression pass, agent part): done, pass ([measurements.md](measurements.md),
+  "Regression pass, agent part (T052, §4)"). Both builds ran every step; none behaves differently.
+  Scripts and logs: `target\t052\` (the older folders `cachy`, `lan`, `pm`, `target`, `void` there
+  are from another spec).
