@@ -1,0 +1,19 @@
+# Measurements: Reliability
+
+**Spec**: [spec.md](spec.md) | **How**: [quickstart.md](quickstart.md)
+
+## Tests on simulated time (T007, FR-026, SC-008; 2026-12-26, code of T006)
+
+The four tests are the two flash and beep ones, the thirty seconds of 1080p30, and the audio gap one.
+
+| Check | Windows (32 logical processors) |
+|---|---|
+| 50 runs of the four, one busy process per logical processor | 50 of 50 (200 tests passed, 0 failed), 147 s; the runs went in 5 series side by side, so the load was above the one asked |
+| Sound moved 50 ms (scratch edit in `push_samples`) | the four fail: beep at +50.0 ms with the flash at +0.0 ms, in the file and in the live; the thirty seconds' sound ends at 30.050 s; the gap starts at 1060 ms |
+| Time of the record crate's three, alone | 5.5 s (the thirty seconds alone took over 30 s before) |
+
+Two checks got stricter, as their old margins (100 and 250 ms) let a 50 ms shift through: on simulated
+time every track of the thirty seconds ends within one AAC packet (21 ms) of 30 s, with 900 frames, 0
+repeated and 0 dropped; and the gap's edges are at their own times (1000 to 1030 ms, 1970 to 2010 ms).
+
+The Linux half under load is T049.

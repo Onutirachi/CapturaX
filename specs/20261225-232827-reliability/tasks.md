@@ -39,7 +39,7 @@ Never stage the uncommitted `docs/roadmap.md` hunks (#10e's mockup, #18, #19), n
   `app/src/features/inputs/io/tap.rs`
 - [X] T006 [US6] One smoke test in real time in `crates/record/tests/pipeline.rs`: the file plays, has
   both tracks, is no longer than its source, and its times always go up; nothing else is checked
-- [ ] T007 [US6] Quickstart §2 on Windows, unattended (script in `scratch/`): 50 runs under load, then
+- [X] T007 [US6] Quickstart §2 on Windows, unattended (script in `scratch/`): 50 runs under load, then
   sound moved 50 ms in a scratch edit must fail; results in
   `specs/20261225-232827-reliability/measurements.md`
 
