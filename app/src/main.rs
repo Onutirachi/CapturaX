@@ -50,6 +50,7 @@ fn run() -> i32 {
     if let Err(err) = log::Logger::new(location.folder(), ::log::LevelFilter::Info).install() {
         eprintln!("log: {err}");
     }
+    log::log_panics();
     ::log::info!(
         "CapturaX {} starting, settings: {:?}",
         env!("CARGO_PKG_VERSION"),

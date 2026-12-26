@@ -2,8 +2,11 @@
 //! one line per event, at most 1 MiB; when full it becomes `capturax.log.1` and a new file starts.
 //! Never sent anywhere. Without a folder (settings in memory) it writes to stderr only.
 
+use std::any::Any;
+use std::backtrace::Backtrace;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::panic::{self, PanicHookInfo};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -73,7 +76,7 @@ impl log::Log for Logger {
         );
         let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
         match &mut *out {
-            Output::Stderr => eprint!("{line}"),
+            Output::Stderr => to_stderr(&line),
             Output::File { folder, file, len, max } => {
                 if file.is_some() && *len + line.len() as u64 > *max {
                     *file = None;
@@ -103,7 +106,7 @@ impl log::Log for Logger {
                             }
                         }
                         Err(_) => {
-                            eprint!("{line}");
+                            to_stderr(&line);
                             return;
                         }
                     }
@@ -112,7 +115,7 @@ impl log::Log for Logger {
                     if f.write_all(line.as_bytes()).is_ok() {
                         *len += line.len() as u64;
                     } else {
-                        eprint!("{line}");
+                        to_stderr(&line);
                     }
                 }
             }
@@ -124,6 +127,50 @@ impl log::Log for Logger {
             let _ = f.flush();
         }
     }
+}
+
+/// `eprint!` panics when stderr is closed: with the log's lock held, the panic hook would then wait
+/// for that lock forever.
+fn to_stderr(line: &str) {
+    let _ = std::io::stderr().write_all(line.as_bytes());
+}
+
+/// Every panic from here on goes to the log, then to the hook that was there (reliability FR-010).
+/// Called once the logger is installed.
+pub fn log_panics() {
+    write_panics(|line| log::error!("{line}"));
+}
+
+fn write_panics(write: impl Fn(&str) + Send + Sync + 'static) {
+    let previous = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        write(&panic_line(info, &Backtrace::force_capture()));
+        previous(info);
+    }));
+}
+
+/// The thread, the message, the place and the backtrace, in the log's one line per event.
+fn panic_line(info: &PanicHookInfo<'_>, backtrace: &Backtrace) -> String {
+    let thread = std::thread::current();
+    let place = info.location().map_or_else(|| "?".into(), ToString::to_string);
+    format!(
+        "panic in thread {} at {place}: {}; backtrace: {}",
+        thread.name().unwrap_or("(unnamed)"),
+        one_line(panic_message(info.payload())),
+        one_line(&backtrace.to_string())
+    )
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("(no message)")
+}
+
+fn one_line(text: &str) -> String {
+    text.lines().map(str::trim).collect::<Vec<_>>().join(" | ")
 }
 
 /// RFC 3339 in UTC with milliseconds, for example `2026-11-04T17:38:02.125Z`.
@@ -235,5 +282,29 @@ mod tests {
                 .unwrap()
                 .ends_with("new run\n")
         );
+    }
+
+    #[test]
+    fn a_panic_reaches_the_log_in_one_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let logger = Logger::new(Some(dir.path()), log::LevelFilter::Info);
+        write_panics(move |line| write(&logger, line));
+        let ended = std::thread::Builder::new()
+            .name("test-part".into())
+            .spawn(|| panic!("the part\nfailed with {}", 7))
+            .unwrap()
+            .join();
+        assert!(ended.is_err());
+        let text = std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap_or_default();
+        // Another test's thread may panic meanwhile: the hook is the whole process's.
+        let line = text
+            .lines()
+            .find(|l| l.contains("panic in thread test-part at "))
+            .unwrap();
+        assert!(line.contains("log.rs:"), "{line}");
+        assert!(line.contains(": the part | failed with 7; backtrace: "), "{line}");
+        assert!(line.split_once("backtrace: ").unwrap().1.contains(" | "), "{line}");
+        // The hook goes, and the log file with it, before its folder.
+        drop(panic::take_hook());
     }
 }
