@@ -90,8 +90,9 @@ again** leaves the encoder out until it ends, so an Apply does not go back to it
 | `bucket` | request rate (30 a second, 400 at once) |
 | `last_seen` | for forgetting (10 min) and for eviction |
 
-Wrong passwords are kept in a table with the same key and size limit (4,096). One more record, for the
-whole server, holds the times of the wrong passwords of the last minute.
+Wrong passwords are kept in a table with the same key and size limit (4,096). There, a
+record is in use during its client's wait; with all in use a new client gets `503`, its password not
+looked at. One more record, for the whole server, holds the times of the wrong passwords of the last minute.
 
 ## Suspended time
 

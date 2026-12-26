@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so is Phase 8 (T035, T036). Tests now: Windows 1618 passed, Linux 1592, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so is Phase 8 (T035, T036). Phase 9 (the live's server) has T037. Tests now: Windows 1624 passed, Linux 1598, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,14 +15,13 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T036: `AudioState::Unavailable` (tag `warn`, card with no action), from `Connected`. `state()` gives it
-  over any other while there is no connection and a video device is open, also with No audio chosen.
-- `Connected(false)` closes the session, so the sides' `Failed` that follow say nothing. Its input, or
-  one that had failed, waits as Disconnected and opens when the new connection reports it `Added`. If
-  that comes before the chosen output, the sound starts on the default and moves to it, as today.
-- With the preview hidden or in a state of its own, the audio says nothing, as its other states (FR-018).
-- Four new tests; each failed without the fix (FR-027). Not run in the app yet, nor its look seen:
-  quickstart rows 10, 11 and 13 (T051).
+- T037: `crates/live/src/clients.rs` holds `Client` (IPv4 address, or IPv6 /64) and `make_room`, used by
+  the connection and request limits and by the wrong passwords. Both tables hold 4,096.
+- A full table drops the idle record unused the longest. Idle: nothing open; for wrong passwords, not in
+  its wait. With every record in its wait, a new client gets `503` before its password is looked at
+  (`Mint::Busy`): refusing only wrong ones would give free, uncounted tries.
+- Rules 1 and 2 of the contract and both full tables have tests; each failed without its part of the
+  fix (FR-027). The run against a real server is T041.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -56,7 +55,8 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T037, the first task of Phase 9 (the live's server, plan step 8). Research R9.
+T038 (late answers past 20 wrong passwords a minute), in `crates/live/src/{viewers,server}.rs`. Research R9;
+rules 3 and 4 of `contracts/server-limits.md`.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

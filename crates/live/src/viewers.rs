@@ -10,14 +10,15 @@
 //! limit is checked when a key that holds no place asks for media ([`Viewers::admit`]).
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-/// Failures from one address answered at once before the waits start (research R9).
+use crate::clients::{self, Client};
+
+/// Failures from one client answered at once before the waits start (research R9).
 const FREE_FAILURES: u32 = 3;
-/// The longest wait between two tries from one address.
+/// The longest wait between two tries from one client.
 const MAX_WAIT: Duration = Duration::from_secs(30);
-/// An address's failures are forgotten after this long without a new one.
+/// A client's failures are forgotten after this long without a new one.
 const FAILURES_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
 /// A key with no open stream stops being a viewer this long after its last HLS request (R11).
 const HLS_IDLE: Duration = Duration::from_secs(4);
@@ -55,8 +56,11 @@ pub enum Mint {
     Key(Key),
     /// `401`: wrong password.
     Wrong,
-    /// `429` with `Retry-After`: the address is in its wait after repeated failures.
+    /// `429` with `Retry-After`: the client is in its wait after repeated failures.
     Wait(Duration),
+    /// `503`: no room to remember this client's failures, every remembered client is in its wait.
+    /// The password was not looked at: the answer says nothing about it.
+    Busy,
 }
 
 /// What media a key asks for.
@@ -115,7 +119,7 @@ impl Viewer {
     }
 }
 
-/// An address's password failures.
+/// A client's password failures.
 #[derive(Debug)]
 struct Failures {
     count: u32,
@@ -131,7 +135,7 @@ pub struct Viewers {
     /// The most viewers at once; 0 = no limit.
     limit: u32,
     keys: HashMap<Key, Viewer>,
-    failures: HashMap<IpAddr, Failures>,
+    failures: HashMap<Client, Failures>,
 }
 
 impl Viewers {
@@ -145,24 +149,28 @@ impl Viewers {
         }
     }
 
-    /// `POST /api/key` from `address`: a new key when `given` is the password (empty only when
-    /// none is set), after the address's wait if it failed too often.
-    pub fn mint(&mut self, given: &str, address: IpAddr, now: Instant) -> Mint {
-        self.mint_or_keep(given, None, address, now)
+    /// `POST /api/key` from `client`: a new key when `given` is the password (empty only when
+    /// none is set), after the client's wait if it failed too often.
+    pub fn mint(&mut self, given: &str, client: Client, now: Instant) -> Mint {
+        self.mint_or_keep(given, None, client, now)
     }
 
     /// [`Self::mint`] for a browser that has the key `known`: the same key while it is one of the
     /// live's, so the browser's tabs are one viewer (FR-028a).
-    pub fn mint_or_keep(&mut self, given: &str, known: Option<Key>, address: IpAddr, now: Instant) -> Mint {
+    pub fn mint_or_keep(&mut self, given: &str, known: Option<Key>, client: Client, now: Instant) -> Mint {
         self.failures
             .retain(|_, f| now.saturating_duration_since(f.last) < FAILURES_FORGOTTEN);
-        if let Some(f) = self.failures.get(&address)
+        if let Some(f) = self.failures.get(&client)
             && now < f.next_try
         {
             return Mint::Wait(f.next_try - now);
         }
+        let idle_since = |f: &Failures| (now >= f.next_try).then_some(f.last);
+        if !clients::make_room(&mut self.failures, client, idle_since) {
+            return Mint::Busy;
+        }
         if !same_secret(given.as_bytes(), self.password.as_bytes()) {
-            let f = self.failures.entry(address).or_insert(Failures {
+            let f = self.failures.entry(client).or_insert(Failures {
                 count: 0,
                 last: now,
                 next_try: now,
@@ -326,7 +334,7 @@ fn drop_stopped(viewer: &mut Viewer, now: Instant) {
     }
 }
 
-/// The wait after an address's `failures`-th failure: none for the first 3, then 1 s, 2 s,
+/// The wait after a client's `failures`-th failure: none for the first 3, then 1 s, 2 s,
 /// 4 s … up to 30 s (research R9).
 fn wait_after(failures: u32) -> Duration {
     if failures <= FREE_FAILURES {
@@ -367,10 +375,12 @@ fn base64url(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::collections::HashSet;
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    const A: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
-    const B: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1));
+    use crate::clients::MAX_CLIENTS;
+
+    const A: Client = Client::of(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)));
+    const B: Client = Client::of(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)));
 
     fn secs(s: u64) -> Duration {
         Duration::from_secs(s)
@@ -517,6 +527,47 @@ mod tests {
         now += secs(9 * 60);
         assert_eq!(v.mint("x", A, now), Mint::Wrong); // the 5th
         assert_eq!(v.mint("x", A, now), Mint::Wait(secs(2)));
+    }
+
+    #[test]
+    fn wrong_passwords_from_one_network_share_the_wait() {
+        let now = Instant::now();
+        let mut v = Viewers::new("p", 0);
+        let network = 0x2001_0db8_0001_0002_u128 << 64;
+        for i in 0..10_000 {
+            let client = Client::of(IpAddr::V6(Ipv6Addr::from_bits(network | i)));
+            let expected = if i < 4 { Mint::Wrong } else { Mint::Wait(secs(1)) };
+            assert_eq!(v.mint("x", client, now), expected, "{i}");
+        }
+        assert_eq!(v.failures.len(), 1);
+        assert!(matches!(v.mint("p", A, now), Mint::Key(_)));
+    }
+
+    #[test]
+    fn a_full_failure_table_drops_the_one_unused_longest_that_does_not_wait() {
+        let start = Instant::now();
+        let mut v = Viewers::new("p", 0);
+        let nth = |i: usize| Client::of(IpAddr::V6(Ipv6Addr::from_bits((i as u128) << 64)));
+        // The first, the oldest, is in its wait.
+        assert_eq!(v.mint("x", nth(0), start), Mint::Wrong);
+        v.failures.get_mut(&nth(0)).unwrap().next_try = start + secs(30);
+        for i in 1..MAX_CLIENTS {
+            assert_eq!(
+                v.mint("x", nth(i), start + Duration::from_millis(i as u64)),
+                Mint::Wrong
+            );
+        }
+        let now = start + secs(10);
+        assert_eq!(v.mint("x", nth(MAX_CLIENTS), now), Mint::Wrong);
+        assert_eq!(v.failures.len(), MAX_CLIENTS);
+        assert!(v.failures.contains_key(&nth(0)));
+        assert!(!v.failures.contains_key(&nth(1)));
+
+        // Every one in its wait: a new client is told to come back, right password or not.
+        v.failures.values_mut().for_each(|f| f.next_try = now + secs(1));
+        assert_eq!(v.mint("x", A, now), Mint::Busy);
+        assert_eq!(v.mint("p", A, now), Mint::Busy);
+        assert!(matches!(v.mint("p", A, now + secs(1)), Mint::Key(_)));
     }
 
     #[test]

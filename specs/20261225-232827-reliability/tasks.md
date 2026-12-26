@@ -189,7 +189,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 **Independent test**: the rules of [contracts/server-limits.md](contracts/server-limits.md) against
 the running server, or on the pure limits where addresses are simulated. **Depends on** T009.
 
-- [ ] T037 [US4] Client key (IPv4 address, or IPv6 /64, with `::ffff:a.b.c.d` turned back into IPv4)
+- [x] T037 [US4] Client key (IPv4 address, or IPv6 /64, with `::ffff:a.b.c.d` turned back into IPv4)
   for `Limits` in `crates/live/src/server.rs` and the wrong passwords in `crates/live/src/viewers.rs`;
   both tables hold 4,096, a full one drops the idle record unused the longest, and refuses (`503`) when
   all are in use (FR-018, FR-019); tests of rules 1 and 2

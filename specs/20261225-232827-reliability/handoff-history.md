@@ -2,6 +2,17 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T036: `AudioState::Unavailable` (tag `warn`, card with no action), from `Connected`. `state()` gives it
+  over any other while there is no connection and a video device is open, also with No audio chosen.
+- `Connected(false)` closes the session, so the sides' `Failed` that follow say nothing. Its input, or
+  one that had failed, waits as Disconnected and opens when the new connection reports it `Added`. If
+  that comes before the chosen output, the sound starts on the default and moves to it, as today.
+- With the preview hidden or in a state of its own, the audio says nothing, as its other states (FR-018).
+- Four new tests; each failed without the fix (FR-027). Not run in the app yet, nor its look seen:
+  quickstart rows 10, 11 and 13 (T051).
+
+Before that:
+
 - T035 (Linux): a PipeWire that does not answer at start is tried every 1 s, like one lost later. The
   thread ends only if its loop (or PipeWire's own client setup) cannot be made.
 - New `AudioEvent::Connected(bool)`, sent only when it changes: false comes before the endpoints are

@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::{self, JoinHandle};
@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::assets::{self, Asset};
 use crate::chunks::{Bytes, Chunk, Chunker, KeyWindow, Piece};
+use crate::clients::{self, Client};
 use crate::events::{self, Events, State};
 use crate::hls::Hls;
 use crate::viewers::{Admit, Key, Media, Mint, Viewers};
@@ -28,21 +29,18 @@ const MAX_HEAD: usize = 8 * 1024;
 const MAX_HEADERS: usize = 64;
 /// The longest request body (`413`): a password.
 const MAX_BODY: usize = 256;
-/// Connections open at once, all addresses (`503` past it).
+/// Connections open at once, all clients (`503` past it).
 const MAX_CONNECTIONS: usize = 128;
-/// Connections open at once from one address (`429` past it): ten viewers behind one router opening
+/// Connections open at once from one client (`429` past it): ten viewers behind one router opening
 /// the page at once, 6 connections each (research R6).
-const MAX_PER_ADDRESS: u32 = 64;
-/// Requests a second from one address, once its burst is spent (`429` past it).
+const MAX_PER_CLIENT: u32 = 64;
+/// Requests a second from one client, once its burst is spent (`429` past it).
 const REQUESTS_PER_SECOND: f64 = 30.0;
-/// The requests an address may make at once: the same ten pages, each asking for every file. A
+/// The requests a client may make at once: the same ten pages, each asking for every file. A
 /// browser does not ask again for a refused script, so a page over the limit would never start.
 const REQUEST_BURST: f64 = 400.0;
-/// An address's record is forgotten this long after its last connection or request.
-const ADDRESS_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
-/// The most addresses remembered at once; a new address past it is refused (`503`) until older
-/// records are forgotten. Keeps the table bounded when many addresses (an IPv6 prefix) connect.
-const MAX_ADDRESSES: usize = 4096;
+/// A client's record is forgotten this long after its last connection or request.
+const CLIENT_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
 /// The `Retry-After` of a refusal over a limit, in seconds.
 const RETRY_AFTER: &str = "2";
 /// A blocked read wakes this often to see whether the server stops.
@@ -727,7 +725,7 @@ impl Drop for Following<'_> {
     }
 }
 
-/// The open connections and the per-address limits.
+/// The open connections and the per-client limits.
 #[derive(Default)]
 struct Connections {
     /// A handle on each open connection, to close it at stop.
@@ -767,9 +765,9 @@ impl TokenBucket {
     }
 }
 
-/// One address's record.
+/// One client's record.
 #[derive(Debug)]
-struct Address {
+struct ClientRecord {
     open: u32,
     bucket: TokenBucket,
     last_seen: Instant,
@@ -780,66 +778,67 @@ struct Address {
 enum Refusal {
     /// `503`: the server is full.
     Full,
-    /// `429`: the address holds its share.
-    Address,
+    /// `429`: the client holds its share.
+    Client,
 }
 
-/// The connection limits (contracts/http.md "General rules"). Pure: the clock comes in.
+/// The connection limits (contracts/http.md "General rules", contracts/server-limits.md). Pure: the
+/// clock comes in.
 #[derive(Debug, Default)]
 struct Limits {
     total: usize,
-    addresses: HashMap<IpAddr, Address>,
+    clients: HashMap<Client, ClientRecord>,
 }
 
 impl Limits {
-    /// A new connection from `ip`; counted when admitted.
-    fn connect(&mut self, ip: IpAddr, now: Instant) -> Result<(), Refusal> {
+    /// A new connection from `client`; counted when admitted.
+    fn connect(&mut self, client: Client, now: Instant) -> Result<(), Refusal> {
         self.forget(now);
         if self.total >= MAX_CONNECTIONS {
             return Err(Refusal::Full);
         }
-        if !self.addresses.contains_key(&ip) && self.addresses.len() >= MAX_ADDRESSES {
+        if !clients::make_room(&mut self.clients, client, |c| (c.open == 0).then_some(c.last_seen)) {
             return Err(Refusal::Full);
         }
-        let address = self.addresses.entry(ip).or_insert_with(|| Address {
+        let record = self.clients.entry(client).or_insert_with(|| ClientRecord {
             open: 0,
             bucket: TokenBucket::full(now),
             last_seen: now,
         });
-        address.last_seen = now;
-        if address.open >= MAX_PER_ADDRESS {
-            return Err(Refusal::Address);
+        record.last_seen = now;
+        if record.open >= MAX_PER_CLIENT {
+            return Err(Refusal::Client);
         }
-        address.open += 1;
+        record.open += 1;
         self.total += 1;
         Ok(())
     }
 
-    /// A connection from `ip` closed.
-    fn disconnect(&mut self, ip: IpAddr) {
-        if let Some(address) = self.addresses.get_mut(&ip)
-            && address.open > 0
+    /// A connection from `client` closed.
+    fn disconnect(&mut self, client: Client) {
+        if let Some(record) = self.clients.get_mut(&client)
+            && record.open > 0
         {
-            address.open -= 1;
+            record.open -= 1;
             self.total -= 1;
         }
     }
 
-    /// A request from `ip`; false past the address's rate (`429`).
-    fn request(&mut self, ip: IpAddr, now: Instant) -> bool {
-        match self.addresses.get_mut(&ip) {
-            Some(address) => {
-                address.last_seen = now;
-                address.bucket.take(now)
+    /// A request from `client`; false past the client's rate (`429`).
+    fn request(&mut self, client: Client, now: Instant) -> bool {
+        match self.clients.get_mut(&client) {
+            Some(record) => {
+                record.last_seen = now;
+                record.bucket.take(now)
             }
             None => false,
         }
     }
 
-    /// Drops the records of addresses with nothing open and no activity for 10 minutes.
+    /// Drops the records of clients with nothing open and no activity for 10 minutes.
     fn forget(&mut self, now: Instant) {
-        self.addresses
-            .retain(|_, a| a.open > 0 || now.saturating_duration_since(a.last_seen) < ADDRESS_FORGOTTEN);
+        self.clients
+            .retain(|_, c| c.open > 0 || now.saturating_duration_since(c.last_seen) < CLIENT_FORGOTTEN);
     }
 }
 
@@ -1178,13 +1177,13 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
 
 /// Starts a connection's thread, or answers a refusal and returns the stream to linger.
 fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<TcpStream> {
-    let ip = peer.ip().to_canonical();
+    let client = Client::of(peer.ip());
     let mut connections = shared.lock_connections();
-    if let Err(refusal) = connections.limits.connect(ip, Instant::now()) {
+    if let Err(refusal) = connections.limits.connect(client, Instant::now()) {
         drop(connections);
         let status = match refusal {
             Refusal::Full => Status::Unavailable,
-            Refusal::Address => Status::TooManyRequests,
+            Refusal::Client => Status::TooManyRequests,
         };
         return refuse(stream, status);
     }
@@ -1192,7 +1191,7 @@ fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<Tc
     connections.next_id += 1;
     let handle = stream.try_clone();
     let Ok(handle) = handle else {
-        connections.limits.disconnect(ip);
+        connections.limits.disconnect(client);
         return None;
     };
     connections.open.insert(id, handle);
@@ -1203,13 +1202,13 @@ fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<Tc
         let _open = Open {
             shared: &thread_shared,
             id,
-            ip,
+            client,
         };
         if stream.set_nonblocking(false).is_ok() && stream.set_write_timeout(Some(WRITE_TIMEOUT)).is_ok() {
             let _ = stream.set_nodelay(true);
             Connection {
                 stream,
-                ip,
+                client,
                 shared: &thread_shared,
                 buffer: Vec::new(),
             }
@@ -1220,7 +1219,7 @@ fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<Tc
         log::warn!("[live] no thread for a connection: {e}");
         let mut connections = shared.lock_connections();
         connections.open.remove(&id);
-        connections.limits.disconnect(ip);
+        connections.limits.disconnect(client);
     }
     None
 }
@@ -1258,14 +1257,14 @@ fn linger(lingering: &mut Vec<(TcpStream, Instant)>) {
 struct Open<'a> {
     shared: &'a Shared,
     id: u64,
-    ip: IpAddr,
+    client: Client,
 }
 
 impl Drop for Open<'_> {
     fn drop(&mut self) {
         let mut connections = self.shared.lock_connections();
         connections.open.remove(&self.id);
-        connections.limits.disconnect(self.ip);
+        connections.limits.disconnect(self.client);
         drop(connections);
         self.shared.closed.notify_all();
     }
@@ -1295,7 +1294,7 @@ enum Fill {
 /// One connection's thread.
 struct Connection<'a> {
     stream: TcpStream,
-    ip: IpAddr,
+    client: Client,
     shared: &'a Shared,
     /// Bytes read and not yet used (a pipelined request's start).
     buffer: Vec<u8>,
@@ -1322,7 +1321,11 @@ impl Connection<'_> {
 
     /// Answers one request; false when the connection closes after it.
     fn answer(&mut self, head: &Head, body: &[u8]) -> bool {
-        let allowed = self.shared.lock_connections().limits.request(self.ip, Instant::now());
+        let allowed = self
+            .shared
+            .lock_connections()
+            .limits
+            .request(self.client, Instant::now());
         if !allowed {
             return self.refuse(Status::TooManyRequests, &[("Retry-After", RETRY_AFTER)]);
         }
@@ -1369,13 +1372,14 @@ impl Connection<'_> {
         let Ok(given) = std::str::from_utf8(body) else {
             return self.refuse(Status::BadRequest, &[]);
         };
-        let minted = lock(&self.shared.viewers).mint_or_keep(given, known, self.ip, Instant::now());
+        let minted = lock(&self.shared.viewers).mint_or_keep(given, known, self.client, Instant::now());
         match minted {
             Mint::Key(key) => {
                 let text = format!("{{\"key\":\"{}\"}}", key.as_str());
                 self.reply(head, JSON, text.len(), text.as_bytes())
             }
             Mint::Wrong => self.refuse(Status::Unauthorized, &[]),
+            Mint::Busy => self.refuse(Status::Unavailable, &[("Retry-After", RETRY_AFTER)]),
             Mint::Wait(wait) => {
                 let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
                 let seconds = seconds.max(1).to_string();
@@ -1665,10 +1669,12 @@ impl Connection<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    fn ip(last: u8) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::new(192, 0, 2, last))
+    use crate::clients::MAX_CLIENTS;
+
+    fn ip(last: u8) -> Client {
+        Client::of(IpAddr::V4(Ipv4Addr::new(192, 0, 2, last)))
     }
 
     // --- The route table
@@ -1845,7 +1851,7 @@ mod tests {
         for _ in 0..64 {
             assert_eq!(limits.connect(ip(1), now), Ok(()));
         }
-        assert_eq!(limits.connect(ip(1), now), Err(Refusal::Address));
+        assert_eq!(limits.connect(ip(1), now), Err(Refusal::Client));
         assert_eq!(limits.connect(ip(2), now), Ok(()));
         limits.disconnect(ip(1));
         assert_eq!(limits.connect(ip(1), now), Ok(()));
@@ -1904,10 +1910,10 @@ mod tests {
         limits.request(ip(1), last);
         limits.disconnect(ip(1));
 
-        limits.forget(last + ADDRESS_FORGOTTEN - Duration::from_secs(1));
-        assert!(limits.addresses.contains_key(&ip(1)));
-        limits.forget(last + ADDRESS_FORGOTTEN);
-        assert!(!limits.addresses.contains_key(&ip(1)));
+        limits.forget(last + CLIENT_FORGOTTEN - Duration::from_secs(1));
+        assert!(limits.clients.contains_key(&ip(1)));
+        limits.forget(last + CLIENT_FORGOTTEN);
+        assert!(!limits.clients.contains_key(&ip(1)));
     }
 
     #[test]
@@ -1915,25 +1921,44 @@ mod tests {
         let start = Instant::now();
         let mut limits = Limits::default();
         limits.connect(ip(1), start).unwrap();
-        limits.forget(start + ADDRESS_FORGOTTEN * 3);
-        assert!(limits.addresses.contains_key(&ip(1)));
+        limits.forget(start + CLIENT_FORGOTTEN * 3);
+        assert!(limits.clients.contains_key(&ip(1)));
     }
 
     #[test]
-    fn the_address_table_is_bounded() {
+    fn ten_thousand_addresses_of_one_network_are_one_client() {
         let now = Instant::now();
         let mut limits = Limits::default();
-        for i in 0..MAX_ADDRESSES {
-            let address = IpAddr::V6(std::net::Ipv6Addr::from(i as u128));
-            limits.connect(address, now).unwrap();
-            limits.disconnect(address);
+        let network = 0x2001_0db8_0001_0002_u128 << 64;
+        for i in 0..10_000 {
+            let client = Client::of(IpAddr::V6(Ipv6Addr::from_bits(network | i)));
+            let expected = if i < 64 { Ok(()) } else { Err(Refusal::Client) };
+            assert_eq!(limits.connect(client, now), expected, "{i}");
         }
-        let new = IpAddr::V6(std::net::Ipv6Addr::from(u128::MAX));
-        assert_eq!(limits.connect(new, now), Err(Refusal::Full));
-        // A known address still comes in; once the old records are forgotten, a new one too.
-        let known = IpAddr::V6(std::net::Ipv6Addr::from(7u128));
-        assert_eq!(limits.connect(known, now), Ok(()));
-        assert_eq!(limits.connect(new, now + ADDRESS_FORGOTTEN), Ok(()));
+        assert_eq!(limits.clients.len(), 1);
+        assert_eq!(limits.connect(ip(1), now), Ok(()));
+    }
+
+    #[test]
+    fn a_full_client_table_drops_the_idle_client_unused_the_longest() {
+        let start = Instant::now();
+        let mut limits = Limits::default();
+        let nth = |i: usize| Client::of(IpAddr::V6(Ipv6Addr::from_bits((i as u128) << 64)));
+        for i in 0..MAX_CLIENTS {
+            limits.connect(nth(i), start + Duration::from_millis(i as u64)).unwrap();
+            // The first one stays connected.
+            if i > 0 {
+                limits.disconnect(nth(i));
+            }
+        }
+        let now = start + Duration::from_secs(60);
+        assert!(limits.request(nth(1), now));
+
+        assert_eq!(limits.connect(nth(MAX_CLIENTS), now), Ok(()));
+        assert_eq!(limits.clients.len(), MAX_CLIENTS);
+        assert!(limits.clients.contains_key(&nth(0)), "connected");
+        assert!(limits.clients.contains_key(&nth(1)), "used since");
+        assert!(!limits.clients.contains_key(&nth(2)));
     }
 
     // --- The header set
@@ -2177,7 +2202,7 @@ mod tests {
     #[test]
     fn a_connection_past_an_address_s_share_is_told_to_wait() {
         let (server, port) = start();
-        let held: Vec<TcpStream> = (0..MAX_PER_ADDRESS)
+        let held: Vec<TcpStream> = (0..MAX_PER_CLIENT)
             .map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap())
             .collect();
         while server.shared.lock_connections().open.len() < held.len() {

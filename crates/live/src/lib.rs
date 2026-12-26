@@ -6,6 +6,8 @@
 pub mod assets;
 /// The muxer's boxes regrouped into the init segment and ~100 ms chunks (research R4).
 pub mod chunks;
+/// Who a limit counts: an IPv4 address or an IPv6 /64 network.
+pub mod clients;
 /// Status to the page through Server-Sent Events (research R8).
 pub mod events;
 /// HLS segments cut from the same chunks, for the fallback (research R5).
