@@ -133,7 +133,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 **Goal**: sound returns by itself after a reset. **Depends on** T018 and T024.
 **Independent test**: a sample rate change and a Voicemeeter restart during a preview (SC-002).
 
-- [ ] T027 [US1] `AudioError::Reset` in `crates/platform/src/audio.rs` and
+- [X] T027 [US1] `AudioError::Reset` in `crates/platform/src/audio.rs` and
   `windows/audio/stream.rs`: a stream that was running is invalidated, its service stopped or its
   resources invalidated, with the endpoint still active; never returned by an open, where `InUse`
   stays (research R3); tests of the mapping

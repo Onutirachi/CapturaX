@@ -964,7 +964,7 @@ impl AudioController {
                             .unwrap_or_default();
                         self.state = Some(match error {
                             AudioError::Gone => AudioState::Opening,
-                            AudioError::InUse => AudioState::Held(name),
+                            AudioError::InUse | AudioError::Reset => AudioState::Held(name),
                             AudioError::Blocked
                             | AudioError::Format
                             | AudioError::Unsupported
@@ -993,7 +993,7 @@ impl AudioController {
                         self.access_was_denied = self.access == Access::Denied;
                         AudioState::Blocked
                     }
-                    AudioError::InUse => AudioState::Held(name),
+                    AudioError::InUse | AudioError::Reset => AudioState::Held(name),
                     AudioError::Format | AudioError::Unsupported | AudioError::Failed(_) => AudioState::Failed(name),
                 });
             }

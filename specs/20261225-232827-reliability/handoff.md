@@ -4,9 +4,8 @@
 
 ## State
 
-Phases 1 to 5 are done (T001 to T026; T014 was dropped): a lost video device comes back by itself. Tests
-now: Windows 1580 passed, Linux 1561, none failed (one
-Linux test failed in a first run, see Open questions); fmt, clippy (both systems) and the Windows
+Phases 1 to 5 are done (T001 to T026; T014 was dropped): a lost video device comes back by itself.
+Phase 6 (Windows audio) has T027. Tests now: Windows 1583 passed, Linux 1561, none failed; fmt, clippy (both systems) and the Windows
 release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
@@ -16,14 +15,13 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T026: SC-001 holds. `ReturnRun` and `Return` in `app/src/core/route.rs` run the real router, source hub,
-  preview, device source, recording and live over a simulated device and clock; no app code changed
-  besides making the device source's executor functions generic over the hub's backend.
-- 5 of 5 after 3 s, for all three together and each alone, also when the device works again just
-  after a try (the longest wait: 5.8 s with an opening of 0.8 s). A device slower than 1 s to its
-  first frame would pass 6 s in that worst case.
-- Six forced defects (steps, 60 s limit, moment of the failure, the hub's try, its taps, the
-  preview's turn): each made the tests fail.
+- T027: `AudioError::Reset` (Windows): a running stream whose device is invalidated, whose service
+  stopped or whose resources were invalidated, while the endpoint stays. An open still gives `InUse`.
+- An endpoint state Windows cannot say counts as staying: `Gone` waits for a device event that may
+  never come (data-model "Audio error").
+- Until T029 the controller shows `Reset` as Device in use, as before; the code that ended a
+  stream is now in the log.
+- Proven by unit tests only: no real service restart was run (the acceptance does it).
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -50,8 +48,10 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-Phase 6, Windows audio: T027, `AudioError::Reset` in `crates/platform/src/audio.rs` and
-`windows/audio/stream.rs` (research R3), with the tests of its mapping. Then T028 to T031.
+T028, exclusive output in `crates/platform/src/windows/audio/stream.rs`: `Event::wait` says whether the
+device asked for sound; nothing is written when it did not, and 2 s of that is `Reset` (FR-017). Then
+T029 to T031. For T029: while the audio service restarts, an open can also get "invalidated" from an
+active endpoint, which reads as `InUse`; check that it does not end the tries too early.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

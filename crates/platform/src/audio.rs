@@ -132,6 +132,9 @@ pub enum AudioError {
     Gone,
     /// Another app holds the device in exclusive mode (Windows).
     InUse,
+    /// A stream that was running was cut off while its device stayed (Windows: the audio service
+    /// restarted, the device's format changed, another app took the device). Never from an open.
+    Reset,
     /// The system's microphone privacy switch refuses the input (Windows).
     Blocked,
     /// The device accepts no format the app can use.
@@ -147,6 +150,7 @@ impl fmt::Display for AudioError {
         match self {
             Self::Gone => f.write_str("the device is gone"),
             Self::InUse => f.write_str("another app is using the device"),
+            Self::Reset => f.write_str("the device was reset"),
             Self::Blocked => f.write_str("the microphone privacy switch blocks the device"),
             Self::Format => f.write_str("no usable format"),
             Self::Unsupported => f.write_str("not supported"),

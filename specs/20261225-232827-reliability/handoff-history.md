@@ -2,6 +2,17 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T026: SC-001 holds. `ReturnRun` and `Return` in `app/src/core/route.rs` run the real router, source hub,
+  preview, device source, recording and live over a simulated device and clock; no app code changed
+  besides making the device source's executor functions generic over the hub's backend.
+- 5 of 5 after 3 s, for all three together and each alone, also when the device works again just
+  after a try (the longest wait: 5.8 s with an opening of 0.8 s). A device slower than 1 s to its
+  first frame would pass 6 s in that worst case.
+- Six forced defects (steps, 60 s limit, moment of the failure, the hub's try, its taps, the
+  preview's turn): each made the tests fail.
+
+Before that:
+
 - T025: the hold of the last frame and the tries with no limit already came from T020 to T022; new tests
   prove 10 minutes of it in the recording and in the live.
 - The recording's "Source missing for" counts from the failure, not from its report, which on

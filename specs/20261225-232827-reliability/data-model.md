@@ -56,7 +56,8 @@ Input and output each have their own backoff. With both waiting, the card names 
 ## Audio error (one new)
 
 `Reset`: a stream that was running lost its device while the endpoint stayed active, or stalled for 2 s.
-Never returned by an open.
+Never returned by an open. An endpoint state the system cannot say (its service is down) counts as
+still active: `Gone` would wait for a device event that may never come.
 
 ## Encoder failure
 
