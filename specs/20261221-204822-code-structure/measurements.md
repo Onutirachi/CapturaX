@@ -508,3 +508,31 @@ fullscreen with `--stats`, presentation Lowest latency (`mailbox`), one 25 s cli
 and `lat_ms` median 2.0 on both; p95 of the per-second `ready_ms` max 1.1 on `main` and 1.4 on the
 branch; every frame received presented (`main` 22140, the branch 16500, no replacement)
 ([raw/t053/](measurements/raw/t053/)).
+
+#### Picture, sound, tray, C920, Windows' own settings (the branch build)
+
+By eye and ear unless the log is named; each step was also checked in the app's log.
+
+| Spec | Check | Result |
+|---|---|---|
+| Preview audio | the PS5's sound on `Voicemeeter VAIO3 Input` | as expected |
+| Preview extras | the ambient light with a game; the bubbles dragged between corners | as expected |
+| Device preview | Follow the monitor on the G-SYNC monitor and back | the cursor smooth; `mailbox` → `fifo-follow` (`rep` > 0) → `mailbox`, the device not reopened |
+| Screenshot, Recording, Direct link | the three global keys with a PC game in front | as expected; the recording: 52.8 s, H.264 and three AAC tracks |
+| Tray | the icon during a recording and a live, the menu, close to the tray | as expected, but see the menu held open below |
+| Device preview, Preview extras | the C920 unplugged and back, Hide and Show with it | `Disconnected`, then the first frame 0.4 s after it is back; its light follows Hide and Show |
+| Screenshot | another key set and reset; the folder picker and Reset | the new key works after it is set, the default one after Reset; one file in the picked folder |
+| Recording | a folder that cannot be written, the window in the tray | not started, `RecordingNotStarted(NotWritable) -> system` |
+| Hardening | `powercfg /requests` as administrator | `CapturaX: preview` under DISPLAY and SYSTEM while it plays, gone while it is hidden |
+| Device preview | camera access off in Windows Settings and back on | `Blocked`, then playing again by itself 0.5 s after the app saw the access back |
+| Device preview | sleep (about 40 s) and wake | the wake is noticed and the card reopened when Windows lists it again, but it gives no frames: **Could not open**, the same on Try again. The card's, not ours (below) |
+
+- **The tray menu held open, the same on `main`**: while the menu is open the app's main loop stands
+  still (31 s in two tries on the branch, 80 s on `main`), and past 10 s it then takes the pause for a
+  wake from sleep and reopens the preview. A recording and a live running during it went on (the
+  recording at 60 fps). Not a regression: written in the roadmap's #10c.
+- **The card after sleep**: with CapturaX closed, `gst-launch-1.0 mfvideosrc` on the card failed with
+  the same error (`streaming stopped, reason error (-5)`), and on the C920 it gave its 30 frames.
+- Not covered: No signal on Windows (the card sends its own picture without a source, and
+  unplugging the C920 is a disconnection; accepted in the hardening spec with a simulated card on
+  Linux).
