@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so is Phase 8 (T035, T036). Phase 9 (the live's server) has T037. Tests now: Windows 1624 passed, Linux 1598, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so is Phase 8 (T035, T036). Phase 9 (the live's server) has T037 and T038. Tests now: Windows 1627 passed, Linux 1601, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,13 +15,14 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T037: `crates/live/src/clients.rs` holds `Client` (IPv4 address, or IPv6 /64) and `make_room`, used by
-  the connection and request limits and by the wrong passwords. Both tables hold 4,096.
-- A full table drops the idle record unused the longest. Idle: nothing open; for wrong passwords, not in
-  its wait. With every record in its wait, a new client gets `503` before its password is looked at
-  (`Mint::Busy`): refusing only wrong ones would give free, uncounted tries.
-- Rules 1 and 2 of the contract and both full tables have tests; each failed without its part of the
-  fix (FR-027). The run against a real server is T041.
+- T038: `Viewers::answers_late` is true with more than 20 wrong passwords in the last 60 s, from every
+  client; it keeps only the times of the last 21. The 21st wrong one is already late.
+- The password is checked first and only its answer waits, so parallel tries count at once. Every answer
+  waits, also the per-client `429`, the `503` and a live with no password; the wait holds no lock.
+- `Connection::hold` ends early, with no answer, when the client leaves or the server stops.
+- Three new tests; without the wait, with a lock held in it, or without its end they fail (FR-027).
+  The one part no test needs: without the stop check, stop still ends in 1 s, as it shuts the sockets.
+  The run against a real server is T041.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -55,8 +56,8 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T038 (late answers past 20 wrong passwords a minute), in `crates/live/src/{viewers,server}.rs`. Research R9;
-rules 3 and 4 of `contracts/server-limits.md`.
+T039 (at most 2 `/live.mp4` per key, a third closes the oldest), in `crates/live/src/{viewers,server}.rs`.
+FR-021, research R9; today's tab handover tests stay green.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

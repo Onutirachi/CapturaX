@@ -2,6 +2,16 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T037: `crates/live/src/clients.rs` holds `Client` (IPv4 address, or IPv6 /64) and `make_room`, used by
+  the connection and request limits and by the wrong passwords. Both tables hold 4,096.
+- A full table drops the idle record unused the longest. Idle: nothing open; for wrong passwords, not in
+  its wait. With every record in its wait, a new client gets `503` before its password is looked at
+  (`Mint::Busy`): refusing only wrong ones would give free, uncounted tries.
+- Rules 1 and 2 of the contract and both full tables have tests; each failed without its part of the
+  fix (FR-027). The run against a real server is T041.
+
+Before that:
+
 - T036: `AudioState::Unavailable` (tag `warn`, card with no action), from `Connected`. `state()` gives it
   over any other while there is no connection and a video device is open, also with No audio chosen.
 - `Connected(false)` closes the session, so the sides' `Failed` that follow say nothing. Its input, or

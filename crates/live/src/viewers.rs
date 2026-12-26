@@ -9,7 +9,7 @@
 //! (FR-024c). The
 //! limit is checked when a key that holds no place asks for media ([`Viewers::admit`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::clients::{self, Client};
@@ -20,6 +20,11 @@ const FREE_FAILURES: u32 = 3;
 const MAX_WAIT: Duration = Duration::from_secs(30);
 /// A client's failures are forgotten after this long without a new one.
 const FAILURES_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
+/// Wrong passwords from every client together, within [`WRONG_WINDOW`], past which the answers are
+/// late (contracts/server-limits.md).
+const FREE_WRONG: usize = 20;
+/// The time [`FREE_WRONG`] counts.
+const WRONG_WINDOW: Duration = Duration::from_secs(60);
 /// A key with no open stream stops being a viewer this long after its last HLS request (R11).
 const HLS_IDLE: Duration = Duration::from_secs(4);
 /// How long a viewer keeps its place across a restart (Apply) to reconnect (R11).
@@ -136,6 +141,9 @@ pub struct Viewers {
     limit: u32,
     keys: HashMap<Key, Viewer>,
     failures: HashMap<Client, Failures>,
+    /// When the last wrong passwords came, from every client, oldest first: one more than
+    /// [`FREE_WRONG`], all that [`Self::answers_late`] needs.
+    wrong: VecDeque<Instant>,
 }
 
 impl Viewers {
@@ -146,6 +154,7 @@ impl Viewers {
             limit,
             keys: HashMap::new(),
             failures: HashMap::new(),
+            wrong: VecDeque::with_capacity(FREE_WRONG + 1),
         }
     }
 
@@ -178,6 +187,10 @@ impl Viewers {
             f.count += 1;
             f.last = now;
             f.next_try = now + wait_after(f.count);
+            if self.wrong.len() > FREE_WRONG {
+                self.wrong.pop_front();
+            }
+            self.wrong.push_back(now);
             return Mint::Wrong;
         }
         if let Some(known) = known
@@ -202,6 +215,17 @@ impl Viewers {
             },
         );
         Mint::Key(key)
+    }
+
+    /// More than 20 wrong passwords came in the last minute, from every client together: the answer
+    /// to a password is held back, right or wrong. Never a refusal, which would let anyone lock the
+    /// friends out (reliability FR-020).
+    pub fn answers_late(&self, now: Instant) -> bool {
+        self.wrong.len() > FREE_WRONG
+            && self
+                .wrong
+                .front()
+                .is_some_and(|t| now.saturating_duration_since(*t) < WRONG_WINDOW)
     }
 
     /// The key is one of the live's (events, and every media request before [`Self::admit`]).
@@ -568,6 +592,34 @@ mod tests {
         assert_eq!(v.mint("x", A, now), Mint::Busy);
         assert_eq!(v.mint("p", A, now), Mint::Busy);
         assert!(matches!(v.mint("p", A, now + secs(1)), Mint::Key(_)));
+    }
+
+    #[test]
+    fn answers_are_late_while_the_last_minute_has_over_20_wrong_passwords() {
+        let start = Instant::now();
+        let mut v = Viewers::new("p", 0);
+        let nth = |i: u64| Client::of(IpAddr::V4(Ipv4Addr::from_bits(i as u32)));
+        // One a second, each from its own client: none waits on its own.
+        for i in 0..20 {
+            assert_eq!(v.mint("x", nth(i), start + secs(i)), Mint::Wrong);
+            assert!(!v.answers_late(start + secs(i)), "{i}");
+        }
+        let now = start + secs(20);
+        assert!(matches!(v.mint("p", A, now), Mint::Key(_)));
+        assert!(!v.answers_late(now), "a right password does not count");
+        assert_eq!(v.mint("x", nth(20), now), Mint::Wrong);
+        assert!(v.answers_late(now), "the 21st");
+        assert!(matches!(v.mint("p", A, now), Mint::Key(_)), "late, but never refused");
+        assert!(v.answers_late(start + Duration::from_millis(59_999)));
+        assert!(!v.answers_late(start + secs(60)), "20 in the last minute");
+        assert_eq!(v.mint("x", nth(21), start + secs(60)), Mint::Wrong);
+        assert!(v.answers_late(start + secs(60)), "21 again");
+        assert!(!v.answers_late(start + secs(61)));
+
+        for i in 0..1000 {
+            v.mint("x", nth(i), start + secs(120));
+        }
+        assert_eq!(v.wrong.len(), FREE_WRONG + 1, "the record does not grow");
     }
 
     #[test]

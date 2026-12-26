@@ -43,6 +43,8 @@ const REQUEST_BURST: f64 = 400.0;
 const CLIENT_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
 /// The `Retry-After` of a refusal over a limit, in seconds.
 const RETRY_AFTER: &str = "2";
+/// How late a password is answered while too many wrong ones arrive ([`Viewers::answers_late`]).
+const LATE_ANSWER: Duration = Duration::from_secs(2);
 /// A blocked read wakes this often to see whether the server stops.
 const READ_SLICE: Duration = Duration::from_millis(100);
 /// How long one write may block (research R6).
@@ -1372,7 +1374,15 @@ impl Connection<'_> {
         let Ok(given) = std::str::from_utf8(body) else {
             return self.refuse(Status::BadRequest, &[]);
         };
-        let minted = lock(&self.shared.viewers).mint_or_keep(given, known, self.client, Instant::now());
+        let (minted, late) = {
+            let now = Instant::now();
+            let mut viewers = lock(&self.shared.viewers);
+            let minted = viewers.mint_or_keep(given, known, self.client, now);
+            (minted, viewers.answers_late(now))
+        };
+        if late && !self.hold(LATE_ANSWER) {
+            return false;
+        }
         match minted {
             Mint::Key(key) => {
                 let text = format!("{{\"key\":\"{}\"}}", key.as_str());
@@ -1384,6 +1394,35 @@ impl Connection<'_> {
                 let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
                 let seconds = seconds.max(1).to_string();
                 self.refuse(Status::TooManyRequests, &[("Retry-After", &seconds)])
+            }
+        }
+    }
+
+    /// Waits `time` before an answer, with no lock held. False when the client left or the server
+    /// stops: nothing to answer. What the client sends meanwhile stays unread for the next request.
+    fn hold(&self, time: Duration) -> bool {
+        let until = Instant::now() + time;
+        loop {
+            if self.shared.stopping() {
+                return false;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            let slice = left.min(READ_SLICE).max(Duration::from_millis(1));
+            if self.stream.set_read_timeout(Some(slice)).is_err() {
+                return false;
+            }
+            match self.stream.peek(&mut [0u8]) {
+                Ok(0) => return false,
+                Ok(_) => thread::sleep(slice),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => return false,
             }
         }
     }
@@ -2577,6 +2616,114 @@ mod tests {
         thread::sleep(Duration::from_millis(1050));
         assert_eq!(live.key("sesame").len(), 22);
         live.server.stop();
+    }
+
+    /// A live with a password, serving, and 21 wrong ones just now from 21 other clients.
+    fn live_under_guessing() -> Live {
+        let live = Live::start(Config {
+            password: "sesame".into(),
+            ..Config::default()
+        });
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let mut viewers = lock(&live.server.shared.viewers);
+        for i in 0..21 {
+            assert_eq!(viewers.mint("x", ip(i), Instant::now()), Mint::Wrong);
+        }
+        drop(viewers);
+        live
+    }
+
+    fn password_request(password: &str) -> String {
+        format!(
+            "POST /api/key HTTP/1.1\r\nContent-Length: {}\r\n\r\n{password}",
+            password.len()
+        )
+    }
+
+    #[test]
+    fn late_answers_hold_back_nothing_else() {
+        let live = live_under_guessing();
+        let Mint::Key(key) = lock(&live.server.shared.viewers).mint("sesame", ip(100), Instant::now()) else {
+            panic!("the right password gives a key");
+        };
+        let key = key.as_str();
+        let (init, chunks) = stream_pieces();
+        let last_key = chunks.iter().rposition(|c| c.key).unwrap();
+        let window: usize = chunks[last_key..].iter().map(|c| c.bytes.len()).sum();
+        let mut watching = live.connect();
+        watching
+            .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_stream(&mut watching, init.len() + window);
+        let mut events = live.connect();
+        events
+            .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_until_state(&mut events, "live");
+
+        // The right password and a wrong one, both waiting.
+        let asked = Instant::now();
+        let mut waiting = ["sesame", "nope"].map(|password| {
+            let mut stream = live.connect();
+            stream.write_all(password_request(password).as_bytes()).unwrap();
+            stream
+        });
+        // Time for the server to read both.
+        thread::sleep(Duration::from_millis(200));
+
+        let next = &chunks[last_key];
+        live.server.input()(&next.bytes);
+        let mut more = vec![0u8; next.bytes.len()];
+        watching.read_exact(&mut more).unwrap();
+        assert_eq!(&more[..], &next.bytes[..]);
+        live.server.set_minimized(true);
+        read_until_state(&mut events, "minimized");
+        assert_eq!(status(&live.get("/api/status").0), "200");
+        assert_eq!(status(&live.get("/").0), "200");
+        assert_eq!(status(&live.get(&format!("/hls/live.m3u8?k={key}")).0), "200");
+        for stream in &waiting {
+            stream.set_nonblocking(true).unwrap();
+            let error = stream.peek(&mut [0u8]).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "still waiting");
+            stream.set_nonblocking(false).unwrap();
+        }
+        assert!(asked.elapsed() < LATE_ANSWER, "all of it during the wait");
+
+        let answers = waiting
+            .each_mut()
+            .map(|stream| status(&read_answer(stream).0).to_owned());
+        assert_eq!(answers, ["200", "401"]);
+        assert!(asked.elapsed() >= LATE_ANSWER);
+        live.server.stop();
+    }
+
+    #[test]
+    fn a_late_answer_ends_with_its_client_or_the_server() {
+        let live = live_under_guessing();
+        let open = |live: &Live| live.server.shared.lock_connections().open.len();
+        let wait_until_open = |count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while open(&live) != count {
+                assert!(Instant::now() < deadline, "{} open, not {count}", open(&live));
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let mut left = live.connect();
+        left.write_all(password_request("nope").as_bytes()).unwrap();
+        wait_until_open(1);
+        thread::sleep(Duration::from_millis(200));
+        drop(left);
+        wait_until_open(0);
+
+        let mut waiting = live.connect();
+        waiting.write_all(password_request("nope").as_bytes()).unwrap();
+        wait_until_open(1);
+        thread::sleep(Duration::from_millis(200));
+        let stopping = Instant::now();
+        live.server.stop();
+        assert!(stopping.elapsed() < STOP_WAIT);
+        assert_eq!(waiting.read(&mut [0u8]).unwrap_or(0), 0, "closed without an answer");
     }
 
     #[test]

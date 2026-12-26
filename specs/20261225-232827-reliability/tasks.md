@@ -193,7 +193,7 @@ the running server, or on the pure limits where addresses are simulated. **Depen
   for `Limits` in `crates/live/src/server.rs` and the wrong passwords in `crates/live/src/viewers.rs`;
   both tables hold 4,096, a full one drops the idle record unused the longest, and refuses (`503`) when
   all are in use (FR-018, FR-019); tests of rules 1 and 2
-- [ ] T038 [US4] Past 20 wrong passwords in the last minute from everyone, every answer to
+- [x] T038 [US4] Past 20 wrong passwords in the last minute from everyone, every answer to
   `POST /api/key` comes 2 s late, right or wrong, none refused, with no lock held (FR-020); tests of
   rules 3 and 4
 - [ ] T039 [US4] At most 2 `/live.mp4` per key in `crates/live/src/{viewers,server}.rs`; a third closes
