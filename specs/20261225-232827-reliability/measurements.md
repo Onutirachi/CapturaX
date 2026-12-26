@@ -74,6 +74,46 @@ Every frame received was presented, with no sound gap, in all 18 runs.
 
 Scripts and logs: `scratch/t050/` (`run.sh`, `cam.py`, `viewer.py`, `analyze.py`), not in git.
 
+### Windows half (T053, quickstart step 3, 2026-12-26)
+
+RTX 5070 Ti, release builds of `566cb89` (`main`) and `2115ee0` (the branch), interleaved, 60 s counted per
+run, three runs each. The capture card at 1920x1080@60 with a video on the PS5, its sound on
+`Voicemeeter VAIO3 Input` (exclusive, 2 ms; the strip routed to B3), presentation Lowest latency. Each cell:
+the medians of the three runs, in ms.
+
+| Number | Scenario | `main` | Branch | Result |
+|---|---|---|---|---|
+| Frame ready → presented (`ready_ms`) | preview alone | 0.8, 0.8, 0.8 | 0.8, 0.8, 0.8 | pass |
+| | with a recording | 0.9, 0.9, 0.9 | 0.9, 0.9, 0.9 | pass |
+| | with a live | 0.8, 0.8, 0.8 | 0.8, 0.8, 0.8 | pass |
+| The sound's waiting time (`wait_ms`) | preview alone | 10.1, 9.5, 9.2 | 9.3, 10.1, 10.1 | pass (medians 9.5 and 10.1) |
+| | with a recording | 10.0, 8.4, 10.1 | 9.2, 10.1, 8.2 | pass (10.0 and 9.2) |
+| | with a live | 10.1, 10.1, 9.5 | 10.0, 8.8, 9.8 | pass (10.1 and 9.8) |
+| The live's encoded frame delay, out of the muxer | the live's pipeline alone (below) | 104.2, 104.2, 104.4 | 104.2, 104.3, 104.1 | pass |
+| The same, read by a viewer on the PC | the live's pipeline alone (below) | 105.1, 105.4, 104.9 | 104.3, 104.4, 104.2 | pass |
+
+No sound gap and no warning in the 18 runs; frames received and presented are equal or one apart.
+
+- The sound's wait moves between 8.1 and 10.1 ms from second to second in both builds, so one run's
+  median can be anywhere between them. Over all nine runs the mean is 9.34 on `main` and 9.31 on the branch.
+- **The live's delay in the app could not decide 1 ms.** Measured as on Linux (the time in the picture, a
+  headless viewer; the live's source was a screen, as the PC's time cannot be put in the PS5's picture):
+  132.9, 130.1, 118.8 on `main`, 125.6, 131.9, 134.1 on the branch. The median of the branch is 1.8 above, but
+  `main` alone spreads over 14 ms. Within a run the delay holds; the likely cause is each start's own
+  alignment with the capture's 60 fps and with the card's 10 ms sound packets, kept to the end (parts
+  arrive in steps of about 10 ms).
+- So it was measured with the real recorder (NVENC, the live's settings) and server of each build, without
+  the app: generated 1080p frames at 59.9 fps against the live's 60 and sound in 10.1 ms packets, which
+  meet every alignment in the 10 s counted. The delay is when a 100 ms part is out, minus the media time of
+  its end. Runs of one build agree within 0.2 ms, and input made 2 ms late on purpose showed as 2.0 to 2.1 ms.
+  Not covered by it: screen frames in GPU memory (these were in system memory).
+- Before the runs the card was stuck after the PC's sleep: listed, with sound, and no picture ("Internal data
+  stream error"), the same on `main` and in `gst-launch-1.0` without the app. Restarting the card's device was
+  not enough; turning its own USB controller off and on was. The app showed the failed state and logged the
+  cause: a real device that breaks while listed, which part 4 calls impossible to force.
+
+Scripts and logs: `scratch/t053/` (`run.py`, `analyze.py`, `lab/`, `stuck-card/`), not in git.
+
 ## By hand, Linux (T051, quickstart step 4, 2026-12-26)
 
 CachyOS, KDE Wayland, the release build of `2cde289` (only documents changed since), a virtual camera at

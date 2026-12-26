@@ -2,6 +2,11 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T052: on Windows the four tests of FR-026 passed 50 of 50 under load on the finished code, and all four
+  fail with the sound moved 50 ms: [measurements.md](measurements.md). No code changed.
+
+Before that:
+
 - T051: quickstart part 4 passed on the Linux PC, rows 9 to 14 (row 12 in T047's session):
   [measurements.md](measurements.md), "By hand, Linux". No code changed. Phase 11 is done.
 
