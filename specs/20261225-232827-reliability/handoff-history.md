@@ -2,6 +2,17 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T040: past 112 of 128 connections only a valid key (`k=`, any route) is served, `503` for the others;
+  past 96 a request has 1 s, also one already awaited; at 128 the connection waiting the longest closes
+  without an answer. "Waiting" includes one that sent only a part of its request, and one kept open
+  between requests; a password held 2 s is in progress.
+- The closed one gives its place at once (`Phase::Closed` in `Connections`, `server.rs`); its thread ends
+  right after. A client past its 64 gets `429` first, so it never costs another one its connection.
+- Six new tests, one of them in place of the old 128 test; each of seven broken variants fails at
+  least one (FR-027). 12 repeats of the crate's tests: none failed.
+
+Before that:
+
 - T039: each key keeps the ids of its open `/live.mp4` connections, oldest first; a third one closes the
   oldest (`Viewers::extra_stream`, `Shared::close_connection`). The two left play on, still one viewer.
 - Found on Windows: shutting a socket does not wake a write blocked on it, so a stalled stream stayed

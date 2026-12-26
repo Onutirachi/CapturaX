@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so is Phase 8 (T035, T036). Phase 9 (the live's server) has T037 to T040. Tests now: Windows 1635 passed, Linux 1609, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Tests now: Windows 1636 passed, Linux 1610, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,14 +15,17 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T040: past 112 of 128 connections only a valid key (`k=`, any route) is served, `503` for the others;
-  past 96 a request has 1 s, also one already awaited; at 128 the connection waiting the longest closes
-  without an answer. "Waiting" includes one that sent only a part of its request, and one kept open
-  between requests; a password held 2 s is in progress.
-- The closed one gives its place at once (`Phase::Closed` in `Connections`, `server.rs`); its thread ends
-  right after. A client past its 64 gets `429` first, so it never costs another one its connection.
-- Six new tests, one of them in place of the old 128 test; each of seven broken variants fails at
-  least one (FR-027). 12 repeats of the crate's tests: none failed.
+- T041: `a_viewer_joins_and_another_sees_no_gap_during_an_attack` (`crates/live/tests/server.rs`), on a
+  running server: 4,200 addresses seen, wrong passwords past the limit and going on, 126 connections that
+  never finish their request, 64 of them reopened all along. A friend with no key plays in about 3.1 s
+  (1 s refused, 2 s of late password); the viewer already watching gets every chunk in order, with no
+  wait over about 0.1 s.
+- Not in it: IPv6 networks (a PC has one IPv6 loopback address; the `clients.rs` and `server.rs` unit
+  tests cover the /64) and a full table of wrong passwords (`viewers.rs` unit tests).
+- 12 repeats beside the whole check: none failed. Four broken variants each fail (FR-027): a full table that
+  refuses, 5 s kept when crowded, no late answer, a connection in use closed as if waiting.
+- The attack's sockets are reset when dropped: closed the usual way they used up the ports of Windows
+  and failed other tests.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -40,6 +43,12 @@ Before that: [handoff-history.md](handoff-history.md).
 - The uncommitted `docs/roadmap.md` hunks (UI review: #10e's mockup, #18, #19) are not part of this
   spec: never stage them here.
 
+## Known limit
+
+Two or more networks that keep more than 112 connections open all the time keep out a friend who has no key
+yet: the page gets `503` (contracts/server-limits.md, by design). Who has a key still gets in. One network
+cannot do it: its share is 64. Read from the code, not measured.
+
 ## Open questions
 
 None.
@@ -56,11 +65,8 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T041 (SC-006 against a running server) in `crates/live/tests/server.rs`: the table full, wrong
-passwords past the limit and places nearly gone; a viewer from another network plays within 5 s and one
-already watching sees no gap. Quickstart and rule 5 of `contracts/server-limits.md`. Mind: the page's
-own files and `/api/status` are asked without a key, so past 112 a viewer who has none yet gets `503`
-until places free up (idle ones within 1 s); the test should start such a viewer from the page.
+Phase 10 (US5): T042, `blocked_cameras()` in `crates/platform/src/camera.rs` and `linux/camera.rs`
+(research R10), tested on a folder of sample files.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),
