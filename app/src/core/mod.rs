@@ -17,6 +17,11 @@ use crate::features::{
     preview_audio, recording, screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
 };
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used first by the device source's reconnection (T021)")
+)]
+pub mod backoff;
 pub mod proxy;
 pub mod route;
 pub mod router;
