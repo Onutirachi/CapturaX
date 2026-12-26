@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 has begun: T042. Tests now: Windows 1636 passed, Linux 1615, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 has begun: T042, T043. Tests now: Windows 1642 passed, Linux 1621, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,14 +15,13 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T042: `blocked_cameras()` gives the node, the capture's id and the name of each capture node that
-  refuses this user (`crates/platform/src/linux/camera.rs`); empty on Windows. The `id` is new in the
-  contract: T043 compares it with the wanted device, and two equal cameras do not mix.
-- Five tests on sample folders; each of seven broken variants fails one (FR-027). On the Linux PC, with
-  a virtual camera: empty when allowed, named after `chmod 000`, empty again once allowed; all removed.
-- A virtual camera needs a program feeding it and `udevadm trigger --action=change` before the
-  `chmod` to be seen as a camera (research R10, "Limit"): `scratch/t042-live.sh` has the steps, for T043
-  and quickstart step 9.
+- T043: on Linux the preview shows **Blocked** with the device's name when this user may not open it: the
+  last used device (another one listed does not take its place; the user can pick it), or the first
+  blocked one when none is listed. It opens by itself within 3 s of being allowed.
+- The open point is answered: GStreamer's monitor never hears a permission change, so the app starts a
+  new one, as Windows does when camera access is back (research R10, "As built (T043)").
+- Six new tests; each of nine broken variants fails at least one (FR-027). In the real app on the Linux PC, with two
+  virtual cameras (quickstart step 9): both cases above named, then played; all removed.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -46,6 +45,9 @@ Two or more networks that keep more than 112 connections open all the time keep 
 yet: the page gets `503` (contracts/server-limits.md, by design). Who has a key still gets in. One network
 cannot do it: its share is 64. Read from the code, not measured.
 
+A camera that is allowed while another one plays is listed only once the preview waits for a device, or at the
+next start (Linux, T043): nothing tells the app of it, and FR-023 does not ask for it.
+
 ## Open questions
 
 None.
@@ -62,9 +64,8 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-Phase 10 (US5): T043, **Blocked** naming the device in the preview (`app/src/features/preview/{io,logic}.rs`,
-`logic/machine.rs`), when it is the wanted one or no other is listed; it plays once allowed. Open point:
-what makes the app ask again after the permission changes (GStreamer's monitor may say nothing).
+Phase 10 (US5): T044, `auto_name()` in `app/src/features/preview_audio/logic/controller.rs` uses the
+disconnected input's name only when the choice is Auto (research R10, "Auto audio row"); test: `Auto (none)`.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

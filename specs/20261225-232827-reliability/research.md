@@ -234,6 +234,12 @@ opened or woken. **Limit**: udev keeps the capabilities of when the node appeare
 (`exclusive_caps=1`) appears as an output only and is not named unless udev reads it again while a
 program feeds it.
 
+**As built (T043)**: GStreamer's provider reacts only to a device's `add` and `remove` (`uevent_cb`, same
+file) and keeps its list, so a permission given later is never seen. The app reads the refused devices with
+each preview event; once one of them is no longer refused while the preview waits, a new monitor is started,
+the way Windows' camera switch already does. A device that stays listed and loses its permission is opened
+again once it is back. The last used device, when refused, is waited for even with another one listed.
+
 **Auto audio row**: `auto_name()` gives the name of the disconnected input even when the choice is not
 Auto. It uses that name only when the choice is Auto.
 

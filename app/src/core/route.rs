@@ -1308,6 +1308,7 @@ mod tests {
             let input = preview::Input {
                 event,
                 camera: capture::Access::Allowed,
+                refused: Vec::new(),
             };
             // As `features::Bound` drives it: its answers are events, its input carries the access.
             let outs = self.preview.handle(input, ctx);
@@ -1747,6 +1748,7 @@ mod tests {
                     let input = preview::Input {
                         event,
                         camera: capture::Access::Allowed,
+                        refused: Vec::new(),
                     };
                     let outs = self.preview.handle(input, ctx);
                     turn.perform(
@@ -2092,7 +2094,8 @@ mod tests {
             match msg {
                 Msg::Preview(event) => {
                     let camera = capture::Access::Allowed;
-                    let outs = self.preview.handle(preview::Input { event, camera }, ctx);
+                    let refused = Vec::new();
+                    let outs = self.preview.handle(preview::Input { event, camera, refused }, ctx);
                     turn.perform(outs, |command| preview_command(command, hub), Msg::Preview);
                 }
                 Msg::Session { number, event } => {

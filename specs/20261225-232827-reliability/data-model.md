@@ -44,6 +44,10 @@ listed. **Lives** while the preview waits or a recording or live holds the devic
 `Reconnecting(device)`: title "Reconnecting", the device's name, **Try again**. Entered only from
 `Playing`, and kept while a try opens the device. Leaves to `Playing`, `InUse`, `Failed`, `Disconnected`, or what the user chose.
 
+**Blocked** on Linux (FR-023) also names a device that is not listed because this user may not open it: the
+last used one, which is waited for, or the first refused one when none is listed (any device that comes then
+opens).
+
 ## Audio state (two new)
 
 | State | Shown | Entered | Leaves |

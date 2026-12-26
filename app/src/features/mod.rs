@@ -395,11 +395,13 @@ impl Features for Bound<'_> {
                 let outs = all.power.handle(power::logic::Input { event, window_shown }, ctx);
                 turn.perform(outs, |command| all.power_io.run(command, shared), Msg::Power);
             }
-            // The camera access a decision reads, measured as the event is handled.
+            // The camera access a decision reads, and on Linux the devices this user may not open,
+            // read as the event is handled.
             Msg::Preview(event) => {
                 let input = preview::Input {
                     event,
                     camera: preview::io::camera_access(),
+                    refused: platform::blocked_cameras(),
                 };
                 let outs = all.preview.handle(input, ctx);
                 turn.perform(outs, |command| all.preview_io.run(command, shared), Msg::Preview);

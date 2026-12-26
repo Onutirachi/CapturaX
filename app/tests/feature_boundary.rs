@@ -63,6 +63,10 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
         "audio::AudioEvent",
         "what the audio monitor reports: an enum of endpoint lists and ids",
     ),
+    (
+        "BlockedCamera",
+        "a camera this user may not open: its node, id and name, read by the executor and handed in",
+    ),
     ("audio::AudioError", "why an audio side failed: an enum"),
     (
         "audio::CaptureEvent",

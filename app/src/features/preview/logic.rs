@@ -11,12 +11,14 @@
 
 pub mod machine;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use capture::mode::ModeChoice;
 use capture::session::SessionEvent;
 use capture::{Access, Device, Mode, MonitorEvent, Range, RangeChoice};
+use platform::BlockedCamera;
 use settings::Settings;
 
 pub use machine::{
@@ -100,11 +102,13 @@ pub enum Event {
     Exiting,
 }
 
-/// An event with the camera access read as it is handled.
+/// An event with the camera access read as it is handled, and the devices this user may not open
+/// (Linux; empty on Windows).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     pub event: Event,
     pub camera: Access,
+    pub refused: Vec<BlockedCamera>,
 }
 
 /// The toolbar's device and mode menus, whose rows the picks index.
@@ -126,7 +130,7 @@ pub struct Toolbar {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     StartMonitor,
-    /// Camera access came back while nothing is listed: a new monitor lists the devices again.
+    /// Access came back to a device the monitor does not list: a new one lists the devices again.
     RestartMonitor,
     StopMonitor,
     /// Reads the device list again off the main thread, answered as [`Event::Relisted`].
@@ -321,6 +325,10 @@ pub struct Preview {
     /// Camera access when the monitor started or was last checked: a monitor started while access
     /// was denied never lists the devices that come back with it (T045).
     monitor_access: Access,
+    /// The devices this user could not open since the monitor started (Linux): the monitor never
+    /// lists one whose permission changes, as GStreamer's `v4l2` provider only follows devices that
+    /// come and leave (reliability research R10).
+    monitor_refused: BTreeSet<String>,
     /// A re-read of the device list is running (`Some(timer)`), and one asked for meanwhile, run
     /// once it is back (a list read before a session error may still hold the device).
     relisting: Option<bool>,
@@ -350,6 +358,7 @@ impl Preview {
             held: None,
             monitor: false,
             monitor_access: Access::Unknown,
+            monitor_refused: BTreeSet::new(),
             relisting: None,
             relist_queued: None,
             tick_at: now,
@@ -527,7 +536,7 @@ impl Preview {
     /// The 1 s wake: a wake from sleep opens the device again (spec edge case); while the preview
     /// waits for a device the list is read again every 3 s (research R1), and while a listed device
     /// is blocked camera access is read every 3 s (FR-021).
-    fn tick(&mut self, camera: Access, wall: SystemTime, step: &mut Step) {
+    fn tick(&mut self, camera: Access, refused: &BTreeSet<String>, wall: SystemTime, step: &mut Step) {
         let now = step.now;
         let since = self
             .tick_wall
@@ -545,11 +554,13 @@ impl Preview {
         }
         if self.machine.waiting() && now >= self.relist_at {
             self.relist_at = now + RELIST_EVERY;
-            let restored = self.monitor_access == Access::Denied && camera != Access::Denied;
+            let restored = (self.monitor_access == Access::Denied && camera != Access::Denied)
+                || !self.monitor_refused.is_subset(refused);
             self.monitor_access = camera;
             if restored && self.machine.device().is_none() && self.monitor {
                 // The running monitor lists nothing: a new one lists the devices again.
                 log::info!("camera access is back: the device monitor starts again");
+                self.monitor_refused.clone_from(refused);
                 self.relisting = None;
                 self.relist_queued = None;
                 step.act(Command::RestartMonitor);
@@ -659,8 +670,11 @@ impl Logic for Preview {
     type Edit = Edit;
 
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Outs {
-        let Input { event, camera } = input;
+        let Input { event, camera, refused } = input;
         self.machine.set_access(camera);
+        let refused_ids: BTreeSet<String> = refused.iter().map(|camera| camera.id.clone()).collect();
+        self.monitor_refused.extend(refused_ids.iter().cloned());
+        self.machine.set_refused(refused);
         let mut step = Step {
             out: Vec::new(),
             settings: ctx.settings.clone(),
@@ -758,7 +772,7 @@ impl Logic for Preview {
                 self.menus = None;
                 self.show_toolbar(&mut step);
             }
-            Event::Tick => self.tick(camera, ctx.wall, &mut step),
+            Event::Tick => self.tick(camera, &refused_ids, ctx.wall, &mut step),
             Event::Exiting => {
                 // The session stops first, so no frame arrives during the rest of the quit.
                 let closed = self.held.take().and_then(|held| held.number.map(|_| held.session));

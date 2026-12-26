@@ -2,6 +2,17 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T042: `blocked_cameras()` gives the node, the capture's id and the name of each capture node that
+  refuses this user (`crates/platform/src/linux/camera.rs`); empty on Windows. The `id` is new in the
+  contract: T043 compares it with the wanted device, and two equal cameras do not mix.
+- Five tests on sample folders; each of seven broken variants fails one (FR-027). On the Linux PC, with
+  a virtual camera: empty when allowed, named after `chmod 000`, empty again once allowed; all removed.
+- A virtual camera needs a program feeding it and `udevadm trigger --action=change` before the
+  `chmod` to be seen as a camera (research R10, "Limit"): `scratch/t042-live.sh` has the steps, for T043
+  and quickstart step 9.
+
+Before that:
+
 - T041: `a_viewer_joins_and_another_sees_no_gap_during_an_attack` (`crates/live/tests/server.rs`), on a
   running server: 4,200 addresses seen, wrong passwords past the limit and going on, 126 connections that
   never finish their request, 64 of them reopened all along. A friend with no key plays in about 3.1 s

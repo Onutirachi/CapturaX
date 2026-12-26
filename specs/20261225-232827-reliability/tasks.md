@@ -213,7 +213,7 @@ the running server, or on the pure limits where addresses are simulated. **Depen
 - [x] T042 [P] [US5] `blocked_cameras()` in `crates/platform/src/camera.rs` and `linux/camera.rs`:
   capture nodes that exist but refuse this user, with their names (research R10); nodes without the
   capture capability left out; empty on Windows; tests on a folder of sample files
-- [ ] T043 [US5] `app/src/features/preview/{io,logic}.rs` and `logic/machine.rs`: **Blocked** naming the
+- [x] T043 [US5] `app/src/features/preview/{io,logic}.rs` and `logic/machine.rs`: **Blocked** naming the
   device when it is the wanted one or no other is listed, and it plays once allowed (FR-023); tests
 - [ ] T044 [US5] `auto_name()` in `app/src/features/preview_audio/logic/controller.rs` uses the
   disconnected input's name only when the choice is Auto (FR-023); test: `Auto (none)`

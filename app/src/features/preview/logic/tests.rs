@@ -44,6 +44,7 @@ struct Run {
     /// How much further the wall clock is than `at` (a sleep).
     slept: Duration,
     camera: Access,
+    refused: Vec<BlockedCamera>,
 }
 
 impl Run {
@@ -56,6 +57,7 @@ impl Run {
             at: Duration::ZERO,
             slept: Duration::ZERO,
             camera: Access::Allowed,
+            refused: Vec::new(),
         }
     }
 
@@ -71,6 +73,7 @@ impl Run {
         let input = Input {
             event,
             camera: self.camera,
+            refused: self.refused.clone(),
         };
         let outs = self.preview.handle(input, &ctx);
         for out in &outs {
@@ -589,6 +592,36 @@ fn camera_access_back_starts_the_monitor_again_or_reopens_the_blocked_device() {
     run.camera = Access::Allowed;
     let outs = run.handle_at(Event::Tick, 3 * SECOND);
     assert_eq!(opened_device(&outs).map(|o| o.0).as_deref(), Some("card"));
+}
+
+#[test]
+fn a_device_allowed_again_starts_the_monitor_again_once() {
+    let card_refused = BlockedCamera {
+        node: "/dev/video0".into(),
+        id: "card".into(),
+        name: "ezcap Live GAMER ULTRA".into(),
+    };
+    let mut run = Run::new(false);
+    run.camera = Access::Unknown;
+    run.refused = vec![card_refused];
+    run.handle(Event::Started);
+    run.handle(Event::Monitor(MonitorEvent::Listed(Vec::new())));
+    let relisted = Event::Relisted {
+        devices: Vec::new(),
+        timer: true,
+    };
+    // Refused: the list is only read again.
+    let outs = run.handle_at(Event::Tick, 3 * SECOND);
+    assert_eq!(outs, [Out::Do(Command::Relist { timer: true })]);
+    run.handle(relisted.clone());
+    // Allowed: the running monitor would never list it.
+    run.refused.clear();
+    let outs = run.handle_at(Event::Tick, 6 * SECOND);
+    assert_eq!(outs, [Out::Do(Command::RestartMonitor)]);
+    let outs = run.handle(Event::Monitor(MonitorEvent::Listed(Vec::new())));
+    assert!(!has(&outs, &Command::RestartMonitor));
+    let outs = run.handle_at(Event::Tick, 9 * SECOND);
+    assert_eq!(outs, [Out::Do(Command::Relist { timer: true })], "once");
 }
 
 #[test]
