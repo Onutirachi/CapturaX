@@ -24,10 +24,10 @@ Never stage the uncommitted `docs/roadmap.md` hunks (#10e's mockup, #18, #19), n
 **Goal**: the four tests of FR-026 give the same result at any machine speed.
 **Independent test**: 50 of 50 runs with every processor busy; a 50 ms shift makes them fail.
 
-- [ ] T002 [US6] `Feeder` in `crates/record/src/feeder.rs` takes its time from a value given at
+- [X] T002 [US6] `Feeder` in `crates/record/src/feeder.rs` takes its time from a value given at
   construction (research R5): real time in the product, unchanged; a simulated one where "now" is the
   frame's own time plus a fixed delay, the pacer is ticked before each frame and no timer thread runs
-- [ ] T003 [US6] Feature `test-support` in `crates/record/Cargo.toml`, turned on only by
+- [X] T003 [US6] Feature `test-support` in `crates/record/Cargo.toml`, turned on only by
   dev-dependencies (the crate's own and `app/Cargo.toml`'s): the simulated time, and in
   `crates/record/src/pipeline.rs` sources that are not live and block when full; check that
   `cargo build --workspace --release` builds without it

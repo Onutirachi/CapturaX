@@ -258,72 +258,110 @@ impl State {
     }
 }
 
+/// Where a [`Feeder`] takes "now" from.
+#[derive(Debug, Clone, Copy)]
+pub enum Time {
+    /// The monotonic clock; a timer thread sends the repeats at their deadlines.
+    Real,
+    /// Each frame arrives `delay` after its capture, whenever it is really pushed, and the slots
+    /// whose deadline passed by then are repeated before it; no timer thread runs. The result
+    /// does not depend on the machine's speed (reliability research R5).
+    #[cfg(feature = "test-support")]
+    Simulated { delay: Duration },
+}
+
 /// Feeds an `appsrc` from source frames through a [`Pacer`]; a timer thread sleeps to the next
 /// deadline and sends the repeats. Stops when dropped.
 pub struct Feeder {
     state: Arc<Mutex<State>>,
     source: gst_app::AppSrc,
     start: Instant,
+    time: Time,
     stop: Option<mpsc::Sender<()>>,
     timer: Option<JoinHandle<()>>,
 }
 
 impl Feeder {
     /// A feeder at `fps` into `source`; `start` is the recording's time zero.
-    pub fn new(source: gst_app::AppSrc, fps: u32, start: Instant) -> Feeder {
+    pub fn new(source: gst_app::AppSrc, fps: u32, start: Instant, time: Time) -> Feeder {
         let state = Arc::new(Mutex::new(State {
             pacer: Pacer::new(fps),
             last: None,
             held: None,
             halted: false,
         }));
-        let (stop, stopped) = mpsc::channel::<()>();
-        let timer = {
-            let (state, source) = (state.clone(), source.clone());
-            let period = Duration::from_nanos(1_000_000_000 / u64::from(fps.max(1)));
-            std::thread::Builder::new()
-                .name("record-feeder".into())
-                .spawn(move || {
-                    let mut wait = period;
-                    while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(wait) {
-                        let now = elapsed_ns(start, Instant::now());
-                        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
-                        if state.halted {
-                            break;
-                        }
-                        let sends = state.pacer.tick(now);
-                        state.send_all(&source, &sends, None);
-                        // Sleep to the next deadline; at most one interval, as the deadline
-                        // moves with the source's phase and delay.
-                        wait = state
-                            .pacer
-                            .next_deadline()
-                            .map(|deadline| Duration::from_nanos(deadline.saturating_sub(now)))
-                            .unwrap_or(period)
-                            .clamp(Duration::from_micros(200), period);
-                    }
-                })
-                .map_err(|e| log::error!("feeder: no timer thread: {e}"))
-                .ok()
+        let (stop, timer) = match time {
+            Time::Real => {
+                let (stop, stopped) = mpsc::channel::<()>();
+                (Some(stop), Self::timer(&state, &source, fps, start, stopped))
+            }
+            #[cfg(feature = "test-support")]
+            Time::Simulated { .. } => (None, None),
         };
         Feeder {
             state,
             source,
             start,
-            stop: Some(stop),
+            time,
+            stop,
             timer,
         }
     }
 
+    /// The timer thread: repeats at the deadlines until `stopped` closes.
+    fn timer(
+        state: &Arc<Mutex<State>>,
+        source: &gst_app::AppSrc,
+        fps: u32,
+        start: Instant,
+        stopped: mpsc::Receiver<()>,
+    ) -> Option<JoinHandle<()>> {
+        let (state, source) = (state.clone(), source.clone());
+        let period = Duration::from_nanos(1_000_000_000 / u64::from(fps.max(1)));
+        std::thread::Builder::new()
+            .name("record-feeder".into())
+            .spawn(move || {
+                let mut wait = period;
+                while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(wait) {
+                    let now = elapsed_ns(start, Instant::now());
+                    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if state.halted {
+                        break;
+                    }
+                    let sends = state.pacer.tick(now);
+                    state.send_all(&source, &sends, None);
+                    // Sleep to the next deadline; at most one interval, as the deadline
+                    // moves with the source's phase and delay.
+                    wait = state
+                        .pacer
+                        .next_deadline()
+                        .map(|deadline| Duration::from_nanos(deadline.saturating_sub(now)))
+                        .unwrap_or(period)
+                        .clamp(Duration::from_micros(200), period);
+                }
+            })
+            .map_err(|e| log::error!("feeder: no timer thread: {e}"))
+            .ok()
+    }
+
     /// A source frame captured at `captured`.
     pub fn push(&self, buffer: gst::Buffer, captured: Instant) {
-        let now = Instant::now();
         let pts = elapsed_ns(self.start, captured);
+        let now = match self.time {
+            Time::Real => elapsed_ns(self.start, Instant::now()),
+            #[cfg(feature = "test-support")]
+            Time::Simulated { delay } => pts + delay.as_nanos() as u64,
+        };
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.halted {
             return;
         }
-        let (sends, fate) = state.pacer.frame(pts, elapsed_ns(self.start, now));
+        #[cfg(feature = "test-support")]
+        if let Time::Simulated { .. } = self.time {
+            let repeats = state.pacer.tick(now);
+            state.send_all(&self.source, &repeats, None);
+        }
+        let (sends, fate) = state.pacer.frame(pts, now);
         // Pushed under the lock so the timer's repeats keep their order.
         state.send_all(&self.source, &sends, Some(&buffer));
         if fate == Fate::Held {
@@ -708,6 +746,26 @@ mod tests {
     }
 
     #[test]
+    fn a_simulated_feeder_repeats_a_gap_whenever_it_is_pushed() {
+        if gst::init().is_err() {
+            return;
+        }
+        let source = gst_app::AppSrc::builder().format(gst::Format::Time).build();
+        // Pushed long after its captures, all at once: only the captures count.
+        let start = Instant::now();
+        let time = Time::Simulated {
+            delay: Duration::from_millis(5),
+        };
+        let feeder = Feeder::new(source, 100, start, time);
+        let push = |ms| feeder.push(gst::Buffer::with_size(4).unwrap(), start + Duration::from_millis(ms));
+        for ms in (0..100).chain(150..200).step_by(10) {
+            push(ms);
+        }
+        let counts = feeder.counts();
+        assert_eq!((counts.pushed, counts.repeated, counts.dropped), (15, 5, 0));
+    }
+
+    #[test]
     fn the_feeder_pushes_and_repeats_into_an_appsrc() {
         if gst::init().is_err() {
             return;
@@ -725,7 +783,7 @@ mod tests {
         pipeline.set_state(gst::State::Playing).unwrap();
 
         let start = Instant::now();
-        let feeder = Feeder::new(source, 100, start);
+        let feeder = Feeder::new(source, 100, start, Time::Real);
         // Captured 30 ms after zero: it fills the three slots before its own.
         feeder.push(gst::Buffer::with_size(4).unwrap(), start + Duration::from_millis(30));
         // Wait for the repeats rather than a fixed time: under the whole workspace's tests the

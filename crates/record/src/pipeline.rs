@@ -35,7 +35,7 @@ use gst::prelude::*;
 use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
 use crate::encoders::{self, Codec, Encoder};
-use crate::feeder::{Counts, Feeder};
+use crate::feeder::{Counts, Feeder, Time};
 
 /// The mix track's title, first after the video (FR-021).
 pub const MIX_TITLE: &str = "Mix";
@@ -453,10 +453,36 @@ impl Recorder {
     /// here; an encoder that fails on its first frame comes later as `Failed(EncoderFailed)`,
     /// before `Started`.
     pub fn start(plan: Plan, on_event: impl Fn(RecordEvent) + Send + Sync + 'static) -> Result<Recorder, RecordError> {
+        Self::start_in(plan, Time::Real, on_event)
+    }
+
+    /// [`start`](Self::start) on simulated time, for tests: every frame arrives `delay` after its
+    /// capture ([`Time::Simulated`]), and the inputs wait when they are full instead of dropping,
+    /// so the file does not depend on the machine's speed (reliability research R5). Video and
+    /// sound are pushed in the order of their times, as fast as the caller can. Not for a source
+    /// made of parts ([`Track::parts`]), whose silence runs in real time.
+    #[cfg(feature = "test-support")]
+    pub fn start_simulated(
+        plan: Plan,
+        delay: Duration,
+        on_event: impl Fn(RecordEvent) + Send + Sync + 'static,
+    ) -> Result<Recorder, RecordError> {
+        Self::start_in(plan, Time::Simulated { delay }, on_event)
+    }
+
+    fn start_in(
+        plan: Plan,
+        time: Time,
+        on_event: impl Fn(RecordEvent) + Send + Sync + 'static,
+    ) -> Result<Recorder, RecordError> {
         gst::init().map_err(|e| RecordError::Other(e.to_string()))?;
         let on_event: OnEvent = Arc::new(on_event);
         let sent = Arc::new(AtomicU64::new(0));
         let built = build(&plan, on_event.clone(), sent.clone())?;
+        #[cfg(feature = "test-support")]
+        if let Time::Simulated { .. } = time {
+            wait_when_full(&built);
+        }
         let label = plan.output.label();
         let pipeline = built.pipeline;
 
@@ -517,7 +543,7 @@ impl Recorder {
             }
         };
 
-        let feeder = Feeder::new(built.video_source.clone(), plan.fps, zero);
+        let feeder = Feeder::new(built.video_source.clone(), plan.fps, zero, time);
         Ok(Recorder {
             pipeline,
             zero,
@@ -690,6 +716,24 @@ fn source(caps: &gst::Caps) -> gst_app::AppSrc {
     source.set_property("min-latency", 0i64);
     source.set_property("max-latency", MAX_LATENCY.as_nanos() as i64);
     source
+}
+
+/// Makes the inputs not live, and a push into a full one wait ([`Recorder::start_simulated`]).
+/// The sound's queues hold more than an encoder keeps of the video, so one thread can push both.
+#[cfg(feature = "test-support")]
+fn wait_when_full(built: &Built) {
+    let wait = |source: &gst_app::AppSrc, holds: Duration| {
+        source.set_property("is-live", false);
+        source.set_property_from_str("leaky-type", "none");
+        source.set_property("max-time", holds.as_nanos() as u64);
+        source.set_property("block", true);
+    };
+    wait(&built.video_source, SOURCE_QUEUE);
+    for input in &built.audio {
+        if let Feed::Single(source) = &input.feed {
+            wait(source, MAX_LATENCY);
+        }
+    }
 }
 
 /// Whether frames in `format` carry a color range: YUV formats do; RGB is always full.
