@@ -27,7 +27,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -335,8 +335,14 @@ struct Part {
 }
 
 impl Parts {
+    /// A part whose thread panicked with the lock held does not end the others (reliability
+    /// FR-013): the state stays consistent between statements.
+    fn lock(&self) -> MutexGuard<'_, PartsState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn add(&self, id: u64) {
-        let mut state = self.state.lock().expect("the parts' lock");
+        let mut state = self.lock();
         self.reap(&mut state);
         if state.stopped || state.live.contains_key(&id) {
             return;
@@ -377,7 +383,7 @@ impl Parts {
 
     fn push(&self, id: u64, samples: &[f32], pts: u64) {
         let source = {
-            let state = self.state.lock().expect("the parts' lock");
+            let state = self.lock();
             state.live.get(&id).map(|part| part.source.clone())
         };
         if let Some(source) = source {
@@ -386,7 +392,7 @@ impl Parts {
     }
 
     fn remove(&self, id: u64) {
-        let mut state = self.state.lock().expect("the parts' lock");
+        let mut state = self.lock();
         if let Some(part) = state.live.remove(&id) {
             log::info!("record: parts: part {id} removed");
             let _ = part.source.end_of_stream();
@@ -417,7 +423,7 @@ impl Parts {
     }
 
     fn end(&self) {
-        let mut state = self.state.lock().expect("the parts' lock");
+        let mut state = self.lock();
         state.stopped = true;
         for part in state.live.values() {
             let _ = part.source.end_of_stream();
@@ -1597,5 +1603,27 @@ mod tests {
                 .allocator()
                 .is_some_and(|a| a.name().to_lowercase().contains("d3d12"))
         );
+    }
+
+    #[test]
+    fn parts_go_on_after_a_panic_with_their_lock_held() {
+        gst::init().unwrap();
+        let (_output, parts) = parts_mixer(&gst::Pipeline::new()).unwrap();
+        parts.add(1);
+        std::thread::scope(|scope| {
+            let holder = scope.spawn(|| {
+                let _state = parts.lock();
+                panic!("one part fails");
+            });
+            assert!(holder.join().is_err());
+        });
+        assert!(parts.state.is_poisoned());
+        parts.add(2);
+        parts.push(2, &[0.0; 960], 0);
+        parts.remove(1);
+        assert_eq!(parts.lock().live.keys().copied().collect::<Vec<_>>(), [2]);
+        parts.end();
+        assert!(parts.lock().stopped);
+        let _ = parts.pipeline.set_state(gst::State::Null);
     }
 }
