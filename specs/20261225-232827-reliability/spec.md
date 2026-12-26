@@ -50,6 +50,11 @@ What breaks only on other PCs, systems or networks is the next spec (#10d Compat
 - Q: What does the audio choice say on Linux with no sound service? → A: "Audio unavailable / Waiting
   for PipeWire" (FR-025).
 
+### Session 2026-12-25 (plan approval)
+
+- Q: Past 20 wrong passwords a minute from everyone, delay or refuse? → A: Delay: every password answer
+  comes 2 s late, none is refused, so nobody can lock friends out (FR-020).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A source that fails comes back by itself (Priority: P1)
