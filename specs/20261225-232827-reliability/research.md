@@ -138,9 +138,12 @@ also after a later loss.
   not end the app.
 - **Server**: `Server::start` returns an error instead of panicking when a thread cannot start; the
   live shows "Live not started" with the reason (the existing `Refusal::Other`).
-- **Properties**: a value for a GStreamer property is parsed first with gstreamer-rs's fallible
-  `value_from_property_str`; an unknown property or value is logged and skipped. Today
-  `set_property_from_str` panics.
+- **Properties**: a value for a GStreamer property is parsed first, and an unknown property or value is
+  logged and skipped. Today `set_property_from_str` panics. gstreamer-rs's own fallible
+  `value_from_property_str` is private: `capture::set_option` calls what it calls
+  (`glib::Value::deserialize`) and checks the number's limits, since glib-rs panics on a value out of
+  range too. It is in `crates/capture`, which `crates/record` uses, because the screen capture sets
+  options the same way.
 - **Locks**: `crates/record/src/pipeline.rs` has the only four locks in product code that panic when
   another thread panicked while holding them (searched in every crate). They take the data as it is,
   like the others already do.

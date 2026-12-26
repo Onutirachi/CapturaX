@@ -51,19 +51,21 @@ Never stage the uncommitted `docs/roadmap.md` hunks (#10e's mockup, #18, #19), n
 **Independent test**: each failure forced by a test; the app's state and the log are right (SC-005,
 with phases 7 and 8).
 
-- [ ] T008 [P] [US3] Panic hook in `app/src/log.rs`, set where the log is installed
+- [X] T008 [P] [US3] Panic hook in `app/src/log.rs`, set where the log is installed
   (`app/src/main.rs`): thread name, message, place and backtrace in the log file, then the default
   hook (FR-010); test with a panic in a named thread
-- [ ] T009 [P] [US3] `Server::start` in `crates/live/src/server.rs` returns `Result` instead of the two
+- [X] T009 [P] [US3] `Server::start` in `crates/live/src/server.rs` returns `Result` instead of the two
   `expect`s, and frees the port on failure (server-limits rule 6); `app/src/features/live/io.rs`
   answers with `Refusal::Other`, "Live not started" (FR-011); update `crates/live/examples/probe.rs`
   and `crates/live/tests/server.rs`
-- [ ] T010 [US3] One helper in `crates/record/src/encoders.rs` that parses a property's value with
-  `value_from_property_str`, and logs and skips an unknown property or value (element, property, value;
-  FR-012); used at every `set_property_from_str` in `encoders.rs` and `pipeline.rs`; test with an
+- [X] T010 [US3] One helper, `set_option` in `crates/capture/src/option.rs` (the screen capture sets
+  options too; research R8), that parses a property's value, and logs and skips an unknown property or value (element, property, value;
+  FR-012); used at every `set_property_from_str` in `encoders.rs`, `pipeline.rs` and `screen.rs`; test with an
   unknown property and an unknown value
-- [ ] T011 [US3] The four `expect("the parts' lock")` in `crates/record/src/pipeline.rs` take the data
+- [X] T011 [US3] The four `expect("the parts' lock")` in `crates/record/src/pipeline.rs` take the data
   as it is (FR-013); test with a poisoned lock
+
+Results of T008 to T011 (each test fails without its fix): the handoff, "Done in the last session".
 
 ## Phase 4: The recording waits for a late frame (plan step 3; US2, P2)
 

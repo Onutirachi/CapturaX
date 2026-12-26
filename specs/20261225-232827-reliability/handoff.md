@@ -4,8 +4,8 @@
 
 ## State
 
-Phases 1 and 2 are done (T001 to T007): the four tests of FR-026 run on simulated time. Tests now:
-Windows 1514 passed, Linux 1495, none failed; fmt, clippy and the release build are clean.
+Phases 1 to 3 are done (T001 to T011). Tests now: Windows 1519 passed, Linux 1500, none failed; fmt,
+clippy (both systems) and the release build (Windows) are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -14,14 +14,20 @@ The number passed never drops.
 
 ## Done in the last session
 
-- `Recorder::start_simulated` (`crates/record/src/pipeline.rs`) and `feeder::Time`, behind the feature
-  `test-support`: every frame arrives a fixed delay after its capture, inputs wait when full. A tap has
-  its own simulated time in `tap.rs`, under `cfg(test)`; an empty packet only moves its time.
-- 50 of 50 runs under full load on Windows, and the four fail with sound moved 50 ms:
-  [measurements.md](measurements.md).
+- T008: `log::log_panics` (`app/src/log.rs`): thread, place, message and backtrace in one log line, then
+  the default hook. The log writes to stderr without `eprint!`, whose panic would lock the hook.
+- T009: `Server::start` returns `io::Result`; `Event::Bound` carries a `Refusal`, so a server that does
+  not start shows "Live not started: <reason>". `examples/probe.rs` never started a server: no change.
+- T010: `capture::set_option`, also for the screen capture's two options (research R8). It covers a
+  value out of range and a property that cannot be written.
+- T011: the parts' lock is taken as it is after a panic.
+- Each of the five new tests was run once without its fix and failed (FR-027).
 
 Before that:
 
+- Phase 2: `Recorder::start_simulated` (`crates/record/src/pipeline.rs`) and `feeder::Time`, behind the
+  feature `test-support`; a tap has its own in `tap.rs`. 50 of 50 under load:
+  [measurements.md](measurements.md).
 - The plan was approved, with the delay (not a refusal) past 20 wrong passwords a minute (FR-020).
 - Both open questions answered (option A each) and recorded in the spec's Clarifications.
 - [plan.md](plan.md), [research.md](research.md), [data-model.md](data-model.md),
@@ -47,8 +53,7 @@ standby, which no PC here has (step 10).
 
 ## Next step
 
-Phase 3 (T008 to T011: panic hook, server start, encoder properties, locks). Then phase 4, whose T012
-is a gate: if `mp4mux` fails it, the plan changes before the code. For T012 and T017, frames held back
+Phase 4 (T012 to T017, the recording waits for a late frame). T012 is a gate: if `mp4mux` fails it, the plan changes before the code. For T012 and T017, frames held back
 by different times need more than `Time::Simulated`'s fixed delay: give each push its own arrival.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows), `r-linux.sh <log>`
