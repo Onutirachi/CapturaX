@@ -2,6 +2,18 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T035 (Linux): a PipeWire that does not answer at start is tried every 1 s, like one lost later. The
+  thread ends only if its loop (or PipeWire's own client setup) cannot be made.
+- New `AudioEvent::Connected(bool)`, sent only when it changes: false comes before the endpoints are
+  `Removed`, true once the new server has answered, before `Listed` or `Added`. A healthy start sends none.
+- The app does not show it yet (`AudioController` ignores it): that is T036.
+- `--list-devices` without PipeWire says "PipeWire is not running" at once, not after its 10 s wait.
+- `crates/platform/tests/pipewire_connection.rs` runs a private PipeWire with no devices: missing, started,
+  killed, started again. It fails without the fix (FR-027). CI installs no server, so there only the
+  missing one is tested. Not run in the app: that is quickstart rows 10 and 11.
+
+Before that:
+
 - T034: only an encoder failure that repeats leaves the encoder out for the run. After a passing one,
   **Try again** (now `RetryAsked`, its own event) skips that encoder once; Start, Go live and their keys
   begin with the first one again. Nothing is tried by itself.

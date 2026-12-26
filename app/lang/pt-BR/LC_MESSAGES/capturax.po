@@ -416,6 +416,15 @@ msgstr "Não foi possível abrir"
 msgid "Using the system default"
 msgstr "Usando a saída padrão"
 
+msgid "Unavailable"
+msgstr "Indisponível"
+
+msgid "Audio unavailable"
+msgstr "Áudio indisponível"
+
+msgid "Waiting for PipeWire"
+msgstr "Aguardando o PipeWire"
+
 msgid "Exclusive mode unavailable"
 msgstr "Modo exclusivo indisponível"
 

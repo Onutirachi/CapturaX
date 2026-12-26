@@ -178,7 +178,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 - [x] T035 [US3] `crates/platform/src/linux/pipewire.rs`: a first connection that fails enters the 1 s
   retry, and the thread ends only if its loop cannot be made (FR-016); `AudioEvent::Connected(bool)` in
   `crates/platform/src/audio.rs`, also after a later loss
-- [ ] T036 [US3] `Unavailable` in `app/src/features/preview_audio/{logic/controller,ui}.rs`,
+- [x] T036 [US3] `Unavailable` in `app/src/features/preview_audio/{logic/controller,ui}.rs`,
   `app/ui/texts.slint` and `capturax.po`: tag "Unavailable" / "Indisponível", card "Audio unavailable"
   / "Áudio indisponível" with "Waiting for PipeWire" / "Aguardando o PipeWire"; the normal states come
   back once connected; tests

@@ -47,6 +47,9 @@ pub enum AudioState {
     Held(String),
     /// This endpoint failed to open or to play; **Try again** reopens.
     Failed(String),
+    /// Linux: there is no connection to PipeWire, whatever is chosen; the sound comes back by
+    /// itself with it (reliability FR-016).
+    Unavailable,
 }
 
 /// The tag before the Audio select's value (FR-017, FR-022).
@@ -57,6 +60,7 @@ pub enum StateTag {
     InUse,
     Blocked,
     Failed,
+    Unavailable,
 }
 
 /// What the top of the Audio menu says (FR-017, FR-022): a title and a detail line.
@@ -79,6 +83,8 @@ pub enum Notice {
     Failed(String),
     /// `Device disconnected` / `{}` / `Using the system default`: the chosen output.
     Fallback(String),
+    /// `Audio unavailable` / `Waiting for PipeWire`.
+    Unavailable,
 }
 
 /// The action under the menu's notice.
@@ -301,7 +307,10 @@ pub struct ExclusiveRow {
 
 #[derive(Debug)]
 pub struct AudioController {
+    /// Without a connection, what the sound waits for: [`Self::state`] says Unavailable.
     state: Option<AudioState>,
+    /// There is a connection to the sound service; false only on Linux.
+    connected: bool,
     /// The monitor's first list arrived.
     listed: bool,
     inputs: Vec<Endpoint>,
@@ -337,6 +346,7 @@ impl AudioController {
             access: Access::Unknown,
             access_was_denied: false,
             state: None,
+            connected: true,
             listed: false,
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -358,6 +368,9 @@ impl AudioController {
 
     /// What the Audio dropdown shows.
     pub fn state(&self) -> AudioState {
+        if !self.connected && self.video.is_some() {
+            return AudioState::Unavailable;
+        }
         self.state.clone().unwrap_or(AudioState::Off)
     }
 
@@ -418,6 +431,7 @@ impl AudioController {
             AudioState::InUse(_) | AudioState::Held(_) => Some(StateTag::InUse),
             AudioState::Blocked => Some(StateTag::Blocked),
             AudioState::Failed(_) => Some(StateTag::Failed),
+            AudioState::Unavailable => Some(StateTag::Unavailable),
             AudioState::Off | AudioState::Opening | AudioState::Playing | AudioState::NoPair => None,
         }
     }
@@ -466,6 +480,7 @@ impl AudioController {
             AudioState::Reconnecting(name) => (Notice::Reconnecting(name), Some(Action::TryAgain)),
             AudioState::Held(name) => (Notice::Held(name), Some(Action::TryAgain)),
             AudioState::Failed(name) => (Notice::Failed(name), Some(Action::TryAgain)),
+            AudioState::Unavailable => (Notice::Unavailable, None),
             AudioState::Playing => (Notice::Fallback(self.fallback()?), None),
             AudioState::Off | AudioState::Opening => return None,
         })
@@ -550,11 +565,12 @@ impl AudioController {
         })
     }
 
-    /// The name Auto shows: the paired input, or the one that left while it is Disconnected.
+    /// The name Auto shows: the paired input, or the one that left while it is Disconnected (also
+    /// under Unavailable).
     fn auto_name(&self, video: &VideoDevice) -> Option<String> {
-        match (self.pair(video), self.state()) {
+        match (self.pair(video), &self.state) {
             (Some(id), _) => Some(self.name_of(&id)),
-            (None, AudioState::Disconnected(name)) => Some(name),
+            (None, Some(AudioState::Disconnected(name))) => Some(name.clone()),
             (None, _) => None,
         }
     }
@@ -698,7 +714,8 @@ impl AudioController {
                         | AudioState::Blocked
                         | AudioState::Reconnecting(_)
                         | AudioState::Held(_)
-                        | AudioState::Failed(_) => {}
+                        | AudioState::Failed(_)
+                        | AudioState::Unavailable => {}
                     }
                 }
             }
@@ -713,7 +730,14 @@ impl AudioController {
                 self.lost_left(&id, settings, now, &mut out);
             }
             Event::Monitor(AudioEvent::DefaultOutput(id)) => self.default_changed(id, settings, now, &mut out),
-            Event::Monitor(AudioEvent::Connected(_)) => {}
+            Event::Monitor(AudioEvent::Connected(false)) => self.connection_lost(&mut out),
+            Event::Monitor(AudioEvent::Connected(true)) => {
+                self.connected = true;
+                // Asked for meanwhile; one that played opens when its input is `Added`.
+                if self.state == Some(AudioState::Opening) {
+                    self.resolve(settings, &mut out);
+                }
+            }
             Event::Session(event) => self.session_event(event, settings, now, &mut out),
             Event::VideoOpened { session, device } => {
                 if self.keeps(&device, settings) {
@@ -801,8 +825,8 @@ impl AudioController {
             self.state = Some(AudioState::Off);
             return;
         };
-        if !self.listed {
-            // The first list resolves it.
+        if !self.listed || !self.connected {
+            // The first list, or the connection, resolves it.
             self.state = Some(AudioState::Opening);
             return;
         }
@@ -846,6 +870,22 @@ impl AudioController {
             input_exclusive,
             output_exclusive,
         }));
+    }
+
+    /// The connection to PipeWire was lost, and the streams with it: the session ends, so its
+    /// sides' `Failed` that follow say nothing. Its input, or one that had failed, waits as one
+    /// that left and opens when the new connection reports it.
+    fn connection_lost(&mut self, out: &mut Vec<Command>) {
+        self.connected = false;
+        let waits = match &self.state {
+            _ if self.open.is_some() => Some(self.input_name()),
+            Some(AudioState::Held(name) | AudioState::Failed(name)) => Some(name.clone()),
+            _ => None,
+        };
+        self.close(out);
+        if let Some(name) = waits {
+            self.state = Some(AudioState::Disconnected(name));
+        }
     }
 
     /// Closes the open audio session, if any.
@@ -2928,6 +2968,137 @@ mod tests {
         run.send(output_error(1, AudioError::Failed("service".into())));
         run.reconnecting(SPEAKERS_NAME);
         assert_eq!(run.wake(), (2.0, vec![reopen_output(None)]));
+    }
+
+    fn connected(connected: bool) -> Event {
+        Event::Monitor(AudioEvent::Connected(connected))
+    }
+
+    fn unavailable(run: &Run) {
+        assert_eq!(run.audio.state(), AudioState::Unavailable);
+        assert_eq!(run.audio.tag(), Some(StateTag::Unavailable));
+        assert_eq!(top(run), (Some(Label::Notice(Notice::Unavailable)), None));
+    }
+
+    impl Run {
+        /// PipeWire goes, as the monitor and the session's sides say it.
+        fn lose_pipewire(&mut self) -> Vec<Command> {
+            let commands = self.send(connected(false));
+            for id in [MIC_INPUT, CARD_INPUT, SPEAKERS, HEADSET] {
+                assert!(self.send(Event::Monitor(AudioEvent::Removed(id.into()))).is_empty());
+            }
+            assert!(self.send(Event::Monitor(AudioEvent::DefaultOutput(None))).is_empty());
+            for error in [input_error, output_error] {
+                assert!(self.send(error(1, AudioError::Failed("lost".into()))).is_empty());
+            }
+            commands
+        }
+
+        fn add_card_input(&mut self) -> Vec<Command> {
+            self.send(Event::Monitor(AudioEvent::Added(endpoint(
+                CARD_INPUT,
+                CARD_NAME,
+                Flow::Input,
+                Some(CARD_LINK),
+            ))))
+        }
+    }
+
+    // Reliability FR-016.
+    #[test]
+    fn without_pipewire_at_start_the_sound_opens_once_it_answers() {
+        let mut run = Run::on(false);
+        assert!(run.send(connected(false)).is_empty());
+        assert_eq!(run.audio.state(), AudioState::Off, "no video device open");
+        let video = Event::VideoOpened {
+            session: 1,
+            device: card(),
+        };
+        assert!(run.send(video).is_empty());
+        unavailable(&run);
+        assert!(run.send(Event::TryAgain).is_empty());
+        assert!(run.send(connected(true)).is_empty());
+        assert_eq!(run.audio.state(), AudioState::Opening);
+        assert_eq!(run.send(listed()), [request(1, CARD_INPUT)]);
+        run.send(opened(1, Side::Input));
+        run.send(opened(1, Side::Output));
+        assert_eq!(run.audio.state(), AudioState::Playing);
+    }
+
+    #[test]
+    fn a_restarted_pipewire_brings_the_sound_back_on_the_same_devices() {
+        let mut run = Run::on(false);
+        run.settings.audio.output = HEADSET.into();
+        run.playing();
+        assert_eq!(run.lose_pipewire(), [Command::Close]);
+        unavailable(&run);
+        assert_eq!(run.audio.wake_at(), None);
+        assert_eq!(
+            run.audio.value(&run.settings),
+            Some(Label::Auto(Some(CARD_NAME.into())))
+        );
+
+        assert!(run.send(connected(true)).is_empty());
+        assert_eq!(run.audio.state(), AudioState::Disconnected(CARD_NAME.into()));
+        // The input may be reported before the chosen output, which then takes the sound back.
+        assert_eq!(run.add_card_input(), [request(2, CARD_INPUT)]);
+        assert_eq!(
+            run.send(Event::Monitor(AudioEvent::Added(headset()))),
+            [reopen_output(Some(HEADSET))]
+        );
+        run.send(opened(2, Side::Input));
+        run.send(opened(2, Side::Output));
+        assert_eq!(run.audio.state(), AudioState::Playing);
+        assert_eq!(run.audio.fallback(), None);
+    }
+
+    #[test]
+    fn an_input_that_had_failed_opens_with_the_new_pipewire() {
+        let mut run = Run::on(false);
+        run.playing();
+        run.send(input_error(1, AudioError::Failed("stream".into())));
+        assert_eq!(run.audio.state(), AudioState::Failed(CARD_NAME.into()));
+        assert!(run.lose_pipewire().is_empty());
+        unavailable(&run);
+        run.send(connected(true));
+        assert_eq!(run.add_card_input(), [request(2, CARD_INPUT)]);
+    }
+
+    #[test]
+    fn what_changes_without_pipewire_counts_once_it_is_back() {
+        // Another input picked.
+        let mut run = Run::on(false);
+        run.playing();
+        run.lose_pipewire();
+        assert!(run.pick_input(AudioChoice::Input(MIC_INPUT.into())).is_empty());
+        unavailable(&run);
+        run.send(connected(true));
+        assert!(matches!(run.audio.state(), AudioState::Disconnected(_)));
+        assert!(run.add_card_input().is_empty(), "not the chosen one");
+        let mic = endpoint(MIC_INPUT, "Microphone (Realtek(R) Audio)", Flow::Input, None);
+        assert_eq!(
+            run.send(Event::Monitor(AudioEvent::Added(mic))),
+            [request(2, MIC_INPUT)]
+        );
+
+        // The video closed: nothing to say, nothing opens.
+        let mut run = Run::on(false);
+        run.playing();
+        run.lose_pipewire();
+        assert!(run.send(Event::VideoClosed { session: 1 }).is_empty());
+        assert_eq!(run.audio.state(), AudioState::Off);
+        run.send(connected(true));
+        assert!(run.add_card_input().is_empty());
+
+        // No audio chosen: said while it lasts, silent after.
+        let mut run = Run::on(false);
+        run.playing();
+        run.pick_input(AudioChoice::None);
+        run.lose_pipewire();
+        unavailable(&run);
+        run.send(connected(true));
+        assert!(run.add_card_input().is_empty());
+        assert_eq!(run.audio.state(), AudioState::Off);
     }
 
     #[test]

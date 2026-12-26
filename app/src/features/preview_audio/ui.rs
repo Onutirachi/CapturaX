@@ -131,7 +131,8 @@ fn audio_notice_tone(notice: &super::logic::Notice) -> &'static str {
         | Notice::Reconnecting(_)
         | Notice::InUse(_)
         | Notice::Held(_)
-        | Notice::Fallback(_) => "warn",
+        | Notice::Fallback(_)
+        | Notice::Unavailable => "warn",
         Notice::Blocked | Notice::Failed(_) => "bad",
     }
 }
@@ -141,7 +142,7 @@ fn audio_notice_tone(notice: &super::logic::Notice) -> &'static str {
 fn audio_notice_name(notice: &super::logic::Notice, texts: &Texts) -> slint::SharedString {
     use super::logic::Notice;
     match notice {
-        Notice::NoPair | Notice::Blocked => Default::default(),
+        Notice::NoPair | Notice::Blocked | Notice::Unavailable => Default::default(),
         Notice::Failed(name) | Notice::Reconnecting(name) if name.is_empty() => {
             texts.get_audio_system_default_unnamed()
         }
@@ -164,6 +165,7 @@ fn audio_notice_detail(notice: &super::logic::Notice, texts: &Texts) -> slint::S
         Notice::InUse(_) => texts.get_audio_exclusive_unavailable(),
         Notice::Reconnecting(_) | Notice::Held(_) | Notice::Failed(_) => Default::default(),
         Notice::Fallback(_) => texts.get_audio_using_default(),
+        Notice::Unavailable => texts.get_audio_unavailable_detail(),
     }
 }
 
@@ -178,6 +180,7 @@ fn audio_tag(tag: Option<super::logic::StateTag>, texts: &Texts) -> (slint::Shar
         Some(StateTag::InUse) => (texts.get_preview_in_use(), "warn"),
         Some(StateTag::Blocked) => (texts.get_audio_tag_blocked(), "bad"),
         Some(StateTag::Failed) => (texts.get_audio_tag_failed(), "bad"),
+        Some(StateTag::Unavailable) => (texts.get_audio_tag_unavailable(), "warn"),
     }
 }
 
@@ -214,6 +217,7 @@ fn audio_label(label: &super::logic::Label, texts: &Texts) -> slint::SharedStrin
                 Notice::Blocked => texts.get_preview_blocked(),
                 Notice::InUse(_) | Notice::Held(_) => texts.get_audio_device_in_use(),
                 Notice::Failed(_) => texts.get_audio_cannot_open(),
+                Notice::Unavailable => texts.get_audio_unavailable(),
             }
         }
         Label::Action(Action::TryAgain) => texts.get_try_again(),

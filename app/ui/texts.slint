@@ -211,6 +211,10 @@ export global Texts {
     out property <string> audio-device-in-use: @tr("Device in use");
     out property <string> audio-cannot-open: @tr("Cannot open");
     out property <string> audio-using-default: @tr("Using the system default");
+    // Linux without a connection to PipeWire (reliability FR-016, FR-025).
+    out property <string> audio-tag-unavailable: @tr("Unavailable");
+    out property <string> audio-unavailable: @tr("Audio unavailable");
+    out property <string> audio-unavailable-detail: @tr("Waiting for PipeWire");
     // An exclusive device refused exclusive mode and plays shared (User Story 4), and the tag of
     // a side playing exclusive.
     out property <string> audio-exclusive-unavailable: @tr("Exclusive mode unavailable");

@@ -49,7 +49,7 @@ listed. **Lives** while the preview waits or a recording or live holds the devic
 | State | Shown | Entered | Leaves |
 |---|---|---|---|
 | `Reconnecting(name)` | tag and card "Reconnecting", **Try again** | a side that was playing is `Reset` | `Playing`; `InUse`; `Disconnected`; after 60 s, `Failed`, or for a chosen output the default output, as today |
-| `Unavailable` (Linux) | tag "Unavailable", card "Audio unavailable / Waiting for PipeWire" | no PipeWire connection | the normal states, once connected |
+| `Unavailable` (Linux) | tag "Unavailable", card "Audio unavailable / Waiting for PipeWire" | no PipeWire connection, over any other state | the normal states, once connected; the input that played opens when it is listed again |
 
 Input and output each have their own backoff. With both waiting, the card names the input. A try that
 finds a chosen output in use plays the default output, as today. `Removed` ends the tries at once.

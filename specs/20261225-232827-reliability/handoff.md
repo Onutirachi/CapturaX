@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-T035 of the next one. Tests now: Windows 1614 passed, Linux 1588, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so is Phase 8 (T035, T036). Tests now: Windows 1618 passed, Linux 1592, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,15 +15,14 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T035 (Linux): a PipeWire that does not answer at start is tried every 1 s, like one lost later. The
-  thread ends only if its loop (or PipeWire's own client setup) cannot be made.
-- New `AudioEvent::Connected(bool)`, sent only when it changes: false comes before the endpoints are
-  `Removed`, true once the new server has answered, before `Listed` or `Added`. A healthy start sends none.
-- The app does not show it yet (`AudioController` ignores it): that is T036.
-- `--list-devices` without PipeWire says "PipeWire is not running" at once, not after its 10 s wait.
-- `crates/platform/tests/pipewire_connection.rs` runs a private PipeWire with no devices: missing, started,
-  killed, started again. It fails without the fix (FR-027). CI installs no server, so there only the
-  missing one is tested. Not run in the app: that is quickstart rows 10 and 11.
+- T036: `AudioState::Unavailable` (tag `warn`, card with no action), from `Connected`. `state()` gives it
+  over any other while there is no connection and a video device is open, also with No audio chosen.
+- `Connected(false)` closes the session, so the sides' `Failed` that follow say nothing. Its input, or
+  one that had failed, waits as Disconnected and opens when the new connection reports it `Added`. If
+  that comes before the chosen output, the sound starts on the default and moves to it, as today.
+- With the preview hidden or in a state of its own, the audio says nothing, as its other states (FR-018).
+- Four new tests; each failed without the fix (FR-027). Not run in the app yet, nor its look seen:
+  quickstart rows 10, 11 and 13 (T051).
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -57,9 +56,7 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T036 (the Unavailable state, from `Connected`). A side also reports `Failed` when the connection is lost,
-after `Connected(false)`: the state must win over it, and the sound must come back by itself on
-`Connected(true)` and the endpoints after it. Research R7.
+T037, the first task of Phase 9 (the live's server, plan step 8). Research R9.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),
