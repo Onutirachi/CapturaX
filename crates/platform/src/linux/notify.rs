@@ -38,9 +38,9 @@ fn log_once(why: &zbus::Error) {
     }
 }
 
-pub fn init() {}
+pub(crate) fn init() {}
 
-pub fn show(notice: &Notice, icon: NoticeIcon) -> bool {
+pub(crate) fn show(notice: &Notice, icon: NoticeIcon) -> bool {
     let mut bus = BUS.lock().unwrap_or_else(|e| e.into_inner());
     if bus.is_none() {
         match connect() {

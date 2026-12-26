@@ -76,3 +76,9 @@ resvg.workspace = true
 [dev-dependencies]
 # The notify example shows the app icon (brand/X.svg).
 resvg.workspace = true
+
+[lints.rust]
+unreachable_pub = "warn"
+
+[lints.clippy]
+allow_attributes_without_reason = "warn"

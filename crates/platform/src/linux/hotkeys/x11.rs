@@ -30,7 +30,7 @@ fn text(err: impl Display) -> String {
     err.to_string()
 }
 
-pub struct X11 {
+pub(crate) struct X11 {
     conn: Arc<RustConnection>,
     /// The thread's own window, for the wake-up message.
     wake: Window,
@@ -40,7 +40,7 @@ pub struct X11 {
 }
 
 impl X11 {
-    pub fn start(on_event: OnHotkeyEvent) -> Result<X11, String> {
+    pub(crate) fn start(on_event: OnHotkeyEvent) -> Result<X11, String> {
         let (conn, screen) = x11rb::connect(None).map_err(text)?;
         let conn = Arc::new(conn);
         let root = conn.setup().roots[screen].root;
@@ -78,11 +78,11 @@ impl X11 {
         })
     }
 
-    pub fn set(&self, bindings: Vec<Binding>) {
+    pub(crate) fn set(&self, bindings: Vec<Binding>) {
         self.send(Some(Command::Set(bindings)));
     }
 
-    pub fn suspend(&self, suspended: bool) {
+    pub(crate) fn suspend(&self, suspended: bool) {
         self.send(Some(Command::Suspend(suspended)));
     }
 

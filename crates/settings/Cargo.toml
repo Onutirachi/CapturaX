@@ -10,3 +10,9 @@ publish.workspace = true
 toml.workspace = true
 tempfile.workspace = true
 log.workspace = true
+
+[lints.rust]
+unreachable_pub = "warn"
+
+[lints.clippy]
+allow_attributes_without_reason = "warn"

@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::hotkeys::{Binding, Command, OnHotkeyEvent, Wanted};
 
-pub struct Hotkeys {
+pub(crate) struct Hotkeys {
     /// The thread's id for `PostThreadMessageW`; 0 when it did not start.
     thread: u32,
     commands: mpsc::Sender<Command>,
@@ -23,7 +23,7 @@ pub struct Hotkeys {
 }
 
 impl Hotkeys {
-    pub fn start(on_event: OnHotkeyEvent) -> Hotkeys {
+    pub(crate) fn start(on_event: OnHotkeyEvent) -> Hotkeys {
         let (commands, inbox) = mpsc::channel();
         let (id_tx, id_rx) = mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new().name("hotkeys".into()).spawn(move || {
@@ -49,19 +49,15 @@ impl Hotkeys {
         }
     }
 
-    pub fn set(&self, bindings: Vec<Binding>) {
+    pub(crate) fn set(&self, bindings: Vec<Binding>) {
         self.send(Command::Set(bindings));
     }
 
-    pub fn suspend(&self, suspended: bool) {
+    pub(crate) fn suspend(&self, suspended: bool) {
         self.send(Command::Suspend(suspended));
     }
 
-    pub fn configure(&self) -> bool {
-        false
-    }
-
-    pub fn changed_by_desktop(&self) -> bool {
+    pub(crate) fn configure(&self) -> bool {
         false
     }
 

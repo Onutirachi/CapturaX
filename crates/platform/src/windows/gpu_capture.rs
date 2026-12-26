@@ -97,7 +97,7 @@ fn in_front(process: u32) -> bool {
 }
 
 /// Whether this Windows has `GraphicsCaptureSession.MinUpdateInterval` (Windows 11 24H2).
-pub fn full_rate() -> bool {
+pub(crate) fn full_rate() -> bool {
     static PRESENT: OnceLock<bool> = OnceLock::new();
     *PRESENT.get_or_init(|| {
         let present = ApiInformation::IsPropertyPresent(
@@ -282,7 +282,7 @@ unsafe impl Send for Frames {}
 unsafe impl Sync for Frames {}
 
 /// An open capture; stops when dropped.
-pub struct Capture {
+pub(crate) struct Capture {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
     frames: Arc<Frames>,
@@ -296,7 +296,7 @@ impl Capture {
     /// Starts capturing `target` for a `fps` output. `on_picture` runs on a system thread for each
     /// new picture (its buffer, size and composition time); `on_closed` once when the window
     /// closes or the screen leaves.
-    pub fn start(
+    pub(crate) fn start(
         target: GpuTarget,
         fps: u32,
         on_picture: impl Fn(gst::Buffer, (u32, u32), Instant) + Send + Sync + 'static,

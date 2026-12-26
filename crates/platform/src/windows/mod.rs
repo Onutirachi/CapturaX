@@ -20,30 +20,29 @@ use winit::platform::windows::{MonitorHandleExtWindows, WindowAttributesExtWindo
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowAttributes};
 
-pub mod apps;
-pub mod audio;
+pub(crate) mod apps;
+pub(crate) mod audio;
 pub mod autostart;
-pub mod awake;
-pub mod camera;
-pub mod capture;
+pub(crate) mod camera;
+pub(crate) mod capture;
 mod dpi_rect;
-pub mod files;
-pub mod gpu_capture;
-pub mod hotkeys;
-pub mod instance;
-pub mod net;
-pub mod notify;
-pub mod power;
-pub mod privacy;
+pub(crate) mod files;
+pub(crate) mod gpu_capture;
+pub(crate) mod hotkeys;
+pub(crate) mod instance;
+pub(crate) mod net;
+pub(crate) mod notify;
+pub(crate) mod power;
+pub(crate) mod privacy;
 mod registry;
-pub mod snap;
-pub use snap::{arranged_rect, set_outer_rect};
-pub mod taskbar;
-pub mod theme;
-pub mod thumbnails;
-pub mod tray;
+pub(crate) mod snap;
+pub(crate) use snap::{arranged_rect, set_outer_rect};
+pub(crate) mod taskbar;
+pub(crate) mod theme;
+pub(crate) mod thumbnails;
+pub(crate) mod tray;
 
-pub fn qpc() -> i64 {
+pub(crate) fn qpc() -> i64 {
     let mut count = 0;
     // SAFETY: the out pointer is to a local. The call cannot fail on Windows XP and later.
     unsafe { QueryPerformanceCounter(&mut count) };
@@ -51,7 +50,7 @@ pub fn qpc() -> i64 {
 }
 
 /// The interrupt time counts the sleep; in 100 ns.
-pub fn uptime() -> std::time::Duration {
+pub(crate) fn uptime() -> std::time::Duration {
     let mut time = 0;
     // SAFETY: the out pointer is to a local; the call returns nothing and does not fail.
     unsafe { QueryInterruptTime(&mut time) };
@@ -85,7 +84,7 @@ fn hwnd(window: &Window) -> Option<HWND> {
 
 /// `FileTimeToLocalFileTime`: the offset in force now, which is what a screenshot's time (taken
 /// a moment ago) needs.
-pub fn utc_offset(time: std::time::SystemTime) -> i32 {
+pub(crate) fn utc_offset(time: std::time::SystemTime) -> i32 {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
     // 100 ns intervals from 1601-01-01 to 1970-01-01.
@@ -110,29 +109,29 @@ pub fn utc_offset(time: std::time::SystemTime) -> i32 {
     ((local as i64 - ticks as i64) / 10_000_000) as i32
 }
 
-pub fn app_folder() -> Option<PathBuf> {
+pub(crate) fn app_folder() -> Option<PathBuf> {
     super::exe_folder()
 }
 
 /// `%APPDATA%\CapturaX`.
-pub fn user_config_folder() -> Option<PathBuf> {
+pub(crate) fn user_config_folder() -> Option<PathBuf> {
     dirs::config_dir().map(|folder| folder.join("CapturaX"))
 }
 
-pub fn can_raise_window() -> bool {
+pub(crate) fn can_raise_window() -> bool {
     true
 }
 
-pub fn has_grab_cursors() -> bool {
+pub(crate) fn has_grab_cursors() -> bool {
     false
 }
 
 /// Windows raises a window with `focus_window`; no activation token is ever offered here.
-pub fn activate(_window: &Window, _token: &str) -> Result<bool, String> {
+pub(crate) fn activate(_window: &Window, _token: &str) -> Result<bool, String> {
     Ok(false)
 }
 
-pub fn show_system_message(kind: crate::MessageKind, title: &str, text: &str) {
+pub(crate) fn show_system_message(kind: crate::MessageKind, title: &str, text: &str) {
     let icon = match kind {
         crate::MessageKind::Error => MB_ICONERROR,
         crate::MessageKind::Warning => MB_ICONWARNING,
@@ -152,18 +151,18 @@ pub fn show_system_message(kind: crate::MessageKind, title: &str, text: &str) {
 
 /// 1 ms timer resolution while it lives; only ended if it was granted.
 /// Nothing to request: Windows keeps the GPU's clocks up under the preview's load (research R7).
-pub struct PerformanceGuard;
+pub(crate) struct PerformanceGuard;
 
 impl PerformanceGuard {
-    pub fn new(_pci_bus_id: Option<&str>) -> Self {
+    pub(crate) fn new(_pci_bus_id: Option<&str>) -> Self {
         Self
     }
 }
 
-pub struct TimerGuard(bool);
+pub(crate) struct TimerGuard(bool);
 
 impl TimerGuard {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         // Windows 11 ignores the request while the window is covered or minimized unless the
         // process opts out of that throttling (StateMask 0 = never ignore it).
         let state = PROCESS_POWER_THROTTLING_STATE {
@@ -202,14 +201,14 @@ impl Drop for TimerGuard {
     }
 }
 
-pub fn window_attributes(attrs: WindowAttributes) -> WindowAttributes {
+pub(crate) fn window_attributes(attrs: WindowAttributes) -> WindowAttributes {
     // Keeps the system shadow (and the rounded corners on Windows 11) without the frame.
     attrs.with_undecorated_shadow(true)
 }
 
-pub use dpi_rect::follow_dpi_rect;
+pub(crate) use dpi_rect::follow_dpi_rect;
 
-pub fn set_fullscreen_frame(window: &Window, fullscreen: bool) {
+pub(crate) fn set_fullscreen_frame(window: &Window, fullscreen: bool) {
     // Without the shadow, winit no longer moves the client area 1 px down (WM_NCCALCSIZE).
     window.set_undecorated_shadow(!fullscreen);
 }
@@ -218,7 +217,7 @@ pub fn set_fullscreen_frame(window: &Window, fullscreen: bool) {
 /// moves the client 1 px down without shrinking it (WM_NCCALCSIZE), so its last row is outside
 /// the window. Measured from the rectangles rather than from winit's flags, which follow a
 /// maximize late.
-pub fn drawn_size(window: &Window) -> PhysicalSize<u32> {
+pub(crate) fn drawn_size(window: &Window) -> PhysicalSize<u32> {
     let size = window.inner_size();
     let Ok(handle) = window.window_handle() else {
         return size;
@@ -247,7 +246,7 @@ pub fn drawn_size(window: &Window) -> PhysicalSize<u32> {
     )
 }
 
-pub fn work_area(monitor: &MonitorHandle) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+pub(crate) fn work_area(monitor: &MonitorHandle) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()

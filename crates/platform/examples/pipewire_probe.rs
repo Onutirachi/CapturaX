@@ -216,7 +216,7 @@ mod linux {
         }
     }
 
-    pub fn main() {
+    pub(crate) fn main() {
         START.get_or_init(Instant::now);
         let args = args();
         pw::init();

@@ -171,7 +171,10 @@ impl GpuCapture {
 
 /// `MinUpdateInterval` for a `fps` output, in 100 ns units: half the frame period, at least 1 ms
 /// (OBS, Apollo; below 1 ms Windows falls back to its default pacing).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn min_update_interval_100ns(fps: u32) -> i64 {
     (10_000_000 / (2 * i64::from(fps.max(1)))).max(10_000)
 }
@@ -179,7 +182,10 @@ pub(crate) fn min_update_interval_100ns(fps: u32) -> i64 {
 /// A window's client area inside the picture Windows Graphics Capture gives of it (the window's
 /// extended frame bounds), physical pixels: its top left corner and size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) struct ClientArea {
     pub left: i32,
     pub top: i32,
@@ -189,7 +195,10 @@ pub(crate) struct ClientArea {
 
 /// A region of a picture to copy: `left..right` × `top..bottom`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) struct CropBox {
     pub left: u32,
     pub top: u32,
@@ -200,7 +209,10 @@ pub(crate) struct CropBox {
 /// The region of a `width × height` window picture to copy for its client area (FR-011a): the
 /// client area clipped to the picture; the whole picture when the area is unknown. None when
 /// nothing is left (a minimized window).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn client_box(client: Option<ClientArea>, width: u32, height: u32) -> Option<CropBox> {
     let Some(client) = client else {
         return Some(CropBox {
@@ -228,7 +240,10 @@ pub(crate) fn client_box(client: Option<ClientArea>, width: u32, height: u32) ->
 
 /// Whether a picture of a window just restored still holds only its minimized caption: less than
 /// half of its client area in either direction (hardening FR-010b).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn only_caption(client: ClientArea, crop: CropBox) -> bool {
     let (width, height) = (
         crop.right.saturating_sub(crop.left),
@@ -238,17 +253,26 @@ pub(crate) fn only_caption(client: ClientArea, crop: CropBox) -> bool {
 }
 
 /// How often each item's preview image is taken again (FR-009).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) const THUMBNAIL_PERIOD: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The widest a preview image is, pixels.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) const THUMBNAIL_WIDTH: u32 = 320;
 
 /// The items whose turn has come at `now` (never tried, or tried `period` ago or more), in the
 /// list's order, and how long until the next of the others is due (None when every item is
 /// due). `last` holds when each item was last tried.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn due_items<T: Clone + Eq + std::hash::Hash>(
     items: &[T],
     last: &std::collections::HashMap<T, std::time::Instant>,
@@ -268,7 +292,10 @@ pub(crate) fn due_items<T: Clone + Eq + std::hash::Hash>(
 
 /// A preview image's size for a source of `width × height`: at most [`THUMBNAIL_WIDTH`] wide
 /// (never wider than the source), the height keeping the aspect, at least 1 × 1.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn thumbnail_size(width: u32, height: u32) -> (u32, u32) {
     let out_width = width.clamp(1, THUMBNAIL_WIDTH);
     let source_width = u64::from(width.max(1));
@@ -279,7 +306,10 @@ pub(crate) fn thumbnail_size(width: u32, height: u32) -> (u32, u32) {
 /// Shrinks a B, G, R, A image (rows `pitch` bytes apart) to [`thumbnail_size`] by averaging the
 /// source pixels each output pixel covers; the result is opaque RGBA (the capture's alpha is not
 /// meaningful).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn shrink_bgra(bgra: &[u8], width: u32, height: u32, pitch: usize) -> Rgba {
     let (out_width, out_height) = thumbnail_size(width, height);
     let (width, height) = (width.max(1) as usize, height.max(1) as usize);
@@ -316,7 +346,10 @@ pub(crate) fn shrink_bgra(bgra: &[u8], width: u32, height: u32, pitch: usize) ->
 
 /// What the window list reads of a top-level window before keeping it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) struct WindowTraits {
     pub visible: bool,
     /// The title is not empty.
@@ -335,7 +368,10 @@ pub(crate) struct WindowTraits {
 
 /// Whether the window list keeps a window (research R7): visible, titled, not cloaked, not a
 /// tool window, without an owner or marked an app window, and not this app's own.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn is_listed(traits: &WindowTraits, own_process: u32) -> bool {
     traits.visible
         && traits.titled
@@ -347,7 +383,10 @@ pub(crate) fn is_listed(traits: &WindowTraits, own_process: u32) -> bool {
 
 /// An app's key from its executable's path (research R13): the file name, lowercase, without
 /// `.exe`. Both separators are read, so the rule is the same whatever system runs the tests.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn app_key(executable: &str) -> String {
     let name = executable.rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase();
     match name.strip_suffix(".exe") {
@@ -358,7 +397,10 @@ pub(crate) fn app_key(executable: &str) -> String {
 
 /// A refresh rate given as a fraction, rounded to the nearest whole hertz; 0 for an unknown rate
 /// (a zero denominator).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn refresh_hz(numerator: u32, denominator: u32) -> u32 {
     if denominator == 0 {
         return 0;
@@ -370,7 +412,10 @@ pub(crate) fn refresh_hz(numerator: u32, denominator: u32) -> u32 {
 /// An icon's RGBA pixels from two drawings of it, one over black and one over white (B, G, R, X
 /// order, as a 32-bit DIB): a pixel's alpha is how much the background shows through, its color
 /// the black drawing divided by that alpha. Works for every kind of icon (alpha, masked, both).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows calls it; tested on every system")
+)]
 pub(crate) fn unblend(over_black: &[u8], over_white: &[u8]) -> Vec<u8> {
     over_black
         .as_chunks::<4>()

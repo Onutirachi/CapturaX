@@ -26,7 +26,7 @@ struct State {
     suggested: Option<RECT>,
 }
 
-pub fn follow_dpi_rect(window: &Window) {
+pub(crate) fn follow_dpi_rect(window: &Window) {
     let Ok(handle) = window.window_handle() else { return };
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
         return;

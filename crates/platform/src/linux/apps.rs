@@ -17,12 +17,12 @@ use crate::capture::Rgba;
 const ICON_SIZE: u32 = 64;
 
 /// The running watcher: a list watcher of the `pipewire` thread, removed when this is dropped.
-pub struct Watcher {
+pub(crate) struct Watcher {
     number: Option<u64>,
 }
 
 impl Watcher {
-    pub fn start(on_apps: OnApps) -> Self {
+    pub(crate) fn start(on_apps: OnApps) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let on_apps: Arc<dyn Fn(Vec<App>) + Send + Sync> = Arc::from(on_apps);
@@ -46,12 +46,12 @@ impl Drop for Watcher {
 }
 
 /// The icon of an app known by key only (a Closed app): the theme's icon named as the key.
-pub fn app_icon(key: &str) -> Option<Rgba> {
+pub(crate) fn app_icon(key: &str) -> Option<Rgba> {
     icon(key)
 }
 
 /// Linux executables carry no display name: the caller names the app by its key.
-pub fn executable_name(_path: &Path) -> Option<String> {
+pub(crate) fn executable_name(_path: &Path) -> Option<String> {
     None
 }
 
@@ -81,7 +81,7 @@ impl StreamNode<'_> {
     }
 
     /// The app's key (research R13): the executable's name, lowercase, else the app's name.
-    pub fn key(&self) -> Option<String> {
+    pub(super) fn key(&self) -> Option<String> {
         let binary = self.get("application.process.binary").map(|path| {
             let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
             name.strip_suffix(".exe").map_or_else(|| name.clone(), str::to_owned)
@@ -92,7 +92,7 @@ impl StreamNode<'_> {
     }
 
     /// CapturaX's own node: its process is this one, or its name is one of the app's.
-    pub fn own(&self, pid: u32) -> bool {
+    pub(super) fn own(&self, pid: u32) -> bool {
         self.get("application.process.id").and_then(|id| id.parse::<u32>().ok()) == Some(pid)
             || self
                 .props
@@ -156,7 +156,7 @@ pub(super) enum Rule {
 
 impl Rule {
     /// Whether the capture takes this node.
-    pub fn takes(&self, node: &StreamNode<'_>, pid: u32) -> bool {
+    pub(super) fn takes(&self, node: &StreamNode<'_>, pid: u32) -> bool {
         if node.own(pid) {
             return false;
         }

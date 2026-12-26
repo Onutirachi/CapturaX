@@ -52,12 +52,12 @@ const SLOW_EVERY: u32 = 4;
 const FRAME_HOST: &str = "applicationframehost";
 
 /// The running watcher; dropping it stops its thread at its next tick.
-pub struct Watcher {
+pub(crate) struct Watcher {
     _stop: Option<Sender<()>>,
 }
 
 impl Watcher {
-    pub fn start(on_apps: OnApps) -> Self {
+    pub(crate) fn start(on_apps: OnApps) -> Self {
         let (stop, stopped) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("app-watcher".into())
@@ -296,7 +296,7 @@ pub(crate) struct ProcessTable {
 }
 
 impl ProcessTable {
-    pub fn from_entries(entries: impl IntoIterator<Item = (u32, u32, String)>) -> Self {
+    pub(crate) fn from_entries(entries: impl IntoIterator<Item = (u32, u32, String)>) -> Self {
         Self {
             processes: entries
                 .into_iter()
@@ -306,7 +306,7 @@ impl ProcessTable {
     }
 
     /// The processes now (`Toolhelp32`); empty when the snapshot fails.
-    pub fn snapshot() -> Self {
+    pub(crate) fn snapshot() -> Self {
         let mut entries = Vec::new();
         // SAFETY: the snapshot handle is read and then closed once; the entry's size field is set
         // before the first call, and its name buffer is NUL-terminated by the system.
@@ -334,17 +334,17 @@ impl ProcessTable {
         Self::from_entries(entries)
     }
 
-    pub fn parent(&self, pid: u32) -> Option<u32> {
+    pub(crate) fn parent(&self, pid: u32) -> Option<u32> {
         self.processes.get(&pid).map(|(parent, _)| *parent)
     }
 
     /// The app key of a process's executable (research R13).
-    pub fn key(&self, pid: u32) -> Option<String> {
+    pub(crate) fn key(&self, pid: u32) -> Option<String> {
         self.processes.get(&pid).map(|(_, exe)| app_key(exe))
     }
 
     /// The parent, grandparent… up to the first that is unknown, 0, or already met (a reused id).
-    pub fn ancestors(&self, pid: u32) -> Vec<u32> {
+    pub(crate) fn ancestors(&self, pid: u32) -> Vec<u32> {
         let mut chain = Vec::new();
         let mut seen = HashSet::from([pid]);
         let mut current = pid;
@@ -359,7 +359,7 @@ impl ProcessTable {
     }
 
     /// The process and all its descendants.
-    pub fn tree(&self, pid: u32) -> HashSet<u32> {
+    pub(crate) fn tree(&self, pid: u32) -> HashSet<u32> {
         let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
         for (&child, &(parent, _)) in &self.processes {
             if child != parent {
@@ -489,7 +489,7 @@ fn read_known(key: &str, path: &str) -> Known {
 
 /// A Closed app's icon: from the executable seen in this run, else from the system's `App Paths`
 /// entry for it (the user's, then the machine's).
-pub fn app_icon(key: &str) -> Option<Rgba> {
+pub(crate) fn app_icon(key: &str) -> Option<Rgba> {
     if let Some(known) = cached(key) {
         return known.icon;
     }
@@ -511,7 +511,7 @@ pub(crate) fn display_name(key: &str) -> String {
 }
 
 /// The `FileDescription` of an executable picked by path (`files::executable_name`).
-pub fn executable_name(path: &std::path::Path) -> Option<String> {
+pub(crate) fn executable_name(path: &std::path::Path) -> Option<String> {
     file_description(&path.to_string_lossy())
 }
 

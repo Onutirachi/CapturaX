@@ -141,7 +141,7 @@ export global Stream {
     in-out property <string> quality-mbps;
     in-out property <string> quality-per-viewer;
     callback quality-resolution-picked(int);
-    callback quality-rate-picked(int);
+    callback quality-fps-picked(int);
     callback quality-auto-toggled(bool);
     callback quality-mbps-typed(string);
     // The panel opened or closed (main.slint): Access gathers when it shows (FR-013).
@@ -623,7 +623,7 @@ export component StreamPanel inherits PanelShell {
                             label: @tr("FPS");
                             items: Stream.quality-rates;
                             current <=> Stream.quality-rate;
-                            selected(index) => { Stream.quality-rate-picked(index); }
+                            selected(index) => { Stream.quality-fps-picked(index); }
                         }
                     }
                 }

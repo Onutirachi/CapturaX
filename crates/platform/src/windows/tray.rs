@@ -59,7 +59,7 @@ fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 
-pub struct Tray {
+pub(crate) struct Tray {
     icon: TrayIcon,
     open: MenuItem,
     record: MenuItem,
@@ -72,7 +72,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    pub fn create(icons: &[Vec<IconImage<'_>>; 4], labels: &Labels, handler: Handler) -> io::Result<Self> {
+    pub(crate) fn create(icons: &[Vec<IconImage<'_>>; 4], labels: &Labels, handler: Handler) -> io::Result<Self> {
         // The notification area's icon size at the system's scale.
         // SAFETY: plain queries with no pointers.
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
@@ -112,7 +112,7 @@ impl Tray {
         })
     }
 
-    pub fn set_labels(&self, labels: &Labels) {
+    pub(crate) fn set_labels(&self, labels: &Labels) {
         *self.labels.lock().unwrap_or_else(PoisonError::into_inner) = labels.clone();
         self.open.set_text(menu_text(&labels.open));
         self.quit.set_text(menu_text(&labels.quit));
@@ -122,7 +122,7 @@ impl Tray {
         }
     }
 
-    pub fn set_activity(&self, activity: Activity) {
+    pub(crate) fn set_activity(&self, activity: Activity) {
         *self.activity.lock().unwrap_or_else(PoisonError::into_inner) = activity;
         let image = self.images[activity as usize].clone();
         if let Err(e) = self.icon.set_icon(Some(image)) {
@@ -147,7 +147,7 @@ impl Drop for Tray {
     }
 }
 
-pub fn available() -> bool {
+pub(crate) fn available() -> bool {
     true
 }
 

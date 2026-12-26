@@ -29,7 +29,7 @@ pub(super) fn link(container_id: &str) -> Option<String> {
 /// The container id of a Media Foundation video device (`mf:<symbolic link>`): the interface's
 /// device instance, located in the device tree, then its container id. None for other ids, a
 /// device that is gone, or one without a container.
-pub fn video_link(video_id: &str) -> Option<String> {
+pub(crate) fn video_link(video_id: &str) -> Option<String> {
     let symbolic_link = wide(video_id.strip_prefix("mf:")?);
     let instance = match interface_property(&symbolic_link, &DEVPKEY_Device_InstanceId)? {
         Property::Text(text) => wide(&text),

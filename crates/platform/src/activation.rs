@@ -13,7 +13,10 @@ const FRESH: Duration = Duration::from_secs(10);
 static TOKEN: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 /// Keeps the activation token a click came with; called by the OS side from its own thread.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux calls it; tested on every system")
+)]
 pub(crate) fn offer(token: String) {
     *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((token, Instant::now()));
 }

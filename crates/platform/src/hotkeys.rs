@@ -19,6 +19,9 @@ pub enum HotkeyEvent {
     /// Global keys cannot work here (Wayland without the portal): the app matches key events in
     /// its window (research R8).
     WindowOnly,
+    /// The desktop owns the keys (Wayland portal session): they are changed in its settings, not
+    /// in the app, and it reports each action's press itself. A later `WindowOnly` ends it.
+    DesktopOwned,
 }
 
 /// One action's binding: its name (`screenshot`), its key (None: no key) and its description for
@@ -58,11 +61,6 @@ impl Hotkeys {
     pub fn configure(&self) -> bool {
         self.os.configure()
     }
-
-    /// True when keys are changed in the desktop, not in the app (Wayland portal).
-    pub fn changed_by_desktop(&self) -> bool {
-        self.os.changed_by_desktop()
-    }
 }
 
 /// What the `hotkeys` thread is asked to do.
@@ -83,7 +81,7 @@ pub(crate) struct Wanted {
 
 impl Wanted {
     /// Applies a command; true when the keys held must change.
-    pub fn apply(&mut self, command: Command) -> bool {
+    pub(crate) fn apply(&mut self, command: Command) -> bool {
         match command {
             Command::Set(bindings) => {
                 self.bindings = bindings;
@@ -94,7 +92,7 @@ impl Wanted {
     }
 
     /// The keys to take now: the bindings that have one, unless suspended.
-    pub fn active(&self) -> impl Iterator<Item = (usize, &str, Hotkey)> {
+    pub(crate) fn active(&self) -> impl Iterator<Item = (usize, &str, Hotkey)> {
         self.bindings
             .iter()
             .enumerate()
@@ -103,7 +101,7 @@ impl Wanted {
     }
 
     /// Logs a refused key the first time it is refused (FR-019).
-    pub fn refused(&mut self, key: Hotkey, why: &str) {
+    pub(crate) fn refused(&mut self, key: Hotkey, why: &str) {
         if self.refused.insert(key) {
             log::warn!("hotkeys: {key} refused by the system: {why}");
         }
@@ -111,7 +109,7 @@ impl Wanted {
 
     /// Reports every action's key as bound now (`taken[index]`), shown with the platform's
     /// names. Nothing is reported while suspended: the keys come back after the recording.
-    pub fn report(&self, taken: &[bool], on_event: &OnHotkeyEvent) {
+    pub(crate) fn report(&self, taken: &[bool], on_event: &OnHotkeyEvent) {
         if self.suspended {
             return;
         }

@@ -22,7 +22,7 @@ use crate::mode;
 static RUNNING: Mutex<Option<gst::DeviceMonitor>> = Mutex::new(None);
 
 /// What the monitor reports.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum MonitorEvent {
     /// The devices present at start; sent once, before any other event.
     Listed(Vec<Device>),

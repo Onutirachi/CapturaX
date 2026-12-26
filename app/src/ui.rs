@@ -19,234 +19,6 @@ use crate::shadows;
 
 slint::include_modules!();
 
-/// What the video area shows for a preview state (data-model.md "Preview state", research R13):
-/// the state id of `main.slint`, the title and the detail. `name` is the state's device name;
-/// `windows` picks Blocked's texts (the privacy switch on Windows, the device node on Linux).
-pub fn state_message(
-    state: &crate::preview::PreviewState,
-    name: &str,
-    windows: bool,
-    texts: &Texts,
-) -> (&'static str, String, String) {
-    use crate::preview::PreviewState as S;
-    let name = slint::SharedString::from(name);
-    let (id, title, detail) = match state {
-        S::Playing => ("playing", Default::default(), Default::default()),
-        S::NoSource => ("no-source", Default::default(), Default::default()),
-        // Its title is main.slint's, as the shell's `no-source` (preview extras FR-008).
-        S::Hidden => ("hidden", Default::default(), Default::default()),
-        S::NoDevices => (
-            "no-devices",
-            texts.get_preview_no_devices(),
-            texts.get_preview_no_devices_detail(),
-        ),
-        // No text: the video area fades, then shows the progress ring (research R17).
-        S::Opening(_) => ("opening", Default::default(), Default::default()),
-        S::Disconnected(_) => (
-            "disconnected",
-            texts.invoke_preview_disconnected(name),
-            texts.get_preview_disconnected_detail(),
-        ),
-        S::Blocked { .. } if windows => (
-            "blocked",
-            texts.get_preview_blocked(),
-            texts.get_preview_blocked_detail(),
-        ),
-        // Linux: the node that could not be opened, else the device's name.
-        S::Blocked { node, .. } => (
-            "blocked",
-            texts.invoke_preview_cannot_open(node.as_deref().map_or(name, Into::into)),
-            texts.get_preview_no_permission(),
-        ),
-        S::InUse(_) => (
-            "in-use",
-            texts.get_preview_in_use(),
-            texts.invoke_preview_in_use_detail(name),
-        ),
-        S::NoSignal(_) => (
-            "no-signal",
-            texts.get_preview_no_signal(),
-            texts.get_preview_no_signal_detail(),
-        ),
-        S::Failed(_) => ("failed", texts.invoke_preview_cannot_open(name), Default::default()),
-    };
-    (id, title.into(), detail.into())
-}
-
-/// The video area while **View in preview** shows the recording's source (recording FR-015): its
-/// frames (`playing`), "Window minimized" (FR-013) or the source's disconnected state (FR-013a),
-/// both with "Recording continues" and no action.
-pub fn viewed_message(shows: crate::app::Shows, name: &str, texts: &Texts) -> (&'static str, String, String) {
-    use crate::app::Shows;
-    match shows {
-        Shows::Video => ("playing", String::new(), String::new()),
-        Shows::Minimized => (
-            "window-minimized",
-            texts.get_window_minimized().into(),
-            texts.get_recording_continues().into(),
-        ),
-        Shows::Missing => (
-            "viewed-disconnected",
-            texts.invoke_preview_disconnected(name.into()).into(),
-            texts.get_recording_continues().into(),
-        ),
-    }
-}
-
-/// A row of the device or mode menu as Slint shows it, its named texts read from the catalog.
-pub fn menu_item(item: &crate::preview::Item, texts: &Texts) -> MenuItem {
-    use crate::preview::Label;
-    let text = match &item.text {
-        Label::Plain(text) => text.as_str().into(),
-        Label::NoDevices => texts.get_preview_no_devices(),
-        Label::Automatic => texts.get_modes_automatic(),
-        Label::Modes => texts.get_modes_native(),
-        Label::Auto(choice) => auto_name(choice, texts),
-    };
-    let detail = item
-        .detail
-        .as_ref()
-        .map_or_else(Default::default, |d| match &d.automatic {
-            Some(choice) => texts.invoke_mode_auto_detail(auto_name(choice, texts), d.mode.as_str().into()),
-            None => d.mode.as_str().into(),
-        });
-    let (tag, tag_kind, aspect) = item.tags.map_or_else(Default::default, |t| {
-        let aspect = t.aspect.to_string().into();
-        match t.name {
-            Some(name) => (
-                name.into(),
-                t.family.map_or_else(|| "custom".into(), |f| f.to_string().into()),
-                aspect,
-            ),
-            None => (texts.get_custom_resolution(), "custom".into(), aspect),
-        }
-    });
-    MenuItem {
-        text,
-        kind: if item.text.is_header() {
-            "header".into()
-        } else {
-            Default::default()
-        },
-        detail,
-        rate: item
-            .rate
-            .as_ref()
-            .map_or_else(Default::default, |r| texts.invoke_rate(r.as_str().into())),
-        tag,
-        tag_kind,
-        aspect,
-        disabled: item.disabled,
-        ..Default::default()
-    }
-}
-
-/// The rows of the Audio menu as Slint shows them; the choices in use are checked (the menu marks
-/// an input and an output). The state's notice is a `state` row (its title, the device's name, its
-/// detail), its action an `action` row drawn inside the notice's card; both carry the notice's
-/// tone (FR-017).
-pub fn audio_items(items: &[crate::audio::Item], texts: &Texts) -> Vec<MenuItem> {
-    use crate::audio::Label;
-    let mut tone = "";
-    items
-        .iter()
-        .map(|item| {
-            let (kind, name, detail) = match &item.text {
-                Label::Notice(notice) => {
-                    tone = audio_notice_tone(notice);
-                    (
-                        "state",
-                        audio_notice_name(notice, texts),
-                        audio_notice_detail(notice, texts),
-                    )
-                }
-                Label::Action(_) => ("action", Default::default(), Default::default()),
-                label if label.is_header() => ("header", Default::default(), Default::default()),
-                _ if item.missing => ("", Default::default(), texts.get_audio_tag_disconnected()),
-                _ => ("", Default::default(), Default::default()),
-            };
-            MenuItem {
-                text: audio_label(&item.text, texts),
-                kind: kind.into(),
-                name,
-                detail,
-                tone: if kind == "state" || kind == "action" { tone } else { "" }.into(),
-                checked: item.current,
-                tag: if item.exclusive {
-                    texts.get_audio_tag_exclusive()
-                } else {
-                    Default::default()
-                },
-                tag_kind: if item.exclusive { "accent" } else { "" }.into(),
-                ..Default::default()
-            }
-        })
-        .collect()
-}
-
-/// The tone of the Audio menu's notice card: the tag's (`warn`, `bad`), none for No paired audio.
-fn audio_notice_tone(notice: &crate::audio::Notice) -> &'static str {
-    use crate::audio::Notice;
-    match notice {
-        Notice::NoPair => "",
-        Notice::Disconnected(_) | Notice::InUse(_) | Notice::Held(_) | Notice::Fallback(_) => "warn",
-        Notice::Blocked | Notice::Failed(_) => "bad",
-    }
-}
-
-/// The device line of the Audio menu's notice (FR-022): the device at fault, none when no one
-/// device is.
-fn audio_notice_name(notice: &crate::audio::Notice, texts: &Texts) -> slint::SharedString {
-    use crate::audio::Notice;
-    match notice {
-        Notice::NoPair | Notice::Blocked => Default::default(),
-        Notice::Failed(name) if name.is_empty() => texts.get_audio_system_default_unnamed(),
-        Notice::Disconnected(name)
-        | Notice::InUse(name)
-        | Notice::Held(name)
-        | Notice::Failed(name)
-        | Notice::Fallback(name) => name.as_str().into(),
-    }
-}
-
-/// The detail line of the Audio menu's notice (FR-022); the actions are rows of their own.
-fn audio_notice_detail(notice: &crate::audio::Notice, texts: &Texts) -> slint::SharedString {
-    use crate::audio::Notice;
-    match notice {
-        Notice::NoPair => texts.get_audio_choose_input(),
-        Notice::Disconnected(_) => texts.get_preview_disconnected_detail(),
-        Notice::Blocked => texts.get_preview_blocked_detail(),
-        Notice::InUse(_) => texts.get_audio_exclusive_unavailable(),
-        Notice::Held(_) | Notice::Failed(_) => Default::default(),
-        Notice::Fallback(_) => texts.get_audio_using_default(),
-    }
-}
-
-/// The tag before the Audio select's value and its kind (tag.slint): `warn` or `bad` for a
-/// state, `rate` (outlined) for Exclusive, which is no problem.
-pub fn audio_tag(tag: Option<crate::audio::StateTag>, texts: &Texts) -> (slint::SharedString, &'static str) {
-    use crate::audio::StateTag;
-    match tag {
-        None => (Default::default(), ""),
-        Some(StateTag::Disconnected) => (texts.get_audio_tag_disconnected(), "warn"),
-        Some(StateTag::InUse) => (texts.get_preview_in_use(), "warn"),
-        Some(StateTag::Blocked) => (texts.get_audio_tag_blocked(), "bad"),
-        Some(StateTag::Failed) => (texts.get_audio_tag_failed(), "bad"),
-    }
-}
-
-/// The rows of the settings panel's Audio category (preview audio FR-014).
-pub fn endpoint_rows(rows: &[crate::audio::ExclusiveRow]) -> Vec<AudioEndpointRow> {
-    rows.iter()
-        .map(|row| AudioEndpointRow {
-            id: row.id.as_str().into(),
-            name: row.name.as_str().into(),
-            exclusive: row.exclusive,
-            in_use: row.in_use,
-        })
-        .collect()
-}
-
 /// Shows `rows` in `model`: a model of the same length is changed in place, row by row, so the
 /// rows keep their instances (and the keyboard focus on a checkbox); else `set` gets a new one.
 pub fn sync_rows<T: Clone + PartialEq + 'static>(
@@ -266,44 +38,6 @@ pub fn sync_rows<T: Clone + PartialEq + 'static>(
         return;
     }
     set(slint::ModelRc::new(slint::VecModel::from(rows)));
-}
-
-/// The text of an Audio menu label (also the Audio select's value) from the catalog.
-pub fn audio_label(label: &crate::audio::Label, texts: &Texts) -> slint::SharedString {
-    use crate::audio::{Action, Label};
-    match label {
-        Label::Inputs => texts.get_audio_inputs(),
-        Label::Outputs => texts.get_audio_outputs(),
-        Label::Auto(Some(name)) => texts.invoke_audio_auto(name.as_str().into()),
-        Label::Auto(None) => texts.get_audio_auto_none(),
-        Label::NoAudio => texts.get_audio_no_audio(),
-        Label::SystemDefault(Some(name)) => texts.invoke_audio_system_default(name.as_str().into()),
-        Label::SystemDefault(None) => texts.get_audio_system_default_unnamed(),
-        Label::Plain(text) => text.as_str().into(),
-        Label::Notice(notice) => {
-            use crate::audio::Notice;
-            match notice {
-                Notice::NoPair => texts.get_audio_no_pair(),
-                Notice::Disconnected(_) | Notice::Fallback(_) => texts.get_audio_device_disconnected(),
-                Notice::Blocked => texts.get_preview_blocked(),
-                Notice::InUse(_) | Notice::Held(_) => texts.get_audio_device_in_use(),
-                Notice::Failed(_) => texts.get_audio_cannot_open(),
-            }
-        }
-        Label::Action(Action::TryAgain) => texts.get_try_again(),
-        Label::Action(Action::OpenPrivacy) => texts.get_open_privacy(),
-    }
-}
-
-/// The name of an automatic mode choice; a manual one has none.
-fn auto_name(choice: &capture::mode::ModeChoice, texts: &Texts) -> slint::SharedString {
-    use capture::mode::ModeChoice as C;
-    match choice {
-        C::AutoSource => texts.get_mode_auto_source(),
-        C::AutoMaxResolution => texts.get_mode_auto_max_resolution(),
-        C::AutoMaxFps => texts.get_mode_auto_max_fps(),
-        C::Manual { .. } => Default::default(),
-    }
 }
 
 /// The kinds of menu rows, by height (menu.slint).
@@ -449,6 +183,11 @@ pub struct Ui {
     /// pixels, but after a resize the buffer is new and after a scale change every physical pixel
     /// moved (moving between monitors changes both, the logical size staying the same).
     full_repaint: bool,
+    /// A theme or language switch, logged with its time when its first UI image goes to the video
+    /// thread (SC-005): the log label and when it started.
+    switch: Option<(String, Instant)>,
+    /// The next image is the first after a language switch whose stages are timed (FR-024).
+    language_stages: bool,
 }
 
 impl Ui {
@@ -545,7 +284,26 @@ impl Ui {
             finger: None,
             touch: false,
             full_repaint: true,
+            switch: None,
+            language_stages: false,
         })
+    }
+
+    /// Times a theme or language switch that started at `started` to its first UI image, logged
+    /// as `label` (SC-005); a newer switch replaces one not drawn yet.
+    pub fn time_switch(&mut self, label: String, started: Instant) {
+        self.switch = Some((label, started));
+    }
+
+    /// The switch to log now that its first UI image goes to the video thread.
+    pub fn take_switch(&mut self) -> Option<(String, Instant)> {
+        self.switch.take()
+    }
+
+    /// Marks the next UI image as the first after a language switch whose stages are timed
+    /// (FR-024): [`UiImage::language`].
+    pub fn time_language_stages(&mut self) {
+        self.language_stages = true;
     }
 
     pub fn set_size(&mut self, size: PhysicalSize<u32>) {
@@ -750,7 +508,7 @@ impl Ui {
             height: h,
             dirty,
             draw_ms: started.elapsed().as_secs_f64() * 1e3,
-            language: false,
+            language: std::mem::take(&mut self.language_stages),
         })
     }
 

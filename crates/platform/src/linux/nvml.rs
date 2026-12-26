@@ -37,10 +37,10 @@ struct PowerMizerModes {
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// Holds the request until it drops; None when nothing was requested.
-pub struct PerformanceGuard(#[allow(dead_code, reason = "kept for its Drop")] Option<Held>);
+pub(crate) struct PerformanceGuard(#[allow(dead_code, reason = "kept for its Drop")] Option<Held>);
 
 impl PerformanceGuard {
-    pub fn new(pci_bus_id: Option<&str>) -> Self {
+    pub(crate) fn new(pci_bus_id: Option<&str>) -> Self {
         match request(pci_bus_id) {
             Ok(held) => Self(held),
             Err(failure) => {

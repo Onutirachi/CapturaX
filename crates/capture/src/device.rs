@@ -23,6 +23,18 @@ pub struct Device {
     pub gst: Option<gst::Device>,
 }
 
+/// Equal when every described field is: the GStreamer object is a handle to the same device, not
+/// part of what it is.
+impl PartialEq for Device {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.base_name == other.base_name
+            && self.modes == other.modes
+            && self.signal == other.signal
+    }
+}
+
 impl Device {
     /// A device without a GStreamer object (tests and tools).
     pub fn described(id: &str, name: &str, modes: Vec<Mode>) -> Self {

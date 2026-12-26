@@ -17,7 +17,7 @@ pub const AUDIO_DEVICES_LIMIT: usize = 32;
 pub const DEFAULT_VOLUME: u8 = 80;
 /// The ambient light's intensity in percent when none is stored or it is not an integer
 /// (preview extras FR-001a).
-pub const DEFAULT_AMBIENT_INTENSITY: u8 = 100;
+pub(crate) const DEFAULT_AMBIENT_INTENSITY: u8 = 100;
 /// `[screenshot] folder` for the system's Pictures folder plus `CapturaX` (screenshot FR-020).
 pub const DEFAULT_FOLDER: &str = "default";
 /// The screenshot key when none is stored (screenshot FR-012).

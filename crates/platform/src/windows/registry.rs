@@ -9,7 +9,7 @@ use windows_sys::Win32::System::Registry::{
     RegSetKeyValueW,
 };
 
-pub fn wide(s: &str) -> Vec<u16> {
+pub(super) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -22,7 +22,7 @@ fn check(code: WIN32_ERROR) -> io::Result<()> {
 }
 
 /// Reads a value of the user's `key`; None when the key or value is missing or unreadable.
-pub fn read(key: &str, value: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
+pub(super) fn read(key: &str, value: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
     read_in(HKEY_CURRENT_USER, key, value, kind)
 }
 
@@ -66,12 +66,12 @@ fn read_in(root: HKEY, key: &str, value: &str, kind: REG_ROUTINE_FLAGS) -> Optio
 }
 
 /// Reads a string value; None when it is missing or not a string.
-pub fn read_string(key: &str, value: &str) -> Option<String> {
+pub(super) fn read_string(key: &str, value: &str) -> Option<String> {
     read_string_in(HKEY_CURRENT_USER, key, value)
 }
 
 /// Reads a string value under a root key; an expandable string comes expanded.
-pub fn read_string_in(root: HKEY, key: &str, value: &str) -> Option<String> {
+pub(super) fn read_string_in(root: HKEY, key: &str, value: &str) -> Option<String> {
     let data = read_in(root, key, value, RRF_RT_REG_SZ)?;
     let units: Vec<u16> = data
         .as_chunks::<2>()
@@ -84,7 +84,7 @@ pub fn read_string_in(root: HKEY, key: &str, value: &str) -> Option<String> {
 }
 
 /// Writes a string value, creating the key when it is missing.
-pub fn set_string(key: &str, value: &str, data: &str) -> io::Result<()> {
+pub(super) fn set_string(key: &str, value: &str, data: &str) -> io::Result<()> {
     let (key, value, data) = (wide(key), wide(value), wide(data));
     // SAFETY: NUL-terminated strings that outlive the call; `data` is REG_SZ with its NUL.
     check(unsafe {
@@ -100,7 +100,7 @@ pub fn set_string(key: &str, value: &str, data: &str) -> io::Result<()> {
 }
 
 /// Deletes a value; a missing one is not an error.
-pub fn delete(key: &str, value: &str) -> io::Result<()> {
+pub(super) fn delete(key: &str, value: &str) -> io::Result<()> {
     let (key, value) = (wide(key), wide(value));
     // SAFETY: NUL-terminated strings that outlive the call.
     let code = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr()) };

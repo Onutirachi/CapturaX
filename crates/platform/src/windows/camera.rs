@@ -17,7 +17,7 @@ use super::audio::Com;
 /// How long the reports may take; they came within 2 ms when probed.
 const ANSWER_WITHIN: Duration = Duration::from_millis(500);
 
-pub fn used_by_others(device_id: &str) -> bool {
+pub(crate) fn used_by_others(device_id: &str) -> bool {
     let Some(device) = device_id.strip_prefix("mf:").map(device_part) else {
         return false;
     };

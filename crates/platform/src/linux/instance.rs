@@ -13,10 +13,10 @@ fn address(name: &str) -> io::Result<SocketAddr> {
     SocketAddr::from_abstract_name(name.as_bytes())
 }
 
-pub struct Listener(UnixListener);
+pub(crate) struct Listener(UnixListener);
 
 /// Binds the socket; None when another process already has it.
-pub fn bind(name: &str) -> io::Result<Option<Listener>> {
+pub(crate) fn bind(name: &str) -> io::Result<Option<Listener>> {
     match UnixListener::bind_addr(&address(name)?) {
         Ok(listener) => Ok(Some(Listener(listener))),
         Err(e) if e.kind() == io::ErrorKind::AddrInUse => Ok(None),
@@ -26,7 +26,7 @@ pub fn bind(name: &str) -> io::Result<Option<Listener>> {
 
 impl Listener {
     /// Waits for a client; a client that stalls is dropped after the timeout.
-    pub fn accept(&self) -> io::Result<UnixStream> {
+    pub(crate) fn accept(&self) -> io::Result<UnixStream> {
         let (stream, _) = self.0.accept()?;
         stream.set_read_timeout(Some(TIMEOUT))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
@@ -35,7 +35,7 @@ impl Listener {
 }
 
 /// Connects to a running instance.
-pub fn connect(name: &str, timeout: Duration) -> io::Result<UnixStream> {
+pub(crate) fn connect(name: &str, timeout: Duration) -> io::Result<UnixStream> {
     let stream = UnixStream::connect_addr(&address(name)?)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;

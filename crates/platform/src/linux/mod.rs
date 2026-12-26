@@ -10,35 +10,34 @@ use winit::platform::x11::WindowAttributesExtX11;
 use winit::window::{Window, WindowAttributes};
 
 mod activation;
-pub use activation::activate;
-pub mod apps;
-pub mod audio;
+pub(crate) use activation::activate;
+pub(crate) mod apps;
+pub(crate) mod audio;
 pub mod autostart;
-pub mod awake;
-pub mod camera;
-pub mod capture;
-pub use capture::thumbnails;
+pub(crate) mod camera;
+pub(crate) mod capture;
+pub(crate) use capture::thumbnails;
 mod desktop_entry;
-pub mod files;
-pub mod hotkeys;
-pub mod instance;
-pub mod net;
-pub mod notify;
+pub(crate) mod files;
+pub(crate) mod hotkeys;
+pub(crate) mod instance;
+pub(crate) mod net;
+pub(crate) mod notify;
 mod nvml;
 mod pipewire;
 mod portal;
-pub mod power;
-pub mod privacy;
-pub mod screencast;
-pub mod snap;
-pub mod taskbar;
-pub mod theme;
-pub mod tray;
+pub(crate) mod power;
+pub(crate) mod privacy;
+pub(crate) mod screencast;
+pub(crate) mod snap;
+pub(crate) mod taskbar;
+pub(crate) mod theme;
+pub(crate) mod tray;
 
 /// The app id: matches the `.desktop` file the packaged app installs (research R12).
 const APP_ID: &str = "capturax";
 
-pub fn app_folder() -> Option<PathBuf> {
+pub(crate) fn app_folder() -> Option<PathBuf> {
     // An AppImage runs from a read-only mount; its settings belong next to the AppImage file.
     match std::env::var_os("APPIMAGE") {
         Some(image) if !image.is_empty() => Path::new(&image).parent().map(PathBuf::from),
@@ -47,21 +46,21 @@ pub fn app_folder() -> Option<PathBuf> {
 }
 
 /// `$XDG_CONFIG_HOME/capturax` when it is an absolute path, else `~/.config/capturax`.
-pub fn user_config_folder() -> Option<PathBuf> {
+pub(crate) fn user_config_folder() -> Option<PathBuf> {
     dirs::config_dir().map(|folder| folder.join(APP_ID))
 }
 
-pub fn has_grab_cursors() -> bool {
+pub(crate) fn has_grab_cursors() -> bool {
     true
 }
 
 /// winit picks Wayland whenever a Wayland display is set, and X11 otherwise.
-pub fn can_raise_window() -> bool {
+pub(crate) fn can_raise_window() -> bool {
     let set = |var| std::env::var_os(var).is_some_and(|v| !v.is_empty());
     !(set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"))
 }
 
-pub fn show_system_message(kind: crate::MessageKind, title: &str, text: &str) {
+pub(crate) fn show_system_message(kind: crate::MessageKind, title: &str, text: &str) {
     // kdialog's `--sorry` is its warning box.
     let (kdialog, zenity) = match kind {
         crate::MessageKind::Error => ("--error", "--error"),
@@ -84,31 +83,31 @@ fn run(program: &str, args: &[&str]) -> bool {
 }
 
 /// Linux timers are already precise.
-pub use nvml::PerformanceGuard;
+pub(crate) use nvml::PerformanceGuard;
 
-pub struct TimerGuard;
+pub(crate) struct TimerGuard;
 
 impl TimerGuard {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self
     }
 }
 
-pub fn window_attributes(attrs: WindowAttributes) -> WindowAttributes {
+pub(crate) fn window_attributes(attrs: WindowAttributes) -> WindowAttributes {
     let attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, APP_ID);
     WindowAttributesExtX11::with_name(attrs, APP_ID, APP_ID)
 }
 
-pub fn set_fullscreen_frame(_window: &Window, _fullscreen: bool) {}
+pub(crate) fn set_fullscreen_frame(_window: &Window, _fullscreen: bool) {}
 
-pub fn follow_dpi_rect(_window: &Window) {}
+pub(crate) fn follow_dpi_rect(_window: &Window) {}
 
-pub fn drawn_size(window: &Window) -> PhysicalSize<u32> {
+pub(crate) fn drawn_size(window: &Window) -> PhysicalSize<u32> {
     window.inner_size()
 }
 
 /// `localtime_r`'s `tm_gmtoff`, declared here like `clock_gettime` below.
-pub fn utc_offset(time: std::time::SystemTime) -> i32 {
+pub(crate) fn utc_offset(time: std::time::SystemTime) -> i32 {
     // glibc's `struct tm` on 64-bit Linux.
     #[repr(C)]
     struct Tm {
@@ -137,13 +136,13 @@ pub fn utc_offset(time: std::time::SystemTime) -> i32 {
 }
 
 /// `CLOCK_MONOTONIC` in nanoseconds.
-pub fn qpc() -> i64 {
+pub(crate) fn qpc() -> i64 {
     const CLOCK_MONOTONIC: i32 = 1;
     clock(CLOCK_MONOTONIC)
 }
 
 /// `CLOCK_BOOTTIME` counts the sleep, `CLOCK_MONOTONIC` does not.
-pub fn uptime() -> std::time::Duration {
+pub(crate) fn uptime() -> std::time::Duration {
     const CLOCK_BOOTTIME: i32 = 7;
     std::time::Duration::from_nanos(u64::try_from(clock(CLOCK_BOOTTIME)).unwrap_or(0))
 }
@@ -175,13 +174,13 @@ pub(crate) fn instant_at_monotonic_ns(time: i64) -> std::time::Instant {
 }
 
 /// KWin restores a tile itself after fullscreen (checked in the app shell).
-pub fn arranged_rect(_window: &Window) -> Option<crate::Rect> {
+pub(crate) fn arranged_rect(_window: &Window) -> Option<crate::Rect> {
     None
 }
 
-pub fn set_outer_rect(_window: &Window, _rect: crate::Rect) {}
+pub(crate) fn set_outer_rect(_window: &Window, _rect: crate::Rect) {}
 
 /// Wayland does not tell clients about panels; X11's `_NET_WORKAREA` covers all monitors at once.
-pub fn work_area(_monitor: &MonitorHandle) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+pub(crate) fn work_area(_monitor: &MonitorHandle) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
     None
 }

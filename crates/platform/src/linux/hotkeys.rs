@@ -7,7 +7,7 @@ mod x11;
 
 use crate::hotkeys::{Binding, HotkeyEvent, OnHotkeyEvent};
 
-pub enum Hotkeys {
+pub(crate) enum Hotkeys {
     X11(x11::X11),
     Portal(portal::Portal),
     WindowOnly,
@@ -36,7 +36,7 @@ fn wayland_session() -> bool {
 }
 
 impl Hotkeys {
-    pub fn start(on_event: OnHotkeyEvent) -> Hotkeys {
+    pub(crate) fn start(on_event: OnHotkeyEvent) -> Hotkeys {
         if x11_session() {
             match x11::X11::start(on_event.clone()) {
                 Ok(x11) => return Hotkeys::X11(x11),
@@ -51,7 +51,7 @@ impl Hotkeys {
         Hotkeys::WindowOnly
     }
 
-    pub fn set(&self, bindings: Vec<Binding>) {
+    pub(crate) fn set(&self, bindings: Vec<Binding>) {
         match self {
             Hotkeys::X11(x11) => x11.set(bindings),
             Hotkeys::Portal(portal) => portal.set(bindings),
@@ -59,7 +59,7 @@ impl Hotkeys {
         }
     }
 
-    pub fn suspend(&self, suspended: bool) {
+    pub(crate) fn suspend(&self, suspended: bool) {
         match self {
             Hotkeys::X11(x11) => x11.suspend(suspended),
             Hotkeys::Portal(portal) => portal.suspend(suspended),
@@ -67,16 +67,9 @@ impl Hotkeys {
         }
     }
 
-    pub fn configure(&self) -> bool {
+    pub(crate) fn configure(&self) -> bool {
         match self {
             Hotkeys::Portal(portal) => portal.configure(),
-            _ => false,
-        }
-    }
-
-    pub fn changed_by_desktop(&self) -> bool {
-        match self {
-            Hotkeys::Portal(portal) => portal.changed_by_desktop(),
             _ => false,
         }
     }

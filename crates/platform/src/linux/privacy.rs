@@ -3,8 +3,8 @@
 
 use crate::privacy::{Access, Capability};
 
-pub fn access(_: Capability) -> Access {
+pub(crate) fn access(_: Capability) -> Access {
     Access::Unknown
 }
 
-pub fn open_privacy(_: Capability) {}
+pub(crate) fn open_privacy(_: Capability) {}

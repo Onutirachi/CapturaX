@@ -54,7 +54,7 @@ fn no_options() -> HashMap<&'static str, Value<'static>> {
 }
 
 /// `statvfs`'s blocks available to unprivileged users times the fragment size.
-pub fn free_space(folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
     // SAFETY: `path` is NUL-terminated; `stat` is written by the call and read only on success.
@@ -68,7 +68,7 @@ pub fn free_space(folder: &Path) -> Option<u64> {
     Some(stat.f_bavail as u64 * stat.f_frsize as u64)
 }
 
-pub fn show_file(file: &Path) {
+pub(crate) fn show_file(file: &Path) {
     let connection = match connect() {
         Ok(connection) => connection,
         Err(err) => {
@@ -98,7 +98,7 @@ pub fn show_file(file: &Path) {
     }
 }
 
-pub fn open_folder(folder: &Path) {
+pub(crate) fn open_folder(folder: &Path) {
     let connection = match connect() {
         Ok(connection) => connection,
         Err(err) => {
@@ -138,12 +138,12 @@ fn portal_present(connection: &Connection) -> bool {
 
 /// The portal's dialog, owned by the window on X11 (`x11:<id>`); on Wayland the window would need
 /// an exported handle (xdg-foreign), so the dialog comes without an owner there.
-pub fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
+pub(crate) fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
     open_chooser(owner, Some(start), done)
 }
 
 /// As [`pick_folder`], for any file (an executable has no extension to filter on).
-pub fn pick_executable(owner: &Window, done: FolderPicked) -> bool {
+pub(crate) fn pick_executable(owner: &Window, done: FolderPicked) -> bool {
     open_chooser(owner, None, done)
 }
 

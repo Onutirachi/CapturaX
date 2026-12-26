@@ -1,42 +1,27 @@
 //! CapturaX: watch and hear capture cards with the lowest possible latency.
 
 mod app;
-mod audio;
-mod bubbles;
 mod cli;
-mod cursor;
-mod frame;
-mod hotkeys;
-mod i18n;
+mod core;
+mod features;
 mod icon;
-mod inputs;
-mod latency;
-mod live;
 mod log;
-mod notices;
-mod panel_common;
-mod placement;
+mod panels;
 mod present_log;
-mod preview;
-mod record_panel;
-mod recording;
 mod render;
-mod router;
-mod screens;
-mod screenshot;
+mod services;
 mod shadows;
-mod sound;
-mod sounds;
-mod sources;
 mod stats;
-mod stream_panel;
-mod theme;
 mod ui;
 
 use std::time::{Duration, Instant};
 
 use slint::Global;
 use winit::event_loop::EventLoop;
+
+use crate::features::appearance;
+use crate::features::appearance::logic::i18n;
+use crate::features::notices::logic as notices;
 
 fn main() {
     std::process::exit(run());
@@ -97,7 +82,7 @@ fn run() -> i32 {
     let saved = settings::Settings::read(&table, &i18n::codes()).general.language;
     let language = i18n::resolve(
         options.lang.as_deref().unwrap_or(i18n::setting(&saved)),
-        i18n::system_locale().as_deref(),
+        appearance::io::system_locale().as_deref(),
     );
     ::log::info!("language {language}");
     // One instance per settings location (FR-013): a later start hands over and exits before it
@@ -239,33 +224,40 @@ fn start(
     notices: Vec<notices::Notice>,
 ) -> anyhow::Result<i32> {
     let ui = ui::Ui::new(language)?;
-    let event_loop = EventLoop::<app::UserEvent>::with_user_event().build()?;
+    let event_loop = EventLoop::<core::Msg>::with_user_event().build()?;
     // Before any window: on Windows it sets the app id the toasts are shown under (research R15).
     // A system notification's button reaches the main loop with the notice's tag.
     let icon = icon::at_least(64);
-    let proxy = event_loop.create_proxy();
+    let proxy = core::Proxy::new(event_loop.create_proxy());
     platform::init_notifications(
         platform::NoticeIcon {
             size: icon.size,
             rgba: icon.rgba,
         },
         move |tag| {
-            let _ = proxy.send_event(app::UserEvent::NoticeAction { tag, system: true });
+            let _ = proxy.send_event(features::notices::Event::Action { tag, system: true });
         },
     );
     // The listener thread hands `show` to the main loop and answers whether the platform lets the
     // window come to the front.
     let instance = instance.and_then(|listener| {
-        let proxy = event_loop.create_proxy();
+        let proxy = core::Proxy::new(event_loop.create_proxy());
         listener
             .serve(move || {
-                let _ = proxy.send_event(app::UserEvent::ShowWindow);
+                let _ = proxy.send_event(core::Shell::ShowWindow);
                 platform::can_raise_window()
             })
             .inspect_err(|err| ::log::warn!("single instance: cannot listen: {err}"))
             .ok()
     });
-    let mut app = app::App::new(options, process_start, store, ui, event_loop.create_proxy(), instance);
+    let mut app = app::App::new(
+        options,
+        process_start,
+        store,
+        ui,
+        core::Proxy::new(event_loop.create_proxy()),
+        instance,
+    );
     for notice in notices {
         app.notify(notice);
     }

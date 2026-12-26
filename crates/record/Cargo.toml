@@ -18,3 +18,9 @@ log.workspace = true
 tempfile.workspace = true
 # The screen_record example lists the screens and windows (task T036).
 platform = { package = "capturax-platform", path = "../platform" }
+
+[lints.rust]
+unreachable_pub = "warn"
+
+[lints.clippy]
+allow_attributes_without_reason = "warn"

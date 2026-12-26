@@ -69,7 +69,7 @@ mod windows_keys {
     const KSCATEGORY_VIDEO_CAMERA: windows_sys::core::GUID =
         windows_sys::core::GUID::from_u128(0xe5323777_f976_4f5b_9b55_b94699c46e44);
 
-    pub fn main() {
+    pub(crate) fn main() {
         // SAFETY: once on this thread, before any COM call.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         if let Err(error) = audio() {
@@ -336,7 +336,7 @@ mod linux_keys {
         }
     }
 
-    pub fn main() {
+    pub(crate) fn main() {
         pw::init();
         let mainloop = pw::main_loop::MainLoopRc::new(None).expect("main loop");
         let context = pw::context::ContextRc::new(&mainloop, None).expect("context");

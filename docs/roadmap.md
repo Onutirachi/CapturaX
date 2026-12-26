@@ -20,15 +20,17 @@ another spec), or blank (not started).
 | 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
 | 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | done |
 | 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | done |
-| 10b | [Code structure](#10b-code-structure) | the code of F1–F60 built so far (no new feature) | 10a | next |
-| 10c | [Design system](#10c-design-system) | the interface's elements (no new feature) | 10b | |
+| 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | done |
+| 10c | [Reliability](#10c-reliability) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | |
+| 10d | [Compatibility](#10d-compatibility) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | |
+| 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
 | 13 | [Packaging and updates](#13-packaging-and-updates) | F41 (installer, firewall), F44, F45 | 2 | |
 | 14 | [Compact windows](#14-compact-windows) | F25 (compact windows), F48 (Settings in the tray) | 10 | |
 | 15 | [Accelerate GPU](#15-accelerate-gpu) | F55 | 10 | |
 | 16 | [Getting started guide](#16-getting-started-guide) | F54 | 15 | |
-| 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10, 10c | |
+| 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10, 10e | |
 | 18 | [Viewer quality](#18-viewer-quality) | F60 | 10 | later, no date |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
@@ -253,16 +255,13 @@ Findings with their sources go in research.md. The maintainer does not know Rust
 agent makes the technical choices and explains each in plain words, with a recommendation. No
 guide for people for now.
 
-Also in it (the maintainer, 2026-12-21), both found while merging the hardening:
-
-- The recording's real-time sync tests (`crates/record/tests/pipeline.rs`:
-  `a_flash_and_a_beep_pushed_together_stay_together`,
-  `a_flash_and_a_beep_stay_together_in_a_live_stream`, `thirty_seconds_of_1080p30_with_two_sources`)
-  fail now and then on the Windows CI runner, `main` included since #13: a flash or a beep is
-  missing from the file. They must not depend on the machine's speed.
-- A device whose stream fails while it stays listed (Windows refused to turn the C920 off but
-  broke its stream) leaves the preview on **Could not open** until **Try again**; it does not
-  reopen by itself (hardening measurements.md, 2026-12-21).
+Built and checked on both systems (2026-12-25): [spec](../specs/20261221-204822-code-structure/spec.md).
+The app behaves as before, and the latency did not change. The diagnosis (2026-12-21,
+[diagnosis/](../specs/20261221-204822-code-structure/diagnosis/) and
+[research.md](../specs/20261221-204822-code-structure/research.md)) found three groups: the
+structure, faults in our own code, and gaps on other PCs and networks. The maintainer kept only
+the structure here (2026-12-21); the other two groups are #10c and #10d, which build on the new
+structure.
 
 ```text
 /speckit-specify Code structure (see docs/roadmap.md #10b): a diagnosis of the code built so
@@ -271,7 +270,99 @@ handle(event) -> Vec<Command>, pure and tested; no duplicates, workarounds or de
 technique in use compared with similar open source programs and the systems' APIs. No new feature.
 ```
 
-### 10c. Design system
+### 10c. Reliability
+
+Decided by the maintainer (2026-12-21), from the diagnosis of #10b: the faults found in our own
+code, each one a silent stop, a lost frame or a crash that does not depend on the user's
+hardware. Details and sources: the #10b folder's `diagnosis/bugs.md`, `hygiene.md`,
+`tech-audio-platform.md`, `tech-media.md` and `tech-live.md`.
+
+- A device whose stream fails while it stays listed (Windows refused to turn the C920 off but
+  broke its stream; hardening measurements.md, 2026-12-21) reopens by itself, as does a Windows
+  audio device that reports itself invalid while it stays active (a sample rate change, an audio
+  service or Voicemeeter restart). Decided: only a source that had already played reopens by
+  itself (not a first open, not **In use**); it retries after about 1 s, 2 s, then every 5 s;
+  the preview shows **Reconnecting** with **Try again** and gives up after 60 s, back to **Could
+  not open**; a recording or a live keeps trying while it runs. Today the recording and the live
+  also stay on the last frame.
+- A file recording waits up to 100 ms for a late frame before repeating the last one, so a busy
+  PC's short stalls do not cost frames; the live and the preview keep their low delay (decided).
+- The recording's real-time sync tests (`crates/record/tests/pipeline.rs`:
+  `a_flash_and_a_beep_pushed_together_stay_together`,
+  `a_flash_and_a_beep_stay_together_in_a_live_stream`, `thirty_seconds_of_1080p30_with_two_sources`,
+  and `app/src/sound/tap.rs` `a_tap_records_a_continuous_track_through_a_gap`) fail now and then
+  on CI: they must not depend on the machine's speed (a simulated clock; one real-time smoke test
+  that asserts only what holds everywhere).
+- A thread's panic reaches the log; no `expect` takes the app down at Go live; a GStreamer
+  property a distro does not know is logged, not a crash; a poisoned lock on the audio path does
+  not panic.
+- An encoder is dropped for the run only on an error that will repeat, not on a passing one (a
+  session limit); its check is not cut by a cold driver (the 1 s budget starts after it opens).
+- Disconnected or Failed is decided by the device list's own event, not a fixed 1 s wait.
+- Linux: the first PipeWire connection is retried like a lost one, with a state in the UI.
+- Linux: a capture device whose node cannot be opened for lack of permission (`chmod 000`) shows
+  the blocked state, not **No device**; while a device is gone (unbound), the Virtual Cam's Auto
+  audio row does not name another device's input (it reads `Auto (ezcap…)`, before `Auto (none)`).
+  Found by #10b's regression pass (T048), the same on `main` (maintainer, 2026-12-25).
+- Windows exclusive output skips a write on a timed-out wait.
+- Windows: while the tray icon's menu is open the app's main loop stands still, and past 10 s the
+  app takes the pause for a wake from sleep and reopens the preview. The loop must keep running with
+  the menu open, and a wake must be told from a stalled loop (look at the system's own suspend and
+  resume events). A recording and a live go on meanwhile. Found by #10b's regression pass (T053), the
+  same on `main` (maintainer, 2026-12-25).
+- The live's server: IPv6 clients are counted by /64 (one home network cannot fill the address
+  table and lock new viewers out, or try passwords without limit), a full table drops the oldest
+  idle record, a global budget for wrong passwords, at most 2 streams per viewer key, slots kept
+  for viewers with a valid key, and a shorter wait for a request's head when most slots are taken
+  (`diagnosis/tech-live.md` 1.2; maintainer, 2026-12-25).
+- A device marked as missing is cleared when the live prepares it again (an Apply) but not when the
+  recording does. The two came from copies that drifted; #10b kept both on purpose. Decide which is
+  right and make it one rule (`app/src/features/device_source/logic.rs`, marked `#10c`; maintainer,
+  2026-12-25).
+
+```text
+/speckit-specify Reliability (see docs/roadmap.md #10c): the faults in our own code found by the
+diagnosis of spec 20261221-204822-code-structure: sources that fail while listed reopen by
+themselves (video and Windows audio), the recording's 100 ms frame tolerance, tests that do not
+depend on the machine's speed, panics logged and no crash on known failures, encoders kept after
+passing errors, the live server's per-/64 limits. No new feature.
+```
+
+### 10d. Compatibility
+
+Decided by the maintainer (2026-12-21), from the diagnosis of #10b: what breaks or degrades on
+PCs, systems and networks other than the maintainer's. Details and sources (some cited from
+memory there, to be checked first): the #10b folder's `diagnosis/tech-media.md`,
+`tech-audio-platform.md` and `tech-live.md`.
+
+- Video: screens wider than 4096 px (hardware H.264 limit) in a Native recording or live; Intel
+  VA-API low-power encoders and a second GPU's encoders; hybrid-GPU laptops (one adapter for
+  capture, preview and encoder); DirectShow-only capture cards; devices that report size ranges;
+  a color matrix override and a steadier Auto range; multi-threaded conversions; Linux portals
+  that offer only DMA-BUF; HDR screens and surfaces; desktop duplication falling back to WGC;
+  AMD and Intel encoders without a CPU copy; live rate control per vendor and an "encoding
+  overloaded" warning.
+- Audio: Windows before 2004 (per-app sound), a real resampler, surround channel mapping,
+  PulseAudio-only Linux; a larger PipeWire quantum (256 instead of 128) when the output keeps
+  reporting gaps, measured first (`diagnosis/tech-audio-platform.md` 2.2; maintainer, 2026-12-25).
+- Linux desktop: tray when autostart beats the panel, keep-awake on X11 window managers, folder
+  picker without the FileChooser portal; on a desktop without global shortcuts (Sway), the notice
+  that the hotkeys work only in the window says why (maintainer, 2026-12-25).
+- Live: viewer page buffering (merged appends, quota trimming, a target that grows after
+  stalls), router choice, discovery and mapping retries, the 718 answer, address changes during a
+  live, an amber tag on an IPv6 link without a pinhole; CGNAT detection by STUN needs a
+  constitution change (principle V), the maintainer's call.
+- The latency bubble's constants measured on one setup.
+
+```text
+/speckit-specify Compatibility (see docs/roadmap.md #10d): what breaks or degrades on other PCs,
+systems and networks, from the diagnosis of spec 20261221-204822-code-structure: wide screens and
+encoder limits, Intel and second-GPU encoders, hybrid-GPU laptops, other capture cards and color,
+Linux portals and desktops, audio resampling and surround, the viewer page's buffering and the
+router. No new feature.
+```
+
+### 10e. Design system
 
 Asked by the maintainer (2026-12-17): each new panel brings its own one-off pieces. Its own spec,
 before the fixes of #17, which then use it. Counted that day in app/ui: one `Select` (12 uses,
@@ -282,13 +373,26 @@ literal (4, 6, 8, 10 px). Wanted: tokens, reusable elements and their rules, a p
 element, and a test that fails on a one-off, as the i18n and platform boundary tests do.
 
 ```text
-/speckit-specify Design system (see docs/roadmap.md #10c): tokens (colors, corners, spacing,
+/speckit-specify Design system (see docs/roadmap.md #10e): tokens (colors, corners, spacing,
 sizes), one reusable element per kind (buttons, text fields, selects, switches, segmented
 controls), a page showing every element in both themes, and a test that fails on a one-off
 element. The existing panels move to it; the fixes of #17 come after and use it.
 ```
 
 ### 11. Server
+
+Goal for #11 and #12: the most robust and reliable solution, proven by tests (maintainer,
+2026-12-25). Research from zero: compare how established projects and the standards solve it, and
+measure the candidates. The old app's solution is a stopgap: it may be one of the candidates, and is
+adopted only if it wins the comparison and the tests, never because it already works.
+
+Situations met in real use, which the chosen solution must pass on real networks:
+
+- A viewer behind CGNAT, with the streamer behind a restrictive NAT too.
+- A connection that fails: the viewer page says so, distinct from "not live".
+- Several viewers at once on a busy streamer's PC, for longer than 15 minutes: small text on the
+  screen stays readable for all of them.
+- Short network drops, repeated: the live returns to its full quality by itself.
 
 ```text
 /speckit-specify Self-hosted server (see docs/roadmap.md #11): covers the server side of
@@ -301,6 +405,8 @@ other projects behind a shared reverse proxy.
 
 ### 12. Peer-to-peer live
 
+The research and the cases of #11 cover this spec too.
+
 ```text
 /speckit-specify Peer-to-peer live (see docs/roadmap.md #12): covers the app side of F34, F36
 and F37 from docs/product.md: streaming through the self-hosted server with WebRTC, server
@@ -310,6 +416,10 @@ once the user sets a server that accepts them (F36; spec 20261210-141616-direct-
 ```
 
 ### 13. Packaging and updates
+
+The **Configure firewall** action also covers Linux: a distro firewall (ufw enabled with incoming
+denied on CachyOS; firewalld on others) blocks the live's port from other devices while the page
+opens on the PC itself (maintainer, 2026-12-25, from #10b's Linux sitting).
 
 ```text
 /speckit-specify Packaging and updates (see docs/roadmap.md #13): covers the installer and

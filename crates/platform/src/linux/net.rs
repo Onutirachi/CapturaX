@@ -11,20 +11,20 @@ use socket2::Socket;
 /// after Stop failed, and Access read the port as closed). On Linux it frees only that: a bind
 /// still fails with `AddrInUse` beside a socket listening on the port, whatever its options
 /// (`SO_REUSEPORT`, which would share the port, is not set).
-pub fn make_exclusive(socket: &Socket) -> io::Result<()> {
+pub(crate) fn make_exclusive(socket: &Socket) -> io::Result<()> {
     socket.set_reuse_address(true)
 }
 
 /// The default route interface's IPv4 address (research R13): `/proc/net/route`, then that
 /// interface's addresses from `getifaddrs`.
-pub fn local_ipv4() -> Option<Ipv4Addr> {
+pub(crate) fn local_ipv4() -> Option<Ipv4Addr> {
     let route = std::fs::read_to_string("/proc/net/route").ok()?;
     let interface = crate::net::default_route_interface(&route)?;
     crate::net::pick_ipv4(interface_ipv4(interface))
 }
 
 /// A global IPv6 address from `/proc/net/if_inet6` (research R13).
-pub fn global_ipv6() -> Option<Ipv6Addr> {
+pub(crate) fn global_ipv6() -> Option<Ipv6Addr> {
     let text = std::fs::read_to_string("/proc/net/if_inet6").ok()?;
     crate::net::pick_ipv6(crate::net::parse_if_inet6(&text))
 }
