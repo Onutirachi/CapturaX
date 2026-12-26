@@ -39,6 +39,9 @@ export global Texts {
         @tr("{} disconnected", device)
     }
     out property <string> preview-disconnected-detail: @tr("Waiting to reconnect");
+    // The device failed while it played and is tried again; the detail is its name (reliability
+    // FR-025).
+    out property <string> reconnecting: @tr("Reconnecting");
     // Blocked on Windows (the desktop apps camera switch is off).
     out property <string> preview-blocked: @tr("Access blocked");
     out property <string> preview-blocked-detail: @tr("Desktop app permission is off");

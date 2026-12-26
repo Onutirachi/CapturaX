@@ -4,7 +4,7 @@
 
 ## State
 
-Phases 1 to 4 are done (T001 to T017; T014 was dropped), and T018 to T023 of phase 5. Tests now: Windows 1575
+Phases 1 to 4 are done (T001 to T017; T014 was dropped), and T018 to T024 of phase 5. Tests now: Windows 1575
 passed, Linux 1556, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
@@ -14,15 +14,9 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T023: `PreviewState::Reconnecting(id)`, entered when a session that played fails with `Failed`. It stays
-  while a try opens the device. **Try again**, or picking the same device, tells `Note::TryDeviceAgain`;
-  leaving it for anything but Playing tells `Note::PreviewLeftDevice`.
-- The 60 s: `device_source` tells `Note::PreviewGaveUp` and the preview shows Failed.
-- The preview takes tries only while Reconnecting, not in Failed as planned: it would have opened and
-  failed every 5 s beside the recording. When the device plays again without it, `Note::DeviceBack`
-  has it join, also from In use or Blocked.
-- In the tray the tries end for the preview; the device opens again when the window is shown.
-- Until T024, `view/ui.rs` shows Reconnecting with Failed's text.
+- T024: Reconnecting has its own state id (`reconnecting`), the texts of FR-025, **Try again** and the
+  `refresh.svg` icon (the agent's choice, open to correction). The title is `Texts.reconnecting`, for
+  the audio's tag and card to use too (phase 6).
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -43,9 +37,9 @@ None. Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T024 (what Reconnecting shows): its own arm in `state_message`'s match in `app/src/features/view/ui.rs`,
-the texts of FR-025 in `app/ui/texts.slint` and `capturax.po`, **Try again** in `app/ui/main.slint`, and
-`app/ui/previews/state-message-preview.slint`. The name already comes from `view/logic.rs`.
+T025 (FR-003, tests in both): in `app/src/features/{recording,live}/logic.rs`, the last frame holds while
+the tries go on with no limit, the frames go on when the device returns, and the notice counts that
+time as source missing.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

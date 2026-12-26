@@ -67,9 +67,9 @@ export component AppWindow inherits Window {
 
     // What the video area shows, set by Rust from the preview (app/src/preview.rs): `playing`
     // shows the video; `no-source`, `no-devices`, `opening`, `blocked`, `in-use`, `disconnected`,
-    // `no-signal`, `failed` and `hidden` fill it with their state message (FR-019, FR-035). The
-    // title and detail come from Rust (they name the device), except the shell's `no-source` and
-    // the user's `hidden` (preview extras FR-008).
+    // `no-signal`, `reconnecting`, `failed` and `hidden` fill it with their state message (FR-019,
+    // FR-035). The title and detail come from Rust (they name the device), except the shell's
+    // `no-source` and the user's `hidden` (preview extras FR-008).
     // Starts as `opening`: nothing but the backdrop until the monitor's first list.
     in property <string> preview-state: "opening";
     in property <string> state-title;
@@ -210,6 +210,7 @@ export component AppWindow inherits Window {
             : root.preview-state == "blocked" ? @image-url("assets/icons/lock.svg")
             : root.preview-state == "in-use" ? @image-url("assets/icons/player_pause.svg")
             : root.preview-state == "no-signal" ? @image-url("assets/icons/antenna_bars_off.svg")
+            : root.preview-state == "reconnecting" ? @image-url("assets/icons/refresh.svg")
             : @image-url("assets/icons/alert_triangle.svg");
         title: root.no-source ? @tr("No source") : root.preview-off ? @tr("Preview hidden") : root.state-title;
         detail: root.state-detail;

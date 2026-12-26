@@ -115,7 +115,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
   from `Playing`: in use → **In use**; 60 s → failed; `Removed` at any moment → **Disconnected**;
   another device, another mode or Hide ends it; plays again when the device returns for a recording or
   a live, also after giving up. The 30 s rule after a wake stays
-- [ ] T024 [US1] The state shown: `app/src/features/view/{logic,ui}.rs`, `app/src/panels/source.rs` if
+- [x] T024 [US1] The state shown: `app/src/features/view/{logic,ui}.rs`, `app/src/panels/source.rs` if
   it names device states, `app/ui/texts.slint`, `app/lang/pt-BR/LC_MESSAGES/capturax.po`,
   `app/ui/previews/state-message-preview.slint`. Texts of FR-025: "Reconnecting" / "Reconectando",
   the device's name, "Try again" / "Tentar novamente"

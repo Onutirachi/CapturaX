@@ -179,6 +179,9 @@ msgstr "{} reconectado"
 msgid "Waiting to reconnect"
 msgstr "Aguardando reconexão"
 
+msgid "Reconnecting"
+msgstr "Reconectando"
+
 msgid "Access blocked"
 msgstr "Acesso bloqueado"
 

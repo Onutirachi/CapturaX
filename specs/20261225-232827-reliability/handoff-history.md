@@ -2,6 +2,17 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T023: `PreviewState::Reconnecting(id)`, entered when a session that played fails with `Failed`. It stays
+  while a try opens the device. **Try again**, or picking the same device, tells `Note::TryDeviceAgain`;
+  leaving it for anything but Playing tells `Note::PreviewLeftDevice`.
+- The 60 s: `device_source` tells `Note::PreviewGaveUp` and the preview shows Failed.
+- The preview takes tries only while Reconnecting, not in Failed as planned: it would have opened and
+  failed every 5 s beside the recording. When the device plays again without it, `Note::DeviceBack`
+  has it join, also from In use or Blocked.
+- In the tray the tries end for the preview; the device opens again when the window is shown.
+
+Before that:
+
 - T022: a try that starts tells `Note::TryDevice`; `route.rs` gives it to the preview
   (`Event::TryDevice`), then to `device_source` (`Event::Reopen`, which gives `Command::Reopen` unless
   the record ended meanwhile). `Note::TryDeviceAgain` is **Try again** while reconnecting: the next

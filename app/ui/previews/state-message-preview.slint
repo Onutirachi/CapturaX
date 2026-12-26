@@ -39,6 +39,13 @@ export component StateMessagePreview inherits Window {
                 icon: @image-url("../assets/icons/device_tv_off.svg");
                 title: "Preview hidden";
             }
+            StateMessage {
+                icon: @image-url("../assets/icons/refresh.svg");
+                title: "Reconnecting";
+                detail: "Live Gamer Ultra";
+                primary: { id: "try-again", label: "Try again" };
+                action(id) => { debug("action", id); }
+            }
         }
         Row {
             StateMessage {
