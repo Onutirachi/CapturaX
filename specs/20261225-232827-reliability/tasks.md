@@ -210,7 +210,7 @@ the running server, or on the pure limits where addresses are simulated. **Depen
 **Goal**: the app shows and does what is really happening.
 **Independent test**: the regression pass steps that found each case, repeated.
 
-- [ ] T042 [P] [US5] `blocked_cameras()` in `crates/platform/src/camera.rs` and `linux/camera.rs`:
+- [x] T042 [P] [US5] `blocked_cameras()` in `crates/platform/src/camera.rs` and `linux/camera.rs`:
   capture nodes that exist but refuse this user, with their names (research R10); nodes without the
   capture capability left out; empty on Windows; tests on a folder of sample files
 - [ ] T043 [US5] `app/src/features/preview/{io,logic}.rs` and `logic/machine.rs`: **Blocked** naming the

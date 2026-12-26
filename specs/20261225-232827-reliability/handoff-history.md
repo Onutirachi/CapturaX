@@ -2,6 +2,20 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T041: `a_viewer_joins_and_another_sees_no_gap_during_an_attack` (`crates/live/tests/server.rs`), on a
+  running server: 4,200 addresses seen, wrong passwords past the limit and going on, 126 connections that
+  never finish their request, 64 of them reopened all along. A friend with no key plays in about 3.1 s
+  (1 s refused, 2 s of late password); the viewer already watching gets every chunk in order, with no
+  wait over about 0.1 s.
+- Not in it: IPv6 networks (a PC has one IPv6 loopback address; the `clients.rs` and `server.rs` unit
+  tests cover the /64) and a full table of wrong passwords (`viewers.rs` unit tests).
+- 12 repeats beside the whole check: none failed. Four broken variants each fail (FR-027): a full table that
+  refuses, 5 s kept when crowded, no late answer, a connection in use closed as if waiting.
+- The attack's sockets are reset when dropped: closed the usual way they used up the ports of Windows
+  and failed other tests.
+
+Before that:
+
 - T040: past 112 of 128 connections only a valid key (`k=`, any route) is served, `503` for the others;
   past 96 a request has 1 s, also one already awaited; at 128 the connection waiting the longest closes
   without an answer. "Waiting" includes one that sent only a part of its request, and one kept open

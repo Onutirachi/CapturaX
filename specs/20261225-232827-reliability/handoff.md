@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Tests now: Windows 1636 passed, Linux 1610, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 has begun: T042. Tests now: Windows 1636 passed, Linux 1615, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,17 +15,14 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T041: `a_viewer_joins_and_another_sees_no_gap_during_an_attack` (`crates/live/tests/server.rs`), on a
-  running server: 4,200 addresses seen, wrong passwords past the limit and going on, 126 connections that
-  never finish their request, 64 of them reopened all along. A friend with no key plays in about 3.1 s
-  (1 s refused, 2 s of late password); the viewer already watching gets every chunk in order, with no
-  wait over about 0.1 s.
-- Not in it: IPv6 networks (a PC has one IPv6 loopback address; the `clients.rs` and `server.rs` unit
-  tests cover the /64) and a full table of wrong passwords (`viewers.rs` unit tests).
-- 12 repeats beside the whole check: none failed. Four broken variants each fail (FR-027): a full table that
-  refuses, 5 s kept when crowded, no late answer, a connection in use closed as if waiting.
-- The attack's sockets are reset when dropped: closed the usual way they used up the ports of Windows
-  and failed other tests.
+- T042: `blocked_cameras()` gives the node, the capture's id and the name of each capture node that
+  refuses this user (`crates/platform/src/linux/camera.rs`); empty on Windows. The `id` is new in the
+  contract: T043 compares it with the wanted device, and two equal cameras do not mix.
+- Five tests on sample folders; each of seven broken variants fails one (FR-027). On the Linux PC, with
+  a virtual camera: empty when allowed, named after `chmod 000`, empty again once allowed; all removed.
+- A virtual camera needs a program feeding it and `udevadm trigger --action=change` before the
+  `chmod` to be seen as a camera (research R10, "Limit"): `scratch/t042-live.sh` has the steps, for T043
+  and quickstart step 9.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -65,8 +62,9 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-Phase 10 (US5): T042, `blocked_cameras()` in `crates/platform/src/camera.rs` and `linux/camera.rs`
-(research R10), tested on a folder of sample files.
+Phase 10 (US5): T043, **Blocked** naming the device in the preview (`app/src/features/preview/{io,logic}.rs`,
+`logic/machine.rs`), when it is the wanted one or no other is listed; it plays once allowed. Open point:
+what makes the app ask again after the permission changes (GStreamer's monitor may say nothing).
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

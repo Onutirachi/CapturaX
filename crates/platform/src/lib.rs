@@ -33,7 +33,7 @@ pub mod net;
 pub use hotkeys::{Binding, Hotkey, HotkeyEvent, Hotkeys, Key, Modifier, Modifiers};
 
 mod camera;
-pub use camera::camera_used_by_others;
+pub use camera::{BlockedCamera, blocked_cameras, camera_used_by_others};
 
 mod clipboard;
 pub use clipboard::Clipboard;

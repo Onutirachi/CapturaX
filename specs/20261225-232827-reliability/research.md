@@ -226,6 +226,14 @@ user, then removed: opening gives "permission denied", while its name
 names. The preview shows **Blocked** naming one when it is the wanted device, or when no other device
 is listed. Nodes whose capabilities do not include capture are left out.
 
+**As built (T042)**: the rule is GStreamer's own
+([`gstv4l2deviceprovider.c`](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/blob/main/subprojects/gst-plugins-good/sys/v4l2/gstv4l2deviceprovider.c)):
+a node that is also an output is left out, and the id comes from the same udev properties (`ID_PATH`, or
+the place in `/sys` with none). Access is asked with `access()`, reading and writing, so no device is
+opened or woken. **Limit**: udev keeps the capabilities of when the node appeared; a virtual camera
+(`exclusive_caps=1`) appears as an output only and is not named unless udev reads it again while a
+program feeds it.
+
 **Auto audio row**: `auto_name()` gives the name of the disconnected input even when the choice is not
 Auto. It uses that name only when the choice is Auto.
 

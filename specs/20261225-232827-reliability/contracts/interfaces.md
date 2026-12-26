@@ -6,7 +6,7 @@ Names are indicative; behavior is what counts. Platform code stays in `crates/pl
 | Crate | Interface | Behavior |
 |---|---|---|
 | `platform` | `suspended() -> Duration` | time the PC spent suspended since the app started; only grows; a paused app does not change it. Reaches the logic as data, like `uptime` today |
-| `platform` | `blocked_cameras() -> Vec<{node, name}>` | Linux: capture nodes that exist but refuse this user. Windows: empty (its Blocked comes from the privacy switch) |
+| `platform` | `blocked_cameras() -> Vec<{node, id, name}>` | Linux: capture nodes that exist but refuse this user; `id` is the one the capture gives the device, to know the wanted one. Windows: empty (its Blocked comes from the privacy switch) |
 | `platform` | tray | same functions and events as today; on Windows the icon and menu run on a thread of their own. Dropping it removes the icon before returning |
 | `platform` | audio events | new `Connected(bool)` (Linux) |
 | `platform` | audio errors | new `Reset` ([data-model](../data-model.md)) |

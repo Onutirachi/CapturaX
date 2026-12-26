@@ -8,3 +8,21 @@ use crate::os;
 pub fn camera_used_by_others(device_id: &str) -> bool {
     os::camera::used_by_others(device_id)
 }
+
+/// A capture device that exists but that this user may not open (reliability FR-023, research R10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockedCamera {
+    /// `/dev/videoN`; it can change at each start, so it is for messages only.
+    pub node: String,
+    /// The id the capture gives the device once it may be opened (`v4l2:…@<bus path>`).
+    pub id: String,
+    /// The name the system gives.
+    pub name: String,
+}
+
+/// The capture devices that this user may not open, by node number. GStreamer does not list them on
+/// Linux. Does not open or wake a device. Always empty on Windows, where the privacy switch
+/// ([`crate::access`]) says it.
+pub fn blocked_cameras() -> Vec<BlockedCamera> {
+    os::camera::blocked()
+}
