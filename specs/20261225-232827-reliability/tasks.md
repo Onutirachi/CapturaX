@@ -31,13 +31,13 @@ Never stage the uncommitted `docs/roadmap.md` hunks (#10e's mockup, #18, #19), n
   dev-dependencies (the crate's own and `app/Cargo.toml`'s): the simulated time, and in
   `crates/record/src/pipeline.rs` sources that are not live and block when full; check that
   `cargo build --workspace --release` builds without it
-- [ ] T004 [US6] Move `a_flash_and_a_beep_pushed_together_stay_together`,
+- [X] T004 [US6] Move `a_flash_and_a_beep_pushed_together_stay_together`,
   `a_flash_and_a_beep_stay_together_in_a_live_stream` and
   `thirty_seconds_of_1080p30_with_two_sources` in `crates/record/tests/pipeline.rs` to simulated time,
   with the same exact checks; a generous limit only stops a hung test
-- [ ] T005 [US6] The same for `a_tap_records_a_continuous_track_through_a_gap` in
+- [X] T005 [US6] The same for `a_tap_records_a_continuous_track_through_a_gap` in
   `app/src/features/inputs/io/tap.rs`
-- [ ] T006 [US6] One smoke test in real time in `crates/record/tests/pipeline.rs`: the file plays, has
+- [X] T006 [US6] One smoke test in real time in `crates/record/tests/pipeline.rs`: the file plays, has
   both tracks, is no longer than its source, and its times always go up; nothing else is checked
 - [ ] T007 [US6] Quickstart §2 on Windows, unattended (script in `scratch/`): 50 runs under load, then
   sound moved 50 ms in a scratch edit must fail; results in
