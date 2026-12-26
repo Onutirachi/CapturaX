@@ -256,7 +256,7 @@ once.
 ## Phase 7: Polish (plan step 15)
 
 - [x] T055 Docs: `AGENTS.md` status, `docs/roadmap.md` #10b built, the spec's `handoff.md`
-- [ ] T056 When the maintainer asks: push, open the pull request, CI green on both systems
+- [x] T056 When the maintainer asks: push, open the pull request, CI green on both systems
   (SC-007; flaky #10c tests rerun), squash merge per the project rules
 
 ## Dependencies

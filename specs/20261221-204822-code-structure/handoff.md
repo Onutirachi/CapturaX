@@ -1,10 +1,11 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-25 (T055 done; only T056, the pull request, is left) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-25 (T056 done: merged) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
-Everything is built and checked on both systems (T001-T055); only the pull request (T056) is left.
+Done: everything is built and checked on both systems, and pull request #17 was merged on 2026-12-25
+(T001-T056).
 Tests on Windows: 1191 before, 1512 now, 11 ignored. Twenty-one features live in
 `app/src/features/` (`appearance`, `tray`, `power`, `notices`, `settings_panel`, `hotkeys`,
 `screenshot`, `window`, `preview`, `bubbles`, `backdrop`, `view`, `preview_audio`, `inputs`,
@@ -23,6 +24,7 @@ sessions, the decisions of T010-T042 and the test count per step: [handoff-histo
 
 - T055: the findings with no spec placed in the roadmap (below), `AGENTS.md` status, #10b done in
   the roadmap, this handoff shortened (the rest is in the history).
+- T056: pull request #17 merged into `main`.
 
 ## Decisions
 
@@ -47,9 +49,8 @@ None.
 
 ## Next step
 
-T056, only when the maintainer asks: push, pull request, CI green on both systems (the flaky tests
-listed in #10c may be rerun), squash merge per the project rules. The uncommitted UI review changes
-in `docs/roadmap.md` are never staged here. After the merge, the next spec is #10c Reliability.
+None here. The next spec is #10c Reliability
+([20261225-232827-reliability](../20261225-232827-reliability/spec.md)).
 
 The card stays on the Windows PC. The maintainer's own settings file may still hold the card's old
 HDMI input `{6a35270e-…}`; Windows now lists it as `{738879dd-9943-4095-9df1-6721bf0873bb}` (add the

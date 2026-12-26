@@ -21,7 +21,7 @@ another spec), or blank (not started).
 | 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | done |
 | 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | done |
 | 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | done |
-| 10c | [Reliability](#10c-reliability) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | |
+| 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | in progress |
 | 10d | [Compatibility](#10d-compatibility) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | |
 | 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
@@ -271,6 +271,8 @@ technique in use compared with similar open source programs and the systems' API
 ```
 
 ### 10c. Reliability
+
+In progress: [spec](../specs/20261225-232827-reliability/spec.md).
 
 Decided by the maintainer (2026-12-21), from the diagnosis of #10b: the faults found in our own
 code, each one a silent stop, a lost frame or a crash that does not depend on the user's
