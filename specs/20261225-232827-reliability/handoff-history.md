@@ -2,6 +2,16 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T043: on Linux the preview shows **Blocked** with the device's name when this user may not open it: the
+  last used device (another one listed does not take its place; the user can pick it), or the first
+  blocked one when none is listed. It opens by itself within 3 s of being allowed.
+- The open point is answered: GStreamer's monitor never hears a permission change, so the app starts a
+  new one, as Windows does when camera access is back (research R10, "As built (T043)").
+- Six new tests; each of nine broken variants fails at least one (FR-027). In the real app on the Linux PC, with two
+  virtual cameras (quickstart step 9): both cases above named, then played; all removed.
+
+Before that:
+
 - T042: `blocked_cameras()` gives the node, the capture's id and the name of each capture node that
   refuses this user (`crates/platform/src/linux/camera.rs`); empty on Windows. The `id` is new in the
   contract: T043 compares it with the wanted device, and two equal cameras do not mix.

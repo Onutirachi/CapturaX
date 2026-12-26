@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 has begun: T042, T043. Tests now: Windows 1642 passed, Linux 1621, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 has begun: T042 to T044. Tests now: Windows 1643 passed, Linux 1622, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,13 +15,9 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T043: on Linux the preview shows **Blocked** with the device's name when this user may not open it: the
-  last used device (another one listed does not take its place; the user can pick it), or the first
-  blocked one when none is listed. It opens by itself within 3 s of being allowed.
-- The open point is answered: GStreamer's monitor never hears a permission change, so the app starts a
-  new one, as Windows does when camera access is back (research R10, "As built (T043)").
-- Six new tests; each of nine broken variants fails at least one (FR-027). In the real app on the Linux PC, with two
-  virtual cameras (quickstart step 9): both cases above named, then played; all removed.
+- T044: the audio menu's Auto row takes the name of the disconnected input only when the choice is Auto.
+  With another input chosen and unplugged, on a device with no paired input, it says `Auto (none)`.
+- One new test, `auto_never_names_a_chosen_input_that_left`; it fails on the old behavior (FR-027).
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -64,8 +60,9 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-Phase 10 (US5): T044, `auto_name()` in `app/src/features/preview_audio/logic/controller.rs` uses the
-disconnected input's name only when the choice is Auto (research R10, "Auto audio row"); test: `Auto (none)`.
+Phase 10 (US5): T045, `missing` in `app/src/features/device_source/logic.rs` is set from the hub's real
+state when a device is prepared, by one rule for the recording and the live (research R12); remove the
+two `#10c` notes and change the test that kept the old behavior.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

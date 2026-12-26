@@ -559,19 +559,23 @@ impl AudioController {
     pub fn value(&self, settings: &Settings) -> Option<Label> {
         let video = self.video()?;
         Some(match input_choice(settings, video) {
-            AudioChoice::Auto => Label::Auto(self.auto_name(video)),
+            AudioChoice::Auto => Label::Auto(self.auto_name(video, settings)),
             AudioChoice::None => Label::NoAudio,
             AudioChoice::Input(id) => Label::Plain(self.name_of(&id)),
         })
     }
 
     /// The name Auto shows: the paired input, or the one that left while it is Disconnected (also
-    /// under Unavailable).
-    fn auto_name(&self, video: &VideoDevice) -> Option<String> {
-        match (self.pair(video), &self.state) {
-            (Some(id), _) => Some(self.name_of(&id)),
-            (None, Some(AudioState::Disconnected(name))) => Some(name.clone()),
-            (None, _) => None,
+    /// under Unavailable). With another choice the Disconnected input is the chosen one, not Auto's.
+    fn auto_name(&self, video: &VideoDevice, settings: &Settings) -> Option<String> {
+        if let Some(id) = self.pair(video) {
+            return Some(self.name_of(&id));
+        }
+        match &self.state {
+            Some(AudioState::Disconnected(name)) if input_choice(settings, video) == AudioChoice::Auto => {
+                Some(name.clone())
+            }
+            _ => None,
         }
     }
 
@@ -606,7 +610,7 @@ impl AudioController {
             items.push(header(Label::Inputs));
             let auto = choice == AudioChoice::Auto;
             items.push(Item {
-                text: Label::Auto(self.auto_name(video)),
+                text: Label::Auto(self.auto_name(video, settings)),
                 current: auto,
                 pick: Some(Pick::Input(AudioChoice::Auto)),
                 missing: auto && self.pair(video).is_none() && matches!(self.state(), AudioState::Disconnected(_)),
@@ -2220,6 +2224,39 @@ mod tests {
         assert_eq!(commands, [request(3, MIC_INPUT)]);
         assert_eq!(run.audio.state(), AudioState::Opening);
         assert_eq!(run.audio.tag(), None);
+    }
+
+    #[test]
+    fn auto_never_names_a_chosen_input_that_left() {
+        let mut run = Run::new();
+        let pick = |run: &mut Run, choice: AudioChoice| {
+            let camera = lonely_camera();
+            run.settings.touch_device(&camera.id, &camera.base_name).audio = choice.to_string();
+            run.send(Event::Input(choice))
+        };
+        run.send(listed());
+        run.send(Event::VideoOpened {
+            session: 1,
+            device: lonely_camera(),
+        });
+        assert_eq!(
+            pick(&mut run, AudioChoice::Input(MIC_INPUT.into())),
+            [request(1, MIC_INPUT)]
+        );
+        run.send(input_error(1, AudioError::Gone));
+        run.send(Event::Monitor(AudioEvent::Removed(MIC_INPUT.into())));
+        let name = "Microphone (Realtek(R) Audio)".to_string();
+        assert_eq!(run.audio.state(), AudioState::Disconnected(name.clone()));
+        // The camera has no paired input: only the chosen row has the name.
+        let menu = run.audio.menu(&run.settings);
+        let auto = menu.iter().find(|i| matches!(i.text, Label::Auto(_))).unwrap();
+        assert_eq!(auto.text, Label::Auto(None));
+        assert!(!auto.current && !auto.missing);
+        assert_eq!(run.audio.value(&run.settings), Some(Label::Plain(name)));
+        // Auto picked: nothing to pair, and still no name.
+        pick(&mut run, AudioChoice::Auto);
+        assert_eq!(run.audio.state(), AudioState::NoPair);
+        assert_eq!(run.audio.value(&run.settings), Some(Label::Auto(None)));
     }
 
     #[test]

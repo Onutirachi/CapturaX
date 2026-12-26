@@ -215,7 +215,7 @@ the running server, or on the pure limits where addresses are simulated. **Depen
   capture capability left out; empty on Windows; tests on a folder of sample files
 - [x] T043 [US5] `app/src/features/preview/{io,logic}.rs` and `logic/machine.rs`: **Blocked** naming the
   device when it is the wanted one or no other is listed, and it plays once allowed (FR-023); tests
-- [ ] T044 [US5] `auto_name()` in `app/src/features/preview_audio/logic/controller.rs` uses the
+- [x] T044 [US5] `auto_name()` in `app/src/features/preview_audio/logic/controller.rs` uses the
   disconnected input's name only when the choice is Auto (FR-023); test: `Auto (none)`
 - [ ] T045 [US5] `missing` in `app/src/features/device_source/logic.rs` is set from the hub's real state
   when a device is prepared, by one rule for the recording and the live (research R12); remove the two
