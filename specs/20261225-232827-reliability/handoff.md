@@ -22,6 +22,10 @@ The number passed never drops.
   `Gone` could wait out its 2 s). While the preview opens the same input, or releases it, the try
   waits; the preview's samples end the tries.
 - Proven by unit tests with simulated time only, as T029: no real service restart was run.
+- T059 (the maintainer's decision): the router tests in `app/src/features/live/router.rs` wait for the
+  second renewal, or for both openings, in place of 250 and 50 ms. With the router's thread 300 ms late,
+  five of the old tests fail and none of the new; 50 of 50 runs passed on Windows with every processor
+  busy. Only tests changed.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -39,10 +43,7 @@ Before that: [handoff-history.md](handoff-history.md).
 
 ## Open questions
 
-- `openings_are_renewed_and_a_lost_pinhole_made_again` (`app/src/features/live/router.rs`, from #17, not
-  touched here) failed once on Linux in T026's checks and passed in the 31 runs after: it sleeps
-  250 ms of real time and expects a 100 ms renewal by then. FR-026 names four other tests. The agent
-  recommends taking it into this spec (wait for the renewal, not for a time); the maintainer decides.
+None.
 
 Not proven yet: modern standby, which no PC here has (plan step 10).
 

@@ -55,6 +55,11 @@ What breaks only on other PCs, systems or networks is the next spec (#10d Compat
 - Q: Past 20 wrong passwords a minute from everyone, delay or refuse? → A: Delay: every password answer
   comes 2 s late, none is refused, so nobody can lock friends out (FR-020).
 
+### Session 2026-12-26 (implementation)
+
+- Q: The live's router renewal test failed once on Linux, as it waits a fixed time. Fix it here? → A:
+  Yes: it waits for the renewal, not for a time (FR-026).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A source that fails comes back by itself (Priority: P1)
@@ -337,7 +342,8 @@ reason.
 
 - **FR-026**: The recording's synchronization tests and the audio gap test (the four named in the
   roadmap) MUST give the same result at any machine speed, keeping their exact checks. One test in
-  real time stays, checking only what holds on any machine.
+  real time stays, checking only what holds on any machine. The tests of the live's router openings
+  (`app/src/features/live/router.rs`) MUST wait for what they check, not for a fixed time.
 - **FR-027**: Every fault fixed here MUST have an automated test that fails without the fix, where the
   fault can be simulated; the others are listed as manual checks in the plan.
 

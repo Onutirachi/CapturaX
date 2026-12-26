@@ -42,6 +42,8 @@ Never stage the uncommitted `docs/roadmap.md` hunks (#10e's mockup, #18, #19), n
 - [X] T007 [US6] Quickstart §2 on Windows, unattended (script in `scratch/`): 50 runs under load, then
   sound moved 50 ms in a scratch edit must fail; results in
   `specs/20261225-232827-reliability/measurements.md`
+- [x] T059 [US6] The tests of `keep` in `app/src/features/live/router.rs` wait for the openings and the
+  renewals they check, not for 50 or 250 ms (added 2026-12-26); results in the handoff
 
 **Checkpoint**: a failing sync test now means a real fault.
 
