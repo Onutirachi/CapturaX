@@ -1,6 +1,6 @@
 # Handoff: Code Structure
 
-**Updated**: 2026-12-25 (T053 done: the Windows sitting passes; next T054) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
+**Updated**: 2026-12-25 (T054 done: the research checked; next T055) | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261221-204822-code-structure`
 
 ## State
 
@@ -85,16 +85,10 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Done in the last session (2026-12-25)
 
-- T053 (the maintainer's Windows sitting): done, pass ([measurements.md](measurements.md),
-  "Maintainer sitting (T053…)"). Glass to glass: `main` median 29.2 ms, the branch 29.7 ms (bound:
-  +2 ms). Nothing behaves differently from `main`. Not covered: No signal on Windows.
-- Found, the same on `main`, not fixed here (maintainer, 2026-12-25): the tray menu held open stalls
-  the main loop and then reads as a wake from sleep. In the roadmap's #10c.
-- The ezcap gives no frames after the PC sleeps, without CapturaX too: the card's own fault. It was
-  left in that state; a restart of the PC should bring it back (not tried).
-- Scripts and logs: `target\t053\` (`go.py <m|b> <clip|play|stop>`), `target\t052\v1.py`; the
-  sitting's test recording and screenshots are in `target\t053\out\`.
-- T049 to T052: [handoff-history.md](handoff-history.md).
+- T054: [research.md](research.md) R6 is now one table per area (what we do, references, verdict,
+  spec), with every source marked checked or not; R10 says what the moves taught. The marks come from
+  what the reports say; no source was opened again.
+- Before that, T053: [handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -140,17 +134,18 @@ regression pass, T046-T053, covers T041 and T042).
 
 ## Open questions
 
-- None.
+- Where the findings with no spec go (research.md, end of R6; asked 2026-12-25). Recommended: into
+  #10c the device *missing* mark that only the live clears, and the shorter head wait when the
+  server is nearly full; into #10d the reason in the window-only hotkeys notice and the larger
+  PipeWire quantum on gaps; the "nice" ones stay in research.md.
 
 ## Next step
 
 Phase 5 is done on both systems (T046-T053). The card stays on the Windows PC.
 
-1. **T054, next**: check [research.md](research.md) against FR-018 (every area has finding, sources,
-   verdict and the spec handling it, unchecked sources marked) and add what the moves taught.
-2. T055: docs (`AGENTS.md` status, `docs/roadmap.md` #10b built, this handoff). The uncommitted UI
+1. **T055, next**: write the answer to the open question into the roadmap, then the docs (`AGENTS.md` status, `docs/roadmap.md` #10b built, this handoff). The uncommitted UI
    review changes in `docs/roadmap.md` are never staged here.
-3. T056 only when the maintainer asks: push, pull request, CI.
+2. T056 only when the maintainer asks: push, pull request, CI.
 
 The maintainer's own settings file may still hold the card's old HDMI input
 `{6a35270e-…}`; Windows now lists it as `{738879dd-9943-4095-9df1-6721bf0873bb}` (add the input

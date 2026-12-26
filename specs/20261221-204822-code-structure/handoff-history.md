@@ -1267,3 +1267,16 @@ no key is invoked with `kglobalaccel` `invokeShortcut`.
   "Regression pass, agent part (T052, §4)"). Both builds ran every step; none behaves differently.
   Scripts and logs: `target\t052\` (the older folders `cachy`, `lan`, `pm`, `target`, `void` there
   are from another spec).
+
+## 2026-12-25: T053 done
+
+- T053 (the maintainer's Windows sitting): done, pass ([measurements.md](measurements.md),
+  "Maintainer sitting (T053…)"). Glass to glass: `main` median 29.2 ms, the branch 29.7 ms (bound:
+  +2 ms). Nothing behaves differently from `main`. Not covered: No signal on Windows.
+- Found, the same on `main`, not fixed here (maintainer, 2026-12-25): the tray menu held open stalls
+  the main loop and then reads as a wake from sleep. In the roadmap's #10c.
+- The ezcap gives no frames after the PC sleeps, without CapturaX too: the card's own fault. It was
+  left in that state; a restart of the PC should bring it back (not tried).
+- Scripts and logs: `target\t053\` (`go.py <m|b> <clip|play|stop>`), `target\t052\v1.py`; the
+  sitting's test recording and screenshots are in `target\t053\out\`.
+- T049 to T052: [handoff-history.md](handoff-history.md).

@@ -249,9 +249,9 @@ once.
 
 ## Phase 6: Techniques recorded — US5
 
-- [ ] T054 [US5] Check `specs/20261221-204822-code-structure/research.md` against FR-018: every
+- [x] T054 [US5] Check `specs/20261221-204822-code-structure/research.md` against FR-018: every
   area has finding, sources, verdict and the spec handling it, unchecked sources marked; add what
-  the moves taught
+  the moves taught (R6, R10)
 
 ## Phase 7: Polish (plan step 15)
 
