@@ -11,7 +11,8 @@
 //!   more, where a device can take two periods at once (FR-003b, research R17).
 //! - **Exclusive**: the first format the device takes (samples × rates × channels, research R2),
 //!   its minimum period, one period per event. In use or no format → the side opens shared
-//!   and reports `SharedAfterInUse`.
+//!   and reports `SharedAfterInUse`. The output is written only when the device asks; 2 s without
+//!   that is a `Reset` (reliability FR-017).
 //!
 //! The output, shared or exclusive, reopens itself at the first quiet moment once it has played
 //! 5 minutes (FR-003a, research R16: a delay grows after it).
@@ -21,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, S_OK};
+use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, S_OK, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_CPUUSAGE_EXCEEDED,
     AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_ENDPOINT_CREATE_FAILED,
@@ -42,6 +43,9 @@ use crate::audio::{AudioError, Format, OnSessionEvent, Samples, SessionEvent, Se
 
 /// How long a side waits for its device before checking the stop flag and its requests.
 const WAIT_MS: u32 = 100;
+/// The waits in a row without a request from the device that make an exclusive output stalled:
+/// 2 s. Waits and not a clock, so the PC's own sleep is not taken for a stall.
+const STALLED_WAITS: u32 = 2_000 / WAIT_MS;
 /// The WASAPI buffer of a shared side opened the normal way: 20 ms.
 pub(super) const SHARED_BUFFER_HNS: i64 = 200_000;
 /// The rates exclusive mode tries after the other side's.
@@ -346,9 +350,10 @@ impl Event {
             .map_err(|e| AudioError::Failed(e.to_string()))
     }
 
-    pub(super) fn wait(&self) {
+    /// Whether the device signalled within `WAIT_MS`.
+    pub(super) fn wait(&self) -> bool {
         // SAFETY: the handle lives as long as self.
-        let _ = unsafe { WaitForSingleObject(self.0, WAIT_MS) };
+        unsafe { WaitForSingleObject(self.0, WAIT_MS) == WAIT_OBJECT_0 }
     }
 }
 
@@ -586,6 +591,36 @@ fn open_exclusive(
     }
 }
 
+/// What an exclusive output does after a wait.
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    Write,
+    /// The device did not ask: writing now would overwrite sound it has not played.
+    Skip,
+    Stalled,
+}
+
+/// The waits in a row in which the device did not ask for sound (reliability FR-017).
+#[derive(Default)]
+struct Stall {
+    missed: u32,
+}
+
+impl Stall {
+    fn turn(&mut self, asked: bool) -> Turn {
+        if asked {
+            self.missed = 0;
+            return Turn::Write;
+        }
+        self.missed += 1;
+        if self.missed < STALLED_WAITS {
+            Turn::Skip
+        } else {
+            Turn::Stalled
+        }
+    }
+}
+
 /// The side's WASAPI service.
 enum Io {
     Capture(IAudioCaptureClient),
@@ -616,8 +651,13 @@ fn interrupted(side: Side, e: &windows::core::Error, state: Option<DEVICE_STATE>
     let error = error(side, false, e);
     let cut = error == AudioError::Gone
         || [AUDCLNT_E_SERVICE_NOT_RUNNING, AUDCLNT_E_RESOURCES_INVALIDATED].contains(&e.code());
+    if cut { cut_off(state) } else { error }
+}
+
+/// The error of a stream that was cut off or stalled: a `Reset`, unless the endpoint is known to
+/// have left.
+fn cut_off(state: Option<DEVICE_STATE>) -> AudioError {
     match state {
-        _ if !cut => error,
         Some(state) if state != DEVICE_STATE_ACTIVE => AudioError::Gone,
         _ => AudioError::Reset,
     }
@@ -672,6 +712,19 @@ impl Stream {
                 Side::Output => Io::Render(opened.client.GetService().map_err(failed)?),
             }
         };
+        if mode == StreamMode::Exclusive
+            && let Io::Render(render) = &io
+        {
+            // The first period, silent: the device's first request comes after it (Microsoft's
+            // exclusive sample fills it before the start too).
+            // SAFETY: as above; the whole buffer is taken and released, and none of it is written.
+            unsafe {
+                render.GetBuffer(opened.buffer).map_err(failed)?;
+                render
+                    .ReleaseBuffer(opened.buffer, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)
+                    .map_err(failed)?;
+            }
+        }
         // SAFETY: as above.
         unsafe { opened.client.Start() }.map_err(failed)?;
         Ok(Self {
@@ -779,20 +832,31 @@ impl Stream {
         let mut samples = Vec::new();
         // The output reopens itself at a quiet moment every 5 minutes or more (FR-003a).
         let mut resync = audio::resync::Resync::new(self.format.rate);
+        let mut stall = Stall::default();
         loop {
-            self.event.wait();
+            let asked = self.event.wait();
             if let Some(next) = control(requests, shared) {
                 return next;
             }
-            let padding = if exclusive {
+            let turn = if exclusive { stall.turn(asked) } else { Turn::Write };
+            let padding = if exclusive && turn == Turn::Write {
                 0
             } else {
+                // Also on an exclusive output that did not ask: a lost device is told here at once.
                 // SAFETY: a COM call on this side's thread.
                 match unsafe { self.client.GetCurrentPadding() } {
                     Ok(frames) => frames,
                     Err(e) => return self.failed(&e),
                 }
             };
+            match turn {
+                Turn::Write => {}
+                Turn::Skip => continue,
+                Turn::Stalled => {
+                    log::info!("audio Output: the device asked for no sound for 2 s");
+                    return Next::Failed(cut_off(state(&self.device)));
+                }
+            }
             let frames = target.saturating_sub(padding);
             if frames == 0 {
                 continue;
@@ -867,6 +931,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_exclusive_output_is_written_only_when_asked() {
+        let mut stall = Stall::default();
+        // A stall one wait short of 2 s goes on by itself, and the next one counts from zero.
+        for _ in 0..3 {
+            assert_eq!(stall.turn(true), Turn::Write);
+            for _ in 1..STALLED_WAITS {
+                assert_eq!(stall.turn(false), Turn::Skip);
+            }
+        }
+        assert_eq!(stall.turn(false), Turn::Stalled);
+    }
+
+    #[test]
+    fn a_stall_lasts_2_s() {
+        assert_eq!(STALLED_WAITS * WAIT_MS, 2_000);
+    }
+
+    #[test]
+    fn a_stalled_stream_is_reset_while_its_device_stays() {
+        for state in [Some(DEVICE_STATE_ACTIVE), None] {
+            assert_eq!(cut_off(state), AudioError::Reset, "{state:?}");
+        }
+        for state in LEFT {
+            assert_eq!(cut_off(Some(state)), AudioError::Gone, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn an_event_says_whether_it_was_signalled() {
+        let event = Event::new().unwrap();
+        assert!(!event.wait());
+        // SAFETY: the event lives until the end of the test.
+        unsafe { windows::Win32::System::Threading::SetEvent(event.0) }.unwrap();
+        assert!(event.wait());
+        assert!(!event.wait(), "one signal is one request");
     }
 
     #[test]

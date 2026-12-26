@@ -60,7 +60,12 @@ use**. **Decision**:
 - After 60 s the audio shows its failed state; a chosen output then falls back to the default, as
   today. The recording's and the live's inputs use the same steps with no end (today: every 2 s).
 - Exclusive output: the wait says whether the device asked for sound. When it did not, nothing is
-  written; after 2 s of that the stream counts as `Reset`.
+  written; after 2 s of that the stream counts as `Reset`. Microsoft's exclusive sample does the same
+  ([Exclusive-Mode Streams](https://learn.microsoft.com/en-us/windows/win32/coreaudio/exclusive-mode-streams)):
+  it waits 2 s, then ends the stream. It also fills the first buffer before the start; ours does so
+  with silence, as the write on a timeout no longer covers a device that waits for it. The 2 s are 20
+  waits of 100 ms in a row, not a clock: the PC's own sleep is not a stall. During a stall the
+  stream's padding is asked at each wait, only so that a lost device is still told at once.
 
 **Rationale**: OBS treats an invalidated device the same way (log and retry). **Alternative**: reopen
 at once on a reset: the endpoint is often not usable yet, and FR-001 asks for one pace.

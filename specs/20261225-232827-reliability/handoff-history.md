@@ -2,6 +2,16 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T027: `AudioError::Reset` (Windows): a running stream whose device is invalidated, whose service
+  stopped or whose resources were invalidated, while the endpoint stays. An open still gives `InUse`.
+- An endpoint state Windows cannot say counts as staying: `Gone` waits for a device event that may
+  never come (data-model "Audio error").
+- Until T029 the controller shows `Reset` as Device in use, as before; the code that ended a
+  stream is now in the log.
+- Proven by unit tests only: no real service restart was run (the acceptance does it).
+
+Before that:
+
 - T026: SC-001 holds. `ReturnRun` and `Return` in `app/src/core/route.rs` run the real router, source hub,
   preview, device source, recording and live over a simulated device and clock; no app code changed
   besides making the device source's executor functions generic over the hub's backend.

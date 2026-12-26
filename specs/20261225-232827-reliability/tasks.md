@@ -137,7 +137,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
   `windows/audio/stream.rs`: a stream that was running is invalidated, its service stopped or its
   resources invalidated, with the endpoint still active; never returned by an open, where `InUse`
   stays (research R3); tests of the mapping
-- [ ] T028 [US1] Exclusive output in `crates/platform/src/windows/audio/stream.rs`: `Event::wait` says
+- [x] T028 [US1] Exclusive output in `crates/platform/src/windows/audio/stream.rs`: `Event::wait` says
   whether the device asked for sound; nothing is written when it did not, and 2 s of that is `Reset`
   (FR-017); tests of the decision
 - [ ] T029 [US1] `Reconnecting(name)` in `app/src/features/preview_audio/logic/controller.rs`: one

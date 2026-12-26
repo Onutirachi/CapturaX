@@ -5,7 +5,7 @@
 ## State
 
 Phases 1 to 5 are done (T001 to T026; T014 was dropped): a lost video device comes back by itself.
-Phase 6 (Windows audio) has T027. Tests now: Windows 1583 passed, Linux 1561, none failed; fmt, clippy (both systems) and the Windows
+Phase 6 (Windows audio) has T027 and T028. Tests now: Windows 1587 passed, Linux 1561, none failed; fmt, clippy (both systems) and the Windows
 release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
@@ -15,13 +15,11 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T027: `AudioError::Reset` (Windows): a running stream whose device is invalidated, whose service
-  stopped or whose resources were invalidated, while the endpoint stays. An open still gives `InUse`.
-- An endpoint state Windows cannot say counts as staying: `Gone` waits for a device event that may
-  never come (data-model "Audio error").
-- Until T029 the controller shows `Reset` as Device in use, as before; the code that ended a
-  stream is now in the log.
-- Proven by unit tests only: no real service restart was run (the acceptance does it).
+- T028: an exclusive output writes only when the device asks; 20 waits of 100 ms in a row without it
+  are `Reset` (`Gone` when the endpoint left). A lost device is still told within 100 ms.
+- The first period is now filled with silence before the start, as Microsoft's sample does
+  (research R3): without it a device could wait for a write that never comes.
+- Proven by unit tests, and opened on one real output (Open checks); no real stall was provoked.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -46,10 +44,16 @@ Before that: [handoff-history.md](handoff-history.md).
 
 Not proven yet: modern standby, which no PC here has (plan step 10).
 
+## Open checks
+
+- T028 on a real device: on `Voicemeeter VAIO3 Input` the new code opened in `Exclusive` (48 kHz, 2 ms),
+  48000 frames/s for 3 s, no error; the maintainer heard the tone clean.
+- T028 on a hardware output: not done. The G533 answers `InUse` in shared mode too, so another program
+  holds it (probably Voicemeeter, not proven). Needs an output nobody holds, with the maintainer's go:
+  `cargo run -p capturax-platform --example audio_session -- --output-only --exclusive-out --output <id>`.
+
 ## Next step
 
-T028, exclusive output in `crates/platform/src/windows/audio/stream.rs`: `Event::wait` says whether the
-device asked for sound; nothing is written when it did not, and 2 s of that is `Reset` (FR-017). Then
 T029 to T031. For T029: while the audio service restarts, an open can also get "invalidated" from an
 active endpoint, which reads as `InUse`; check that it does not end the tries too early.
 
