@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Tests now: Windows 1657 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11 has started: T049 is done. Tests now: Windows 1657 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,11 +15,8 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T048: on Windows the tray icon and its menu run on a `tray` thread of their own, so an open menu no longer
-  stops the app (research R11, "As built (T048)"). Dropping the tray closes an open menu and waits.
-- Four new tests, with a simulated menu; each of four broken variants fails one (FR-027). Quickstart
-  step 5 passed in the real app: [measurements.md](measurements.md), "Tray menu open (SC-007)".
-  Script: `scratch/t048-menu.py`.
+- T049: the four tests of FR-026 passed 50 of 50 under load on the Linux PC, and all four fail with the
+  sound moved 50 ms: [measurements.md](measurements.md). Part 1 stands from T048 (only documents changed since).
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -63,9 +60,10 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-Phase 11, the final checks on the Linux PC (T049 to T051), starting with T049: quickstart parts 1 and 2.
-Part 1 passed there on T048's code; part 2 (under load, `r-load.sh`) is left. Then Phase 12 on Windows. Tell
-the maintainer before any foreground check.
+T050: quickstart part 3 (latency) on the Linux PC, `main` at `566cb89` against the branch, with a virtual
+camera and a virtual input (no real camera is connected there now). Then T051; its row 12 already passed in T047's session, woken
+by the PC's own alarm ([handoff-history.md](handoff-history.md)), so the maintainer may not be needed. Then
+Phase 12 on Windows. Tell the maintainer before any foreground check.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

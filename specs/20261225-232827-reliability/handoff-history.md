@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T048: on Windows the tray icon and its menu run on a `tray` thread of their own, so an open menu no longer
+  stops the app (research R11, "As built (T048)"). Dropping the tray closes an open menu and waits.
+- Four new tests, with a simulated menu; each of four broken variants fails one (FR-027). Quickstart
+  step 5 passed in the real app: [measurements.md](measurements.md), "Tray menu open (SC-007)".
+  Script: `scratch/t048-menu.py`.
+
+Before that:
+
 - T047: the preview and the live take only a real sleep for one, from `platform::suspended()` (research R11,
   "As built (T047)"). A paused app no longer reopens the device.
 - T046 corrected, in its own commit: on Linux the clocks alone missed a suspend-to-idle, so logind's notices

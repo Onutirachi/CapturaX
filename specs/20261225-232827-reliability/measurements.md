@@ -16,7 +16,12 @@ Two checks got stricter, as their old margins (100 and 250 ms) let a 50 ms shift
 time every track of the thirty seconds ends within one AAC packet (21 ms) of 30 s, with 900 frames, 0
 repeated and 0 dropped; and the gap's edges are at their own times (1000 to 1030 ms, 1970 to 2010 ms).
 
-The Linux half under load is T049.
+The Linux half (T049, 2026-12-26, code of T048, 8 logical processors), run the same way:
+
+| Check | Linux |
+|---|---|
+| 50 runs of the four, one busy process per logical processor | 50 of 50 (200 tests passed, 0 failed), 319 s, also in 5 series side by side |
+| Sound moved 50 ms (the same scratch edit) | the four fail, with the same numbers as on Windows |
 
 ## Tray menu open (SC-007)
 

@@ -239,7 +239,7 @@ the running server, or on the pure limits where addresses are simulated. **Depen
 Results of phases 11 and 12 go to `specs/20261225-232827-reliability/measurements.md`. The card stays
 on the Windows PC; Linux uses a virtual camera and a virtual input.
 
-- [ ] T049 Quickstart §1 and §2 on the Linux PC (SC-008)
+- [x] T049 Quickstart §1 and §2 on the Linux PC (SC-008); results in [measurements.md](measurements.md)
 - [ ] T050 Quickstart §3 on the Linux PC, `main` at `566cb89` and the branch back to back: every median
   within 1 ms (SC-004)
 - [ ] T051 Quickstart §4 on the Linux PC: rows 9 to 11, 13 and 14, then row 12 (the maintainer wakes the
