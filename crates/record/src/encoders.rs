@@ -1,5 +1,7 @@
 //! Encoder table, validation and order (research R4, data-model.md "Encoder table").
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -194,12 +196,15 @@ pub const ENCODER_VARIABLE: &str = "CAPTURAX_ENCODER";
 
 /// Frames each candidate encodes in its check.
 const CHECK_FRAMES: u32 = 10;
-/// A candidate that gives no key frame within this is left out.
+/// A candidate not open within this is left out (reliability FR-015): a safety limit against a
+/// stuck driver, as OBS's encoder tests have (10 s for Intel's).
+const OPEN_LIMIT: Duration = Duration::from_secs(10);
+/// A candidate that gives no key frame within this, once open, is left out.
 const CHECK_LIMIT: Duration = Duration::from_secs(1);
 
 /// Validates the encoders on a worker thread (research R4): each registered candidate encodes
-/// [`CHECK_FRAMES`] frames of 1280 × 720 test video and is kept when a key frame comes out
-/// within [`CHECK_LIMIT`]. `preferred` is the presenting GPU's vendor (it tells the vendor of a
+/// [`CHECK_FRAMES`] frames of 1280 × 720 test video and is kept when it opens within
+/// [`OPEN_LIMIT`] and a key frame comes out within [`CHECK_LIMIT`] of that. `preferred` is the presenting GPU's vendor (it tells the vendor of a
 /// `va*` element whose name does not). `CAPTURAX_ENCODER=software` checks only the Software
 /// ones. Calls `on_ready` once with the validated encoders; [`order`] makes the table from them.
 pub fn probe_encoders(preferred: Option<Vendor>, on_ready: impl FnOnce(Vec<Encoder>) + Send + 'static) {
@@ -240,7 +245,7 @@ fn validate_all(preferred: Option<Vendor>, software_only: bool) -> Vec<Encoder> 
             if gst::ElementFactory::find(element).is_none() {
                 continue;
             }
-            match check(element, preferred) {
+            match check(element, preferred, OPEN_LIMIT) {
                 Ok(vendor) => validated.push(Encoder {
                     codec: *codec,
                     element,
@@ -269,9 +274,77 @@ fn load_media_foundation() {
     }
 }
 
-/// Encodes test frames with `element`; its vendor when a key frame comes out in time.
-fn check(element: &str, preferred: Option<Vendor>) -> Result<Vendor, String> {
-    let started = Instant::now();
+/// How far a check is.
+enum Progress {
+    /// The encoder took the format: the first frame reached it.
+    Open,
+    /// The vendor when a key frame came out.
+    Ended(Result<Vendor, String>),
+    Closed,
+}
+
+/// Encodes test frames with `element`; its vendor when it opens within `open_limit` and a key
+/// frame comes out within [`CHECK_LIMIT`] of that. The encoder runs on a thread of its own, since
+/// a stuck driver returns neither from opening nor from closing: that thread is then abandoned.
+fn check(element: &'static str, preferred: Option<Vendor>, open_limit: Duration) -> Result<Vendor, String> {
+    let (sender, progress) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    std::thread::Builder::new()
+        .name("encoder-check".into())
+        .spawn(move || {
+            encode_test(element, preferred, &sender, &stopped);
+            let _ = sender.send(Progress::Closed);
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut next = progress.recv_timeout(open_limit);
+    if let Err(mpsc::RecvTimeoutError::Timeout) = next {
+        stop.store(true, Ordering::Relaxed);
+        return Err(format!("not open within {} ms", open_limit.as_millis()));
+    }
+    if let Ok(Progress::Open) = next {
+        next = progress.recv_timeout(CHECK_LIMIT);
+    }
+    let result = match next {
+        Ok(Progress::Ended(result)) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            Err(format!("no key frame within {} ms of opening", CHECK_LIMIT.as_millis()))
+        }
+        _ => Err("the check ended with no result".to_string()),
+    };
+    stop.store(true, Ordering::Relaxed);
+    // The next check starts with this session closed.
+    let closing = Instant::now();
+    loop {
+        match progress.recv_timeout(open_limit.saturating_sub(closing.elapsed())) {
+            Ok(Progress::Closed) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                log::warn!("encoders: {element} does not close after its check");
+                break;
+            }
+        }
+    }
+    result
+}
+
+/// The part of [`check`] on the encoder's thread: tells `progress` when the encoder is open and
+/// how the encoding ended, then closes it. `stop` ends it early.
+fn encode_test(element: &str, preferred: Option<Vendor>, progress: &mpsc::Sender<Progress>, stop: &AtomicBool) {
+    let pipeline = gst::Pipeline::new();
+    let result = encode_key_frame(&pipeline, element, preferred, progress, stop);
+    let _ = progress.send(Progress::Ended(result));
+    let _ = pipeline.set_state(gst::State::Null);
+}
+
+fn encode_key_frame(
+    pipeline: &gst::Pipeline,
+    element: &str,
+    preferred: Option<Vendor>,
+    progress: &mpsc::Sender<Progress>,
+    stop: &AtomicBool,
+) -> Result<Vendor, String> {
     let source = gst::ElementFactory::make("videotestsrc")
         .property("num-buffers", CHECK_FRAMES as i32)
         .build()
@@ -293,12 +366,20 @@ fn check(element: &str, preferred: Option<Vendor>) -> Result<Vendor, String> {
     let encoder = gst::ElementFactory::make(element).build().map_err(|e| e.to_string())?;
     configure(&encoder, 4000, 30);
     let sink = gst_app::AppSink::builder().sync(false).build();
-    let pipeline = gst::Pipeline::new();
     let chain = [&source, &filter, &convert, &encoder, sink.upcast_ref::<gst::Element>()];
     pipeline.add_many(chain).map_err(|e| e.to_string())?;
     gst::Element::link_many(chain).map_err(|e| e.to_string())?;
 
-    let (sender, receiver) = mpsc::channel();
+    // The session opens as the encoder takes the format, which comes before the first frame.
+    let opened = progress.clone();
+    encoder
+        .static_pad("sink")
+        .ok_or("no sink pad")?
+        .add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            let _ = opened.send(Progress::Open);
+            gst::PadProbeReturn::Remove
+        });
+    let (sender, key_frame) = mpsc::channel();
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -313,34 +394,27 @@ fn check(element: &str, preferred: Option<Vendor>) -> Result<Vendor, String> {
             })
             .build(),
     );
-    let result = (|| {
-        pipeline.set_state(gst::State::Playing).map_err(|e| e.to_string())?;
-        let bus = pipeline.bus().ok_or("no bus")?;
-        loop {
-            let left = CHECK_LIMIT.saturating_sub(started.elapsed());
-            if left.is_zero() {
-                return Err("no key frame within 1 s".to_string());
-            }
-            if receiver.try_recv().is_ok() {
-                return Ok(());
-            }
-            let wait = left.min(Duration::from_millis(10));
-            if let Some(message) = bus.timed_pop_filtered(
-                gst::ClockTime::from_nseconds(wait.as_nanos() as u64),
-                &[gst::MessageType::Error, gst::MessageType::Eos],
-            ) {
-                if let gst::MessageView::Error(e) = message.view() {
-                    return Err(e.error().to_string());
-                }
-                // EOS: every frame came out; the key frame was sent before it.
-                return receiver.try_recv().map_err(|_| "no key frame".to_string());
-            }
+    pipeline.set_state(gst::State::Playing).map_err(|e| e.to_string())?;
+    let bus = pipeline.bus().ok_or("no bus")?;
+    while key_frame.try_recv().is_err() {
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".to_string());
         }
-    })();
-    let vendor = vendor_by_name(element).or_else(|| adapter_vendor(&encoder, preferred));
-    let _ = pipeline.set_state(gst::State::Null);
-    result?;
-    vendor.ok_or_else(|| "unknown vendor".to_string())
+        if let Some(message) = bus.timed_pop_filtered(
+            gst::ClockTime::from_mseconds(10),
+            &[gst::MessageType::Error, gst::MessageType::Eos],
+        ) {
+            if let gst::MessageView::Error(e) = message.view() {
+                return Err(e.error().to_string());
+            }
+            // EOS: every frame came out; the key frame was sent before it.
+            key_frame.try_recv().map_err(|_| "no key frame".to_string())?;
+            break;
+        }
+    }
+    vendor_by_name(element)
+        .or_else(|| adapter_vendor(&encoder, preferred))
+        .ok_or_else(|| "unknown vendor".to_string())
 }
 
 /// Variable bitrate with `bitrate_kbps` as the target and a 1.5× maximum, a key frame every `fps`
@@ -759,14 +833,151 @@ mod tests {
         if gst::init().is_err() {
             return;
         }
-        // A probe in a parallel test may be loading the plugin, which holds element creation
-        // for about 1 s: wait for it outside the check's limit, as the probe does.
-        load_media_foundation();
         for element in ["x264enc", "openh264enc"] {
             if gst::ElementFactory::find(element).is_some() {
-                assert_eq!(check(element, None), Ok(Vendor::Software), "{element}");
+                assert_eq!(check(element, None, OPEN_LIMIT), Ok(Vendor::Software), "{element}");
             }
         }
+    }
+
+    /// Encoders that wait at one step and give a key frame for each frame. A type each: GStreamer
+    /// keeps one factory per type.
+    mod slow {
+        use std::sync::{LazyLock, Once};
+        use std::time::Duration;
+
+        use gst::glib;
+        use gst_video::prelude::*;
+        use gst_video::subclass::prelude::*;
+
+        pub(super) const OPENS_IN_3_S: &str = "cxopensin3s";
+        pub(super) const NEVER_OPENS: &str = "cxneveropens";
+        pub(super) const ENCODES_IN_2_S: &str = "cxencodesin2s";
+
+        macro_rules! slow_encoder {
+            ($module:ident, $name:literal, $opening:expr, $encoding:expr) => {
+                pub(super) mod $module {
+                    use super::*;
+
+                    #[derive(Default)]
+                    pub(crate) struct Slow;
+
+                    #[glib::object_subclass]
+                    impl ObjectSubclass for Slow {
+                        const NAME: &'static str = $name;
+                        type Type = SlowEncoder;
+                        type ParentType = gst_video::VideoEncoder;
+                    }
+
+                    glib::wrapper! {
+                        pub(crate) struct SlowEncoder(ObjectSubclass<Slow>)
+                            @extends gst_video::VideoEncoder, gst::Element, gst::Object;
+                    }
+
+                    impl ObjectImpl for Slow {}
+                    impl GstObjectImpl for Slow {}
+
+                    impl ElementImpl for Slow {
+                        fn metadata() -> Option<&'static gst::subclass::ElementMetadata> {
+                            Some(&METADATA)
+                        }
+
+                        fn pad_templates() -> &'static [gst::PadTemplate] {
+                            &TEMPLATES
+                        }
+                    }
+
+                    impl VideoEncoderImpl for Slow {
+                        fn set_format(
+                            &self,
+                            state: &gst_video::VideoCodecState<'static, gst_video::video_codec_state::Readable>,
+                        ) -> Result<(), gst::LoggableError> {
+                            std::thread::sleep($opening);
+                            let encoder = self.obj();
+                            let coded = gst::Caps::new_empty_simple("video/x-slow");
+                            let output = encoder
+                                .set_output_state(coded, Some(state))
+                                .map_err(|_| gst::loggable_error!(gst::CAT_RUST, "no output state"))?;
+                            encoder
+                                .negotiate(output)
+                                .map_err(|_| gst::loggable_error!(gst::CAT_RUST, "not negotiated"))
+                        }
+
+                        fn handle_frame(
+                            &self,
+                            mut frame: gst_video::VideoCodecFrame,
+                        ) -> Result<gst::FlowSuccess, gst::FlowError> {
+                            std::thread::sleep($encoding);
+                            frame.set_output_buffer(gst::Buffer::with_size(64).unwrap());
+                            frame.set_flags(gst_video::VideoCodecFrameFlags::SYNC_POINT);
+                            self.obj().finish_frame(frame)
+                        }
+                    }
+                }
+            };
+        }
+
+        static METADATA: LazyLock<gst::subclass::ElementMetadata> = LazyLock::new(|| {
+            gst::subclass::ElementMetadata::new("Slow encoder", "Encoder/Video", "For tests", "CapturaX")
+        });
+        static TEMPLATES: LazyLock<Vec<gst::PadTemplate>> = LazyLock::new(|| {
+            let template = |name, direction, caps| {
+                let caps = gst::Caps::new_empty_simple(caps);
+                gst::PadTemplate::new(name, direction, gst::PadPresence::Always, &caps).unwrap()
+            };
+            vec![
+                template("sink", gst::PadDirection::Sink, "video/x-raw"),
+                template("src", gst::PadDirection::Src, "video/x-slow"),
+            ]
+        });
+
+        slow_encoder!(opening, "CapturaxOpensIn3s", Duration::from_secs(3), Duration::ZERO);
+        // An hour stands for ever: no test waits for it.
+        slow_encoder!(stuck, "CapturaxNeverOpens", Duration::from_secs(3600), Duration::ZERO);
+        slow_encoder!(encoding, "CapturaxEncodesIn2s", Duration::ZERO, Duration::from_secs(2));
+
+        /// Makes them available, once for all the tests.
+        pub(super) fn register() {
+            static ONCE: Once = Once::new();
+            ONCE.call_once(|| {
+                gst::init().unwrap();
+                for (name, kind) in [
+                    (OPENS_IN_3_S, opening::SlowEncoder::static_type()),
+                    (NEVER_OPENS, stuck::SlowEncoder::static_type()),
+                    (ENCODES_IN_2_S, encoding::SlowEncoder::static_type()),
+                ] {
+                    gst::Element::register(None, name, gst::Rank::NONE, kind).unwrap();
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_slow_opening_does_not_count_as_encoding() {
+        slow::register();
+        let started = Instant::now();
+        assert_eq!(
+            check(slow::OPENS_IN_3_S, Some(Vendor::Nvidia), OPEN_LIMIT),
+            Ok(Vendor::Nvidia)
+        );
+        assert!(started.elapsed() >= Duration::from_secs(3));
+    }
+
+    #[test]
+    fn an_encoder_that_never_opens_does_not_hold_the_next() {
+        slow::register();
+        let limit = Duration::from_millis(300);
+        let error = check(slow::NEVER_OPENS, None, limit).unwrap_err();
+        assert_eq!(error, "not open within 300 ms");
+        // Its thread is still stuck, and another encoder passes.
+        assert!(check(slow::OPENS_IN_3_S, None, OPEN_LIMIT).is_ok());
+    }
+
+    #[test]
+    fn an_open_encoder_has_1_s_to_encode() {
+        slow::register();
+        let error = check(slow::ENCODES_IN_2_S, None, OPEN_LIMIT).unwrap_err();
+        assert_eq!(error, "no key frame within 1000 ms of opening");
     }
 
     /// This computer's table, printed (`cargo test -p capturax-record -- --ignored --nocapture`).
@@ -794,7 +1005,7 @@ mod tests {
         assert!(!nvenc.is_empty(), "no NVENC validated: {validated:?}");
         let _source = gst::ElementFactory::make("mfvideosrc").build().unwrap();
         for e in nvenc {
-            assert_eq!(check(e.element, None), Ok(Vendor::Nvidia), "{}", e.element);
+            assert_eq!(check(e.element, None, OPEN_LIMIT), Ok(Vendor::Nvidia), "{}", e.element);
         }
     }
 }

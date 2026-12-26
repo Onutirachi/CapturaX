@@ -5,8 +5,8 @@
 ## State
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
-audio device come back by themselves. Phase 7 (encoders) has T032. Tests now: Windows 1607 passed,
-Linux 1580, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+audio device come back by themselves. Phase 7 (encoders) has T032 and T033. Tests now: Windows 1610 passed,
+Linux 1583, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,11 +15,12 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T032: an encoder's failure now says whether it repeats (`encoders::failure`), carried by
-  `RecordError::EncoderFailed(Failure)`, with one log line. The texts and their sources: research R6.
-- The app does not use it yet: every encoder failure still leaves the encoder out for the run. That
-  changes in T034.
-- Proven by unit tests with NVENC's texts as its source writes them; no real failure was provoked.
+- T033: an encoder has 10 s to open, then 1 s to give a key frame (`encoders::check`). Each is checked on
+  its own thread; one that never opens is left out and its thread abandoned. How and why: research R6.
+- The encoders are checked in turn, so each stuck one delays the table by up to 10 s; the panel shows
+  H.264 Software meanwhile.
+- Tested with simulated encoders (opens in 3 s, never opens, encodes in 2 s) and this PC's real ones
+  (same table as before). No stuck driver was provoked, and the panel was not watched in the app.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -53,7 +54,7 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T033 (the encoder check: 10 s to open, then 1 s to encode), then T034.
+T034 (only a failure that repeats leaves the encoder out; **Try again** skips a passing one once).
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

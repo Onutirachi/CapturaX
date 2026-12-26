@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T032: an encoder's failure now says whether it repeats (`encoders::failure`), carried by
+  `RecordError::EncoderFailed(Failure)`, with one log line. The texts and their sources: research R6.
+- The app does not use it yet: every encoder failure still leaves the encoder out for the run. That
+  changes in T034.
+- Proven by unit tests with NVENC's texts as its source writes them; no real failure was provoked.
+
+Before that:
+
 - T031: the audio's Reconnecting tag, card and **Try again** needed no change in the look. Seen by the
   agent in both themes, in the full and the icon toolbar, with the pt-BR texts and a long device name.
 - They were rendered with `slint-viewer --screenshot`, which opens no window, from the real toolbar and

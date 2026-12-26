@@ -3210,6 +3210,12 @@ mod tests {
         ));
         // Once per run.
         assert!(on(&mut recording, Event::Probe(0x10de), at).is_empty());
+        // The panel does not wait for the check: Quality shows H.264 Software meanwhile.
+        assert_eq!(
+            said(&on(&mut recording, Event::Show(Part::Quality), at)),
+            ["list-screens"]
+        );
+        assert_eq!(published(&recording).table, [PROBING]);
         assert_eq!(
             said(&on(&mut recording, Event::Encoders(table()), at)),
             ["list-screens"]

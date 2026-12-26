@@ -139,8 +139,16 @@ format is refused, or the text names an unsupported device, version or parameter
 Start). Start and Go live always begin with the first encoder.
 
 The check gets two limits: 10 s to open, then today's 1 s to encode. 10 s is a safety limit, not a
-measurement; the check runs off the main loop and other encoders are not held back by it.
-**To confirm at implementation**: the panel still opens at once while a check runs.
+measurement; the check runs off the main loop. The encoders are still checked one after the other and
+the table comes when all are done, so each stuck one delays it by up to 10 s; it blocks none.
+
+**The check** (T033). "Open" is the first frame reaching the encoder: the session opens when it takes the
+format, just before. Each encoder runs on a thread of its own, abandoned when it does not open in time,
+because closing a stuck one would not return either. OBS does the same with a small program per vendor
+that it can end (`obs-nvenc-test.cpp` and `obs-amf-test.cpp` 2.5 s, `obs-qsv-test.cpp` 10 s, master,
+2026-12-26). Ours stays in the process: NVENC must be checked where Media Foundation was loaded first,
+and a stuck driver costs one idle thread. While the check runs the panel shows H.264 Software and waits
+for nothing (unit test in the recording's logic; not watched in the running app).
 
 **The texts** (T032; GStreamer 1.28 `gstnvencoder.cpp`, `gstnvencobject.cpp`). Repeats: `NO_ENCODE_DEVICE`,
 `UNSUPPORTED_DEVICE`, `INVALID_VERSION`, `UNSUPPORTED_PARAM`, `UNIMPLEMENTED`, "Failed to set format",
