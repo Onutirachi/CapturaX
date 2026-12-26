@@ -399,3 +399,205 @@ fn a_built_pipeline_is_fed_by_the_device_held_and_unfed_by_an_apply() {
     );
     assert!(run.handle(Event::Feed(Consumer::Recording)).is_empty());
 }
+
+// Reconnection (reliability contracts/reconnection.md, "Rules to test").
+
+fn secs(s: f64) -> Duration {
+    Duration::from_secs_f64(s)
+}
+
+fn broken() -> DeviceError {
+    DeviceError::Failed("read".into())
+}
+
+impl Run {
+    /// The card's session fails now; `preview`: it is the preview's.
+    fn fail(&mut self, error: DeviceError, played: bool, preview: bool) {
+        let at = self.now;
+        self.preview_event(SessionEvent::Error(Failure { error, at, played }), preview);
+    }
+
+    fn preview_event(&mut self, event: SessionEvent, preview: bool) {
+        self.handle(Event::Session {
+            device: Some(CARD.into()),
+            event,
+            playing: None,
+            recording: true,
+            preview: preview.then_some(7),
+        });
+    }
+
+    /// Runs the timer up to `until` seconds from now; the starts of the tries, in seconds from now,
+    /// each ending at once with `error`.
+    fn tries(&mut self, until: f64, error: &DeviceError, preview: bool) -> Vec<f64> {
+        let from = self.now;
+        let mut starts = Vec::new();
+        while let Some(at) = self.source.next_wake().filter(|at| *at <= from + secs(until)) {
+            self.now = self.now.max(at);
+            for out in self.handle(Event::Tick) {
+                assert_eq!(out, Out::Do(Command::Reopen(CARD.into())));
+                starts.push((self.now - from).as_secs_f64());
+                self.fail(error.clone(), false, preview);
+            }
+        }
+        self.now = from + secs(until);
+        starts
+    }
+}
+
+#[test]
+fn a_device_that_never_played_is_not_tried_again() {
+    // Rule 1.
+    for error in [broken(), DeviceError::InUse] {
+        let mut run = Run::new();
+        run.hold(Consumer::Recording, true);
+        run.fail(error, false, true);
+        assert_eq!(run.source.next_wake(), None);
+    }
+}
+
+#[test]
+fn a_device_that_left_or_lost_its_signal_is_not_tried_again() {
+    for error in [DeviceError::Gone, DeviceError::NoSignal] {
+        let mut run = Run::new();
+        run.hold(Consumer::Live, true);
+        run.fail(error, true, true);
+        assert_eq!(run.source.next_wake(), None);
+    }
+}
+
+#[test]
+fn the_tries_count_from_the_failure_not_from_its_report() {
+    // Rule 2, with the record's own timer.
+    let mut run = Run::new();
+    let at = run.now;
+    run.now += secs(0.4);
+    let failure = Failure {
+        error: broken(),
+        at,
+        played: true,
+    };
+    run.preview_event(SessionEvent::Error(failure), true);
+    assert_eq!(run.source.next_wake(), Some(at + secs(1.0)));
+    run.now = at;
+    assert_eq!(run.tries(14.0, &broken(), true), [1.0, 3.0, 8.0, 13.0]);
+}
+
+#[test]
+fn the_preview_gives_up_after_its_limit() {
+    // Rule 3, with the preview alone.
+    let mut run = Run::new();
+    run.fail(broken(), true, true);
+    assert_eq!(run.tries(600.0, &broken(), true).last(), Some(&58.0));
+    assert_eq!(run.source.next_wake(), None);
+    assert!(run.source.reconnections.is_empty());
+}
+
+#[test]
+fn a_recording_or_a_live_goes_on_after_the_preview_gave_up() {
+    // Rule 3, with a consumer that holds the device.
+    for consumer in CONSUMERS {
+        let mut run = Run::new();
+        run.hold(consumer, true);
+        run.fail(broken(), true, true);
+        assert_eq!(run.tries(300.0, &broken(), true).last(), Some(&298.0));
+        assert_eq!(run.source.reconnections[CARD].preview_until, None);
+        // Back: the record goes, and the next failure begins at the first step.
+        run.preview_event(SessionEvent::FirstFrame, false);
+        assert_eq!(run.source.next_wake(), None);
+        run.fail(broken(), true, false);
+        assert_eq!(run.source.next_wake(), Some(run.now + secs(1.0)));
+        // Let go, with the preview not waiting: no one is left.
+        run.handle(Event::Release(consumer));
+        assert_eq!(run.source.next_wake(), None);
+    }
+}
+
+#[test]
+fn a_removed_device_is_not_tried_again() {
+    // Rule 4: before the first try, and after some.
+    for after in [0.5, 10.0] {
+        let mut run = Run::new();
+        run.hold(Consumer::Recording, true);
+        run.fail(broken(), true, true);
+        run.tries(after, &broken(), true);
+        run.handle(Event::Removed("v4l2:other".into()));
+        assert!(run.source.next_wake().is_some());
+        run.handle(Event::Removed(CARD.into()));
+        assert_eq!(run.source.next_wake(), None);
+    }
+    // A try that finds it gone, too.
+    let mut run = Run::new();
+    run.fail(broken(), true, true);
+    assert_eq!(run.tries(60.0, &DeviceError::Gone, true), [1.0]);
+}
+
+#[test]
+fn a_device_in_use_or_blocked_stops_the_preview_not_a_recording() {
+    // Rule 5.
+    for error in [DeviceError::InUse, DeviceError::Blocked { node: None }] {
+        let mut run = Run::new();
+        run.fail(broken(), true, true);
+        assert_eq!(run.tries(600.0, &error, true), [1.0]);
+
+        let mut run = Run::new();
+        run.hold(Consumer::Recording, true);
+        run.fail(broken(), true, true);
+        assert_eq!(run.tries(9.0, &error, true), [1.0, 3.0, 8.0]);
+        assert_eq!(run.source.reconnections[CARD].preview_until, None);
+
+        // Found so at the failure itself.
+        let mut run = Run::new();
+        run.fail(error.clone(), true, true);
+        assert_eq!(run.source.next_wake(), None);
+        run.hold(Consumer::Live, true);
+        run.fail(error.clone(), true, true);
+        assert_eq!(run.tries(4.0, &error, true), [1.0, 3.0]);
+    }
+}
+
+#[test]
+fn the_preview_leaving_ends_only_its_part() {
+    // Rule 6.
+    let mut run = Run::new();
+    run.fail(broken(), true, true);
+    run.handle(Event::PreviewLeft(CARD.into()));
+    assert_eq!(run.source.next_wake(), None);
+
+    let mut run = Run::new();
+    run.hold(Consumer::Live, true);
+    run.fail(broken(), true, true);
+    run.handle(Event::PreviewLeft(CARD.into()));
+    assert_eq!(run.tries(4.0, &broken(), false), [1.0, 3.0]);
+}
+
+#[test]
+fn a_recording_let_go_leaves_the_preview_waiting() {
+    let mut run = Run::new();
+    run.hold(Consumer::Recording, true);
+    run.fail(broken(), true, true);
+    run.handle(Event::Release(Consumer::Recording));
+    assert_eq!(run.tries(4.0, &broken(), true), [1.0, 3.0]);
+}
+
+#[test]
+fn no_try_starts_while_one_is_on_its_way() {
+    let mut run = Run::new();
+    run.hold(Consumer::Recording, true);
+    run.fail(broken(), true, false);
+    run.now += secs(1.0);
+    let reopen = [Out::Do(Command::Reopen(CARD.into()))];
+    assert_eq!(run.handle(Event::Tick), reopen);
+    assert_eq!(run.source.next_wake(), None);
+    run.now += secs(9.0);
+    assert!(run.handle(Event::Tick).is_empty());
+    // No signal: its own rule opens it again at once, still the same try.
+    run.fail(DeviceError::NoSignal, false, false);
+    assert_eq!(run.source.next_wake(), None);
+    // It ends: the step is long past, the next one starts at once.
+    run.fail(broken(), false, false);
+    assert_eq!(run.handle(Event::Tick), reopen);
+    // The hub had nothing to open: that ends a try too.
+    run.handle(Event::NotReopened(CARD.into()));
+    assert_eq!(run.source.next_wake(), Some(run.now + secs(5.0)));
+}

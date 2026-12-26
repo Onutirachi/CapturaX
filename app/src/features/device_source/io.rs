@@ -32,6 +32,12 @@ impl Io {
             Command::RetrySignal(device) => {
                 shared.sources.retry_signal(&device);
             }
+            Command::Reopen(device) => {
+                // One already open again (the preview, the monitor) is the try too: its events end it.
+                if shared.sources.reopen_lost(&device).is_none() && shared.sources.number(&device).is_none() {
+                    return vec![Event::NotReopened(device)];
+                }
+            }
             Command::Release { consumer, id } => shared.sources.release(&id, hub_consumer(consumer)),
             Command::Tap { consumer, id } => {
                 let Some(video) = shared.pipelines.get(consumer).map(|running| running.recorder().video()) else {

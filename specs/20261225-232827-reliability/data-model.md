@@ -21,7 +21,7 @@ after the one before has ended. **Try again** makes the next try now and does no
 |---|---|
 | `device` | the hub's device id, with its mode |
 | `backoff` | as above |
-| `preview` | whether the preview still waits for it (false after 60 s, or when it left) |
+| `preview_until` | until when the preview waits for it, 60 s after the failure (none once it stopped waiting); the backoff itself has no limit here |
 
 **Starts** when a session that had delivered a first frame ends with an error and the device is still
 listed. **Lives** while the preview waits or a recording or live holds the device.
@@ -30,7 +30,8 @@ listed. **Lives** while the preview waits or a recording or live holds the devic
 |---|---|
 | Try succeeds (first frame) | record dropped; every consumer plays; the preview joins even if it had given up |
 | Try fails | next step of the backoff |
-| Try finds the device in use | the preview shows **In use** and stops waiting; a recording or a live goes on |
+| Try finds the device in use, or blocked | the preview shows **In use** (or **Blocked**) and stops waiting; a recording or a live goes on |
+| Try gets no signal | the preview shows **No signal**, with its own rule, and stops waiting; for a recording or a live the try goes on with the session `retry_signal` opens |
 | 60 s pass | the preview shows the failed state and stops waiting; a recording or a live goes on |
 | `Removed` | record dropped; Disconnected, with today's rule for its return |
 | User picks another device or mode, or hides the preview | the preview stops waiting |

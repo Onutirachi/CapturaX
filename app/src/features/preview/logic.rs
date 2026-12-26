@@ -672,7 +672,14 @@ impl Logic for Preview {
                 if let MonitorEvent::Added(device) = &event {
                     step.act(Command::Added(device.clone()));
                 }
+                let removed = match &event {
+                    MonitorEvent::Removed(id) => Some(id.clone()),
+                    _ => None,
+                };
                 self.run(machine::Event::Monitor(event), &mut step);
+                if let Some(id) = removed {
+                    step.tell(Note::DeviceRemoved(id));
+                }
             }
             Event::Relisted { devices, timer } => {
                 self.relisting = None;

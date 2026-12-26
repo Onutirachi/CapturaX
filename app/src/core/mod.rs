@@ -17,10 +17,6 @@ use crate::features::{
     preview_audio, recording, screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
 };
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used first by the device source's reconnection (T021)")
-)]
 pub mod backoff;
 pub mod proxy;
 pub mod route;
@@ -255,6 +251,8 @@ pub enum Note {
     /// A held session was lost to No signal (device source, after every listener): it opens again
     /// unless the preview opened it again (hardening FR-002).
     DeviceSignalLost(String),
+    /// The monitor reported this device removed (preview): its reconnection ends (reliability FR-006).
+    DeviceRemoved(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
     /// Whether the recording's or the live's held source waits to play or give frames changed

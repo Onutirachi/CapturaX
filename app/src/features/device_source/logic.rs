@@ -10,12 +10,18 @@
 //! A session event reaches the recording, then the live, then the preview's own session, and a
 //! session lost to No signal is retried last (research R8 case 1). The recording and the live choose
 //! the device, ask for it and act on what changed; the hold itself is the executor's, which answers with the session's video when it already plays.
+//!
+//! A device that played and fails while still listed is tried again (reliability FR-001 to FR-007,
+//! contracts/reconnection.md): one [`Reconnection`] per device, whoever shows or holds it, says when;
+//! the hub opens it only if it is still lost.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use capture::{Device, DeviceError, Failure, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
 use record::pipeline::InputMemory;
 
+use crate::core::backoff::{Backoff, PREVIEW_LIMIT};
 use crate::core::{Ctx, Facts, Logic, NoEdit, Note, Out};
 use crate::features::live::logic::Native;
 use crate::features::recording::logic::SourceVideo;
@@ -96,6 +102,16 @@ impl Holds {
     }
 }
 
+/// The tries of a device that failed after it played (reliability data-model.md "Reconnection"). It
+/// lives while the preview waits for the device or the recording or the live holds it.
+#[derive(Debug)]
+struct Reconnection {
+    /// With no limit: only the preview gives up ([`Self::preview_until`]).
+    backoff: Backoff,
+    /// The preview waits for the device until then; `None` once it stopped waiting.
+    preview_until: Option<Instant>,
+}
+
 /// What changed for the consumer of a held device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
@@ -148,6 +164,18 @@ pub enum Event {
     /// A held session lost to No signal opens again unless the preview opened it again (hardening
     /// FR-002).
     RetrySignal(String),
+    /// The monitor reported the device removed: it is not tried again, only waited for.
+    Removed(String),
+    /// The preview no longer waits for the device: the user picked another device or mode, or hid
+    /// the preview.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "told first by the preview's Reconnecting (T023)")
+    )]
+    PreviewLeft(String),
+    /// The executor's answer to [`Command::Reopen`] when the hub has no session of the device: the
+    /// try ended without it.
+    NotReopened(String),
     /// `consumer`'s pipeline was built: the device it holds feeds its video (a tap of depth 2,
     /// recording research R1, R8).
     Feed(Consumer),
@@ -167,6 +195,9 @@ pub enum Command {
         range: RangeChoice,
     },
     RetrySignal(String),
+    /// One try: the hub opens the device again if it is still lost. Its session's events end the try,
+    /// or [`Event::NotReopened`].
+    Reopen(String),
     /// `consumer` lets device `id` go in the hub, its tap with it.
     Release {
         consumer: Consumer,
@@ -189,6 +220,8 @@ type Outs = Vec<Out<Command, NoEdit>>;
 #[derive(Debug, Default)]
 pub struct DeviceSource {
     holds: Holds,
+    /// The devices being tried again, by id.
+    reconnections: BTreeMap<String, Reconnection>,
 }
 
 impl DeviceSource {
@@ -294,9 +327,15 @@ impl DeviceSource {
         playing: Option<&Playing>,
         recording: bool,
         preview: Option<u64>,
+        now: Instant,
     ) -> Outs {
         let mut outs = Vec::new();
         if let Some(device) = &device {
+            match &event {
+                SessionEvent::FirstFrame => self.end(device, "it plays again", now),
+                SessionEvent::Error(failure) => self.failed(device, failure, preview.is_some(), now),
+                SessionEvent::Playing { .. } | SessionEvent::Range(_) => {}
+            }
             for consumer in CONSUMERS {
                 if let Some(change) = self.session_change(consumer, device, &event, playing, recording) {
                     outs.push(Out::Tell(Note::HeldDeviceChanged(consumer, change)));
@@ -330,6 +369,93 @@ impl DeviceSource {
             })
             .collect()
     }
+}
+
+/// Reconnection (reliability contracts/reconnection.md).
+impl DeviceSource {
+    fn is_held(&self, device: &str) -> bool {
+        CONSUMERS
+            .into_iter()
+            .any(|consumer| self.holds.get(consumer).is_some_and(|hold| hold.id == device))
+    }
+
+    /// A session of `device` failed; `previewed`: it was the preview's. One that had played starts
+    /// the tries, any other is a try that failed.
+    fn failed(&mut self, device: &str, failure: &Failure, previewed: bool, now: Instant) {
+        // The preview does not wait for a device in use or blocked (FR-005); No signal has its own
+        // state and rule.
+        let preview_waits = matches!(failure.error, DeviceError::Failed(_));
+        if failure.error == DeviceError::Gone {
+            self.end(device, "the device left", now);
+        } else if failure.error == DeviceError::NoSignal {
+            // `RetrySignal` opens it again at once: a try on its way goes on with that session.
+            if let Some(record) = self.reconnections.get_mut(device) {
+                record.preview_until = None;
+            }
+        } else if failure.played {
+            let preview_until = (previewed && preview_waits).then(|| failure.at + PREVIEW_LIMIT);
+            if preview_until.is_some() || self.is_held(device) {
+                log::info!("reconnection: {device} failed ({:?}); trying again", failure.error);
+                let backoff = Backoff::new(failure.at, None);
+                self.reconnections
+                    .insert(device.to_string(), Reconnection { backoff, preview_until });
+            }
+        } else if let Some(record) = self.reconnections.get_mut(device) {
+            record.backoff.try_failed();
+            if !preview_waits {
+                record.preview_until = None;
+            }
+        }
+    }
+
+    /// `device` is not tried any more, if it was.
+    fn end(&mut self, device: &str, why: &str, now: Instant) {
+        if let Some(record) = self.reconnections.remove(device) {
+            log::info!(
+                "reconnection: {device} ended after {:.1} s, tries: {}: {why}",
+                since(&record, now),
+                record.backoff.tries()
+            );
+        }
+    }
+
+    /// Ends the tries of every device no one waits for or holds.
+    fn end_unwanted(&mut self, now: Instant) {
+        let unwanted: Vec<String> = self
+            .reconnections
+            .iter()
+            .filter(|(device, record)| record.preview_until.is_none() && !self.is_held(device))
+            .map(|(device, _)| device.clone())
+            .collect();
+        for device in unwanted {
+            self.end(&device, "no one waits for it", now);
+        }
+    }
+
+    /// The preview gives up where its time is over, then each try that is due starts.
+    fn try_due(&mut self, now: Instant) -> Outs {
+        for record in self.reconnections.values_mut() {
+            record.preview_until.take_if(|until| now >= *until);
+        }
+        self.end_unwanted(now);
+        let mut outs = Vec::new();
+        for (device, record) in &mut self.reconnections {
+            if record.backoff.start_due(now) {
+                log::info!(
+                    "reconnection: {device}, try {}, {:.1} s after the failure",
+                    record.backoff.tries(),
+                    since(record, now)
+                );
+                outs.push(Out::Do(Command::Reopen(device.clone())));
+            }
+        }
+        outs
+    }
+}
+
+/// The seconds from the failure to `now`.
+fn since(record: &Reconnection, now: Instant) -> f64 {
+    now.saturating_duration_since(record.backoff.failed_at()).as_secs_f64()
 }
 
 impl DeviceSource {
@@ -369,12 +495,33 @@ impl Logic for DeviceSource {
                 playing,
                 recording,
                 preview,
-            } => self.session(device, event, playing.as_deref(), recording, preview),
+            } => self.session(device, event, playing.as_deref(), recording, preview, ctx.now),
             Event::RetrySignal(device) => vec![Out::Do(Command::RetrySignal(device))],
+            Event::Removed(device) => {
+                self.end(&device, "the device left", ctx.now);
+                Vec::new()
+            }
+            Event::PreviewLeft(device) => {
+                if let Some(record) = self.reconnections.get_mut(&device) {
+                    record.preview_until = None;
+                }
+                Vec::new()
+            }
+            Event::NotReopened(device) => {
+                if let Some(record) = self.reconnections.get_mut(&device) {
+                    record.backoff.try_failed();
+                }
+                Vec::new()
+            }
             Event::Feed(consumer) => self.held_id(consumer, |consumer, id| Command::Tap { consumer, id }),
             Event::Unfeed(consumer) => self.held_id(consumer, |consumer, id| Command::Untap { consumer, id }),
-            Event::Tick => self.tick(ctx.now),
+            Event::Tick => {
+                let mut outs = self.tick(ctx.now);
+                outs.extend(self.try_due(ctx.now));
+                outs
+            }
         };
+        self.end_unwanted(ctx.now);
         // "Starting…" follows a consumer's wait for its device.
         for consumer in CONSUMERS {
             if before.contains(&consumer) != self.waits().contains(&consumer) {
@@ -388,6 +535,12 @@ impl Logic for DeviceSource {
         CONSUMERS
             .into_iter()
             .filter_map(|consumer| self.holds.get(consumer)?.waiting)
+            .chain(
+                self.reconnections
+                    .values()
+                    .flat_map(|record| [record.backoff.next_try(), record.preview_until])
+                    .flatten(),
+            )
             .min()
     }
 

@@ -380,10 +380,6 @@ impl<B: Backend> Hub<B> {
     /// One try of a lost device, after the preview had its turn: opens it again with its taps only
     /// if it is still lost (reliability FR-007). One lost to No signal is left to
     /// [`Self::retry_signal`]. Returns the new number.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used first by the device source's reconnection (T021)")
-    )]
     pub fn reopen_lost(&mut self, device: &str) -> Option<u64> {
         let entry = self.open.get(device).filter(|e| e.lost && !e.signal)?;
         let listed = entry.device.clone();

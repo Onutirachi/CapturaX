@@ -104,7 +104,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 - [x] T020 [US1] `Hub` in `app/src/services/sources.rs`: reopen a device only if it is still lost, with
   all its taps, and say whether it is lost; No signal keeps its own `retry_signal`; test of rule 7
   (any sequence of events, never two openings at once; FR-007)
-- [ ] T021 [US1] Reconnection records in `app/src/features/device_source/logic.rs`, with their
+- [x] T021 [US1] Reconnection records in `app/src/features/device_source/logic.rs`, with their
   `next_wake` and their end as in data-model "Reconnection"; the open in `io.rs`; one log line for the
   start, each try and the end; tests of rules 1 and 3 to 6 in `logic/tests.rs`
   (FR-003, FR-005)

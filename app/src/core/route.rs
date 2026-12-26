@@ -202,6 +202,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::HeldDeviceChanged(Consumer::Live, change) => vec![Msg::Live(live::Event::HeldDevice(change))],
         Note::PreviewSessionEvent { session, event } => vec![Msg::Preview(preview::Event::Session { session, event })],
         Note::DeviceSignalLost(device) => vec![Msg::DeviceSource(device_source::Event::RetrySignal(device))],
+        Note::DeviceRemoved(device) => vec![Msg::DeviceSource(device_source::Event::Removed(device))],
         Note::HeldScreenChanged(Consumer::Recording, change) => {
             vec![Msg::Recording(recording::Event::HeldScreen(change))]
         }
@@ -752,6 +753,10 @@ mod tests {
         assert!(matches!(
             route(Note::DeviceSignalLost("v4l2:1".into())).as_slice(),
             [Msg::DeviceSource(device_source::Event::RetrySignal(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::DeviceRemoved("v4l2:1".into())).as_slice(),
+            [Msg::DeviceSource(device_source::Event::Removed(id))] if id == "v4l2:1"
         ));
     }
 

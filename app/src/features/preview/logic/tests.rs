@@ -282,6 +282,15 @@ fn a_device_added_reaches_the_hub_before_the_preview_opens_it() {
 }
 
 #[test]
+fn a_device_removed_is_told_so_it_is_not_tried_again() {
+    let mut run = Run::listed(vec![card()]);
+    let outs = run.handle(Event::Monitor(MonitorEvent::Removed("card".into())));
+    assert_eq!(notes(&outs).last(), Some(&&Note::DeviceRemoved("card".into())));
+    let outs = run.handle(Event::Monitor(MonitorEvent::Added(card())));
+    assert!(!notes(&outs).contains(&&Note::DeviceRemoved("card".into())));
+}
+
+#[test]
 fn joining_a_running_session_tells_what_it_reported_and_a_late_answer_tells_nothing() {
     // Research R8 case 3: what the joined session reported before reaches its listeners after
     // the preview took it, the preview's own events among them.

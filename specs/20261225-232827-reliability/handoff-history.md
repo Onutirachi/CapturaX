@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T020: `Hub::reopen_lost` (`app/src/services/sources.rs`) is the try's last step: it opens a device
+  only while `Hub::is_lost`, with all its taps. One lost to No signal is left to `retry_signal`, which
+  the router already asks for after each such error, so the two never answer for the same loss.
+- Rule 7's test runs 500 fixed pseudo-random sequences of 40 events; it fails without the "still lost"
+  check.
+
+Before that:
+
 - T018: `Backoff` (`app/src/core/backoff.rs`): the owner asks `next_try` and `gives_up_at` for its
   timer, then calls `start_due` or `try_again`, and `try_failed` when a try ends. Steps count from the
   start of the try before; one that takes longer than its step is followed at once. Nothing uses it yet: an
