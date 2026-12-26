@@ -200,15 +200,26 @@ pub struct Server {
 
 impl Server {
     /// Serves on `listener` until [`Server::stop`]. `on_event` is called from the server's
-    /// threads. Pages see `restarting` until the first run's first key chunk.
+    /// threads. Pages see `restarting` until the first run's first key chunk. On an error nothing
+    /// runs and the port is free again (reliability FR-011).
     pub fn start(
         listener: TcpListener,
         config: Config,
         on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
-    ) -> Server {
-        listener
-            .set_nonblocking(true)
-            .expect("a bound listener can be made nonblocking");
+    ) -> io::Result<Server> {
+        Self::start_with(listener, config, on_event, |accept| {
+            thread::Builder::new().name("live-accept".into()).spawn(accept)
+        })
+    }
+
+    /// [`start`](Self::start) with the acceptor's thread started by `spawn`, which a test makes fail.
+    fn start_with(
+        listener: TcpListener,
+        config: Config,
+        on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>,
+    ) -> io::Result<Server> {
+        listener.set_nonblocking(true)?;
         let shared = Arc::new(Shared {
             debug_time: config.debug_time,
             look: Mutex::new(config.look),
@@ -226,15 +237,13 @@ impl Server {
         });
         let acceptor = {
             let shared = Arc::clone(&shared);
-            thread::Builder::new()
-                .name("live-accept".into())
-                .spawn(move || accept(&listener, &shared))
-                .expect("the OS starts the acceptor thread")
+            // The listener goes with the closure when no thread takes it.
+            spawn(Box::new(move || accept(&listener, &shared)))?
         };
-        Server {
+        Ok(Server {
             shared,
             acceptor: Some(acceptor),
-        }
+        })
     }
 
     /// The live pipeline's `Output::Stream` callback: feeds the chunker of the current run. Take
@@ -2085,7 +2094,21 @@ mod tests {
     fn start() -> (Server, u16) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        (Server::start(listener, Config::default(), |_| {}), port)
+        (Server::start(listener, Config::default(), |_| {}).unwrap(), port)
+    }
+
+    #[test]
+    fn a_server_without_its_thread_is_an_error_and_frees_the_port() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let started = Server::start_with(
+            listener,
+            Config::default(),
+            |_| {},
+            |_| Err(io::Error::from(io::ErrorKind::WouldBlock)),
+        );
+        assert_eq!(started.err().map(|e| e.kind()), Some(io::ErrorKind::WouldBlock));
+        TcpListener::bind(address).expect("the port is free again");
     }
 
     /// Reads one answer: its head and the body of its `Content-Length`.
@@ -2369,7 +2392,7 @@ mod tests {
             let port = listener.local_addr().unwrap().port();
             let events = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&events);
-            let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e));
+            let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e)).unwrap();
             Live { server, port, events }
         }
 

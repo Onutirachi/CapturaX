@@ -171,7 +171,7 @@ pub enum Event {
         source: bool,
     },
     /// [`Step::StartServer`]'s answer: the port bound and the server started, or why not.
-    Bound(Result<(), BindError>),
+    Bound(Result<(), Refusal>),
     /// The server's `Serving`: the first key chunk of a run is served.
     Serving,
     /// The server's `Viewers`.
@@ -675,9 +675,9 @@ impl Machine {
                 vec![C::BuildPipeline, C::OpenSources, C::OpenRouter],
             ),
             // Nothing else started yet: no sound, nothing to release.
-            (State::Starting { bound: false, .. }, Event::Bound(Err(error))) => {
-                log::warn!("live: port not bound: {error:?}");
-                (State::Idle, vec![C::Refuse(error.into()), C::ShowStatus])
+            (State::Starting { bound: false, .. }, Event::Bound(Err(refusal))) => {
+                log::warn!("live: not started: {refusal:?}");
+                (State::Idle, vec![C::Refuse(refusal), C::ShowStatus])
             }
             (State::Starting { .. }, Event::Serving) => (
                 State::Live(Run {
@@ -2236,7 +2236,7 @@ mod tests {
             let mut machine = Machine::new();
             let at = Instant::now();
             machine.handle(go(GoFrom::Panel), at);
-            let commands = machine.handle(Event::Bound(Err(error)), at);
+            let commands = machine.handle(Event::Bound(Err(error.into())), at);
             assert_eq!(commands, [C::Refuse(refusal), C::ShowStatus]);
             assert!(machine.is_idle());
         }
@@ -2252,13 +2252,26 @@ mod tests {
         let mut machine = Machine::new();
         assert_eq!(machine.handle(go(GoFrom::Panel), at), [C::StartServer, C::ShowStatus]);
         let error = platform::net::listen(port).unwrap_err();
-        let commands = machine.handle(Event::Bound(Err(error.into())), at);
+        let commands = machine.handle(Event::Bound(Err(BindError::from(error).into())), at);
         // No sound, the panel left open and nothing to release; the notice leads to the Port row.
         assert_eq!(commands, [C::Refuse(Refusal::PortInUse), C::ShowStatus]);
         assert_eq!(Refusal::PortInUse.action(), Some(Action::Settings));
         // The next Go live asks for the port again.
         assert!(machine.is_idle());
         assert_eq!(machine.handle(go(GoFrom::Panel), at), [C::StartServer, C::ShowStatus]);
+    }
+
+    #[test]
+    fn a_server_that_does_not_start_ends_the_start_with_its_reason() {
+        let at = Instant::now();
+        let mut machine = Machine::new();
+        machine.handle(go(GoFrom::Panel), at);
+        let refusal = Refusal::Other("no thread".into());
+        assert_eq!(
+            machine.handle(Event::Bound(Err(refusal.clone())), at),
+            [C::Refuse(refusal), C::ShowStatus]
+        );
+        assert!(machine.is_idle());
     }
 
     #[test]
@@ -3354,7 +3367,7 @@ mod tests {
         let at = Instant::now();
         let mut live = Live::default();
         on(&mut live, go_with(GoFrom::Panel, prepared()), at);
-        let outs = on(&mut live, Event::Bound(Err(BindError::InUse)), at);
+        let outs = on(&mut live, Event::Bound(Err(BindError::InUse.into())), at);
         assert_eq!(said(&outs), ["not-bound", "refused", "show", "shown", "releasing"]);
         assert!(matches!(
             &outs[1],

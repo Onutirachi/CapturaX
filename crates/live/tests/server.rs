@@ -210,7 +210,7 @@ impl Live {
         let address = listener.local_addr().unwrap();
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
-        let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e));
+        let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e)).unwrap();
         Live {
             server,
             address,
