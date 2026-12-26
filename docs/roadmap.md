@@ -304,6 +304,11 @@ hardware. Details and sources: the #10b folder's `diagnosis/bugs.md`, `hygiene.m
   audio row does not name another device's input (it reads `Auto (ezcap…)`, before `Auto (none)`).
   Found by #10b's regression pass (T048), the same on `main` (maintainer, 2026-12-25).
 - Windows exclusive output skips a write on a timed-out wait.
+- Windows: while the tray icon's menu is open the app's main loop stands still, and past 10 s the
+  app takes the pause for a wake from sleep and reopens the preview. The loop must keep running with
+  the menu open, and a wake must be told from a stalled loop (look at the system's own suspend and
+  resume events). A recording and a live go on meanwhile. Found by #10b's regression pass (T053), the
+  same on `main` (maintainer, 2026-12-25).
 - The live's server: IPv6 clients are counted by /64 (one home network cannot fill the address
   table and lock new viewers out, or try passwords without limit), a full table drops the oldest
   idle record, a global budget for wrong passwords, at most 2 streams per viewer key, slots kept
