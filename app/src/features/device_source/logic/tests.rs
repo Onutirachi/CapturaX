@@ -273,10 +273,13 @@ fn the_range_in_use_reaches_the_consumer_once_it_plays() {
 fn the_live_follows_a_missing_device_and_its_return() {
     let mut run = Run::new();
     run.hold(Consumer::Live, true);
-    let lost = SessionEvent::Error(Failure::now(DeviceError::Gone, true));
+    let failure = Failure::now(DeviceError::Gone, true);
+    let at = failure.at;
+    let lost = SessionEvent::Error(failure);
+    run.now += secs(0.9);
     assert_eq!(
         run.session(lost.clone(), true, false),
-        [changed(Consumer::Live, Change::Missing)]
+        [changed(Consumer::Live, Change::Missing(at))]
     );
     assert!(run.held(Consumer::Live).is_some_and(|held| held.missing));
     // Only the first error and the first frame after it count.
@@ -292,11 +295,14 @@ fn the_live_follows_a_missing_device_and_its_return() {
 fn the_recording_follows_a_missing_device_only_while_it_records() {
     let mut run = Run::new();
     run.hold(Consumer::Recording, true);
-    let lost = SessionEvent::Error(Failure::now(DeviceError::Gone, true));
+    let failure = Failure::now(DeviceError::Gone, true);
+    let at = failure.at;
+    let lost = SessionEvent::Error(failure);
+    run.now += secs(0.9);
     assert!(run.session(lost.clone(), true, false).is_empty());
     assert_eq!(
         run.session(lost, true, true),
-        [changed(Consumer::Recording, Change::Missing)]
+        [changed(Consumer::Recording, Change::Missing(at))]
     );
     assert!(run.session(SessionEvent::FirstFrame, true, false).is_empty());
     assert_eq!(
@@ -324,7 +330,9 @@ fn a_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the
     let mut run = Run::new();
     run.hold(Consumer::Recording, true);
     run.hold(Consumer::Live, true);
-    let event = SessionEvent::Error(Failure::now(DeviceError::NoSignal, true));
+    let failure = Failure::now(DeviceError::NoSignal, true);
+    let at = failure.at;
+    let event = SessionEvent::Error(failure);
     let outs = run.handle(Event::Session {
         device: Some(CARD.into()),
         event: event.clone(),
@@ -335,8 +343,8 @@ fn a_session_event_reaches_the_recording_then_the_live_then_the_preview_then_the
     assert_eq!(
         outs,
         [
-            changed(Consumer::Recording, Change::Missing),
-            changed(Consumer::Live, Change::Missing),
+            changed(Consumer::Recording, Change::Missing(at)),
+            changed(Consumer::Live, Change::Missing(at)),
             Out::Tell(Note::PreviewSessionEvent { session: 7, event }),
             Out::Tell(Note::DeviceSignalLost(CARD.into())),
         ]

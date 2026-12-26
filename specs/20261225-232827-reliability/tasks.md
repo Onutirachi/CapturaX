@@ -119,7 +119,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
   it names device states, `app/ui/texts.slint`, `app/lang/pt-BR/LC_MESSAGES/capturax.po`,
   `app/ui/previews/state-message-preview.slint`. Texts of FR-025: "Reconnecting" / "Reconectando",
   the device's name, "Try again" / "Tentar novamente"
-- [ ] T025 [US1] `app/src/features/{recording,live}/logic.rs`: the last frame holds while the tries go
+- [x] T025 [US1] `app/src/features/{recording,live}/logic.rs`: the last frame holds while the tries go
   on with no limit, the frames go on when the device returns, and the notice counts that time as
   source missing (FR-003); tests in both
 - [ ] T026 [US1] SC-001's test through the router (`app/src/core/route.rs`), simulated device and time:

@@ -125,8 +125,9 @@ pub enum Change {
     /// The range in use, inferred when Auto, after `Playing` and on each change (recording
     /// FR-027).
     Range(Range),
-    /// The session reported an error: the last frame holds.
-    Missing,
+    /// The session reported an error: since this moment, that of the failure and not of its
+    /// report, the last frame holds.
+    Missing(Instant),
     /// The session's first frame after an error.
     Back,
 }
@@ -308,10 +309,10 @@ impl DeviceSource {
         let follows = consumer == Consumer::Live || recording;
         match event {
             SessionEvent::Range(range) => Some(Change::Range(*range)),
-            SessionEvent::Error(Failure { error, .. }) if follows && !hold.missing => {
+            SessionEvent::Error(Failure { error, at, .. }) if follows && !hold.missing => {
                 log::warn!("{name}: {device} missing: {error:?}; the last frame holds");
                 hold.missing = true;
-                Some(Change::Missing)
+                Some(Change::Missing(*at))
             }
             SessionEvent::FirstFrame if follows && hold.missing => {
                 log::info!("{name}: {device} back");

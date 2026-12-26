@@ -1771,7 +1771,7 @@ impl Live {
                 })
                 .into_iter()
                 .collect(),
-            DeviceChange::Missing | DeviceChange::Back => vec![Out::Tell(Note::SourceChanged(Consumer::Live))],
+            DeviceChange::Missing(_) | DeviceChange::Back => vec![Out::Tell(Note::SourceChanged(Consumer::Live))],
         }
     }
 
@@ -4145,6 +4145,24 @@ mod tests {
             on_found(&mut live, back, None, &settings, &facts).as_slice(),
             [Out::Tell(Note::SourceChanged(Consumer::Live))]
         ));
+    }
+
+    #[test]
+    fn a_live_goes_on_for_as_long_as_its_device_is_tried() {
+        // Reliability FR-003: the tries have no limit, so neither has the wait for them.
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let source_changed = |outs: Outs| matches!(outs.as_slice(), [Out::Tell(Note::SourceChanged(Consumer::Live))]);
+        let missing = Event::HeldDevice(DeviceChange::Missing(at + secs(10)));
+        assert!(source_changed(on(&mut live, missing, at + secs(11))));
+        for second in 11..610 {
+            let outs = on(&mut live, Event::Tick, at + secs(second));
+            assert_eq!(said(&outs), ["show", "shown"], "{second} s");
+        }
+        assert!(matches!(live.machine().state, State::Live(_)));
+        let back = Event::HeldDevice(DeviceChange::Back);
+        assert!(source_changed(on(&mut live, back, at + secs(610))));
+        assert!(matches!(live.machine().state, State::Live(_)));
     }
 
     #[test]

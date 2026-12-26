@@ -11,7 +11,7 @@ spec's [feature contract](../../20261221-204822-code-structure/contracts/feature
 | Hub (`services/sources.rs`) | one session per device; reopens a lost one with all its taps; says if a device is lost | decide when |
 | `device_source` logic | owns the Reconnection records and their timer | open devices |
 | `preview` logic | shows the state; opens through the hub when told | keep a timer for tries |
-| `recording`, `live` | hold the last frame; count source missing | ask for a reopening |
+| `recording`, `live` | hold the last frame; the recording counts source missing from the failure, not from its report | ask for a reopening |
 
 ## Order of one try
 

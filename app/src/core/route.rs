@@ -1705,8 +1705,8 @@ mod tests {
             matches!(
                 run.log.as_slice(),
                 [
-                    Step::Other(Msg::Recording(recording::Event::HeldDevice(Change::Missing))),
-                    Step::Other(Msg::Live(live::Event::HeldDevice(Change::Missing))),
+                    Step::Other(Msg::Recording(recording::Event::HeldDevice(Change::Missing(_)))),
+                    Step::Other(Msg::Live(live::Event::HeldDevice(Change::Missing(_)))),
                     Step::Other(Msg::Preview(preview::Event::Session { session: 7, event })),
                     Step::Retried(device)
                 ] if *event == lost && device == card

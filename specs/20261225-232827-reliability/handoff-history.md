@@ -2,6 +2,12 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T024: Reconnecting has its own state id (`reconnecting`), the texts of FR-025, **Try again** and the
+  `refresh.svg` icon (the agent's choice, open to correction). The title is `Texts.reconnecting`, for
+  the audio's tag and card to use too (phase 6).
+
+Before that:
+
 - T023: `PreviewState::Reconnecting(id)`, entered when a session that played fails with `Failed`. It stays
   while a try opens the device. **Try again**, or picking the same device, tells `Note::TryDeviceAgain`;
   leaving it for anything but Playing tells `Note::PreviewLeftDevice`.

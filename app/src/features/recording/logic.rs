@@ -539,8 +539,9 @@ pub enum Event {
     Stop(StopFrom),
     WindowClosed,
     SharingStopped,
-    /// The recorded device or screen is gone; the feeder holds the last frame (FR-013a).
-    SourceMissing,
+    /// The recorded device or screen is gone since this moment; the feeder holds the last frame
+    /// (FR-013a).
+    SourceMissing(Instant),
     SourceBack,
     /// The wake came: the start's or the quit's limit, or the footer's second.
     Tick,
@@ -868,8 +869,8 @@ impl Machine {
             (State::Recording(run), Event::SharingStopped) => finish(run, Reason::SharingStopped, now),
 
             // While recording.
-            (State::Recording(mut run), Event::SourceMissing) => {
-                run.missing_since.get_or_insert(now);
+            (State::Recording(mut run), Event::SourceMissing(since)) => {
+                run.missing_since.get_or_insert(since.max(run.started));
                 (State::Recording(run), vec![])
             }
             (State::Recording(mut run), Event::SourceBack) => {
@@ -1538,7 +1539,7 @@ impl Recording {
                 })
                 .into_iter()
                 .collect(),
-            DeviceChange::Missing => self.source_event(Event::SourceMissing, ctx),
+            DeviceChange::Missing(since) => self.source_event(Event::SourceMissing(since), ctx),
             DeviceChange::Back => self.source_event(Event::SourceBack, ctx),
         }
     }
@@ -1576,7 +1577,7 @@ impl Recording {
             }
             ScreenChange::Closed => self.machine_event(Event::WindowClosed, ctx),
             ScreenChange::Stopped => self.machine_event(Event::SharingStopped, ctx),
-            ScreenChange::Missing => self.source_event(Event::SourceMissing, ctx),
+            ScreenChange::Missing => self.source_event(Event::SourceMissing(ctx.now), ctx),
             ScreenChange::Back if self.machine.is_recording() => self.source_event(Event::SourceBack, ctx),
             ScreenChange::Back | ScreenChange::Minimized(_) | ScreenChange::Reopened => {
                 vec![Out::Tell(Note::SourceChanged(Consumer::Recording))]
@@ -2601,7 +2602,7 @@ mod tests {
             })
         );
         // Stop again, ticks and source events are ignored while finishing.
-        for event in [Event::Stop(StopFrom::Hotkey), Event::Tick, Event::SourceMissing] {
+        for event in [Event::Stop(StopFrom::Hotkey), Event::Tick, Event::SourceMissing(at)] {
             assert!(machine.handle(event, at + secs(11)).is_empty());
         }
 
@@ -2702,17 +2703,69 @@ mod tests {
     fn missing_spans_add_up_in_the_notice() {
         let at = Instant::now();
         let mut machine = recording(at);
-        machine.handle(Event::SourceMissing, at + secs(10));
+        machine.handle(Event::SourceMissing(at + secs(10)), at + secs(10));
         // A second notice of the same span does not restart it.
-        machine.handle(Event::SourceMissing, at + secs(20));
+        machine.handle(Event::SourceMissing(at + secs(20)), at + secs(20));
         machine.handle(Event::SourceBack, at + secs(70));
         machine.handle(Event::SourceBack, at + secs(80));
         // A span still open at the stop counts up to the stop.
-        machine.handle(Event::SourceMissing, at + secs(100));
+        machine.handle(Event::SourceMissing(at + secs(100)), at + secs(100));
         machine.handle(Event::Stop(StopFrom::Button), at + secs(170));
         let saved = copied(&machine.handle(Event::Finished, at + secs(500)));
         assert_eq!(saved.missing, secs(130));
         assert_eq!(missing_text(saved.missing), "2 min 10 s");
+    }
+
+    #[test]
+    fn a_device_tried_for_long_is_held_and_its_whole_time_is_counted() {
+        // Reliability FR-003: the tries have no limit, so neither has the wait for them.
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        // The failure is reported up to 1 s after it happened: the count is from the failure.
+        let failed = at + secs(10);
+        let missing = Event::HeldDevice(DeviceChange::Missing(failed));
+        let outs = on(&mut recording, missing, failed + Duration::from_millis(900));
+        assert!(matches!(
+            outs.as_slice(),
+            [Out::Tell(Note::SourceChanged(Consumer::Recording))]
+        ));
+        for second in 11..610 {
+            let outs = on(&mut recording, Event::Tick, at + secs(second));
+            assert!(
+                outs.iter().all(|out| matches!(out, Out::Do(Command::Show(_)))),
+                "{second} s"
+            );
+        }
+        assert!(matches!(recording.machine().state(), State::Recording(_)));
+        let outs = on(&mut recording, Event::HeldDevice(DeviceChange::Back), at + secs(610));
+        assert!(matches!(
+            outs.as_slice(),
+            [Out::Tell(Note::SourceChanged(Consumer::Recording))]
+        ));
+        assert!(matches!(recording.machine().state(), State::Recording(_)));
+        on(&mut recording, Event::Stop(StopFrom::Button), at + secs(700));
+        on(&mut recording, Event::Released, at + secs(700));
+        on(&mut recording, recorder(RecordEvent::Finished), at + secs(701));
+        let outs = on(&mut recording, Event::Released, at + secs(701));
+        let saved = outs.iter().find_map(|out| match out {
+            Out::Do(Command::Copy { saved, .. }) => Some(saved),
+            _ => None,
+        });
+        assert_eq!(
+            saved.map(|saved| (saved.missing, saved.reason)),
+            Some((secs(600), None))
+        );
+    }
+
+    #[test]
+    fn a_failure_from_before_the_recording_counts_from_its_start() {
+        let at = Instant::now() + secs(5);
+        let mut machine = recording(at);
+        machine.handle(Event::SourceMissing(at - secs(1)), at);
+        machine.handle(Event::SourceBack, at + secs(3));
+        machine.handle(Event::Stop(StopFrom::Button), at + secs(9));
+        let saved = copied(&machine.handle(Event::Finished, at + secs(9)));
+        assert_eq!(saved.missing, secs(3));
     }
 
     #[test]
@@ -3880,7 +3933,7 @@ mod tests {
         assert!(matches!(
             on_found(
                 &mut recording,
-                Event::HeldDevice(DeviceChange::Missing),
+                Event::HeldDevice(DeviceChange::Missing(Instant::now())),
                 None,
                 &settings,
                 &held
