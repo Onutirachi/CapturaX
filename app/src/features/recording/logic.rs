@@ -12,9 +12,11 @@
 //! Start chooses the source ([`crate::panels::source`], with what the system and the hubs show
 //! read as the event is handled, [`Input`]) and asks the source features to hold it; a source that
 //! opens comes back as [`Event::HeldDevice`] or [`Event::HeldScreen`]. The recorder just built is told as [`Note::PipelineBuilt`], the sources'
-//! features feed it (the audio taps are the inputs'); and what must follow the sources' release (the end of stream, the
+//! features feed it (the audio taps are the inputs'); and what must follow the sources' release (the
 //! recorder dropped, the file removed) waits for [`Event::Released`] after
-//! [`Note::RecordingReleasing`], in the machine's order.
+//! [`Note::RecordingReleasing`], in the machine's order. The end of stream waits only for the sound's
+//! taps ([`Note::RecordingStopping`]): the video source stays until the file is finished, as frames
+//! captured before Stop may still come (reliability research R4).
 //!
 //! The Record panel's decisions are in [`panel`]: its rows, the window picked in this run and
 //! its Audio list, every choice saved as an [`Edit`].
@@ -569,8 +571,8 @@ pub enum Event {
         saved: Saved,
         result: Result<(), RecordError>,
     },
-    /// The recording's sources were let go, after [`Note::RecordingReleasing`]: what waited for it
-    /// runs.
+    /// The recording's sources were let go, after [`Note::RecordingReleasing`], or its sound's taps,
+    /// after [`Note::RecordingStopping`]: what waited for it runs.
     Released,
     /// Whether its held source waits to play or give frames changed ([`Note::SourceWaiting`]):
     /// "Starting…" follows.
@@ -1196,6 +1198,8 @@ pub struct Recording {
     pending: Option<(Option<SourceVideo>, Box<settings::Recording>)>,
     /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
     releasing: bool,
+    /// Only the sound's taps are being let go, for the end of stream.
+    sound_only: bool,
     held: VecDeque<Step>,
     /// The app exits once the sources are let go.
     exiting: bool,
@@ -1216,8 +1220,8 @@ pub struct Recording {
     watching: bool,
 }
 
-/// A machine's step that runs only once the recording's sources were let go: the taps push
-/// nothing after the end of stream, and nothing into a recorder dropped.
+/// A machine's step that runs only once the recording's sources were let go: the taps push nothing
+/// into a recorder dropped, nor, for the sound's (all the end of stream waits for), after it.
 fn after_release(step: &Step) -> bool {
     matches!(
         step,
@@ -1244,9 +1248,14 @@ impl Recording {
         while let Some(step) = steps.pop_front() {
             if after_release(&step) {
                 self.releasing = true;
+                self.sound_only = matches!(step, Step::SendEos);
                 self.held.push_back(step);
                 self.held.extend(steps);
-                outs.push(Out::Tell(Note::RecordingReleasing));
+                outs.push(Out::Tell(if self.sound_only {
+                    Note::RecordingStopping
+                } else {
+                    Note::RecordingReleasing
+                }));
                 return outs;
             }
             outs.extend(self.step(step, ctx));
@@ -1282,11 +1291,17 @@ impl Recording {
             };
         }
         self.releasing = false;
+        let sound_only = std::mem::take(&mut self.sound_only);
         let mut held = std::mem::take(&mut self.held);
         let mut outs = held.pop_front().map(|first| self.step(first, ctx)).unwrap_or_default();
         outs.extend(self.steps(held.into(), ctx));
         if self.exiting && !self.releasing {
-            outs.push(Out::Do(Command::Exit));
+            outs.push(if sound_only {
+                // The video source is still held: the exit follows its release.
+                Out::Tell(Note::RecordingReleasing)
+            } else {
+                Out::Do(Command::Exit)
+            });
         }
         outs
     }
@@ -2944,6 +2959,7 @@ mod tests {
                 Out::Do(Command::Exit) => "exit",
                 Out::Save(_) => "save",
                 Out::Tell(Note::PipelineBuilt { .. }) => "built",
+                Out::Tell(Note::RecordingStopping) => "stopping",
                 Out::Tell(Note::RecordingReleasing) => "releasing",
                 Out::Tell(Note::RecordingChanged(true)) => "began",
                 Out::Tell(Note::RecordingChanged(false)) => "ended",
@@ -3061,11 +3077,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_sends_the_end_of_stream_only_after_the_release_in_the_machine_s_order() {
+    fn a_stop_lets_the_sound_go_then_ends_the_stream_and_releases_the_source_once_finished() {
         let at = Instant::now();
         let mut recording = feature_recording(at);
         let outs = on(&mut recording, Event::Stop(StopFrom::Button), at + secs(3));
-        assert_eq!(said(&outs), ["sound-stop", "releasing"]);
+        assert_eq!(said(&outs), ["sound-stop", "stopping"]);
         // What comes meanwhile waits behind it (a size while finishing changes nothing shown).
         assert!(on(&mut recording, recorder(RecordEvent::Size(1)), at + secs(3)).is_empty());
         assert_eq!(
@@ -3184,6 +3200,15 @@ mod tests {
         let at = Instant::now();
         let mut recording = feature_recording(at);
         assert_eq!(said(&on(&mut recording, Event::Exiting, at)), ["releasing"]);
+        assert_eq!(said(&on(&mut recording, Event::Released, at)), ["exit"]);
+        // While it stops, the source still held goes before the exit.
+        let mut recording = feature_recording(at);
+        on(&mut recording, Event::Stop(StopFrom::Button), at);
+        assert!(on(&mut recording, Event::Exiting, at).is_empty());
+        assert_eq!(
+            said(&on(&mut recording, Event::Released, at)),
+            ["eos", "show", "releasing"]
+        );
         assert_eq!(said(&on(&mut recording, Event::Released, at)), ["exit"]);
         // Idle too.
         let mut recording = Recording::default();
@@ -3877,7 +3902,7 @@ mod tests {
             &settings,
             &Facts::default(),
         );
-        assert_eq!(said(&outs), ["sound-stop", "releasing"]);
+        assert_eq!(said(&outs), ["sound-stop", "stopping"]);
         // The window picked in this run is gone: nothing to record, the sources let go.
         let mut recording = Recording::default();
         recording.panel.window = Some(7);

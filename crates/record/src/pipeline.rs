@@ -667,11 +667,12 @@ impl Recorder {
         }
     }
 
-    /// Ends the recording: no more frames, then the end of stream into every input. `Finished`
-    /// follows once the file is complete (for a stream, once the muxer gave its last bytes).
+    /// Ends the recording at this moment: the end of stream into every sound input now, and into the
+    /// video once a file's frames captured by now have come, at most [`FILE_TOLERANCE`] later
+    /// ([`Feeder::stop`]), so keep pushing frames until `Finished`. It follows once the file is
+    /// complete (for a stream, once the muxer gave its last bytes). Does not block.
     pub fn stop(&self) {
-        self.video.feeder.halt();
-        let _ = self.video_source.end_of_stream();
+        self.video.feeder.stop();
         for input in &self.audio {
             input.end();
         }

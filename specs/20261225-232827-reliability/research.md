@@ -81,7 +81,10 @@ are on time. What this needs around it:
   low on driver buffers it adds one or copies the frame (`gstv4l2bufferpool.c`, 1.28,
   `resurrect_buffer` and `copy_threshold`); the portal already copies (`always-copy`).
 - **Stop**: Stop marks the end time, waits at most 100 ms for frames captured before it, fills the
-  slots up to that time, and only then ends the file.
+  slots up to that time, and only then ends the file. It ends sooner at a frame captured after Stop
+  or once the slot of Stop's own moment is filled. The app let every source go before the end of
+  stream, so no late frame could come: now the sound's taps go first, as before, then Stop, and the
+  video source is let go once the file is finished.
 - **Muxer**: nothing to change (T012, 2026-12-26). `mp4mux` waits for every track that has not ended
   and never gives up on a late one: `GstAggregator` uses a deadline only when the element gives
   `get_next_time`, and `gstqtmux.c` does not (read in GitHub's mirror of `main`; the log of 1.28.8

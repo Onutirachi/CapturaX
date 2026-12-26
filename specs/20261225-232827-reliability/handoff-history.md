@@ -11,6 +11,13 @@ Finished sessions, newest first. The current state is in [handoff.md](handoff.md
 
 Before that:
 
+- T015: each hub works out a tap's depth from its consumer and the open session's rate, also after a
+  reopen: `sources::file_tap_depth` (100 ms of frames, 2 to 32) for the recording,
+  `LIVE_TAP_DEPTH` (2) for the live. A screen counts twice its rate (`screens::feed_depth`), as it
+  may give that many frames; why, the portal's limit and the Linux camera's buffers: research R4.
+
+Before that:
+
 - T012, the gate, passed: `mp4mux` waits for late video and loses nothing, whatever latency the inputs
   declare (research R4). T014 (the added `min-latency`) is dropped as not needed.
 - The test, `a_file_keeps_everything_when_the_video_is_late`, is a unit test in

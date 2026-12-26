@@ -4,8 +4,8 @@
 
 ## State
 
-Phases 1 to 3 are done (T001 to T011), and T012, T013 and T015 of phase 4. Tests now: Windows 1527
-passed, Linux 1508, none failed; fmt, clippy (both systems) and the release build (Windows) are clean.
+Phases 1 to 3 are done (T001 to T011), and T012, T013, T015 and T016 of phase 4. Tests now: Windows 1532
+passed, Linux 1513, none failed; fmt, clippy (both systems) and the release build (Windows) are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -14,12 +14,11 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T015: each hub works out a tap's depth from its consumer and the open session's rate, also after a
-  reopen: `sources::file_tap_depth` (100 ms of frames, 2 to 32) for the recording,
-  `LIVE_TAP_DEPTH` (2) for the live. A screen counts twice its rate (`screens::feed_depth`), as it
-  may give that many frames; why, the portal's limit and the Linux camera's buffers: research R4.
-- Until T016, Stop loses up to about 100 ms at the end when the source is still or stalled: those
-  repeats wait for their deadline and `Recorder::stop` halts the feeder at once. Do not leave T016 out.
+- T016: Stop marks the end; the feeder ends the file by itself, at the first of: a frame captured
+  after Stop, the slot of Stop's moment sent, or 100 ms. It never blocks. A live does not wait.
+- The app let the video source go before the end of stream, so no late frame could come. Now
+  `Note::RecordingStopping` lets only the sound's taps go, then Stop; the source goes once the file is
+  finished (`RecordingReleasing`), so a device stays open for that moment more (research R4).
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -40,8 +39,9 @@ None. Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T016 (Stop waits for the frames on their way), then T017. For T017, frames held back by
-different times need more than `Time::Simulated`'s fixed delay: give each push its own arrival.
+T017 (SC-003's test), which ends phase 4. Frames held back by different times need more than
+`Time::Simulated`'s fixed delay: give each push its own arrival. A simulated Stop ends at the last frame
+pushed, without waiting.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

@@ -315,8 +315,11 @@ pub enum Note {
         consumer: crate::services::screens::Consumer,
         audio: Vec<(usize, inputs::logic::Tapped)>,
     },
-    /// The recording lets its sources go (recording): the end of stream, the recorder dropped or the
-    /// file removed waits for their release.
+    /// The recording stops (recording): its sound's taps go, and the end of stream waits for that. The
+    /// device or the screen stays until the file is finished, for its last frames still on their way.
+    RecordingStopping,
+    /// The recording lets its sources go (recording): the recorder dropped or the file removed waits
+    /// for their release.
     RecordingReleasing,
     /// A recording began, or ended (recording): what shows it outside the Record panel follows.
     RecordingChanged(bool),

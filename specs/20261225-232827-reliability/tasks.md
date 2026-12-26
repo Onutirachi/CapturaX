@@ -83,7 +83,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
   (`app/src/services/sources.rs`): 2 for the live, 100 ms of frames at the source's rate, 2 to 32, for
   a file; in `app/src/features/device_source/io.rs`, `app/src/features/screen_source/io.rs` and
   `io/sessions.rs`; kept when the hub reopens a session
-- [ ] T016 [US2] Stop in `crates/record/src/{feeder,pipeline}.rs`: marks the end time, waits at most
+- [x] T016 [US2] Stop in `crates/record/src/{feeder,pipeline}.rs`: marks the end time, waits at most
   100 ms for frames captured before it, fills the slots up to it, then ends the file; tests with a
   frame on its way and with one that never comes
 - [ ] T017 [US2] SC-003's test in `crates/record/tests/pipeline.rs` on simulated time: 60 s at 60 fps,

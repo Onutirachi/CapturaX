@@ -270,6 +270,11 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::ScreenSource(screen_source::Event::Feed(consumer)),
             Msg::Inputs(inputs::Event::Feed { consumer, audio }),
         ],
+        // The sound's taps push nothing after the end of stream; the video's frames still come.
+        Note::RecordingStopping => vec![
+            Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording)),
+            Msg::Recording(recording::Event::Released),
+        ],
         // The taps go first, then the device and the screen; the recording hears it is done.
         Note::RecordingReleasing => {
             let mut msgs = vec![Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording))];
@@ -934,6 +939,14 @@ mod tests {
 
     #[test]
     fn the_taps_go_before_the_sources_are_released_or_their_feeding_stops() {
+        // A recording that stops keeps its video source for the frames on their way.
+        assert!(matches!(
+            route(Note::RecordingStopping).as_slice(),
+            [
+                Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording)),
+                Msg::Recording(recording::Event::Released),
+            ]
+        ));
         assert!(matches!(
             route(Note::RecordingReleasing).as_slice(),
             [
