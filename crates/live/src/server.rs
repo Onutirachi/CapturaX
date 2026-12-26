@@ -49,6 +49,8 @@ const LATE_ANSWER: Duration = Duration::from_secs(2);
 const READ_SLICE: Duration = Duration::from_millis(100);
 /// How long one write may block (research R6).
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a stream's blocked write is tried again: only a viewer already behind waits for it.
+const WRITE_POLL: Duration = Duration::from_millis(10);
 /// How often the acceptor looks for a connection when none is waiting.
 const ACCEPT_POLL: Duration = Duration::from_millis(10);
 /// A refused connection is kept this long after its answer (or until the client closes) so the
@@ -480,6 +482,13 @@ impl Shared {
         first
     }
 
+    /// Closes connection `id` from another thread: its own sees the socket shut and ends.
+    fn close_connection(&self, id: u64) {
+        if let Some(stream) = self.lock_connections().open.get(&id) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
     /// Counts bytes written to a client.
     fn wrote(&self, bytes: usize) {
         self.bytes_out.fetch_add(bytes as u64, Ordering::Relaxed);
@@ -700,6 +709,8 @@ fn peer_open(mut stream: &TcpStream) -> bool {
 struct Watching<'a> {
     shared: &'a Shared,
     key: Key,
+    /// Its connection.
+    id: u64,
     feed: Option<Arc<Feed>>,
 }
 
@@ -708,7 +719,7 @@ impl Drop for Watching<'_> {
         if let Some(feed) = &self.feed {
             feed.close();
         }
-        lock(&self.shared.viewers).stream_closed(&self.key, Instant::now());
+        lock(&self.shared.viewers).stream_closed(&self.key, self.id, Instant::now());
         self.shared.report_viewers();
     }
 }
@@ -730,7 +741,7 @@ impl Drop for Following<'_> {
 /// The open connections and the per-client limits.
 #[derive(Default)]
 struct Connections {
-    /// A handle on each open connection, to close it at stop.
+    /// A handle on each open connection, to close it from another thread.
     open: HashMap<u64, TcpStream>,
     next_id: u64,
     limits: Limits,
@@ -1210,6 +1221,7 @@ fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<Tc
             let _ = stream.set_nodelay(true);
             Connection {
                 stream,
+                id,
                 client,
                 shared: &thread_shared,
                 buffer: Vec::new(),
@@ -1296,6 +1308,8 @@ enum Fill {
 /// One connection's thread.
 struct Connection<'a> {
     stream: TcpStream,
+    /// Its place in [`Connections::open`].
+    id: u64,
     client: Client,
     shared: &'a Shared,
     /// Bytes read and not yet used (a pipelined request's start).
@@ -1459,7 +1473,11 @@ impl Connection<'_> {
         if lock(&self.shared.runs).served().is_none() {
             return self.refuse(Status::Unavailable, &[]);
         }
-        let admitted = lock(&self.shared.viewers).admit(&key, Media::Stream, Instant::now());
+        let (admitted, extra) = {
+            let mut viewers = lock(&self.shared.viewers);
+            let admitted = viewers.admit(&key, Media::Stream(self.id), Instant::now());
+            (admitted, viewers.extra_stream(&key))
+        };
         match admitted {
             Admit::Ok => {}
             Admit::Full => return self.full(),
@@ -1468,8 +1486,12 @@ impl Connection<'_> {
         let mut watching = Watching {
             shared: self.shared,
             key,
+            id: self.id,
             feed: None,
         };
+        if let Some(oldest) = extra {
+            self.shared.close_connection(oldest);
+        }
         let start = {
             let mut runs = lock(&self.shared.runs);
             match runs.served() {
@@ -1508,7 +1530,8 @@ impl Connection<'_> {
             None,
             true,
         );
-        if !self.send(&text, &init) {
+        if self.stream.set_nonblocking(true).is_err() || !self.send_stream(text.as_bytes()) || !self.send_stream(&init)
+        {
             return false;
         }
         let feed = watching.feed.clone().expect("set with the start");
@@ -1522,7 +1545,7 @@ impl Connection<'_> {
                     None => break,
                 },
             };
-            if !self.send("", &chunk.bytes) {
+            if !self.send_stream(&chunk.bytes) {
                 break;
             }
             if !counted {
@@ -1638,6 +1661,32 @@ impl Connection<'_> {
             self.shared.wrote(head.len() + body.len());
         }
         written.is_ok()
+    }
+
+    /// [`Self::send`] for a stream, on a nonblocking socket: false also when nothing could be written
+    /// for `WRITE_TIMEOUT`. On Windows a socket shut by another thread does not wake a blocked write,
+    /// so this one never blocks and sees it at its next try.
+    fn send_stream(&mut self, mut bytes: &[u8]) -> bool {
+        let mut progress = Instant::now();
+        while !bytes.is_empty() {
+            match self.stream.write(bytes) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    self.shared.wrote(n);
+                    bytes = &bytes[n..];
+                    progress = Instant::now();
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if progress.elapsed() >= WRITE_TIMEOUT {
+                        return false;
+                    }
+                    thread::sleep(WRITE_POLL);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return false,
+            }
+        }
+        true
     }
 
     /// Reads the next request head and its body within `HEAD_TIMEOUT`. A connection that sends
@@ -2802,6 +2851,53 @@ mod tests {
         let (head, _) = read_stream(&mut other, 8);
         assert!(head.starts_with("HTTP/1.1 200 "));
         live.wait_for(ServerEvent::Viewers(2));
+        live.server.stop();
+    }
+
+    #[test]
+    fn a_third_stream_closes_the_oldest_even_blocked_on_a_write() {
+        let live = Live::start(Config::default());
+        let input = live.server.input();
+        input(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let key = live.key("");
+        let watch = || {
+            let mut stream = live.connect();
+            stream
+                .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+                .unwrap();
+            read_stream(&mut stream, 8);
+            stream
+        };
+        // It reads no more: chunks go in until its thread is stuck, nothing written for 300 ms.
+        let stalled = watch();
+        let (_, chunks) = stream_pieces();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let (mut written, mut since) = (0, Instant::now());
+        while since.elapsed() < Duration::from_millis(300) {
+            assert!(Instant::now() < deadline, "the stalled stream never blocked");
+            for chunk in &chunks {
+                input(&chunk.bytes);
+            }
+            thread::sleep(Duration::from_millis(5));
+            let now = live.server.stats().bytes_out;
+            if now != written {
+                (written, since) = (now, Instant::now());
+            }
+        }
+
+        let _second = watch();
+        let _third = watch();
+        // Well before the write's own 10 s limit, with nothing read from it.
+        let asked = Instant::now();
+        while live.server.shared.lock_connections().open.len() > 2 {
+            assert!(
+                asked.elapsed() < Duration::from_secs(2),
+                "the oldest stream is still open"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(stalled);
         live.server.stop();
     }
 

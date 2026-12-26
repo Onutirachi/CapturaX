@@ -2,6 +2,17 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T038: `Viewers::answers_late` is true with more than 20 wrong passwords in the last 60 s, from every
+  client; it keeps only the times of the last 21. The 21st wrong one is already late.
+- The password is checked first and only its answer waits, so parallel tries count at once. Every answer
+  waits, also the per-client `429`, the `503` and a live with no password; the wait holds no lock.
+- `Connection::hold` ends early, with no answer, when the client leaves or the server stops.
+- Three new tests; without the wait, with a lock held in it, or without its end they fail (FR-027).
+  The one part no test needs: without the stop check, stop still ends in 1 s, as it shuts the sockets.
+  The run against a real server is T041.
+
+Before that:
+
 - T037: `crates/live/src/clients.rs` holds `Client` (IPv4 address, or IPv6 /64) and `make_room`, used by
   the connection and request limits and by the wrong passwords. Both tables hold 4,096.
 - A full table drops the idle record unused the longest. Idle: nothing open; for wrong passwords, not in

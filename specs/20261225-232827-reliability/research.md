@@ -203,6 +203,13 @@ also after a later loss.
 | Kept places | the last 16 of 128 serve only requests with a valid key; others get `503` | the key is in the request (`k=`), so it can only be checked after connecting |
 | All 128 taken | the connection waiting the longest with no request in progress is closed for the new one | without it an accepted viewer could not present its key |
 
+**Closing a stalled stream** (T039, measured on Windows): shutting a socket from another thread does not
+wake a write blocked on it; the closed stream stayed open 9.7 s, until the write's 10 s limit. A shorter
+write limit was not used: a search result, not checked against Microsoft's own text, says a socket is
+in an unknown state after a send times out. `/live.mp4` writes without blocking instead, trying again
+every 10 ms while the viewer's buffer is full, with the same 10 s limit. This also lets Stop end a
+stalled stream.
+
 **Known limit**: the 2 s delay does not stop many parallel tries. With 112 places for requests without
 a key, an attacker with many networks gets at most about 56 tries a second. The per-client wait still
 applies to each network. Refusing instead would give that attacker a way to lock everyone out.

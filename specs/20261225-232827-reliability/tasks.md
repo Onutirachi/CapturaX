@@ -196,7 +196,7 @@ the running server, or on the pure limits where addresses are simulated. **Depen
 - [x] T038 [US4] Past 20 wrong passwords in the last minute from everyone, every answer to
   `POST /api/key` comes 2 s late, right or wrong, none refused, with no lock held (FR-020); tests of
   rules 3 and 4
-- [ ] T039 [US4] At most 2 `/live.mp4` per key in `crates/live/src/{viewers,server}.rs`; a third closes
+- [x] T039 [US4] At most 2 `/live.mp4` per key in `crates/live/src/{viewers,server}.rs`; a third closes
   the oldest (FR-021); test, and today's tab handover tests stay green
 - [ ] T040 [US4] Connections in `crates/live/src/server.rs` (FR-022): above 112 of 128 only a valid key
   is served (`503` for others); above 96 a request's head has 1 s instead of 5 s; at 128 the connection

@@ -597,6 +597,41 @@ fn a_second_key_past_a_limit_of_one_is_refused() {
 // --- The stream
 
 #[test]
+fn a_third_stream_of_a_key_closes_the_oldest() {
+    let (live, _feeder) = Live::serving(V4, Config::default());
+    let (key, other) = (live.key(""), live.key(""));
+    let mut bystander = live.watch(&other);
+    let mut first = live.watch(&key);
+    let mut second = live.watch(&key);
+    // Two of one key play together.
+    let mut some = vec![0u8; 64 * 1024];
+    first.read_exact(&mut some).unwrap();
+    second.read_exact(&mut some).unwrap();
+    live.wait_until("two viewers", Duration::from_secs(5), |l| l.server.stats().viewers == 2);
+
+    let mut third = live.watch(&key);
+    // What was already sent may still arrive, then the end.
+    let asked = Instant::now();
+    loop {
+        match first.read(&mut some) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => break,
+            Err(e) => panic!("the oldest stream is still open: {e}"),
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "the oldest stream still plays"
+        );
+    }
+    for stream in [&mut second, &mut third, &mut bystander] {
+        stream.read_exact(&mut some).unwrap();
+    }
+    assert_eq!(live.server.stats().viewers, 2);
+    live.server.stop();
+}
+
+#[test]
 fn a_stream_starts_with_the_init_segment_then_a_key_chunk() {
     let recorded = stream();
     for ip in [V4, V6] {

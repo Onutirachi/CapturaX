@@ -31,6 +31,9 @@ const HLS_IDLE: Duration = Duration::from_secs(4);
 const RESTART_HOLD: Duration = Duration::from_secs(10);
 /// The most keys kept; a key minted past it drops the idle key unused the longest.
 const MAX_KEYS: usize = 1024;
+/// The most `/live.mp4` connections of one key (contracts/server-limits.md): two, as one tab taking
+/// the live from another overlaps it for a moment.
+const MAX_STREAMS: usize = 2;
 
 /// A viewer key: 128 random bits as 22 characters of base64url without padding.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -71,8 +74,8 @@ pub enum Mint {
 /// What media a key asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Media {
-    /// `/live.mp4`: a place while the connection is open.
-    Stream,
+    /// `/live.mp4` on the connection with this id: a place while it is open.
+    Stream(u64),
     /// Any `/hls/…` request: a place for 4 s after it.
     Hls,
 }
@@ -90,8 +93,8 @@ pub enum Admit {
 /// What the server knows about one key.
 #[derive(Debug)]
 struct Viewer {
-    /// `/live.mp4` connections open with this key.
-    streams: u32,
+    /// The ids of the `/live.mp4` connections open with this key, oldest first.
+    streams: VecDeque<u64>,
     /// `/api/events` connections open with this key.
     events: u32,
     /// The last `/hls/…` request.
@@ -107,7 +110,7 @@ struct Viewer {
 impl Viewer {
     /// Media flows to it now, or will (a stream open, a recent HLS request).
     fn active(&self, now: Instant) -> bool {
-        self.streams > 0
+        !self.streams.is_empty()
             || self
                 .last_hls
                 .is_some_and(|t| now.saturating_duration_since(t) < HLS_IDLE)
@@ -206,7 +209,7 @@ impl Viewers {
         self.keys.insert(
             key.clone(),
             Viewer {
-                streams: 0,
+                streams: VecDeque::new(),
                 events: 0,
                 last_hls: None,
                 counted: false,
@@ -233,8 +236,9 @@ impl Viewers {
         self.keys.contains_key(key)
     }
 
-    /// A media request with `key`. `Ok` takes a place: for a [`Media::Stream`], call
-    /// [`Self::stream_closed`] when its connection ends, whatever happened.
+    /// A media request with `key`. `Ok` takes a place: for a [`Media::Stream`], close
+    /// the connection [`Self::extra_stream`] gives, and call [`Self::stream_closed`] when its own ends,
+    /// whatever happened.
     pub fn admit(&mut self, key: &Key, media: Media, now: Instant) -> Admit {
         let Some(viewer) = self.keys.get(key) else {
             return Admit::Unknown;
@@ -247,12 +251,22 @@ impl Viewers {
         }
         let viewer = self.keys.get_mut(key).expect("checked above");
         match media {
-            Media::Stream => viewer.streams += 1,
+            Media::Stream(id) => viewer.streams.push_back(id),
             Media::Hls => viewer.last_hls = Some(now),
         }
         viewer.held_until = None;
         viewer.last_used = now;
         Admit::Ok
+    }
+
+    /// The oldest `/live.mp4` connection of `key` when it has more than two, to be closed: it no
+    /// longer counts (reliability FR-021).
+    pub fn extra_stream(&mut self, key: &Key) -> Option<u64> {
+        let viewer = self.keys.get_mut(key)?;
+        if viewer.streams.len() <= MAX_STREAMS {
+            return None;
+        }
+        viewer.streams.pop_front()
     }
 
     /// A chunk (or an HLS segment) was written to `key`: it is counted from now.
@@ -262,10 +276,10 @@ impl Viewers {
         }
     }
 
-    /// A `/live.mp4` connection admitted with `key` ended.
-    pub fn stream_closed(&mut self, key: &Key, now: Instant) {
+    /// The `/live.mp4` connection `id` admitted with `key` ended.
+    pub fn stream_closed(&mut self, key: &Key, id: u64, now: Instant) {
         if let Some(viewer) = self.keys.get_mut(key) {
-            viewer.streams = viewer.streams.saturating_sub(1);
+            viewer.streams.retain(|s| *s != id);
             drop_stopped(viewer, now);
         }
     }
@@ -420,7 +434,7 @@ mod tests {
     /// A viewer watching through `/live.mp4`.
     fn watcher(v: &mut Viewers, now: Instant) -> Key {
         let k = key(v, now);
-        assert_eq!(v.admit(&k, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.admit(&k, Media::Stream(1), now), Admit::Ok);
         v.media_written(&k);
         k
     }
@@ -629,11 +643,11 @@ mod tests {
         let k = key(&mut v, now);
         let forged = Key::from_request("AAAAAAAAAAAAAAAAAAAAAA");
         assert!(!v.is_valid(&forged));
-        assert_eq!(v.admit(&forged, Media::Stream, now), Admit::Unknown);
+        assert_eq!(v.admit(&forged, Media::Stream(1), now), Admit::Unknown);
         assert_eq!(v.admit(&Key::from_request(""), Media::Hls, now), Admit::Unknown);
         v.revoke_all();
         assert!(!v.is_valid(&k));
-        assert_eq!(v.admit(&k, Media::Stream, now), Admit::Unknown);
+        assert_eq!(v.admit(&k, Media::Stream(1), now), Admit::Unknown);
         assert_eq!(v.count(), 0);
     }
 
@@ -656,13 +670,13 @@ mod tests {
         let mut v = Viewers::new("", 0);
         let k = key(&mut v, now);
         assert_eq!(v.count(), 0, "a key alone is no viewer");
-        assert_eq!(v.admit(&k, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.admit(&k, Media::Stream(1), now), Admit::Ok);
         assert_eq!(v.count(), 0, "not before a chunk");
         v.media_written(&k);
         assert_eq!(v.count(), 1);
         v.tick(now + secs(60));
         assert_eq!(v.count(), 1, "an open stream stays counted");
-        v.stream_closed(&k, now + secs(60));
+        v.stream_closed(&k, 1, now + secs(60));
         assert_eq!(v.count(), 0);
         assert!(v.is_valid(&k), "the key lives on");
     }
@@ -676,17 +690,17 @@ mod tests {
         // Events alone make no viewer and take no place.
         v.events_opened(&k);
         assert_eq!(v.count(), 0);
-        assert_eq!(v.admit(&other, Media::Stream, now), Admit::Ok);
-        v.stream_closed(&other, now);
+        assert_eq!(v.admit(&other, Media::Stream(1), now), Admit::Ok);
+        v.stream_closed(&other, 1, now);
 
-        assert_eq!(v.admit(&k, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.admit(&k, Media::Stream(1), now), Admit::Ok);
         v.media_written(&k);
-        v.stream_closed(&k, now);
+        v.stream_closed(&k, 1, now);
         v.tick(now + secs(3600));
         assert_eq!(v.count(), 1, "stopped in the background");
-        assert_eq!(v.admit(&other, Media::Stream, now + secs(3600)), Admit::Full);
-        assert_eq!(v.admit(&k, Media::Stream, now + secs(3600)), Admit::Ok);
-        v.stream_closed(&k, now + secs(3601));
+        assert_eq!(v.admit(&other, Media::Stream(1), now + secs(3600)), Admit::Full);
+        assert_eq!(v.admit(&k, Media::Stream(1), now + secs(3600)), Admit::Ok);
+        v.stream_closed(&k, 1, now + secs(3601));
 
         // An Apply meanwhile.
         v.restart(now + secs(3602));
@@ -694,7 +708,7 @@ mod tests {
         assert_eq!(v.count(), 1);
         v.events_closed(&k, now + secs(3700));
         assert_eq!(v.count(), 0);
-        assert_eq!(v.admit(&other, Media::Stream, now + secs(3700)), Admit::Ok);
+        assert_eq!(v.admit(&other, Media::Stream(1), now + secs(3700)), Admit::Ok);
     }
 
     #[test]
@@ -705,7 +719,7 @@ mod tests {
         v.events_opened(&k);
         v.events_closed(&k, now);
         assert_eq!(v.count(), 1);
-        v.stream_closed(&k, now);
+        v.stream_closed(&k, 1, now);
         assert_eq!(v.count(), 0);
     }
 
@@ -714,15 +728,37 @@ mod tests {
         let now = Instant::now();
         let mut v = Viewers::new("", 0);
         let k = watcher(&mut v, now);
-        assert_eq!(v.admit(&k, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.admit(&k, Media::Stream(2), now), Admit::Ok);
+        assert_eq!(v.extra_stream(&k), None);
         v.media_written(&k);
         assert_eq!(v.count(), 1);
-        v.stream_closed(&k, now);
+        v.stream_closed(&k, 1, now);
         assert_eq!(v.count(), 1);
-        v.stream_closed(&k, now);
+        v.stream_closed(&k, 1, now); // an extra close changes nothing
+        assert_eq!(v.count(), 1);
+        v.stream_closed(&k, 2, now);
         assert_eq!(v.count(), 0);
-        v.stream_closed(&k, now); // an extra close changes nothing
-        assert_eq!(v.count(), 0);
+    }
+
+    #[test]
+    fn a_third_stream_of_a_key_closes_its_oldest() {
+        let now = Instant::now();
+        let mut v = Viewers::new("", 0);
+        let (k, other) = (watcher(&mut v, now), watcher(&mut v, now));
+        assert_eq!(v.admit(&k, Media::Stream(2), now), Admit::Ok);
+        assert_eq!(v.admit(&k, Media::Stream(3), now), Admit::Ok);
+        assert_eq!(v.extra_stream(&other), None, "each key has its own two");
+        assert_eq!(v.extra_stream(&k), Some(1));
+        assert_eq!(v.extra_stream(&k), None);
+        v.stream_closed(&k, 1, now);
+        // The two left still count, and the next one closes the oldest of them.
+        assert_eq!(v.count(), 2);
+        assert_eq!(v.admit(&k, Media::Stream(4), now), Admit::Ok);
+        assert_eq!(v.extra_stream(&k), Some(2));
+        // One that ended by itself leaves its room.
+        v.stream_closed(&k, 3, now);
+        assert_eq!(v.admit(&k, Media::Stream(5), now), Admit::Ok);
+        assert_eq!(v.extra_stream(&k), None);
     }
 
     #[test]
@@ -749,16 +785,16 @@ mod tests {
         let a = watcher(&mut v, now);
         let _b = watcher(&mut v, now);
         let c = key(&mut v, now);
-        assert_eq!(v.admit(&c, Media::Stream, now), Admit::Full);
+        assert_eq!(v.admit(&c, Media::Stream(1), now), Admit::Full);
         assert_eq!(v.admit(&c, Media::Hls, now), Admit::Full);
         assert_eq!(
-            v.admit(&a, Media::Stream, now),
+            v.admit(&a, Media::Stream(1), now),
             Admit::Ok,
             "a counted viewer is not refused"
         );
-        v.stream_closed(&a, now);
-        v.stream_closed(&a, now);
-        assert_eq!(v.admit(&c, Media::Stream, now), Admit::Ok);
+        v.stream_closed(&a, 1, now);
+        v.stream_closed(&a, 1, now);
+        assert_eq!(v.admit(&c, Media::Stream(1), now), Admit::Ok);
         v.media_written(&c);
         assert_eq!(v.count(), 2);
     }
@@ -769,10 +805,10 @@ mod tests {
         let mut v = Viewers::new("", 1);
         let a = key(&mut v, now);
         let b = key(&mut v, now);
-        assert_eq!(v.admit(&a, Media::Stream, now), Admit::Ok);
-        assert_eq!(v.admit(&b, Media::Stream, now), Admit::Full);
-        v.stream_closed(&a, now); // gone before any chunk
-        assert_eq!(v.admit(&b, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.admit(&a, Media::Stream(1), now), Admit::Ok);
+        assert_eq!(v.admit(&b, Media::Stream(1), now), Admit::Full);
+        v.stream_closed(&a, 1, now); // gone before any chunk
+        assert_eq!(v.admit(&b, Media::Stream(1), now), Admit::Ok);
     }
 
     #[test]
@@ -786,9 +822,9 @@ mod tests {
         v.set_limit(10);
         assert_eq!(v.count(), 100, "viewers over a lowered limit stay");
         let k = key(&mut v, now);
-        assert_eq!(v.admit(&k, Media::Stream, now), Admit::Full);
+        assert_eq!(v.admit(&k, Media::Stream(1), now), Admit::Full);
         v.set_limit(0);
-        assert_eq!(v.admit(&k, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.admit(&k, Media::Stream(1), now), Admit::Ok);
     }
 
     #[test]
@@ -798,18 +834,18 @@ mod tests {
         let a = watcher(&mut v, start);
         let b = key(&mut v, start);
         v.restart(start);
-        v.stream_closed(&a, start); // the restart closes the media connections
+        v.stream_closed(&a, 1, start); // the restart closes the media connections
         assert_eq!(v.count(), 1, "still counted while it reconnects");
         assert_eq!(
-            v.admit(&b, Media::Stream, start + secs(5)),
+            v.admit(&b, Media::Stream(1), start + secs(5)),
             Admit::Full,
             "the place is kept"
         );
-        assert_eq!(v.admit(&a, Media::Stream, start + secs(9)), Admit::Ok);
+        assert_eq!(v.admit(&a, Media::Stream(1), start + secs(9)), Admit::Ok);
         v.media_written(&a);
         v.tick(start + secs(30));
         assert_eq!(v.count(), 1, "back to a plain open stream");
-        assert_eq!(v.admit(&b, Media::Stream, start + secs(30)), Admit::Full);
+        assert_eq!(v.admit(&b, Media::Stream(1), start + secs(30)), Admit::Full);
     }
 
     #[test]
@@ -819,14 +855,14 @@ mod tests {
         let a = watcher(&mut v, start);
         let b = key(&mut v, start);
         v.restart(start);
-        v.stream_closed(&a, start);
+        v.stream_closed(&a, 1, start);
         v.tick(start + Duration::from_millis(9_999));
         assert_eq!(v.count(), 1);
         v.tick(start + secs(10));
         assert_eq!(v.count(), 0);
-        assert_eq!(v.admit(&b, Media::Stream, start + secs(10)), Admit::Ok);
+        assert_eq!(v.admit(&b, Media::Stream(1), start + secs(10)), Admit::Ok);
         assert_eq!(
-            v.admit(&a, Media::Stream, start + secs(10)),
+            v.admit(&a, Media::Stream(1), start + secs(10)),
             Admit::Full,
             "too late: b took it"
         );
@@ -877,8 +913,8 @@ mod tests {
         let idle = key(&mut v, start);
         let other = key(&mut v, start);
         v.restart(start);
-        assert_eq!(v.admit(&other, Media::Stream, start), Admit::Ok);
-        assert_eq!(v.admit(&idle, Media::Stream, start), Admit::Full);
+        assert_eq!(v.admit(&other, Media::Stream(1), start), Admit::Ok);
+        assert_eq!(v.admit(&idle, Media::Stream(1), start), Admit::Full);
     }
 
     #[test]
@@ -894,11 +930,11 @@ mod tests {
         assert_eq!(v.mint_or_keep("nope", Some(key.clone()), A, now), Mint::Wrong);
 
         // Two tabs: one viewer, one place, through the hand-over.
-        assert_eq!(v.admit(&key, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.admit(&key, Media::Stream(1), now), Admit::Ok);
         v.media_written(&key);
-        assert_eq!(v.admit(&key, Media::Stream, now), Admit::Ok);
+        assert_eq!(v.admit(&key, Media::Stream(2), now), Admit::Ok);
         assert_eq!(v.count(), 1);
-        v.stream_closed(&key, now);
+        v.stream_closed(&key, 1, now);
         assert_eq!(v.count(), 1);
 
         v.set_password("new");
