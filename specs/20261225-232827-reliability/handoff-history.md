@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T028: an exclusive output writes only when the device asks; 20 waits of 100 ms in a row without it
+  are `Reset` (`Gone` when the endpoint left). A lost device is still told within 100 ms.
+- The first period is now filled with silence before the start, as Microsoft's sample does
+  (research R3): without it a device could wait for a write that never comes.
+- Proven by unit tests, and opened on one real output (Open checks); no real stall was provoked.
+
+Before that:
+
 - T027: `AudioError::Reset` (Windows): a running stream whose device is invalidated, whose service
   stopped or whose resources were invalidated, while the endpoint stays. An open still gives `InUse`.
 - An endpoint state Windows cannot say counts as staying: `Gone` waits for a device event that may

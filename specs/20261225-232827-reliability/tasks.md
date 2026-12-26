@@ -140,7 +140,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 - [x] T028 [US1] Exclusive output in `crates/platform/src/windows/audio/stream.rs`: `Event::wait` says
   whether the device asked for sound; nothing is written when it did not, and 2 s of that is `Reset`
   (FR-017); tests of the decision
-- [ ] T029 [US1] `Reconnecting(name)` in `app/src/features/preview_audio/logic/controller.rs`: one
+- [x] T029 [US1] `Reconnecting(name)` in `app/src/features/preview_audio/logic/controller.rs`: one
   `Backoff` per side with `ReopenInput` and `ReopenOutput`, neither side waiting for the other; same
   device, same chosen mode; in use → **Device in use**; 60 s → failed, or the default output for a
   chosen one, as today; with both waiting the card names the input (FR-004, FR-005);

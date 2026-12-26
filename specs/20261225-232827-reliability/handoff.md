@@ -5,7 +5,7 @@
 ## State
 
 Phases 1 to 5 are done (T001 to T026; T014 was dropped): a lost video device comes back by itself.
-Phase 6 (Windows audio) has T027 and T028. Tests now: Windows 1587 passed, Linux 1561, none failed; fmt, clippy (both systems) and the Windows
+Phase 6 (Windows audio) has T027 to T029. Tests now: Windows 1599 passed, Linux 1572, none failed; fmt, clippy (both systems) and the Windows
 release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
@@ -15,11 +15,14 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T028: an exclusive output writes only when the device asks; 20 waits of 100 ms in a row without it
-  are `Reset` (`Gone` when the endpoint left). A lost device is still told within 100 ms.
-- The first period is now filled with silence before the start, as Microsoft's sample does
-  (research R3): without it a device could wait for a write that never comes.
-- Proven by unit tests, and opened on one real output (Open checks); no real stall was provoked.
+- T029: a preview side that is `Reset` shows Reconnecting and is tried at 1, 3, 8, 13 s... on the same
+  device and in its mode, each side with its own times. In use ends the tries; after 60 s the input or
+  the default output fails, and a chosen output gives way to the default. `Removed` ends them at once.
+- The doubt about the service restart: a reopen told "invalidated" by a device that stays is now
+  `Reset`, a try that failed, so it does not end the tries (research R3). A first open still gives `InUse`.
+- `ui.rs` had to name the new state to compile, so the tag, the card and **Try again** of T031 are
+  written, with T024's texts (pt-BR too). Nobody has seen them on screen yet.
+- Proven by unit tests with simulated time only: no real service restart or sample rate change was run.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -54,8 +57,10 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T029 to T031. For T029: while the audio service restarts, an open can also get "invalidated" from an
-active endpoint, which reads as `InUse`; check that it does not end the tries too early.
+T030: `InputHub` (`app/src/features/inputs/logic/hub.rs`) uses `Backoff` with no limit in place of
+`RETRY`. A record must outlive the capture's reopening until its samples come (each try is a new
+capture), or every failed try would start again at 1 s. Then T031: only the look of the tag and card is
+left to check.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

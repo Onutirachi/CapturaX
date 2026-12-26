@@ -206,12 +206,16 @@ fn run(side: Side, first: Open, requests: &Receiver<Open>, shared: &Shared) {
         let _com = Com::init();
         let _pro_audio = ProAudio::register();
         let mut next = Some(first);
+        // The endpoint whose stream was cut off, until a stream opens again.
+        let mut cut: Option<Option<String>> = None;
         while let Some(open) = next.take() {
             if shared.stopped() {
                 break;
             }
-            next = match Stream::open(side, &open, shared) {
+            let again = cut.as_ref() == Some(&open.device);
+            next = match Stream::open(side, &open, shared, again) {
                 Ok(stream) => {
+                    cut = None;
                     shared.rate(side).store(stream.format.rate, Ordering::Release);
                     stream.report(shared);
                     let end = stream.run(requests, shared);
@@ -221,6 +225,9 @@ fn run(side: Side, first: Open, requests: &Receiver<Open>, shared: &Shared) {
                         Next::Reopen(open) => Some(open),
                         Next::Stop => None,
                         Next::Failed(error) => {
+                            if error == AudioError::Reset {
+                                cut = Some(open.device);
+                            }
                             shared.error(side, error);
                             idle(requests, shared)
                         }
@@ -634,10 +641,11 @@ fn state(device: &IMMDevice) -> Option<DEVICE_STATE> {
 }
 
 /// The error of an open: `Gone` from an endpoint that is still active is `InUse`, as another app
-/// holds the device in exclusive mode.
-fn refused(error: AudioError, state: Option<DEVICE_STATE>) -> AudioError {
+/// holds the device in exclusive mode. `again`: the endpoint's stream was cut off and has not
+/// opened since; there it is a `Reset`, the device not usable yet (reliability research R3).
+fn refused(error: AudioError, state: Option<DEVICE_STATE>, again: bool) -> AudioError {
     if error == AudioError::Gone && state == Some(DEVICE_STATE_ACTIVE) {
-        AudioError::InUse
+        if again { AudioError::Reset } else { AudioError::InUse }
     } else {
         error
     }
@@ -680,9 +688,9 @@ struct Stream {
 }
 
 impl Stream {
-    fn open(side: Side, open: &Open, shared: &Shared) -> Result<Self, AudioError> {
+    fn open(side: Side, open: &Open, shared: &Shared, again: bool) -> Result<Self, AudioError> {
         let device = device(side, open.device.as_deref())?;
-        Self::start(side, open, shared, device.clone()).map_err(|e| refused(e, state(&device)))
+        Self::start(side, open, shared, device.clone()).map_err(|e| refused(e, state(&device), again))
     }
 
     fn start(side: Side, open: &Open, shared: &Shared, device: IMMDevice) -> Result<Self, AudioError> {
@@ -992,11 +1000,11 @@ mod tests {
     }
 
     #[test]
-    fn an_open_is_never_reset() {
+    fn a_first_open_is_never_reset() {
         for side in [Side::Input, Side::Output] {
             for exclusive in [false, true] {
                 for state in LEFT.map(Some).into_iter().chain([Some(DEVICE_STATE_ACTIVE), None]) {
-                    let open = |code| refused(error(side, exclusive, &windows::core::Error::from(code)), state);
+                    let open = |code| refused(error(side, exclusive, &windows::core::Error::from(code)), state, false);
                     for code in CUTS {
                         assert_ne!(open(code), AudioError::Reset, "{code:?} {state:?}");
                     }
@@ -1009,6 +1017,23 @@ mod tests {
                     assert_eq!(open(AUDCLNT_E_DEVICE_IN_USE), AudioError::InUse, "{state:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_reopen_after_a_cut_tells_not_ready_from_in_use() {
+        let reopen = |code: HRESULT, state| {
+            refused(
+                error(Side::Output, false, &windows::core::Error::from(code)),
+                state,
+                true,
+            )
+        };
+        let active = Some(DEVICE_STATE_ACTIVE);
+        assert_eq!(reopen(AUDCLNT_E_DEVICE_INVALIDATED, active), AudioError::Reset);
+        assert_eq!(reopen(AUDCLNT_E_DEVICE_IN_USE, active), AudioError::InUse);
+        for state in LEFT {
+            assert_eq!(reopen(AUDCLNT_E_DEVICE_INVALIDATED, Some(state)), AudioError::Gone);
         }
     }
 

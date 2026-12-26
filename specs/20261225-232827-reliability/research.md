@@ -55,6 +55,10 @@ use**. **Decision**:
   open refused because the device is in use.
 - Another app taking the device for itself first looks like a reset; the first try, 1 s later, gets
   the "in use" answer and shows **Device in use** (US1 scenario 5).
+- While the audio service restarts, a reopen can be told "invalidated" by an endpoint that is still
+  active. That is not another app: one that holds the device gives `AUDCLNT_E_DEVICE_IN_USE` (measured,
+  preview audio research R7). So a reopen of the endpoint whose stream was cut gives `Reset` for it, a
+  try that failed, and the tries go on. A first open keeps `InUse` for it, as today (FR-005).
 - Input and output reopen each on their own, with the existing `ReopenInput` and `ReopenOutput`, so an
   audio service restart brings both back without one waiting for the other.
 - After 60 s the audio shows its failed state; a chosen output then falls back to the default, as

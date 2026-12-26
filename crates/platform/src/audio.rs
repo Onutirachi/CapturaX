@@ -133,7 +133,8 @@ pub enum AudioError {
     /// Another app holds the device in exclusive mode (Windows).
     InUse,
     /// A stream that was running was cut off while its device stayed (Windows: the audio service
-    /// restarted, the device's format changed, another app took the device). Never from an open.
+    /// restarted, the device's format changed, another app took the device), or a reopen after
+    /// that found it still cut off. Never from a first open.
     Reset,
     /// The system's microphone privacy switch refuses the input (Windows).
     Blocked,

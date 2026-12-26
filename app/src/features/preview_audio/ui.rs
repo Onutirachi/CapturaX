@@ -127,7 +127,11 @@ fn audio_notice_tone(notice: &super::logic::Notice) -> &'static str {
     use super::logic::Notice;
     match notice {
         Notice::NoPair => "",
-        Notice::Disconnected(_) | Notice::InUse(_) | Notice::Held(_) | Notice::Fallback(_) => "warn",
+        Notice::Disconnected(_)
+        | Notice::Reconnecting(_)
+        | Notice::InUse(_)
+        | Notice::Held(_)
+        | Notice::Fallback(_) => "warn",
         Notice::Blocked | Notice::Failed(_) => "bad",
     }
 }
@@ -138,8 +142,11 @@ fn audio_notice_name(notice: &super::logic::Notice, texts: &Texts) -> slint::Sha
     use super::logic::Notice;
     match notice {
         Notice::NoPair | Notice::Blocked => Default::default(),
-        Notice::Failed(name) if name.is_empty() => texts.get_audio_system_default_unnamed(),
+        Notice::Failed(name) | Notice::Reconnecting(name) if name.is_empty() => {
+            texts.get_audio_system_default_unnamed()
+        }
         Notice::Disconnected(name)
+        | Notice::Reconnecting(name)
         | Notice::InUse(name)
         | Notice::Held(name)
         | Notice::Failed(name)
@@ -155,7 +162,7 @@ fn audio_notice_detail(notice: &super::logic::Notice, texts: &Texts) -> slint::S
         Notice::Disconnected(_) => texts.get_preview_disconnected_detail(),
         Notice::Blocked => texts.get_preview_blocked_detail(),
         Notice::InUse(_) => texts.get_audio_exclusive_unavailable(),
-        Notice::Held(_) | Notice::Failed(_) => Default::default(),
+        Notice::Reconnecting(_) | Notice::Held(_) | Notice::Failed(_) => Default::default(),
         Notice::Fallback(_) => texts.get_audio_using_default(),
     }
 }
@@ -167,6 +174,7 @@ fn audio_tag(tag: Option<super::logic::StateTag>, texts: &Texts) -> (slint::Shar
     match tag {
         None => (Default::default(), ""),
         Some(StateTag::Disconnected) => (texts.get_audio_tag_disconnected(), "warn"),
+        Some(StateTag::Reconnecting) => (texts.get_reconnecting(), "warn"),
         Some(StateTag::InUse) => (texts.get_preview_in_use(), "warn"),
         Some(StateTag::Blocked) => (texts.get_audio_tag_blocked(), "bad"),
         Some(StateTag::Failed) => (texts.get_audio_tag_failed(), "bad"),
@@ -202,6 +210,7 @@ fn audio_label(label: &super::logic::Label, texts: &Texts) -> slint::SharedStrin
             match notice {
                 Notice::NoPair => texts.get_audio_no_pair(),
                 Notice::Disconnected(_) | Notice::Fallback(_) => texts.get_audio_device_disconnected(),
+                Notice::Reconnecting(_) => texts.get_reconnecting(),
                 Notice::Blocked => texts.get_preview_blocked(),
                 Notice::InUse(_) | Notice::Held(_) => texts.get_audio_device_in_use(),
                 Notice::Failed(_) => texts.get_audio_cannot_open(),
