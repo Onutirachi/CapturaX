@@ -203,6 +203,12 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::PreviewSessionEvent { session, event } => vec![Msg::Preview(preview::Event::Session { session, event })],
         Note::DeviceSignalLost(device) => vec![Msg::DeviceSource(device_source::Event::RetrySignal(device))],
         Note::DeviceRemoved(device) => vec![Msg::DeviceSource(device_source::Event::Removed(device))],
+        // The preview first: what it opened is no longer lost, so the device never opens twice.
+        Note::TryDevice(device) => vec![
+            Msg::Preview(preview::Event::TryDevice(device.clone())),
+            Msg::DeviceSource(device_source::Event::Reopen(device)),
+        ],
+        Note::TryDeviceAgain(device) => vec![Msg::DeviceSource(device_source::Event::TryAgain(device))],
         Note::HeldScreenChanged(Consumer::Recording, change) => {
             vec![Msg::Recording(recording::Event::HeldScreen(change))]
         }
@@ -757,6 +763,17 @@ mod tests {
         assert!(matches!(
             route(Note::DeviceRemoved("v4l2:1".into())).as_slice(),
             [Msg::DeviceSource(device_source::Event::Removed(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::TryDevice("v4l2:1".into())).as_slice(),
+            [
+                Msg::Preview(preview::Event::TryDevice(previewed)),
+                Msg::DeviceSource(device_source::Event::Reopen(id))
+            ] if previewed == "v4l2:1" && id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::TryDeviceAgain("v4l2:1".into())).as_slice(),
+            [Msg::DeviceSource(device_source::Event::TryAgain(id))] if id == "v4l2:1"
         ));
     }
 
@@ -1682,6 +1699,137 @@ mod tests {
             "{:?}",
             run.log
         );
+    }
+
+    /// What a try asked of the hub, in order.
+    #[derive(Debug, PartialEq)]
+    enum Asked {
+        PreviewOpens(String),
+        Reopen(String),
+    }
+
+    /// The real router with the preview's and the device source's real logic; their executors only
+    /// record what they would ask the hub to open.
+    struct TryRun {
+        preview: preview::Preview,
+        source: device_source::DeviceSource,
+        asked: Vec<Asked>,
+    }
+
+    impl Features for TryRun {
+        type Msg = Msg;
+
+        fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
+            matches!(msg, Msg::Tick | Msg::Quit).then(Vec::new)
+        }
+
+        fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+            let asked = &mut self.asked;
+            match msg {
+                Msg::Preview(event) => {
+                    let input = preview::Input {
+                        event,
+                        camera: capture::Access::Allowed,
+                    };
+                    let outs = self.preview.handle(input, ctx);
+                    turn.perform(
+                        outs,
+                        |command| {
+                            if let preview::logic::Command::Open { device, .. } = command {
+                                asked.push(Asked::PreviewOpens(device.id));
+                            }
+                            Vec::new()
+                        },
+                        Msg::Preview,
+                    );
+                }
+                Msg::DeviceSource(event) => turn.step(
+                    &mut self.source,
+                    event,
+                    ctx,
+                    |command| {
+                        if let device_source::logic::Command::Reopen(device) = command {
+                            asked.push(Asked::Reopen(device));
+                        }
+                        Vec::new()
+                    },
+                    Msg::DeviceSource,
+                ),
+                _ => {}
+            }
+        }
+
+        fn publish(&self, facts: &mut Facts) {
+            self.preview.publish(facts);
+            self.source.publish(facts);
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            self.source.next_wake()
+        }
+
+        fn quit_ready(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_try_reaches_the_preview_then_the_hub_through_the_device_source() {
+        // Reliability contracts/reconnection.md "Order of one try", from the timer and from
+        // **Try again**.
+        let card = || "card".to_string();
+        for (ago, start) in [
+            (2, device_source::Event::Tick),
+            (0, device_source::Event::TryAgain(card())),
+        ] {
+            for hidden in [false, true] {
+                let store = store();
+                let mut router = Router::new(route);
+                let mut run = TryRun {
+                    preview: preview::Preview::new(false, Instant::now()),
+                    source: device_source::DeviceSource::default(),
+                    asked: Vec::new(),
+                };
+                for msg in [
+                    Msg::Preview(preview::Event::Started),
+                    Msg::Preview(preview::Event::Monitor(capture::MonitorEvent::Listed(vec![
+                        self::card(),
+                    ]))),
+                    Msg::DeviceSource(device_source::Event::Held {
+                        consumer: Consumer::Recording,
+                        id: card(),
+                        playing: Some(playing_1080p60()),
+                    }),
+                    Msg::DeviceSource(device_source::Event::Session {
+                        device: Some(card()),
+                        event: capture::SessionEvent::Error(capture::Failure {
+                            error: capture::DeviceError::Failed("read".into()),
+                            at: Instant::now() - std::time::Duration::from_secs(ago),
+                            played: true,
+                        }),
+                        playing: None,
+                        recording: true,
+                        preview: Some(1),
+                    }),
+                ] {
+                    router.queue(msg);
+                }
+                if hidden {
+                    router.queue(Msg::Preview(preview::Event::Toggled));
+                }
+                router.drain(&mut run, &store);
+                run.asked.clear();
+
+                router.queue(Msg::DeviceSource(start.clone()));
+                router.drain(&mut run, &store);
+                // A hidden preview opens nothing; the recording's device is still tried.
+                let mut expected = vec![Asked::PreviewOpens(card()), Asked::Reopen(card())];
+                if hidden {
+                    expected.remove(0);
+                }
+                assert_eq!(run.asked, expected, "{start:?}, hidden: {hidden}");
+            }
+        }
     }
 
     #[test]

@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T021: `device_source` keeps one `Reconnection` per device; its tick gives `Command::Reopen`, which
+  asks `Hub::reopen_lost`. The try ends with the session's events, or with `NotReopened` when the hub
+  has no session of the device. `Note::DeviceRemoved`, told by the preview, ends the record.
+- Each new test was run once with its rule broken and failed.
+- No signal and Blocked during the tries were not in the data model: now they are.
+
+Before that:
+
 - T020: `Hub::reopen_lost` (`app/src/services/sources.rs`) is the try's last step: it opens a device
   only while `Hub::is_lost`, with all its taps. One lost to No signal is left to `retry_signal`, which
   the router already asks for after each such error, so the two never answer for the same loss.

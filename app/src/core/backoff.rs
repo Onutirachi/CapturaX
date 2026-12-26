@@ -71,10 +71,6 @@ impl Backoff {
 
     /// **Try again**: starts a try at `now`, whenever the next one is due. False, with nothing
     /// changed, while a try is on its way or once the tries stopped.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used first by the preview's Try again (T022)")
-    )]
     pub fn try_again(&mut self, now: Instant) -> bool {
         !self.trying && !self.gave_up(now) && self.start(now)
     }

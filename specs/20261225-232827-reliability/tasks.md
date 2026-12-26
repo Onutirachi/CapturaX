@@ -108,7 +108,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
   `next_wake` and their end as in data-model "Reconnection"; the open in `io.rs`; one log line for the
   start, each try and the end; tests of rules 1 and 3 to 6 in `logic/tests.rs`
   (FR-003, FR-005)
-- [ ] T022 [US1] The order of one try in `app/src/core/route.rs`: preview first, then `device_source`,
+- [x] T022 [US1] The order of one try in `app/src/core/route.rs`: preview first, then `device_source`,
   and the preview's **Try again** while reconnecting as its own event; tests beside today's signal
   retry ones
 - [ ] T023 [US1] `Reconnecting(device)` in `app/src/features/preview/logic/machine.rs`, entered only

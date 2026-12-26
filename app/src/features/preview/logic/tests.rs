@@ -435,6 +435,18 @@ fn try_again_and_a_notice_s_open_reach_the_machine() {
 }
 
 #[test]
+fn a_try_of_the_failed_device_opens_it() {
+    let mut run = Run::listed(vec![card(), webcam()]);
+    run.handle(Event::Session {
+        session: 1,
+        event: SessionEvent::Error(Failure::now(DeviceError::Failed("read".into()), true)),
+    });
+    assert_eq!(opened_device(&run.handle(Event::TryDevice("cam".into()))), None);
+    let outs = run.handle(Event::TryDevice("card".into()));
+    assert_eq!(opened_device(&outs).map(|o| o.0).as_deref(), Some("card"));
+}
+
+#[test]
 fn the_recording_and_the_live_lock_the_toolbar_s_device() {
     let mut run = Run::listed(vec![card()]);
     let toolbar = |outs: &Outs| {

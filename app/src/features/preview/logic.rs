@@ -73,6 +73,9 @@ pub enum Event {
     RangePicked(i32),
     /// The state message's **Try again** (FR-019).
     TryAgain,
+    /// A try of this lost device starts: the preview opens it if it waits for it, before the
+    /// device source's turn (reliability FR-007).
+    TryDevice(String),
     /// The preview button (preview extras FR-006): hides the preview, or shows it while hidden.
     Toggled,
     /// **Open** on a "connected" notice (FR-027).
@@ -722,6 +725,7 @@ impl Logic for Preview {
             }
             Event::RangePicked(index) => self.run(machine::Event::ChooseRange(range_at(index)), &mut step),
             Event::TryAgain => self.run(machine::Event::TryAgain, &mut step),
+            Event::TryDevice(device) => self.run(machine::Event::TryDevice(device), &mut step),
             Event::Toggled => {
                 let event = if self.machine.preview_hidden() {
                     machine::Event::ShowPreview

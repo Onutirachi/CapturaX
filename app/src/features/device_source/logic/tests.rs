@@ -435,7 +435,11 @@ impl Run {
         while let Some(at) = self.source.next_wake().filter(|at| *at <= from + secs(until)) {
             self.now = self.now.max(at);
             for out in self.handle(Event::Tick) {
-                assert_eq!(out, Out::Do(Command::Reopen(CARD.into())));
+                assert_eq!(out, Out::Tell(Note::TryDevice(CARD.into())));
+                assert_eq!(
+                    self.handle(Event::Reopen(CARD.into())),
+                    [Out::Do(Command::Reopen(CARD.into()))]
+                );
                 starts.push((self.now - from).as_secs_f64());
                 self.fail(error.clone(), false, preview);
             }
@@ -581,13 +585,44 @@ fn a_recording_let_go_leaves_the_preview_waiting() {
 }
 
 #[test]
+fn try_again_starts_the_next_try_now() {
+    let starts = [Out::Tell(Note::TryDevice(CARD.into()))];
+    let mut run = Run::new();
+    assert!(run.handle(Event::TryAgain(CARD.into())).is_empty(), "nothing to try");
+    let failed_at = run.now;
+    run.fail(broken(), true, true);
+    run.now += secs(0.2);
+    assert_eq!(run.handle(Event::TryAgain(CARD.into())), starts);
+    run.now += secs(0.1);
+    assert!(run.handle(Event::TryAgain(CARD.into())).is_empty(), "one is on its way");
+    // It took the first try's place, and the preview's 60 s still count from the failure.
+    run.fail(broken(), false, true);
+    assert_eq!(run.source.next_wake(), Some(failed_at + secs(2.2)));
+    assert_eq!(
+        run.source.reconnections[CARD].preview_until,
+        Some(failed_at + PREVIEW_LIMIT)
+    );
+}
+
+#[test]
+fn a_device_that_left_as_its_try_started_is_not_opened() {
+    let mut run = Run::new();
+    run.hold(Consumer::Recording, true);
+    run.fail(broken(), true, true);
+    run.now += secs(1.0);
+    assert_eq!(run.handle(Event::Tick), [Out::Tell(Note::TryDevice(CARD.into()))]);
+    run.handle(Event::Removed(CARD.into()));
+    assert!(run.handle(Event::Reopen(CARD.into())).is_empty());
+}
+
+#[test]
 fn no_try_starts_while_one_is_on_its_way() {
     let mut run = Run::new();
     run.hold(Consumer::Recording, true);
     run.fail(broken(), true, false);
     run.now += secs(1.0);
-    let reopen = [Out::Do(Command::Reopen(CARD.into()))];
-    assert_eq!(run.handle(Event::Tick), reopen);
+    let starts = [Out::Tell(Note::TryDevice(CARD.into()))];
+    assert_eq!(run.handle(Event::Tick), starts);
     assert_eq!(run.source.next_wake(), None);
     run.now += secs(9.0);
     assert!(run.handle(Event::Tick).is_empty());
@@ -596,7 +631,7 @@ fn no_try_starts_while_one_is_on_its_way() {
     assert_eq!(run.source.next_wake(), None);
     // It ends: the step is long past, the next one starts at once.
     run.fail(broken(), false, false);
-    assert_eq!(run.handle(Event::Tick), reopen);
+    assert_eq!(run.handle(Event::Tick), starts);
     // The hub had nothing to open: that ends a try too.
     run.handle(Event::NotReopened(CARD.into()));
     assert_eq!(run.source.next_wake(), Some(run.now + secs(5.0)));

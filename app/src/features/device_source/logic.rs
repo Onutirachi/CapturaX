@@ -12,8 +12,9 @@
 //! the device, ask for it and act on what changed; the hold itself is the executor's, which answers with the session's video when it already plays.
 //!
 //! A device that played and fails while still listed is tried again (reliability FR-001 to FR-007,
-//! contracts/reconnection.md): one [`Reconnection`] per device, whoever shows or holds it, says when;
-//! the hub opens it only if it is still lost.
+//! contracts/reconnection.md): one [`Reconnection`] per device, whoever shows or holds it, says when.
+//! The preview hears of the try first ([`Note::TryDevice`]); then the hub opens the device only if it
+//! is still lost.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -173,6 +174,11 @@ pub enum Event {
         expect(dead_code, reason = "told first by the preview's Reconnecting (T023)")
     )]
     PreviewLeft(String),
+    /// The preview's **Try again** while it reconnects to the device: a try starts now, unless one is
+    /// on its way.
+    TryAgain(String),
+    /// The try that started had its turn in the preview ([`Note::TryDevice`]): the hub's turn.
+    Reopen(String),
     /// The executor's answer to [`Command::Reopen`] when the hub has no session of the device: the
     /// try ended without it.
     NotReopened(String),
@@ -441,16 +447,32 @@ impl DeviceSource {
         let mut outs = Vec::new();
         for (device, record) in &mut self.reconnections {
             if record.backoff.start_due(now) {
-                log::info!(
-                    "reconnection: {device}, try {}, {:.1} s after the failure",
-                    record.backoff.tries(),
-                    since(record, now)
-                );
-                outs.push(Out::Do(Command::Reopen(device.clone())));
+                outs.push(started(device, record, now));
             }
         }
         outs
     }
+
+    /// **Try again**: the next try is now.
+    fn try_again(&mut self, device: &str, now: Instant) -> Outs {
+        let Some(record) = self.reconnections.get_mut(device) else {
+            return Vec::new();
+        };
+        if !record.backoff.try_again(now) {
+            return Vec::new();
+        }
+        vec![started(device, record, now)]
+    }
+}
+
+/// A try of `device` started: the preview has the first turn.
+fn started(device: &str, record: &Reconnection, now: Instant) -> Out<Command, NoEdit> {
+    log::info!(
+        "reconnection: {device}, try {}, {:.1} s after the failure",
+        record.backoff.tries(),
+        since(record, now)
+    );
+    Out::Tell(Note::TryDevice(device.to_string()))
 }
 
 /// The seconds from the failure to `now`.
@@ -507,6 +529,12 @@ impl Logic for DeviceSource {
                 }
                 Vec::new()
             }
+            Event::TryAgain(device) => self.try_again(&device, ctx.now),
+            // Nothing when the tries ended in between (the device left).
+            Event::Reopen(device) if self.reconnections.contains_key(&device) => {
+                vec![Out::Do(Command::Reopen(device))]
+            }
+            Event::Reopen(_) => Vec::new(),
             Event::NotReopened(device) => {
                 if let Some(record) = self.reconnections.get_mut(&device) {
                     record.backoff.try_failed();

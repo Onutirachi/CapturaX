@@ -253,6 +253,16 @@ pub enum Note {
     DeviceSignalLost(String),
     /// The monitor reported this device removed (preview): its reconnection ends (reliability FR-006).
     DeviceRemoved(String),
+    /// A try of this lost device starts (device source): the preview opens it if it waits for it, then
+    /// the device source has the hub open it if it is still lost (reliability FR-007).
+    TryDevice(String),
+    /// **Try again** while the preview reconnects to this device (preview): its next try is now
+    /// (reliability FR-002).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "told first by the preview's Reconnecting (T023)")
+    )]
+    TryDeviceAgain(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
     /// Whether the recording's or the live's held source waits to play or give frames changed

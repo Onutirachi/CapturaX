@@ -59,6 +59,9 @@ pub enum Event {
     ChooseRange(RangeChoice),
     /// The user pressed Try again.
     TryAgain,
+    /// A try of this lost device starts (reliability FR-001): it opens again if the preview waits
+    /// for it.
+    TryDevice(String),
     /// Every 3 s while [`Machine::watches_access`]: camera access is read, and once it was read
     /// off and then on, the blocked device opens again (FR-021).
     AccessCheck,
@@ -93,6 +96,7 @@ impl Event {
             Self::ChooseMode(choice) => format!("mode {choice} chosen"),
             Self::ChooseRange(range) => format!("color range {range:?} chosen"),
             Self::TryAgain => "try again".into(),
+            Self::TryDevice(id) => format!("{id} tried again"),
             Self::AccessCheck => "camera access is back".into(),
             Self::Hidden => "window hidden".into(),
             Self::Shown => "window shown".into(),
@@ -615,6 +619,14 @@ impl Machine {
                 }
             }
             Event::TryAgain => self.try_again(settings, &mut out),
+            Event::TryDevice(id) => {
+                // One no longer listed is left to the monitor's `Removed`.
+                if self.state == Some(PreviewState::Failed(id.clone()))
+                    && capture::device::find(&id, &self.devices).is_some()
+                {
+                    self.try_again(settings, &mut out);
+                }
+            }
             Event::AccessCheck if self.watches_access() => match self.access.0 {
                 Access::Denied => self.access_was_denied = true,
                 Access::Allowed if self.access_was_denied => {
@@ -1721,6 +1733,45 @@ mod tests {
         assert_eq!(id, "card");
         assert!(new_session > session);
         assert_eq!(p.state(), PreviewState::Opening("card".into()));
+    }
+
+    #[test]
+    fn a_try_opens_only_the_failed_device_the_preview_shows() {
+        let settings = Settings::default();
+        let tried = |p: &mut Machine, id: &str| opened(&p.handle(Event::TryDevice(id.into()), &settings));
+        let failed = || {
+            let mut p = Machine::new();
+            let session = playing_720(&mut p, &settings, vec![card(), webcam()]);
+            p.handle(error(session, DeviceError::Failed("boom".into())), &settings);
+            p
+        };
+        let mut p = failed();
+        assert_eq!(tried(&mut p, "cam"), None, "another device");
+        let (id, mode, _) = tried(&mut p, "card").unwrap();
+        assert_eq!((id.as_str(), mode), ("card", self::mode(1280, 720, 60)));
+        assert_eq!(tried(&mut p, "card"), None, "opening");
+
+        for event in [
+            Event::Hidden,
+            Event::HidePreview,
+            Event::ChooseDevice("cam".into()),
+            removed("card"),
+        ] {
+            let mut p = failed();
+            p.handle(event.clone(), &settings);
+            assert_eq!(tried(&mut p, "card"), None, "{event:?}");
+        }
+        // In use, blocked and no signal have their own rules (FR-005).
+        for reason in [
+            DeviceError::InUse,
+            DeviceError::Blocked { node: None },
+            DeviceError::NoSignal,
+        ] {
+            let mut p = Machine::new();
+            let session = playing_720(&mut p, &settings, vec![card()]);
+            p.handle(error(session, reason.clone()), &settings);
+            assert_eq!(tried(&mut p, "card"), None, "{reason:?}");
+        }
     }
 
     fn error(session: u64, error: DeviceError) -> Event {
