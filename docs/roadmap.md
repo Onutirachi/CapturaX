@@ -20,7 +20,7 @@ another spec), or blank (not started).
 | 9 | [Recording](#9-recording) ([spec](../specs/20261126-171330-recording/spec.md)) | F5, F15–F17, F20–F27, F48 (Record in the tray), F50 (record, recording screenshot), F51 (recording) | 4 | done |
 | 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | done |
 | 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | done |
-| 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | in progress |
+| 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | done |
 | 10c | [Reliability](#10c-reliability) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | |
 | 10d | [Compatibility](#10d-compatibility) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | |
 | 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
@@ -255,7 +255,8 @@ Findings with their sources go in research.md. The maintainer does not know Rust
 agent makes the technical choices and explains each in plain words, with a recommendation. No
 guide for people for now.
 
-In progress: [spec](../specs/20261221-204822-code-structure/spec.md). The diagnosis (2026-12-21,
+Built and checked on both systems (2026-12-25): [spec](../specs/20261221-204822-code-structure/spec.md).
+The app behaves as before, and the latency did not change. The diagnosis (2026-12-21,
 [diagnosis/](../specs/20261221-204822-code-structure/diagnosis/) and
 [research.md](../specs/20261221-204822-code-structure/research.md)) found three groups: the
 structure, faults in our own code, and gaps on other PCs and networks. The maintainer kept only
@@ -312,7 +313,12 @@ hardware. Details and sources: the #10b folder's `diagnosis/bugs.md`, `hygiene.m
 - The live's server: IPv6 clients are counted by /64 (one home network cannot fill the address
   table and lock new viewers out, or try passwords without limit), a full table drops the oldest
   idle record, a global budget for wrong passwords, at most 2 streams per viewer key, slots kept
-  for viewers with a valid key.
+  for viewers with a valid key, and a shorter wait for a request's head when most slots are taken
+  (`diagnosis/tech-live.md` 1.2; maintainer, 2026-12-25).
+- A device marked as missing is cleared when the live prepares it again (an Apply) but not when the
+  recording does. The two came from copies that drifted; #10b kept both on purpose. Decide which is
+  right and make it one rule (`app/src/features/device_source/logic.rs`, marked `#10c`; maintainer,
+  2026-12-25).
 
 ```text
 /speckit-specify Reliability (see docs/roadmap.md #10c): the faults in our own code found by the
@@ -337,9 +343,11 @@ memory there, to be checked first): the #10b folder's `diagnosis/tech-media.md`,
   AMD and Intel encoders without a CPU copy; live rate control per vendor and an "encoding
   overloaded" warning.
 - Audio: Windows before 2004 (per-app sound), a real resampler, surround channel mapping,
-  PulseAudio-only Linux.
+  PulseAudio-only Linux; a larger PipeWire quantum (256 instead of 128) when the output keeps
+  reporting gaps, measured first (`diagnosis/tech-audio-platform.md` 2.2; maintainer, 2026-12-25).
 - Linux desktop: tray when autostart beats the panel, keep-awake on X11 window managers, folder
-  picker without the FileChooser portal.
+  picker without the FileChooser portal; on a desktop without global shortcuts (Sway), the notice
+  that the hotkeys work only in the window says why (maintainer, 2026-12-25).
 - Live: viewer page buffering (merged appends, quota trimming, a target that grows after
   stalls), router choice, discovery and mapping retries, the 718 answer, address changes during a
   live, an amber tag on an IPv6 link without a pinhole; CGNAT detection by STUN needs a

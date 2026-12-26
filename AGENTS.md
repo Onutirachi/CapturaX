@@ -29,7 +29,12 @@ Apply during a live, the Live and live screenshot keys, and the tray and taskbar
 hardening (spec `20261215-012231-hardening`) is built and accepted: No signal on a device whose
 frames stop, lost GPU and window captures reopened, the screens kept on, WASAPI timing faults,
 per-app sound retried, still and minimized windows, the Linux saved screen choice, and NVENC
-adaptive quantization for recordings.
+adaptive quantization for recordings. The code structure (spec
+`20261221-204822-code-structure`) is built and accepted, with no change in behavior: `App`
+(`app/src/app.rs`) is a thin router, each feature lives in `app/src/features/<name>/` (pure `logic`,
+`io` for its effects, `ui`) and follows `handle(event, &Ctx) -> Vec<Out>`
+([contract](specs/20261221-204822-code-structure/contracts/feature.md)), shared services are in
+`app/src/services/`, and `app/tests/feature_boundary.rs` guards the boundaries.
 Build and run instructions are in the [README](README.md). The previous version lives in the
 [CapturaX-old](https://github.com/Onutirachi/CapturaX-old) repository and is reference only.
 

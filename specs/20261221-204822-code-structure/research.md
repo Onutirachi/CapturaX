@@ -179,7 +179,7 @@ load), *fault* (wrong in our own code).
 | Per-app sound silent before Windows 10 2004 | Microsoft's process loopback requirement [?] | gap | #10d |
 | Catmull-Rom for every rate | PipeWire, Chromium: windowed sinc [?]; `rubato`, listed in preview audio R4 [E] | gap, measure first | #10d |
 | Channels mapped by index, LFE mixed in | FFmpeg `rematrix.c`, PipeWire `channelmix`: by position, normalized [?] | gap | #10d |
-| PipeWire quantum of 128 for the whole graph | None cited | gap on weak PCs, unproven | unplanned |
+| PipeWire quantum of 128 for the whole graph | None cited | gap on weak PCs, unproven | #10d |
 
 ### Encoding and recording ([tech-media.md](diagnosis/tech-media.md), [bugs.md](diagnosis/bugs.md), [hygiene.md](diagnosis/hygiene.md))
 
@@ -212,7 +212,7 @@ load), *fault* (wrong in our own code).
 | Limits counted by full IPv6 address; a full table refuses new viewers | Mastodon `rack_attack.rb`, RFC 6177: by /64 [?] | fault | #10c |
 | No global limit on wrong passwords | Jellyfin locks the account [?] | fault | #10c |
 | Unlimited streams per viewer key | MediaMTX counts each reader [?] | fault | #10c |
-| Two addresses can hold every slot | Apache `mod_reqtimeout` shortens the wait under load [?] | fault | #10c (slots kept for valid keys) |
+| Two addresses can hold every slot | Apache `mod_reqtimeout` shortens the wait under load [?] | fault | #10c |
 | `expect` when the server starts | - | fault | #10c |
 
 ### The viewer page ([tech-live.md](diagnosis/tech-live.md))
@@ -252,21 +252,22 @@ load), *fault* (wrong in our own code).
 | Linux tray checked once at start | tray-icon re-adds itself on Windows [C]; Chromium watches the tray service [?] | gap | #10d |
 | Linux keep-awake: one fallback | Firefox WakeLockListener.cpp tries six [C] | gap | #10d |
 | Linux folder picker needs the FileChooser portal | rfd falls back to zenity [?] | gap | #10d |
-| Linux without global shortcuts (Sway): the notice does not say why | xdg-desktop-portal-wlr has none [?] | gap | unplanned |
+| Linux without global shortcuts (Sway): the notice does not say why | xdg-desktop-portal-wlr has none [?] | gap | #10d |
 
 ### Findings with no spec
 
-The roadmap names none of these. None stops the app; they stay here until the maintainer places them.
+Findings no spec had when the tables were written. None stops the app. Placed by the maintainer
+(2026-12-25): the first two groups in #10c, the third in #10d, and the last, rated "nice", in no
+spec: it stays only here.
 
-- **In our own code**: preparing a device again clears its *missing* mark for the live and not for
+- **In our own code (#10c)**: preparing a device again clears its *missing* mark for the live and not for
   the recording. It came from two copies that drifted, and the merge kept both behaviors on purpose
-  (FR-001). The code marks it `#10c` (`app/src/features/device_source/logic.rs`), but the roadmap's
-  #10c entry does not list it.
-- **The live's server under load**: a shorter wait for a request's head when most slots are taken
+  (FR-001). The code marks it `#10c` (`app/src/features/device_source/logic.rs`).
+- **The live's server under load (#10c)**: a shorter wait for a request's head when most slots are taken
   (the other half of the slots finding).
-- **Rated "should" or "measure"**: the reason in the window-only hotkeys notice; a larger PipeWire
+- **Rated "should" or "measure" (#10d)**: the reason in the window-only hotkeys notice; a larger PipeWire
   quantum when the output reports gaps.
-- **Rated "nice"**:
+- **Rated "nice" (no spec)**:
   - Video: HDR capture cards, chroma position, color signaling per encoder, a DPI-unaware window
     at 150 %, late audio in the mix.
   - Audio: silence written before the output starts, a lock-free bridge, event sounds clipped on
