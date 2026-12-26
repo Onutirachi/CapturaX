@@ -6,6 +6,11 @@
 
 The spec and the plan are approved. [tasks.md](tasks.md) is written (58 tasks). No code yet.
 
+## Baseline (T001, code of `566cb89`)
+
+`cargo test --workspace`: Windows 1512 passed, 11 ignored; Linux 1493 passed, 10 ignored; none failed.
+The number passed never drops.
+
 ## Done in the last session
 
 - The plan was approved, with the delay (not a refusal) past 20 wrong passwords a minute (FR-020).

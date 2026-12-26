@@ -16,7 +16,7 @@ Never stage the uncommitted `docs/roadmap.md` hunks (#10e's mockup, #18, #19), n
 
 ## Phase 1: Setup
 
-- [ ] T001 Record the baseline in `specs/20261225-232827-reliability/handoff.md`: number of tests of
+- [X] T001 Record the baseline in `specs/20261225-232827-reliability/handoff.md`: number of tests of
   `cargo test --workspace` on Windows and on Linux; the number never drops
 
 ## Phase 2: Tests on simulated time (plan step 1; US6, P3, but first)
