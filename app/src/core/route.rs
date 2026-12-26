@@ -360,10 +360,10 @@ fn noticed(action: NoticeAction) -> Vec<Msg> {
         NoticeAction::Settings => Msg::SettingsPanel(settings_panel::Event::FoldersAsked(Folder::Screenshots)),
         NoticeAction::RecordingFolder => Msg::SettingsPanel(settings_panel::Event::FoldersAsked(Folder::Recordings)),
         NoticeAction::RecordSource => Msg::Recording(recording::Event::SourceAsked),
-        NoticeAction::RetryRecording => Msg::Recording(recording::Event::StartAsked),
+        NoticeAction::RetryRecording => Msg::Recording(recording::Event::RetryAsked),
         NoticeAction::LiveSettings => Msg::Access(access::Event::PortAsked),
         NoticeAction::LiveSource => Msg::Live(live::Event::SourceAsked),
-        NoticeAction::RetryLive => Msg::Live(live::Event::GoAsked(live::logic::GoFrom::Panel)),
+        NoticeAction::RetryLive => Msg::Live(live::Event::RetryAsked),
     }]
 }
 
@@ -1107,7 +1107,7 @@ mod tests {
         ));
         assert!(matches!(
             acted(NoticeAction::RetryRecording).as_slice(),
-            [Msg::Recording(recording::Event::StartAsked)]
+            [Msg::Recording(recording::Event::RetryAsked)]
         ));
         assert!(matches!(
             acted(NoticeAction::LiveSettings).as_slice(),
@@ -1119,7 +1119,7 @@ mod tests {
         ));
         assert!(matches!(
             acted(NoticeAction::RetryLive).as_slice(),
-            [Msg::Live(live::Event::GoAsked(live::logic::GoFrom::Panel))]
+            [Msg::Live(live::Event::RetryAsked)]
         ));
     }
 

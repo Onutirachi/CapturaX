@@ -72,7 +72,9 @@ still active: `Gone` would wait for a device event that may never come.
 | Repeats | element missing, format refused, unsupported device, version or parameter | left out for the run |
 | Passing | everything else | skipped by the **Try again** of its notice, once |
 
-`skip_once` holds at most one encoder per output (recording, live). Start and Go live clear it.
+`skip_once` holds at most one encoder per output (recording, live): the last that failed. Start, Go live
+and their keys clear it. With no other encoder, the same one is tried again. A live started by **Try
+again** leaves the encoder out until it ends, so an Apply does not go back to it.
 
 ## Pacer tolerance
 

@@ -2,6 +2,15 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T033: an encoder has 10 s to open, then 1 s to give a key frame (`encoders::check`). Each is checked on
+  its own thread; one that never opens is left out and its thread abandoned. How and why: research R6.
+- The encoders are checked in turn, so each stuck one delays the table by up to 10 s; the panel shows
+  H.264 Software meanwhile.
+- Tested with simulated encoders (opens in 3 s, never opens, encodes in 2 s) and this PC's real ones
+  (same table as before). No stuck driver was provoked, and the panel was not watched in the app.
+
+Before that:
+
 - T032: an encoder's failure now says whether it repeats (`encoders::failure`), carried by
   `RecordError::EncoderFailed(Failure)`, with one log line. The texts and their sources: research R6.
 - The app does not use it yet: every encoder failure still leaves the encoder out for the run. That

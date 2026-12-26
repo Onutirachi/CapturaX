@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use audio::sound::Sound;
-use record::encoders::{self, Codec, Encoder, Vendor};
+use record::encoders::{self, Codec, Encoder, Failure, Vendor};
 use record::name::{LocalTime, file_name};
 use record::pipeline::{InputMemory, Output, Plan, RECORDING_AUDIO_KBPS, RecordError, RecordEvent, Track, Tracks};
 use settings::{RecordCodec, RecordingDisplay};
@@ -549,9 +549,11 @@ pub enum Event {
     Copied(Saved),
     /// Tray **Quit**, or the window closed to quit.
     Quit,
-    /// **Start** or a notice's **Try again** (FR-035b): the source is chosen and held, then the
-    /// executor measures the folder.
+    /// **Start**: the source is chosen and held, then the executor measures the folder.
     StartAsked,
+    /// A notice's **Try again** (FR-035b): as Start, less the encoder whose passing failure the
+    /// notice tells (reliability FR-014).
+    RetryAsked,
     /// The Record hotkey (FR-035): starts when nothing records, else stops (or cancels a start,
     /// also one waiting for its source).
     KeyPressed,
@@ -678,6 +680,8 @@ pub enum Step {
     StartFailed(RecordError),
     /// Remove this encoder from the table for the rest of the run (`encoders::mark_failed`).
     EncoderFailed(&'static str),
+    /// This encoder's failure may pass: only the next **Try again** leaves it out (reliability FR-014).
+    SkipOnce(&'static str),
     /// Copy the file into a plain MP4, then send [`Event::Copied`] with `saved`.
     Copy { path: PathBuf, saved: Saved },
     /// Show the "Recording saved" notice with **Show**.
@@ -843,8 +847,12 @@ impl Machine {
             ),
             (State::Starting { plan, .. }, Event::Failed(error)) => {
                 let mut commands = vec![C::Discard { path: file(&plan) }];
-                if matches!(error, RecordError::EncoderFailed(_)) {
-                    commands.push(C::EncoderFailed(plan.encoder.element));
+                match error {
+                    RecordError::EncoderFailed(Failure::Repeats) => {
+                        commands.push(C::EncoderFailed(plan.encoder.element));
+                    }
+                    RecordError::EncoderFailed(Failure::Passing) => commands.push(C::SkipOnce(plan.encoder.element)),
+                    _ => {}
                 }
                 commands.extend([C::StartFailed(error), C::ShowStatus]);
                 (State::Idle, commands)
@@ -1035,7 +1043,32 @@ impl Encoders {
         }
     }
 
-    /// An encoder that failed at a start is left out for this run, for the recording and the live.
+    /// The live's encoder after [`Encoders::live`]'s, for a **Try again** that skips that one.
+    fn live_next(&self) -> Option<Encoder> {
+        let first = self.live()?;
+        let Some(Some(validated)) = &self.validated else {
+            return None;
+        };
+        let mut left = validated.clone();
+        encoders::mark_failed(&mut left, first.element);
+        encoders::live_encoder(&left, self.preferred)
+    }
+
+    /// The table for a start in `codec` that leaves `skip` out; the whole table when nothing else
+    /// could record.
+    fn table_without(&self, skip: Option<&str>, codec: RecordCodec) -> Vec<Encoder> {
+        if let (Some(skip), Some(Some(validated))) = (skip, &self.validated) {
+            let mut left = validated.clone();
+            encoders::mark_failed(&mut left, skip);
+            let table = encoders::order(&left, self.preferred);
+            if encoder(codec, &table).is_some() {
+                return table;
+            }
+        }
+        self.table()
+    }
+
+    /// An encoder whose failure repeats is left out for this run, for the recording and the live.
     fn mark_failed(&mut self, element: &str) {
         if let Some(Some(validated)) = &mut self.validated {
             encoders::mark_failed(validated, element);
@@ -1174,6 +1207,8 @@ pub struct Published {
     pub table: Vec<Encoder>,
     /// The live's encoder (direct link FR-011).
     pub live_encoder: Option<Encoder>,
+    /// The one after it, for the live's **Try again** (reliability FR-014).
+    pub live_next: Option<Encoder>,
     /// The window picked in this run (FR-014) and its Audio list (FR-018a), for Start's source.
     pub window: Option<u64>,
     pub window_audio: Option<WindowAudio>,
@@ -1195,6 +1230,9 @@ impl Published {
 pub struct Recording {
     machine: Machine,
     encoders: Encoders,
+    /// The encoder of the last start's passing failure: the next **Try again** leaves it out, once;
+    /// Start clears it.
+    skip_once: Option<&'static str>,
     /// The Start under way, waiting for its measures: the source and the settings in effect.
     pending: Option<(Option<SourceVideo>, Box<settings::Recording>)>,
     /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
@@ -1345,6 +1383,10 @@ impl Recording {
                 // Codec shows the format's next encoder, or loses the format (FR-025).
                 self.panel.show(Part::Quality, ctx.settings, ctx.facts)
             }
+            Step::SkipOnce(element) => {
+                self.skip_once = Some(element);
+                Vec::new()
+            }
             Step::Copy { path, saved } => vec![Out::Do(Command::Copy { path, saved })],
             Step::ShowSaved(saved) => vec![Out::Tell(Note::ShowNotice(EventNotice::RecordingSaved(saved)))],
             // The tray's Record when idle (T064): the window with the panel.
@@ -1383,7 +1425,7 @@ impl Recording {
         let Some((source, settings)) = self.pending.take() else {
             return Vec::new();
         };
-        let table = self.encoders.table();
+        let table = self.encoders.table_without(self.skip_once.take(), settings.codec);
         let facts = StartFacts {
             settings: &settings,
             folder: &measures.folder,
@@ -1411,7 +1453,7 @@ impl Recording {
     pub fn wants_found(&self, event: &Event) -> Option<bool> {
         matches!(
             event,
-            Event::StartAsked | Event::KeyPressed | Event::HeldScreen(ScreenChange::Ready)
+            Event::StartAsked | Event::RetryAsked | Event::KeyPressed | Event::HeldScreen(ScreenChange::Ready)
         )
         .then_some(self.panel.window.is_some())
     }
@@ -1429,6 +1471,15 @@ impl Recording {
     fn machine_event(&mut self, event: Event, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         let steps = self.machine.handle(event, ctx.now);
         self.steps(steps, ctx)
+    }
+
+    /// A start asked by the user: only a `retry` keeps the encoder to skip. One that waits for its
+    /// source is left as it is.
+    fn start_asked(&mut self, retry: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if !retry && self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Recording) {
+            self.skip_once = None;
+        }
+        self.start(found, ctx)
     }
 
     /// **Start**, the hotkey or a notice's **Try again** (FR-035b): the source chosen and held,
@@ -1506,7 +1557,7 @@ impl Recording {
             return vec![Out::Tell(Note::ReleaseSources(Consumer::Recording))];
         }
         if self.machine.is_idle() {
-            return self.start(found, ctx);
+            return self.start_asked(false, found, ctx);
         }
         self.machine_event(Event::Stop(StopFrom::Hotkey), ctx)
     }
@@ -1604,7 +1655,8 @@ impl Logic for Recording {
         let Input { event, found, tapdrop } = input;
         let found = found.as_deref();
         let mut outs = match event {
-            Event::StartAsked => self.start(found, ctx),
+            Event::StartAsked => self.start_asked(false, found, ctx),
+            Event::RetryAsked => self.start_asked(true, found, ctx),
             Event::KeyPressed => self.key_pressed(found, ctx),
             Event::HeldDevice(change) => self.held_device(change, ctx),
             Event::HeldScreen(change) => self.held_screen(change, found, ctx),
@@ -1754,6 +1806,7 @@ impl Logic for Recording {
             },
             table: self.encoders.table(),
             live_encoder: self.encoders.live(),
+            live_next: self.encoders.live_next(),
             window: self.panel.window,
             window_audio: self.panel.window_audio.clone(),
         };
@@ -2372,6 +2425,7 @@ mod tests {
                 Step::Release => "release",
                 Step::StartFailed(_) => "start-failed",
                 Step::EncoderFailed(_) => "encoder-failed",
+                Step::SkipOnce(_) => "skip-once",
                 Step::Copy { .. } => "copy",
                 Step::ShowSaved(_) => "saved",
                 Step::OpenPanel => "panel",
@@ -2492,6 +2546,12 @@ mod tests {
             Step::StartFailed(RecordError::EncoderFailed(record::encoders::Failure::Repeats))
         ));
         assert!(matches!(machine.state(), State::Idle));
+
+        // A failure that may pass keeps the encoder in the table.
+        machine.handle(Event::Start(Ok(a_plan())), at);
+        let commands = machine.handle(Event::Failed(RecordError::EncoderFailed(Failure::Passing)), at);
+        assert_eq!(kinds(&commands), ["discard", "skip-once", "start-failed", "status"]);
+        assert!(matches!(commands[1], Step::SkipOnce("nvh264enc")));
 
         // Another error does not mark the encoder.
         machine.handle(Event::Start(Ok(a_plan())), at);
@@ -3249,6 +3309,84 @@ mod tests {
             ["discard", "list-screens", "not-started", "show"]
         );
         assert!(published(&recording).table.is_empty());
+    }
+
+    /// Asks for a start with `ask` and gives the encoder it builds with; the start then fails with
+    /// `failure`.
+    fn built_then_failed(recording: &mut Recording, ask: Event, failure: Failure) -> &'static str {
+        let at = Instant::now();
+        let screen = screen("27G2G4", 0, 0);
+        let settings = screen_settings(&screen);
+        let held = screen_held(&screen, crate::features::screen_source::logic::Stage::Ready);
+        let found = Found {
+            screens: vec![screen],
+            ..Found::default()
+        };
+        // The screen is asked for first, then ready: the start comes back by another event.
+        on_found(recording, ask, Some(&found), &settings, &Facts::default());
+        let ready = Event::HeldScreen(ScreenChange::Ready);
+        on_found(recording, ready, Some(&found), &settings, &held);
+        let outs = on(recording, Event::Measured(measures(&[])), at);
+        let Some(Out::Do(Command::Build { plan, .. })) = outs.first() else {
+            panic!("nothing built: {:?}", said(&outs));
+        };
+        let element = plan.encoder.element;
+        on(
+            recording,
+            recorder(RecordEvent::Failed(RecordError::EncoderFailed(failure))),
+            at,
+        );
+        // The notice comes, and nothing is tried again by itself.
+        let outs = on(recording, Event::Released, at);
+        assert!(said(&outs).contains(&"not-started") && !said(&outs).contains(&"build"));
+        assert!(recording.machine().is_idle());
+        element
+    }
+
+    /// NVENC, AMD's and the software H.264.
+    fn three_h264() -> Vec<Encoder> {
+        vec![
+            entry(Codec::H264, "nvh264enc", Vendor::Nvidia),
+            entry(Codec::H264, "amfh264enc", Vendor::Amd),
+            entry(Codec::H264, "x264enc", Vendor::Software),
+        ]
+    }
+
+    #[test]
+    fn try_again_skips_a_passing_failure_once_and_start_begins_with_the_first() {
+        let mut recording = Recording::default();
+        on(&mut recording, Event::Encoders(three_h264()), Instant::now());
+        let mut run = |ask, failure| built_then_failed(&mut recording, ask, failure);
+        assert_eq!(run(Event::StartAsked, Failure::Passing), "nvh264enc");
+        assert_eq!(run(Event::RetryAsked, Failure::Passing), "amfh264enc");
+        // At most one is skipped: the last that failed.
+        assert_eq!(run(Event::RetryAsked, Failure::Passing), "nvh264enc");
+        // Start and the key begin with the first one again.
+        assert_eq!(run(Event::StartAsked, Failure::Passing), "nvh264enc");
+        assert_eq!(run(Event::KeyPressed, Failure::Passing), "nvh264enc");
+        // A failure that repeats leaves it out of every start.
+        assert_eq!(run(Event::StartAsked, Failure::Repeats), "nvh264enc");
+        assert_eq!(run(Event::StartAsked, Failure::Repeats), "amfh264enc");
+        // The only one left is tried again: there is no next.
+        assert_eq!(run(Event::StartAsked, Failure::Passing), "x264enc");
+        assert_eq!(run(Event::RetryAsked, Failure::Passing), "x264enc");
+    }
+
+    #[test]
+    fn the_live_s_next_encoder_is_published() {
+        let mut recording = Recording::default();
+        let next = |recording: &Recording| {
+            let mut facts = Facts::default();
+            recording.publish(&mut facts);
+            facts.recording.live_next.map(|e| e.element)
+        };
+        assert_eq!(next(&recording), None);
+        on(&mut recording, Event::Encoders(three_h264()), Instant::now());
+        assert_eq!(next(&recording), Some("amfh264enc"));
+        on(&mut recording, Event::EncoderFailed("amfh264enc"), Instant::now());
+        assert_eq!(next(&recording), Some("x264enc"));
+        on(&mut recording, Event::EncoderFailed("nvh264enc"), Instant::now());
+        assert_eq!(next(&recording), None);
     }
 
     #[test]

@@ -370,7 +370,7 @@ pub enum Note {
     LiveShown,
     /// A live ended by itself (live): "Live ended" names the reason.
     LiveEnded(live::logic::Reason),
-    /// The live's encoder failed (live): it leaves the shared table for this run.
+    /// The live's encoder failed and will again (live): it leaves the shared table for this run.
     LiveEncoderFailed(&'static str),
     /// The live's router openings are kept, or not (live): Access looks the address up without.
     LiveRouterStarted(bool),

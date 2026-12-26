@@ -164,7 +164,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 - [x] T033 [US3] The check in `crates/record/src/encoders.rs`: 10 s to open, then `CHECK_LIMIT` (1 s)
   to encode (FR-015); tests with an encoder that opens in 3 s and one that never opens; confirm that
   the panel opens at once while a check runs (research R6)
-- [ ] T034 [US3] `app/src/features/{recording,live}/logic.rs`: only a failure that repeats marks the
+- [x] T034 [US3] `app/src/features/{recording,live}/logic.rs`: only a failure that repeats marks the
   encoder failed; a passing one fills `skip_once` (at most one encoder per output), used by the next
   **Try again** only and cleared by Start and Go live. `RetryRecording` and `RetryLive` become events
   of their own in `app/src/core/route.rs`; tests: Try again takes the next encoder, the next Start the
