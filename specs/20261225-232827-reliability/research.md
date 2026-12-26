@@ -255,7 +255,8 @@ the system's uptime with what the server sent. **Decision**: the platform says h
 suspended since the app started, and only the growth of that number is a sleep.
 
 - **Linux**: `CLOCK_BOOTTIME` minus `CLOCK_MONOTONIC` (the first counts suspended time, the second does
-  not).
+  not), and logind's `PrepareForSleep` for a suspend-to-idle that the clocks miss (below, "Linux,
+  corrected").
 - **Windows**: `PowerRegisterSuspendResumeNotification` with a callback; the time between suspend and
   resume is measured with `QueryInterruptTime`, which counts sleep. Chromium registers for these
   notifications because PCs with modern standby send the suspend message only to programs that do
@@ -265,6 +266,35 @@ suspended since the app started, and only the growth of that number is a sleep.
 **Alternatives**: `QueryInterruptTime` minus `QueryUnbiasedInterruptTime` (as Chromium's
 `time_win.cc` describes; simpler, but **not proven** on modern standby, where laptops could lose
 today's behavior); a longer gap (a menu can stay open longer than any limit).
+
+**As built (T046)**: `suspended()` counts from its first call, so the app calls it once at start (T047).
+
+- **Windows** (`windows/sleep.rs`): the callback is the one Go's runtime registers for its timers
+  ([`os_windows.go`](https://github.com/golang/go/blob/master/src/runtime/os_windows.go),
+  `monitorSuspendResume`). Chromium registers a hidden window instead
+  ([`power_monitor_device_source_win.cc`](https://chromium.googlesource.com/chromium/src/base/+/master/power_monitor/power_monitor_device_source_win.cc));
+  the callback needs none. The first resume ends the sleep: a wake by the user sends two, a wake by the
+  system only the automatic one. The count includes the up to 2 s between the notice and the sleep
+  itself, and it grows when the notice of the wake comes, which may be after the app's first tick.
+- **Linux** (`linux/sleep.rs`): the two clocks are read one after the other, so a reading that took 10 ms
+  or more is taken again, and a growth under 100 ms is not a sleep.
+- **Linux, corrected**: the clocks alone miss a suspend-to-idle on some PCs. Measured on CachyOS (kernel
+  7.3.8, no cpuidle driver; `systemctl suspend`, woken by `rtcwake`'s alarm): frozen for 12.2 s, the
+  difference grew 0.000 s; in suspend to RAM (`deep`) it grew 13.6 s in a gap of 14.6 s. The direct link's
+  research R16 had measured it, and T046 first missed that. Thomas Gleixner's explanation: when the
+  cpuidle driver has no `enter_s2idle`, the kernel does not stop its clocks
+  ([thread](https://lkml.iu.edu/hypermail/linux/kernel/2507.1/05696.html)). logind's signal came in both
+  modes, before the sleep and 0.7 s after the wake, so it counts what the clocks did not; a sleep that
+  both tell of counts once. Electron follows the same signal
+  ([`power_observer_linux.cc`](https://ayakael.net/mirrors/electron/src/commit/0917ed5f6f7f862f044e1b3097ce1becc0107670/shell/browser/lib/power_observer_linux.cc)).
+  A sleep that skips logind (`rtcwake -m freeze`) is seen by the clocks alone.
+- **Both**: a program that runs 10 s after the notice of a sleep has woken (Windows sleeps at most 2 s
+  after it, logind 5 s), so the sleep counts then, without waiting for the notice of the wake: the live
+  ends for the sleep, not for what the sleep broke. A shorter one may come a moment later.
+- **Modern standby is still not proven**: one
+  [forum report](https://en.delphipraxis.net/topic/12984-modern-standby/) says the callback told nothing
+  there (cause not found); [another project](https://github.com/myn/deskhopplus/issues/292) measured that
+  the window form does arrive, on one PC. If a user reports it, the window form is the next thing to try.
 
 ## R12. A device marked missing (FR-024)
 

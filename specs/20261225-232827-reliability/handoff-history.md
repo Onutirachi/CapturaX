@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T045: a device prepared again is missing or present by the hub's real state, by one rule for the
+  recording and the live; before, the live always cleared the mark and the recording always kept it. The
+  two `#10c` notes are gone (research R12, "As built (T045)").
+- Three tests, one of them through the real hub, in place of the one that kept the old behavior; all
+  three fail on the old behavior (FR-027).
+
+Before that:
+
 - T044: the audio menu's Auto row takes the name of the disconnected input only when the choice is Auto.
   With another input chosen and unplugged, on a device with no paired input, it says `Auto (none)`.
 - One new test, `auto_never_names_a_chosen_input_that_left`; it fails on the old behavior (FR-027).

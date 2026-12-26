@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 has begun: T042 to T045. Tests now: Windows 1645 passed, Linux 1624, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 has begun: T042 to T046. Tests now: Windows 1650 passed, Linux 1628, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,11 +15,11 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T045: a device prepared again is missing or present by the hub's real state, by one rule for the
-  recording and the live; before, the live always cleared the mark and the recording always kept it. The
-  two `#10c` notes are gone (research R12, "As built (T045)").
-- Three tests, one of them through the real hub, in place of the one that kept the old behavior; all
-  three fail on the old behavior (FR-027).
+- T046: `platform::suspended()` says how long the PC has slept since the first call. Windows: the system's
+  suspend and resume notices; Linux: the difference of its two clocks (research R11, "As built (T046)").
+  Nothing in the app uses it yet.
+- Five tests on Windows, four on Linux; each of nine broken variants fails at least one (FR-027). **A real
+  sleep was not tried**: quickstart steps 6 (Windows) and 12 (Linux) do it, after T047.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -50,7 +50,8 @@ next start (Linux, T043): nothing tells the app of it, and FR-023 does not ask f
 
 None.
 
-Not proven yet: modern standby, which no PC here has (plan step 10).
+Not proven yet: modern standby, which no PC here has (plan step 10); reports about it differ
+(research R11, "As built (T046)").
 
 ## Open checks
 
@@ -62,8 +63,8 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-Phase 10 (US5): T046, `suspended()` in `crates/platform/src/lib.rs`: how long the PC has slept, from the
-system itself, on Linux and Windows (research R11); then T047, which uses it in the preview and the live.
+Phase 10 (US5): T047, the preview and the live read the sleep from `suspended()`. Call it once at start:
+it counts from the first call. On Windows the sleep may show only at the second tick after the wake.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

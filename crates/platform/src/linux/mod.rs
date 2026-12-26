@@ -29,6 +29,7 @@ mod portal;
 pub(crate) mod power;
 pub(crate) mod privacy;
 pub(crate) mod screencast;
+pub(crate) mod sleep;
 pub(crate) mod snap;
 pub(crate) mod taskbar;
 pub(crate) mod theme;

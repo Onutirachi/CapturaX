@@ -220,9 +220,9 @@ the running server, or on the pure limits where addresses are simulated. **Depen
 - [x] T045 [US5] `missing` in `app/src/features/device_source/logic.rs` is set from the hub's real state
   when a device is prepared, by one rule for the recording and the live (research R12); remove the two
   `#10c` notes and change the test that kept the old behavior
-- [ ] T046 [P] [US5] `suspended()` in `crates/platform/src/lib.rs`: Linux, `CLOCK_BOOTTIME` minus
-  `CLOCK_MONOTONIC` (`linux/mod.rs`); Windows, `PowerRegisterSuspendResumeNotification` with
-  `QueryInterruptTime` (`windows/mod.rs`) (research R11); it only grows, and a paused app does not
+- [x] T046 [P] [US5] `suspended()` in `crates/platform/src/lib.rs`: Linux, `CLOCK_BOOTTIME` minus
+  `CLOCK_MONOTONIC` (`linux/sleep.rs`); Windows, `PowerRegisterSuspendResumeNotification` with
+  `QueryInterruptTime` (`windows/sleep.rs`) (research R11); it only grows, and a paused app does not
   change it; tests
 - [ ] T047 [US5] The preview (`app/src/features/preview/logic.rs`, in place of `WAKE_GAP` and the wall
   clock) and the live (`app/src/features/live/{io,logic}.rs`, in place of the uptime check, 5 s kept)

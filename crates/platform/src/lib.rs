@@ -69,6 +69,7 @@ pub mod theme;
 pub mod tray;
 
 mod single_instance;
+mod sleep;
 pub use single_instance::{Answer, Claim, Client, Listener, Serving, claim_instance, instance_name};
 
 /// The folder the app's settings and log go to first (FR-026): the executable's folder, or on
@@ -196,6 +197,13 @@ pub fn uptime() -> std::time::Duration {
     os::uptime()
 }
 
+/// How long the PC has slept (suspended or hibernated), counted from the first call (reliability
+/// research R11). It only grows, and only a sleep moves it: a paused or busy app does not. A sleep
+/// under 10 s may be added a moment after the app runs again, with the system's word of the wake.
+pub fn suspended() -> std::time::Duration {
+    os::sleep::suspended()
+}
+
 /// Where the window is while the system has it snapped (arranged) on Windows, its outer
 /// rectangle; None when it is not snapped, and always on Linux, where the compositor restores
 /// tiles itself (FR-025, research R10). Read it before entering fullscreen.
@@ -270,6 +278,13 @@ mod tests {
         let second = qpc();
         assert!(first > 0);
         assert!(second > first);
+    }
+
+    #[test]
+    fn a_paused_app_is_not_a_sleep() {
+        assert_eq!(suspended(), std::time::Duration::ZERO);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(suspended(), std::time::Duration::ZERO);
     }
 
     #[test]

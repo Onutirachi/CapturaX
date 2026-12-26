@@ -35,6 +35,7 @@ pub(crate) mod notify;
 pub(crate) mod power;
 pub(crate) mod privacy;
 mod registry;
+pub(crate) mod sleep;
 pub(crate) mod snap;
 pub(crate) use snap::{arranged_rect, set_outer_rect};
 pub(crate) mod taskbar;
