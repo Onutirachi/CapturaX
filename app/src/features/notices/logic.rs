@@ -349,7 +349,7 @@ impl EventNotice {
             }
             Self::RecordingNotStarted(error) => match error {
                 RecordError::DiskFull | RecordError::NotWritable => Some(NoticeAction::RecordingFolder),
-                RecordError::EncoderFailed => Some(NoticeAction::RetryRecording),
+                RecordError::EncoderFailed(_) => Some(NoticeAction::RetryRecording),
                 RecordError::Other(_) => None,
             },
             Self::NotRecording | Self::NotLive => None,
@@ -512,7 +512,10 @@ mod tests {
         let failures = [
             (RecordError::DiskFull, Some(NoticeAction::RecordingFolder)),
             (RecordError::NotWritable, Some(NoticeAction::RecordingFolder)),
-            (RecordError::EncoderFailed, Some(NoticeAction::RetryRecording)),
+            (
+                RecordError::EncoderFailed(record::encoders::Failure::Repeats),
+                Some(NoticeAction::RetryRecording),
+            ),
             (RecordError::Other("eos".into()), None),
         ];
         for (error, action) in failures {

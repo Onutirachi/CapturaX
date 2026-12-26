@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use gst::prelude::*;
 use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
-use crate::encoders::{self, Codec, Encoder};
+use crate::encoders::{self, Codec, Encoder, Failure};
 use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Time};
 
 /// The mix track's title, first after the video (FR-021).
@@ -184,8 +184,8 @@ pub struct Plan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordError {
-    /// The encoder could not start or stopped working.
-    EncoderFailed,
+    /// The encoder could not start or stopped working, and whether that repeats.
+    EncoderFailed(Failure),
     /// No space left on the disk.
     DiskFull,
     /// The file cannot be created or written.
@@ -196,7 +196,7 @@ pub enum RecordError {
 impl std::fmt::Display for RecordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::EncoderFailed => f.write_str("the encoder failed"),
+            Self::EncoderFailed(_) => f.write_str("the encoder failed"),
             Self::DiskFull => f.write_str("the disk is full"),
             Self::NotWritable => f.write_str("the file cannot be written"),
             Self::Other(reason) => f.write_str(reason),
@@ -472,7 +472,7 @@ pub struct Recorder {
 
 impl Recorder {
     /// Builds the pipeline for `plan` and starts it. A file that cannot be created is refused
-    /// here; an encoder that fails on its first frame comes later as `Failed(EncoderFailed)`,
+    /// here; an encoder that fails on its first frame comes later as `Failed(EncoderFailed(_))`,
     /// before `Started`.
     pub fn start(plan: Plan, on_event: impl Fn(RecordEvent) + Send + Sync + 'static) -> Result<Recorder, RecordError> {
         Self::start_in(plan, Time::Real, on_event)
@@ -1179,7 +1179,7 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
     // Video, first in the file.
     let encoder = gst::ElementFactory::make(plan.encoder.element)
         .build()
-        .map_err(|_| RecordError::EncoderFailed)?;
+        .map_err(|e| encoder_failed(plan.encoder.element, Failure::Repeats, &e.to_string()))?;
     if plan.live {
         encoders::configure_live(&encoder, plan.bitrate_kbps, plan.fps);
     } else {
@@ -1314,17 +1314,26 @@ fn from_element(error: &gst::message::Error, element: &gst::Element) -> bool {
         .is_some_and(|source| source == element.upcast_ref::<gst::Object>() || source.has_as_ancestor(element))
 }
 
+/// An encoder's failure, with its one log line.
+fn encoder_failed(element: &str, failure: Failure, text: &str) -> RecordError {
+    log::warn!("record: encoder {element} failed ({failure:?}): {text}");
+    RecordError::EncoderFailed(failure)
+}
+
 /// A pipeline error as the recording reports it.
 fn map_error(error: &gst::message::Error, encoder: Option<&gst::Element>) -> RecordError {
+    if let Some(encoder) = encoder.filter(|encoder| from_element(error, encoder)) {
+        let debug = error.debug().unwrap_or_default();
+        let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
+        let failure = encoders::failure(&error.error(), &debug);
+        return encoder_failed(&name, failure, &format!("{} ({debug})", error.error()));
+    }
     log::warn!(
         "record: error from {}: {} ({:?})",
         error.src().map(|s| s.path_string().to_string()).unwrap_or_default(),
         error.error(),
         error.debug()
     );
-    if encoder.is_some_and(|encoder| from_element(error, encoder)) {
-        return RecordError::EncoderFailed;
-    }
     match error.error().kind::<gst::ResourceError>() {
         Some(gst::ResourceError::NoSpaceLeft) => RecordError::DiskFull,
         Some(
@@ -1592,6 +1601,36 @@ mod tests {
         };
         assert_eq!(encoder_format(&encoder("openh264enc")), "I420");
         assert_eq!(encoder_format(&encoder("x264enc")), "NV12");
+    }
+
+    #[test]
+    fn an_encoders_error_says_whether_it_repeats() {
+        gst::init().unwrap();
+        // Any element stands for the encoder: the error's source is what counts.
+        let element = gst::ElementFactory::make("identity").build().unwrap();
+        let other = gst::ElementFactory::make("identity").build().unwrap();
+        let reported = |debug: &str, encoder: &gst::Element| {
+            let message = gst::message::Error::builder(gst::StreamError::Encode, "Could not encode stream.")
+                .debug(debug)
+                .src(&element)
+                .build();
+            match message.view() {
+                gst::MessageView::Error(e) => map_error(e, Some(encoder)),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(
+            reported("Failed to open session", &element),
+            RecordError::EncoderFailed(Failure::Passing)
+        );
+        assert_eq!(
+            reported("status: NV_ENC_ERR_UNSUPPORTED_DEVICE (2)", &element),
+            RecordError::EncoderFailed(Failure::Repeats)
+        );
+        assert!(matches!(
+            reported("Failed to open session", &other),
+            RecordError::Other(_)
+        ));
     }
 
     fn caps(format: &str, features: Option<&str>) -> gst::Caps {

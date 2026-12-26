@@ -499,7 +499,7 @@ impl Reason {
         match error {
             RecordError::DiskFull => Self::DiskFull,
             RecordError::NotWritable => Self::NotWritable,
-            RecordError::EncoderFailed | RecordError::Other(_) => Self::Error,
+            RecordError::EncoderFailed(_) | RecordError::Other(_) => Self::Error,
         }
     }
 }
@@ -843,7 +843,7 @@ impl Machine {
             ),
             (State::Starting { plan, .. }, Event::Failed(error)) => {
                 let mut commands = vec![C::Discard { path: file(&plan) }];
-                if error == RecordError::EncoderFailed {
+                if matches!(error, RecordError::EncoderFailed(_)) {
                     commands.push(C::EncoderFailed(plan.encoder.element));
                 }
                 commands.extend([C::StartFailed(error), C::ShowStatus]);
@@ -2477,14 +2477,20 @@ mod tests {
         let at = Instant::now();
         let mut machine = Machine::new();
         machine.handle(Event::Start(Ok(a_plan())), at);
-        let commands = machine.handle(Event::Failed(RecordError::EncoderFailed), at);
+        let commands = machine.handle(
+            Event::Failed(RecordError::EncoderFailed(record::encoders::Failure::Repeats)),
+            at,
+        );
         assert_eq!(
             kinds(&commands),
             ["discard", "encoder-failed", "start-failed", "status"]
         );
         assert!(matches!(&commands[0], Step::Discard { path } if path.ends_with(NAME)));
         assert!(matches!(commands[1], Step::EncoderFailed("nvh264enc")));
-        assert!(matches!(commands[2], Step::StartFailed(RecordError::EncoderFailed)));
+        assert!(matches!(
+            commands[2],
+            Step::StartFailed(RecordError::EncoderFailed(record::encoders::Failure::Repeats))
+        ));
         assert!(matches!(machine.state(), State::Idle));
 
         // Another error does not mark the encoder.
@@ -2638,7 +2644,10 @@ mod tests {
         for (error, reason) in [
             (RecordError::DiskFull, Reason::DiskFull),
             (RecordError::NotWritable, Reason::NotWritable),
-            (RecordError::EncoderFailed, Reason::Error),
+            (
+                RecordError::EncoderFailed(record::encoders::Failure::Repeats),
+                Reason::Error,
+            ),
             (RecordError::Other("x".into()), Reason::Error),
         ] {
             let at = Instant::now();
@@ -3223,7 +3232,9 @@ mod tests {
         on(&mut recording, Event::Measured(measures(&[])), at);
         let outs = on(
             &mut recording,
-            recorder(RecordEvent::Failed(RecordError::EncoderFailed)),
+            recorder(RecordEvent::Failed(RecordError::EncoderFailed(
+                record::encoders::Failure::Repeats,
+            ))),
             at,
         );
         assert_eq!(said(&outs), ["releasing"]);

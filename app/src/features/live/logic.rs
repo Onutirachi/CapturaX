@@ -1243,7 +1243,7 @@ impl Live {
     fn failure(&mut self, error: RecordError) -> Vec<Out<Command, Edit>> {
         self.built = false;
         match error {
-            RecordError::EncoderFailed => {
+            RecordError::EncoderFailed(_) => {
                 let element = self.encoder.unwrap_or_default();
                 log::warn!("live: {element} left out for this run");
                 self.later.push_back(Event::EncoderFailed);
@@ -3445,7 +3445,11 @@ mod tests {
         let mut live = Live::default();
         on(&mut live, go_with(GoFrom::Panel, prepared()), at);
         on(&mut live, Event::Bound(Ok(())), at);
-        let outs = on(&mut live, Event::BuildFailed(RecordError::EncoderFailed), at);
+        let outs = on(
+            &mut live,
+            Event::BuildFailed(RecordError::EncoderFailed(record::encoders::Failure::Repeats)),
+            at,
+        );
         assert_eq!(said(&outs), ["encoder-failed", "stop-server", "releasing"]);
         assert!(matches!(&outs[0], Out::Tell(Note::LiveEncoderFailed("x264enc"))));
         let outs = on(&mut live, Event::Released, at);

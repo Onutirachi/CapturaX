@@ -157,10 +157,10 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 **Goal**: a passing failure does not cost the encoder until the app restarts.
 **Independent test**: each kind of failure forced; what is offered after it is right.
 
-- [ ] T032 [US3] In `crates/record/src/encoders.rs`, a pure function that says whether a failure
+- [x] T032 [US3] In `crates/record/src/encoders.rs`, a pure function that says whether a failure
   repeats (element missing, format refused, text naming an unsupported device, version or parameter);
   everything else is passing, an unknown text included. `RecordError::EncoderFailed` in `pipeline.rs`
-  carries it, with one log line (encoder, kind, debug text); tests with NVENC's texts
+  carries it, with one log line (encoder, kind, debug text); tests with NVENC's texts (research R6)
 - [ ] T033 [US3] The check in `crates/record/src/encoders.rs`: 10 s to open, then `CHECK_LIMIT` (1 s)
   to encode (FR-015); tests with an encoder that opens in 3 s and one that never opens; confirm that
   the panel opens at once while a check runs (research R6)

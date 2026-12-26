@@ -5,8 +5,8 @@
 ## State
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
-audio device come back by themselves. Tests now (T030; T031 changed no code): Windows 1604 passed, Linux 1577, none failed; fmt, clippy (both systems) and the Windows
-release build are clean.
+audio device come back by themselves. Phase 7 (encoders) has T032. Tests now: Windows 1607 passed,
+Linux 1580, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,11 +15,11 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T031: the audio's Reconnecting tag, card and **Try again** needed no change in the look. Seen by the
-  agent in both themes, in the full and the icon toolbar, with the pt-BR texts and a long device name.
-- They were rendered with `slint-viewer --screenshot`, which opens no window, from the real toolbar and
-  menu with sample rows. Not seen in the running app, nor by the maintainer; the images are
-  `scratch/t031-*.png` (not in git). The shadows are not drawn there.
+- T032: an encoder's failure now says whether it repeats (`encoders::failure`), carried by
+  `RecordError::EncoderFailed(Failure)`, with one log line. The texts and their sources: research R6.
+- The app does not use it yet: every encoder failure still leaves the encoder out for the run. That
+  changes in T034.
+- Proven by unit tests with NVENC's texts as its source writes them; no real failure was provoked.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -32,6 +32,8 @@ Before that: [handoff-history.md](handoff-history.md).
 - The `refresh.svg` icon of Reconnecting is the agent's choice, open to correction (T024).
 - The maintainer asked about the third stream of one key: tab handover does not change. The limit is
   the server's, against programs that reuse a key; 2 because a handover overlaps for a moment.
+- AMD, Intel and `d3d12*` encoders post no error of their own (research R6, "Limit found"): left as it is
+  (the maintainer, 2026-12-26), with the general error and no **Try again**.
 - The uncommitted `docs/roadmap.md` hunks (UI review: #10e's mockup, #18, #19) are not part of this
   spec: never stage them here.
 
@@ -51,7 +53,7 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-Phase 7 (encoders), from T032.
+T033 (the encoder check: 10 s to open, then 1 s to encode), then T034.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

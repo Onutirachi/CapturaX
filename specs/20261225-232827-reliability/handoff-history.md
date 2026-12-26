@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T031: the audio's Reconnecting tag, card and **Try again** needed no change in the look. Seen by the
+  agent in both themes, in the full and the icon toolbar, with the pt-BR texts and a long device name.
+- They were rendered with `slint-viewer --screenshot`, which opens no window, from the real toolbar and
+  menu with sample rows. Not seen in the running app, nor by the maintainer; the images are
+  `scratch/t031-*.png` (not in git). The shadows are not drawn there.
+
+Before that:
+
 - T030: a recording's or a live's input that fails is tried at 1, 3, 8, 13 s... with no end, whatever
   the error (in use and blocked too), in place of every 2 s. The tries last until a capture reports
   `Opened`; then a new failure starts at 1 s again.

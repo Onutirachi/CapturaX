@@ -142,6 +142,19 @@ The check gets two limits: 10 s to open, then today's 1 s to encode. 10 s is a s
 measurement; the check runs off the main loop and other encoders are not held back by it.
 **To confirm at implementation**: the panel still opens at once while a check runs.
 
+**The texts** (T032; GStreamer 1.28 `gstnvencoder.cpp`, `gstnvencobject.cpp`). Repeats: `NO_ENCODE_DEVICE`,
+`UNSUPPORTED_DEVICE`, `INVALID_VERSION`, `UNSUPPORTED_PARAM`, `UNIMPLEMENTED`, "Failed to set format",
+and a `CORE/NEGOTIATION` error. Passing: "Failed to open session" (posted without a status, so a full
+session limit looks like any other refusal there), `OUT_OF_MEMORY` and `INCOMPATIBLE_CLIENT_KEY` (OBS's
+`nvenc-helpers.c` reads both as too many sessions, and the first two repeating ones and `INVALID_VERSION`
+as an unsupported device and an old driver). `INVALID_PARAM` is passing too: we expect it for a size the
+encoder does not take, which another source may not have (not tried), and a closing session gives it.
+
+**Limit found (T032)**: the AMD (`amf*`), Intel (`qsv*`) and `d3d12*` elements post no error of their own
+in 1.28; they only return a failed flow, so the error comes from the pipeline's source. It is reported as
+`Other`, as before this spec: no other encoder is offered. Only NVENC, `va*` and the software ones reach
+this function. The maintainer chose to leave it so (2026-12-26).
+
 **Alternatives**: skipping the encoder for some minutes (Q1's other options, not chosen); asking the
 driver for free sessions (NVIDIA only, and true only for that instant).
 

@@ -157,6 +157,38 @@ pub fn mark_failed(validated: &mut Vec<Encoder>, element: &str) {
     validated.retain(|e| e.element != element);
 }
 
+/// Whether an encoder's failure will come again (reliability FR-014).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Failure {
+    /// The computer cannot run it: left out for the rest of the run.
+    Repeats,
+    /// It may work the next time (its sessions in use, the driver busy).
+    Passing,
+}
+
+/// The texts of a failure that repeats (reliability research R6): NVIDIA's status names, and
+/// GStreamer's for a format NVENC refused. `INVALID_PARAM` is not here: it also comes for a size
+/// the encoder does not take, and from a session being closed.
+const REPEATING: &[&str] = &[
+    "NV_ENC_ERR_NO_ENCODE_DEVICE",
+    "NV_ENC_ERR_UNSUPPORTED_DEVICE",
+    "NV_ENC_ERR_INVALID_VERSION",
+    "NV_ENC_ERR_UNSUPPORTED_PARAM",
+    "NV_ENC_ERR_UNIMPLEMENTED",
+    "Failed to set format",
+];
+
+/// Whether an error posted by an encoder repeats. A text not known counts as passing: that costs
+/// one more failed try, the opposite mistake costs the encoder until the app restarts.
+pub fn failure(error: &gst::glib::Error, debug: &str) -> Failure {
+    let refused = error.kind::<gst::CoreError>() == Some(gst::CoreError::Negotiation);
+    if refused || REPEATING.iter().any(|text| debug.contains(text)) {
+        Failure::Repeats
+    } else {
+        Failure::Passing
+    }
+}
+
 /// Set to `software` to keep only the Software encoder (SC-010).
 pub const ENCODER_VARIABLE: &str = "CAPTURAX_ENCODER";
 
@@ -541,6 +573,53 @@ mod tests {
         );
         mark_failed(&mut validated, "amfh264enc");
         assert_eq!(order(&validated, Some(Vendor::Nvidia))[0], software());
+    }
+
+    /// An error of `gstnvencoder.cpp` as it comes on the bus: only the debug text tells them apart.
+    fn nvenc(text: &str) -> Failure {
+        let error = gst::glib::Error::new(gst::StreamError::Encode, "Could not encode stream.");
+        let debug = format!(
+            "../sys/nvcodec/gstnvencoder.cpp(1281): gst_nv_encoder_init_session (): \
+             /GstPipeline:recording/GstNvH264Enc:nvh264enc0:\n{text}"
+        );
+        failure(&error, &debug)
+    }
+
+    #[test]
+    fn a_failure_of_the_hardware_or_the_driver_repeats() {
+        for text in [
+            "Failed to init encoder, status: NV_ENC_ERR_NO_ENCODE_DEVICE (1)",
+            "Failed to init encoder, status: NV_ENC_ERR_UNSUPPORTED_DEVICE (2)",
+            "Failed to init encoder, status: NV_ENC_ERR_UNSUPPORTED_PARAM (12)",
+            "Failed to init encoder, status: NV_ENC_ERR_INVALID_VERSION (15)",
+            "Failed to init encoder, status: NV_ENC_ERR_UNIMPLEMENTED (22)",
+            "Failed to set format",
+        ] {
+            assert_eq!(nvenc(text), Failure::Repeats, "{text}");
+        }
+        let refused = gst::glib::Error::new(gst::CoreError::Negotiation, "GStreamer error: negotiation problem.");
+        assert_eq!(failure(&refused, "encoder not initialized"), Failure::Repeats);
+    }
+
+    #[test]
+    fn any_other_failure_is_passing() {
+        for text in [
+            // Every session in use: refused at open, or at init with one of the next two.
+            "Failed to open session",
+            "Failed to init encoder, status: NV_ENC_ERR_OUT_OF_MEMORY (10)",
+            "Failed to init encoder, status: NV_ENC_ERR_INCOMPATIBLE_CLIENT_KEY (21)",
+            "Failed to init encoder, status: NV_ENC_ERR_INVALID_PARAM (8)",
+            "Failed to init encoder, status: NV_ENC_ERR_GENERIC (20)",
+            "Failed to lock bitstream, status: NV_ENC_ERR_DEVICE_NOT_EXIST (5)",
+            "Failed to open device",
+            "Failed to init encoder, status: Unknown (99)",
+            "a text not seen before",
+            "",
+        ] {
+            assert_eq!(nvenc(text), Failure::Passing, "{text}");
+        }
+        let open = gst::glib::Error::new(gst::LibraryError::Init, "Could not initialize supporting library.");
+        assert_eq!(failure(&open, "Failed to open encoder"), Failure::Passing);
     }
 
     #[test]
