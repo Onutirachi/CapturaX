@@ -35,7 +35,7 @@ use gst::prelude::*;
 use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
 use crate::encoders::{self, Codec, Encoder};
-use crate::feeder::{Counts, Feeder, Time};
+use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Time};
 
 /// The mix track's title, first after the video (FR-021).
 pub const MIX_TITLE: &str = "Mix";
@@ -110,6 +110,15 @@ impl Output {
         match self {
             Self::File(path) => Some(path),
             Self::Stream { .. } => None,
+        }
+    }
+
+    /// How late a frame may come and still get its own slot: a file waits, a live does not
+    /// (reliability FR-008, FR-009).
+    fn tolerance(&self) -> Duration {
+        match self {
+            Self::File(_) => FILE_TOLERANCE,
+            Self::Stream { .. } => Duration::ZERO,
         }
     }
 
@@ -549,7 +558,13 @@ impl Recorder {
             }
         };
 
-        let feeder = Feeder::new(built.video_source.clone(), plan.fps, zero, time);
+        let feeder = Feeder::new(
+            built.video_source.clone(),
+            plan.fps,
+            plan.output.tolerance(),
+            zero,
+            time,
+        );
         Ok(Recorder {
             pipeline,
             zero,
@@ -1535,6 +1550,15 @@ pub fn copy_to_plain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_waits_for_a_late_frame() {
+        assert_eq!(Output::File("a.mp4".into()).tolerance(), Duration::from_millis(100));
+        let stream = Output::Stream {
+            on_bytes: Arc::new(|_: &[u8]| {}),
+        };
+        assert_eq!(stream.tolerance(), Duration::ZERO);
+    }
 
     #[test]
     fn titles_are_escaped_for_taginject() {

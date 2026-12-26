@@ -74,7 +74,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 
 - [x] T012 [US2] **Gate**: test with held-back video and on-time sound into `mp4mux`: the file keeps
   every frame and sound sample. Passed; in `crates/record/src/pipeline.rs`, past the feeder (research R4)
-- [ ] T013 [US2] `Pacer` in `crates/record/src/feeder.rs` gets `tolerance`, fixed when made: 100 ms for
+- [x] T013 [US2] `Pacer` in `crates/record/src/feeder.rs` gets `tolerance`, fixed when made: 100 ms for
   a file, 0 for the live; slot deadline = slot end + learned delay + 1 ms + tolerance. Tests: 90 ms
   late is kept, 150 ms late is repeated once, on-time frames wait for nothing, the live's deadlines
   are today's (FR-008, FR-009)

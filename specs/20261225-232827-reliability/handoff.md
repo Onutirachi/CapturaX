@@ -4,8 +4,8 @@
 
 ## State
 
-Phases 1 to 3 are done (T001 to T011), and phase 4's gate (T012). Tests now: Windows 1520 passed,
-Linux 1501, none failed; fmt, clippy (both systems) and the release build (Windows) are clean.
+Phases 1 to 3 are done (T001 to T011), and T012 and T013 of phase 4. Tests now: Windows 1525 passed,
+Linux 1506, none failed; fmt, clippy (both systems) and the release build (Windows) are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -13,6 +13,15 @@ Linux 1501, none failed; fmt, clippy (both systems) and the release build (Windo
 The number passed never drops.
 
 ## Done in the last session
+
+- T013: `Pacer::new` and `Feeder::new` take a `tolerance`; `Output::tolerance` (`pipeline.rs`) gives
+  `FILE_TOLERANCE` (100 ms) to a file and zero to the live, whose deadlines are today's.
+- Five new tests. Without the tolerance in the deadline three fail; the other two hold the choice
+  between file and live, and that a frame on time is sent at once.
+- Until T016, Stop loses up to about 100 ms at the end when the source is still or stalled: those
+  repeats wait for their deadline and `Recorder::stop` halts the feeder at once. Do not leave T016 out.
+
+Before that:
 
 - T012, the gate, passed: `mp4mux` waits for late video and loses nothing, whatever latency the inputs
   declare (research R4). T014 (the added `min-latency`) is dropped as not needed.
@@ -60,8 +69,10 @@ None. Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T013 (the `Pacer`'s tolerance), then T015 to T017. For T017, frames held back by different times need
-more than `Time::Simulated`'s fixed delay: give each push its own arrival.
+T015 (the tap's depth given by the consumer), then T016 and T017. For T017, frames held back by
+different times need more than `Time::Simulated`'s fixed delay: give each push its own arrival.
 
-Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows), `r-linux.sh <log>`
-(sends the branch's commits, tests and clippy on the Linux PC), `r-load.sh` (the runs under load).
+Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
+side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),
+`r-load.sh` (the runs under load). Run the first two together, in the background: the release build
+is the long part (about 2.5 min).
