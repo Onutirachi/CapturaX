@@ -307,6 +307,20 @@ a preview and a live, 2026-12-26):
 | Suspend to idle (`s2idle`) | "slept 14.2 s", once: the live ended for the sleep as the app ran again, the preview played 1.2 s later |
 | Suspend to RAM (`deep`) | "slept 14.3 s", once: the same, the preview played 1.0 s later |
 
+**As built (T048)**: `windows/tray.rs` has a `tray` thread that makes the icon, runs a message loop and reads
+a queue of changes after every message.
+
+- Sunshine does the same on Windows
+  ([`system_tray.cpp`](https://github.com/LizardByte/Sunshine/blob/master/src/system_tray.cpp),
+  `init_tray_threaded`), and `tray-icon` asks only for an event loop on the thread that made the icon.
+- The queue is read after every message, not only after a wake of its own, because an open menu's loop
+  takes that wake. `tray-icon` posts a `WM_NULL` after its menu, so the queue is read when it closes.
+- Dropping the tray closes the queue, posts `WM_CANCELMODE` to the icon's window, which closes an open
+  menu, and waits for the thread. So the app can quit by another way with the menu open.
+- The tests use a window nobody sees, whose procedure runs a message loop as `TrackPopupMenu` does. Each of
+  four broken variants fails one: no `WM_CANCELMODE`, no wait, the queue read only on its own message, a
+  thread that does not end. The real menu: quickstart step 5, in measurements.md.
+
 ## R12. A device marked missing (FR-024)
 
 The live clears the mark when it prepares a device again and the recording does not. **Decision**:

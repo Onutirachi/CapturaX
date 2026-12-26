@@ -228,9 +228,9 @@ the running server, or on the pure limits where addresses are simulated. **Depen
   clock) and the live (`app/src/features/live/{io,logic}.rs`, in place of the uptime check, 5 s kept)
   read sleep from `suspended()` as data; remove `Ctx.wall` and `platform::uptime` if nothing else uses
   them; tests: a paused loop is not a sleep, a real one is
-- [ ] T048 [US5] `crates/platform/src/windows/tray.rs`: icon and menu on a thread of their own, changes
+- [X] T048 [US5] `crates/platform/src/windows/tray.rs`: icon and menu on a thread of their own, changes
   sent through one queue and applied after an open menu closes, clicks back as today's events; dropping
-  it removes the icon before returning (FR-024); Linux does not change
+  it removes the icon before returning (FR-024); Linux does not change → research R11, "As built (T048)"
 
 **Checkpoint**: every fix is in. Tell the maintainer before the foreground checks below.
 

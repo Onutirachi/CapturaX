@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 has begun: T042 to T047. Tests now: Windows 1653 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Tests now: Windows 1657 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,14 +15,11 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T047: the preview and the live take only a real sleep for one, from `platform::suspended()` (research R11,
-  "As built (T047)"). A paused app no longer reopens the device.
-- T046 corrected, in its own commit: on Linux the clocks alone missed a suspend-to-idle, so logind's notices
-  count too; on both systems a sleep of 10 s or more shows as soon as the app runs again (research R11,
-  "Linux, corrected" and "Both").
-- Each of nine broken variants fails at least one test (FR-027). Quickstart step 12 (Linux, a real sleep)
-  passed in both sleep modes, with a live too, woken by the PC's own alarm. Step 6 (Windows) is still
-  the maintainer's.
+- T048: on Windows the tray icon and its menu run on a `tray` thread of their own, so an open menu no longer
+  stops the app (research R11, "As built (T048)"). Dropping the tray closes an open menu and waits.
+- Four new tests, with a simulated menu; each of four broken variants fails one (FR-027). Quickstart
+  step 5 passed in the real app: [measurements.md](measurements.md), "Tray menu open (SC-007)".
+  Script: `scratch/t048-menu.py`.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -66,9 +63,9 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-Phase 10 (US5): T048, the Windows tray icon and menu on a thread of their own (research R11, "Tray";
-contracts/interfaces.md). It is the last fix; then the checkpoint: tell the maintainer before the
-foreground checks.
+Phase 11, the final checks on the Linux PC (T049 to T051), starting with T049: quickstart parts 1 and 2.
+Part 1 passed there on T048's code; part 2 (under load, `r-load.sh`) is left. Then Phase 12 on Windows. Tell
+the maintainer before any foreground check.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

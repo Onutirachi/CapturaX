@@ -17,3 +17,18 @@ time every track of the thirty seconds ends within one AAC packet (21 ms) of 30 
 repeated and 0 dropped; and the gap's edges are at their own times (1000 to 1030 ms, 1970 to 2010 ms).
 
 The Linux half under load is T049.
+
+## Tray menu open (SC-007)
+
+Quickstart step 5, Windows, 2026-12-26, T048's release build, the C920 at 1080p (15 fps in the room's
+light), a preview and a 30 fps recording of it, the real tray menu open.
+
+| Check | Result |
+|---|---|
+| Menu open for 30.0 s | open all the time; the main window's slowest answer 1 ms; the preview never left Playing |
+| The file, 34.1 s | video step 33.3 ms, sound step 21.3 ms, first to last: no gap |
+| Record key with the menu still open | the recording stopped and was saved at once; the menu kept **Parar gravação**, and showed **Gravar** when opened again |
+| `WM_CANCELMODE` on the open menu | closed |
+| **Sair** clicked in the menu | the app quit, exit code 0, in 1.2 s |
+
+A first run did not count for the 30 s: a click of the maintainer closed the menu.

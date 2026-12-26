@@ -32,7 +32,7 @@ impl Tray {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// The event loop runs: the icon can be created (the Windows tray needs its message pump).
+    /// The event loop runs: the icon can be created, and its clicks have where to go.
     Started,
     /// The settings panel's Keep in tray.
     KeepInTrayPicked(bool),

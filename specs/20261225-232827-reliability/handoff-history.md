@@ -2,6 +2,17 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T047: the preview and the live take only a real sleep for one, from `platform::suspended()` (research R11,
+  "As built (T047)"). A paused app no longer reopens the device.
+- T046 corrected, in its own commit: on Linux the clocks alone missed a suspend-to-idle, so logind's notices
+  count too; on both systems a sleep of 10 s or more shows as soon as the app runs again (research R11,
+  "Linux, corrected" and "Both").
+- Each of nine broken variants fails at least one test (FR-027). Quickstart step 12 (Linux, a real sleep)
+  passed in both sleep modes, with a live too, woken by the PC's own alarm. Step 6 (Windows) is still
+  the maintainer's.
+
+Before that:
+
 - T046: `platform::suspended()` says how long the PC has slept since the first call. Windows: the system's
   suspend and resume notices; Linux: the difference of its two clocks (corrected in T047's session).
 - Five tests on Windows, four on Linux; each of nine broken variants fails at least one (FR-027).
