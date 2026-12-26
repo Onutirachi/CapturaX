@@ -54,6 +54,10 @@ listed. **Lives** while the preview waits or a recording or live holds the devic
 Input and output each have their own backoff. With both waiting, the card names the input. A try that
 finds a chosen output in use plays the default output, as today. `Removed` ends the tries at once.
 
+A recording's or a live's own input stream (`InputHub`) has one backoff per endpoint, with no limit,
+for every error of a device that stays listed. Each try is a new capture; the record is dropped when
+one opens, when the preview's input runs on the endpoint, on `Removed`, or when no tap wants it.
+
 ## Audio error (one new)
 
 `Reset`: a stream that was running lost its device while the endpoint stayed active, or stalled for 2 s.

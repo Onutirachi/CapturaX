@@ -14,9 +14,8 @@ use std::time::{Duration, Instant};
 use platform::{audio::AudioError, audio::AudioEvent};
 
 use super::Command;
+use crate::core::backoff::Backoff;
 
-/// A capture stream that failed for another reason than a disconnect is opened again this late.
-pub const RETRY: Duration = Duration::from_secs(2);
 /// The most a capture stream waits for the preview's closing session to release its endpoint
 /// (the preview session's own close wait, research R9).
 pub const RELEASE_WAIT: Duration = Duration::from_secs(1);
@@ -62,13 +61,14 @@ struct Capture {
     number: u64,
 }
 
-/// Why an endpoint has no capture stream though a tap wants one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An endpoint a tap wants whose capture stream failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Lost {
     /// The device left: opened again when the monitor lists it.
     Gone,
-    /// Another failure: opened again at this time.
-    Retry(Instant),
+    /// Another failure, on a device that stays: its tries, with no limit (reliability FR-003,
+    /// FR-004). Each try is a new capture stream; the record lasts until one of them opens.
+    Trying(Backoff),
 }
 
 /// The preview session asked to close, while it may still hold its endpoint.
@@ -166,16 +166,29 @@ impl InputHub {
         self.settle(now)
     }
 
-    /// A capture stream failed (final): opened again when its endpoint returns (`Gone`) or after
-    /// [`RETRY`].
+    /// A capture stream opened: its endpoint's tries end, and a later failure starts new ones.
+    pub fn capture_opened(&mut self, number: u64) {
+        if let Some(capture) = self.captures.iter().find(|c| c.number == number) {
+            self.lost.remove(&capture.endpoint);
+        }
+    }
+
+    /// A capture stream failed (final): opened again when its endpoint returns (`Gone`, or not
+    /// listed any more), or at the next of its tries.
     pub fn capture_error(&mut self, number: u64, error: &AudioError, now: Instant) -> Vec<Command> {
         let Some(at) = self.captures.iter().position(|c| c.number == number) else {
             return Vec::new();
         };
         let capture = self.captures.remove(at);
-        let lost = match error {
-            AudioError::Gone => Lost::Gone,
-            _ => Lost::Retry(now + RETRY),
+        let lost = if *error == AudioError::Gone || !self.is_listed(&capture.endpoint) {
+            Lost::Gone
+        } else {
+            let mut tries = match self.lost.remove(&capture.endpoint) {
+                Some(Lost::Trying(tries)) => tries,
+                Some(Lost::Gone) | None => Backoff::new(now, None),
+            };
+            tries.try_failed();
+            Lost::Trying(tries)
         };
         self.lost.insert(capture.endpoint, lost);
         let mut out = vec![Command::Close { number }];
@@ -183,13 +196,18 @@ impl InputHub {
         out
     }
 
-    /// The audio monitor's events: a lost endpoint listed again opens again.
+    /// The endpoint is present; every one counts as so before the monitor's first list.
+    fn is_listed(&self, endpoint: &str) -> bool {
+        self.listed.as_ref().is_none_or(|l| l.contains(endpoint))
+    }
+
+    /// The audio monitor's events: a lost endpoint listed again opens again, and one that leaves
+    /// ends its tries.
     pub fn monitor(&mut self, event: &AudioEvent, now: Instant) -> Vec<Command> {
         match event {
             AudioEvent::Listed { inputs, .. } => {
                 let listed: BTreeSet<String> = inputs.iter().map(|e| e.id.clone()).collect();
-                self.lost
-                    .retain(|id, lost| !(*lost == Lost::Gone && listed.contains(id)));
+                self.lost.retain(|id, lost| *lost != Lost::Gone && listed.contains(id));
                 self.listed = Some(listed);
             }
             AudioEvent::Added(endpoint) => {
@@ -201,6 +219,7 @@ impl InputHub {
             AudioEvent::Removed(id) => {
                 if let Some(listed) = &mut self.listed {
                     listed.remove(id);
+                    self.lost.remove(id);
                 }
             }
             AudioEvent::DefaultOutput(_) => return Vec::new(),
@@ -210,18 +229,22 @@ impl InputHub {
 
     /// When [`InputHub::tick`] has something to do.
     pub fn next_wake(&self) -> Option<Instant> {
-        let retries = self.lost.values().filter_map(|lost| match lost {
-            Lost::Retry(at) => Some(*at),
-            Lost::Gone => None,
+        // A try the preview or a release holds back waits for their event, not for its time.
+        let retries = self.lost.iter().filter_map(|(endpoint, lost)| match lost {
+            Lost::Trying(tries)
+                if self.preview().endpoint() != Some(endpoint.as_str())
+                    && !self.releasing.iter().any(|r| r.endpoint == *endpoint) =>
+            {
+                tries.next_try()
+            }
+            Lost::Trying(_) | Lost::Gone => None,
         });
         retries.chain(self.releasing.iter().map(|r| r.until)).min()
     }
 
-    /// Retries and release waits that ended.
+    /// Tries that are due and release waits that ended.
     pub fn tick(&mut self, now: Instant) -> Vec<Command> {
         self.releasing.retain(|r| now < r.until);
-        self.lost
-            .retain(|_, lost| !matches!(lost, Lost::Retry(at) if now >= *at));
         self.settle(now)
     }
 
@@ -250,20 +273,37 @@ impl InputHub {
             };
             if replaced || !wanted.contains(&capture.endpoint) {
                 out.push(Command::Close { number: capture.number });
+                // A try the preview cuts short goes on with the next one if the preview fails.
+                if let Some(Lost::Trying(tries)) = self.lost.get_mut(&capture.endpoint) {
+                    tries.try_failed();
+                }
             } else {
                 kept.push(capture);
             }
         }
         self.captures = kept;
-        self.lost.retain(|endpoint, _| wanted.contains(endpoint));
+        // The preview's samples end the tries, as a stream's own do.
+        let live = match &preview {
+            Preview::Live { endpoint } => Some(endpoint),
+            Preview::None | Preview::Opening { .. } => None,
+        };
+        self.lost
+            .retain(|endpoint, _| wanted.contains(endpoint) && live != Some(endpoint));
 
         // Capture streams the taps need.
         for endpoint in &wanted {
             let has = self.captures.iter().any(|c| c.endpoint == *endpoint);
             let preview_has = preview.endpoint() == Some(endpoint.as_str());
             let held = self.releasing.iter().any(|r| r.endpoint == *endpoint && now < r.until);
-            let listed = self.listed.as_ref().is_none_or(|l| l.contains(endpoint));
-            if !has && !preview_has && !held && listed && !self.lost.contains_key(endpoint) {
+            if has || preview_has || held || !self.is_listed(endpoint) {
+                continue;
+            }
+            let opens = match self.lost.get_mut(endpoint) {
+                None => true,
+                Some(Lost::Gone) => false,
+                Some(Lost::Trying(tries)) => tries.start_due(now),
+            };
+            if opens {
                 self.next_number += 1;
                 let number = self.next_number;
                 self.captures.push(Capture {
@@ -335,6 +375,10 @@ mod tests {
 
     fn route(tap: TapId, route: Route) -> Command {
         Command::Route { tap, route }
+    }
+
+    fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
     }
 
     /// A tap on `endpoint`, numbered after the highest one, as the executor numbers them.
@@ -501,7 +545,7 @@ mod tests {
         let (mut hub, now) = hub();
         let (tap, _) = add(&mut hub, MIC, now);
         hub.capture_error(1, &AudioError::Gone, now);
-        assert!(hub.tick(now + RETRY).is_empty(), "still listed, but gone");
+        assert!(hub.tick(now + secs(60)).is_empty(), "still listed, but gone");
         assert_eq!(hub.route(tap), Some(Route::None));
     }
 
@@ -519,13 +563,114 @@ mod tests {
     }
 
     #[test]
-    fn another_failure_retries_later() {
+    fn another_failure_is_tried_at_the_steps_with_no_end() {
         let (mut hub, now) = hub();
         let (tap, _) = add(&mut hub, MIC, now);
-        hub.capture_error(1, &AudioError::InUse, now);
-        assert_eq!(hub.next_wake(), Some(now + RETRY));
-        assert!(hub.tick(now + RETRY / 2).is_empty());
-        assert_eq!(hub.tick(now + RETRY), [open(MIC, 2), route(tap, Route::Capture(2))]);
+        hub.capture_opened(1);
+        assert_eq!(
+            hub.capture_error(1, &AudioError::Reset, now),
+            [close(1), route(tap, Route::None)]
+        );
+        assert!(hub.tick(now + secs(1) / 2).is_empty());
+        // Whatever each try answers, and long past the preview's 60 s.
+        let errors = [
+            AudioError::InUse,
+            AudioError::Failed("service".into()),
+            AudioError::Reset,
+        ];
+        let steps = [1, 3].into_iter().chain((8..200).step_by(5));
+        for ((at, number), error) in steps.zip(2..).zip(errors.iter().cycle()) {
+            let at = now + secs(at);
+            assert_eq!(hub.next_wake(), Some(at));
+            assert_eq!(hub.tick(at), [open(MIC, number), route(tap, Route::Capture(number))]);
+            assert_eq!(hub.next_wake(), None, "one try at a time");
+            hub.capture_error(number, error, at + secs(1) / 2);
+        }
+    }
+
+    #[test]
+    fn a_failure_after_the_stream_came_back_starts_at_the_first_step() {
+        let (mut hub, now) = hub();
+        add(&mut hub, MIC, now);
+        hub.capture_error(1, &AudioError::Reset, now);
+        hub.tick(now + secs(1));
+        hub.capture_error(2, &AudioError::Reset, now + secs(1));
+        hub.tick(now + secs(3));
+        hub.capture_opened(3);
+        assert_eq!(hub.next_wake(), None);
+        let again = now + secs(100);
+        hub.capture_error(3, &AudioError::Reset, again);
+        assert_eq!(hub.next_wake(), Some(again + secs(1)));
+    }
+
+    #[test]
+    fn a_removal_ends_the_tries_and_the_return_opens_at_once() {
+        let (mut hub, now) = hub();
+        let (tap, _) = add(&mut hub, MIC, now);
+        hub.capture_error(1, &AudioError::Reset, now);
+        assert!(hub.monitor(&AudioEvent::Removed(MIC.into()), now).is_empty());
+        assert_eq!(hub.next_wake(), None);
+        assert!(hub.tick(now + secs(1)).is_empty());
+        let back = now + secs(2);
+        assert_eq!(
+            hub.monitor(&AudioEvent::Added(endpoint(MIC)), back),
+            [open(MIC, 2), route(tap, Route::Capture(2))]
+        );
+        // Removed with a stream still open: its error, whatever it says, waits for the device.
+        hub.monitor(&AudioEvent::Removed(MIC.into()), back);
+        hub.capture_error(2, &AudioError::Reset, back);
+        assert_eq!(hub.next_wake(), None);
+        assert_eq!(
+            hub.monitor(&listed(&[CARD, MIC]), back),
+            [open(MIC, 3), route(tap, Route::Capture(3))]
+        );
+    }
+
+    #[test]
+    fn a_list_without_the_device_ends_its_tries() {
+        let (mut hub, now) = hub();
+        add(&mut hub, MIC, now);
+        hub.capture_error(1, &AudioError::Reset, now);
+        assert!(hub.monitor(&listed(&[CARD, MIC]), now).is_empty(), "present: its steps");
+        assert_eq!(hub.next_wake(), Some(now + secs(1)));
+        hub.monitor(&listed(&[CARD]), now);
+        assert_eq!(hub.next_wake(), None);
+    }
+
+    #[test]
+    fn a_try_waits_for_the_preview_opening_the_same_input() {
+        let (mut hub, now) = hub();
+        let (tap, _) = add(&mut hub, CARD, now);
+        hub.capture_error(1, &AudioError::Reset, now);
+        hub.preview_asked(Some(CARD), false, now);
+        assert_eq!(hub.next_wake(), None, "no wake that could do nothing");
+        assert!(hub.tick(now + secs(1)).is_empty());
+        // The preview fails: the try is due already.
+        let failed = now + secs(2);
+        assert_eq!(hub.preview_lost(failed), [open(CARD, 2), route(tap, Route::Capture(2))]);
+        // An exclusive preview cuts the try short, then fails: the next step, not a new failure.
+        hub.preview_asked(Some(CARD), true, failed);
+        assert!(hub.preview_lost(failed).is_empty());
+        assert_eq!(hub.next_wake(), Some(failed + secs(2)));
+        // The preview's samples end the tries.
+        hub.preview_asked(Some(CARD), false, failed);
+        assert_eq!(hub.preview_live(CARD, failed), [route(tap, Route::Preview)]);
+        assert_eq!(hub.preview_lost(failed), [open(CARD, 3), route(tap, Route::Capture(3))]);
+    }
+
+    #[test]
+    fn a_try_waits_for_the_closing_preview_to_release_the_input() {
+        let (mut hub, now) = hub();
+        let (tap, _) = add(&mut hub, CARD, now);
+        hub.capture_error(1, &AudioError::Reset, now);
+        hub.preview_asked(Some(CARD), false, now);
+        let closing = now + secs(2);
+        assert!(hub.preview_closed(Some(7), closing).is_empty());
+        assert_eq!(hub.next_wake(), Some(closing + RELEASE_WAIT));
+        assert_eq!(
+            hub.session_closed(7, closing),
+            [open(CARD, 2), route(tap, Route::Capture(2))]
+        );
     }
 
     #[test]

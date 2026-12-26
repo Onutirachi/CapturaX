@@ -5,7 +5,7 @@
 ## State
 
 Phases 1 to 5 are done (T001 to T026; T014 was dropped): a lost video device comes back by itself.
-Phase 6 (Windows audio) has T027 to T029. Tests now: Windows 1599 passed, Linux 1572, none failed; fmt, clippy (both systems) and the Windows
+Phase 6 (Windows audio) has T027 to T030. Tests now: Windows 1604 passed, Linux 1577, none failed; fmt, clippy (both systems) and the Windows
 release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
@@ -15,14 +15,13 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T029: a preview side that is `Reset` shows Reconnecting and is tried at 1, 3, 8, 13 s... on the same
-  device and in its mode, each side with its own times. In use ends the tries; after 60 s the input or
-  the default output fails, and a chosen output gives way to the default. `Removed` ends them at once.
-- The doubt about the service restart: a reopen told "invalidated" by a device that stays is now
-  `Reset`, a try that failed, so it does not end the tries (research R3). A first open still gives `InUse`.
-- `ui.rs` had to name the new state to compile, so the tag, the card and **Try again** of T031 are
-  written, with T024's texts (pt-BR too). Nobody has seen them on screen yet.
-- Proven by unit tests with simulated time only: no real service restart or sample rate change was run.
+- T030: a recording's or a live's input that fails is tried at 1, 3, 8, 13 s... with no end, whatever
+  the error (in use and blocked too), in place of every 2 s. The tries last until a capture reports
+  `Opened`; then a new failure starts at 1 s again.
+- A removal ends the tries, and the device's return opens it at once (before, a failure other than
+  `Gone` could wait out its 2 s). While the preview opens the same input, or releases it, the try
+  waits; the preview's samples end the tries.
+- Proven by unit tests with simulated time only, as T029: no real service restart was run.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -57,10 +56,9 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T030: `InputHub` (`app/src/features/inputs/logic/hub.rs`) uses `Backoff` with no limit in place of
-`RETRY`. A record must outlive the capture's reopening until its samples come (each try is a new
-capture), or every failed try would start again at 1 s. Then T031: only the look of the tag and card is
-left to check.
+T031: the tag, the card and **Try again** are written (T029); what is left is to see them on screen, in
+both themes, and fix the look. It opens the app's window: ask the maintainer first. Then phase 7
+(encoders), from T032.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),
