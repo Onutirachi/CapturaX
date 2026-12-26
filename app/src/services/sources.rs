@@ -2,7 +2,8 @@
 //! per device, shared by its consumers (the preview, the recording, the live: direct link FR-008,
 //! research R12). A session closes when its last consumer leaves; while the recording or the live
 //! holds a device the preview released, the session keeps running without presenting. A session that lost its device is opened again, with the
-//! same mode, range and taps, when the device monitor lists the device again (FR-013a).
+//! same mode, range and taps, when the device monitor lists the device again (FR-013a), or when a
+//! try finds it still lost (reliability FR-007): whoever asks, one opening at a time.
 //!
 //! The core is generic over [`Backend`], so it is tested without GStreamer; the app's backend
 //! opens [`capture::Session`]s.
@@ -81,7 +82,8 @@ struct Entry<B: Backend> {
     session: Option<B::Session>,
     consumers: BTreeSet<Consumer>,
     taps: Vec<TapEntry<B>>,
-    /// The session reported an error: it is opened again when the device is listed again.
+    /// The session reported an error: it is opened again when the device is listed again, or by
+    /// a try ([`Hub::reopen_lost`]).
     lost: bool,
     /// The error was No signal: [`Hub::retry_signal`] opens it again (hardening FR-002).
     signal: bool,
@@ -370,11 +372,29 @@ impl<B: Backend> Hub<B> {
         self.reopen(device, &listed)
     }
 
+    /// Whether the device has a session that reported an error and was not opened again since.
+    pub fn is_lost(&self, device: &str) -> bool {
+        self.open.get(device).is_some_and(|e| e.lost)
+    }
+
+    /// One try of a lost device, after the preview had its turn: opens it again with its taps only
+    /// if it is still lost (reliability FR-007). One lost to No signal is left to
+    /// [`Self::retry_signal`]. Returns the new number.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "used first by the device source's reconnection (T021)")
+    )]
+    pub fn reopen_lost(&mut self, device: &str) -> Option<u64> {
+        let entry = self.open.get(device).filter(|e| e.lost && !e.signal)?;
+        let listed = entry.device.clone();
+        self.reopen(device, &listed)
+    }
+
     /// The device monitor listed `device`: a session that lost it opens again, with a new
     /// number, the same mode and range, its taps and its presenting state (FR-013a). Returns the
     /// new number.
     pub fn added(&mut self, device: &Device) -> Option<u64> {
-        if !self.open.get(&device.id).is_some_and(|e| e.lost) {
+        if !self.is_lost(&device.id) {
             return None;
         }
         self.reopen(&device.id, device)
@@ -859,6 +879,156 @@ mod tests {
         );
         // The app's retry after the error then has nothing to do.
         assert_eq!(hub.retry_signal("card"), None);
+    }
+
+    fn failed(hub: &mut Hub<Fake>, number: u64, error: capture::DeviceError) {
+        hub.event(number, &SessionEvent::Error(capture::Failure::now(error, true)));
+    }
+
+    #[test]
+    fn a_try_reopens_a_device_still_lost_with_all_its_taps() {
+        let (mut hub, log) = hub();
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Live);
+        hub.tap("card", Recording, 1);
+        hub.tap("card", Live, 2);
+        assert!(!hub.is_lost("card"));
+        assert_eq!(hub.reopen_lost("card"), None);
+        failed(&mut hub, 1, capture::DeviceError::Failed("x".into()));
+        assert!(hub.is_lost("card"));
+        take(&log);
+        assert_eq!(hub.reopen_lost("card"), Some(2));
+        assert!(!hub.is_lost("card"));
+        assert_eq!(
+            take(&log),
+            [
+                Call::Untap(1, 1),
+                Call::Untap(1, 2),
+                Call::Close(1),
+                Call::Open {
+                    device: "card".into(),
+                    number: 2,
+                    range: RangeChoice::Auto
+                },
+                Call::Presenting(2, false),
+                Call::Tap(2, 6, 1),
+                Call::Tap(2, 2, 2),
+            ]
+        );
+        // It is opening: a second try does nothing.
+        assert_eq!(hub.reopen_lost("card"), None);
+        assert!(take(&log).is_empty());
+        assert_eq!(hub.reopen_lost("other"), None);
+        assert!(!hub.is_lost("other"));
+    }
+
+    #[test]
+    fn a_try_does_nothing_after_the_preview_reopened_the_device() {
+        let (mut hub, log) = hub();
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.tap("card", Recording, 9);
+        failed(&mut hub, 1, capture::DeviceError::Failed("x".into()));
+        hub.release("card", Preview);
+        assert_eq!(
+            hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview),
+            Acquired::Opened { number: 2 }
+        );
+        assert!(take(&log).contains(&Call::Tap(2, 6, 9)));
+        assert_eq!(hub.reopen_lost("card"), None);
+        assert!(take(&log).is_empty());
+    }
+
+    #[test]
+    fn a_try_leaves_a_device_lost_to_no_signal_to_its_own_retry() {
+        let (mut hub, _log) = hub();
+        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        failed(&mut hub, 1, capture::DeviceError::NoSignal);
+        assert!(hub.is_lost("card"));
+        assert_eq!(hub.reopen_lost("card"), None);
+        assert_eq!(hub.retry_signal("card"), Some(2));
+    }
+
+    // Reconnection rule 7 (reliability FR-007): whatever the order of the events, a device has at
+    // most one session open, and it feeds every tap.
+    #[test]
+    fn no_sequence_of_events_opens_a_device_twice_at_once() {
+        // A fixed xorshift: the same sequences on every run.
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut pick = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 32) % n
+        };
+        let mut tries = 0;
+        for _ in 0..500 {
+            let (mut hub, log) = hub();
+            let mut sessions: Vec<u64> = Vec::new();
+            let mut taps: Vec<(u64, u8)> = Vec::new();
+            let mut steps = Vec::new();
+            for _ in 0..40 {
+                let consumer = [Preview, Recording, Live][pick(3) as usize];
+                let was_lost = hub.is_lost("card");
+                let step = pick(10);
+                steps.push((step, consumer));
+                match step {
+                    0 | 1 => {
+                        hub.acquire(&card(), &mode(), RangeChoice::Auto, consumer);
+                    }
+                    2 => hub.release("card", consumer),
+                    3 => {
+                        hub.tap("card", consumer, consumer as u8);
+                    }
+                    4..=6 => {
+                        // The current session's error, or a late one of the session before.
+                        let number = hub.number("card").unwrap_or(1).saturating_sub(pick(4) / 3);
+                        let error = match pick(3) {
+                            0 => capture::DeviceError::NoSignal,
+                            1 => capture::DeviceError::Gone,
+                            _ => capture::DeviceError::Failed("x".into()),
+                        };
+                        failed(&mut hub, number, error);
+                    }
+                    7 => {
+                        hub.added(&card());
+                    }
+                    8 => {
+                        hub.retry_signal("card");
+                    }
+                    _ => {
+                        // One try: the preview first when it waits, then the hub.
+                        if was_lost && consumer == Preview {
+                            hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+                        }
+                        tries += u32::from(hub.reopen_lost("card").is_some());
+                    }
+                }
+                let mut opened = 0;
+                for call in take(&log) {
+                    match call {
+                        Call::Open { number, .. } => {
+                            opened += 1;
+                            sessions.push(number);
+                        }
+                        Call::Close(number) => sessions.retain(|s| *s != number),
+                        Call::Tap(number, _, tag) => taps.push((number, tag)),
+                        Call::Untap(number, tag) => {
+                            let at = taps.iter().position(|t| *t == (number, tag)).unwrap();
+                            taps.remove(at);
+                        }
+                        Call::Presenting(..) | Call::Range(..) => {}
+                    }
+                    assert!(sessions.len() <= 1, "two sessions open: {steps:?}");
+                }
+                assert!(opened <= 1, "opened twice in one step: {steps:?}");
+                assert_eq!(sessions.first().copied(), hub.number("card"), "{steps:?}");
+                assert!(taps.iter().all(|t| Some(t.0) == hub.number("card")), "{steps:?}");
+                let kept = hub.open.get("card").map_or(0, |e| e.taps.len());
+                assert_eq!(taps.len(), kept, "a tap was left out: {steps:?}");
+            }
+        }
+        assert!(tries > 100, "the sequences reach the tries: {tries}");
     }
 
     #[test]

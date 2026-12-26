@@ -2,6 +2,16 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T018: `Backoff` (`app/src/core/backoff.rs`): the owner asks `next_try` and `gives_up_at` for its
+  timer, then calls `start_due` or `try_again`, and `try_failed` when a try ends. Steps count from the
+  start of the try before; one that takes longer than its step is followed at once. Nothing uses it yet: an
+  `expect(dead_code)` in `core/mod.rs` makes clippy fail until T021 removes it.
+- T019: `SessionEvent::Error` carries `Failure { error, at, played }`; T021 starts a record only when
+  `played`, from `at`. The monitor keeps the devices reported removed (`monitor::DEPARTED`), and the
+  Windows error thread waits for that, 1 s at most, then reads the list as before.
+
+Before that:
+
 - T017: `sixty_seconds_of_late_frames_are_all_in_the_file` (`crates/record/tests/pipeline.rs`): 3600
   frames, 0 repeated, 0 lost, read back from the file. `push_arriving` gives a frame its own arrival on
   simulated time.

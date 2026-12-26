@@ -101,7 +101,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 - [x] T019 [P] [US1] `crates/capture/src/{session,monitor}.rs`: the error thread waits for the
   device's `Removed` instead of sleeping, 1 s at most (FR-006); the error carries the moment of the
   failure and whether a first frame had come; tests with `Removed` before, during and after the wait
-- [ ] T020 [US1] `Hub` in `app/src/services/sources.rs`: reopen a device only if it is still lost, with
+- [x] T020 [US1] `Hub` in `app/src/services/sources.rs`: reopen a device only if it is still lost, with
   all its taps, and say whether it is lost; No signal keeps its own `retry_signal`; test of rule 7
   (any sequence of events, never two openings at once; FR-007)
 - [ ] T021 [US1] Reconnection records in `app/src/features/device_source/logic.rs`, with their
