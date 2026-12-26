@@ -209,6 +209,9 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::DeviceSource(device_source::Event::Reopen(device)),
         ],
         Note::TryDeviceAgain(device) => vec![Msg::DeviceSource(device_source::Event::TryAgain(device))],
+        Note::PreviewLeftDevice(device) => vec![Msg::DeviceSource(device_source::Event::PreviewLeft(device))],
+        Note::PreviewGaveUp(device) => vec![Msg::Preview(preview::Event::GaveUp(device))],
+        Note::DeviceBack(device) => vec![Msg::Preview(preview::Event::DeviceBack(device))],
         Note::HeldScreenChanged(Consumer::Recording, change) => {
             vec![Msg::Recording(recording::Event::HeldScreen(change))]
         }
@@ -774,6 +777,18 @@ mod tests {
         assert!(matches!(
             route(Note::TryDeviceAgain("v4l2:1".into())).as_slice(),
             [Msg::DeviceSource(device_source::Event::TryAgain(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::PreviewLeftDevice("v4l2:1".into())).as_slice(),
+            [Msg::DeviceSource(device_source::Event::PreviewLeft(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::PreviewGaveUp("v4l2:1".into())).as_slice(),
+            [Msg::Preview(preview::Event::GaveUp(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::DeviceBack("v4l2:1".into())).as_slice(),
+            [Msg::Preview(preview::Event::DeviceBack(id))] if id == "v4l2:1"
         ));
     }
 
@@ -1778,10 +1793,7 @@ mod tests {
         // Reliability contracts/reconnection.md "Order of one try", from the timer and from
         // **Try again**.
         let card = || "card".to_string();
-        for (ago, start) in [
-            (2, device_source::Event::Tick),
-            (0, device_source::Event::TryAgain(card())),
-        ] {
+        for (ago, again) in [(2, false), (0, true)] {
             for hidden in [false, true] {
                 let store = store();
                 let mut router = Router::new(route);
@@ -1799,6 +1811,10 @@ mod tests {
                         consumer: Consumer::Recording,
                         id: card(),
                         playing: Some(playing_1080p60()),
+                    }),
+                    Msg::Preview(preview::Event::Session {
+                        session: 1,
+                        event: capture::SessionEvent::FirstFrame,
                     }),
                     Msg::DeviceSource(device_source::Event::Session {
                         device: Some(card()),
@@ -1820,14 +1836,19 @@ mod tests {
                 router.drain(&mut run, &store);
                 run.asked.clear();
 
-                router.queue(Msg::DeviceSource(start.clone()));
+                // A hidden preview has no **Try again** to press.
+                router.queue(match (again, hidden) {
+                    (false, _) => Msg::DeviceSource(device_source::Event::Tick),
+                    (true, false) => Msg::Preview(preview::Event::TryAgain),
+                    (true, true) => Msg::DeviceSource(device_source::Event::TryAgain(card())),
+                });
                 router.drain(&mut run, &store);
                 // A hidden preview opens nothing; the recording's device is still tried.
                 let mut expected = vec![Asked::PreviewOpens(card()), Asked::Reopen(card())];
                 if hidden {
                     expected.remove(0);
                 }
-                assert_eq!(run.asked, expected, "{start:?}, hidden: {hidden}");
+                assert_eq!(run.asked, expected, "again: {again}, hidden: {hidden}");
             }
         }
     }

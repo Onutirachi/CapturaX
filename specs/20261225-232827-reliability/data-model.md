@@ -28,20 +28,21 @@ listed. **Lives** while the preview waits or a recording or live holds the devic
 
 | Event | Result |
 |---|---|
-| Try succeeds (first frame) | record dropped; every consumer plays; the preview joins even if it had given up |
+| Try succeeds (first frame) | record dropped; every consumer plays; the preview joins the session even if it had stopped waiting (failed, in use or blocked), told by `Note::DeviceBack` |
 | Try fails | next step of the backoff |
 | Try finds the device in use, or blocked | the preview shows **In use** (or **Blocked**) and stops waiting; a recording or a live goes on |
 | Try gets no signal | the preview shows **No signal**, with its own rule, and stops waiting; for a recording or a live the try goes on with the session `retry_signal` opens |
 | 60 s pass | the preview shows the failed state and stops waiting; a recording or a live goes on |
 | `Removed` | record dropped; Disconnected, with today's rule for its return |
 | User picks another device or mode, or hides the preview | the preview stops waiting |
+| The window goes to the tray | the preview stops waiting; the device opens again when the window is shown |
 | No one waits or holds it | record dropped |
 | Fails again after playing | new record, from 1 s |
 
 ## Preview state (one new)
 
 `Reconnecting(device)`: title "Reconnecting", the device's name, **Try again**. Entered only from
-`Playing`. Leaves to `Playing`, `InUse`, `Failed`, `Disconnected`, or what the user chose.
+`Playing`, and kept while a try opens the device. Leaves to `Playing`, `InUse`, `Failed`, `Disconnected`, or what the user chose.
 
 ## Audio state (two new)
 

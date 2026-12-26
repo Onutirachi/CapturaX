@@ -21,6 +21,10 @@ spec's [feature contract](../../20261221-204822-code-structure/contracts/feature
    still lost**.
 4. The result comes back as today's session event: recording, live, then preview.
 
+The preview takes a try only while it shows **Reconnecting**. Once it stopped waiting, a try is the
+hub's alone; the first frame of a device that comes back that way is told to the preview, which joins
+the session.
+
 Step 3 after step 2 is what guarantees a single reopening (FR-007).
 
 ## Rules to test

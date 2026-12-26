@@ -258,11 +258,14 @@ pub enum Note {
     TryDevice(String),
     /// **Try again** while the preview reconnects to this device (preview): its next try is now
     /// (reliability FR-002).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "told first by the preview's Reconnecting (T023)")
-    )]
     TryDeviceAgain(String),
+    /// The preview no longer reconnects to this device, which does not play (preview).
+    PreviewLeftDevice(String),
+    /// The time the preview waits for this lost device is over (device source, reliability FR-002).
+    PreviewGaveUp(String),
+    /// This lost device plays again in a session the preview does not hold (device source): the
+    /// preview joins it.
+    DeviceBack(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
     /// Whether the recording's or the live's held source waits to play or give frames changed

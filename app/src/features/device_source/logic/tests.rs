@@ -13,6 +13,8 @@ struct Run {
     now: Instant,
     /// The consumers whose wait changed, told as `SourceWaiting` (kept apart from the outs).
     waits: Vec<Consumer>,
+    /// When [`Self::tries`] heard the preview's time was over, in seconds from its start.
+    gave_up: Vec<f64>,
 }
 
 impl Run {
@@ -21,6 +23,7 @@ impl Run {
             source: DeviceSource::default(),
             now: Instant::now(),
             waits: Vec::new(),
+            gave_up: Vec::new(),
         }
     }
 
@@ -435,6 +438,10 @@ impl Run {
         while let Some(at) = self.source.next_wake().filter(|at| *at <= from + secs(until)) {
             self.now = self.now.max(at);
             for out in self.handle(Event::Tick) {
+                if out == Out::Tell(Note::PreviewGaveUp(CARD.into())) {
+                    self.gave_up.push((self.now - from).as_secs_f64());
+                    continue;
+                }
                 assert_eq!(out, Out::Tell(Note::TryDevice(CARD.into())));
                 assert_eq!(
                     self.handle(Event::Reopen(CARD.into())),
@@ -493,6 +500,7 @@ fn the_preview_gives_up_after_its_limit() {
     let mut run = Run::new();
     run.fail(broken(), true, true);
     assert_eq!(run.tries(600.0, &broken(), true).last(), Some(&58.0));
+    assert_eq!(run.gave_up, [60.0]);
     assert_eq!(run.source.next_wake(), None);
     assert!(run.source.reconnections.is_empty());
 }
@@ -505,6 +513,7 @@ fn a_recording_or_a_live_goes_on_after_the_preview_gave_up() {
         run.hold(consumer, true);
         run.fail(broken(), true, true);
         assert_eq!(run.tries(300.0, &broken(), true).last(), Some(&298.0));
+        assert_eq!(run.gave_up, [60.0]);
         assert_eq!(run.source.reconnections[CARD].preview_until, None);
         // Back: the record goes, and the next failure begins at the first step.
         run.preview_event(SessionEvent::FirstFrame, false);
@@ -514,6 +523,25 @@ fn a_recording_or_a_live_goes_on_after_the_preview_gave_up() {
         // Let go, with the preview not waiting: no one is left.
         run.handle(Event::Release(consumer));
         assert_eq!(run.source.next_wake(), None);
+    }
+}
+
+#[test]
+fn a_device_back_without_the_preview_is_told_to_it_once() {
+    let told = |outs: Outs| outs.contains(&Out::Tell(Note::DeviceBack(CARD.into())));
+    for previewed in [false, true] {
+        let mut run = Run::new();
+        run.hold(Consumer::Recording, true);
+        run.fail(broken(), true, true);
+        let first_frame = || Event::Session {
+            device: Some(CARD.into()),
+            event: SessionEvent::FirstFrame,
+            playing: None,
+            recording: true,
+            preview: previewed.then_some(7),
+        };
+        assert_eq!(told(run.handle(first_frame())), !previewed);
+        assert!(!told(run.handle(first_frame())), "it was not lost");
     }
 }
 

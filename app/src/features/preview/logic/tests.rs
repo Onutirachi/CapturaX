@@ -435,14 +435,35 @@ fn try_again_and_a_notice_s_open_reach_the_machine() {
 }
 
 #[test]
-fn a_try_of_the_failed_device_opens_it() {
+fn a_reconnecting_preview_tells_the_device_source_and_takes_its_tries() {
     let mut run = Run::listed(vec![card(), webcam()]);
+    run.handle(Event::Session {
+        session: 1,
+        event: SessionEvent::FirstFrame,
+    });
     run.handle(Event::Session {
         session: 1,
         event: SessionEvent::Error(Failure::now(DeviceError::Failed("read".into()), true)),
     });
+    let outs = run.handle(Event::TryAgain);
+    assert!(notes(&outs).contains(&&Note::TryDeviceAgain("card".into())));
     assert_eq!(opened_device(&run.handle(Event::TryDevice("cam".into()))), None);
     let outs = run.handle(Event::TryDevice("card".into()));
+    assert_eq!(opened_device(&outs).map(|o| o.0).as_deref(), Some("card"));
+    let outs = run.handle(Event::GaveUp("card".into()));
+    assert!(notes(&outs).contains(&&Note::PreviewLeftDevice("card".into())));
+    assert_eq!(run.facts().preview.state(), PreviewState::Failed("card".into()));
+}
+
+#[test]
+fn a_device_back_for_a_recording_is_joined_after_the_preview_stopped() {
+    let mut run = Run::listed(vec![card(), webcam()]);
+    run.handle(Event::Session {
+        session: 1,
+        event: SessionEvent::Error(Failure::now(DeviceError::InUse, true)),
+    });
+    assert_eq!(opened_device(&run.handle(Event::DeviceBack("cam".into()))), None);
+    let outs = run.handle(Event::DeviceBack("card".into()));
     assert_eq!(opened_device(&outs).map(|o| o.0).as_deref(), Some("card"));
 }
 

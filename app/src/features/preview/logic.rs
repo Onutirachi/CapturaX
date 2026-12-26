@@ -73,9 +73,13 @@ pub enum Event {
     RangePicked(i32),
     /// The state message's **Try again** (FR-019).
     TryAgain,
-    /// A try of this lost device starts: the preview opens it if it waits for it, before the
+    /// A try of this lost device starts: the preview opens it while it reconnects to it, before the
     /// device source's turn (reliability FR-007).
     TryDevice(String),
+    /// The time the preview waits for this lost device is over (reliability FR-002).
+    GaveUp(String),
+    /// This lost device plays again for the recording or the live, without the preview.
+    DeviceBack(String),
     /// The preview button (preview extras FR-006): hides the preview, or shows it while hidden.
     Toggled,
     /// **Open** on a "connected" notice (FR-027).
@@ -430,6 +434,8 @@ impl Preview {
             machine::Command::SetRange(range) => step.act(Command::SetRange(range)),
             machine::Command::ShowRange => self.show_range(step),
             machine::Command::ShowState => self.show_state(step),
+            machine::Command::TryNow(device) => step.tell(Note::TryDeviceAgain(device)),
+            machine::Command::StopWaiting(device) => step.tell(Note::PreviewLeftDevice(device)),
             machine::Command::Notice {
                 kind,
                 device_id,
@@ -726,6 +732,8 @@ impl Logic for Preview {
             Event::RangePicked(index) => self.run(machine::Event::ChooseRange(range_at(index)), &mut step),
             Event::TryAgain => self.run(machine::Event::TryAgain, &mut step),
             Event::TryDevice(device) => self.run(machine::Event::TryDevice(device), &mut step),
+            Event::GaveUp(device) => self.run(machine::Event::GaveUp(device), &mut step),
+            Event::DeviceBack(device) => self.run(machine::Event::DeviceBack(device), &mut step),
             Event::Toggled => {
                 let event = if self.machine.preview_hidden() {
                     machine::Event::ShowPreview

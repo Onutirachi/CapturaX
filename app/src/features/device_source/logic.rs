@@ -168,11 +168,7 @@ pub enum Event {
     /// The monitor reported the device removed: it is not tried again, only waited for.
     Removed(String),
     /// The preview no longer waits for the device: the user picked another device or mode, or hid
-    /// the preview.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "told first by the preview's Reconnecting (T023)")
-    )]
+    /// the preview, or a try found another state.
     PreviewLeft(String),
     /// The preview's **Try again** while it reconnects to the device: a try starts now, unless one is
     /// on its way.
@@ -338,7 +334,12 @@ impl DeviceSource {
         let mut outs = Vec::new();
         if let Some(device) = &device {
             match &event {
-                SessionEvent::FirstFrame => self.end(device, "it plays again", now),
+                SessionEvent::FirstFrame => {
+                    // Back for the recording or the live: the preview joins, had it given up.
+                    if self.end(device, "it plays again", now) && preview.is_none() {
+                        outs.push(Out::Tell(Note::DeviceBack(device.clone())));
+                    }
+                }
                 SessionEvent::Error(failure) => self.failed(device, failure, preview.is_some(), now),
                 SessionEvent::Playing { .. } | SessionEvent::Range(_) => {}
             }
@@ -414,15 +415,17 @@ impl DeviceSource {
         }
     }
 
-    /// `device` is not tried any more, if it was.
-    fn end(&mut self, device: &str, why: &str, now: Instant) {
-        if let Some(record) = self.reconnections.remove(device) {
-            log::info!(
-                "reconnection: {device} ended after {:.1} s, tries: {}: {why}",
-                since(&record, now),
-                record.backoff.tries()
-            );
-        }
+    /// `device` is not tried any more; whether it was.
+    fn end(&mut self, device: &str, why: &str, now: Instant) -> bool {
+        let Some(record) = self.reconnections.remove(device) else {
+            return false;
+        };
+        log::info!(
+            "reconnection: {device} ended after {:.1} s, tries: {}: {why}",
+            since(&record, now),
+            record.backoff.tries()
+        );
+        true
     }
 
     /// Ends the tries of every device no one waits for or holds.
@@ -440,11 +443,14 @@ impl DeviceSource {
 
     /// The preview gives up where its time is over, then each try that is due starts.
     fn try_due(&mut self, now: Instant) -> Outs {
-        for record in self.reconnections.values_mut() {
-            record.preview_until.take_if(|until| now >= *until);
+        let mut outs = Vec::new();
+        for (device, record) in &mut self.reconnections {
+            if record.preview_until.take_if(|until| now >= *until).is_some() {
+                log::info!("reconnection: the preview gives up on {device}");
+                outs.push(Out::Tell(Note::PreviewGaveUp(device.clone())));
+            }
         }
         self.end_unwanted(now);
-        let mut outs = Vec::new();
         for (device, record) in &mut self.reconnections {
             if record.backoff.start_due(now) {
                 outs.push(started(device, record, now));

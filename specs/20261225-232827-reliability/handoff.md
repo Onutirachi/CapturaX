@@ -4,8 +4,8 @@
 
 ## State
 
-Phases 1 to 4 are done (T001 to T017; T014 was dropped), and T018 to T022 of phase 5. Tests now: Windows 1567
-passed, Linux 1548, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+Phases 1 to 4 are done (T001 to T017; T014 was dropped), and T018 to T023 of phase 5. Tests now: Windows 1575
+passed, Linux 1556, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -14,15 +14,15 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T022: a try that starts tells `Note::TryDevice`; `route.rs` gives it to the preview
-  (`Event::TryDevice`), then to `device_source` (`Event::Reopen`, which gives `Command::Reopen` unless
-  the record ended meanwhile). `Note::TryDeviceAgain` is **Try again** while reconnecting: the next
-  try is now, by the same way.
-- Until T023, the preview takes a try while it shows **Failed** for that device, so it already comes
-  back by itself, but shows Opening and Failed at each try. Its **Try again** still opens at once by
-  itself, as before.
-- T023 removes two `expect(dead_code)` (clippy fails once their variants are used): `Note::TryDeviceAgain`
-  (`core/mod.rs`) and `device_source`'s `Event::PreviewLeft`.
+- T023: `PreviewState::Reconnecting(id)`, entered when a session that played fails with `Failed`. It stays
+  while a try opens the device. **Try again**, or picking the same device, tells `Note::TryDeviceAgain`;
+  leaving it for anything but Playing tells `Note::PreviewLeftDevice`.
+- The 60 s: `device_source` tells `Note::PreviewGaveUp` and the preview shows Failed.
+- The preview takes tries only while Reconnecting, not in Failed as planned: it would have opened and
+  failed every 5 s beside the recording. When the device plays again without it, `Note::DeviceBack`
+  has it join, also from In use or Blocked.
+- In the tray the tries end for the preview; the device opens again when the window is shown.
+- Until T024, `view/ui.rs` shows Reconnecting with Failed's text.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -43,12 +43,9 @@ None. Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T023 (`Reconnecting` in `preview/logic/machine.rs`): entered from `Playing` on a `Failed` error. Its
-**Try again** tells `Note::TryDeviceAgain`, and leaving it without playing tells `Event::PreviewLeft`
-through a new note. `Event::TryDevice` there tests for **Failed** today: it must take `Reconnecting`,
-stay in it while the try opens, and still take **Failed** after the 60 s for a recording's or a live's
-device. The 60 s also need a note: today `try_due` only drops `preview_until`. Read
-[contracts/reconnection.md](contracts/reconnection.md) and the data model's "Preview state" first.
+T024 (what Reconnecting shows): its own arm in `state_message`'s match in `app/src/features/view/ui.rs`,
+the texts of FR-025 in `app/ui/texts.slint` and `capturax.po`, **Try again** in `app/ui/main.slint`, and
+`app/ui/previews/state-message-preview.slint`. The name already comes from `view/logic.rs`.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

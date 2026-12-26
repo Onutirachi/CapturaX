@@ -443,7 +443,8 @@ impl View {
                     | PreviewState::InUse(id)
                     | PreviewState::Disconnected(id)
                     | PreviewState::NoSignal(id)
-                    | PreviewState::Failed(id) => preview.name(id),
+                    | PreviewState::Failed(id)
+                    | PreviewState::Reconnecting(id) => preview.name(id),
                     PreviewState::NoDevices | PreviewState::Playing | PreviewState::NoSource | PreviewState::Hidden => {
                         String::new()
                     }

@@ -2,6 +2,13 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T022: a try that starts tells `Note::TryDevice`; `route.rs` gives it to the preview
+  (`Event::TryDevice`), then to `device_source` (`Event::Reopen`, which gives `Command::Reopen` unless
+  the record ended meanwhile). `Note::TryDeviceAgain` is **Try again** while reconnecting: the next
+  try is now, by the same way.
+
+Before that:
+
 - T021: `device_source` keeps one `Reconnection` per device; its tick gives `Command::Reopen`, which
   asks `Hub::reopen_lost`. The try ends with the session's events, or with `NotReopened` when the hub
   has no session of the device. `Note::DeviceRemoved`, told by the preview, ends the record.
