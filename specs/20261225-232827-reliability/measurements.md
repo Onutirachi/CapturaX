@@ -23,6 +23,13 @@ The Linux half (T049, 2026-12-26, code of T048, 8 logical processors), run the s
 | 50 runs of the four, one busy process per logical processor | 50 of 50 (200 tests passed, 0 failed), 319 s, also in 5 series side by side |
 | Sound moved 50 ms (the same scratch edit) | the four fail, with the same numbers as on Windows |
 
+Windows again on the finished code (T052, 2026-12-26, code of T048), run the same way:
+
+| Check | Windows |
+|---|---|
+| 50 runs of the four, one busy process per logical processor | 50 of 50 (200 tests passed, 0 failed), 165 s; the build of the scratch edit ran during part of it, so the load was higher still |
+| Sound moved 50 ms (the same scratch edit) | the four fail, with the same numbers as before |
+
 ## Tray menu open (SC-007)
 
 Quickstart step 5, Windows, 2026-12-26, T048's release build, the C920 at 1080p (15 fps in the room's

@@ -247,7 +247,7 @@ on the Windows PC; Linux uses a virtual camera and a virtual input.
 
 ## Phase 12: Final checks, Windows half (plan step 12)
 
-- [ ] T052 Quickstart §2 on Windows again, on the finished code (SC-008)
+- [x] T052 Quickstart §2 on Windows again, on the finished code (SC-008); results in [measurements.md](measurements.md)
 - [ ] T053 Quickstart §3 on Windows, with the card and `Voicemeeter VAIO3 Input` (check first that the
   strip is routed to B3) (SC-004)
 - [ ] T054 Quickstart §4 on Windows, the agent's rows in one announced block: 1 to 3, 5, 13 and 14

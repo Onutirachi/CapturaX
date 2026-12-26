@@ -2,6 +2,11 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T051: quickstart part 4 passed on the Linux PC, rows 9 to 14 (row 12 in T047's session):
+  [measurements.md](measurements.md), "By hand, Linux". No code changed. Phase 11 is done.
+
+Before that:
+
 - T050: on the Linux PC every latency median of the branch is within 0.4 ms of `main` (preview, sound and
   live, 18 runs): [measurements.md](measurements.md), "Latency (SC-004)". No code changed.
 
