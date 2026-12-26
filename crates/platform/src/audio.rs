@@ -111,7 +111,7 @@ pub fn numbered(endpoints: &mut [Endpoint]) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioEvent {
     /// The endpoints present at start and the system default output; sent once, before any
-    /// other event.
+    /// other event but [`AudioEvent::Connected`].
     Listed {
         inputs: Vec<Endpoint>,
         outputs: Vec<Endpoint>,
@@ -123,6 +123,10 @@ pub enum AudioEvent {
     Removed(String),
     /// The system default output changed; None when there is none.
     DefaultOutput(Option<String>),
+    /// Linux: whether there is a connection to PipeWire, said when it changes. False at start
+    /// when PipeWire does not answer (`Listed` then comes after the true) and when a connection
+    /// is lost, before its endpoints are `Removed`; true before those of the new one.
+    Connected(bool),
 }
 
 /// Why an audio side could not open or stopped (research R7).
@@ -169,8 +173,9 @@ pub struct Monitor {
 
 impl Monitor {
     /// Starts watching the system's audio endpoints. `on_event` runs on the monitor's thread and
-    /// must not block; [`AudioEvent::Listed`] comes first. Errs when the system's device list
-    /// cannot be read at all.
+    /// must not block; [`AudioEvent::Listed`] comes first, or [`AudioEvent::Connected`] with
+    /// false when PipeWire does not answer. Errs when the system's device list cannot be read at
+    /// all.
     pub fn start(on_event: impl Fn(AudioEvent) + Send + Sync + 'static) -> Result<Self, AudioError> {
         Ok(Self {
             _os: os::audio::Monitor::start(Arc::new(on_event))?,

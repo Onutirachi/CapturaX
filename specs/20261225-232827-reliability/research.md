@@ -170,7 +170,8 @@ driver for free sessions (NVIDIA only, and true only for that instant).
 
 Today the PipeWire thread ends if its first connection fails, while a later loss is retried every 1 s.
 **Decision**: the first failure enters the same 1 s retry; the thread ends only if its own loop cannot
-be made. A new event says connected or not, and the audio choice shows **Unavailable** while it is not,
+be made. A new event says connected or not (true only once the server has answered: with socket
+activation a connection can be accepted before the server runs), and the audio choice shows **Unavailable** while it is not,
 also after a later loss.
 
 ## R8. Internal errors (FR-010 to FR-013)

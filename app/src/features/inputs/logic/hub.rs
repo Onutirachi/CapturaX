@@ -222,7 +222,8 @@ impl InputHub {
                     self.lost.remove(id);
                 }
             }
-            AudioEvent::DefaultOutput(_) => return Vec::new(),
+            // A lost connection also removes its endpoints, each with its own event.
+            AudioEvent::DefaultOutput(_) | AudioEvent::Connected(_) => return Vec::new(),
         }
         self.settle(now)
     }

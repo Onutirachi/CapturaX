@@ -334,14 +334,17 @@ fn list_audio(devices: &[capture::Device]) {
     let (sender, receiver) = std::sync::mpsc::channel();
     let sender = std::sync::Mutex::new(sender);
     let monitor = Monitor::start(move |event| {
-        if let AudioEvent::Listed {
-            inputs,
-            outputs,
-            default_output,
-        } = event
-            && let Ok(sender) = sender.lock()
-        {
-            let _ = sender.send((inputs, outputs, default_output));
+        let listed = match event {
+            AudioEvent::Listed {
+                inputs,
+                outputs,
+                default_output,
+            } => Some((inputs, outputs, default_output)),
+            AudioEvent::Connected(false) => None,
+            _ => return,
+        };
+        if let Ok(sender) = sender.lock() {
+            let _ = sender.send(listed);
         }
     });
     let monitor = match monitor {
@@ -353,9 +356,16 @@ fn list_audio(devices: &[capture::Device]) {
     };
     let listed = receiver.recv_timeout(std::time::Duration::from_secs(10));
     drop(monitor);
-    let Ok((inputs, outputs, default_output)) = listed else {
-        eprintln!("audio devices unavailable: the system did not answer");
-        return;
+    let (inputs, outputs, default_output) = match listed {
+        Ok(Some(listed)) => listed,
+        Ok(None) => {
+            eprintln!("audio devices unavailable: PipeWire is not running");
+            return;
+        }
+        Err(_) => {
+            eprintln!("audio devices unavailable: the system did not answer");
+            return;
+        }
     };
 
     println!();

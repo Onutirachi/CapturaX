@@ -5,8 +5,8 @@
 ## State
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
-audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034). Tests now: Windows 1614 passed,
-Linux 1587, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
+T035 of the next one. Tests now: Windows 1614 passed, Linux 1588, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,15 +15,15 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T034: only an encoder failure that repeats leaves the encoder out for the run. After a passing one,
-  **Try again** (now `RetryAsked`, its own event) skips that encoder once; Start, Go live and their keys
-  begin with the first one again. Nothing is tried by itself.
-- A live started by **Try again** leaves the encoder out until it ends, so an Apply does not go back to
-  the one that failed. With no other encoder, the same one is tried again.
-- With at most one skipped (data-model), a second passing failure goes back to the first encoder: with
-  NVENC and AMD both failing, H.264 Software is never reached.
-- Proven by unit tests with simulated failures, each run once without its part of the change and failing
-  (FR-027). No real failure was provoked and the notice was not clicked in the app.
+- T035 (Linux): a PipeWire that does not answer at start is tried every 1 s, like one lost later. The
+  thread ends only if its loop (or PipeWire's own client setup) cannot be made.
+- New `AudioEvent::Connected(bool)`, sent only when it changes: false comes before the endpoints are
+  `Removed`, true once the new server has answered, before `Listed` or `Added`. A healthy start sends none.
+- The app does not show it yet (`AudioController` ignores it): that is T036.
+- `--list-devices` without PipeWire says "PipeWire is not running" at once, not after its 10 s wait.
+- `crates/platform/tests/pipewire_connection.rs` runs a private PipeWire with no devices: missing, started,
+  killed, started again. It fails without the fix (FR-027). CI installs no server, so there only the
+  missing one is tested. Not run in the app: that is quickstart rows 10 and 11.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -57,8 +57,9 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T035 (Linux: the first PipeWire connection that fails is retried every 1 s), then T036 (the Unavailable
-state). Research R7.
+T036 (the Unavailable state, from `Connected`). A side also reports `Failed` when the connection is lost,
+after `Connected(false)`: the state must win over it, and the sound must come back by itself on
+`Connected(true)` and the endpoints after it. Research R7.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

@@ -2,6 +2,18 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T034: only an encoder failure that repeats leaves the encoder out for the run. After a passing one,
+  **Try again** (now `RetryAsked`, its own event) skips that encoder once; Start, Go live and their keys
+  begin with the first one again. Nothing is tried by itself.
+- A live started by **Try again** leaves the encoder out until it ends, so an Apply does not go back to
+  the one that failed. With no other encoder, the same one is tried again.
+- With at most one skipped (data-model), a second passing failure goes back to the first encoder: with
+  NVENC and AMD both failing, H.264 Software is never reached.
+- Proven by unit tests with simulated failures, each run once without its part of the change and failing
+  (FR-027). No real failure was provoked and the notice was not clicked in the app.
+
+Before that:
+
 - T033: an encoder has 10 s to open, then 1 s to give a key frame (`encoders::check`). Each is checked on
   its own thread; one that never opens is left out and its thread abandoned. How and why: research R6.
 - The encoders are checked in turn, so each stuck one delays the table by up to 10 s; the panel shows

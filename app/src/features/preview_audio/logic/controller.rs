@@ -147,6 +147,7 @@ impl Event {
             Self::Monitor(AudioEvent::Added(endpoint)) => format!("{} added", endpoint.id),
             Self::Monitor(AudioEvent::Removed(id)) => format!("{id} removed"),
             Self::Monitor(AudioEvent::DefaultOutput(id)) => format!("default output {id:?}"),
+            Self::Monitor(AudioEvent::Connected(connected)) => format!("sound service connected: {connected}"),
             Self::Session(event) => format!("audio session: {event:?}"),
             Self::VideoOpened { session, device } => format!("video session {session} opened on {}", device.id),
             Self::VideoClosed { session } => format!("video session {session} closed"),
@@ -712,6 +713,7 @@ impl AudioController {
                 self.lost_left(&id, settings, now, &mut out);
             }
             Event::Monitor(AudioEvent::DefaultOutput(id)) => self.default_changed(id, settings, now, &mut out),
+            Event::Monitor(AudioEvent::Connected(_)) => {}
             Event::Session(event) => self.session_event(event, settings, now, &mut out),
             Event::VideoOpened { session, device } => {
                 if self.keeps(&device, settings) {

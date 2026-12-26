@@ -12,7 +12,9 @@
 //!
 //! When the connection to PipeWire is lost (the server restarted), every endpoint is reported
 //! `Removed` and the thread connects again, trying once a second; the endpoints of the new
-//! connection are then reported `Added`. The watchers stay through it.
+//! connection are then reported `Added`. The watchers stay through it. A first connection that
+//! fails is tried again the same way. `Connected` says each change: false when there is no
+//! connection, true when the server of a new one has answered.
 //!
 //! The session's side lives here too: each side is a stream in the node group
 //! `capturax.preview`, so PipeWire runs the capture and the playback in one cycle (research R3).
@@ -70,7 +72,7 @@ pub(super) type OnLoopEvent = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 /// `EPIPE`: the error the core reports when the connection to the server closes.
 const EPIPE: i32 = 32;
 
-/// The wait between two attempts to connect again after the connection is lost.
+/// The wait between two attempts to connect, the first time and after the connection is lost.
 const RETRY: Duration = Duration::from_secs(1);
 
 /// `node.latency` of both streams (research R3): the quantum asked of the graph while they run.
@@ -152,8 +154,8 @@ pub(super) enum Command {
 static THREAD: Mutex<Option<pw::channel::Sender<Command>>> = Mutex::new(None);
 
 /// Sends a command to the `pipewire` thread, starting it first when it is not running. Waits
-/// only for a new thread's setup (the connection to PipeWire, no device); errs when PipeWire
-/// cannot be reached.
+/// only for a new thread's setup (its loop, not the connection to PipeWire); errs when the
+/// thread cannot run. Without a connection the command is still served.
 pub(super) fn send(command: Command) -> Result<(), AudioError> {
     let mut thread = THREAD.lock().unwrap_or_else(PoisonError::into_inner);
     let sender = match &*thread {
@@ -187,8 +189,9 @@ fn start() -> Result<pw::channel::Sender<Command>, AudioError> {
     }
 }
 
-/// The thread's body: connects and reports the setup through `ready`; when that succeeded, runs
-/// the loop for the rest of the process, connecting again each time the connection is lost.
+/// The thread's body: makes its loop and reports that through `ready`; when it succeeded, runs
+/// for the rest of the process, connecting at first and each time the connection is lost, once
+/// every [`RETRY`] until it works.
 /// `own` sends to `commands`: the streams report their first cycle through it.
 fn run(
     commands: pw::channel::Receiver<Command>,
@@ -196,16 +199,15 @@ fn run(
     ready: &SyncSender<Result<(), AudioError>>,
 ) {
     pw::init();
-    let reports = Rc::new(Reports::default());
+    let reports = Rc::new(Reports::new());
     let sessions = Rc::new(Sessions::new(own.clone()));
     let graph = Rc::new(Graph::new(own));
     let setup = (|| {
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
-        let connection = Connection::open(&context, &mainloop, &reports, &sessions, &graph)?;
-        Ok::<_, pw::Error>((mainloop, context, connection))
+        Ok::<_, pw::Error>((mainloop, context))
     })();
-    let (mainloop, context, mut connection) = match setup {
+    let (mainloop, context) = match setup {
         Ok(setup) => setup,
         Err(error) => {
             log::warn!("pipewire: {error}");
@@ -248,23 +250,27 @@ fn run(
         move |_| mainloop.quit()
     });
     loop {
+        let connection = loop {
+            match Connection::open(&context, &mainloop, &reports, &sessions, &graph) {
+                Ok(connection) => break connection,
+                Err(error) => {
+                    if reports.connected.get() {
+                        log::warn!("pipewire: {error}; trying again every {} s", RETRY.as_secs());
+                    } else {
+                        log::debug!("pipewire: not there yet: {error}");
+                    }
+                    reports.set_connected(false);
+                    let _ = retry.update_timer(Some(RETRY), None);
+                    mainloop.run();
+                }
+            }
+        };
         // Returns when the connection is lost.
         mainloop.run();
         // Here and not where the loss is reported: that is the core's own callback.
         sessions.lost();
         graph.lost();
         drop(connection);
-        connection = loop {
-            match Connection::open(&context, &mainloop, &reports, &sessions, &graph) {
-                Ok(connection) => break connection,
-                Err(error) => {
-                    log::debug!("pipewire: not back yet: {error}");
-                    let _ = retry.update_timer(Some(RETRY), None);
-                    mainloop.run();
-                }
-            }
-        };
-        log::info!("pipewire: connected again");
     }
 }
 
@@ -360,8 +366,9 @@ impl Connection {
 
 /// What the watchers were told; kept through every connection. Used on the `pipewire` thread
 /// only.
-#[derive(Default)]
 struct Reports {
+    /// The `Connected` last said; true until a connection fails.
+    connected: Cell<bool>,
     /// The first list was sent.
     listed: Cell<bool>,
     /// The endpoints reported present, by global id.
@@ -373,7 +380,31 @@ struct Reports {
 }
 
 impl Reports {
+    fn new() -> Self {
+        Self {
+            connected: Cell::new(true),
+            listed: Cell::default(),
+            present: RefCell::default(),
+            gone: RefCell::default(),
+            default_output: RefCell::default(),
+            watchers: RefCell::default(),
+        }
+    }
+
+    /// Says whether there is a connection, when that changed.
+    fn set_connected(&self, connected: bool) {
+        if self.connected.replace(connected) != connected {
+            if connected {
+                log::info!("pipewire: connected");
+            }
+            self.emit(&AudioEvent::Connected(connected));
+        }
+    }
+
     fn watch(&self, number: u64, on_event: OnAudioEvent) {
+        if !self.connected.get() {
+            on_event(AudioEvent::Connected(false));
+        }
         if self.listed.get() {
             on_event(self.list());
         }
@@ -409,6 +440,7 @@ impl Reports {
 
     /// The connection closed: everything reported is gone.
     fn lost(&self) {
+        self.set_connected(false);
         let present = self.present.take();
         let ids = self.gone.take().into_iter().chain(present.into_values().map(|e| e.id));
         for id in ids {
@@ -729,6 +761,7 @@ impl State {
     /// report, removals first, the default output last.
     fn flush(&self) {
         self.listed.set(true);
+        self.reports.set_connected(true);
         self.sessions.settle();
         self.graph.flush(self);
         let reports = &self.reports;
@@ -1421,6 +1454,9 @@ impl Graph {
     fn watch(&self, number: u64, on_apps: OnAppList) {
         if let Some(listed) = self.reported.borrow().as_ref() {
             on_apps(self.apps(listed));
+        } else if self.state.borrow().strong_count() == 0 {
+            // No connection: no app until one lists them.
+            on_apps(Vec::new());
         }
         self.watchers.borrow_mut().push((number, on_apps));
     }
