@@ -37,3 +37,32 @@ light), a preview and a 30 fps recording of it, the real tray menu open.
 | **Sair** clicked in the menu | the app quit, exit code 0, in 1.2 s |
 
 A first run did not count for the 30 s: a click of the maintainer closed the menu.
+
+## Latency (SC-004)
+
+### Linux half (T050, quickstart step 3, 2026-12-26)
+
+RTX 3050, CachyOS, release builds of `566cb89` (`main`) and `2cde289` (the branch), interleaved, 60 s
+counted per run, three runs each. A virtual camera at 1920x1080 YUY2, a virtual input playing a tone,
+a null sink as the output, presentation Lowest latency. Each cell: the medians of the three runs, in ms.
+
+| Number | Scenario | `main` | Branch | Result |
+|---|---|---|---|---|
+| Frame ready → presented (`ready_ms`) | preview alone | 1.0, 1.0, 1.0 | 1.0, 1.0, 1.0 | pass |
+| | with a recording | 1.3, 1.3, 1.3 | 1.2, 1.3, 1.3 | pass |
+| | with a live | 1.1, 1.1, 1.1 | 1.1, 1.1, 1.1 | pass |
+| The sound's waiting time (`wait_ms`) | all three | 4.8 in all 9 | 4.8 in all 9 | pass |
+| The live's encoded frame delay | with a live | 112.0, 112.2, 112.5 | 112.1, 111.9, 112.6 | pass |
+
+Every frame received was presented, with no sound gap, in all 18 runs.
+
+- The app logs no encoded frame delay, so it is measured from outside: the virtual camera writes the PC's
+  time into each frame, a headless viewer on the same PC notes when each part of `/live.mp4` arrives, and
+  the delay is that time minus the one in the part's last frame (521 parts per run). It includes the
+  virtual camera, the 100 ms parts and the wait for their sound, the same in both builds; it is not the
+  delay a viewer sees. Over every frame of each part: 154.3 to 154.5 on `main`, 154.2 to 154.8 on the branch.
+- The camera runs at 59.9 fps against the live's 60, so each run meets every phase between the two.
+- Both builds share one `target/` on that PC, and cargo then reused `main`'s crates in the branch (it did
+  not compile): touch the sources of each before its build. The measured builds were made so.
+
+Scripts and logs: `scratch/t050/` (`run.sh`, `cam.py`, `viewer.py`, `analyze.py`), not in git.

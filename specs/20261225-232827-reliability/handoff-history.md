@@ -2,6 +2,11 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T049: the four tests of FR-026 passed 50 of 50 under load on the Linux PC, and all four fail with the
+  sound moved 50 ms: [measurements.md](measurements.md). Part 1 stands from T048 (only documents changed since).
+
+Before that:
+
 - T048: on Windows the tray icon and its menu run on a `tray` thread of their own, so an open menu no longer
   stops the app (research R11, "As built (T048)"). Dropping the tray closes an open menu and waits.
 - Four new tests, with a simulated menu; each of four broken variants fails one (FR-027). Quickstart
