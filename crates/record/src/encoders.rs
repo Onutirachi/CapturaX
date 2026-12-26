@@ -3,6 +3,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use capture::set_option;
 use gst::prelude::*;
 
 /// A video format the recording offers (FR-025).
@@ -310,13 +311,6 @@ fn check(element: &str, preferred: Option<Vendor>) -> Result<Vendor, String> {
     vendor.ok_or_else(|| "unknown vendor".to_string())
 }
 
-/// Sets `name` from text when the element has it.
-fn set(element: &gst::Element, name: &str, value: &str) {
-    if element.find_property(name).is_some() {
-        element.set_property_from_str(name, value);
-    }
-}
-
 /// Variable bitrate with `bitrate_kbps` as the target and a 1.5× maximum, a key frame every `fps`
 /// frames (1 s), no B-frames, and each encoder's quality preset (research R4 "Common settings").
 /// NVENC also spends its bits where the eye sees them: spatial and temporal adaptive
@@ -326,8 +320,8 @@ pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
     configure_with_gop(encoder, bitrate_kbps, fps.max(1));
     let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
     if name.starts_with("nv") {
-        set(encoder, "spatial-aq", "true");
-        set(encoder, "temporal-aq", "true");
+        set_option(encoder, "spatial-aq", "true");
+        set_option(encoder, "temporal-aq", "true");
     }
 }
 
@@ -351,16 +345,16 @@ pub fn configure_live(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
     let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
     let switches = LIVE_SWITCHES.iter().find(|(element, _)| *element == name);
     for (property, value) in switches.map_or(&[][..], |(_, list)| list) {
-        set(encoder, property, value);
+        set_option(encoder, property, value);
     }
     // A bounded frame size (live research R3, T087): a VBV of an eighth of a second of the
     // maximum rate, so a key frame does not hold a chunk back on an upload at the live's rate.
     let maximum = bitrate_kbps.max(1).saturating_mul(3) / 2;
     let vbv = live_vbv_kbits(bitrate_kbps);
     if name.starts_with("nv") {
-        set(encoder, "vbv-buffer-size", &vbv.to_string());
+        set_option(encoder, "vbv-buffer-size", &vbv.to_string());
     } else if name == "x264enc" {
-        set(
+        set_option(
             encoder,
             "option-string",
             &format!("vbv-maxrate={maximum}:vbv-bufsize={vbv}"),
@@ -384,48 +378,51 @@ fn configure_with_gop(encoder: &gst::Element, bitrate_kbps: u32, gop: u32) {
     // B-frames shift the picture by their composition offset: `mp4mux` writes no edit list in a
     // fragmented file to cancel it (task T032a). Set even where 0 is the default: x264's presets
     // turn them on (3 in `veryfast`).
-    set(encoder, "bframes", "0");
-    set(encoder, "b-frames", "0");
+    for name in ["bframes", "b-frames"] {
+        if encoder.has_property(name) {
+            set_option(encoder, name, "0");
+        }
+    }
     let target = bitrate_kbps.max(1);
     let maximum = target.saturating_mul(3) / 2;
     let gop = gop.to_string();
     if name == "x264enc" {
-        set(encoder, "bitrate", &target.to_string());
-        set(encoder, "key-int-max", &gop);
-        set(encoder, "speed-preset", "veryfast");
+        set_option(encoder, "bitrate", &target.to_string());
+        set_option(encoder, "key-int-max", &gop);
+        set_option(encoder, "speed-preset", "veryfast");
         // Frame threads hold about one frame per thread (47 frames at 1080p60 on 32 threads):
         // slices keep the latency at the lookahead's 10 frames on any CPU (FR-029).
-        set(encoder, "sliced-threads", "true");
-        set(
+        set_option(encoder, "sliced-threads", "true");
+        set_option(
             encoder,
             "option-string",
             &format!("vbv-maxrate={maximum}:vbv-bufsize={maximum}"),
         );
     } else if name == "openh264enc" {
-        set(encoder, "rate-control", "bitrate");
-        set(encoder, "bitrate", &(u64::from(target) * 1000).to_string());
-        set(encoder, "max-bitrate", &(u64::from(maximum) * 1000).to_string());
-        set(encoder, "gop-size", &gop);
+        set_option(encoder, "rate-control", "bitrate");
+        set_option(encoder, "bitrate", &(u64::from(target) * 1000).to_string());
+        set_option(encoder, "max-bitrate", &(u64::from(maximum) * 1000).to_string());
+        set_option(encoder, "gop-size", &gop);
     } else if name.starts_with("va") {
         // VA's `bitrate` is the maximum in VBR; the target is a percentage of it.
-        set(encoder, "rate-control", "vbr");
-        set(encoder, "bitrate", &maximum.to_string());
-        set(encoder, "target-percentage", "67");
-        set(encoder, "key-int-max", &gop);
+        set_option(encoder, "rate-control", "vbr");
+        set_option(encoder, "bitrate", &maximum.to_string());
+        set_option(encoder, "target-percentage", "67");
+        set_option(encoder, "key-int-max", &gop);
     } else {
         let rate_control = if name.starts_with("nv") {
             "rc-mode"
         } else {
             "rate-control"
         };
-        set(encoder, rate_control, "vbr");
-        set(encoder, "bitrate", &target.to_string());
-        set(encoder, "max-bitrate", &maximum.to_string());
-        set(encoder, "gop-size", &gop);
+        set_option(encoder, rate_control, "vbr");
+        set_option(encoder, "bitrate", &target.to_string());
+        set_option(encoder, "max-bitrate", &maximum.to_string());
+        set_option(encoder, "gop-size", &gop);
         if name.starts_with("nv") {
-            set(encoder, "preset", "p5");
+            set_option(encoder, "preset", "p5");
         } else if name.starts_with("amf") {
-            set(encoder, "preset", "quality");
+            set_option(encoder, "preset", "quality");
         }
     }
 }

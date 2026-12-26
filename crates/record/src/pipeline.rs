@@ -710,7 +710,7 @@ fn source(caps: &gst::Caps) -> gst_app::AppSrc {
     source.set_property("max-bytes", 0u64);
     source.set_property("max-buffers", 0u64);
     source.set_property("max-time", SOURCE_QUEUE.as_nanos() as u64);
-    source.set_property_from_str("leaky-type", "downstream");
+    capture::set_option(&source, "leaky-type", "downstream");
     // Buffers come stamped with their capture time; the encoders' and the mix's latencies add to
     // these, and a maximum above every minimum keeps the live aggregators' latency valid.
     source.set_property("min-latency", 0i64);
@@ -724,7 +724,7 @@ fn source(caps: &gst::Caps) -> gst_app::AppSrc {
 fn wait_when_full(built: &Built) {
     let wait = |source: &gst_app::AppSrc, holds: Duration| {
         source.set_property("is-live", false);
-        source.set_property_from_str("leaky-type", "none");
+        capture::set_option(source, "leaky-type", "none");
         source.set_property("max-time", holds.as_nanos() as u64);
         source.set_property("block", true);
     };
@@ -911,7 +911,7 @@ fn blank_frame(caps: &gst::Caps) -> Result<gst::Buffer, RecordError> {
     raw.make_mut().set_features(0, None);
     let pipeline = gst::Pipeline::with_name("blank-frame");
     let test = make("videotestsrc")?;
-    test.set_property_from_str("pattern", "black");
+    capture::set_option(&test, "pattern", "black");
     test.set_property("num-buffers", 1i32);
     let filter = make("capsfilter")?;
     filter.set_property("caps", &raw);
@@ -1257,7 +1257,7 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
 /// output (the source's caps) and the parts.
 fn parts_mixer(pipeline: &gst::Pipeline) -> Result<(gst::Element, Parts), RecordError> {
     let silence = make("audiotestsrc")?;
-    silence.set_property_from_str("wave", "silence");
+    capture::set_option(&silence, "wave", "silence");
     silence.set_property("is-live", true);
     silence.set_property("samplesperbuffer", (AUDIO_RATE / 100) as i32);
     let silence_caps = make("capsfilter")?;

@@ -563,12 +563,16 @@ fn capture(source: ScreenSource) -> Result<gst::Element, String> {
     element.set_property("show-border", false);
     element.set_property("show-cursor", true);
     // An HDR screen recorded in SDR with normal-looking colors (edge cases).
-    element.set_property_from_str("tonemap", "reinhard");
+    crate::set_option(&element, "tonemap", "reinhard");
     match window {
         None => element.set_property("monitor-handle", handle),
         Some(title_bar) => {
             element.set_property("window-handle", handle);
-            element.set_property_from_str("window-capture-mode", if title_bar { "default" } else { "client" });
+            crate::set_option(
+                &element,
+                "window-capture-mode",
+                if title_bar { "default" } else { "client" },
+            );
         }
     }
     Ok(element)
