@@ -1828,6 +1828,9 @@ pub fn missing_text(missing: Duration) -> String {
 }
 
 #[cfg(test)]
+pub(crate) use tests::feature_recording;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use record::encoders::Vendor;
@@ -3049,7 +3052,7 @@ mod tests {
     }
 
     /// A feature recording since `at`, the encoders validated.
-    fn feature_recording(at: Instant) -> Recording {
+    pub(crate) fn feature_recording(at: Instant) -> Recording {
         let mut recording = Recording::default();
         on(&mut recording, Event::Encoders(table()), at);
         begin(&mut recording, Some(VIDEO));

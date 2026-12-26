@@ -2,6 +2,13 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T025: the hold of the last frame and the tries with no limit already came from T020 to T022; new tests
+  prove 10 minutes of it in the recording and in the live.
+- The recording's "Source missing for" counts from the failure, not from its report, which on
+  Windows can come 1 s later: `Change::Missing` and `Event::SourceMissing` carry the moment.
+
+Before that:
+
 - T024: Reconnecting has its own state id (`reconnecting`), the texts of FR-025, **Try again** and the
   `refresh.svg` icon (the agent's choice, open to correction). The title is `Texts.reconnecting`, for
   the audio's tag and card to use too (phase 6).

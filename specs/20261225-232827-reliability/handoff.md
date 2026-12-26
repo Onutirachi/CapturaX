@@ -4,8 +4,10 @@
 
 ## State
 
-Phases 1 to 4 are done (T001 to T017; T014 was dropped), and T018 to T025 of phase 5. Tests now: Windows 1578
-passed, Linux 1559, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+Phases 1 to 5 are done (T001 to T026; T014 was dropped): a lost video device comes back by itself. Tests
+now: Windows 1580 passed, Linux 1561, none failed (one
+Linux test failed in a first run, see Open questions); fmt, clippy (both systems) and the Windows
+release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -14,10 +16,14 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T025: the hold of the last frame and the tries with no limit already came from T020 to T022; new tests
-  prove 10 minutes of it in the recording and in the live.
-- The recording's "Source missing for" now counts from the failure, not from its report, which on
-  Windows can come 1 s later: `Change::Missing` and `Event::SourceMissing` carry the moment.
+- T026: SC-001 holds. `ReturnRun` and `Return` in `app/src/core/route.rs` run the real router, source hub,
+  preview, device source, recording and live over a simulated device and clock; no app code changed
+  besides making the device source's executor functions generic over the hub's backend.
+- 5 of 5 after 3 s, for all three together and each alone, also when the device works again just
+  after a try (the longest wait: 5.8 s with an opening of 0.8 s). A device slower than 1 s to its
+  first frame would pass 6 s in that worst case.
+- Six forced defects (steps, 60 s limit, moment of the failure, the hub's try, its taps, the
+  preview's turn): each made the tests fail.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -35,14 +41,17 @@ Before that: [handoff-history.md](handoff-history.md).
 
 ## Open questions
 
-None. Not proven yet: modern standby, which no PC here has (plan step 10).
+- `openings_are_renewed_and_a_lost_pinhole_made_again` (`app/src/features/live/router.rs`, from #17, not
+  touched here) failed once on Linux in T026's checks and passed in the 31 runs after: it sleeps
+  250 ms of real time and expects a 100 ms renewal by then. FR-026 names four other tests. The agent
+  recommends taking it into this spec (wait for the renewal, not for a time); the maintainer decides.
+
+Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T026 (SC-001's test), in the tests of `app/src/core/route.rs`: simulated device and time, 3 s of failure,
-5 of 5, back within 6 s in the preview, a recording and a live; then 10 minutes: back in the recording
-within 6 s, the preview failed at 60 s. `TryRun` there already runs the real preview and device source
-logic; it needs the recording and the live too, and a hub that opens the simulated device.
+Phase 6, Windows audio: T027, `AudioError::Reset` in `crates/platform/src/audio.rs` and
+`windows/audio/stream.rs` (research R3), with the tests of its mapping. Then T028 to T031.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

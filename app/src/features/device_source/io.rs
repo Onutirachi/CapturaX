@@ -8,7 +8,7 @@ use super::logic::{Command, Event, Playing};
 use crate::core::Facts;
 use crate::features::Shared;
 use crate::services::screens::Consumer;
-use crate::services::sources::{self, Hub, OnBuffer, Sessions};
+use crate::services::sources::{self, Backend, Hub, OnBuffer};
 
 #[derive(Debug, Default)]
 pub struct Io;
@@ -32,12 +32,7 @@ impl Io {
             Command::RetrySignal(device) => {
                 shared.sources.retry_signal(&device);
             }
-            Command::Reopen(device) => {
-                // One already open again (the preview, the monitor) is the try too: its events end it.
-                if shared.sources.reopen_lost(&device).is_none() && shared.sources.number(&device).is_none() {
-                    return vec![Event::NotReopened(device)];
-                }
-            }
+            Command::Reopen(device) => return reopen(shared.sources, device).into_iter().collect(),
             Command::Release { consumer, id } => shared.sources.release(&id, hub_consumer(consumer)),
             Command::Tap { consumer, id } => {
                 let Some(video) = shared.pipelines.get(consumer).map(|running| running.recorder().video()) else {
@@ -64,8 +59,8 @@ fn hub_consumer(consumer: Consumer) -> sources::Consumer {
 
 /// Holds `device` for `consumer` (opened in `mode` and `range` when the hub has no session for
 /// it); its session's video when it already plays.
-fn hold(
-    hub: &mut Hub<Sessions>,
+pub fn hold<B: Backend>(
+    hub: &mut Hub<B>,
     device: &Device,
     mode: &Mode,
     range: RangeChoice,
@@ -83,20 +78,26 @@ fn hold(
     })
 }
 
+/// One try of `device`: opened again if it is still lost. One already open again (the preview, the
+/// monitor) is the try too: its events end it.
+pub fn reopen<B: Backend>(hub: &mut Hub<B>, device: String) -> Option<Event> {
+    (hub.reopen_lost(&device).is_none() && hub.number(&device).is_none()).then_some(Event::NotReopened(device))
+}
+
 /// Taps `consumer`'s device `id` into `on_buffer`; false when it does not hold it.
-fn tap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer, on_buffer: OnBuffer) -> bool {
+pub fn tap<B: Backend>(hub: &mut Hub<B>, id: &str, consumer: Consumer, on_buffer: B::OnBuffer) -> bool {
     hub.tap(id, hub_consumer(consumer), on_buffer)
 }
 
 /// The tap stops pushing; the device stays held (an Apply).
-fn untap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer) {
+fn untap<B: Backend>(hub: &mut Hub<B>, id: &str, consumer: Consumer) {
     hub.untap(id, hub_consumer(consumer));
 }
 
 /// An event of session `number`: the hub keeps what it reports, and the logic gets it with what the
 /// hub knows (the device, what plays), whether the recording records, and the preview's own
 /// session number when the session is the previewed device's. Read as the event is handled.
-pub fn session(number: u64, event: capture::SessionEvent, hub: &mut Hub<Sessions>, facts: &Facts) -> Event {
+pub fn session<B: Backend>(number: u64, event: capture::SessionEvent, hub: &mut Hub<B>, facts: &Facts) -> Event {
     let device = hub.event(number, &event).map(str::to_string);
     let playing = device
         .as_deref()
@@ -123,6 +124,6 @@ pub fn session(number: u64, event: capture::SessionEvent, hub: &mut Hub<Sessions
 }
 
 /// The frames `consumer`'s tap dropped since it began.
-pub fn tap_dropped(hub: &Hub<Sessions>, id: &str, consumer: Consumer) -> u64 {
+pub fn tap_dropped<B: Backend>(hub: &Hub<B>, id: &str, consumer: Consumer) -> u64 {
     hub.tap_dropped(id, hub_consumer(consumer))
 }

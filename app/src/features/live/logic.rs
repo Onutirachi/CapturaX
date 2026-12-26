@@ -2145,6 +2145,9 @@ fn end(reason: Option<Reason>) -> (State, Vec<Step>) {
 }
 
 #[cfg(test)]
+pub(crate) use tests::feature_live;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3310,7 +3313,7 @@ mod tests {
     }
 
     /// A feature live since `at`, its router openings kept.
-    fn feature_live(at: Instant) -> Live {
+    pub(crate) fn feature_live(at: Instant) -> Live {
         let mut live = Live::default();
         on(&mut live, go_with(GoFrom::Panel, prepared()), at);
         on(&mut live, Event::Bound(Ok(())), at);

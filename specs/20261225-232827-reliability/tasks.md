@@ -122,7 +122,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
 - [x] T025 [US1] `app/src/features/{recording,live}/logic.rs`: the last frame holds while the tries go
   on with no limit, the frames go on when the device returns, and the notice counts that time as
   source missing (FR-003); tests in both
-- [ ] T026 [US1] SC-001's test through the router (`app/src/core/route.rs`), simulated device and time:
+- [x] T026 [US1] SC-001's test through the router (`app/src/core/route.rs`), simulated device and time:
   3 s of failure, 5 of 5, back within 6 s in the preview, a recording and a live; 10 minutes: back in
   the recording within 6 s, the preview failed at 60 s
 
