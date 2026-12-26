@@ -270,3 +270,7 @@ today's behavior); a longer gap (a menu can stay open longer than any limit).
 
 The live clears the mark when it prepares a device again and the recording does not. **Decision**:
 neither clears nor keeps it: both set it from the hub's real state at that moment.
+
+**As built (T045)**: the hub's answer to a hold says whether the session is lost (it reported an error
+and was not opened again since). One prepared while lost is present once it plays, not at its first
+frame, which may come before an inferred range.

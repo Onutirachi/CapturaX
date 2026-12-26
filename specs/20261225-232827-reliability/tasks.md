@@ -217,7 +217,7 @@ the running server, or on the pure limits where addresses are simulated. **Depen
   device when it is the wanted one or no other is listed, and it plays once allowed (FR-023); tests
 - [x] T044 [US5] `auto_name()` in `app/src/features/preview_audio/logic/controller.rs` uses the
   disconnected input's name only when the choice is Auto (FR-023); test: `Auto (none)`
-- [ ] T045 [US5] `missing` in `app/src/features/device_source/logic.rs` is set from the hub's real state
+- [x] T045 [US5] `missing` in `app/src/features/device_source/logic.rs` is set from the hub's real state
   when a device is prepared, by one rule for the recording and the live (research R12); remove the two
   `#10c` notes and change the test that kept the old behavior
 - [ ] T046 [P] [US5] `suspended()` in `crates/platform/src/lib.rs`: Linux, `CLOCK_BOOTTIME` minus

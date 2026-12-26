@@ -56,6 +56,7 @@ impl Run {
         self.handle(Event::Held {
             consumer,
             id: CARD.into(),
+            lost: false,
             playing: plays.then(full_hd),
         })
     }
@@ -248,6 +249,7 @@ fn another_device_replaces_the_hold() {
     run.handle(Event::Held {
         consumer: Consumer::Live,
         id: "v4l2:cam".into(),
+        lost: false,
         playing: None,
     });
     let held = run.held(Consumer::Live).expect("held");
@@ -312,16 +314,52 @@ fn the_recording_follows_a_missing_device_only_while_it_records() {
 }
 
 #[test]
-fn preparing_again_forgets_a_missing_device_for_the_live_only() {
-    // #10c: kept as on `main` (FR-001).
-    let mut run = Run::new();
-    run.hold(Consumer::Recording, true);
-    run.hold(Consumer::Live, true);
-    run.session(SessionEvent::Error(Failure::now(DeviceError::Gone, true)), true, true);
-    run.hold(Consumer::Recording, true);
-    run.hold(Consumer::Live, true);
-    assert!(run.held(Consumer::Recording).is_some_and(|held| held.missing));
-    assert!(run.held(Consumer::Live).is_some_and(|held| !held.missing));
+fn a_device_prepared_again_is_missing_only_while_the_hub_has_it_lost() {
+    // Reliability FR-024: one rule for the recording and the live, whatever they remember.
+    for consumer in CONSUMERS {
+        for remembered in [false, true] {
+            for lost in [false, true] {
+                let mut run = Run::new();
+                run.hold(consumer, true);
+                if remembered {
+                    run.session(SessionEvent::Error(Failure::now(DeviceError::Gone, true)), true, true);
+                }
+                assert_eq!(run.held(consumer).map(|held| held.missing), Some(remembered));
+                run.handle(Event::Held {
+                    consumer,
+                    id: CARD.into(),
+                    lost,
+                    playing: None,
+                });
+                assert_eq!(
+                    run.held(consumer).map(|held| held.missing),
+                    Some(lost),
+                    "{consumer:?}, remembered {remembered}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_device_prepared_while_lost_is_present_once_it_plays() {
+    for consumer in CONSUMERS {
+        let mut run = Run::new();
+        run.handle(Event::Held {
+            consumer,
+            id: CARD.into(),
+            lost: true,
+            playing: None,
+        });
+        assert!(run.held(consumer).is_some_and(|held| held.missing));
+        // An inferred range comes after the first frame, which the wait does not count.
+        run.session(SessionEvent::FirstFrame, false, false);
+        assert_eq!(
+            run.session(SessionEvent::Range(Range::Limited), true, false),
+            [changed(consumer, Change::Plays(full_hd()))]
+        );
+        assert!(run.held(consumer).is_some_and(|held| !held.missing));
+    }
 }
 
 #[test]

@@ -72,7 +72,8 @@ pub struct Hold {
     pub id: String,
     /// Start or Go live waits for the session to play until then.
     pub waiting: Option<Instant>,
-    /// The session reported an error while held; its next first frame is the device back.
+    /// The device's session is lost: so when the device was prepared, or by an error reported since.
+    /// Its next first frame is the device back.
     pub missing: bool,
     /// The height and rate of the mode it last played in (0 before it played).
     pub native: Native,
@@ -143,10 +144,12 @@ pub enum Event {
         range: RangeChoice,
     },
     /// The executor's answer: `consumer` holds device `id` in the hub; `playing`: its session's
-    /// mode, format and range, none while it opens.
+    /// mode, format and range, none while it opens; `lost`: its session reported an error and was
+    /// not opened again since.
     Held {
         consumer: Consumer,
         id: String,
+        lost: bool,
         playing: Option<Box<Playing>>,
     },
     /// `consumer` lets its device go: its tap with it, the hub closing the session when no one else
@@ -228,7 +231,14 @@ pub struct DeviceSource {
 }
 
 impl DeviceSource {
-    fn held(&mut self, consumer: Consumer, id: String, playing: Option<Box<Playing>>, now: Instant) -> Outs {
+    fn held(
+        &mut self,
+        consumer: Consumer,
+        id: String,
+        lost: bool,
+        playing: Option<Box<Playing>>,
+        now: Instant,
+    ) -> Outs {
         let slot = self.holds.slot(consumer);
         if slot.as_ref().is_some_and(|hold| hold.id != id) {
             *slot = None;
@@ -236,16 +246,12 @@ impl DeviceSource {
         let hold = slot.get_or_insert_with(|| Hold {
             id: id.clone(),
             waiting: None,
-            missing: false,
+            missing: lost,
             native: Native { height: 0, fps: 0 },
         });
         hold.waiting = None;
-        // #10c: only the live forgets a missing device when it prepares again (an Apply), the
-        // recording keeps it (#10b diagnosis/architecture.md, "device_source.rs vs
-        // live_device.rs"). Kept as on `main` (FR-001).
-        if consumer == Consumer::Live {
-            hold.missing = false;
-        }
+        // Prepared again: the hub's state now, not what this consumer remembers (reliability FR-024).
+        hold.missing = lost;
         let mut outs = vec![Out::Tell(Note::DeviceHeld(consumer, Some(id.clone())))];
         match playing {
             Some(playing) => {
@@ -295,6 +301,8 @@ impl DeviceSource {
             return match (event, playing) {
                 (SessionEvent::Playing { .. } | SessionEvent::Range(_), Some(playing)) => {
                     hold.waiting = None;
+                    // Its first frame may have come before its range.
+                    hold.missing = false;
                     hold.native = playing.native();
                     Some(Change::Plays(Box::new(playing.clone())))
                 }
@@ -516,7 +524,12 @@ impl Logic for DeviceSource {
                 mode,
                 range,
             })],
-            Event::Held { consumer, id, playing } => self.held(consumer, id, playing, ctx.now),
+            Event::Held {
+                consumer,
+                id,
+                lost,
+                playing,
+            } => self.held(consumer, id, lost, playing, ctx.now),
             Event::Release(consumer) => self.release(consumer),
             Event::Session {
                 device,

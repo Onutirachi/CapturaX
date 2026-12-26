@@ -2,6 +2,12 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T044: the audio menu's Auto row takes the name of the disconnected input only when the choice is Auto.
+  With another input chosen and unplugged, on a device with no paired input, it says `Auto (none)`.
+- One new test, `auto_never_names_a_chosen_input_that_left`; it fails on the old behavior (FR-027).
+
+Before that:
+
 - T043: on Linux the preview shows **Blocked** with the device's name when this user may not open it: the
   last used device (another one listed does not take its place; the user can pick it), or the first
   blocked one when none is listed. It opens by itself within 3 s of being allowed.

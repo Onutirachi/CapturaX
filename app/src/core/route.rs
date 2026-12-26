@@ -1602,6 +1602,7 @@ mod tests {
                             return vec![device_source::Event::Held {
                                 consumer,
                                 id: device.id,
+                                lost: false,
                                 playing: Some(playing_1080p60()),
                             }];
                         }
@@ -1656,6 +1657,7 @@ mod tests {
             router.queue(Msg::DeviceSource(device_source::Event::Held {
                 consumer,
                 id: card.into(),
+                lost: false,
                 playing: None,
             }));
         }
@@ -1814,6 +1816,7 @@ mod tests {
                     Msg::DeviceSource(device_source::Event::Held {
                         consumer: Consumer::Recording,
                         id: card(),
+                        lost: false,
                         playing: Some(playing_1080p60()),
                     }),
                     Msg::Preview(preview::Event::Session {
@@ -2065,14 +2068,7 @@ mod tests {
                 device,
                 mode,
                 range,
-            } => {
-                let playing = device_source::io::hold(hub, &device, &mode, range, consumer).map(Box::new);
-                vec![device_source::Event::Held {
-                    consumer,
-                    id: device.id,
-                    playing,
-                }]
-            }
+            } => vec![device_source::io::hold(hub, &device, &mode, range, consumer)],
             Command::Reopen(device) => device_source::io::reopen(hub, device).into_iter().collect(),
             Command::Tap { consumer, id } => {
                 assert!(device_source::io::tap(hub, &id, consumer, consumer));
@@ -2342,6 +2338,41 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_device_prepared_again_is_missing_for_the_recording_and_the_live() {
+        // Reliability FR-024: the mark is the hub's state, whatever the consumer remembered.
+        for consumer in [Consumer::Recording, Consumer::Live] {
+            let at = Instant::now();
+            let from = at + Duration::from_secs(30);
+            let users = Users {
+                preview: false,
+                recording: consumer == Consumer::Recording,
+                live: consumer == Consumer::Live,
+            };
+            let outage = Outage {
+                from,
+                to: from + Duration::from_secs(3),
+                report: Duration::from_millis(1),
+            };
+            let mut run = Return::new(at, users, vec![outage]);
+            let missing = |run: &Return| run.router.facts().device_source.get(consumer).map(|held| held.missing);
+            let prepare = |run: &mut Return| {
+                run.router.queue(Msg::DeviceSource(device_source::Event::Hold {
+                    consumer,
+                    device: Box::new(card()),
+                    mode: playing_1080p60().mode,
+                    range: capture::RangeChoice::Auto,
+                }));
+                run.drain();
+            };
+            prepare(&mut run);
+            assert_eq!(missing(&run), Some(false), "{consumer:?}, playing");
+            assert!(run.until(from + Duration::from_secs(1), |run| run.run.hub.is_lost(&card().id)));
+            prepare(&mut run);
+            assert_eq!(missing(&run), Some(true), "{consumer:?}, lost");
+        }
+    }
+
+    #[test]
     fn a_device_that_fails_for_10_minutes_is_back_in_a_recording_and_the_preview_fails_at_60_s() {
         // Reliability SC-001. The second works again just after a try: the longest wait.
         use preview::logic::PreviewState;
@@ -2426,6 +2457,7 @@ mod tests {
         router.queue(Msg::DeviceSource(device_source::Event::Held {
             consumer: Consumer::Live,
             id: card.into(),
+            lost: false,
             playing: Some(playing_1080p60()),
         }));
         router.drain(&mut run, &store);

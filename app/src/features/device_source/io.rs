@@ -21,14 +21,7 @@ impl Io {
                 device,
                 mode,
                 range,
-            } => {
-                let playing = hold(shared.sources, &device, &mode, range, consumer).map(Box::new);
-                return vec![Event::Held {
-                    consumer,
-                    id: device.id,
-                    playing,
-                }];
-            }
+            } => return vec![hold(shared.sources, &device, &mode, range, consumer)],
             Command::RetrySignal(device) => {
                 shared.sources.retry_signal(&device);
             }
@@ -58,23 +51,35 @@ fn hub_consumer(consumer: Consumer) -> sources::Consumer {
 }
 
 /// Holds `device` for `consumer` (opened in `mode` and `range` when the hub has no session for
-/// it); its session's video when it already plays.
+/// it). The answer has its session's video when it already plays, and whether that session is lost.
 pub fn hold<B: Backend>(
     hub: &mut Hub<B>,
     device: &Device,
     mode: &Mode,
     range: RangeChoice,
     consumer: Consumer,
-) -> Option<Playing> {
-    let consumer = hub_consumer(consumer);
-    if !hub.holds(&device.id, consumer) {
-        hub.acquire(device, mode, range, consumer);
+) -> Event {
+    let holder = hub_consumer(consumer);
+    if !hub.holds(&device.id, holder) {
+        hub.acquire(device, mode, range, holder);
     }
-    hub.playing(&device.id).map(|(mode, (format, matrix), range)| Playing {
-        mode: mode.clone(),
-        format,
-        matrix,
-        range,
+    Event::Held {
+        consumer,
+        id: device.id.clone(),
+        lost: hub.is_lost(&device.id),
+        playing: playing(hub, &device.id),
+    }
+}
+
+/// What the hub has of `device`'s session once it plays.
+fn playing<B: Backend>(hub: &Hub<B>, device: &str) -> Option<Box<Playing>> {
+    hub.playing(device).map(|(mode, (format, matrix), range)| {
+        Box::new(Playing {
+            mode: mode.clone(),
+            format,
+            matrix,
+            range,
+        })
     })
 }
 
@@ -99,17 +104,7 @@ fn untap<B: Backend>(hub: &mut Hub<B>, id: &str, consumer: Consumer) {
 /// session number when the session is the previewed device's. Read as the event is handled.
 pub fn session<B: Backend>(number: u64, event: capture::SessionEvent, hub: &mut Hub<B>, facts: &Facts) -> Event {
     let device = hub.event(number, &event).map(str::to_string);
-    let playing = device
-        .as_deref()
-        .and_then(|device| hub.playing(device))
-        .map(|(mode, (format, matrix), range)| {
-            Box::new(Playing {
-                mode: mode.clone(),
-                format,
-                matrix,
-                range,
-            })
-        });
+    let playing = device.as_deref().and_then(|device| playing(hub, device));
     let preview = facts
         .preview
         .previewed()
