@@ -477,27 +477,104 @@ fn connections_past_64_from_one_address_are_told_to_wait() {
     }
 }
 
-#[test]
-fn connections_past_128_in_total_get_503() {
-    let live = Live::start(V4, Config::default());
-    // 128 connections from six loopback addresses, 22 or 21 each (64 is one address's limit).
-    let held: Vec<TcpStream> = (0..128u8)
+/// The `n`th connection of a crowd, spread over loopback addresses to stay within one's limit.
+fn crowd_connect(live: &Live, n: u8) -> TcpStream {
+    connect_from(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2 + n % 6)), live.address)
+}
+
+/// `count` event streams of `key`: connections with a request in progress.
+fn hold_events(live: &Live, key: &str, count: u8) -> Vec<TcpStream> {
+    (0..count)
         .map(|n| {
-            let source = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2 + n % 6));
-            let mut stream = connect_from(source, live.address);
-            stream.write_all(b"GET /x.svg HTTP/1.1\r\n\r\n").unwrap();
-            let (head, _) = read_answer(&mut stream);
+            let mut stream = crowd_connect(live, n);
+            stream
+                .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+                .unwrap();
+            let head = read_head(&mut stream);
             assert_eq!(status(&head), "200", "connection {n}: {head}");
             stream
         })
-        .collect();
-    let mut extra = connect_from(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 9)), live.address);
-    extra.write_all(b"GET /x.svg HTTP/1.1\r\n\r\n").unwrap();
-    let (head, _) = read_answer(&mut extra);
+        .collect()
+}
+
+/// `target` asked on a connection from an address of its own; the answer's head.
+fn ask_from_another(live: &Live, target: &str) -> (TcpStream, String) {
+    let mut stream = connect_from(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 9)), live.address);
+    stream
+        .write_all(format!("GET {target} HTTP/1.1\r\n\r\n").as_bytes())
+        .unwrap();
+    let head = read_head(&mut stream);
+    (stream, head)
+}
+
+#[test]
+fn the_last_16_places_serve_only_valid_keys() {
+    let live = Live::start(V4, Config::default());
+    let key = live.key("");
+    let _held = hold_events(&live, &key, 111);
+    // The 112th.
+    let (stream, head) = ask_from_another(&live, "/x.svg");
+    assert_eq!(status(&head), "200", "{head}");
+    drop(stream);
+    let _last = hold_events(&live, &key, 1);
+
+    for target in ["/x.svg", "/api/status", "/x.svg?k=AAAAAAAAAAAAAAAAAAAAAA", "/nothing"] {
+        // The connection before it may still be closing: it takes one of the 16 places.
+        let (mut stream, head) = ask_from_another(&live, target);
+        assert_eq!(status(&head), "503", "{target}: {head}");
+        assert_eq!(header(&head, "Retry-After"), Some("2"));
+        assert_closed(&mut stream);
+    }
+    let (_stream, head) = ask_from_another(&live, &format!("/x.svg?k={key}"));
+    assert_eq!(status(&head), "200", "{head}");
+    live.server.stop();
+}
+
+#[test]
+fn a_head_has_1_s_past_96_connections() {
+    let live = Live::start(V4, Config::default());
+    let key = live.key("");
+    let mut early = live.connect();
+    early.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+    let started = Instant::now();
+    let _held = hold_events(&live, &key, 96);
+    let head = read_head(&mut early);
+    assert_eq!(status(&head), "408", "{head}");
+    let waited = started.elapsed();
+    assert!(
+        (Duration::from_millis(900)..Duration::from_millis(3000)).contains(&waited),
+        "{waited:?}"
+    );
+    live.server.stop();
+}
+
+#[test]
+fn a_full_server_closes_the_connection_waiting_the_longest() {
+    let live = Live::start(V4, Config::default());
+    let key = live.key("");
+    let _held = hold_events(&live, &key, 126);
+    let mut first = live.connect();
+    // Only a part of a request: still waiting.
+    first.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+    thread::sleep(Duration::from_millis(100));
+    let mut second = live.connect();
+    thread::sleep(Duration::from_millis(100));
+
+    let (_viewer, head) = ask_from_another(&live, &format!("/api/events?k={key}"));
+    assert_eq!(status(&head), "200", "{head}");
+    // Closed without an answer: not its own 1 s limit, which gives `408`.
+    assert_closed(&mut first);
+    second
+        .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+        .unwrap();
+    let head = read_head(&mut second);
+    assert_eq!(status(&head), "200", "the second one stayed: {head}");
+
+    // All 128 have a request in progress.
+    let (mut refused, head) = ask_from_another(&live, &format!("/x.svg?k={key}"));
     assert_eq!(status(&head), "503", "{head}");
     assert_eq!(header(&head, "Retry-After"), Some("2"));
-    assert_closed(&mut extra);
-    drop(held);
+    assert_closed(&mut refused);
     live.server.stop();
 }
 

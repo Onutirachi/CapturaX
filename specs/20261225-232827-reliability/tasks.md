@@ -198,7 +198,7 @@ the running server, or on the pure limits where addresses are simulated. **Depen
   rules 3 and 4
 - [x] T039 [US4] At most 2 `/live.mp4` per key in `crates/live/src/{viewers,server}.rs`; a third closes
   the oldest (FR-021); test, and today's tab handover tests stay green
-- [ ] T040 [US4] Connections in `crates/live/src/server.rs` (FR-022): above 112 of 128 only a valid key
+- [x] T040 [US4] Connections in `crates/live/src/server.rs` (FR-022): above 112 of 128 only a valid key
   is served (`503` for others); above 96 a request's head has 1 s instead of 5 s; at 128 the connection
   waiting the longest with no request in progress is closed for the new one, `503` when there is none
 - [ ] T041 [US4] SC-006 in `crates/live/tests/server.rs`: with the table full, wrong passwords passing

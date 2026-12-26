@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so is Phase 8 (T035, T036). Phase 9 (the live's server) has T037 to T039. Tests now: Windows 1630 passed, Linux 1604, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so is Phase 8 (T035, T036). Phase 9 (the live's server) has T037 to T040. Tests now: Windows 1635 passed, Linux 1609, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,14 +15,14 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T039: each key keeps the ids of its open `/live.mp4` connections, oldest first; a third one closes the
-  oldest (`Viewers::extra_stream`, `Shared::close_connection`). The two left play on, still one viewer.
-- Found on Windows: shutting a socket does not wake a write blocked on it, so a stalled stream stayed
-  open 9.7 s. `/live.mp4` now writes without blocking (`Connection::send_stream`; research R9).
-  Event streams and HLS still use blocking writes (`Connection::send`): T040 closes only connections
-  with no request in progress, so it does not meet this.
-- Three new tests; without the close, with blocking writes, with the newest closed or a limit of 3, at
-  least one fails (FR-027). The tab handover tests pass; their streams only got ids.
+- T040: past 112 of 128 connections only a valid key (`k=`, any route) is served, `503` for the others;
+  past 96 a request has 1 s, also one already awaited; at 128 the connection waiting the longest closes
+  without an answer. "Waiting" includes one that sent only a part of its request, and one kept open
+  between requests; a password held 2 s is in progress.
+- The closed one gives its place at once (`Phase::Closed` in `Connections`, `server.rs`); its thread ends
+  right after. A client past its 64 gets `429` first, so it never costs another one its connection.
+- Six new tests, one of them in place of the old 128 test; each of seven broken variants fails at
+  least one (FR-027). 12 repeats of the crate's tests: none failed.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -56,9 +56,11 @@ Not proven yet: modern standby, which no PC here has (plan step 10).
 
 ## Next step
 
-T040 (connections running out: places kept for valid keys, 1 s heads, the longest waiting closed), in
-`crates/live/src/server.rs`. FR-022, research R9, "When connections run out" in
-`contracts/server-limits.md`.
+T041 (SC-006 against a running server) in `crates/live/tests/server.rs`: the table full, wrong
+passwords past the limit and places nearly gone; a viewer from another network plays within 5 s and one
+already watching sees no gap. Quickstart and rule 5 of `contracts/server-limits.md`. Mind: the page's
+own files and `/api/status` are asked without a key, so past 112 a viewer who has none yet gets `503`
+until places free up (idle ones within 1 s); the test should start such a viewer from the page.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),

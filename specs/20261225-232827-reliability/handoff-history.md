@@ -2,6 +2,17 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T039: each key keeps the ids of its open `/live.mp4` connections, oldest first; a third one closes the
+  oldest (`Viewers::extra_stream`, `Shared::close_connection`). The two left play on, still one viewer.
+- Found on Windows: shutting a socket does not wake a write blocked on it, so a stalled stream stayed
+  open 9.7 s. `/live.mp4` now writes without blocking (`Connection::send_stream`; research R9).
+  Event streams and HLS still use blocking writes (`Connection::send`): T040 closes only connections
+  with no request in progress, so it does not meet this.
+- Three new tests; without the close, with blocking writes, with the newest closed or a limit of 3, at
+  least one fails (FR-027). The tab handover tests pass; their streams only got ids.
+
+Before that:
+
 - T038: `Viewers::answers_late` is true with more than 20 wrong passwords in the last 60 s, from every
   client; it keeps only the times of the last 21. The 21st wrong one is already late.
 - The password is checked first and only its answer waits, so parallel tries count at once. Every answer
