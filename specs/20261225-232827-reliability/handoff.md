@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11 has started: T049 and T050 are done. Tests now: Windows 1657 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Tests now: Windows 1657 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,8 +15,8 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T050: on the Linux PC every latency median of the branch is within 0.4 ms of `main` (preview, sound and
-  live, 18 runs): [measurements.md](measurements.md), "Latency (SC-004)". No code changed.
+- T051: quickstart part 4 passed on the Linux PC, rows 9 to 14 (row 12 in T047's session):
+  [measurements.md](measurements.md), "By hand, Linux". No code changed. Phase 11 is done.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -60,14 +60,13 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-T051: quickstart part 4 on the Linux PC, rows 9 to 11, 13 and 14, with a virtual camera and a virtual input (no
-real camera is connected there now). Its row 12 already passed in T047's session, woken
-by the PC's own alarm ([handoff-history.md](handoff-history.md)), so the maintainer may not be needed. Then
-Phase 12 on Windows. Tell the maintainer before any foreground check.
+Phase 12, on Windows: T052 (part 2, the tests under load, unattended, in the background). Then T053 to T055,
+in the foreground: tell the maintainer before. T054 also covers the audio choice's **Reconnecting** in both
+languages and themes, which only Windows shows. The Linux PC is no longer needed, and was left clean.
 
 Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Windows, the test groups
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),
 `r-load.sh` (the runs under load), `t047-app.sh` (the app through a pause and two sleeps on the Linux
 PC, about 70 s), `t050/` (part 3: the camera with the time in each frame, the viewer and the analysis;
-useful for the live in T053). Run the first two together, in the background: the release build
+useful for the live in T053), `t051/` (part 4: `go.sh <script>` runs one on the Linux PC). Run the first two together, in the background: the release build
 is the long part (about 2.5 min).

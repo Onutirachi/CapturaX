@@ -242,8 +242,8 @@ on the Windows PC; Linux uses a virtual camera and a virtual input.
 - [x] T049 Quickstart §1 and §2 on the Linux PC (SC-008); results in [measurements.md](measurements.md)
 - [x] T050 Quickstart §3 on the Linux PC, `main` at `566cb89` and the branch back to back: every median
   within 1 ms (SC-004); results in [measurements.md](measurements.md)
-- [ ] T051 Quickstart §4 on the Linux PC: rows 9 to 11, 13 and 14, then row 12 (the maintainer wakes the
-  PC); clean up after
+- [x] T051 Quickstart §4 on the Linux PC: rows 9 to 11, 13 and 14, then row 12 (the maintainer wakes the
+  PC); clean up after; results in [measurements.md](measurements.md)
 
 ## Phase 12: Final checks, Windows half (plan step 12)
 

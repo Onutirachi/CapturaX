@@ -66,3 +66,29 @@ Every frame received was presented, with no sound gap, in all 18 runs.
   not compile): touch the sources of each before its build. The measured builds were made so.
 
 Scripts and logs: `scratch/t050/` (`run.sh`, `cam.py`, `viewer.py`, `analyze.py`), not in git.
+
+## By hand, Linux (T051, quickstart step 4, 2026-12-26)
+
+CachyOS, KDE Wayland, the release build of `2cde289` (only documents changed since), a virtual camera at
+1280x720 60 fps, a virtual input playing a tone and a virtual output.
+
+| Row | Check | Result |
+|---|---|---|
+| 9 | camera with `chmod 000` at the start, then allowed | **Blocked** naming it; plays 2.7 s after being allowed |
+| 10 | PipeWire stopped at the start, then started | the picture plays, the audio choice says **Unavailable**; sound and devices 0.8 s after the start command, no restart |
+| 11 | PipeWire restarted 3 times during a preview, in each of two runs | sound back every time, 0.4 to 1.1 s after the loss in the run timed; no silence in the 1.5 s recorded from 2.5 s after each |
+| 12 | sleep and wake | passed in T047's session |
+| 13 | texts of FR-025, Portuguese with the dark theme and English with the light one | as the table: the preview's Reconnecting, and Unavailable in the tag and the card. The audio's **Reconnecting** is Windows' only (FR-004): row 13 there |
+| 14 | audio states | No paired audio, Disconnected and back, output fallback and back: as before |
+| | tray | close hides, a second start and a click show it, the menu records and stops, **Quit** exits with code 0 |
+| | encoders | NVENC and Software: 60 fps files of 6.3 s, two sound tracks, with the tone |
+| | viewer page | wrong password refused, right one plays in 0.3 s, "Transmissão encerrada" at the end |
+| | tab handover | the second tab plays with no password, the first says "Aberta em outra aba", **Assistir aqui** takes it back; 1 viewer all along |
+
+- The preview's Reconnecting was forced by a library loaded with the app that makes the camera's reads
+  fail: tries at 1, 3 and 8 s, and it played at the first one after the reads worked again.
+- A sound stream destroyed from outside (`pw-cli destroy`) shows **Failed** with **Try again**, as before
+  this spec: FR-004 is for Windows, and no normal use was found that does it.
+- A second start stays open until its message "already open" is closed: the app shell's contract, unchanged.
+
+Scripts and screenshots: `scratch/t051/` (`go.sh <script>` runs one there), not in git.

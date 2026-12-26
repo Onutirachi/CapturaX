@@ -2,6 +2,11 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T050: on the Linux PC every latency median of the branch is within 0.4 ms of `main` (preview, sound and
+  live, 18 runs): [measurements.md](measurements.md), "Latency (SC-004)". No code changed.
+
+Before that:
+
 - T049: the four tests of FR-026 passed 50 of 50 under load on the Linux PC, and all four fail with the
   sound moved 50 ms: [measurements.md](measurements.md). Part 1 stands from T048 (only documents changed since).
 
