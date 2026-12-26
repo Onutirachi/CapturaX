@@ -8,7 +8,7 @@ use super::logic::{Command, Event, Playing};
 use crate::core::Facts;
 use crate::features::Shared;
 use crate::services::screens::Consumer;
-use crate::services::sources::{self, Hub, OnBuffer, Sessions, TAP_DEPTH};
+use crate::services::sources::{self, Hub, OnBuffer, Sessions};
 
 #[derive(Debug, Default)]
 pub struct Io;
@@ -79,7 +79,7 @@ fn hold(
 
 /// Taps `consumer`'s device `id` into `on_buffer`; false when it does not hold it.
 fn tap(hub: &mut Hub<Sessions>, id: &str, consumer: Consumer, on_buffer: OnBuffer) -> bool {
-    hub.tap(id, hub_consumer(consumer), TAP_DEPTH, on_buffer)
+    hub.tap(id, hub_consumer(consumer), on_buffer)
 }
 
 /// The tap stops pushing; the device stays held (an Apply).

@@ -21,7 +21,7 @@ use crate::features::view::ViewSink;
 use crate::panels::Panel;
 use crate::services::cast::OpenCast;
 use crate::services::screens::{self, Acquired, Consumer, Key, Slot, WindowState};
-use crate::services::sources::{self, Hub, Sessions, TAP_DEPTH};
+use crate::services::sources::{self, Hub, Sessions};
 pub use sessions::{OnBuffer, ScreenSessions};
 
 /// The app's screen hub.
@@ -116,8 +116,14 @@ impl Handles {
     }
 
     /// Opens the portal's session on its stream (closing the one open) at `size`, numbered
-    /// `number`; false without a stream.
-    fn open_portal(&mut self, number: u64, size: screens::Size, proxy: &crate::core::Proxy) -> bool {
+    /// `number`, tapped for `consumer`; false without a stream.
+    fn open_portal(
+        &mut self,
+        consumer: Consumer,
+        number: u64,
+        size: screens::Size,
+        proxy: &crate::core::Proxy,
+    ) -> bool {
         if let Some(open) = self.open.take() {
             open.close();
         }
@@ -135,7 +141,7 @@ impl Handles {
         let framed = Arc::new(AtomicBool::new(false));
         let tap = {
             let (framed, on_buffer, proxy) = (Arc::clone(&framed), self.on_buffer(), proxy.clone());
-            session.tap(TAP_DEPTH, move |buffer, captured| {
+            session.tap(screens::feed_depth(consumer, size.fps), move |buffer, captured| {
                 if !framed.swap(true, Ordering::SeqCst) {
                     let _ = proxy.send_event(Event::Frame { number });
                 }
@@ -424,7 +430,7 @@ impl Io {
             None => {
                 let number = sources.next_number();
                 let handles = self.slot(consumer).as_mut()?;
-                handles.open_portal(number, size, proxy).then_some(number)
+                handles.open_portal(consumer, number, size, proxy).then_some(number)
             }
         };
         // The session closed was at another size.

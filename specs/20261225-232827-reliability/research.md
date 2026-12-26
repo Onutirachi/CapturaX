@@ -74,7 +74,12 @@ are on time. What this needs around it:
 
 - **Queue**: the tap to a file recording is 2 frames deep and drops the oldest. A burst after a stall
   would be lost there, so the file's tap holds 100 ms of frames at the source's rate, with a limit
-  (2 to 32 frames). The live keeps 2.
+  (2 to 32 frames). The live keeps 2. A screen counts twice the rate its session was opened at: the
+  Windows 11 capture asks for at most a picture every half frame, and the portal keeps its own rate
+  (above twice the rate asked, its queue holds less than 100 ms). The rate is the open session's, also
+  when the recording joined it. A deeper queue does not starve a Linux camera: when `v4l2src` runs
+  low on driver buffers it adds one or copies the frame (`gstv4l2bufferpool.c`, 1.28,
+  `resurrect_buffer` and `copy_threshold`); the portal already copies (`always-copy`).
 - **Stop**: Stop marks the end time, waits at most 100 ms for frames captured before it, fills the
   slots up to that time, and only then ends the file.
 - **Muxer**: nothing to change (T012, 2026-12-26). `mp4mux` waits for every track that has not ended
@@ -87,7 +92,7 @@ are on time. What this needs around it:
   inputs' 1 s queue: with 3 s bursts frames and sound are dropped there, before the muxer.
 
 **Memory**: at 4K60 in NV12 a frame is about 12 MB, so 100 ms is about 75 MB in the worst case, only
-during a stall. At 1080p60 it is about 19 MB.
+during a stall. At 1080p60 it is about 19 MB. A screen, counted at twice its rate, can hold double.
 
 **Alternatives**: raising the learned delay's limit (it would also delay the live); a queue inside the
 pipeline (the repeat is decided before it).

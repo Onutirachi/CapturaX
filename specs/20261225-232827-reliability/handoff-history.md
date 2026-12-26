@@ -1,0 +1,41 @@
+# Handoff history: Reliability
+
+Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
+
+- T013: `Pacer::new` and `Feeder::new` take a `tolerance`; `Output::tolerance` (`pipeline.rs`) gives
+  `FILE_TOLERANCE` (100 ms) to a file and zero to the live, whose deadlines are today's.
+- Five new tests. Without the tolerance in the deadline three fail; the other two hold the choice
+  between file and live, and that a frame on time is sent at once.
+- Until T016, Stop loses up to about 100 ms at the end when the source is still or stalled: those
+  repeats wait for their deadline and `Recorder::stop` halts the feeder at once. Do not leave T016 out.
+
+Before that:
+
+- T012, the gate, passed: `mp4mux` waits for late video and loses nothing, whatever latency the inputs
+  declare (research R4). T014 (the added `min-latency`) is dropped as not needed.
+- The test, `a_file_keeps_everything_when_the_video_is_late`, is a unit test in
+  `crates/record/src/pipeline.rs`: it pushes past the feeder, which would repeat the late frames
+  today. It failed when the loss was forced (3 s bursts).
+
+Before that:
+
+- T008: `log::log_panics` (`app/src/log.rs`): thread, place, message and backtrace in one log line, then
+  the default hook. The log writes to stderr without `eprint!`, whose panic would lock the hook.
+- T009: `Server::start` returns `io::Result`; `Event::Bound` carries a `Refusal`, so a server that does
+  not start shows "Live not started: <reason>". `examples/probe.rs` never started a server: no change.
+- T010: `capture::set_option`, also for the screen capture's two options (research R8). It covers a
+  value out of range and a property that cannot be written.
+- T011: the parts' lock is taken as it is after a panic.
+- Each of the five new tests was run once without its fix and failed (FR-027).
+
+Before that:
+
+- Phase 2: `Recorder::start_simulated` (`crates/record/src/pipeline.rs`) and `feeder::Time`, behind the
+  feature `test-support`; a tap has its own in `tap.rs`. 50 of 50 under load:
+  [measurements.md](measurements.md).
+- The plan was approved, with the delay (not a refusal) past 20 wrong passwords a minute (FR-020).
+- Both open questions answered (option A each) and recorded in the spec's Clarifications.
+- [plan.md](plan.md), [research.md](research.md), [data-model.md](data-model.md),
+  [contracts/](contracts/) and [quickstart.md](quickstart.md). The sources the diagnosis cited from
+  memory were opened, except the ones no decision here uses.
+- Checked on the Linux PC: a blocked camera's name stays readable (research R10). Cleaned up after.

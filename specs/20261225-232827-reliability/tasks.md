@@ -79,7 +79,7 @@ Results of T008 to T011 (each test fails without its fix): the handoff, "Done in
   late is kept, 150 ms late is repeated once, on-time frames wait for nothing, the live's deadlines
   are today's (FR-008, FR-009)
 - [x] T014 [US2] Dropped: the file pipeline needs no added `min-latency` (T012, research R4)
-- [ ] T015 [US2] Tap depth given by the consumer, in place of `TAP_DEPTH` alone
+- [x] T015 [US2] Tap depth given by the consumer, in place of `TAP_DEPTH` alone
   (`app/src/services/sources.rs`): 2 for the live, 100 ms of frames at the source's rate, 2 to 32, for
   a file; in `app/src/features/device_source/io.rs`, `app/src/features/screen_source/io.rs` and
   `io/sessions.rs`; kept when the hub reopens a session

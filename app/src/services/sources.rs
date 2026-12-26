@@ -242,11 +242,16 @@ impl<B: Backend> Hub<B> {
 
     /// Adds a tap for `consumer` on the device's session (research R1); `false` when the
     /// consumer does not hold the device. One tap per consumer: a second replaces the first.
-    pub fn tap(&mut self, device: &str, consumer: Consumer, depth: u32, on_buffer: B::OnBuffer) -> bool {
+    /// Its queue is as deep as the consumer needs at the session's rate, also after a reopen.
+    pub fn tap(&mut self, device: &str, consumer: Consumer, on_buffer: B::OnBuffer) -> bool {
         let Some(entry) = self.open.get_mut(device).filter(|e| e.consumers.contains(&consumer)) else {
             return false;
         };
         entry.taps.retain(|t| t.consumer != consumer);
+        let depth = match consumer {
+            Consumer::Recording => file_tap_depth(entry.mode.fps_f64()),
+            Consumer::Preview | Consumer::Live => LIVE_TAP_DEPTH,
+        };
         let tap = entry
             .session
             .as_ref()
@@ -410,9 +415,20 @@ impl<B: Backend> Hub<B> {
     }
 }
 
-/// A recording's or a live's tap queue, on a device or a screen: a frame waiting while the next
-/// comes; older ones are dropped (recording research R1).
-pub const TAP_DEPTH: u32 = 2;
+/// A live's tap queue, on a device or a screen: a frame waiting while the next comes; older ones
+/// are dropped (recording research R1).
+pub const LIVE_TAP_DEPTH: u32 = 2;
+
+/// The deepest tap queue, whatever the rate: each frame waiting keeps its memory.
+const MAX_TAP_DEPTH: u32 = 32;
+
+/// A file recording's tap queue on a source giving `fps` frames a second: as many frames as come
+/// within the time a late one is waited for, so a burst after a stall is not lost here
+/// (reliability FR-008, research R4).
+pub fn file_tap_depth(fps: f64) -> u32 {
+    let frames = fps * record::feeder::FILE_TOLERANCE.as_millis() as f64 / 1000.0;
+    (frames.ceil() as u32).clamp(LIVE_TAP_DEPTH, MAX_TAP_DEPTH)
+}
 
 /// A tap's buffer callback in the app:the buffer and its capture time (research R1, R2).
 pub type OnBuffer = Arc<dyn Fn(gst::Buffer, Instant) + Send + Sync>;
@@ -704,15 +720,15 @@ mod tests {
     fn releasing_removes_the_consumers_tap_and_closing_drops_taps_first() {
         let (mut hub, log) = hub();
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
-        assert!(!hub.tap("card", Recording, 2, 9), "not held by the recording");
+        assert!(!hub.tap("card", Recording, 9), "not held by the recording");
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
-        assert!(hub.tap("card", Recording, 2, 9));
+        assert!(hub.tap("card", Recording, 9));
         assert_eq!(hub.tap_dropped("card", Recording), 3);
         take(&log);
         hub.release("card", Recording);
         assert_eq!(take(&log), [Call::Untap(1, 9)]);
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
-        hub.tap("card", Recording, 2, 9);
+        hub.tap("card", Recording, 9);
         take(&log);
         hub.close_all();
         assert_eq!(take(&log), [Call::Untap(1, 9), Call::Close(1)]);
@@ -723,7 +739,7 @@ mod tests {
         let (mut hub, log) = hub();
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
-        hub.tap("card", Recording, 2, 9);
+        hub.tap("card", Recording, 9);
         hub.set_range("card", RangeChoice::Limited);
         assert_eq!(hub.opened_in("card"), Some((mode(), RangeChoice::Limited)));
         assert_eq!(hub.opened_in("other"), None);
@@ -746,7 +762,7 @@ mod tests {
                     range: RangeChoice::Limited
                 },
                 Call::Presenting(2, false),
-                Call::Tap(2, 2, 9),
+                Call::Tap(2, 6, 9),
             ]
         );
         // The drops of the closed tap are kept.
@@ -764,7 +780,7 @@ mod tests {
     fn a_session_lost_to_no_signal_reopens_for_the_recording() {
         let (mut hub, log) = hub();
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
-        hub.tap("card", Recording, 2, 9);
+        hub.tap("card", Recording, 9);
         hub.event(1, &SessionEvent::FirstFrame);
         // Another error waits for the device to be listed again.
         hub.event(1, &SessionEvent::Error(capture::DeviceError::Failed("x".into())));
@@ -785,7 +801,7 @@ mod tests {
                     range: RangeChoice::Auto
                 },
                 Call::Presenting(2, false),
-                Call::Tap(2, 2, 9),
+                Call::Tap(2, 6, 9),
             ]
         );
         // Not lost any more: nothing to retry; its own No signal retries again.
@@ -825,6 +841,16 @@ mod tests {
     }
 
     #[test]
+    fn a_file_tap_holds_a_tenth_of_a_second_of_frames() {
+        for (fps, depth) in [(60.0, 6), (60_000.0 / 1001.0, 6), (30.0, 3), (25.0, 3), (144.0, 15)] {
+            assert_eq!(file_tap_depth(fps), depth, "{fps}");
+        }
+        assert_eq!(file_tap_depth(5.0), 2, "never below the live's");
+        assert_eq!(file_tap_depth(0.0), 2, "an unknown rate");
+        assert_eq!(file_tap_depth(1000.0), 32, "never more memory than this");
+    }
+
+    #[test]
     fn the_preview_the_recording_and_the_live_share_one_session_with_two_taps() {
         let (mut hub, log) = hub();
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
@@ -839,9 +865,9 @@ mod tests {
             Acquired::Joined { number: 1, .. }
         ));
         take(&log);
-        assert!(hub.tap("card", Recording, 2, 1));
-        assert!(hub.tap("card", Live, 2, 2));
-        assert_eq!(take(&log), [Call::Tap(1, 2, 1), Call::Tap(1, 2, 2)]);
+        assert!(hub.tap("card", Recording, 1));
+        assert!(hub.tap("card", Live, 2));
+        assert_eq!(take(&log), [Call::Tap(1, 6, 1), Call::Tap(1, 2, 2)]);
         assert_eq!(hub.tap_dropped("card", Live), 3);
 
         // Lost and back: both taps on the new session, not presenting without the preview.
@@ -851,7 +877,7 @@ mod tests {
         assert_eq!(hub.added(&card()), Some(2));
         let calls = take(&log);
         assert!(calls.contains(&Call::Presenting(2, false)));
-        assert!(calls.ends_with(&[Call::Tap(2, 2, 1), Call::Tap(2, 2, 2)]));
+        assert!(calls.ends_with(&[Call::Tap(2, 6, 1), Call::Tap(2, 2, 2)]));
 
         // The recording ends: the live keeps the session and its own tap.
         hub.release("card", Recording);
@@ -867,7 +893,7 @@ mod tests {
         assert!(!hub.alone("card", Consumer::Live));
         hub.acquire(&card(), &mode(), RangeChoice::Auto, Consumer::Live);
         assert!(hub.alone("card", Consumer::Live));
-        assert!(hub.tap("card", Consumer::Live, 2, 1));
+        assert!(hub.tap("card", Consumer::Live, 1));
         hub.untap("card", Consumer::Live);
         assert!(hub.holds("card", Consumer::Live));
         assert_eq!(hub.tap_dropped("card", Consumer::Live), 0);

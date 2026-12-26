@@ -11,7 +11,7 @@ Names are indicative; behavior is what counts. Platform code stays in `crates/pl
 | `platform` | audio events | new `Connected(bool)` (Linux) |
 | `platform` | audio errors | new `Reset` ([data-model](../data-model.md)) |
 | `capture` | session error | carries the moment of the failure and whether a first frame had come |
-| `capture` | tap depth | given by the consumer: 2 for the live, 100 ms of frames (2 to 32) for a file |
+| `capture` | tap depth | given by the consumer: 2 for the live, 100 ms of frames (2 to 32) for a file, at the open session's rate (twice it for a screen) |
 | `record` | encoder failure | says whether it repeats |
 | `record` | start of a recording or a live | takes an encoder to skip, or none |
 | `record` | `test-support` feature | simulated time for the feeder and non-live, blocking sources; dev-dependencies only |
