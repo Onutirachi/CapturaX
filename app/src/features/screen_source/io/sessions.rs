@@ -11,8 +11,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
-use platform::capture::{GpuCapture, GpuTarget};
+use capture::{FedSource, ScreenEvent, ScreenSession, ScreenSource, Tap};
+use platform::capture::{GpuCapture, GpuDevice, GpuTarget};
 
 use crate::features::screen_source::logic::Event;
 use crate::features::view::ViewSink;
@@ -66,15 +66,19 @@ impl Backend for ScreenSessions {
                 Source::Window { handle, title_bar } => GpuTarget::Window { handle, title_bar },
             };
             let fps = size.fps;
-            ScreenSession::open_fed(size.width, size.height, fps, number, on_event, move |feed| {
-                let ended = feed.clone();
-                let capture = GpuCapture::start(
-                    target,
-                    fps,
-                    move |buffer, size, arrived| feed.push(buffer, size, arrived),
-                    move || ended.end(),
-                )?;
-                Ok(Box::new(capture) as Box<dyn Send>)
+            ScreenSession::open_fed(size.width, size.height, fps, number, on_event, move || {
+                let device = GpuDevice::new()?;
+                Ok(FedSource::new(device.context(), move |feed| {
+                    let ended = feed.clone();
+                    let capture = GpuCapture::start(
+                        device,
+                        target,
+                        fps,
+                        move |buffer, size, arrived| feed.push(buffer, size, arrived),
+                        move || ended.end(),
+                    )?;
+                    Ok(Box::new(capture) as Box<dyn Send>)
+                }))
             })
         } else {
             let source = match *source {

@@ -9,7 +9,7 @@ stays pure (`app/tests/feature_boundary.rs`).
 | `record` | `fit(size, limit, live)` | the one place that reduces a size |
 | `record` | statistics | frames pushed and lost at the encoder |
 | `record` | `set_input_color(matrix, range)` | from the next frame on; the encoder is not restarted |
-| `capture` | `open_fed` | takes the Direct3D 11 context to give the pipeline |
+| `capture` | `open_fed` | what prepares the capture, on the session's worker, gives the Direct3D 11 context the pipeline gets before it plays |
 | `capture` | session color choice | range and standard; frames carry the result |
 | `capture` | `modes_from_caps` | expands size ranges |
 | `platform` | GPU capture | takes a card (LUID) or none for the default; gives its context; HDR handled inside, always 8-bit pictures out |

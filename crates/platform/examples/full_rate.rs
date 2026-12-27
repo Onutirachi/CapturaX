@@ -21,7 +21,7 @@ fn run() {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use capturax_platform::capture::{self, GpuCapture, GpuTarget};
+    use capturax_platform::capture::{self, GpuCapture, GpuDevice, GpuTarget};
 
     // SAFETY: no preconditions; the app is per-monitor aware too (winit), so sizes match it.
     unsafe {
@@ -72,6 +72,7 @@ fn run() {
     let seen: Arc<Mutex<Seen>> = Arc::default();
     let sink = Arc::clone(&seen);
     let capture = GpuCapture::start(
+        GpuDevice::new().expect("no device"),
         target,
         fps,
         move |_buffer, size, arrived| {

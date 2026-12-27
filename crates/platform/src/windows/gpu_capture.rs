@@ -126,6 +126,7 @@ fn keep_mta() {
 unsafe extern "C" {
     fn gst_d3d11_memory_init_once();
     fn gst_d3d11_device_new_wrapped(device: *mut c_void) -> *mut gst::ffi::GstObject;
+    fn gst_d3d11_context_new(device: *mut gst::ffi::GstObject) -> *mut gst::ffi::GstContext;
     fn gst_d3d11_allocator_alloc_wrapped(
         allocator: *mut gst::ffi::GstAllocator,
         device: *mut gst::ffi::GstObject,
@@ -175,6 +176,12 @@ impl Wrapper {
         // SAFETY: a new full reference.
         let device = unsafe { gst::Object::from_glib_full(wrapped) };
         Some(Wrapper { device, allocator })
+    }
+
+    /// The context that gives the device to a pipeline (`gst.d3d11.device.handle`).
+    fn context(&self) -> gst::Context {
+        // SAFETY: a live `GstD3D11Device`; the context, a new full reference, takes its own.
+        unsafe { gst::Context::from_glib_full(gst_d3d11_context_new(self.device.to_glib_none().0)) }
     }
 
     /// The lent texture as a buffer of one `D3D11Memory`, without a copy; None when GStreamer
@@ -281,6 +288,37 @@ struct Frames {
 unsafe impl Send for Frames {}
 unsafe impl Sync for Frames {}
 
+/// The Direct3D 11 device a capture works on, made before it so the pipeline can take it too.
+pub(crate) struct Device {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    wrapper: Wrapper,
+}
+
+// SAFETY: as `Spares`.
+unsafe impl Send for Device {}
+
+impl Device {
+    pub(crate) fn new() -> windows::core::Result<Device> {
+        gst::init().map_err(|_| windows::core::Error::empty())?;
+        let (device, context) = device()?;
+        let wrapper = Wrapper::new(&device).ok_or_else(|| {
+            log::error!("capture: GStreamer refused the Direct3D 11 device");
+            windows::core::Error::empty()
+        })?;
+        Ok(Device {
+            device,
+            context,
+            wrapper,
+        })
+    }
+
+    /// The device as GStreamer's context, for the pipeline the pictures go to.
+    pub(crate) fn gst_context(&self) -> gst::Context {
+        self.wrapper.context()
+    }
+}
+
 /// An open capture; stops when dropped.
 pub(crate) struct Capture {
     session: GraphicsCaptureSession,
@@ -293,17 +331,17 @@ unsafe impl Send for Capture {}
 unsafe impl Sync for Capture {}
 
 impl Capture {
-    /// Starts capturing `target` for a `fps` output. `on_picture` runs on a system thread for each
-    /// new picture (its buffer, size and composition time); `on_closed` once when the window
+    /// Starts capturing `target` on `device` for a `fps` output. `on_picture` runs on a system
+    /// thread for each new picture (its buffer, size and composition time); `on_closed` once when the window
     /// closes or the screen leaves.
     pub(crate) fn start(
+        device: Device,
         target: GpuTarget,
         fps: u32,
         on_picture: impl Fn(gst::Buffer, (u32, u32), Instant) + Send + Sync + 'static,
         on_closed: impl Fn() + Send + Sync + 'static,
     ) -> windows::core::Result<Capture> {
         keep_mta();
-        gst::init().map_err(|_| windows::core::Error::empty())?;
         ask_borderless();
         let closed = Arc::new(AtomicBool::new(false));
         let on_closed: Arc<dyn Fn() + Send + Sync> = {
@@ -314,11 +352,11 @@ impl Capture {
                 }
             })
         };
-        let (device, context) = device()?;
-        let wrapper = Wrapper::new(&device).ok_or_else(|| {
-            log::error!("capture: GStreamer refused the Direct3D 11 device");
-            windows::core::Error::empty()
-        })?;
+        let Device {
+            device,
+            context,
+            wrapper,
+        } = device;
         let dxgi: IDXGIDevice = device.cast()?;
         // SAFETY: `dxgi` is a live DXGI device.
         let winrt: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }?.cast()?;
@@ -577,4 +615,24 @@ fn device() -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
         let _ = multithread.SetMultithreadProtected(true);
     }
     Ok((device, context))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pipeline must work on the capture's own device (compatibility FR-009).
+    #[test]
+    fn the_context_gives_the_captures_own_device() {
+        let Ok(device) = Device::new() else {
+            // No graphics card.
+            return;
+        };
+        let context = device.gst_context();
+        assert_eq!(context.context_type(), "gst.d3d11.device.handle");
+        assert_eq!(
+            context.structure().get::<gst::Object>("device").unwrap(),
+            device.wrapper.device
+        );
+    }
 }
