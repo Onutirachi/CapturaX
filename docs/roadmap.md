@@ -32,6 +32,8 @@ another spec), or blank (not started).
 | 16 | [Getting started guide](#16-getting-started-guide) | F54 | 15 | |
 | 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10, 10e | |
 | 18 | [Viewer quality](#18-viewer-quality) | F60 | 10 | later, no date |
+| 19 | [Viewer page extras](#19-viewer-page-extras) | info bubbles and a screenshot on the viewer page | 10, 10e | later, no date |
+| 20 | [Steady frames without the focus](#20-steady-frames-without-the-focus) | the preview and the recordings on a loaded PC (no new feature) | 10c | later, no date |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
@@ -380,8 +382,14 @@ fine); buttons in `ActionButton`, `IconButton` (its `text` makes it a text butto
 literal (4, 6, 8, 10 px). Wanted: tokens, reusable elements and their rules, a page with every
 element, and a test that fails on a one-off, as the i18n and platform boundary tests do.
 
+Start from the design system mockup, reviewed and approved by the maintainer (2026-12-22):
+https://claude.ai/artifact/8vqBei9MTUV1fKnaVRsz2e (private to the maintainer's account). It has the
+tokens, one element per kind with its measures and states in both themes, sample screens, the
+decisions taken, the duplicated elements found in the code and what each one becomes, the #17 items
+it already draws, and the approved texts. It is a drawing in HTML: the Slint code does not exist yet.
+
 ```text
-/speckit-specify Design system (see docs/roadmap.md #10e): tokens (colors, corners, spacing,
+/speckit-specify Design system (see docs/roadmap.md #10e and its mockup): tokens (colors, corners, spacing,
 sizes), one reusable element per kind (buttons, text fields, selects, switches, segmented
 controls), a page showing every element in both themes, and a test that fails on a one-off
 element. The existing panels move to it; the fixes of #17 come after and use it.
@@ -557,6 +565,12 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   `clips/t052/idroid-wifi-hls-*.jpg`). Research first how video pages fill the iPhone's safe areas
   (`viewport-fit=cover`, `env(safe-area-inset-*)`, `theme-color`, Safari's toolbar tint) (maintainer,
   2026-12-21).
+- Preview volume: the curve feels wrong, 40 % is almost silent (maintainer, 2026-12-26, on `Voicemeeter
+  VAIO3 Input` in exclusive mode). Today's law is the square (`gain = v²`, about −16 dB at 40 %, preview
+  audio research R8), already softened once from the cube, for almost no sound up to 20 %. To see then:
+  how other players and the system map their volume, and the level the source itself arrives at. Check
+  the source first: that day it was a PS5 recording of a game whose own volume had been turned down, so
+  the curve may be right and nothing may need to change (maintainer, same day).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the
@@ -576,6 +590,44 @@ Starting point, not decided: two qualities in the page's settings, the original 
 its cost on the preview (constitution I), with hardware and software encoders. An automatic choice
 by the page may come after. The peer-to-peer live (#12) should be considered with it.
 
+From the design system mockup (maintainer, 2026-12-22): the viewer picks a lower quality for
+themselves, also to save their own data. If the page has the info bubbles (#19), the resolution and
+the frame rate they show are those of the quality the viewer picked, not the live's. Left for this
+spec: the form of the choice (it may not be a simple selector with one light quality) and its place
+(a first drawing put it in the settings' only category, Video, which then holds too many different
+things).
+
 ```text
 /speckit-specify Viewer quality (see docs/roadmap.md #18): covers F60 from docs/product.md.
+```
+
+### 19. Viewer page extras
+
+For later (maintainer, 2026-12-22, from the design system mockup): the viewer page shows the same as
+the app's preview, each with its own options. The left dock, the ambient light, the watermark, the
+shadow and the settings are there since #10; still missing:
+
+- A right dock, as the app's, with a screenshot of the live for the viewer.
+- The info bubbles: LIVE with the time since the live started (not since the viewer opened the
+  page), the resolution and the frame rate being received (the quality the viewer picked, #18).
+
+Clips stay in [product.md](product.md)'s future ideas.
+
+```text
+/speckit-specify Viewer page extras (see docs/roadmap.md #19): the info bubbles and the right dock with a screenshot.
+```
+
+### 20. Steady frames without the focus
+
+An investigation of its own (maintainer, 2026-12-26, from the reliability spec's T055). On Windows, with the
+PC under heavy load and the window not focused, the card's frames come irregularly (gaps above 20 ms) and the
+preview's present waits up to about 26 ms, in bursts; with the focus this was not seen. It is older than the
+reliability spec: `main` at `566cb89` does the same
+([measurements](../specs/20261225-232827-reliability/measurements.md), "the maintainer's rows"). The cause is not
+proven. To find out first: whether the card's frames come late without the app too (a reference run with
+GStreamer alone), and what Windows changes for a window without the focus (the threads' priority, the GPU's
+scheduling, the way the window is presented); then how OBS Studio and others keep their capture steady.
+
+```text
+/speckit-specify Steady frames without the focus (see docs/roadmap.md #20): find why the frames come irregularly and the preview waits on a loaded Windows PC when the window is not focused, and fix it if the cause is in the app.
 ```
