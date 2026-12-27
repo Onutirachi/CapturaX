@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T013 are done (phases 2 and 3 complete, phase 4 but T014).
+Implementation approved and started: T001 to T014 are done (phases 2 to 4 complete).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T013: Windows 1676, Linux 1652.
+numbers never drop. After T014: Windows 1683, Linux 1659.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -24,6 +24,7 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 - T012: `plan` of the recording and of the live make the fitted size (`Reduced::of` in `app/src/panels/quality.rs`),
   scaled in the pipeline; the automatic bitrate is the made size's.
 - T013: the amber card in both Quality lists (`QualityRow`'s `warning`), and the notice once it runs.
+- T014: `record::overload` (the window) and `RecordEvent::Overloaded`; the notice, and the total in the log at the end.
 - Found by SC-001's test: AV1 from 3840 × 2160 up never recorded. Fixed (`no_guessed_tier`, research R2).
 
 ## Decisions
@@ -41,6 +42,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 - Taken by the agent in T012, open to correction: the notice also comes for a start by a notice's **Try again** and by
   the toolbar's **Go live**, where the panel's warning is not seen either (FR-002a).
+- Taken by the agent in T014, open to correction: an **Apply** is the same live, so the notice does not come again;
+  a disk too slow to write also fills the encoder's queue and is told as an overload.
 - Maintainer, from the mockups: the warning is an amber card (approved on `mockups/compatibility-card.html`); **Color
   standard** is a second group in the Color range menu (2A), a row under Color range in Record. That menu goes away
   in the UI review (roadmap #17).
@@ -51,7 +54,7 @@ None.
 
 ## Next step
 
-T014 (overload: frames lost at the encoder, told once), then phase 5 (T015 on).
+Phase 5: T015 (`cards()`: every graphics card with its LUID, maker and name, in the log), then T016 on.
 Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

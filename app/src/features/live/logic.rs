@@ -1070,6 +1070,8 @@ pub struct Live {
     warned: Option<Reduced>,
     /// The reduced size to tell once the live runs.
     reduced: Option<Reduced>,
+    /// This live's overloaded encoder was told (compatibility FR-008).
+    overloaded: bool,
     /// The Stream panel.
     panel: panel::Panel,
 }
@@ -1226,9 +1228,11 @@ impl Live {
             return Vec::new();
         };
         let (video, lower) = (source.video, source.lower);
-        // An Apply comes from the panel, whose warning may be out of date (a window that grew, a recording that ended).
+        // An Apply comes from the panel, and its live goes on.
         let starting = self.machine.is_starting();
+        // The panel's warning may be out of date (a window that grew, a recording that ended).
         self.reduced = reduced(&video, lower, &encoder).filter(|made| starting && self.warned != Some(*made));
+        self.overloaded &= !starting;
         let mut applied = source.choices.clone();
         // What really runs: the server's password.
         applied.live.password.clone_from(&self.password);
@@ -1377,7 +1381,11 @@ impl Live {
                     log::info!("live: first bytes muxed");
                     Vec::new()
                 }
-                RecordEvent::Size(_) | RecordEvent::Finished => Vec::new(),
+                // An Apply builds another pipeline: still once per live.
+                RecordEvent::Overloaded if !std::mem::replace(&mut self.overloaded, true) => {
+                    vec![Out::Tell(Note::ShowNotice(EventNotice::LiveOverloaded))]
+                }
+                RecordEvent::Overloaded | RecordEvent::Size(_) | RecordEvent::Finished => Vec::new(),
             },
             Event::BuildFailed(error) => {
                 log::warn!("live: pipeline not started: {error}");
@@ -4284,6 +4292,46 @@ mod tests {
         });
         on_live(Event::Released);
         assert_eq!(built_with(&on_live(Event::Swap)), "amfh264enc");
+    }
+
+    #[test]
+    fn an_overloaded_encoder_is_told_once_per_live_an_apply_included() {
+        let facts = two_encoders();
+        let settings = screen_settings(None);
+        let mut live = Live::default();
+        let overloaded = |live: &mut Live| {
+            let event = Event::Recorder {
+                serial: 1,
+                event: RecordEvent::Overloaded,
+            };
+            let outs = on_facts(live, event, None, &settings, &facts);
+            assert!(live.machine().is_live());
+            outs.iter()
+                .any(|out| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::LiveOverloaded))))
+        };
+        asked_and_built(&mut live, Event::GoAsked(GoFrom::Panel), &facts);
+        on(&mut live, served(), Instant::now());
+        assert!(overloaded(&mut live));
+        assert!(!overloaded(&mut live));
+        // An Apply builds the pipeline again, in the same live.
+        let mut on_live = |event| on_facts(&mut live, event, Some(&screen_found()), &settings, &facts);
+        on_live(Event::Apply {
+            changed: true,
+            source: true,
+        });
+        on_live(Event::Released);
+        built_with(&on_live(Event::Swap));
+        on(&mut live, served(), Instant::now());
+        assert!(!overloaded(&mut live));
+        // Another live tells again.
+        let failed = Event::BuildFailed(RecordError::EncoderFailed(Failure::Passing));
+        on(&mut live, failed, Instant::now());
+        on(&mut live, Event::Released, Instant::now());
+        on(&mut live, Event::ServerStopped { thread: true }, Instant::now());
+        assert!(live.machine().is_idle());
+        asked_and_built(&mut live, Event::GoAsked(GoFrom::Panel), &facts);
+        on(&mut live, served(), Instant::now());
+        assert!(overloaded(&mut live));
     }
 
     #[test]

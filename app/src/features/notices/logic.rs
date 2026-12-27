@@ -266,6 +266,9 @@ pub enum EventNotice {
     /// (compatibility FR-002a).
     RecordingReduced(Reduced),
     LiveReduced(Reduced),
+    /// A recording or a live loses frames: its encoder does not keep up (compatibility FR-008).
+    RecordingOverloaded,
+    LiveOverloaded,
     /// The recording screenshot's key while nothing records (FR-036).
     NotRecording,
     /// The live screenshot's key while no live runs (direct link FR-036).
@@ -327,11 +330,11 @@ impl EventNotice {
             Self::CopiedNotSaved(_) => "copied-not-saved",
             Self::Failed(_) => "failed",
             Self::RecordingSaved(saved) if saved.reason.is_none() && saved.missing.is_zero() => "recording-saved",
-            Self::RecordingSaved(_) | Self::RecordingReduced(_) => "recording-ended",
+            Self::RecordingSaved(_) | Self::RecordingReduced(_) | Self::RecordingOverloaded => "recording-ended",
             Self::RecordingRefused(_) | Self::RecordingNotStarted(_) => "recording-failed",
             Self::NotRecording | Self::NotLive => "failed",
             Self::LiveRefused { .. } => "live-failed",
-            Self::LiveEnded(_) | Self::LiveReduced(_) => "live-ended",
+            Self::LiveEnded(_) | Self::LiveReduced(_) | Self::LiveOverloaded => "live-ended",
         }
     }
 
@@ -364,7 +367,11 @@ impl EventNotice {
                 crate::features::live::logic::Action::ChooseSource => NoticeAction::LiveSource,
                 crate::features::live::logic::Action::TryAgain => NoticeAction::RetryLive,
             }),
-            Self::LiveEnded(_) | Self::RecordingReduced(_) | Self::LiveReduced(_) => None,
+            Self::LiveEnded(_)
+            | Self::RecordingReduced(_)
+            | Self::LiveReduced(_)
+            | Self::RecordingOverloaded
+            | Self::LiveOverloaded => None,
         }
     }
 }
@@ -479,6 +486,8 @@ mod tests {
             (EventNotice::NotLive, "failed", None),
             (EventNotice::RecordingReduced(reduced), "recording-ended", None),
             (EventNotice::LiveReduced(reduced), "live-ended", None),
+            (EventNotice::RecordingOverloaded, "recording-ended", None),
+            (EventNotice::LiveOverloaded, "live-ended", None),
         ];
         for (notice, kind, action) in cases {
             assert_eq!(notice.kind(), kind);

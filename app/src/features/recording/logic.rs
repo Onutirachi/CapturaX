@@ -1700,16 +1700,23 @@ impl Logic for Recording {
             Event::Measured(measures) => self.measured(measures, ctx),
             Event::Recorder { event, .. } => {
                 let event = match event {
-                    RecordEvent::Started => Event::Started,
-                    RecordEvent::Size(size) => Event::Size(size),
+                    RecordEvent::Started => Some(Event::Started),
+                    RecordEvent::Size(size) => Some(Event::Size(size)),
                     RecordEvent::Failed(error) => {
                         log::warn!("recording: failed: {error}");
-                        Event::Failed(error)
+                        Some(Event::Failed(error))
                     }
-                    RecordEvent::Finished => Event::Finished,
+                    RecordEvent::Finished => Some(Event::Finished),
+                    RecordEvent::Overloaded => None,
                 };
-                let steps = self.machine.handle(event, ctx.now);
-                self.steps(steps, ctx)
+                match event {
+                    Some(event) => {
+                        let steps = self.machine.handle(event, ctx.now);
+                        self.steps(steps, ctx)
+                    }
+                    // Told once by the pipeline; the recording goes on.
+                    None => vec![Out::Tell(Note::ShowNotice(EventNotice::RecordingOverloaded))],
+                }
             }
             Event::CopyEnded { saved, result, .. } => {
                 match result {
@@ -3471,6 +3478,17 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn an_overloaded_encoder_is_told_and_the_recording_goes_on() {
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        let outs = on(&mut recording, recorder(RecordEvent::Overloaded), at + secs(12));
+        let notice =
+            |out: &Out<Command, Edit>| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::RecordingOverloaded)));
+        assert_eq!(outs.iter().filter(|out| notice(out)).count(), 1);
+        assert!(recording.machine().is_recording());
     }
 
     /// NVENC, AMD's and the software H.264.

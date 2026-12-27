@@ -84,7 +84,7 @@ Never stage `scratch/`.
   `app/ui/components/record-panel.slint` with `app/src/features/recording/logic/panel.rs`, under Resolution in
   `app/ui/components/stream-panel.slint` with `app/src/features/live/logic/panel.rs`; and the notice when started by the
   key, in `app/src/features/notices/logic.rs`. The size shown is the size made: one test compares both
-- [ ] T014 [US1] Overload: `crates/record/src/pipeline.rs` counts frames pushed and lost at the encoder (`appsrc`'s `in`
+- [x] T014 [US1] Overload: `crates/record/src/pipeline.rs` counts frames pushed and lost at the encoder (`appsrc`'s `in`
   and `dropped`); pure window of the last 10 s, told once when lost ÷ pushed is over 5 % in a full window, nothing in the
   first 10 s; notice in `app/src/features/notices/logic.rs` for a recording and a live; total in the log at the end.
   Tests: a short burst says nothing, a lasting one tells once, and the output goes on

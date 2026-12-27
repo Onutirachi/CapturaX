@@ -36,6 +36,7 @@ use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
 use crate::encoders::{self, Codec, Encoder, Failure};
 use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Time};
+use crate::overload::{Frames, Overload};
 
 /// The mix track's title, first after the video (FR-021).
 pub const MIX_TITLE: &str = "Mix";
@@ -66,7 +67,7 @@ const MAX_LATENCY: Duration = Duration::from_secs(10);
 const COPY_QUEUE: Duration = Duration::from_secs(3);
 /// How often the bus thread looks at its flag and the file's size.
 const POLL: Duration = Duration::from_millis(100);
-/// The `Size` event's period.
+/// The period of the `Size` event and of the look at the frames lost.
 const SIZE_PERIOD: Duration = Duration::from_secs(1);
 
 /// One audio source: its track's title (FR-021) and volume (FR-022).
@@ -213,6 +214,9 @@ pub enum RecordEvent {
     Started,
     /// The file's current size, every second (not sent for a stream).
     Size(u64),
+    /// The encoder does not keep up: over 5 % of the last 10 s of frames were lost before it
+    /// (compatibility FR-008). Once per pipeline, which goes on.
+    Overloaded,
     /// The pipeline stopped on an error; the file keeps what was written (a fragmented MP4) and
     /// no `Finished` follows.
     Failed(RecordError),
@@ -227,6 +231,8 @@ pub struct RecordStats {
     pub video: Counts,
     /// Buffers waiting before the encoder.
     pub queue: u64,
+    /// Frames given to the encoder's queue and lost there; zero once the pipeline ended.
+    pub encoder: Frames,
     /// The file's size; for a stream, the bytes given to `on_bytes`.
     pub size: u64,
 }
@@ -550,11 +556,17 @@ impl Recorder {
 
         let quit = Arc::new(AtomicBool::new(false));
         let watcher = {
-            let (pipeline, quit, encoder) = (pipeline.clone(), quit.clone(), built.encoder.clone());
-            let file = plan.output.file().map(Path::to_path_buf);
+            let (pipeline, quit) = (pipeline.clone(), quit.clone());
+            let watched = Watched {
+                file: plan.output.file().map(Path::to_path_buf),
+                label,
+                encoder: built.encoder.clone(),
+                video_source: built.video_source.clone(),
+                zero,
+            };
             std::thread::Builder::new()
                 .name("record-bus".into())
-                .spawn(move || watch(&pipeline, &bus, &quit, file.as_deref(), &label, &encoder, &*on_event))
+                .spawn(move || watch(&pipeline, &bus, &quit, &watched, &*on_event))
                 .map_err(|e| RecordError::Other(e.to_string()))
         };
         let watcher = match watcher {
@@ -689,6 +701,7 @@ impl Recorder {
         RecordStats {
             video: self.video.feeder.counts(),
             queue: self.video_source.property::<u64>("current-level-buffers"),
+            encoder: frames(&self.video_source),
             size: match &self.path {
                 Some(path) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
                 None => self.sent.load(Ordering::Relaxed),
@@ -1350,29 +1363,58 @@ fn map_error(error: &gst::message::Error, encoder: Option<&gst::Element>) -> Rec
     }
 }
 
+/// What the video input's `appsrc` counted: a frame leaves its queue unused only when the encoder
+/// is too slow.
+fn frames(source: &gst_app::AppSrc) -> Frames {
+    Frames {
+        pushed: source.property("in"),
+        lost: source.property("dropped"),
+    }
+}
+
+/// What the bus thread looks at beside the bus.
+struct Watched {
+    /// The file; none for a stream.
+    file: Option<PathBuf>,
+    /// What the log calls the output.
+    label: String,
+    encoder: gst::Element,
+    video_source: gst_app::AppSrc,
+    zero: Instant,
+}
+
+impl Watched {
+    /// The log's line at the end, before the pipeline stops (compatibility FR-008).
+    fn log_lost(&self) {
+        let Frames { pushed, lost } = frames(&self.video_source);
+        log::info!("record: {} lost {lost} of {pushed} frames at the encoder", self.label);
+    }
+}
+
 /// The bus thread: `Finished` at the end of stream, `Failed` on an error, `Size` every second
-/// for a file, until `quit`.
+/// for a file, `Overloaded` once when the encoder does not keep up, until `quit`.
 fn watch(
     pipeline: &gst::Pipeline,
     bus: &gst::Bus,
     quit: &AtomicBool,
-    file: Option<&Path>,
-    label: &str,
-    encoder: &gst::Element,
+    watched: &Watched,
     on_event: &(dyn Fn(RecordEvent) + Send + Sync),
 ) {
-    let mut sized = Instant::now();
+    let mut looked = Instant::now();
+    let mut overload = Overload::default();
     while !quit.load(Ordering::Relaxed) {
         if let Some(message) = bus.timed_pop(gst::ClockTime::from_nseconds(POLL.as_nanos() as u64)) {
             match message.view() {
                 gst::MessageView::Eos(_) => {
+                    watched.log_lost();
                     let _ = pipeline.set_state(gst::State::Null);
-                    log::info!("record: {label} finished");
+                    log::info!("record: {} finished", watched.label);
                     on_event(RecordEvent::Finished);
                     return;
                 }
                 gst::MessageView::Error(e) => {
-                    let error = map_error(e, Some(encoder));
+                    let error = map_error(e, Some(&watched.encoder));
+                    watched.log_lost();
                     let _ = pipeline.set_state(gst::State::Null);
                     on_event(RecordEvent::Failed(error));
                     return;
@@ -1381,13 +1423,23 @@ fn watch(
                 _ => {}
             }
         }
-        if let Some(path) = file
-            && sized.elapsed() >= SIZE_PERIOD
-        {
-            sized = Instant::now();
-            on_event(RecordEvent::Size(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)));
+        if looked.elapsed() >= SIZE_PERIOD {
+            looked = Instant::now();
+            if let Some(path) = &watched.file {
+                on_event(RecordEvent::Size(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)));
+            }
+            let counted = frames(&watched.video_source);
+            if overload.sample(watched.zero.elapsed(), counted) {
+                let Frames { pushed, lost } = counted;
+                log::warn!(
+                    "record: {}: the encoder is overloaded, {lost} of {pushed} frames lost so far",
+                    watched.label
+                );
+                on_event(RecordEvent::Overloaded);
+            }
         }
     }
+    watched.log_lost();
 }
 
 /// A running copy (FR-028); dropping it cancels the copy and deletes its part file.
@@ -1720,6 +1772,44 @@ mod tests {
         let _ = parts.pipeline.set_state(gst::State::Null);
     }
 
+    /// A small recording into `path` by the software encoder.
+    fn small_plan(path: PathBuf, fps: u32, sources: Vec<Track>) -> Plan {
+        Plan {
+            output: Output::File(path),
+            tracks: Tracks::Separate,
+            audio_kbps: RECORDING_AUDIO_KBPS,
+            input_size: None,
+            // An encoder that holds no frames, so none of its latency hides a wait.
+            live: true,
+            width: 320,
+            height: 180,
+            fps,
+            input_format: capture::PixelFormat::Nv12,
+            input_memory: InputMemory::System,
+            input_range: capture::Range::Limited,
+            input_matrix: None,
+            encoder: Encoder::new(Codec::H264, "x264enc", crate::encoders::Vendor::Software),
+            bitrate_kbps: 1000,
+            sources,
+        }
+    }
+
+    /// The video frames `path` holds.
+    fn video_packets(path: &Path) -> u64 {
+        let reader = gst::parse::launch(&format!(
+            "filesrc location=\"{}\" ! qtdemux ! h264parse ! fakesink name=out sync=false",
+            path.to_string_lossy().replace('\\', "/")
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let packets = collect(&reader.by_name("out").unwrap().static_pad("sink").unwrap());
+        reader.set_state(gst::State::Playing).unwrap();
+        play_out(&reader);
+        let count = packets.lock().unwrap().len();
+        count as u64
+    }
+
     /// A packet's time (ns) and bytes.
     type Packets = Vec<(u64, Vec<u8>)>;
 
@@ -1733,28 +1823,12 @@ mod tests {
         gst::init().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("late.mp4");
-        let plan = Plan {
-            output: Output::File(path.clone()),
-            tracks: Tracks::Separate,
-            audio_kbps: RECORDING_AUDIO_KBPS,
-            input_size: None,
-            // An encoder that holds no frames, so none of its latency hides the wait.
-            live: true,
-            width: 320,
-            height: 180,
-            fps: FPS as u32,
-            input_format: capture::PixelFormat::Nv12,
-            input_memory: InputMemory::System,
-            input_range: capture::Range::Limited,
-            input_matrix: None,
-            encoder: Encoder::new(Codec::H264, "x264enc", crate::encoders::Vendor::Software),
-            bitrate_kbps: 1000,
-            sources: vec![Track {
-                title: "System".into(),
-                volume: 1.0,
-                parts: false,
-            }],
+        let system = Track {
+            title: "System".into(),
+            volume: 1.0,
+            parts: false,
         };
+        let plan = small_plan(path.clone(), FPS as u32, vec![system]);
         let built = build(&plan, Arc::new(|_| {}), Arc::default()).unwrap();
         let mux = built
             .pipeline
@@ -1851,6 +1925,70 @@ mod tests {
         pipeline.set_state(gst::State::Null).unwrap();
         let message = message.expect("the stream ends");
         assert!(matches!(message.view(), gst::MessageView::Eos(_)), "{message:?}");
+    }
+
+    /// An encoder that takes 50 ms a frame, a third of 60 fps, loses the rest: told once after 10 s,
+    /// and the file goes on to its end.
+    #[test]
+    fn a_lasting_overload_is_told_once_and_the_recording_goes_on() {
+        const FPS: u64 = 60;
+        const SECONDS: u64 = 14;
+        gst::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slow.mp4");
+        let (sender, events) = std::sync::mpsc::channel();
+        let recorder = Recorder::start(small_plan(path.clone(), FPS as u32, Vec::new()), move |event| {
+            let _ = sender.send((Instant::now(), event));
+        })
+        .unwrap();
+        let slow = Arc::new(AtomicBool::new(true));
+        let probed = slow.clone();
+        recorder
+            .encoder
+            .static_pad("sink")
+            .unwrap()
+            .add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                if probed.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                gst::PadProbeReturn::Ok
+            });
+        let zero = recorder.zero();
+        for frame in 0..SECONDS * FPS {
+            let at = zero + Duration::from_nanos(frame * 1_000_000_000 / FPS);
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            recorder
+                .video()
+                .push(gst::Buffer::from_slice(vec![128u8; 320 * 180 * 3 / 2]), at);
+        }
+        // The queue empties before Stop: nothing more is lost, and the counts are read while they
+        // are there (the pipeline's end clears them).
+        slow.store(false, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(500));
+        let running = recorder.stats();
+        recorder.stop();
+        let mut told = Vec::new();
+        loop {
+            match events
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the recording ends")
+            {
+                (at, RecordEvent::Overloaded) => told.push(at - zero),
+                (_, RecordEvent::Finished) => break,
+                (_, RecordEvent::Failed(e)) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        let given = |video: Counts| video.pushed + video.repeated;
+        let all = given(recorder.stats().video);
+        println!("told at {told:?}; {running:?}; {all} given");
+        assert_eq!(told.len(), 1);
+        assert!(told[0] >= Duration::from_secs(10), "{told:?}");
+        // Every frame given counts, the lost ones too, and the others are all in the file.
+        let Frames { pushed, lost } = running.encoder;
+        assert!(pushed >= given(running.video), "{running:?}");
+        assert!(lost * 2 > pushed, "{lost} of {pushed} lost");
+        assert_eq!(video_packets(&path), all - lost);
     }
 
     /// The gate of the late-frame tolerance (reliability research R4): `mp4mux` waits for the late

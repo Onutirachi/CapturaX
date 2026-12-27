@@ -92,6 +92,7 @@ pub fn event_text(notice: &EventNotice, texts: &Texts<'_>) -> SharedString {
         EventNotice::LiveReduced(reduced) => {
             format!("{} · {}", texts.get_hotkey_live(), reduced_text(texts, reduced)).into()
         }
+        EventNotice::RecordingOverloaded | EventNotice::LiveOverloaded => texts.get_encoder_overloaded(),
         EventNotice::NotRecording => texts.get_notice_not_recording(),
         EventNotice::NotLive => texts.get_notice_not_live(),
         EventNotice::LiveRefused { refusal, port } => live_refusal_text(texts, refusal, *port),

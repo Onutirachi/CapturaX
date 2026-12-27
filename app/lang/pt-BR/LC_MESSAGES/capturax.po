@@ -860,6 +860,9 @@ msgstr "Captura da gravação"
 msgid "Video reduced to {}: {} limit"
 msgstr "Vídeo reduzido para {}: limite do {}"
 
+msgid "Encoder overloaded: frames lost"
+msgstr "Codificador sobrecarregado: quadros perdidos"
+
 msgid "Not recording"
 msgstr "Não está gravando"
 

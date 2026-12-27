@@ -8,4 +8,5 @@ pub mod encoders;
 pub mod feeder;
 pub mod fit;
 pub mod name;
+pub mod overload;
 pub mod pipeline;
