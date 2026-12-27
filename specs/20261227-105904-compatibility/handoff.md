@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T006 are done (phase 2 complete).
+Implementation approved and started: T001 to T010 are done (phases 2 and 3 complete).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T005: Windows 1660, Linux 1635.
+numbers never drop. After T010: Windows 1667, Linux 1643.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -20,11 +20,11 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-- T003: `mockups/compatibility.html` (ignored by git).
-- T004, T005: `open_fed` prepares the capture on the session's worker and gives its Direct3D 11 context to the pipeline
-  before it plays (`FedSource`, `GpuDevice`). 0 of 50 before, 50 of 50 after; the test had a race of its own, fixed:
-  [measurements.md](measurements.md).
-- T006: 100 real recordings on a loaded PC. First frame black in 2 of 50 on `main`, 0 of 50 with T005.
+- T007: `Encoder` owns its name; built with `Encoder::new`.
+- T008, T009: candidates from the registry (`Name::parse`, `candidates`), each with `card`, `limit` and `low_power`;
+  `platform::card_vendor` tells a Linux card's maker. On this PC the table is as before.
+- T010: a live's peaks within 1.5 times the bitrate over any 1 s, on every encoder of both PCs:
+  [measurements.md](measurements.md). Script: `scratch/k-noise.sh <log>`.
 
 ## Decisions
 
@@ -32,6 +32,12 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
   distorting, HDR white at 240 of 255, Color standard shared by preview and Record.
 - The comparison of the two graphics cards moved from the plan's step 4 to after step 5, to share one foreground
   session with HDR (T021).
+
+- Taken by the agent in T010, open to correction: a live's peak is 4/3 of the bitrate (the bitrate itself on VA), so
+  that peak and buffer together hold 1.5 (research R5); NVIDIA's `d3d12h264enc` is left out, also for recordings: it
+  passes 3 times its bitrate. NVENC, first on that card, does not change.
+- VA's bitrate was taken for the peak and is the target: its files were 1.5 times too big. Fixed, but neither VA nor
+  QSV can be tried here (FR-032).
 
 ## Open questions
 
@@ -43,6 +49,7 @@ From T003's mockup; T013 and T030 wait for the answers:
 
 ## Next step
 
-T007 (`Encoder.element` owns its name), then T008 to T010; none needs the maintainer. T013 and T030 wait for the open
-questions. Test builds of one crate: `--target-dir target/k`, load runs: `scratch/k-load.sh`, Linux:
-`scratch/k-linux.sh`; real recordings under load: `scratch/t006/run.py`.
+T011 (`fit` in `crates/record/src/fit.rs`), T012, then T013, which waits for open question 1 (T030 for question 2).
+Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
+crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
+Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.
