@@ -9,7 +9,8 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A run of main is never cut: it saves the cache every pull request starts from.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -52,8 +53,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-24.04]
+        # The release build is a job of its own, beside the tests: together they took 32 minutes
+        # on Windows with no cache.
+        task: [build-test, release-build]
+    # The rule on main names `build-test (<os>)`.
+    name: ${{ matrix.task }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Windows with no cache takes about 30: the job must end for its cache to be saved.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -82,7 +87,7 @@ jobs:
       - name: Restore GStreamer (Windows)
         if: runner.os == 'Windows'
         id: gst-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: C:\Program Files\gstreamer
           key: gstreamer-msvc-x86_64-${{ env.GST_VERSION }}
@@ -96,6 +101,16 @@ jobs:
           $p = Start-Process "$env:RUNNER_TEMP\$name" -Wait -PassThru `
             -ArgumentList '/VERYSILENT', '/NORESTART', '/ALLUSERS', '/TYPE=devel'
           if ($p.ExitCode -ne 0) { throw "GStreamer installer exited with $($p.ExitCode)" }
+      # Saved at once, so that a failed test does not lose it; from main only, whose caches every
+      # pull request can read (GitHub keeps 10 GB in all).
+      - name: Save GStreamer (Windows)
+        if: >-
+          runner.os == 'Windows' && github.ref == 'refs/heads/main' &&
+          matrix.task == 'build-test' && steps.gst-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\Program Files\gstreamer
+          key: ${{ steps.gst-cache.outputs.cache-primary-key }}
       - name: Put GStreamer on PATH (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -107,10 +122,17 @@ jobs:
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.task }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
+        if: matrix.task == 'build-test'
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
+        if: matrix.task == 'build-test'
         run: cargo test --workspace
       - name: Release build
+        if: matrix.task == 'release-build'
         run: cargo build --workspace --release
