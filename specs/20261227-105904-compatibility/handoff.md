@@ -4,25 +4,27 @@
 
 ## State
 
-Spec approved. The plan is written and waits for the maintainer's approval and four answers
-([plan.md](plan.md), "Questions for the maintainer"). No tasks, no code.
+Spec and plan approved, tasks written ([tasks.md](tasks.md), T001 to T058). No code yet.
 
 ## Done in the last session
 
-- Every `[?]` source opened; the diagnosis's wrong claims are in [research.md](research.md) R12.
-- Cause of the black first frame found and its fix proven outside the app (R1).
-- Measured: encoder sizes, AMD without a processor copy, sound gaps on Linux. The ARZOPA monitor (AMD) does HDR.
+- The maintainer's four answers are in the spec: FR-011 (GStreamer's path proven, limits listed), FR-027 and FR-028
+  dropped, FR-002 (a live's limit by side and by area). Plan set to Approved.
+- Brought from the plan into the spec: no tag on an IPv6 link when the router's firewall is off (FR-022); an encoder
+  whose bitrate cannot be held is left out (FR-003).
 
 ## Decisions
 
-In the plan's "Design decisions". Taken by the agent, open to correction: surround quieter in stereo instead of
-distorting, HDR white at 240 of 255, Color standard shared by preview and Record.
+- In the plan's "Design decisions". Taken by the agent, open to correction: surround quieter in stereo instead of
+  distorting, HDR white at 240 of 255, Color standard shared by preview and Record.
+- The comparison of the two graphics cards moved from the plan's step 4 to after step 5, to share one foreground
+  session with HDR (T021).
 
 ## Open questions
 
-The four of the plan: FR-011, FR-028, FR-027, FR-002.
+None. T003's mockup will ask where the size warning and **Color standard** go.
 
 ## Next step
 
-With the answers: update the spec (FR-002, FR-011, FR-027, FR-028, their scenarios and SC-005), set the plan to
-Approved, then `/speckit-tasks`. Step 1 begins with a foreground test (it captures the screen): ask first.
+The maintainer's go for the implementation, then T001 to T005 in the background. The Linux PC must be on for T001 and
+T002. T006 is the first foreground test (it captures the screen): ask first.

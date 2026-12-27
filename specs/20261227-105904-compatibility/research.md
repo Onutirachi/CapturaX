@@ -61,7 +61,7 @@ driver reports none, and QSV uses its longest side for both. The picture is redu
 rounded down to even: 5120 × 1440 and 7680 × 2160 become 4096 × 1152.
 
 **A live** (FR-002): viewers' decoders limit the height too. Microsoft's H.264 decoder takes 4096 × 2304;
-Firefox on Windows checks the area of 4096 × 2304; a Pixel 3 has 4096 × 2304. **Proposed to the maintainer**: at
+Firefox on Windows checks the area of 4096 × 2304; a Pixel 3 has 4096 × 2304. **Decided** (maintainer, 2026-12-27): at
 most 4096 on the longest side **and** the area of 4096 × 2304. It only changes screens taller than 9:16 of 4096
 (4096 × 2560 or 3840 × 2560, for example); 3840 × 2160 stays, also upright.
 
@@ -149,7 +149,7 @@ modes. What that path lacks: MJPEG and P010, color information, cards registered
 from Media Foundation (no example known), and arrival of a filter while the app runs.
 
 GStreamer's `dshowvideosrc`, the diagnosis's suggestion, is "unstable and unmaintained for many many years" by
-its own authors. **Proposed to the maintainer**: keep GStreamer's path, prove it end to end (picture, recording,
+its own authors. **Decided** (maintainer, 2026-12-27): keep GStreamer's path, prove it end to end (picture, recording,
 live, sound), list the four limits, and write no DirectShow source of our own. If the path fails a check, the
 decision is taken again.
 
@@ -208,13 +208,13 @@ the name too. A PC with no sound card has PipeWire's dummy output (**not proven*
 | 128 | 64 | 2 |
 | 256 | 64 | 0 |
 
-One short run each. PipeWire's real-time priority protects it at any normal load. **Proposed to the maintainer**:
+One short run each. PipeWire's real-time priority protects it at any normal load. **Decided** (maintainer, 2026-12-27):
 drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_properties` changes it with no reopening.
 
 ## R10. Linux desktops (FR-028, FR-029)
 
 - **Sharing only through graphics memory** (FR-028): no such desktop was found. Hyprland, wlr, KWin, GNOME and
-  gamescope all offer shared memory in their current sources. **Proposed to the maintainer**: drop it.
+  gamescope all offer shared memory in their current sources. **Decided** (maintainer, 2026-12-27): dropped.
 - **Tray**: `ksni` with `assume_sni_available(true)` stays alive with no panel and registers when one comes. The
   version used (0.3.7) can miss one that comes in between; 0.4.0 watches first. **Decision**: update to 0.4.
 - **Screens on**: Firefox goes ScreenSaver, PowerManagement, portal, GNOME, X11, Wayland, moving on after a

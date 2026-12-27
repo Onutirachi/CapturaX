@@ -50,6 +50,16 @@ where there is one (constitution II, IV).
 - Q: Linux whose sound does not go through PipeWire? → A: Only say that PipeWire is required.
   PulseAudio support is planned for later (roadmap #21) (FR-026).
 
+### Session 2026-12-27, with the plan
+
+- Q: Windows devices of the older interface? → A: GStreamer already lists and opens them, so the app shows
+  them today. Prove that path end to end and list its limits; no source of our own (FR-011).
+- Q: Screen sharing that offers only graphics memory? → A: Dropped: no desktop was found that does it (FR-028).
+- Q: A larger buffer for the preview's sound on Linux? → A: Dropped: gaps came only at 8 times the
+  processors' load (FR-027).
+- Q: A live's largest picture? → A: 4096 px on the longest side and the area of 4096 × 2304, since viewers'
+  devices limit the height too (FR-002).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Recording and streaming work on any screen and graphics card (Priority: P1)
@@ -89,8 +99,8 @@ Windows PC, which has NVIDIA and AMD graphics, repeat with each one's encoder.
 ### User Story 2 - Other capture cards appear, with the right colors (Priority: P1)
 
 The user has a card other than the maintainer's. Today a card with only an older Windows driver is
-not listed; one that reports a range of sizes instead of a list has no modes; and one that declares
-its colors wrongly shows reds and greens slightly off, with nothing to correct it.
+listed, but was never proven to work; one that reports a range of sizes instead of a list has no modes;
+and one that declares its colors wrongly shows reds and greens slightly off, with nothing to correct it.
 
 **Why this priority**: the preview is the reason the app exists; a card that is not listed is the
 whole app lost.
@@ -187,9 +197,8 @@ the rest is slight or rare.
 
 ### User Story 6 - The app fits other Linux desktops (Priority: P3)
 
-The user runs GNOME, Sway, Hyprland, XFCE or a bare window manager. Today a desktop that shares
-screens only through graphics memory cannot be captured; the app started with the system may lose its
-tray icon; the screen may turn off during a game; **Change** folder may do nothing.
+The user runs GNOME, Sway, Hyprland, XFCE or a bare window manager. Today the app started with the
+system may lose its tray icon; the screen may turn off during a game; **Change** folder may do nothing.
 
 **Why this priority**: each affects some desktops only, and most have a way around.
 
@@ -198,8 +207,7 @@ KDE and in the other desktops the plan can run there.
 
 **Acceptance Scenarios**:
 
-1. **Given** a desktop that shares screens only through graphics memory, **When** a screen is recorded
-   or streamed, **Then** it works.
+1. Dropped with FR-028.
 2. **Given** the app starts with the system before the panel is ready, **When** the panel appears,
    **Then** the tray icon appears and no window opened.
 3. **Given** a desktop without the usual screen saver service, **When** a preview, recording or live
@@ -211,6 +219,8 @@ KDE and in the other desktops the plan can run there.
 
 ### Edge Cases
 
+- **A screen too tall for a live** (4096 × 2560, for example): reduced and warned of as a wide one;
+  3840 × 2160 is not reduced, upright included.
 - **A window wider than the limit**: as a wide screen. Resized past it during a recording: the size
   chosen at the start stays, with bars, as today.
 - **A saved Native choice on a wide screen**: kept; the video is reduced only while the codec needs it.
@@ -241,13 +251,14 @@ KDE and in the other desktops the plan can run there.
   takes, and never start one with a size it does not take.
 - **FR-002**: A recording or a live whose size the codec does not take MUST be reduced to the largest
   size that fits, in the source's proportions, and MUST NOT be kept from starting nor change codec by
-  itself. A live's picture MUST never be wider than 4096 px, whatever the encoder, as viewers' devices
-  share the limit.
+  itself. A live's picture MUST never have a side longer than 4096 px nor a larger area than 4096 × 2304,
+  whatever the encoder, as viewers' devices share these limits.
 - **FR-002a**: The user MUST be told of it: the Record and Stream panels MUST show a warning (FR-030)
   with the final size, under Codec in Record and under Resolution in Stream, for as long as the choice
   needs the reduction; and a recording or a live started by its key MUST show a notice (FR-030).
 - **FR-003**: The app MUST consider every hardware encoder the system offers, Intel's low-power ones
   and those of a second graphics card included, each checked as today and tagged with its real maker.
+  One whose bitrate cannot be held (FR-007) is left out.
 - **FR-004**: On a PC with two graphics cards, the preview, the capture and the encoding MUST work with
   the screen on either one, with no frame lost for crossing between them. The plan chooses which card
   does what by measuring; on the maintainer's PC the preview and the default encoder stay on the one
@@ -268,7 +279,10 @@ KDE and in the other desktops the plan can run there.
 **Capture cards and color (US2)**
 
 - **FR-011**: On Windows, the device list MUST include devices offered only through the older interface
-  (DirectShow), each device once, with the same modes, states and audio pairing as the others.
+  (DirectShow), each device once, and they MUST play, record and stream, with the states and audio pairing
+  of the others. GStreamer's own path is used; what it does not give (compressed and 10-bit modes, the
+  declared colors, a device added while the app runs) MUST be listed in the measurements. If a check of
+  this path fails, the decision is taken again.
 - **FR-012**: A device that reports a range of sizes MUST offer the standard sizes inside it, plus the
   range's largest.
 - **FR-013**: Beside **Color range**, a **Color standard** setting MUST offer **Auto** (default: today's
@@ -301,7 +315,8 @@ KDE and in the other desktops the plan can run there.
   MUST show **CGNAT** in amber (FR-030) with **Copy** on, since a VPN gives the same sign and the link
   may still work. A lookup that fails changes nothing.
 - **FR-022**: During a live with UPnP on, an IPv6 link whose opening no router confirmed MUST show the
-  amber **No UPnP** tag (FR-030). This replaces "else no tag" in direct link FR-015.
+  amber **No UPnP** tag (FR-030), unless the router says its firewall is off: nothing needs opening then,
+  and no tag shows. This replaces "else no tag" in direct link FR-015.
 
 **Sound (US5)**
 
@@ -316,14 +331,12 @@ KDE and in the other desktops the plan can run there.
 - **FR-026**: On a Linux whose sound does not go through PipeWire, the audio choice MUST say that
   PipeWire is required (FR-030) instead of an empty list; video, recording and the live go on without
   sound.
-- **FR-027**: On Linux, when an output keeps reporting gaps, the preview's sound MUST move to twice the
-  buffer (256 instead of 128, about 3 ms more) until the output is next opened. The plan first
-  reproduces such gaps; if it cannot, this requirement is dropped.
+- **FR-027**: Dropped (2026-12-27): no gaps at any normal load ([research.md](research.md) R9).
 
 **Linux desktops (US6)**
 
-- **FR-028**: Screen sharing that offers only graphics memory MUST work, and the kind used today keeps
-  working.
+- **FR-028**: Dropped (2026-12-27): every desktop checked also offers shared memory
+  ([research.md](research.md) R10).
 - **FR-029**: On Linux, also:
   - an app started with the system MUST wait up to 10 s for the panel before opening its window
     instead, and MUST show its tray icon whenever a panel appears later;
@@ -385,7 +398,7 @@ KDE and in the other desktops the plan can run there.
 - **SC-004**: 50 of 50 recordings of a screen started on a loaded PC have the picture in their first
   frame, and the test the roadmap names passes 50 of 50 runs under load.
 - **SC-005**: A device offered only through the older Windows interface, and one that reports a size
-  range, go from the list to a picture with no setting changed.
+  range, go from the list to a picture with no setting changed; the first also records and streams.
 - **SC-006**: With the right color standard chosen, a color bar signal is within 3 levels of 255 of its
   true values in the preview, a screenshot, a recording and a live.
 - **SC-007**: On a simulated connection with delays varying up to 500 ms and enough speed, a live of
@@ -404,8 +417,8 @@ KDE and in the other desktops the plan can run there.
 
 - Hardware at hand: the Windows PC has NVIDIA and AMD graphics, each with a screen, which covers two
   graphics cards and AMD's encoder. There is no Intel graphics, laptop, ultrawide screen, second
-  capture card or second router: those are simulated and listed per FR-032. Whether a monitor does HDR
-  is asked in the plan.
+  capture card or second router: those are simulated and listed per FR-032. The ARZOPA monitor, on the
+  AMD card, does HDR.
 - The capture card stays on the Windows PC; the Linux PC uses the webcam and virtual devices.
 - Other desktops are tried on the Linux PC only if they can be added without changing its KDE, with the
   maintainer's go.

@@ -1,6 +1,6 @@
 # Implementation Plan: Compatibility
 
-**Branch**: `feat/20261227-105904-compatibility` | **Date**: 2026-12-27 | **Spec**: [spec.md](spec.md) | **Status**: Waiting for approval
+**Branch**: `feat/20261227-105904-compatibility` | **Date**: 2026-12-27 | **Spec**: [spec.md](spec.md) | **Status**: Approved (2026-12-27)
 
 **Input**: Feature specification from `specs/20261227-105904-compatibility/spec.md`
 
@@ -11,11 +11,9 @@ diagnosis cited from memory were opened: 14 claims were wrong, and three require
 (below). The black first frame has its cause: the capture and the pipeline use two Direct3D devices. Decisions and
 sources: [research.md](research.md); records: [data-model.md](data-model.md); rules: [contracts/](contracts/).
 
-## Questions for the maintainer
+## Answers of the maintainer (2026-12-27; in the spec)
 
-The plan assumes the first answer of each; the spec changes only once they are given.
-
-| # | Requirement | Finding | Assumed |
+| # | Requirement | Finding | Decided |
 |---|---|---|---|
 | 1 | FR-011, older interface | GStreamer already lists and opens those devices; the app shows one today | prove it, list its limits, no source of our own |
 | 2 | FR-028, graphics memory only | no desktop does it | drop |
@@ -42,7 +40,7 @@ routers, session bus and registry
 
 **Constraints**: nothing waits in the preview's frame path; the sound gains at most 0.3 ms
 
-**Scale/Scope**: 32 requirements over every crate; one new setting, two warnings, no new screen
+**Scale/Scope**: 31 requirements over every crate; one new setting, two warnings, no new screen
 
 ## Constitution Check
 
@@ -145,7 +143,7 @@ after 6. Texts come with their step.
 | Risk | Answer |
 |---|---|
 | A real screen shows no black frame, so step 1 fixes only a hidden fault | The fix stays: it also removes older pictures shown late; the count goes to the measurements. |
-| Capturing on the encoder's card loses frames for a screen of the other | Measured in step 4 before anything builds on it; else the screen's card. |
+| Capturing on the encoder's card loses frames for a screen of the other | Measured after step 5, in one foreground session with HDR: the card is chosen in one place, and HDR works on either. If it loses frames, the screen's card. |
 | `videoconvert` restarts the encoder on a new color | Tested first in step 7; else the change waits for the next recording, and the spec says so. |
 | All threads busy delay the preview | At most 4 there; SC-003 decides. |
 | Quieter surround is taken for a fault | Told here and in the pull request. |
