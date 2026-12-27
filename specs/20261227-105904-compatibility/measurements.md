@@ -67,7 +67,8 @@ Full noise at 1080p60 for 6 Mb/s: `lcvbr` 12.7 Mb/s, `vbr` and `cbr` 22.5.
 
 `wide_screens_are_made_in_*`: 5120 × 1440 and 7680 × 2160, 15 frames, 5 times each from system and from D3D12
 memory, the recording's settings, and in H.264 the live's too; the size and the frames of the file and of its plain
-copy. 180 of 180 on the maintainer's Windows PC.
+copy. 180 of 180 on the maintainer's Windows PC (the table); 30 of 30 on the Linux PC, from system memory (`nvh264enc`,
+`nvh265enc`; no AV1 there).
 
 | Format | Encoders | Made |
 |---|---|---|

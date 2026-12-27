@@ -5,16 +5,22 @@ import { Rows, Row } from "panel-rows.slint";
 import { FocusRing } from "focus-ring.slint";
 
 // A Quality row (FR-023): its name, a muted line under it when given, and its controls on the
-// right (the children), the soft accent gradient while the pointer is over it.
+// right (the children), the soft accent gradient while the pointer is over it. A warning shows in an
+// amber card under them (compatibility FR-002a), shaped as the Stream panel's card for a closed port.
 export component QualityRow inherits Row {
     in property <string> text;
     in property <string> line;
+    in property <string> warning;
 
-    height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
+    property <length> controls-height: max(Rows.height, labels.preferred-height + 2 * Theme.gap-m);
+
+    height: self.controls-height + (root.warning != "" ? card.height + Theme.gap-m : 0px);
     hovered: area.has-hover;
 
     area := TouchArea {
         HorizontalLayout {
+            y: 0;
+            height: root.controls-height;
             padding-left: Rows.pad;
             padding-right: Rows.pad;
             spacing: Theme.gap-m;
@@ -45,6 +51,36 @@ export component QualityRow inherits Row {
                 horizontal-stretch: 0;
 
                 @children
+            }
+        }
+
+        card := Rectangle {
+            visible: root.warning != "";
+            x: Rows.pad;
+            y: root.controls-height;
+            width: parent.width - 2 * Rows.pad;
+            height: max(44px, card-text.preferred-height + 2 * 6px);
+            border-radius: Theme.radius-s;
+            background: Theme.c.notice-warn;
+
+            Image {
+                x: 14px;
+                width: 18px;
+                height: 18px;
+                source: @image-url("../assets/icons/alert_triangle.svg");
+                colorize: Theme.c.warn;
+                accessible-role: none;
+            }
+
+            card-text := Text {
+                x: 14px + 18px + Theme.gap-m;
+                width: parent.width - self.x - 14px;
+                height: parent.height;
+                text: root.warning;
+                color: Theme.c.text;
+                font-size: Theme.text-m;
+                wrap: word-wrap;
+                vertical-alignment: center;
             }
         }
     }

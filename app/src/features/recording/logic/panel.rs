@@ -93,6 +93,21 @@ impl Panel {
         self.quality = None;
     }
 
+    /// The smaller size Quality warns of; None also when it does not show.
+    pub fn warned(&self) -> Option<Reduced> {
+        self.quality.as_ref()?.reduced
+    }
+
+    /// Quality warns of `reduced`, for the starts' tests.
+    #[cfg(test)]
+    pub fn warns(&mut self, reduced: Reduced) {
+        let rows = self.quality_rows(&Listed::default(), &Settings::default(), &Facts::default(), &[]);
+        self.quality = Some(QualityRows {
+            reduced: Some(reduced),
+            ..rows
+        });
+    }
+
     /// Shows `part` again when it changed: the Devices rows at once, the Audio list and Quality once
     /// the executor listed what they need.
     pub fn show(&mut self, part: Part, settings: &Settings, facts: &Facts) -> Outs {

@@ -602,6 +602,7 @@ export component StreamPanel inherits PanelShell {
                 // ones; the live never scales up.
                 if Stream.quality-resolutions.length > 0: QualityRow {
                     text: @tr("Resolution");
+                    warning: Stream.quality-warning;
 
                     VerticalLayout {
                         alignment: center;

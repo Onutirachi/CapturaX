@@ -1066,6 +1066,8 @@ pub struct Live {
     /// The last Go live did not come from the panel: its warning was not seen, a notice tells of a
     /// reduced size.
     unseen: bool,
+    /// The smaller size the panel warned of when its **Go live** was pressed.
+    warned: Option<Reduced>,
     /// The reduced size to tell once the live runs.
     reduced: Option<Reduced>,
     /// The Stream panel.
@@ -1224,8 +1226,9 @@ impl Live {
             return Vec::new();
         };
         let (video, lower) = (source.video, source.lower);
-        // An Apply comes from the panel.
-        self.reduced = reduced(&video, lower, &encoder).filter(|_| self.unseen && self.machine.is_starting());
+        // An Apply comes from the panel, whose warning may be out of date (a window that grew, a recording that ended).
+        let starting = self.machine.is_starting();
+        self.reduced = reduced(&video, lower, &encoder).filter(|made| starting && self.warned != Some(*made));
         let mut applied = source.choices.clone();
         // What really runs: the server's password.
         applied.live.password.clone_from(&self.password);
@@ -1552,6 +1555,7 @@ impl Live {
         if self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Live) {
             self.skipping = self.skip_once.take().filter(|_| retry);
             self.unseen = retry || from != GoFrom::Panel;
+            self.warned = self.panel.warned().filter(|_| !self.unseen);
         }
         self.go(from, found, ctx)
     }
@@ -4190,7 +4194,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reduced_live_is_told_once_it_runs_unless_the_panel_started_it() {
+    fn a_reduced_live_is_told_once_it_runs_unless_the_panel_warned_of_it() {
         let settings = screen_settings(None);
         let mut facts = two_encoders();
         if let Some(hold) = &mut facts.screen_source.live {
@@ -4202,13 +4206,21 @@ mod tests {
                 _ => None,
             })
         };
-        for (ask, want) in [
-            (Event::GoAsked(GoFrom::Hotkey), Some((4096, 1152))),
-            (Event::GoAsked(GoFrom::Popover), Some((4096, 1152))),
-            (Event::RetryAsked, Some((4096, 1152))),
-            (Event::GoAsked(GoFrom::Panel), None),
+        let size = (4096, 1152);
+        for (ask, warned, want) in [
+            (Event::GoAsked(GoFrom::Hotkey), Some(size), Some(size)),
+            (Event::GoAsked(GoFrom::Popover), Some(size), Some(size)),
+            (Event::RetryAsked, Some(size), Some(size)),
+            (Event::GoAsked(GoFrom::Panel), Some(size), None),
+            // Its warning was out of date, or there was none.
+            (Event::GoAsked(GoFrom::Panel), Some((4096, 1714)), Some(size)),
+            (Event::GoAsked(GoFrom::Panel), None, Some(size)),
         ] {
             let mut live = Live::default();
+            if let Some(size) = warned {
+                let codec = record::encoders::Codec::H264;
+                live.panel.warns(Reduced { size, codec });
+            }
             asked_and_built(&mut live, ask, &facts);
             let outs = on_facts(&mut live, served(), None, &settings, &facts);
             assert!(live.machine().is_live());

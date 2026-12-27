@@ -86,6 +86,21 @@ impl Panel {
         self.quality = None;
     }
 
+    /// The smaller size Quality warns of; None also when it does not show.
+    pub fn warned(&self) -> Option<Reduced> {
+        self.quality.as_ref()?.reduced
+    }
+
+    /// Quality warns of `reduced`, for the starts' tests.
+    #[cfg(test)]
+    pub fn warns(&mut self, reduced: Reduced) {
+        let rows = quality_rows(QualitySource::None, &Live::default(), None);
+        self.quality = Some(QualityRows {
+            reduced: Some(reduced),
+            ..rows
+        });
+    }
+
     /// Shows `part` again when it changed: the Devices rows at once, the Audio list and Quality
     /// once the executor listed what they need. The first time the preview plays an input with its
     /// device, that input joins the Audio list (US1 #1).

@@ -1258,6 +1258,8 @@ pub struct Recording {
     /// The last start came from the key or a notice's **Try again**: the panel's warning was not
     /// seen, a notice tells of a reduced size.
     unseen: bool,
+    /// The smaller size the panel warned of when its **Start** was pressed.
+    warned: Option<Reduced>,
     /// The reduced size to tell once it records.
     reduced: Option<Reduced>,
     /// The Start under way, waiting for its measures: the source and the settings in effect.
@@ -1471,7 +1473,9 @@ impl Recording {
         if let Err(refusal) = &plan {
             log::info!("recording: start refused: {refusal:?}");
         }
-        self.reduced = plan.as_ref().ok().and_then(reduced).filter(|_| self.unseen);
+        // The panel's warning may be out of date (a window that grew, a live that ended).
+        let made = plan.as_ref().ok().and_then(reduced);
+        self.reduced = made.filter(|made| self.warned != Some(*made));
         let steps = self.machine.handle(Event::Start(plan), ctx.now);
         self.steps(steps, ctx)
     }
@@ -1507,6 +1511,7 @@ impl Recording {
     fn start_asked(&mut self, retry: bool, unseen: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         if self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Recording) {
             self.unseen = unseen;
+            self.warned = self.panel.warned().filter(|_| !unseen);
             if !retry {
                 self.skip_once = None;
             }
@@ -3419,7 +3424,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reduced_recording_is_told_once_it_records_unless_the_panel_started_it() {
+    fn a_reduced_recording_is_told_once_it_records_unless_the_panel_warned_of_it() {
         let at = Instant::now();
         let mut wide = screen("Wide", 0, 0);
         (wide.width, wide.height) = (5120, 1440);
@@ -3436,12 +3441,22 @@ mod tests {
             size: (4096, 1152),
             codec: Codec::H264,
         };
-        for (ask, told) in [
-            (Event::KeyPressed, Some(want)),
-            (Event::RetryAsked, Some(want)),
-            (Event::StartAsked, None),
+        let old = Reduced {
+            size: (4096, 1714),
+            ..want
+        };
+        for (ask, warned, told) in [
+            (Event::KeyPressed, Some(want), Some(want)),
+            (Event::RetryAsked, Some(want), Some(want)),
+            (Event::StartAsked, Some(want), None),
+            // Its warning was out of date, or there was none.
+            (Event::StartAsked, Some(old), Some(want)),
+            (Event::StartAsked, None, Some(want)),
         ] {
             let mut recording = Recording::default();
+            if let Some(warned) = warned {
+                recording.panel.warns(warned);
+            }
             on(&mut recording, Event::Encoders(table()), at);
             // The screen opens first: the start comes back by another event.
             on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());

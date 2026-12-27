@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T010 are done (phases 2 and 3 complete).
+Implementation approved and started: T001 to T013 are done (phases 2 and 3 complete, phase 4 but T014).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T010: Windows 1667, Linux 1643.
+numbers never drop. After T013: Windows 1676, Linux 1652.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -20,11 +20,11 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-- T007: `Encoder` owns its name; built with `Encoder::new`.
-- T008, T009: candidates from the registry (`Name::parse`, `candidates`), each with `card`, `limit` and `low_power`;
-  `platform::card_vendor` tells a Linux card's maker. On this PC the table is as before.
-- T010: a live's peaks within 1.5 times the bitrate over any 1 s, on every encoder of both PCs:
-  [measurements.md](measurements.md). Script: `scratch/k-noise.sh <log>`.
+- T011: `record::fit::fit`, the one place that reduces a size.
+- T012: `plan` of the recording and of the live make the fitted size (`Reduced::of` in `app/src/panels/quality.rs`),
+  scaled in the pipeline; the automatic bitrate is the made size's.
+- T013: the amber card in both Quality lists (`QualityRow`'s `warning`), and the notice once it runs.
+- Found by SC-001's test: AV1 from 3840 × 2160 up never recorded. Fixed (`no_guessed_tier`, research R2).
 
 ## Decisions
 
@@ -39,17 +39,19 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 - VA's bitrate was taken for the peak and is the target: its files were 1.5 times too big. Fixed, but neither VA nor
   QSV can be tried here (FR-032).
 
+- Taken by the agent in T012, open to correction: the notice also comes for a start by a notice's **Try again** and by
+  the toolbar's **Go live**, where the panel's warning is not seen either (FR-002a).
+- Maintainer, from the mockups: the warning is an amber card (approved on `mockups/compatibility-card.html`); **Color
+  standard** is a second group in the Color range menu (2A), a row under Color range in Record. That menu goes away
+  in the UI review (roadmap #17).
+
 ## Open questions
 
-From T003's mockup; T013 and T030 wait for the answers:
-
-1. Size warning: **1A** an amber line under the row's name (recommended) or 1B an amber card across the row.
-2. **Color standard** in the toolbar: **2A** a second group in the Color range menu (recommended) or 2B a menu of its
-   own (the bar then needs 1440 px instead of 1154 to show names). In Record it is a row under Color range either way.
+None.
 
 ## Next step
 
-T011 (`fit` in `crates/record/src/fit.rs`), T012, then T013, which waits for open question 1 (T030 for question 2).
+T014 (overload: frames lost at the encoder, told once), then phase 5 (T015 on).
 Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

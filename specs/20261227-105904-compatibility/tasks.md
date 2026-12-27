@@ -76,11 +76,11 @@ Never stage `scratch/`.
   for both sides, rounded down to even; `live` adds at most 4096 px on the longest side and the area of 4096 × 2304. Table
   test: 5120 × 1440 and 7680 × 2160 → 4096 × 1152 in H.264, unchanged in a codec that takes them; for a live, 4096 ×
   2560 reduced, 3840 × 2160 kept, upright too
-- [ ] T012 [US1] Recording and live encode the fitted size: applied after the Resolution choice and again at Start with
+- [x] T012 [US1] Recording and live encode the fitted size: applied after the Resolution choice and again at Start with
   the source's size then, in `app/src/features/recording/logic.rs` and `app/src/features/live/logic.rs`. A window that
   grows later keeps the size chosen at the start, with bars. A saved Native choice is not changed. Log line: from and
   to. Pipeline test of SC-001 in `crates/record/tests/pipeline.rs`
-- [ ] T013 [US1] The warning, as chosen in T003, for as long as `fit` changes the size: under Codec in
+- [x] T013 [US1] The warning, as chosen in T003, for as long as `fit` changes the size: under Codec in
   `app/ui/components/record-panel.slint` with `app/src/features/recording/logic/panel.rs`, under Resolution in
   `app/ui/components/stream-panel.slint` with `app/src/features/live/logic/panel.rs`; and the notice when started by the
   key, in `app/src/features/notices/logic.rs`. The size shown is the size made: one test compares both
