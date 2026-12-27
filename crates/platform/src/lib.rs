@@ -63,6 +63,23 @@ pub fn card_vendor(node: &Path) -> Option<u32> {
 }
 pub use gpu::{PerformanceGuard, gpu_performance};
 
+/// A graphics card of the PC (compatibility FR-004).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicsCard {
+    /// Windows' identifier of the card until the next start, as `adapter-luid` gives it.
+    pub luid: i64,
+    /// The maker's PCI vendor id.
+    pub vendor: u32,
+    pub name: String,
+}
+
+/// The PC's graphics cards, the default one first, without Windows' software renderer. Windows
+/// only: empty on Linux, where an encoder tells its render node. It asks the drivers, so not on
+/// the main loop.
+pub fn cards() -> Vec<GraphicsCard> {
+    os::cards()
+}
+
 mod notify;
 pub use notify::{Notice, NoticeIcon, init_notifications, notify};
 

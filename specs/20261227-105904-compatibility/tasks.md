@@ -96,7 +96,7 @@ Never stage `scratch/`.
 **Goal**: the picture is right and no frame is lost with a screen on either card, HDR included (FR-004 to FR-006, FR-010).
 **Independent test**: 60 s of a 1080p60 screen of each card with each card's encoder lose 0 frames (SC-002).
 
-- [ ] T015 [US1] `cards()` in the new `crates/platform/src/windows/cards.rs`: LUID, maker and name; every card is logged
+- [x] T015 [US1] `cards()` in the new `crates/platform/src/windows/cards.rs`: LUID, maker and name; every card is logged
   at start; `app/src/render/gpu.rs` logs the preview's
 - [ ] T016 [US1] The capture takes a card (LUID, or none for the default) in
   `crates/platform/src/windows/gpu_capture.rs`; `app/src/services/screens.rs` and

@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T014 are done (phases 2 to 4 complete).
+Implementation approved and started: T001 to T015 are done (phases 2 to 4 complete, phase 5 started).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T014: Windows 1683, Linux 1659.
+numbers never drop. After T015: Windows 1686, Linux 1659.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -26,6 +26,10 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 - T013: the amber card in both Quality lists (`QualityRow`'s `warning`), and the notice once it runs.
 - T014: `record::overload` (the window) and `RecordEvent::Overloaded`; the notice, and the total in the log at the end.
 - Found by SC-001's test: AV1 from 3840 × 2160 up never recorded. Fixed (`no_guessed_tier`, research R2).
+- T015: `platform::cards()` (LUID, maker, name; empty on Linux). The log at start lists every card, on a thread of its
+  own; the preview's line names its card (`presentation: on graphics card …`), without the LUID, which wgpu gives only
+  through a Windows call (constitution IV). On this PC: the RTX 5070 Ti first, then the AMD Radeon. The log lines
+  themselves were not seen in a running app: look at them in T021's session.
 
 ## Decisions
 
@@ -54,7 +58,7 @@ None.
 
 ## Next step
 
-Phase 5: T015 (`cards()`: every graphics card with its LUID, maker and name, in the log), then T016 on.
+Phase 5: T016 (the capture on the encoder's card, chosen in one place), then T017 on.
 Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

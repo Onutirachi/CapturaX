@@ -2,6 +2,11 @@
 
 use std::path::Path;
 
+/// An encoder tells its render node itself.
+pub(crate) fn cards() -> Vec<crate::GraphicsCard> {
+    Vec::new()
+}
+
 /// The PCI vendor id the kernel gives for a render node's card.
 pub(crate) fn card_vendor(node: &Path) -> Option<u32> {
     let file = Path::new("/sys/class/drm")

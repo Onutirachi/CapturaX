@@ -307,6 +307,12 @@ impl Gpu {
             log_image_count(&adapter, &surface, config.desired_maximum_frame_latency);
         }
         let info = adapter.get_info();
+        // The preview's card, named as in the list of cards logged at start (compatibility FR-004).
+        log::info!(
+            "presentation: on graphics card {} (maker {:#06x})",
+            info.name,
+            info.vendor
+        );
         let gpu = Self::with_device(surface, device, queue, config, backend, info.name, mode);
         log::info!("presentation: {}", gpu.header());
         Ok(Self {

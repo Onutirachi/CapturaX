@@ -25,6 +25,8 @@ pub(crate) mod audio;
 pub mod autostart;
 pub(crate) mod camera;
 pub(crate) mod capture;
+mod cards;
+pub(crate) use cards::cards;
 mod dpi_rect;
 pub(crate) mod files;
 pub(crate) mod gpu_capture;

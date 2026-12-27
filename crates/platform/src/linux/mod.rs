@@ -18,7 +18,7 @@ pub(crate) mod camera;
 pub(crate) mod capture;
 mod cards;
 pub(crate) use capture::thumbnails;
-pub(crate) use cards::card_vendor;
+pub(crate) use cards::{card_vendor, cards};
 mod desktop_entry;
 pub(crate) mod files;
 pub(crate) mod hotkeys;
