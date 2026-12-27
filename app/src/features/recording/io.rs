@@ -163,7 +163,9 @@ impl Io {
             }
             Command::Probe(preferred) => {
                 let proxy = shared.proxy.clone();
-                record::encoders::probe_encoders(preferred, platform::card_vendor, move |validated| {
+                record::encoders::probe_encoders(preferred, platform::card_vendor, move |mut validated| {
+                    let cards: Vec<_> = platform::cards().iter().map(|card| (card.vendor, card.luid)).collect();
+                    record::encoders::tell_cards(&mut validated, &cards);
                     let _ = proxy.send_event(Msg::Recording(Event::Encoders(validated)));
                 });
             }

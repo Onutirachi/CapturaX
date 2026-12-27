@@ -2,7 +2,8 @@
 
 use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, IDXGIFactory1,
+    CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, IDXGIAdapter,
+    IDXGIFactory1, IDXGIFactory4,
 };
 
 use crate::GraphicsCard;
@@ -33,6 +34,16 @@ pub(crate) fn cards() -> Vec<GraphicsCard> {
     cards
 }
 
+/// The adapter of the card `luid`; an error when it is not there (any more).
+pub(super) fn adapter(luid: i64) -> windows::core::Result<IDXGIAdapter> {
+    let luid = LUID {
+        LowPart: luid as u32,
+        HighPart: (luid >> 32) as i32,
+    };
+    // SAFETY: no arguments; then a lookup by value on a live factory.
+    unsafe { CreateDXGIFactory1::<IDXGIFactory4>()?.EnumAdapterByLuid(luid) }
+}
+
 /// The card of a description; none for Windows' own software renderer.
 fn card(desc: &DXGI_ADAPTER_DESC1) -> Option<GraphicsCard> {
     if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
@@ -48,7 +59,7 @@ fn card(desc: &DXGI_ADAPTER_DESC1) -> Option<GraphicsCard> {
 }
 
 /// The LUID as one number, the way GStreamer's `adapter-luid` gives it.
-fn luid(luid: LUID) -> i64 {
+pub(super) fn luid(luid: LUID) -> i64 {
     (i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart)
 }
 

@@ -1,7 +1,9 @@
 //! The screen hub (direct link research R12, data-model.md "Screen hub"): one screen or window
 //! capture session per monitor path or window handle, shared by the recording and the live. The
 //! session runs at the size and rate of the consumer that opened it; another consumer gets that
-//! size as its source and scales in its own pipeline. It closes when its last consumer leaves.
+//! size as its source and scales in its own pipeline. It captures on the graphics card of that first
+//! consumer's encoder, also when it opens again (compatibility FR-004, research R3). It closes when
+//! its last consumer leaves.
 //!
 //! The hub also watches what every consumer needs to know: a window is checked every
 //! [`WINDOW_POLL`] (minimized, restored, gone), and a screen whose session was lost is missing
@@ -108,6 +110,11 @@ pub fn feed_depth(consumer: Consumer, fps: u32) -> u32 {
     }
 }
 
+/// A graphics card in the log.
+fn card_name(card: Option<i64>) -> String {
+    card.map_or("the default card".to_owned(), |luid| format!("card {luid:#x}"))
+}
+
 /// What opens, closes and taps sessions, and reads the system's windows and screens.
 pub trait Backend {
     type Session;
@@ -116,8 +123,9 @@ pub trait Backend {
     type OnBuffer: Clone;
     /// A new session number, unique among every session of the app.
     fn number(&mut self) -> u64;
-    /// Opens `source` handing frames over at `size`; its events and frames carry `number`.
-    fn open(&mut self, source: &Source, size: Size, number: u64) -> Self::Session;
+    /// Opens `source` on the graphics card `card` (none: the default one) handing frames over at
+    /// `size`; its events and frames carry `number`.
+    fn open(&mut self, source: &Source, size: Size, card: Option<i64>, number: u64) -> Self::Session;
     fn close(&mut self, session: Self::Session);
     /// `depth` is a feed tap's ([`feed_depth`]); the view has its own.
     fn tap(&mut self, session: &Self::Session, depth: u32, on_buffer: Self::OnBuffer) -> Self::Tap;
@@ -132,8 +140,8 @@ pub trait Backend {
         let _ = source;
         false
     }
-    /// Opens `source` another way after the usual way failed to start; `None` when there is no
-    /// other way.
+    /// Opens `source` another way after the usual way failed to start, on the screen's own card;
+    /// `None` when there is no other way.
     fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<Self::Session> {
         let _ = (source, size, number);
         None
@@ -208,6 +216,8 @@ struct TapEntry<B: Backend> {
 struct Entry<B: Backend> {
     source: Source,
     size: Size,
+    /// The graphics card it is captured on: the encoder's of the consumer that opened it.
+    card: Option<i64>,
     number: u64,
     session: Option<B::Session>,
     consumers: BTreeSet<Consumer>,
@@ -251,8 +261,8 @@ impl<B: Backend> Entry<B> {
         let session = match self.fallback {
             true => backend
                 .open_fallback(&self.source, self.size, number)
-                .unwrap_or_else(|| backend.open(&self.source, self.size, number)),
-            false => backend.open(&self.source, self.size, number),
+                .unwrap_or_else(|| backend.open(&self.source, self.size, self.card, number)),
+            false => backend.open(&self.source, self.size, self.card, number),
         };
         self.install(backend, session, number);
         number
@@ -292,16 +302,32 @@ impl<B: Backend> Hub<B> {
         }
     }
 
-    /// Adds `consumer` to the source's session, opening one at `size` if it has none. A joining
-    /// consumer gets the session's size (its source: nothing above it, research R12); a window
+    /// Adds `consumer` to the source's session, opening one at `size` on `card` if it has none. A
+    /// joining consumer gets the session's size (its source: nothing above it, research R12) and its
+    /// card (its own pipeline copies when its encoder is on another); a window
     /// joined with another title bar choice is logged and the session's kept.
-    pub fn acquire(&mut self, source: &Source, size: Size, consumer: Consumer, now: Instant) -> Acquired {
+    pub fn acquire(
+        &mut self,
+        source: &Source,
+        size: Size,
+        card: Option<i64>,
+        consumer: Consumer,
+        now: Instant,
+    ) -> Acquired {
         let key = source.key();
         if let Some(entry) = self.open.get_mut(&key) {
             if entry.source != *source && matches!(source, Source::Window { .. }) {
                 log::warn!(
                     "screens: {consumer:?} asked {source:?}, open as {:?}: kept",
                     entry.source
+                );
+            }
+            if entry.card != card {
+                log::info!(
+                    "screens: {consumer:?} encodes on {}, session {} stays on {}",
+                    card_name(card),
+                    entry.number,
+                    card_name(entry.card)
                 );
             }
             entry.consumers.insert(consumer);
@@ -323,18 +349,20 @@ impl<B: Backend> Hub<B> {
             Source::Window { handle, .. } => self.read_window(*handle),
             Source::Monitor { .. } => WindowState::Normal,
         };
-        let session = self.backend.open(source, size, number);
+        let session = self.backend.open(source, size, card, number);
         log::info!(
-            "screens: {consumer:?} opened {source:?} at {}x{}@{} as session {number}",
+            "screens: {consumer:?} opened {source:?} at {}x{}@{} on {} as session {number}",
             size.width,
             size.height,
-            size.fps
+            size.fps,
+            card_name(card)
         );
         self.open.insert(
             key,
             Entry {
                 source: source.clone(),
                 size,
+                card,
                 number,
                 session: Some(session),
                 consumers: BTreeSet::from([consumer]),
@@ -652,6 +680,8 @@ mod tests {
         monitors: HashMap<String, u64>,
         /// The backend has another way to open a screen.
         fallback: bool,
+        /// The card each session was opened on, in the order of the log's.
+        cards: Vec<Option<i64>>,
     }
 
     type Shared = Rc<RefCell<World>>;
@@ -680,7 +710,8 @@ mod tests {
             world.numbers += 1;
             world.numbers
         }
-        fn open(&mut self, source: &Source, size: Size, number: u64) -> u64 {
+        fn open(&mut self, source: &Source, size: Size, card: Option<i64>, number: u64) -> u64 {
+            self.0.borrow_mut().cards.push(card);
             self.0.borrow_mut().log.push(Call::Open {
                 source: source.clone(),
                 size,
@@ -773,7 +804,7 @@ mod tests {
         let (mut hub, world) = hub();
         let now = Instant::now();
         assert_eq!(
-            hub.acquire(&screen(5), P1080, Recording, now),
+            hub.acquire(&screen(5), P1080, None, Recording, now),
             Acquired::Opened { number: 1 }
         );
         assert_eq!(
@@ -785,7 +816,7 @@ mod tests {
             }]
         );
         // The live joins: the session's size is its source, not the one it asked.
-        let got = hub.acquire(&screen(5), P720, Live, now);
+        let got = hub.acquire(&screen(5), P720, None, Live, now);
         let Acquired::Joined { number: 1, size, seen } = got else {
             panic!("{got:?}");
         };
@@ -800,7 +831,7 @@ mod tests {
         assert_eq!(take(&world), [Call::Close(1)]);
         assert_eq!(hub.number(&screen_key()), None);
         // Opened again later by the live alone: at the live's size, with a new number.
-        assert_eq!(hub.acquire(&screen(5), P720, Live, now).number(), 2);
+        assert_eq!(hub.acquire(&screen(5), P720, None, Live, now).number(), 2);
         assert_eq!(hub.size(&screen_key()), Some(P720));
     }
 
@@ -808,9 +839,9 @@ mod tests {
     fn each_consumer_has_its_own_taps() {
         let (mut hub, world) = hub();
         let now = Instant::now();
-        hub.acquire(&screen(5), P1080, Recording, now);
+        hub.acquire(&screen(5), P1080, None, Recording, now);
         assert!(!hub.tap(&screen_key(), Live, Slot::Feed, 2), "not held by the live");
-        hub.acquire(&screen(5), P720, Live, now);
+        hub.acquire(&screen(5), P720, None, Live, now);
         take(&world);
         assert!(hub.tap(&screen_key(), Recording, Slot::Feed, 1));
         assert!(hub.tap(&screen_key(), Live, Slot::Feed, 2));
@@ -833,7 +864,7 @@ mod tests {
     fn a_joining_consumer_gets_what_the_session_reported() {
         let (mut hub, _world) = hub();
         let now = Instant::now();
-        hub.acquire(&screen(5), P1080, Recording, now);
+        hub.acquire(&screen(5), P1080, None, Recording, now);
         let own = Size {
             width: 2560,
             height: 1440,
@@ -843,7 +874,7 @@ mod tests {
         assert_eq!(hub.first_frame(1), None);
         assert_eq!(hub.playing(9, own), None);
         assert_eq!(hub.key_of(1), Some(&screen_key()));
-        let got = hub.acquire(&screen(5), P720, Live, now);
+        let got = hub.acquire(&screen(5), P720, None, Live, now);
         assert_eq!(
             got,
             Acquired::Joined {
@@ -864,9 +895,9 @@ mod tests {
         let (mut hub, world) = hub();
         let now = Instant::now();
         set_window(&world, Some(Os::Normal));
-        hub.acquire(&window(false), P1080, Recording, now);
+        hub.acquire(&window(false), P1080, None, Recording, now);
         assert!(matches!(
-            hub.acquire(&window(true), P720, Live, now),
+            hub.acquire(&window(true), P720, None, Live, now),
             Acquired::Joined { number: 1, .. }
         ));
         assert_eq!(
@@ -884,10 +915,10 @@ mod tests {
         let (mut hub, world) = hub();
         let now = Instant::now();
         set_window(&world, Some(Os::Minimized));
-        hub.acquire(&window(false), P1080, Recording, now);
+        hub.acquire(&window(false), P1080, None, Recording, now);
         // Minimized at the start: the consumer knows from the start, no change.
         assert_eq!(hub.seen(&Key::Window(77)).unwrap().window, WindowState::Minimized);
-        let got = hub.acquire(&window(false), P1080, Live, now);
+        let got = hub.acquire(&window(false), P1080, None, Live, now);
         assert!(matches!(got, Acquired::Joined { seen, .. } if seen.window == WindowState::Minimized));
         assert_eq!(hub.wake(), Some(now + WINDOW_POLL));
         // Not due yet.
@@ -935,7 +966,7 @@ mod tests {
         let (mut hub, world) = hub();
         let now = Instant::now();
         set_window(&world, Some(Os::Normal));
-        hub.acquire(&window(true), P1080, Live, now);
+        hub.acquire(&window(true), P1080, None, Live, now);
         set_window(&world, None);
         let change = hub.lost(1, now).unwrap();
         assert_eq!((change.what, change.consumers), (What::Gone, vec![Live]));
@@ -948,7 +979,7 @@ mod tests {
         let (mut hub, world) = hub();
         let now = Instant::now();
         set_window(&world, Some(Os::Normal));
-        hub.acquire(&window(true), P1080, Recording, now);
+        hub.acquire(&window(true), P1080, None, Recording, now);
         hub.tap(&Key::Window(77), Recording, Slot::Feed, 1);
         hub.first_frame(1);
         take(&world);
@@ -994,8 +1025,8 @@ mod tests {
     fn a_missing_screen_reopens_by_path_with_its_taps() {
         let (mut hub, world) = hub();
         let now = Instant::now();
-        hub.acquire(&screen(5), P1080, Recording, now);
-        hub.acquire(&screen(5), P720, Live, now);
+        hub.acquire(&screen(5), P1080, None, Recording, now);
+        hub.acquire(&screen(5), P720, None, Live, now);
         hub.tap(&screen_key(), Recording, Slot::Feed, 1);
         hub.tap(&screen_key(), Live, Slot::Feed, 2);
         hub.playing(1, P1080);
@@ -1057,7 +1088,7 @@ mod tests {
         let (mut hub, world) = hub();
         world.borrow_mut().fallback = true;
         let now = Instant::now();
-        hub.acquire(&screen(5), P1080, Recording, now);
+        hub.acquire(&screen(5), P1080, None, Recording, now);
         hub.tap(&screen_key(), Recording, Slot::Feed, 1);
         take(&world);
         // Failed before a frame: the other way at once, with the tap.
@@ -1094,7 +1125,7 @@ mod tests {
         let (mut hub, world) = hub();
         world.borrow_mut().fallback = true;
         let now = Instant::now();
-        hub.acquire(&screen(5), P1080, Recording, now);
+        hub.acquire(&screen(5), P1080, None, Recording, now);
         hub.first_frame(1);
         assert_eq!(hub.lost(1, now).unwrap().what, What::Missing);
         assert!(!take(&world).iter().any(|c| matches!(c, Call::Fallback { .. })));
@@ -1106,8 +1137,8 @@ mod tests {
         let now = Instant::now();
         let depths = |world: &Shared| std::mem::take(&mut world.borrow_mut().depths);
         // The recording joins the live's session, at the live's rate whatever it asked.
-        hub.acquire(&screen(5), P720, Live, now);
-        hub.acquire(&screen(5), P1080, Recording, now);
+        hub.acquire(&screen(5), P720, None, Live, now);
+        hub.acquire(&screen(5), P1080, None, Recording, now);
         hub.tap(&screen_key(), Live, Slot::Feed, 1);
         hub.tap(&screen_key(), Recording, Slot::Feed, 2);
         assert_eq!(depths(&world), [2, 6]);
@@ -1117,11 +1148,37 @@ mod tests {
     }
 
     #[test]
+    fn a_session_keeps_the_card_of_its_first_consumer() {
+        let (mut hub, world) = hub();
+        let now = Instant::now();
+        let cards = |world: &Shared| std::mem::take(&mut world.borrow_mut().cards);
+        hub.acquire(&screen(5), P1080, Some(7), Recording, now);
+        assert_eq!(cards(&world), [Some(7)]);
+        // The live's encoder is on another card: no second session, also after the first leaves.
+        let joined = hub.acquire(&screen(5), P720, Some(8), Live, now);
+        assert!(matches!(joined, Acquired::Joined { number: 1, .. }));
+        hub.release(&screen_key(), Recording);
+        assert_eq!(cards(&world), []);
+        // Opened again at another size, or once the screen is back.
+        hub.resize(&screen_key(), P720);
+        assert_eq!(cards(&world), [Some(7)]);
+        hub.first_frame(2);
+        hub.lost(2, now);
+        world.borrow_mut().monitors.insert("DISPLAY3".into(), 6);
+        hub.tick(now + SCREEN_POLL);
+        assert_eq!(cards(&world), [Some(7)]);
+        // Closed and opened anew: the new consumer's.
+        hub.release(&screen_key(), Live);
+        hub.acquire(&screen(6), P720, Some(8), Live, now);
+        assert_eq!(cards(&world), [Some(8)]);
+    }
+
+    #[test]
     fn resizing_reopens_with_the_taps() {
         let (mut hub, world) = hub();
         let now = Instant::now();
         set_window(&world, Some(Os::Normal));
-        hub.acquire(&window(true), P720, Recording, now);
+        hub.acquire(&window(true), P720, None, Recording, now);
         hub.tap(&Key::Window(77), Recording, Slot::Feed, 1);
         hub.playing(1, P1080);
         take(&world);
@@ -1150,10 +1207,10 @@ mod tests {
         let now = Instant::now();
         set_window(&world, Some(Os::Normal));
         assert!(!hub.alone(&Key::Window(77), Live), "not open");
-        hub.acquire(&window(true), P720, Live, now);
+        hub.acquire(&window(true), P720, None, Live, now);
         assert!(hub.alone(&Key::Window(77), Live));
         assert!(!hub.alone(&Key::Window(77), Recording));
-        hub.acquire(&window(true), P720, Recording, now);
+        hub.acquire(&window(true), P720, None, Recording, now);
         assert!(!hub.alone(&Key::Window(77), Live));
         assert!(!hub.alone(&Key::Window(77), Recording));
         hub.release(&Key::Window(77), Live);
@@ -1165,8 +1222,8 @@ mod tests {
         let (mut hub, world) = hub();
         let now = Instant::now();
         set_window(&world, Some(Os::Normal));
-        hub.acquire(&screen(5), P1080, Recording, now);
-        hub.acquire(&window(false), P720, Live, now);
+        hub.acquire(&screen(5), P1080, None, Recording, now);
+        hub.acquire(&window(false), P720, None, Live, now);
         assert_eq!(hub.number(&screen_key()), Some(1));
         assert_eq!(hub.number(&Key::Window(77)), Some(2));
         take(&world);

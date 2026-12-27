@@ -254,6 +254,17 @@ fn card(element: &gst::Element) -> Option<Card> {
     node.starts_with('/').then_some(Card::Node(node))
 }
 
+/// Gives an encoder that does not say its card (NVENC) the first of its maker's in `cards`, each a
+/// PCI vendor id and Windows' identifier, in the system's order (compatibility FR-004).
+pub fn tell_cards(encoders: &mut [Encoder], cards: &[(u32, i64)]) {
+    for encoder in encoders.iter_mut().filter(|encoder| encoder.card.is_none()) {
+        encoder.card = cards
+            .iter()
+            .find(|(vendor, _)| Vendor::from_pci_id(*vendor) == Some(encoder.vendor))
+            .map(|(_, luid)| Card::Luid(*luid));
+    }
+}
+
 /// The vendor of the adapter a `d3d12*` or `va*` element opened: `d3d12*` says its DXGI
 /// `vendor-id`; a `va*` one its render node, whose card tells it. Else its long name is searched
 /// for the driver's vendor, and last it is taken to be the presenting GPU's.
@@ -835,6 +846,18 @@ mod tests {
 
     fn software() -> Encoder {
         encoder(Codec::H264, "x264enc", Vendor::Software)
+    }
+
+    #[test]
+    fn an_encoder_that_does_not_say_its_card_gets_its_makers_first() {
+        let cards = [(0x1002, 1), (0x10de, 2), (0x10de, 3)];
+        let mut said = encoder(Codec::H264, "amfh264device1enc", Vendor::Amd);
+        said.card = Some(Card::Luid(9));
+        let nvenc = encoder(Codec::H264, "nvh264enc", Vendor::Nvidia);
+        let mut found = [nvenc, said, software()];
+        tell_cards(&mut found, &cards);
+        let cards = found.map(|encoder| encoder.card);
+        assert_eq!(cards, [Some(Card::Luid(2)), Some(Card::Luid(9)), None]);
     }
 
     #[test]

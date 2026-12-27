@@ -1,6 +1,7 @@
 //! A screen or window captured at the screen's full rate (direct link FR-043, research R21).
 //!
-//! Windows Graphics Capture on a Direct3D 11 device of the default adapter: a free-threaded frame
+//! Windows Graphics Capture on a Direct3D 11 device of the card asked for (the encoder's,
+//! compatibility FR-004), which may be another than the screen's: a free-threaded frame
 //! pool whose `FrameArrived` copies each picture (the window's client area, or all of it) into a
 //! texture of this module's own, shareable by NT handle, wraps it as GStreamer's `D3D11Memory`
 //! (GStreamer's Direct3D 11 library: no copy; `d3d12upload` then opens it in Direct3D 12 on the
@@ -32,14 +33,14 @@ use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{HMODULE, HWND};
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
     D3D11_RESOURCE_MISC_SHARED, D3D11_RESOURCE_MISC_SHARED_NTHANDLE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_DEFAULT, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
@@ -293,15 +294,29 @@ pub(crate) struct Device {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     wrapper: Wrapper,
+    card: i64,
 }
 
 // SAFETY: as `Spares`.
 unsafe impl Send for Device {}
 
 impl Device {
-    pub(crate) fn new() -> windows::core::Result<Device> {
+    /// On the graphics card `card`; on the default one for None and for a card that cannot be had
+    /// (its identifier changes when its driver restarts).
+    pub(crate) fn new(card: Option<i64>) -> windows::core::Result<Device> {
         gst::init().map_err(|_| windows::core::Error::empty())?;
-        let (device, context) = device()?;
+        let asked = card.and_then(|luid| {
+            super::cards::adapter(luid)
+                .and_then(|adapter| device(Some(&adapter)))
+                .inspect_err(|error| log::warn!("capture: card {luid:#x} cannot be used, the default instead: {error}"))
+                .ok()
+        });
+        let (device, context) = match asked {
+            Some(made) => made,
+            None => device(None)?,
+        };
+        // SAFETY: plain queries on a live device.
+        let card = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc() }?.AdapterLuid;
         let wrapper = Wrapper::new(&device).ok_or_else(|| {
             log::error!("capture: GStreamer refused the Direct3D 11 device");
             windows::core::Error::empty()
@@ -310,7 +325,12 @@ impl Device {
             device,
             context,
             wrapper,
+            card: super::cards::luid(card),
         })
+    }
+
+    pub(crate) fn card(&self) -> i64 {
+        self.card
     }
 
     /// The device as GStreamer's context, for the pipeline the pictures go to.
@@ -356,6 +376,7 @@ impl Capture {
             device,
             context,
             wrapper,
+            card: _,
         } = device;
         let dxgi: IDXGIDevice = device.cast()?;
         // SAFETY: `dxgi` is a live DXGI device.
@@ -589,16 +610,21 @@ impl Frames {
     }
 }
 
-/// A Direct3D 11 device of the default adapter (GStreamer's Direct3D 12 elements use the same,
-/// so its textures open there without a copy through system memory), its context protected for
-/// use from several threads.
-fn device() -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
+/// A Direct3D 11 device of `adapter`, or of the default one (GStreamer's Direct3D 12 elements change
+/// to the card of the pictures they get, so its textures open there without a copy through system
+/// memory), its context protected for use from several threads.
+fn device(adapter: Option<&IDXGIAdapter>) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut device, mut context) = (None, None);
-    // SAFETY: the out pointers are to locals; no adapter, the default hardware driver.
+    // The type goes with a given adapter only as unknown.
+    let kind = match adapter {
+        Some(_) => D3D_DRIVER_TYPE_UNKNOWN,
+        None => D3D_DRIVER_TYPE_HARDWARE,
+    };
+    // SAFETY: the out pointers are to locals; the adapter, when given, is live.
     unsafe {
         D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
+            adapter,
+            kind,
             HMODULE::default(),
             D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             None,
@@ -619,12 +645,14 @@ fn device() -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
 
 #[cfg(test)]
 mod tests {
+    use gst::prelude::ObjectExt as _;
+
     use super::*;
 
     /// The pipeline must work on the capture's own device (compatibility FR-009).
     #[test]
     fn the_context_gives_the_captures_own_device() {
-        let Ok(device) = Device::new() else {
+        let Ok(device) = Device::new(None) else {
             // No graphics card.
             return;
         };
@@ -634,5 +662,21 @@ mod tests {
             context.structure().get::<gst::Object>("device").unwrap(),
             device.wrapper.device
         );
+    }
+
+    /// Each card of this PC, the one GStreamer is told included; one that is not there gives the
+    /// default. Nothing to see without a graphics card.
+    #[test]
+    fn the_device_is_on_the_card_asked_for() {
+        let cards = crate::cards();
+        for card in &cards {
+            let device = Device::new(Some(card.luid)).unwrap();
+            assert_eq!(device.card(), card.luid, "{}", card.name);
+            assert_eq!(device.wrapper.device.property::<i64>("adapter-luid"), card.luid);
+        }
+        if let Some(default) = cards.first() {
+            assert_eq!(Device::new(None).unwrap().card(), default.luid);
+            assert_eq!(Device::new(Some(i64::MAX)).unwrap().card(), default.luid);
+        }
     }
 }

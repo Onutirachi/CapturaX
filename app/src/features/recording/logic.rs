@@ -1570,7 +1570,18 @@ impl Recording {
             }
             Some(choice) => {
                 source::release_device(facts, Consumer::Recording, notes);
-                source::prepare_screen(Consumer::Recording, &choice, found, NoToken::ShowTab, ctx, notes)
+                let codec = settings.recording.codec;
+                let table = self.encoders.table_without(self.skip_once.as_deref(), codec);
+                let encoder = encoder(codec, &table);
+                source::prepare_screen(
+                    Consumer::Recording,
+                    &choice,
+                    found,
+                    NoToken::ShowTab,
+                    encoder.as_ref(),
+                    ctx,
+                    notes,
+                )
             }
         }
     }
@@ -4101,6 +4112,57 @@ mod tests {
             native: crate::features::live::logic::Native { height: 1080, fps: 60 },
         });
         facts
+    }
+
+    #[test]
+    fn a_screen_is_captured_on_the_card_of_the_encoder_that_will_record_it() {
+        use record::encoders::Card;
+        let screen = screen("27G2G4", 0, 0);
+        let mut settings = screen_settings(&screen);
+        let found = Found {
+            screens: vec![screen],
+            ..Found::default()
+        };
+        let on_card = |codec, element, vendor, card| Encoder {
+            card: Some(card),
+            ..entry(codec, element, vendor)
+        };
+        let table = vec![
+            on_card(Codec::H264, "nvh264enc", Vendor::Nvidia, Card::Luid(1)),
+            on_card(Codec::H264, "amfh264enc", Vendor::Amd, Card::Luid(2)),
+            on_card(Codec::Hevc, "amfh265enc", Vendor::Amd, Card::Luid(2)),
+            // Linux: no card for the capture.
+            on_card(
+                Codec::Av1,
+                "vaav1enc",
+                Vendor::Amd,
+                Card::Node("/dev/dri/renderD128".into()),
+            ),
+        ];
+        let mut asked = |codec, validated, skip: Option<&str>| {
+            settings.recording.codec = codec;
+            let mut recording = Recording::default();
+            recording.encoders.validated = validated;
+            recording.skip_once = skip.map(str::to_owned);
+            let ask = if skip.is_some() {
+                Event::RetryAsked
+            } else {
+                Event::StartAsked
+            };
+            let outs = on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());
+            match outs.as_slice() {
+                [Out::Tell(Note::HoldScreen(Consumer::Recording, hold))] => hold.card,
+                _ => panic!("{outs:?}"),
+            }
+        };
+        let ready = || Some(Some(table.clone()));
+        assert_eq!(asked(RecordCodec::H264, ready(), None), Some(1));
+        assert_eq!(asked(RecordCodec::Hevc, ready(), None), Some(2));
+        assert_eq!(asked(RecordCodec::Av1, ready(), None), None);
+        // Try again skips the encoder that failed.
+        assert_eq!(asked(RecordCodec::H264, ready(), Some("nvh264enc")), Some(2));
+        // Still probed: in software, on the default card.
+        assert_eq!(asked(RecordCodec::H264, None, None), None);
     }
 
     #[test]

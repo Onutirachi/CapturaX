@@ -1260,13 +1260,25 @@ mod tests {
     /// GStreamer from a test pattern on the device of `context`, else on one of their own; None
     /// without a graphics card.
     fn d3d11_pictures(width: u32, height: u32, pattern: &str, context: Option<&gst::Context>) -> Option<Pictures> {
+        card_pictures(-1, width, height, pattern, context)
+    }
+
+    /// [`d3d11_pictures`] on the graphics card numbered `card` in Windows' list, -1 for the default
+    /// one or the context's; None when there is no such card.
+    fn card_pictures(
+        card: i32,
+        width: u32,
+        height: u32,
+        pattern: &str,
+        context: Option<&gst::Context>,
+    ) -> Option<Pictures> {
         const DEVICE: &str = "gst.d3d11.device.handle";
         gst::init().unwrap();
         gst::ElementFactory::find("d3d11upload")?;
         // The memory asked for by name: else `d3d11upload` passes the pattern's system memory on.
         let pipeline = gst::parse::launch(&format!(
             "videotestsrc pattern={pattern} ! video/x-raw,format=BGRA,width={width},height={height} \
-             ! d3d11upload ! video/x-raw(memory:D3D11Memory) \
+             ! d3d11upload adapter={card} ! video/x-raw(memory:D3D11Memory) \
              ! appsink name=out max-buffers=4 drop=true sync=false"
         ))
         .unwrap()
@@ -1401,6 +1413,37 @@ mod tests {
         // Closing drops what the starter gave: the pictures stop.
         assert!(stopped.load(Ordering::SeqCst));
         assert!(events.recv_timeout(Duration::from_millis(500)).is_err());
+    }
+
+    /// The capture works on the encoder's card, which may not be the default one (compatibility
+    /// FR-004): the pipeline changes to it with the first picture and loses none. Skipped with one
+    /// graphics card.
+    #[test]
+    fn pictures_of_a_second_card_come_whole_from_the_first_on() {
+        for (pattern, want) in [("white", 234..=236), ("black", 15..=17)] {
+            let Some(pictures) = card_pictures(1, 640, 480, pattern, None) else {
+                return;
+            };
+            let (on_event, _events) = events();
+            let (started, ready) = mpsc::sync_channel(1);
+            let source = FedSource::new(pictures.context.clone(), move |feed| {
+                let _ = started.send(feed);
+                Ok(Box::new(()))
+            });
+            let session = ScreenSession::open_fed(1280, 720, 30, 6, on_event, move || Ok(source));
+            let (sender, buffers) = mpsc::sync_channel(8);
+            let _tap = session.tap(8, move |buffer, _| {
+                let _ = sender.try_send(buffer);
+            });
+            let feed = ready.recv_timeout(WAIT).unwrap();
+            for number in 0..5 {
+                let picture = pictures.sink.pull_sample().unwrap().buffer_owned().unwrap();
+                feed.push(picture, (640, 480), Instant::now());
+                let luma = luma_row(&buffers.recv_timeout(WAIT).unwrap(), 360, 1280)[640];
+                assert!(want.contains(&luma), "{pattern} picture {number}: {luma}");
+            }
+            session.close();
+        }
     }
 
     #[test]

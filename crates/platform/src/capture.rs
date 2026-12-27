@@ -133,16 +133,29 @@ pub struct GpuDevice {
 }
 
 impl GpuDevice {
-    /// A device on the default graphics card. An error on Linux.
-    pub fn new() -> Result<GpuDevice, String> {
+    /// A device on the graphics card `card` ([`crate::GraphicsCard::luid`]), or on the default one:
+    /// for None, and for a card that is not there. An error on Linux.
+    pub fn new(card: Option<i64>) -> Result<GpuDevice, String> {
         #[cfg(windows)]
         {
-            let device = os::gpu_capture::Device::new().map_err(|error| format!("no Direct3D 11 device: {error}"))?;
+            let device =
+                os::gpu_capture::Device::new(card).map_err(|error| format!("no Direct3D 11 device: {error}"))?;
             let context = device.gst_context();
             Ok(GpuDevice { device, context })
         }
         #[cfg(not(windows))]
-        Err("no Direct3D 11 on this system".into())
+        {
+            let _ = card;
+            Err("no Direct3D 11 on this system".into())
+        }
+    }
+
+    /// The graphics card it is on.
+    pub fn card(&self) -> i64 {
+        #[cfg(windows)]
+        return self.device.card();
+        #[cfg(not(windows))]
+        0
     }
 
     /// The device as GStreamer's context (`gst.d3d11.device.handle`). The pipeline the pictures go

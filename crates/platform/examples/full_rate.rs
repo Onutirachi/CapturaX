@@ -72,7 +72,7 @@ fn run() {
     let seen: Arc<Mutex<Seen>> = Arc::default();
     let sink = Arc::clone(&seen);
     let capture = GpuCapture::start(
-        GpuDevice::new().expect("no device"),
+        GpuDevice::new(None).expect("no device"),
         target,
         fps,
         move |_buffer, size, arrived| {

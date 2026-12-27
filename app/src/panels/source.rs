@@ -5,6 +5,7 @@
 //! it. The consumer's logic chooses and tells the notes; the source features hold.
 
 use capture::{Device, Mode, RangeChoice};
+use record::encoders::{Card, Encoder};
 use record::pipeline::InputMemory;
 
 use crate::core::{Ctx, Facts, Note};
@@ -332,6 +333,16 @@ pub fn shared_size(
     })
 }
 
+/// The graphics card a screen or window is captured on: the encoder's, so that the frames are not
+/// copied between two cards (compatibility FR-004, research R3); none for the default one (an
+/// encoder in software, or one that does not say its card). The one place that chooses it.
+fn capture_card(encoder: Option<&Encoder>) -> Option<i64> {
+    match encoder?.card {
+        Some(Card::Luid(luid)) => Some(luid),
+        Some(Card::Node(_)) | None => None,
+    }
+}
+
 /// What a portal choice does with no token to restore and no stream in the panel's tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoToken {
@@ -349,12 +360,13 @@ pub enum NoToken {
 /// (research R12); with neither, `no_token` says what happens. The live's source held at another
 /// Resolution or FPS (an Apply, FR-006) opens again at its own size narrowed by the new ones when
 /// the live alone holds it; a session the recording shares keeps its size and the live's pipeline
-/// scales it down (research R12).
+/// scales it down (research R12). `encoder` is the one that will take its frames.
 pub fn prepare_screen(
     consumer: Consumer,
     choice: &VideoChoice,
     found: &Found,
     no_token: NoToken,
+    encoder: Option<&Encoder>,
     ctx: &Ctx,
     notes: &mut Vec<Note>,
 ) -> Prepared {
@@ -398,6 +410,7 @@ pub fn prepare_screen(
     }
     let who = consumer.name();
     hold.token.clone_from(&token);
+    hold.card = capture_card(encoder);
     let out = hold.video();
     log::info!(
         "{who}: opening {:?} ({}x{}@{}) at {}x{}@{}",

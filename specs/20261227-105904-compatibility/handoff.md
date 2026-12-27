@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T015 are done (phases 2 to 4 complete, phase 5 started).
+Implementation approved and started: T001 to T016 are done (phases 2 to 4 complete, phase 5 started).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T015: Windows 1686, Linux 1659.
+numbers never drop. After T016: Windows 1692, Linux 1664.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -30,6 +30,10 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
   own; the preview's line names its card (`presentation: on graphics card …`), without the LUID, which wgpu gives only
   through a Windows call (constitution IV). On this PC: the RTX 5070 Ti first, then the AMD Radeon. The log lines
   themselves were not seen in a running app: look at them in T021's session.
+- T016: `capture_card` in `app/src/panels/source.rs` is the one place that chooses the capture's card: the encoder's,
+  the one a **Try again** will use included. The hub keeps it for the session's life, also when it opens again. T021
+  changes only that function if the screen's card proves better. Log: `screens: … opened … on card …` (the encoder's)
+  and `screens: session N captures on card …` (the real one); not seen in a running app yet: T021.
 
 ## Decisions
 
@@ -51,6 +55,7 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 - Maintainer, from the mockups: the warning is an amber card (approved on `mockups/compatibility-card.html`); **Color
   standard** is a second group in the Color range menu (2A), a row under Color range in Record. That menu goes away
   in the UI review (roadmap #17).
+- Taken by the agent in T016, open to correction: a live whose encoder changes at an **Apply** keeps its session's card.
 
 ## Open questions
 
@@ -58,7 +63,7 @@ None.
 
 ## Next step
 
-Phase 5: T016 (the capture on the encoder's card, chosen in one place), then T017 on.
+Phase 5: T017 (AMD's encoder without a processor copy: `d3d12_input` in `crates/record/src/pipeline.rs`), then T018 on.
 Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

@@ -352,7 +352,7 @@ impl Io {
         *self.slot(consumer) = Some(Handles::new());
         match hold.target.clone() {
             Target::Screen(source) => {
-                let acquired = self.acquire(shared.screens, consumer, &source, hold.size(), now);
+                let acquired = self.acquire(shared.screens, consumer, &source, (hold.size(), hold.card), now);
                 hold.acquired(acquired, now);
             }
             Target::Portal => match shared.casts.borrow(Panel::of(consumer)) {
@@ -378,17 +378,17 @@ impl Io {
         hold
     }
 
-    /// Adds `consumer` to the hub's session of `source` (opened at `size` when it has none), its
+    /// Adds `consumer` to the hub's session of `source` (opened at `size` on `card` when it has none), its
     /// feed tap with it.
     fn acquire(
         &self,
         hub: &mut ScreenHub,
         consumer: Consumer,
         source: &screens::Source,
-        size: screens::Size,
+        (size, card): (screens::Size, Option<i64>),
         now: Instant,
     ) -> Acquired {
-        let acquired = hub.acquire(source, size, consumer, now);
+        let acquired = hub.acquire(source, size, card, consumer, now);
         if let Some(handles) = self.get(consumer) {
             hub.tap(&source.key(), consumer, Slot::Feed, OnBuffer::Feed(handles.on_buffer()));
         }

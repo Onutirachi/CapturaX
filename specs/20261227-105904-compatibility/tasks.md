@@ -98,7 +98,7 @@ Never stage `scratch/`.
 
 - [x] T015 [US1] `cards()` in the new `crates/platform/src/windows/cards.rs`: LUID, maker and name; every card is logged
   at start; `app/src/render/gpu.rs` logs the preview's
-- [ ] T016 [US1] The capture takes a card (LUID, or none for the default) in
+- [x] T016 [US1] The capture takes a card (LUID, or none for the default) in
   `crates/platform/src/windows/gpu_capture.rs`; `app/src/services/screens.rs` and
   `app/src/features/screen_source/io/sessions.rs` give it the encoder's, chosen in one place. Desktop duplication keeps
   the screen's own card; a session shared by a recording and a live keeps the card of the first. Both cards in the log

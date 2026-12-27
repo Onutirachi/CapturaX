@@ -109,6 +109,9 @@ pub struct Hold {
     /// The Resolution and FPS choices at Start (FR-023): the session's output and the plan are the
     /// source's own narrowed by them (`recording::narrowed`).
     pub choices: (Option<u32>, Option<u32>),
+    /// Windows: the graphics card its session is asked to capture on, the encoder's; none for the
+    /// default one. A session the other consumer opened keeps its own (compatibility FR-004).
+    pub card: Option<i64>,
     /// The session already opened again at the size `Playing` gave.
     pub resized: bool,
     /// The session is the other consumer's: its size is this source's, never reopened.
@@ -141,6 +144,7 @@ impl Hold {
             memory,
             token: String::new(),
             choices,
+            card: None,
             resized: false,
             joined: false,
             number: 0,

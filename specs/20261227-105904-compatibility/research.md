@@ -97,6 +97,12 @@ takes 11 gets `d3d12download` to 11. To be measured against the screen's card be
 maintainer's PC the default does not change, since NVIDIA is also the default adapter. The preview keeps its card
 and logs all of them.
 
+**As built (T016)**: only the capture's Direct3D 11 device is chosen; GStreamer's `d3d12upload` and `d3d12convert`
+change to the card of the first picture they get (1.28.8, `gstd3d12memorycopy.cpp:1408`, `gstd3d12basefilter.cpp:299`).
+**Measured** with pictures of the AMD card, NVIDIA being the default: 10 of 10 copied on the card ("Copy 11-to-12"),
+the first one whole. NVENC does not say its card: it gets the first of NVIDIA's. A card that is not there (its
+identifier changes when its driver restarts) gives the default one.
+
 **What others do**: Sunshine captures and encodes on the card whose screen passes a test
 (SUN `display_base.cpp`); OBS uses one configured card and changes to WGC on a laptop with two.
 

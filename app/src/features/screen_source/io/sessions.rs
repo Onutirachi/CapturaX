@@ -5,7 +5,8 @@
 //! On Windows 11 24H2 and later a session is fed by the platform's own Windows Graphics Capture at
 //! the screen's full rate (direct link FR-043, research R21); before, a screen goes through DXGI
 //! desktop duplication and a window through GStreamer's Windows Graphics Capture (about 60 a
-//! second). A screen whose full-rate capture fails to start opens through desktop duplication
+//! second). The full-rate capture works on the encoder's graphics card; the other two on the ones
+//! Windows and GStreamer give (compatibility FR-004, research R3). A screen whose full-rate capture fails to start opens through desktop duplication
 //! (hardening FR-007, research R5).
 
 use std::sync::Arc;
@@ -55,7 +56,7 @@ impl Backend for ScreenSessions {
         self.numbers.next()
     }
 
-    fn open(&mut self, source: &Source, size: Size, number: u64) -> Opened {
+    fn open(&mut self, source: &Source, size: Size, card: Option<i64>, number: u64) -> Opened {
         let events = self.proxy.clone();
         let on_event = move |event: ScreenEvent| {
             let _ = events.send_event(Event::Screen { number, event });
@@ -67,7 +68,8 @@ impl Backend for ScreenSessions {
             };
             let fps = size.fps;
             ScreenSession::open_fed(size.width, size.height, fps, number, on_event, move || {
-                let device = GpuDevice::new()?;
+                let device = GpuDevice::new(card)?;
+                log::info!("screens: session {number} captures on card {:#x}", device.card());
                 Ok(FedSource::new(device.context(), move |feed| {
                     let ended = feed.clone();
                     let capture = GpuCapture::start(

@@ -1208,6 +1208,15 @@ impl Live {
         }
     }
 
+    /// The encoder of the next pipeline: the shared table's for the live, or the one after it when
+    /// that one is skipped; with no other, the one that failed is tried again.
+    fn encoder_to_use<'a>(&self, facts: &'a Facts) -> Option<&'a Encoder> {
+        let shared = &facts.recording;
+        let first = shared.live_encoder.as_ref();
+        let skipped = first.is_some_and(|e| Some(&e.element) == self.skipping.as_ref());
+        shared.live_next.as_ref().filter(|_| skipped).or(first)
+    }
+
     /// `BuildPipeline`: the live `Recorder` on the server's input, with the live's encoder from
     /// the shared table; what runs is applied (no category pending).
     fn build(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
@@ -1215,14 +1224,7 @@ impl Live {
             self.later.push_back(Event::SourceError("no source".into()));
             return Vec::new();
         };
-        let shared = &ctx.facts.recording;
-        // With no other encoder, the one that failed is tried again.
-        let skipped = shared
-            .live_encoder
-            .as_ref()
-            .is_some_and(|e| Some(&e.element) == self.skipping.as_ref());
-        let next = shared.live_next.clone().filter(|_| skipped);
-        let Some(encoder) = next.or_else(|| shared.live_encoder.clone()) else {
+        let Some(encoder) = self.encoder_to_use(ctx.facts).cloned() else {
             log::warn!("live: no H.264 encoder");
             self.later.push_back(Event::EncoderFailed);
             return Vec::new();
@@ -1623,7 +1625,8 @@ impl Live {
                 } else {
                     NoToken::Nothing
                 };
-                let prepared = source::prepare_screen(Consumer::Live, &choice, found, no_token, ctx, notes);
+                let encoder = self.encoder_to_use(facts);
+                let prepared = source::prepare_screen(Consumer::Live, &choice, found, no_token, encoder, ctx, notes);
                 if let Prepared::Ready(video) = &prepared {
                     // The session's size and rate are the live's Native (research R10, R12).
                     self.lower = lower_video(video, settings.live.resolution, settings.live.fps);
@@ -4246,6 +4249,30 @@ mod tests {
         facts.recording.live_encoder = entry("nvh264enc", Vendor::Nvidia);
         facts.recording.live_next = entry("amfh264enc", Vendor::Amd);
         facts
+    }
+
+    #[test]
+    fn a_screen_is_captured_on_the_card_of_the_encoder_that_will_stream_it() {
+        use record::encoders::Card;
+        let mut facts = two_encoders();
+        facts.screen_source.live = None;
+        let recording = &mut facts.recording;
+        for (encoder, luid) in [(&mut recording.live_encoder, 1), (&mut recording.live_next, 2)] {
+            encoder.as_mut().unwrap().card = Some(Card::Luid(luid));
+        }
+        let settings = screen_settings(None);
+        let asked = |live: &mut Live, ask| {
+            let outs = on_facts(live, ask, Some(&screen_found()), &settings, &facts);
+            match outs.as_slice() {
+                [Out::Tell(Note::HoldScreen(Consumer::Live, hold))] => hold.card,
+                _ => panic!("{:?}", said(&outs)),
+            }
+        };
+        let mut live = Live::default();
+        assert_eq!(asked(&mut live, Event::GoAsked(GoFrom::Panel)), Some(1));
+        // Try again skips the encoder that failed.
+        live.skip_once = Some("nvh264enc".into());
+        assert_eq!(asked(&mut live, Event::RetryAsked), Some(2));
     }
 
     #[test]
