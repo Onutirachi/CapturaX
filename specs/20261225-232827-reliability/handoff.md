@@ -65,7 +65,8 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 T058: pull request #18 is open. The maintainer's go is given to merge it (squash) once CI is green on both systems. The
 first CI run failed on its own setup: no PipeWire client configuration on Linux, and 30 min not enough for Windows with
-no cache; both corrected in `ci.yml`. No test by
+no cache; both corrected in `ci.yml` (the second run still failed on
+Linux: the configuration is in `pipewire-bin`, not in `libpipewire-0.3-common`). No test by
 hand is left, and neither PC is needed for one. The card may need `Reiniciar placa ezcap.bat` (the maintainer's
 desktop) after the sleeps.
 
