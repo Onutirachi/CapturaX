@@ -1,16 +1,13 @@
 <!--
 Sync Impact Report
-- Version: 1.3.0 -> 1.4.0 (MINOR: guidance materially changed)
-- Modified: Development Workflow. Commits no longer wait for the maintainer's validation of each
-  change: work is committed per task on its branch, pushed when its pull request opens, and
-  approved through the pull request. Corrections are folded only while unpushed; no force-push.
-  Added: a spec takes on nothing its own acceptance does not need.
+- Version: 1.4.0 -> 1.5.0 (MINOR: guidance materially changed)
+- Modified: Principle V. The lookup of the PC's public address (STUN) is also made when the router
+  gives an address, to find a carrier's NAT the router does not show. What is sent, to whom and
+  at which moments do not change.
 - Added sections: none. Removed sections: none.
 - Templates: plan-template.md, spec-template.md, tasks-template.md need no change.
-- Follow-up: AGENTS.md now carries the maintainer's working rules (from
-  https://github.com/Onutirachi/project-kit) and the project rules.
-- Source: maintainer decision, 2026-12-21: adopt the project kit's working rules after the direct
-  link spec was merged.
+- Follow-up: none.
+- Source: maintainer decision, 2026-12-27, for spec 20261227-105904-compatibility (FR-021).
 -->
 
 # CapturaX Constitution
@@ -91,8 +88,9 @@ boundaries.
   traffic is: streams the user starts, the server the user configures, the update check,
   which the user can turn off, and the lookup of the PC's own public address for a live's
   link (a STUN request to a well-known server, sending nothing else), made only when the
-  user shows the link or starts a live and neither the router nor the user's settings give
-  that address. When the user's server exists, it answers that lookup instead.
+  user shows the link or starts a live and the user's settings do not give that address. It is
+  made even when the router gives one, to tell whether another NAT stands before it. When the
+  user's server exists, it answers that lookup instead.
 - Network-facing code (direct-link server, viewer page, signaling server) is read-only toward
   the host: fixed routes, no file access derived from URLs, no remote control of the app,
   request and connection limits, restrictive security headers. Viewers need no account.
@@ -195,4 +193,4 @@ starting from a fresh context.
 - Every plan MUST include a constitution check, and every pull request review MUST verify
   compliance. Deviations MUST be documented in the plan with a justification.
 
-**Version**: 1.4.0 | **Ratified**: 2026-10-26 | **Last Amended**: 2026-12-21
+**Version**: 1.5.0 | **Ratified**: 2026-10-26 | **Last Amended**: 2026-12-27
