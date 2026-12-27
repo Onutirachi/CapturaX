@@ -6,5 +6,6 @@
 pub mod bitrate;
 pub mod encoders;
 pub mod feeder;
+pub mod fit;
 pub mod name;
 pub mod pipeline;

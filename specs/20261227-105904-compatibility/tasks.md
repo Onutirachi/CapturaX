@@ -72,7 +72,7 @@ Never stage `scratch/`.
 **Goal**: any screen records and streams, reduced only when needed and never silently (FR-002, FR-002a, FR-008).
 **Independent test**: 5120 × 1440 and 7680 × 2160 sources in every codec offered, 5 of 5 each (SC-001).
 
-- [ ] T011 [US1] Pure `fit(size, limit, live)` in the new `crates/record/src/fit.rs`: `size` when it fits, else one factor
+- [x] T011 [US1] Pure `fit(size, limit, live)` in the new `crates/record/src/fit.rs`: `size` when it fits, else one factor
   for both sides, rounded down to even; `live` adds at most 4096 px on the longest side and the area of 4096 × 2304. Table
   test: 5120 × 1440 and 7680 × 2160 → 4096 × 1152 in H.264, unchanged in a codec that takes them; for a live, 4096 ×
   2560 reduced, 3840 × 2160 kept, upright too
