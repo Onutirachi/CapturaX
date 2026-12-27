@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Draft
+**Status**: Approved
 
 **Input**: User description: "Compatibility (see docs/roadmap.md #10d): what breaks or degrades on
 other PCs, systems and networks, from the diagnosis of spec 20261221-204822-code-structure: wide

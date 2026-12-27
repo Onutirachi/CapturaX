@@ -4,26 +4,25 @@
 
 ## State
 
-The spec is written, its three questions are answered, and it waits for the maintainer's approval
-(status Draft). No plan, no code.
+Spec approved. The plan is written and waits for the maintainer's approval and four answers
+([plan.md](plan.md), "Questions for the maintainer"). No tasks, no code.
 
 ## Done in the last session
 
-- `spec.md` from the roadmap's #10d and the diagnosis of the code structure spec.
-- Constitution 1.5.0 (principle V, the lookup) and roadmap #21 (PulseAudio), from the answers.
+- Every `[?]` source opened; the diagnosis's wrong claims are in [research.md](research.md) R12.
+- Cause of the black first frame found and its fix proven outside the app (R1).
+- Measured: encoder sizes, AMD without a processor copy, sound gaps on Linux. The ARZOPA monitor (AMD) does HDR.
 
 ## Decisions
 
-- The maintainer's are in the spec's Clarifications.
-- The agent's, open to correction: the new texts (FR-030), the numbers in the spec's Assumptions,
-  CGNAT by lookup in amber with Copy on (a VPN gives the same sign, FR-021), and the
-  latency bubble keeping its estimate with a tooltip that says where it comes from (FR-031).
+In the plan's "Design decisions". Taken by the agent, open to correction: surround quieter in stereo instead of
+distorting, HDR white at 240 of 255, Color standard shared by preview and Record.
 
 ## Open questions
 
-None, besides the approval.
+The four of the plan: FR-011, FR-028, FR-027, FR-002.
 
 ## Next step
 
-Once the maintainer approves the spec, set it to Approved, then `/speckit-plan`. The plan opens the
-diagnosis's `[?]` sources first, and asks whether one of the monitors does HDR.
+With the answers: update the spec (FR-002, FR-011, FR-027, FR-028, their scenarios and SC-005), set the plan to
+Approved, then `/speckit-tasks`. Step 1 begins with a foreground test (it captures the screen): ask first.

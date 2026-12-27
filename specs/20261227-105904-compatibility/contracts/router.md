@@ -1,0 +1,38 @@
+# Contract: Router During a Live
+
+`app/src/features/live/router.rs` and `crates/live/src/upnp.rs` (FR-018 to FR-022).
+
+## Choice
+
+1. The search is sent twice, 300 ms apart, and every answer within 2 s is read.
+2. Order: the default gateway; then connected (`Connected` or `Up`) with a public address; connected; any other.
+3. When the default gateway answers and can map ports, nothing more is asked.
+4. An answer from another address is still used when the gateway gave none.
+
+## Keeping
+
+| Event | Action |
+|---|---|
+| no router answered | search again every 60 s |
+| an opening refused, or no answer | ask again every 60 s |
+| 718, at the start or at a renewal | ask who has the port: this PC with the same port, **made**; another, **conflict**; no entry or no answer, **refused** |
+| conflict | asked again every 60 s too: the other may leave |
+| the PC's IPv4 or IPv6 differs from the openings' | close the old ones, make the new ones; only the kind that changed |
+| no address for a moment | nothing, until there is one |
+| the default gateway changed | search again |
+| end of the live | close everything made |
+
+Each change tells the state once. An opening is recorded for the cleanup before the state is told, as today.
+Address changes arrive with Access's 30 s gathering, so within 60 s.
+
+## Lookup
+
+1. Made at today's moments, now also when the router gave an address; never with a Public address set.
+2. Once per showing and per live, not at each 30 s gathering.
+3. It fails: nothing changes.
+
+## Rules to test
+
+A simulated router each: two routers with the wrong one first; one that answers at the third search; one that
+refuses twice; 718 with each of the three answers; a new IPv4; a new IPv6; an address gone and back; both
+addresses equal, different, unknown. After every one the simulated routers hold no opening.

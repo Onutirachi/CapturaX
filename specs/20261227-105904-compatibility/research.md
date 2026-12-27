@@ -1,0 +1,272 @@
+# Research: Compatibility
+
+**Spec**: [spec.md](spec.md) | **Date**: 2026-12-27
+
+The findings come from the code structure spec's [diagnosis](../20261221-204822-code-structure/diagnosis/).
+Its sources marked `[?]` were opened on 2026-12-27; R12 lists the claims that were wrong. **Measured** was
+run on the maintainer's PCs that day. **Not proven** is for the implementation to check.
+
+Source prefixes: GST = GStreamer branch 1.28, `subprojects/gst-plugins-bad`; OBS = obs-studio `master`;
+SUN = Sunshine `master`; PW = PipeWire `master`.
+
+## R1. The black first frame (FR-009): cause found
+
+**Measured**, with test pictures in Direct3D 11 memory pushed into `appsrc ! d3d12upload ! d3d12convert`, the
+app's own chain, 4 processes at once and 30 pictures each:
+
+| Setup | Runs with no black frame |
+|---|---|
+| as the app does it: the pictures' device is not the pipeline's | 0 of 20 (2 to 6 of the first pictures black, a few later) |
+| the pictures' `GstD3D11Device` given to the pipeline as its context | 20 of 20 |
+
+**Cause**: `d3d12upload` makes its own Direct3D 11 device and prepares its copy with it. When a picture comes
+from another device it logs "d3d11 device is updated" but prepares again only if the graphics card differs
+(GST `sys/d3d12/gstd3d12memorycopy.cpp`, `before_transform`). The copy then runs on one device while the
+picture is still being written by the other, with nothing to order them. The copy reads what the texture held
+before: black in a new one, **an older picture** in a reused one. Waiting 100 ms before the push did not help.
+
+The app's capture pushes from its own device in the same way (`gpu_capture.rs`, `Wrapper`), so a real recording
+or live can start black. **Not proven** on a real screen: the first step of the plan counts it, as it captures
+the screen.
+
+**Decision**: the fed session sets the context `gst.d3d11.device.handle` with the capture's own device
+(`gst_d3d11_context_new`) on its pipeline before it plays.
+
+**Alternatives**: `Flush` after each copy (orders nothing between two devices); a keyed mutex (more waiting per
+picture, the same result); dropping the first pictures (hides it, and leaves older pictures later).
+
+The roadmap's test fails for a second reason: 11 of 48 runs here, but its pictures are in system memory although
+their caps say Direct3D 11 (its `d3d11upload` passes them through), so it takes the slow path. The test must feed
+real Direct3D 11 pictures. Why the slow path gives a black first frame is **not proven**; if it still does after
+the change, it is followed to its cause, since FR-005's fallbacks may use it.
+
+A window minimized at Start keeps its black start (recording FR-013): it has no picture to show.
+
+## R2. Sizes (FR-001, FR-002)
+
+| Encoder | H.264 | HEVC | AV1 | Source |
+|---|---|---|---|---|
+| NVIDIA | 4096 × 4096 | 8192 × 8192 | 8192 × 8192 | measured on the template; NVENC application note 13.0 (HEVC, AV1) |
+| AMD | 4096 × 4096 | 8192 × 4352 here; 4K on VCN 2 | 8K from VCN 4 | measured; AMF wiki, hardware features |
+| Intel | 4096 × 4096 | 8K, later 16K × 12K | 8K | intel/media-driver `media_features.md` |
+| x264 | 16384 | | | x264 `encoder.c` |
+| OpenH264 | 3840 × 2160 | | | OpenH264 README |
+
+**Measured**: 5120 × 1440 is refused by `nvh264enc` when linking, works in `nvh265enc` and `amfh265enc`;
+7680 × 2160 works in `nvh265enc`.
+
+**Decision**: the limit is the sink template's largest width and height, held under a table of ceilings per
+codec, because the template is not always true: Media Foundation says 8192 for all, VA gives no limit when the
+driver reports none, and QSV uses its longest side for both. The picture is reduced by one factor for both sides,
+rounded down to even: 5120 × 1440 and 7680 × 2160 become 4096 × 1152.
+
+**A live** (FR-002): viewers' decoders limit the height too. Microsoft's H.264 decoder takes 4096 × 2304;
+Firefox on Windows checks the area of 4096 × 2304; a Pixel 3 has 4096 × 2304. **Proposed to the maintainer**: at
+most 4096 on the longest side **and** the area of 4096 × 2304. It only changes screens taller than 9:16 of 4096
+(4096 × 2560 or 3840 × 2560, for example); 3840 × 2160 stays, also upright.
+
+## R3. Which encoders, on which card (FR-003, FR-004, FR-006)
+
+- VA registers `va…enc` and `va…lpenc` by what the driver offers; Meteor Lake with only the second is confirmed
+  ([GStreamer forum](https://discourse.gstreamer.org/t/not-able-to-detect-gstva-encoders-using-gst-inspect/1776)).
+  All VA encoders have rank NONE.
+- A second card's names: `varenderD129h264enc`, `nvh264device1enc`, `amfh264device1enc`, `qsvh264device1enc`,
+  counted within one maker. The card is told by `device-path` (VA, QSV on Linux), `adapter-luid` (AMF, QSV,
+  D3D12); `nvh264enc` has only `cuda-device-id`.
+- gst-plugins-rs `webrtcsink` goes by type and rank, which skips VA.
+
+**Decision**: candidates come from the registry (type encoder, rank NONE and up), by a name pattern of the
+families used today plus `lp` and device numbers. Each keeps today's check. The maker of a VA encoder is read
+from its card (`/sys/class/drm/<node>/device/vendor`). Order: today's, then normal before low-power, then the
+lower device number. The list keeps one encoder per format, so there is no new choice. `CAPTURAX_ENCODER` also
+takes `nvidia`, `amd` and `intel`, for tests.
+
+**Memory** (GST `sys/amfcodec`, `sys/qsv`, `sys/nvcodec`): AMF takes Direct3D 11, not 12; QSV takes 12 since
+1.28; NVENC takes 12. A picture from the other card is copied through the processor, silently. `d3d12download`
+gives Direct3D 11 memory on the graphics card. **Measured**: `d3d12download ! memory:D3D11Memory ! amfh264enc`
+works, with no processor copy when picture and encoder are on the AMD card, and with one when they are not.
+
+**Decision**: the capture works on **the encoder's card**. Windows Graphics Capture takes a screen of either card
+from any device; desktop duplication (before 24H2) needs the screen's own card, so there the copy stays. A
+session shared by a recording and a live keeps the card of the first. An encoder that takes no Direct3D 12 but
+takes 11 gets `d3d12download` to 11. To be measured against the screen's card before it is kept (SC-002); on the
+maintainer's PC the default does not change, since NVIDIA is also the default adapter. The preview keeps its card
+and logs all of them.
+
+**What others do**: Sunshine captures and encodes on the card whose screen passes a test
+(SUN `display_base.cpp`); OBS uses one configured card and changes to WGC on a laptop with two.
+
+## R4. Starting a capture (FR-005)
+
+Sunshine tries duplication, then WGC (SUN `display_base.cpp:1036`). Ours goes only from WGC to duplication.
+**Decision**: one try of the other way, whichever came first. Windows' error for the first goes to the log.
+
+## R5. Rate and overload (FR-007, FR-008)
+
+| Encoder | Peak | Buffer |
+|---|---|---|
+| NVENC | `max-bitrate` | `vbv-buffer-size`, as today |
+| AMF | `lcvbr` with `max-bitrate` | none |
+| QSV | `vbr` with `max-bitrate`, `low-latency` | none |
+| VA | `target-percentage` | `cpb-size`; under 0.5 s it is ignored and becomes 2 s (`gstvah264enc.c`) |
+| D3D12 | `max-bitrate` | none |
+| x264 | as today | as today |
+
+**Decision**: these, with 1.5 times as the peak and 0.5 s as VA's buffer; a test encodes noise and measures every
+1 s window. A VA encoder that offers neither VBR nor CBR (some low-power ones offer only constant quality) is left
+out: its bitrate cannot be kept.
+
+**Overload**: OBS asks for more than 10 lost frames in a second and 0.1 % in total, and paints its statistics red
+above 5 %. FR-008's 5 % over 10 s matches the red. The count is `appsrc`'s own `in` and `dropped`.
+
+## R6. HDR (FR-010)
+
+The **ARZOPA** monitor, on the AMD card, accepts HDR10 (EDID, HDR metadata block); the others do not. So this is
+tested on real hardware.
+
+| Project | HDR screen to standard range |
+|---|---|
+| OBS (`winrt-capture.cpp`, `color.effect`) | FP16, scaled by the white level, `x/(1+x)`: white falls to about 191 of 255 |
+| Sunshine (`display_wgc.cpp`) | asks Windows for 8 bits: bright content is cut |
+| GStreamer (`d3d12screencapturesrc`) | `reinhard` only for duplication, and cuts just above white; WGC is 8 bits |
+
+None keeps both normal content and highlights. **Decision**: on an HDR screen only, the capture asks for FP16 and
+a small shader of ours, on the same device, gives today's 8-bit picture: divide by the screen's SDR white level
+(`DISPLAYCONFIG_SDR_WHITE_LEVEL`), leave everything under 75 % of white as it is, compress the rest with
+`k + (1−k)·t/(1+t)`, `t = (x−k)/(1−k)`, on the brightest channel so that hues stay. White lands at 240 of 255,
+grays up to 224 are exact. The pool is made again when HDR is switched. This is custom media code
+(constitution III): no element does it. Before 24H2 screens keep duplication with GStreamer's `reinhard`, noted
+as less good.
+
+**Preview**: the surface picks `Bgra8Unorm` or `Rgba8Unorm` by name instead of "the first that is not sRGB".
+
+## R7. Capture cards (FR-011, FR-012, FR-015)
+
+**FR-011 mostly works already.** GStreamer's `mediafoundation` provider makes a second pass over DirectShow
+filters, and its source opens them (GST `sys/mediafoundation/gstmfdevice.cpp`, `gstmfcapturedshow.cpp`).
+**Measured**: `capturax --list-devices` lists "Camera (NVIDIA Broadcast)", which exists only there, with its
+modes. What that path lacks: MJPEG and P010, color information, cards registered as Plug and Play but missing
+from Media Foundation (no example known), and arrival of a filter while the app runs.
+
+GStreamer's `dshowvideosrc`, the diagnosis's suggestion, is "unstable and unmaintained for many many years" by
+its own authors. **Proposed to the maintainer**: keep GStreamer's path, prove it end to end (picture, recording,
+live, sound), list the four limits, and write no DirectShow source of our own. If the path fails a check, the
+decision is taken again.
+
+A device is listed once: a DirectShow entry is left out when a Media Foundation device has the same name and
+vendor and product numbers (Chromium's rule). Its sound pairs by name, since a filter has no hardware path.
+
+**Ranges**: OBS shows a fixed list with no filter. Ours: 640×480, 720×480, 720×576, 800×600, 1024×768, 1280×720,
+1280×960, 1280×1024, 1600×1200, 1920×1080, 1920×1200, 2560×1080, 2560×1440, 3440×1440, 3840×2160, 4096×2160,
+those within the range and on its step, plus the largest. V4L2 gives frame rates measured at the smallest size,
+so a listed rate may fail: the failed state, as the spec says. Test: `vivid` with HDMI inputs, which reports a
+stepped range while it streams (`v4l2loopback` stops doing so).
+
+**Threads**: `videoconvert` and `videoscale` have `n-threads` (default 1); `videobalance`, which maps full range
+for the recording, has none. **Decision**: up to 4 threads for the preview's conversion and 0 (all) for the
+portal's. The balance is measured at 2160p60; over 4 ms a frame, a table applied on several threads takes its place.
+
+## R8. Color (FR-013, FR-014)
+
+- With nothing declared, UVC 1.5 (3.9.2.6) says BT.601. OBS on Windows offers Default, 601 and 709 per device.
+- **Decision**: one stored choice per device, shown wherever Color range is (preview and Record), as it describes
+  the card and not its use. It replaces the declared matrix in `matrix_for`, before any consumer reads it. A
+  change during a recording or live sets new caps on its `appsrc`; `videoconvert` follows and the encoder sees no
+  change (**not proven**, tested first).
+- **Auto range**: no project found with repeated evidence (FFmpeg's `colordetect` uses the same 0.1 %). Ours:
+  0.1 % under 16 in **3 samplings in a row** (1.5 s) makes it Full; a new mode, or a signal that comes back,
+  starts again.
+
+## R9. Sound (FR-023 to FR-027)
+
+**Resampler, computed** from today's cubic: 15 kHz falls by up to 1.2 dB, its image is only 18 dB down, and
+192 → 48 kHz lets ultrasound in at full level. FR-024's limits are missed, so it is replaced.
+
+**Decision**: a windowed sinc of ours (Kaiser), 24 taps × max(1, input rate ÷ output rate), 256 phases with linear
+interpolation. Computed: 15 kHz within 0.01 dB, images and aliases under −66 dB, 0.27 ms of delay at most. The
+length must grow with the ratio: Chromium's fixed 64 taps give −38 dB at 192 → 48. **Alternative**: `rubato`
+(MIT, maintained) meets it with a hand-set length, but works in blocks and is one more dependency for 60 lines.
+
+**Channels**: a matrix from the real positions (WASAPI `dwChannelMask`, PipeWire's list; the standard layout when
+there is none): center and surrounds at −3 dB (ITU-R BS.775), low frequency left out of stereo, then divided by
+its largest row so nothing can distort. 5.1 content is then 7.7 dB quieter in stereo, 7.1 with everything 9.9 dB.
+FFmpeg does so for whole-number output; PipeWire does not and mixes the low channel in, so neither is copied whole.
+
+**Old Windows** (FR-025): Microsoft documents build 20348; OBS uses 19041 because it works there. **Decision**:
+19041, read with `RtlGetVersion`, and an activation refused as not supported counts the same.
+
+**PipeWire without sound** (FR-026): Ubuntu 22.04 uses it only for screen sharing (its own test plan). The sign is
+no output and no input listed after the first full list. `org.pulseaudio.Server` tells nothing: PipeWire claims
+the name too. A PC with no sound card has PipeWire's dummy output (**not proven**, checked on the Linux PC).
+
+**Quantum** (FR-027), **measured** on the Linux PC, silence for 14 s with 8 processors:
+
+| Buffer | Busy processes | Gaps |
+|---|---|---|
+| 128 | 0 | 0 |
+| 128 | 16 | 0 |
+| 128 | 64 | 2 |
+| 256 | 64 | 0 |
+
+One short run each. PipeWire's real-time priority protects it at any normal load. **Proposed to the maintainer**:
+drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_properties` changes it with no reopening.
+
+## R10. Linux desktops (FR-028, FR-029)
+
+- **Sharing only through graphics memory** (FR-028): no such desktop was found. Hyprland, wlr, KWin, GNOME and
+  gamescope all offer shared memory in their current sources. **Proposed to the maintainer**: drop it.
+- **Tray**: `ksni` with `assume_sni_available(true)` stays alive with no panel and registers when one comes. The
+  version used (0.3.7) can miss one that comes in between; 0.4.0 watches first. **Decision**: update to 0.4.
+- **Screens on**: Firefox goes ScreenSaver, PowerManagement, portal, GNOME, X11, Wayland, moving on after a
+  failure. The GTK portal may say yes and do nothing without a screen saver service, so Chromium always asks X11
+  too. **Decision**: ScreenSaver, else GNOME SessionManager, else the portal; and always
+  `XScreenSaverSuspend` on X11 (it also stops the display's power timer) and today's Wayland inhibitor.
+- **Folder**: the portal exports `FileChooser` only with a backend, so reading its `version` tells. Then `zenity
+  --file-selection --directory`, then `kdialog --getexistingdirectory`, else today's text. A cancel is a cancel.
+- **Shortcuts**: `GlobalShortcuts` is told the same way. KDE, Hyprland and GNOME 48 have it; wlr, COSMIC and GTK
+  do not.
+
+## R11. The live (FR-016 to FR-022)
+
+**Page**. hls.js grows its delay by stall and never shrinks it; dash.js holds the normal speed after a stall until
+half its delay is buffered; WebRTC sizes it by how late data comes. **Decision** (rules in
+[contracts/viewer-delay.md](contracts/viewer-delay.md)): grow by 1.5 times or by the stall's length, shrink by the
+same factor each 30 s, thresholds move with the target. On a full memory: free what was played, append again, and
+only then load again (hls.js). Queued pieces are joined up to 1 MB; no player was found doing it, and the
+standard allows any split. Chrome holds 150 MB of video, 15 to 80 on small phones; what is kept behind goes from
+10 s to 3 s.
+
+**Router** ([contracts/router.md](contracts/router.md)):
+
+- Several: Tailscale prefers the default gateway without discarding others; miniupnpc then asks for connected
+  with a public address. Both, in that order.
+- 718: the standard says a repeated request must succeed and 718 means another client, but miniupnpd also gives it
+  for other refusals. The router is asked who has the port.
+- Again every 60 s: Transmission does so. libtorrent does not retry refusals.
+- Address change: Tailscale releases and asks again; ours does at the 30 s gathering.
+- CGNAT: no project compares the two addresses; RFC 6598 (5.1) describes the case. A VPN gives the same sign, as
+  FR-021 says.
+- IPv6: a router whose firewall is off (`GetFirewallStatus`) lets everything in: no opening is needed and **no
+  tag** shows. miniupnpd refuses an opening asked from another address than the one to open; our requests go by
+  IPv4, so it refuses them (known, direct link R14). FR-022 makes that visible.
+
+## R12. The diagnosis's claims that were wrong
+
+| Claim | Fact |
+|---|---|
+| Only Media Foundation devices are listed | its provider lists DirectShow filters too (R7) |
+| Use `dshowvideosrc` | unmaintained |
+| QSV takes no Direct3D 12 | it does since 1.28 |
+| AMD's H.264 stops near 4096 × 2176 | 4096 × 4096 here |
+| `va`, `qsv`, `nvcodec` tell `vendor-id` | only D3D12 encoders do |
+| OBS picks the monitor's card; Sunshine tone maps FP16 | a configured card; 8 bits |
+| Process loopback needs 19041 by Microsoft | 20348; 19041 is OBS's finding |
+| 16 to 32 taps are enough for every rate | only near 1:1; the length grows with the ratio |
+| FFmpeg normalizes by default | only for whole-number output |
+| Reopen PipeWire's stream for another quantum | it changes live |
+| Hyprland and gamescope share only graphics memory | they also offer shared memory |
+| AutoNAT and Syncthing compare addresses | they do not |
+| Android's Chrome has far less video memory | the same, except small phones |
+| libtorrent retries refused openings | only 725, 718 and 501 |
+
+Not opened: the H.264 standard, iPhone's limits, how DeckLink and older Elgato or AVerMedia drivers register.
