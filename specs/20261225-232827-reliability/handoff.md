@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Phase 12, the Windows half, has started: T052 to T054 are done. Tests now: Windows 1657 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Phase 12, the Windows half, is done (T052 to T055). Phase 13 (close) is left. Tests now: Windows 1658 passed, Linux 1634, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,10 +15,11 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T054: the agent's rows of quickstart part 4 passed on Windows (1 to 3, 5, 13, 14):
-  [measurements.md](measurements.md), "By hand, Windows". No code changed.
-- After a rate change the sound comes back with a 2 ms hole in its first 10 ms. Another program has it on the
-  same output, so it is not the app's and nothing compensates for it.
+- T055: the maintainer's rows of quickstart part 4 passed on Windows (4, 6, 7, 8, and the rate change listened to):
+  [measurements.md](measurements.md), "the maintainer's rows".
+- Row 6 found a defect, fixed in the sleep commit: with a live open, the time asleep counted in the preview's 60 s, so
+  it gave up at the wake. A failure from before a wake now counts from the wake (FR-002, contract rule 9).
+- Row 8 ran at 1080p60 under a synthetic load, not 4K60 with a game: nothing here gives 4K60.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -33,7 +34,7 @@ Before that: [handoff-history.md](handoff-history.md).
   the server's, against programs that reuse a key; 2 because a handover overlaps for a moment.
 - AMD, Intel and `d3d12*` encoders post no error of their own (research R6, "Limit found"): left as it is
   (the maintainer, 2026-12-26), with the general error and no **Try again**.
-- The uncommitted `docs/roadmap.md` hunks (UI review: #10e's mockup, #18, #19) are not part of this
+- The uncommitted `docs/roadmap.md` hunks (#10e's mockup, #17's preview volume, #18, #19, #20) are not part of this
   spec: never stage them here.
 
 ## Known limit
@@ -62,14 +63,9 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-T055 (quickstart part 4 on Windows, the maintainer's rows): 4 (10 min exclusive under load, listening), 6 (sleep
-and wake), 7 (the C920 unplugged and back, 3 times) and 8 (4K60 recording with a game). Tell the maintainer before
-and wait for the go. With row 4, have them also listen to a rate change (`scratch/t054/resets.py rate`): the 2 ms
-hole was only measured. The Linux PC is no longer needed, and was left clean.
-
-The card can come back from the PC's sleep with no picture (T053): check it first with `gst-launch-1.0`. The
-maintainer has `Reiniciar placa ezcap.bat` on the desktop, which restarts its controller (not run yet as a
-file; the same commands worked). This matters for row 6 (sleep and wake): it is the card's fault, not the app's.
+T056 (`AGENTS.md` status and #10c in `docs/roadmap.md`), then T057 (every FR and SC against its test or measurement;
+add 4K60 to what could not be tested), then T058 with the maintainer's go. No test by hand is left, and neither PC is
+needed for one. The card may need `Reiniciar placa ezcap.bat` (the maintainer's desktop) after the sleeps.
 
 The builds of `main` and the branch are in `target/sbs/main` and `target/sbs/branch` (the older ones in
 `code-structure/` there); the worktree `D:\Arquivos\Projetos\CapturaX-main` is at `566cb89`.
@@ -79,5 +75,6 @@ side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy 
 `r-load.sh` (the runs under load), `t047-app.sh` (the app through a pause and two sleeps on the Linux
 PC, about 70 s), `t050/` (part 3: the camera with the time in each frame, the viewer and the analysis;
 the Windows version is `t053/`), `t054/` (part 4 on Windows; `lib.py` drives the app),
+`t055/` (the maintainer's rows on Windows: load, focus and sleep),
 `t051/` (part 4 on Linux: `go.sh <script>` runs one on the Linux PC). Run the first two together, in the background: the release build
 is the long part (about 2.5 min).

@@ -253,7 +253,8 @@ on the Windows PC; Linux uses a virtual camera and a virtual input.
   [measurements.md](measurements.md)
 - [x] T054 Quickstart §4 on Windows, the agent's rows in one announced block: 1 to 3, 5, 13 and 14
   (SC-002, SC-007, SC-009); results in [measurements.md](measurements.md)
-- [ ] T055 Quickstart §4 on Windows, the maintainer's rows in one block: 4, 6, 7 and 8
+- [x] T055 Quickstart §4 on Windows, the maintainer's rows in one block: 4, 6, 7 and 8; results in
+  [measurements.md](measurements.md)
 
 ## Phase 13: Close (plan step 13)
 

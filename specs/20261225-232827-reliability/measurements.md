@@ -49,7 +49,7 @@ A first run did not count for the 30 s: a click of the maintainer closed the men
 
 ### Linux half (T050, quickstart step 3, 2026-12-26)
 
-RTX 3050, CachyOS, release builds of `566cb89` (`main`) and `2cde289` (the branch), interleaved, 60 s
+RTX 3050, CachyOS, release builds of `566cb89` (`main`) and `1192709` (the branch), interleaved, 60 s
 counted per run, three runs each. A virtual camera at 1920x1080 YUY2, a virtual input playing a tone,
 a null sink as the output, presentation Lowest latency. Each cell: the medians of the three runs, in ms.
 
@@ -76,7 +76,7 @@ Scripts and logs: `scratch/t050/` (`run.sh`, `cam.py`, `viewer.py`, `analyze.py`
 
 ### Windows half (T053, quickstart step 3, 2026-12-26)
 
-RTX 5070 Ti, release builds of `566cb89` (`main`) and `2115ee0` (the branch), interleaved, 60 s counted per
+RTX 5070 Ti, release builds of `566cb89` (`main`) and `a35f6fb` (the branch), interleaved, 60 s counted per
 run, three runs each. The capture card at 1920x1080@60 with a video on the PS5, its sound on
 `Voicemeeter VAIO3 Input` (exclusive, 2 ms; the strip routed to B3), presentation Lowest latency. Each cell:
 the medians of the three runs, in ms.
@@ -116,7 +116,7 @@ Scripts and logs: `scratch/t053/` (`run.py`, `analyze.py`, `lab/`, `stuck-card/`
 
 ## By hand, Linux (T051, quickstart step 4, 2026-12-26)
 
-CachyOS, KDE Wayland, the release build of `2cde289` (only documents changed since), a virtual camera at
+CachyOS, KDE Wayland, the release build of `1192709` (only documents changed since), a virtual camera at
 1280x720 60 fps, a virtual input playing a tone and a virtual output.
 
 | Row | Check | Result |
@@ -142,7 +142,7 @@ Scripts and screenshots: `scratch/t051/` (`go.sh <script>` runs one there), not 
 
 ## By hand, Windows, the agent's rows (T054, quickstart step 4, 2026-12-26)
 
-The release build of `2115ee0` (only documents changed since), the capture card at 1920x1080@60 with a game on
+The release build of `a35f6fb` (only documents changed since), the capture card at 1920x1080@60 with a game on
 the PS5, sound on `Voicemeeter VAIO3 Input` (exclusive, 2 ms), recorded from B3.
 
 | Row | Check | Result |
@@ -168,3 +168,49 @@ the PS5, sound on `Voicemeeter VAIO3 Input` (exclusive, 2 ms), recorded from B3.
 - The preview's **Reconnecting** was not forced on Windows: seen on Linux (T051), and the same interface code.
 
 Scripts, logs and pictures: `scratch/t054/`, not in git.
+
+## By hand, Windows, the maintainer's rows (T055, quickstart step 4, 2026-12-26)
+
+The same builds and card as T054, sound on `Voicemeeter VAIO3 Input` (exclusive, 2 ms). The load of rows 4 and 8 is
+synthetic, not a game: a heavy shader without a window (GPU at 95 %) and 24 of the 32 processors busy (91 % in
+all). It does not present to a screen, as a game would.
+
+| Row | Check | Result |
+|---|---|---|
+| 1 | four rate changes, listened to | clean every time, no click: T054's 2 ms hole is not heard |
+| 4 | exclusive output, 10 min under load | always Playing, no warning, 0 ms of gaps and drops after the first 3 s; the maintainer heard no noise |
+| 6 | sleep with a preview of the card | the card gives no picture after a sleep, without the app either (known); the app tries for 30 s, then shows the failed state with **Try again**, as specified |
+| 6 | sleep with a live and a preview of the C920, after the fix below | the live ends with "Transmissão encerrada · O PC entrou em suspensão"; the preview plays again by itself 4.7 s after the wake |
+| 7 | the C920 unplugged and back, 3 times | **disconnected** each time, then plays by itself 0.42 to 0.44 s after Windows lists it, sound included |
+| 8 | recordings of the card at 1080p60 under load, against `main` | passes, with the note below |
+
+**Row 6 found a defect, fixed here.** The first time, the preview showed the failed state 0.1 s after the wake,
+with no try. The live still held the session that failed as the PC fell asleep; the preview joined it at the wake, and
+its 60 s counted from that failure, the 72 s asleep included. Now a failure from before a wake counts from the wake
+(FR-002, contracts/reconnection.md rule 9; `the_time_asleep_is_not_time_spent_trying` fails without it). On the real
+PC, the same case: one try, playing 0.5 s after the failure was told. Windows 1658 tests passed, none failed.
+
+Rows 4, 7 and 8 ran on the build before this fix, which only acts after a wake.
+
+A sleep that only turned the displays off came from Logitech G HUB's agent, stuck while closing (an away mode request,
+`powercfg /requests` as administrator), as in the direct link spec. It starts again by itself: check it before a sleep.
+
+**Row 8.** 59.94 into 60 repeats about 7 frames in 2 min by itself.
+
+| Run | `main` | branch |
+|---|---|---|
+| 2 min each (order main, branch, branch, main), first 5 s left out | 6 and 7 | 18 and 19 |
+| 50 s each, window not focused, 40 s counted | 4 and 3 | 4 and 4 |
+| 50 s, window focused, 40 s counted | | 3 |
+
+- The first run was not even: the branch's window lost the focus 9 s after its start, `main`'s two kept it. 18 and
+  19 did not come back in the second run.
+- The pacing rules of both builds on the same simulated frames (24 runs of 120 s, late arrivals and late stamps):
+  the branch never repeats more. Late arrivals: `main` 13 to 26, branch 7. Late stamps: the same in both. So the
+  extra repeats came from the frames' own times, whose code this spec did not change.
+- Without the focus and under load, frames come irregularly in both builds (gaps above 20 ms) and the present waits
+  longer: up to 26.7 ms in `main` over 9 min, 25.7 ms in the branch. It was there before this spec. Why is not
+  proven.
+- 4K60 was not tested: nothing here gives it.
+
+Scripts and logs: `scratch/t055/`, not in git.

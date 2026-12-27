@@ -2,6 +2,13 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T054: the agent's rows of quickstart part 4 passed on Windows (1 to 3, 5, 13, 14):
+  [measurements.md](measurements.md), "By hand, Windows". No code changed.
+- After a rate change the sound comes back with a 2 ms hole in its first 10 ms. Another program has it on the
+  same output, so it is not the app's and nothing compensates for it.
+
+Before that:
+
 - T053: on Windows the preview, the sound and the live are within 1 ms of `main`:
   [measurements.md](measurements.md), "Windows half". The app's own live runs could not decide 1 ms, so the live
   was measured with the recorder and server alone. No code changed.

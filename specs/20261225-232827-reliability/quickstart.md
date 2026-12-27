@@ -56,7 +56,7 @@ Linux: a virtual camera and a virtual input.
 | 5 | Windows | tray menu open for 30 s, with a preview and a recording | nothing reopens, the file has no gap (SC-007) | agent |
 | 6 | Windows | sleep and wake, with a preview, then with a live | preview reopens; the live ends with its notice | maintainer |
 | 7 | Windows | unplug and replug the C920 while it plays, 3 times | **disconnected**, then plays | maintainer |
-| 8 | Windows | 4K60 file recording while a game loads the PC | no more repeated frames than `main` | agent; maintainer plays |
+| 8 | Windows | file recording of the card at 1080p60 under a heavy synthetic load (no 4K60 source here: the card gives 4K30, the monitors 1440p; the maintainer, 2026-12-26) | no more repeated frames than `main` | agent |
 | 9 | Linux | virtual camera with `chmod 000`, then restored | **Blocked** naming it, then plays | agent |
 | 10 | Linux | app started with PipeWire stopped, then started | **Unavailable**, then the devices and sound, no restart | agent |
 | 11 | Linux | PipeWire restarted during a preview | sound returns | agent |
