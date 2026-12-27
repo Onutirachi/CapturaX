@@ -53,7 +53,8 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Windows with no cache takes about 30: the job must end for its cache to be saved.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
@@ -62,7 +63,8 @@ jobs:
       # gstreamer1.0-plugins-good (mp4mux), -ugly (x264enc), -bad (openh264enc where packaged)
       # and gstreamer1.0-libav (avenc_aac): the recording pipeline tests.
       # libpipewire-0.3-dev and clang: the pipewire crate builds its bindings with bindgen
-      # (preview audio research R14).
+      # (preview audio research R14). libpipewire-0.3-common: the client's configuration, without
+      # which no PipeWire client can be made (reliability T035's test).
       - name: Install system libraries (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -72,7 +74,7 @@ jobs:
             gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly gstreamer1.0-plugins-bad \
             gstreamer1.0-libav \
             libxkbcommon-dev libwayland-dev libdbus-1-dev libfontconfig1-dev \
-            libpipewire-0.3-dev clang
+            libpipewire-0.3-dev libpipewire-0.3-common clang
 
       # One Inno Setup installer with runtime and development files since 1.28. The default
       # all-users folder matches PKG_CONFIG_PATH in .cargo/config.toml.

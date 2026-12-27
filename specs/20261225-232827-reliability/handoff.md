@@ -63,7 +63,9 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-T058, with the maintainer's go given: the pull request is open or about to; CI green on both systems, then the merge. No test by
+T058: pull request #18 is open. The maintainer's go is given to merge it (squash) once CI is green on both systems. The
+first CI run failed on its own setup: no PipeWire client configuration on Linux, and 30 min not enough for Windows with
+no cache; both corrected in `ci.yml`. No test by
 hand is left, and neither PC is needed for one. The card may need `Reiniciar placa ezcap.bat` (the maintainer's
 desktop) after the sleeps.
 
