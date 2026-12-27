@@ -258,10 +258,11 @@ on the Windows PC; Linux uses a virtual camera and a virtual input.
 
 ## Phase 13: Close (plan step 13)
 
-- [ ] T056 [P] `AGENTS.md` status, and #10c in `docs/roadmap.md` (table and section), staging only
+- [x] T056 [P] `AGENTS.md` status, and #10c in `docs/roadmap.md` (table and section), staging only
   this spec's hunks
-- [ ] T057 Check every FR and SC against its test or measurement in `measurements.md`; list what could
-  not be tested (modern standby, a real camera breaking while listed); update `handoff.md`
+- [x] T057 Check every FR and SC against its test or measurement in `measurements.md`; list what could
+  not be tested (modern standby, a real camera breaking while listed); update `handoff.md`; results in
+  [measurements.md](measurements.md), "Every requirement"
 - [ ] T058 With the maintainer's go: push, open the pull request, CI green on both systems
 
 ## Dependencies

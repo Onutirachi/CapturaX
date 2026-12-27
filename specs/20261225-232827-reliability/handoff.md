@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Phase 12, the Windows half, is done (T052 to T055). Phase 13 (close) is left. Tests now: Windows 1658 passed, Linux 1634, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Phase 12, the Windows half, is done (T052 to T055). Of Phase 13 (close) only T058 is left: the pull request. Tests now: Windows 1659 passed, Linux 1635, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,11 +15,10 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T055: the maintainer's rows of quickstart part 4 passed on Windows (4, 6, 7, 8, and the rate change listened to):
-  [measurements.md](measurements.md), "the maintainer's rows".
-- Row 6 found a defect, fixed in the sleep commit: with a live open, the time asleep counted in the preview's 60 s, so
-  it gave up at the wake. A failure from before a wake now counts from the wake (FR-002, contract rule 9).
-- Row 8 ran at 1080p60 under a synthetic load, not 4K60 with a game: nothing here gives 4K60.
+- T056: `AGENTS.md` status and #10c in the roadmap (done).
+- T057: every FR and SC against its test or measurement, what was not tested and the known limits:
+  [measurements.md](measurements.md), "Every requirement".
+- T019's test did not fail without its fix: corrected, folded into its commit ("Tests without their fix" there).
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -48,7 +47,8 @@ next start (Linux, T043): nothing tells the app of it, and FR-023 does not ask f
 
 ## Open questions
 
-None.
+- Where to fix the older screen test that fails by chance on a loaded PC (measurements.md, "A test that still fails
+  by chance"). Recommended: #10d. If it fails in this pull request's CI, rerun the job.
 
 Not proven yet: modern standby, which no PC here has (plan step 10); reports about it differ
 (research R11, "As built (T046)").
@@ -63,9 +63,9 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-T056 (`AGENTS.md` status and #10c in `docs/roadmap.md`), then T057 (every FR and SC against its test or measurement;
-add 4K60 to what could not be tested), then T058 with the maintainer's go. No test by hand is left, and neither PC is
-needed for one. The card may need `Reiniciar placa ezcap.bat` (the maintainer's desktop) after the sleeps.
+T058, only with the maintainer's go: push the branch, open the pull request, CI green on both systems. No test by
+hand is left, and neither PC is needed for one. The card may need `Reiniciar placa ezcap.bat` (the maintainer's
+desktop) after the sleeps.
 
 The builds of `main` and the branch are in `target/sbs/main` and `target/sbs/branch` (the older ones in
 `code-structure/` there); the worktree `D:\Arquivos\Projetos\CapturaX-main` is at `566cb89`.

@@ -2,6 +2,14 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T055: the maintainer's rows of quickstart part 4 passed on Windows (4, 6, 7, 8, and the rate change listened to):
+  [measurements.md](measurements.md), "the maintainer's rows".
+- Row 6 found a defect, fixed in the sleep commit: with a live open, the time asleep counted in the preview's 60 s, so
+  it gave up at the wake. A failure from before a wake now counts from the wake (FR-002, contract rule 9).
+- Row 8 ran at 1080p60 under a synthetic load, not 4K60 with a game: nothing here gives 4K60.
+
+Before that:
+
 - T054: the agent's rows of quickstart part 4 passed on Windows (1 to 3, 5, 13, 14):
   [measurements.md](measurements.md), "By hand, Windows". No code changed.
 - After a rate change the sound comes back with a 2 ms hole in its first 10 ms. Another program has it on the

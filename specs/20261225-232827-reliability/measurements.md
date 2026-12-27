@@ -214,3 +214,77 @@ A sleep that only turned the displays off came from Logitech G HUB's agent, stuc
 - 4K60 was not tested: nothing here gives it.
 
 Scripts and logs: `scratch/t055/`, not in git.
+
+## Every requirement (T057, 2026-12-26)
+
+Tests are named by their file; "hand" is a row of quickstart part 4, above. Where a fix
+can be simulated, its test fails without it (FR-027): per task in [handoff-history.md](handoff-history.md), and
+below for the tasks that had no record.
+
+| Requirement | Covered by |
+|---|---|
+| FR-001, FR-002, FR-003, FR-005, FR-007 | `core/backoff.rs`, `device_source/logic/tests.rs`, `core/route.rs`, `services/sources.rs`, `preview/logic/machine.rs`, `recording/logic.rs`, `live/logic.rs`; hand, Linux: the preview with reads made to fail; hand 6 (the time asleep) |
+| FR-004 | `preview_audio/logic/controller.rs`, `inputs/logic/hub.rs`, `windows/audio/stream.rs`; hand 1 to 3. Inputs of a recording or a live: tests only |
+| FR-006 | `capture/src/{monitor,session}.rs`; hand 7 |
+| FR-008, FR-009 | `record/src/feeder.rs`, `record/src/pipeline.rs`, `record/tests/pipeline.rs`; the latency (SC-004); hand 8 |
+| FR-010 | `app/src/log.rs` |
+| FR-011 | `live/src/server.rs`, `live/logic.rs` |
+| FR-012 | `capture/src/option.rs` |
+| FR-013 | `record/src/pipeline.rs` |
+| FR-014 | `record/src/encoders.rs`, `recording/logic.rs`, `live/logic.rs` |
+| FR-015 | `record/src/encoders.rs` |
+| FR-016 | `platform/tests/pipewire_connection.rs`, `preview_audio/logic/controller.rs`; hand 10 and 11 |
+| FR-017 | `windows/audio/stream.rs`; hand 4 |
+| FR-018, FR-019 | `live/src/{clients,server,viewers}.rs` |
+| FR-020 to FR-022 | `live/src/{server,viewers}.rs`, `live/tests/server.rs`; hand 14 (tab handover) |
+| FR-023 | `linux/camera.rs`, `preview/logic/machine.rs`, `preview_audio/logic/controller.rs`; hand 9 |
+| FR-024 | `windows/tray.rs`, `platform/src/sleep.rs`, `windows/sleep.rs`, `linux/sleep.rs`, `preview/logic/tests.rs`, `live/logic.rs`, `device_source/logic/tests.rs`, `core/route.rs`; hand 5, 6 and 12 |
+| FR-025 | hand 13 |
+| FR-026 | the tests under load, above; `live/router.rs` |
+| FR-027 | the tasks' results, and "Tests without their fix" below |
+
+| Criterion | Result |
+|---|---|
+| SC-001 | pass, simulated device and time: 5 of 5 after 3 s, in the preview, a recording and a live, 5.8 s at most; after 10 minutes the recording is back within 6 s and the preview failed at 60 s (`core/route.rs`) |
+| SC-002 | pass: 10 of 10 rate changes and 7 of 7 engine restarts, at most 2.0 s |
+| SC-003 | pass, simulated time: 3600 frames, 0 repeated, 0 lost, read back from the file (`record/tests/pipeline.rs`) |
+| SC-004 | pass on both systems. On Windows the live's delay was measured with the recorder and server alone, not in the app (above) |
+| SC-005 | pass by parts: each failure forced in a test or by hand, none ends its part of the app. That the log gets the cause is tested for a panic, seen by hand for the devices, and read in the code for the server, the options, the encoders, PipeWire and the output's stall |
+| SC-006 | pass by parts: 10,000 addresses of one /64 are one client, with one client's connections and password tries (`live/src/{server,viewers}.rs`, on the limits alone); on a running server under attack from 4,200 IPv4 addresses a friend plays in about 3.1 s (`live/tests/server.rs`). Not run together: a PC has one IPv6 loopback address |
+| SC-007 | pass: 30.0 s, twice, no gap |
+| SC-008 | pass: 50 of 50 on Windows (twice) and on Linux |
+| SC-009 | pass: Windows 1659 tests, Linux 1635, none failed (1512 and 1493 at the baseline); hand 14 on both systems |
+
+### Tests without their fix
+
+T015, T016, T019, T027 to T030 and T032 had no such run written down. Each fix was broken and its tests run: seven
+failed as they should. T019's did not: its simulated device was not in the system's list either, so the
+answer was right by chance. The decision is now a function of its own (`still_listed`, `capture/src/session.rs`,
+no change in behavior), and `a_reported_removal_wins_over_a_list_that_still_has_the_device` fails with the old
+fixed wait. Folded into T019's commit.
+
+### Not tested
+
+- **A PC with modern standby**: none here. Reports about its sleep notices differ (research R11, "As built (T046)").
+- **A real camera that breaks while listed and works again by itself**: it cannot be forced. Simulated in the
+  tests; on Linux a real session with its reads made to fail. The card stuck after a sleep breaks in this way, but
+  does not recover without its controller being restarted.
+- **4K60**: nothing here gives it. Hand 8 ran at 1080p60.
+- **A game as the load**: hand 4 and 8 used a synthetic one, which does not present to a screen.
+- **An encoder with all its sessions in use, a stuck or slow graphics driver, a real 2 s stall of an exclusive
+  output**: simulated in tests only.
+- **An exclusive output on real hardware**: only Voicemeeter's virtual one was used; the G533 was in use.
+- **A hostile IPv6 network against the running server**: see SC-006.
+
+### A test that still fails by chance
+
+`fed_pictures_are_scaled_with_bars_and_follow_a_new_size` (`capture/src/screen.rs`), with 8 copies side by side: 8 of
+48 runs failed on the branch and 9 of 48 on `main` at `566cb89`. The first frame is sometimes the black background,
+without the picture. It is older than this spec and not one of FR-026's tests; the cause was not looked for.
+
+### Known limits
+
+- With two hardware encoders that both fail in passing, **Try again** goes from one to the other and never
+  reaches Software: at most one is skipped (data-model, "Encoder failure").
+- A device that takes over 1 s to give its first frame can pass SC-001's 6 s when it works again just after a try.
+- The server's full table and the cameras allowed while another plays: [handoff.md](handoff.md), "Known limit".
