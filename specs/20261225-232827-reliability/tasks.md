@@ -263,7 +263,7 @@ on the Windows PC; Linux uses a virtual camera and a virtual input.
 - [x] T057 Check every FR and SC against its test or measurement in `measurements.md`; list what could
   not be tested (modern standby, a real camera breaking while listed); update `handoff.md`; results in
   [measurements.md](measurements.md), "Every requirement"
-- [ ] T058 With the maintainer's go: push, open the pull request, CI green on both systems
+- [x] T058 With the maintainer's go: push, open the pull request, CI green on both systems
 
 ## Dependencies
 
