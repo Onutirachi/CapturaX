@@ -4,14 +4,26 @@
 
 ## State
 
-Spec and plan approved, tasks written ([tasks.md](tasks.md), T001 to T058). No code yet.
+Implementation approved and started: T001 to T005 are done. T006 waits for the maintainer's go (it captures the screen).
+
+## Baseline (T001, code of `f1b4f1d`)
+
+`cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
+numbers never drop. After T005: Windows 1660, Linux 1635.
+
+Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
+
+- Windows: `D:\Arquivos\Projetos\CapturaX-main\target\release\capturax.exe`. Built in this repository's folder while
+  its code was the same as `f1b4f1d`'s, then copied to the worktree.
+- Linux: `~/Projetos/CapturaX-main/target/release/capturax`, built there.
+- T005's Windows release, for T006: `scratch/bin/capturax-t005.exe`.
 
 ## Done in the last session
 
-- The maintainer's four answers are in the spec: FR-011 (GStreamer's path proven, limits listed), FR-027 and FR-028
-  dropped, FR-002 (a live's limit by side and by area). Plan set to Approved.
-- Brought from the plan into the spec: no tag on an IPv6 link when the router's firewall is off (FR-022); an encoder
-  whose bitrate cannot be held is left out (FR-003).
+- T003: `mockups/compatibility.html` (ignored by git).
+- T004, T005: `open_fed` prepares the capture on the session's worker and gives its Direct3D 11 context to the pipeline
+  before it plays (`FedSource`, `GpuDevice`). 0 of 50 before, 50 of 50 after; the test had a race of its own, fixed:
+  [measurements.md](measurements.md).
 
 ## Decisions
 
@@ -22,9 +34,14 @@ Spec and plan approved, tasks written ([tasks.md](tasks.md), T001 to T058). No c
 
 ## Open questions
 
-None. T003's mockup will ask where the size warning and **Color standard** go.
+From T003's mockup; T013 and T030 wait for the answers:
+
+1. Size warning: **1A** an amber line under the row's name (recommended) or 1B an amber card across the row.
+2. **Color standard** in the toolbar: **2A** a second group in the Color range menu (recommended) or 2B a menu of its
+   own (the bar then needs 1440 px instead of 1154 to show names). In Record it is a row under Color range either way.
 
 ## Next step
 
-The maintainer's go for the implementation, then T001 to T005 in the background. The Linux PC must be on for T001 and
-T002. T006 is the first foreground test (it captures the screen): ask first.
+T006, foreground: ask first, then write its script in `scratch/` (50 short recordings of a screen with the processors
+loaded, with each of the two Windows binaries above). If the maintainer cannot be interrupted, T007 to T010 need no
+one. Test builds of one crate: `--target-dir target/k`, load runs: `scratch/k-load.sh`, Linux: `scratch/k-linux.sh`.

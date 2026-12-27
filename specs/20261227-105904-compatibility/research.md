@@ -37,8 +37,8 @@ picture, the same result); dropping the first pictures (hides it, and leaves old
 
 The roadmap's test fails for a second reason: 11 of 48 runs here, but its pictures are in system memory although
 their caps say Direct3D 11 (its `d3d11upload` passes them through), so it takes the slow path. The test must feed
-real Direct3D 11 pictures. Why the slow path gives a black first frame is **not proven**; if it still does after
-the change, it is followed to its cause, since FR-005's fallbacks may use it.
+real Direct3D 11 pictures. The slow path gives no black
+frame (T005, 100 of 100): the test's own race did, see [measurements.md](measurements.md).
 
 A window minimized at Start keeps its black start (recording FR-013): it has no picture to show.
 

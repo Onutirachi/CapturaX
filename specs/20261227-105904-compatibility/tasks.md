@@ -18,11 +18,11 @@ Never stage `scratch/`.
 
 ## Phase 1: Setup
 
-- [ ] T001 Record the baseline in `specs/20261227-105904-compatibility/handoff.md`: number of tests of
+- [x] T001 Record the baseline in `specs/20261227-105904-compatibility/handoff.md`: number of tests of
   `cargo test --workspace` on Windows and on Linux, and of `npm --prefix viewer test`; the numbers never drop
-- [ ] T002 [P] Build `main` at `f1b4f1d` in a git worktree outside the repository's folder, on both PCs, and keep the
+- [x] T002 [P] Build `main` at `f1b4f1d` in a git worktree outside the repository's folder, on both PCs, and keep the
   binaries for the latency comparison (quickstart §2) and T006; note where they are in the handoff
-- [ ] T003 [P] Mockup in `mockups/` (ignored by git), both themes and languages, for the maintainer to choose: the
+- [x] T003 [P] Mockup in `mockups/` (ignored by git), both themes and languages, for the maintainer to choose: the
   "Video reduced to…" warning under Codec (Record) and Resolution (Stream), and **Color standard** beside **Color
   range** in the toolbar and in the Record panel. T013 and T030 wait for the choice; the rest does not
 
@@ -31,13 +31,14 @@ Never stage `scratch/`.
 **Goal**: a recording or live starts with the picture (FR-009).
 **Independent test**: the roadmap's test passes 50 of 50 runs, 8 at once; 50 of 50 real recordings.
 
-- [ ] T004 [US1] The test `fed_pictures_are_scaled_with_bars_and_follow_a_new_size` in `crates/capture/src/screen.rs`
+- [x] T004 [US1] The test `fed_pictures_are_scaled_with_bars_and_follow_a_new_size` in `crates/capture/src/screen.rs`
   feeds real Direct3D 11 pictures from a device of its own (research R1), and checks the first frame; it must
   fail by chance under load before T005. Without a graphics card it is skipped, as today
-- [ ] T005 [US1] `open_fed` in `crates/capture/src/screen.rs` takes the capture's Direct3D 11 context and sets
+- [x] T005 [US1] `open_fed` in `crates/capture/src/screen.rs` takes the capture's Direct3D 11 context and sets
   `gst.d3d11.device.handle` on its pipeline before it plays; `crates/platform/src/windows/gpu_capture.rs` gives its own
   context; caller in `app/src/services/screens.rs`. T004 then passes 50 of 50, 8 at once. If the system memory path
   still gives a black first frame, follow it to its cause: the fallbacks of T018 may use it
+  Results: [measurements.md](measurements.md)
 - [ ] T006 [US1] **Foreground**, Windows: a script in `scratch/` makes 50 short recordings of a screen with the
   processors loaded and reads each first frame, with T002's build and with T005's (quickstart §3, 1 and 2); both
   counts in `specs/20261227-105904-compatibility/measurements.md`
