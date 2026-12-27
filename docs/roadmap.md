@@ -357,6 +357,10 @@ memory there, to be checked first): the #10b folder's `diagnosis/tech-media.md`,
   live, an amber tag on an IPv6 link without a pinhole; CGNAT detection by STUN needs a
   constitution change (principle V), the maintainer's call.
 - The latency bubble's constants measured on one setup.
+- A screen capture's first frame is sometimes the black background, without the picture, on a loaded PC
+  (`fed_pictures_are_scaled_with_bars_and_follow_a_new_size` in `crates/capture/src/screen.rs` fails by chance: 9
+  of 48 runs under load on `main` at `566cb89`). To see first: whether a real recording or live can start with
+  that black frame too; then fix the cause, not only the test (maintainer, 2026-12-26).
 
 ```text
 /speckit-specify Compatibility (see docs/roadmap.md #10d): what breaks or degrades on other PCs,

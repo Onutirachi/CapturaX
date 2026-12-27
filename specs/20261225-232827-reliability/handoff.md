@@ -47,8 +47,8 @@ next start (Linux, T043): nothing tells the app of it, and FR-023 does not ask f
 
 ## Open questions
 
-- Where to fix the older screen test that fails by chance on a loaded PC (measurements.md, "A test that still fails
-  by chance"). Recommended: #10d. If it fails in this pull request's CI, rerun the job.
+None. The older screen test that fails by chance on a loaded PC (measurements.md, "A test that still fails by
+chance") went to #10d (the maintainer). If it fails in this pull request's CI, rerun the job.
 
 Not proven yet: modern standby, which no PC here has (plan step 10); reports about it differ
 (research R11, "As built (T046)").
@@ -63,7 +63,7 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-T058, only with the maintainer's go: push the branch, open the pull request, CI green on both systems. No test by
+T058, with the maintainer's go given: the pull request is open or about to; CI green on both systems, then the merge. No test by
 hand is left, and neither PC is needed for one. The card may need `Reiniciar placa ezcap.bat` (the maintainer's
 desktop) after the sleeps.
 
