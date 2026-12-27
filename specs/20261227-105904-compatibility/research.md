@@ -112,8 +112,13 @@ Sunshine tries duplication, then WGC (SUN `display_base.cpp:1036`). Ours goes on
 | D3D12 | `max-bitrate` | none |
 | x264 | as today | as today |
 
-**Decision**: these, with 1.5 times as the peak and 0.5 s as VA's buffer; a test encodes noise and measures every
-1 s window. A VA encoder that offers neither VBR nor CBR (some low-power ones offer only constant quality) is left
+**Decision, corrected by the test (T010)**: 1 s can hold the peak **and** a full buffer, so 1.5 times as the peak
+gave 1.65 on NVENC. Peak and buffer together are now 1.5 times: 4/3 of the bitrate and an eighth of a second for NVENC
+and x264, the bitrate itself and 0.5 s for VA (its least). D3D12 has no buffer to set and passes 2 times in VBR, so it
+uses `cbr`; NVIDIA's passes 3 times even so and is left out. In VA, `bitrate` is the target and the peak is
+`bitrate` × 100 ÷ `target-percentage` (`gstvah264enc.c`); the code took it for the peak, so its files were 1.5 times
+too big. A recording keeps 1.5 times as the peak. QSV and VA are not measured: no such hardware here. The test encodes
+noise after a still picture and measures every 1 s window ([measurements.md](measurements.md)). A VA encoder that offers neither VBR nor CBR (some low-power ones offer only constant quality) is left
 out: its bitrate cannot be kept.
 
 **Overload**: OBS asks for more than 10 lost frames in a second and 0.1 % in total, and paints its statistics red

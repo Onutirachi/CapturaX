@@ -62,8 +62,8 @@ Never stage `scratch/`.
 - [x] T009 [US1] `limit` in `crates/record/src/encoders.rs`: the sink template's largest width and height, held under the
   table of ceilings per codec of research R2; tests with a template that says 8192 for all, one with no limit, and one
   that uses its longest side for both
-- [ ] T010 [US1] Peak and buffer per maker for a live in `crates/record/src/encoders.rs`, as research R5's table: 1.5
-  times the bitrate as the peak, 0.5 s as VA's buffer; a VA encoder with neither VBR nor CBR is left out, with its log
+- [x] T010 [US1] Peak and buffer per maker for a live in `crates/record/src/encoders.rs`, as research R5's table: peak
+  and buffer within 1.5 times the bitrate together, 0.5 s as VA's buffer; a VA encoder with neither VBR nor CBR is left out, with its log
   line. Test: noise encoded at each live setting, with NVIDIA's, AMD's and x264's encoders where present: no 1 s window
   over 1.5 times
 

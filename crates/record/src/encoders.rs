@@ -187,6 +187,11 @@ impl Name {
     }
 }
 
+/// An element's family; none for a name [`Name::parse`] does not know.
+fn family(encoder: &gst::Element) -> Option<Family> {
+    Some(Name::parse(&encoder.factory()?.name())?.family)
+}
+
 /// The largest size a maker's encoders take per format (compatibility research R2), over whatever
 /// an element says: Media Foundation says 8192 for all, VA nothing when its driver does not tell,
 /// and QSV its longest side for both.
@@ -596,6 +601,9 @@ fn encode_key_frame(
     let encoder = gst::ElementFactory::make(element).build().map_err(|e| e.to_string())?;
     let card = card(&encoder);
     let _ = progress.send(Progress::Made(card.clone()));
+    if family(&encoder) == Some(Family::Va) && bitrate_mode(&encoder).is_none() {
+        return Err("it keeps no bitrate: neither VBR nor CBR".to_string());
+    }
     configure(&encoder, 4000, 30);
     let sink = gst_app::AppSink::builder().sync(false).build();
     let chain = [&source, &filter, &convert, &encoder, sink.upcast_ref::<gst::Element>()];
@@ -644,10 +652,14 @@ fn encode_key_frame(
             break;
         }
     }
-    Name::parse(element)
+    let vendor = Name::parse(element)
         .and_then(Name::vendor)
         .or_else(|| adapter_vendor(&encoder, card.as_ref(), preferred, node_vendor))
-        .ok_or_else(|| "unknown vendor".to_string())
+        .ok_or_else(|| "unknown vendor".to_string())?;
+    if holds_no_bitrate(family(&encoder), vendor) {
+        return Err("it passes 3 times its bitrate in every mode".to_string());
+    }
+    Ok(vendor)
 }
 
 /// Variable bitrate with `bitrate_kbps` as the target and a 1.5× maximum, a key frame every `fps`
@@ -656,54 +668,88 @@ fn encode_key_frame(
 /// quantization, as OBS's default tuning (hardening FR-016, research R14; at 2160p60 still far
 /// above real time, the size within 4% of the target).
 pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
-    configure_with_gop(encoder, bitrate_kbps, fps.max(1));
-    let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
-    if name.starts_with("nv") {
+    let maximum = bitrate_kbps.max(1).saturating_mul(3) / 2;
+    configure_with_gop(encoder, bitrate_kbps, maximum, fps.max(1));
+    if family(encoder) == Some(Family::Nv) {
         set_option(encoder, "spatial-aq", "true");
         set_option(encoder, "temporal-aq", "true");
     }
 }
 
 /// Each live encoder's low-delay switch (live research R3), set over [`configure`]'s settings.
-/// `vah264enc`'s `b-frames=0` is already among them; `d3d12h264enc` and `openh264enc` have none.
-const LIVE_SWITCHES: &[(&str, &[(&str, &str)])] = &[
-    ("nvh264enc", &[("zerolatency", "true"), ("rc-lookahead", "0")]),
-    // Required, not a preference: without it the iGPU does not keep 1080p60 in real time.
-    ("amfh264enc", &[("usage", "ultra-low-latency")]),
-    ("qsvh264enc", &[("low-latency", "true")]),
-    ("vah264enc", &[("b-frames", "0")]),
-    ("x264enc", &[("tune", "zerolatency")]),
-];
+/// VA's `b-frames=0` is already among them; `openh264enc` has none.
+fn live_switches(family: Family) -> &'static [(&'static str, &'static str)] {
+    match family {
+        Family::Nv => &[("zerolatency", "true"), ("rc-lookahead", "0")],
+        // The usage is required, not a preference: without it the iGPU does not keep 1080p60 in
+        // real time. The rate control holds the peaks (compatibility research R5).
+        Family::Amf => &[("usage", "ultra-low-latency"), ("rate-control", "lcvbr")],
+        Family::Va => &[("b-frames", "0")],
+        Family::Qsv => &[("low-latency", "true")],
+        Family::X264 => &[("tune", "zerolatency")],
+        // Its VBR has no buffer to set and passes twice the target (compatibility research R5).
+        Family::D3d12 => &[("rate-control", "cbr")],
+        Family::OpenH264 => &[],
+    }
+}
 
 /// [`configure`] for a live (live research R3): the same rate control and no B-frames, a GOP of
 /// 2 s, and each encoder's low-delay switch. The key frame every second comes from `isofmp4mux`,
 /// which asks for one at each fragment start; the encoder's own GOP is only a fallback, at 2 s
 /// so it never lands one frame before a request (x264 on Linux did with 1 s, probe P2b).
 pub fn configure_live(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
-    configure_with_gop(encoder, bitrate_kbps, fps.max(1).saturating_mul(2));
-    let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
-    let switches = LIVE_SWITCHES.iter().find(|(element, _)| *element == name);
-    for (property, value) in switches.map_or(&[][..], |(_, list)| list) {
+    let maximum = live_maximum_kbps(bitrate_kbps);
+    configure_with_gop(encoder, bitrate_kbps, maximum, fps.max(1).saturating_mul(2));
+    let Some(family) = family(encoder) else {
+        return;
+    };
+    for (property, value) in live_switches(family) {
         set_option(encoder, property, value);
     }
     // A bounded frame size (live research R3, T087): a VBV of an eighth of a second of the
     // maximum rate, so a key frame does not hold a chunk back on an upload at the live's rate.
-    let maximum = bitrate_kbps.max(1).saturating_mul(3) / 2;
     let vbv = live_vbv_kbits(bitrate_kbps);
-    if name.starts_with("nv") {
-        set_option(encoder, "vbv-buffer-size", &vbv.to_string());
-    } else if name == "x264enc" {
-        set_option(
+    match family {
+        Family::Nv => set_option(encoder, "vbv-buffer-size", &vbv.to_string()),
+        Family::X264 => set_option(
             encoder,
             "option-string",
             &format!("vbv-maxrate={maximum}:vbv-bufsize={vbv}"),
-        );
+        ),
+        // The least VA takes is half a second of the maximum: under it, it uses 2 s. With that
+        // much, only the target as the maximum keeps 1 s within 1.5 times.
+        Family::Va => {
+            set_option(encoder, "target-percentage", "100");
+            set_option(encoder, "cpb-size", &bitrate_kbps.max(1).div_ceil(2).to_string());
+        }
+        // It has no buffer to set, and Intel's runtime then takes 2 s of the maximum: each frame is bounded
+        // instead (compatibility research R5; not tried on Intel hardware).
+        Family::Qsv => {
+            let (key, other) = live_frame_bytes(bitrate_kbps, fps);
+            set_option(encoder, "max-frame-size-i", &key.to_string());
+            set_option(encoder, "max-frame-size-p", &other.to_string());
+        }
+        _ => {}
     }
 }
 
-/// The live's VBV in kbits: an eighth of a second of the maximum rate (1.5× the target).
+/// The live's maximum rate: 1 s holds it and the VBV's eighth of a second, together 1.5 times the
+/// target (FR-007).
+fn live_maximum_kbps(bitrate_kbps: u32) -> u32 {
+    (bitrate_kbps.max(1).saturating_mul(4) / 3).max(1)
+}
+
+/// The most bytes of a key frame and of another one, for 1 s with its one key frame to hold at most 1.5 times
+/// the bitrate (FR-007): a quarter of a second of it, and 1.25 times an even share.
+fn live_frame_bytes(bitrate_kbps: u32, fps: u32) -> (u32, u32) {
+    let second = u64::from(bitrate_kbps.max(1)) * 1000 / 8;
+    let bytes = |bytes: u64| u32::try_from(bytes.max(1)).unwrap_or(u32::MAX);
+    (bytes(second / 4), bytes(second * 5 / 4 / u64::from(fps.max(1))))
+}
+
+/// The live's VBV in kbits: an eighth of a second of the maximum rate.
 fn live_vbv_kbits(bitrate_kbps: u32) -> u32 {
-    (bitrate_kbps.max(1).saturating_mul(3) / 2 / 8).max(1)
+    (live_maximum_kbps(bitrate_kbps) / 8).max(1)
 }
 
 /// The live's encoder: [`order`]'s H.264 entry (live FR-011, H.264 only).
@@ -711,9 +757,23 @@ pub fn live_encoder(validated: &[Encoder], preferred: Option<Vendor>) -> Option<
     order(validated, preferred).into_iter().find(|e| e.codec == Codec::H264)
 }
 
-/// [`configure`] with a key frame every `gop` frames.
-fn configure_with_gop(encoder: &gst::Element, bitrate_kbps: u32, gop: u32) {
-    let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
+/// The mode that keeps an encoder's bitrate, VBR first; none for a VA one whose driver offers only
+/// constant quality (some low-power ones, compatibility research R5).
+fn bitrate_mode(encoder: &gst::Element) -> Option<&'static str> {
+    let modes = gst::glib::EnumClass::with_type(encoder.find_property("rate-control")?.value_type())?;
+    ["vbr", "cbr"]
+        .into_iter()
+        .find(|mode| modes.value_by_nick(mode).is_some())
+}
+
+/// NVIDIA's through Direct3D 12 (measured, compatibility research R5); `nv*` takes its place.
+fn holds_no_bitrate(family: Option<Family>, vendor: Vendor) -> bool {
+    family == Some(Family::D3d12) && vendor == Vendor::Nvidia
+}
+
+/// [`configure`] with a key frame every `gop` frames and `maximum` as the peak in kbit/s.
+fn configure_with_gop(encoder: &gst::Element, bitrate_kbps: u32, maximum: u32, gop: u32) {
+    let family = family(encoder);
     // B-frames shift the picture by their composition offset: `mp4mux` writes no edit list in a
     // fragmented file to cancel it (task T032a). Set even where 0 is the default: x264's presets
     // turn them on (3 in `veryfast`).
@@ -723,9 +783,8 @@ fn configure_with_gop(encoder: &gst::Element, bitrate_kbps: u32, gop: u32) {
         }
     }
     let target = bitrate_kbps.max(1);
-    let maximum = target.saturating_mul(3) / 2;
     let gop = gop.to_string();
-    if name == "x264enc" {
+    if family == Some(Family::X264) {
         set_option(encoder, "bitrate", &target.to_string());
         set_option(encoder, "key-int-max", &gop);
         set_option(encoder, "speed-preset", "veryfast");
@@ -737,19 +796,19 @@ fn configure_with_gop(encoder: &gst::Element, bitrate_kbps: u32, gop: u32) {
             "option-string",
             &format!("vbv-maxrate={maximum}:vbv-bufsize={maximum}"),
         );
-    } else if name == "openh264enc" {
+    } else if family == Some(Family::OpenH264) {
         set_option(encoder, "rate-control", "bitrate");
         set_option(encoder, "bitrate", &(u64::from(target) * 1000).to_string());
         set_option(encoder, "max-bitrate", &(u64::from(maximum) * 1000).to_string());
         set_option(encoder, "gop-size", &gop);
-    } else if name.starts_with("va") {
-        // VA's `bitrate` is the maximum in VBR; the target is a percentage of it.
-        set_option(encoder, "rate-control", "vbr");
-        set_option(encoder, "bitrate", &maximum.to_string());
+    } else if family == Some(Family::Va) {
+        // VA's `bitrate` is the target; in VBR its maximum is the target over the percentage.
+        set_option(encoder, "rate-control", bitrate_mode(encoder).unwrap_or("vbr"));
+        set_option(encoder, "bitrate", &target.to_string());
         set_option(encoder, "target-percentage", "67");
         set_option(encoder, "key-int-max", &gop);
     } else {
-        let rate_control = if name.starts_with("nv") {
+        let rate_control = if family == Some(Family::Nv) {
             "rc-mode"
         } else {
             "rate-control"
@@ -758,9 +817,9 @@ fn configure_with_gop(encoder: &gst::Element, bitrate_kbps: u32, gop: u32) {
         set_option(encoder, "bitrate", &target.to_string());
         set_option(encoder, "max-bitrate", &maximum.to_string());
         set_option(encoder, "gop-size", &gop);
-        if name.starts_with("nv") {
+        if family == Some(Family::Nv) {
             set_option(encoder, "preset", "p5");
-        } else if name.starts_with("amf") {
+        } else if family == Some(Family::Amf) {
             set_option(encoder, "preset", "quality");
         }
     }
@@ -926,6 +985,13 @@ mod tests {
         );
         let open = encoder(Codec::H264, "openh264enc", Vendor::Software);
         assert_eq!(open.limit, (3840, 2160));
+    }
+
+    #[test]
+    fn nvidia_s_direct3d_12_encoder_holds_no_bitrate() {
+        assert!(holds_no_bitrate(Some(Family::D3d12), Vendor::Nvidia));
+        assert!(!holds_no_bitrate(Some(Family::D3d12), Vendor::Amd));
+        assert!(!holds_no_bitrate(Some(Family::Nv), Vendor::Nvidia));
     }
 
     #[test]
@@ -1112,7 +1178,18 @@ mod tests {
         assert_eq!(pick(&validated[..1]), None);
     }
 
-    /// Every switch of [`LIVE_SWITCHES`] exists on its element and takes its value, and the GOP is
+    #[test]
+    fn a_second_of_the_largest_frames_holds_a_live_s_peak() {
+        for (kbps, fps) in [(1500, 30), (9000, 60), (50_000, 120)] {
+            let (key, other) = live_frame_bytes(kbps, fps);
+            let second = f64::from(key) + f64::from(other) * f64::from(fps - 1);
+            let times = second * 8.0 / 1000.0 / f64::from(kbps);
+            assert!((1.4..=1.5).contains(&times), "{kbps} kb/s at {fps}: {times:.2}");
+            assert!(key > other);
+        }
+    }
+
+    /// Every switch of [`live_switches`] exists on its element and takes its value, and the GOP is
     /// 2 s, on the encoders registered here (the others are skipped).
     #[test]
     fn live_settings_exist_on_each_registered_element() {
@@ -1120,14 +1197,15 @@ mod tests {
             return;
         }
         load_media_foundation();
-        for (name, switches) in LIVE_SWITCHES {
-            if gst::ElementFactory::find(name).is_none() {
-                println!("{name} not registered: skipped");
+        for (parsed, factory) in candidates() {
+            if parsed.codec != Codec::H264 {
                 continue;
             }
-            let element = gst::ElementFactory::make(name).build().unwrap();
+            let name = factory.name();
+            let switches = live_switches(parsed.family);
+            let element = factory.create().build().unwrap();
             configure_live(&element, 6000, 60);
-            for (property, value) in *switches {
+            for (property, value) in switches {
                 let spec = element
                     .find_property(property)
                     .unwrap_or_else(|| panic!("{name} has no {property}"));
@@ -1159,10 +1237,10 @@ mod tests {
         assert_eq!(x264.property::<u32>("key-int-max"), 60);
         assert_eq!(x264.property::<u32>("bframes"), 0);
         assert!(x264.property::<bool>("sliced-threads"));
-        // The live's VBV: an eighth of a second of the 9000 kb/s maximum.
+        // The live's VBV: an eighth of a second of the 8000 kb/s maximum.
         assert_eq!(
             x264.property::<String>("option-string"),
-            "vbv-maxrate=9000:vbv-bufsize=1125"
+            "vbv-maxrate=8000:vbv-bufsize=1000"
         );
     }
 
@@ -1173,7 +1251,7 @@ mod tests {
         }
         let live = gst::ElementFactory::make("nvh264enc").build().unwrap();
         configure_live(&live, 8000, 60);
-        assert_eq!(live.property::<u32>("vbv-buffer-size"), 1500);
+        assert_eq!(live.property::<u32>("vbv-buffer-size"), 1333);
         let recording = gst::ElementFactory::make("nvh264enc").build().unwrap();
         configure(&recording, 8000, 60);
         assert_eq!(recording.property::<u32>("vbv-buffer-size"), 0);
@@ -1201,9 +1279,121 @@ mod tests {
 
     #[test]
     fn the_live_vbv_is_an_eighth_of_a_second_of_the_maximum() {
-        assert_eq!(live_vbv_kbits(8000), 1500);
-        assert_eq!(live_vbv_kbits(6000), 1125);
+        assert_eq!(live_vbv_kbits(8000), 1333);
+        assert_eq!(live_vbv_kbits(6000), 1000);
         assert_eq!(live_vbv_kbits(0), 1);
+        // 1 s of it and the VBV: 1.5 times the target.
+        assert_eq!(live_maximum_kbps(6000) + live_vbv_kbits(6000), 9000);
+    }
+
+    /// The most a live's encoder gives over any 1 s, as a multiple of its bitrate: 2 s of a still
+    /// picture, for it to save bits, then 3 s of noise. The noise is made at a quarter of the size:
+    /// at the full one, the least AMD's gives (QP 51) is already over the limit (1080p60:
+    /// 11 Mb/s for 9), whatever its settings.
+    fn noise_peak(element: &str, (width, height, fps): (i32, i32, i32), kbps: u32) -> f64 {
+        let description = format!(
+            "videotestsrc name=source pattern=black num-buffers={} ! \
+             video/x-raw,format=NV12,width={},height={},framerate={fps}/1 ! videobalance contrast=0.25 ! videoscale ! \
+             video/x-raw,format=NV12,width={width},height={height} ! videoconvert ! \
+             {element} name=encoder ! appsink name=sink sync=false",
+            fps * 5,
+            width / 8 * 2,
+            height / 8 * 2,
+        );
+        let pipeline = gst::parse::launch(&description)
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        configure_live(&pipeline.by_name("encoder").unwrap(), kbps, fps as u32);
+        let source = pipeline.by_name("source").unwrap();
+        let changed = source.clone();
+        let made = std::sync::atomic::AtomicI32::new(1);
+        source
+            .static_pad("src")
+            .unwrap()
+            .add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                if made.fetch_add(1, Ordering::Relaxed) == fps * 2 {
+                    set_option(&changed, "pattern", "snow");
+                }
+                gst::PadProbeReturn::Ok
+            });
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let sink = pipeline
+            .by_name("sink")
+            .unwrap()
+            .downcast::<gst_app::AppSink>()
+            .unwrap();
+        let mut sizes = Vec::new();
+        while let Ok(sample) = sink.pull_sample() {
+            sizes.push(sample.buffer().unwrap().size());
+        }
+        let error = pipeline.bus().unwrap().pop_filtered(&[gst::MessageType::Error]);
+        pipeline.set_state(gst::State::Null).unwrap();
+        assert!(error.is_none(), "{element} {width}x{height}@{fps}: {error:?}");
+        assert_eq!(sizes.len(), fps as usize * 5, "{element} {width}x{height}@{fps}");
+        let most = sizes
+            .windows(fps as usize)
+            .map(|w| w.iter().sum::<usize>())
+            .max()
+            .unwrap();
+        most as f64 * 8.0 / 1000.0 / f64::from(kbps)
+    }
+
+    /// The first encoder of each kind here that a live may use and its software one. Without `openh264enc`, the
+    /// last resort: it does not hold its maximum (up to 2.2 times, compatibility research R5).
+    fn live_elements() -> Vec<String> {
+        load_media_foundation();
+        candidates()
+            .into_iter()
+            .filter(|(name, _)| name.codec == Codec::H264 && name.family != Family::OpenH264)
+            .map(|(_, factory)| factory.name().to_string())
+            .filter(|element| check(element, None, |_| None, OPEN_LIMIT).1.is_ok())
+            .collect()
+    }
+
+    /// The live's settings that are quick to encode; the rest in the ignored one.
+    #[test]
+    fn x264_holds_a_live_s_peaks() {
+        gst::init().unwrap();
+        if gst::ElementFactory::find("x264enc").is_none() {
+            return;
+        }
+        for (size, kbps) in [((854, 480, 30), 1500), ((1280, 720, 30), 3000)] {
+            let peak = noise_peak("x264enc", size, kbps);
+            assert!(peak <= 1.5, "{size:?} at {kbps} kb/s: {peak:.2} times");
+        }
+    }
+
+    /// The automatic settings at which `element` passes 1.5 times the bitrate.
+    fn settings_over(element: &str) -> Vec<String> {
+        let mut over = Vec::new();
+        for (width, height) in [(854, 480), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
+            for fps in [30, 60, 120] {
+                let kbps = crate::bitrate::live_auto_kbps(height as u32, fps as u32);
+                let peak = noise_peak(element, (width, height, fps), kbps);
+                println!("{element} {width}x{height}@{fps} {kbps} kb/s: {peak:.2}");
+                if peak > 1.5 {
+                    over.push(format!("{element} {width}x{height}@{fps}: {peak:.2}"));
+                }
+            }
+        }
+        over
+    }
+
+    /// Every live setting, each maker's encoder here (FR-007).
+    #[test]
+    #[ignore = "encodes on the real encoders for a minute"]
+    fn every_encoder_holds_a_live_s_peaks() {
+        gst::init().unwrap();
+        // One thread each: they are different hardware, but for the d3d12 ones.
+        let over: Vec<String> = std::thread::scope(|scope| {
+            let runs: Vec<_> = live_elements()
+                .into_iter()
+                .map(|element| scope.spawn(move || settings_over(&element)))
+                .collect();
+            runs.into_iter().flat_map(|run| run.join().unwrap()).collect()
+        });
+        assert!(over.is_empty(), "{over:#?}");
     }
 
     #[test]

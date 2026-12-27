@@ -40,3 +40,25 @@ a time. A frame is black when its brightest point is under 10 of 255. Script: `s
 - One start given up followed the same late first frame; the other's log was not looked into. An earlier run, stopped
   by the script at its fourth `main` recording, had one more: 7.1 s between the first frame and the pipeline built,
   cause not known. T005 had none in 50 starts; so few cases do not prove that it cannot happen.
+
+## Encoders of the maintainer's PC (T008, T009)
+
+The check of all takes 3.2 s. New in it: `d3d12h264device1enc`, on the AMD card. The table is as before (NVIDIA's for
+the three formats). Limits read: H.264 4096 × 4096; HEVC 8192 × 8192 (NVIDIA) and 8192 × 4352 (AMD); AV1 8192 × 8192.
+
+## A live's peaks (T010, FR-007)
+
+`every_encoder_holds_a_live_s_peaks`: 2 s of a still picture, then 3 s of noise, at the 15 automatic settings (480p to
+2160p, 30, 60 and 120 fps). The most any 1 s holds, as a multiple of the bitrate; the limit is 1.5. About 75 s.
+
+| Encoder | 1.5 times as the peak | Final |
+|---|---|---|
+| `nvh264enc` | 1.65 | **1.49** |
+| `x264enc` | 1.47 | **1.47** |
+| `amfh264enc` (`lcvbr`) | 1.04 | **1.04** |
+| `d3d12h264device1enc` (AMD) | 2.47 | **1.10** (`cbr`) |
+| `d3d12h264enc` (NVIDIA) | 5.06 | 3.28 in `cbr`: left out |
+
+The noise is weak (contrast 0.25, made at a quarter of the size) on purpose: with full noise every encoder's least,
+at the worst quality, is over the limit (`amfh264enc` at 1080p60: 11.2 Mb/s for a limit of 9), whatever its settings.
+Full noise at 1080p60 for 6 Mb/s: `lcvbr` 12.7 Mb/s, `vbr` and `cbr` 22.5.
