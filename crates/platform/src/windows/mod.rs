@@ -1,6 +1,6 @@
 //! Windows implementation of the platform layer.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, HMONITOR, MONITORINFO};
@@ -108,6 +108,11 @@ pub(crate) fn utc_offset(time: std::time::SystemTime) -> i32 {
     }
     let local = (u64::from(local.dwHighDateTime) << 32) | u64::from(local.dwLowDateTime);
     ((local as i64 - ticks as i64) / 10_000_000) as i32
+}
+
+/// The encoders tell it themselves.
+pub(crate) fn card_vendor(_node: &Path) -> Option<u32> {
+    None
 }
 
 pub(crate) fn app_folder() -> Option<PathBuf> {

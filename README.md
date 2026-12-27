@@ -158,7 +158,8 @@ playable up to about the last second after a crash; on Stop it is copied into a 
 the same tracks, and "Recording saved" offers **Show**. Start is refused below 1 GB free.
 
 If the hardware encoder fails or the files look wrong, set `CAPTURAX_ENCODER=software` before
-starting the app: it records and streams H.264 with x264 only. The encoders, the audio and the file come
+starting the app: it records and streams H.264 with x264 only. `nvidia`, `amd` and `intel` keep only
+that maker's encoders. The encoders, the audio and the file come
 from GStreamer plugins: `d3d12`, `nvcodec`, `amfcodec`, `qsv`, `va`, `openh264` (plugins-bad),
 `x264` (plugins-ugly), `avenc_aac` (libav), `isomp4` (plugins-good), `audiomixer`
 (plugins-base) and, on Linux, `pipewire` for the portal's screens and windows.

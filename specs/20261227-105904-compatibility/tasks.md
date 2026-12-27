@@ -53,13 +53,13 @@ Never stage `scratch/`.
 - [x] T007 [US1] `Encoder.element` in `crates/record/src/encoders.rs` owns its name instead of `&'static str`; follow it
   in `crates/record/src/pipeline.rs`, `app/src/core/{mod,route}.rs`, `app/src/features/{live,recording}/logic.rs`. No
   change in behavior
-- [ ] T008 [US1] Candidates from the registry in `crates/record/src/encoders.rs`: type encoder, rank NONE and up, by the
+- [x] T008 [US1] Candidates from the registry in `crates/record/src/encoders.rs`: type encoder, rank NONE and up, by the
   name pattern of today's families plus `lp` and device numbers (research R3). New fields `card` (LUID on Windows, render
   node on Linux; none for software or when not told) and `low_power`. Order: today's, then normal before low-power, then
   the lower device number; one per format. A VA encoder's maker comes from `/sys/class/drm/<node>/device/vendor`, read in
   `crates/platform/src/linux/`. `CAPTURAX_ENCODER` also takes `nvidia`, `amd` and `intel`. One log line per
   candidate: kept or left out and why, card, limit
-- [ ] T009 [US1] `limit` in `crates/record/src/encoders.rs`: the sink template's largest width and height, held under the
+- [x] T009 [US1] `limit` in `crates/record/src/encoders.rs`: the sink template's largest width and height, held under the
   table of ceilings per codec of research R2; tests with a template that says 8192 for all, one with no limit, and one
   that uses its longest side for both
 - [ ] T010 [US1] Peak and buffer per maker for a live in `crates/record/src/encoders.rs`, as research R5's table: 1.5

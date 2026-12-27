@@ -55,6 +55,12 @@ mod activation;
 pub use activation::raise_window;
 
 mod gpu;
+
+/// The PCI vendor id of a render node's graphics card (`/dev/dri/renderD128`); none on Windows,
+/// where the encoders tell their card's maker themselves.
+pub fn card_vendor(node: &Path) -> Option<u32> {
+    os::card_vendor(node)
+}
 pub use gpu::{PerformanceGuard, gpu_performance};
 
 mod notify;
