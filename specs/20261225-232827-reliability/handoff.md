@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Phase 12, the Windows half, is done (T052 to T055). Of Phase 13 (close) only T058 is left: the pull request. Tests now: Windows 1659 passed, Linux 1635, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Phase 12, the Windows half, is done (T052 to T055). Phase 13 (close) is done: merged. Tests now: Windows 1659 passed, Linux 1635, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -63,12 +63,8 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-T058: pull request #18 is open. The maintainer's go is given to merge it (squash) once CI is green on both systems. The
-first CI run failed on its own setup: no PipeWire client configuration on Linux, and 30 min not enough for Windows with
-no cache; both corrected in `ci.yml` (the second run still failed on
-Linux: the configuration is in `pipewire-bin`, not in `libpipewire-0.3-common`). No test by
-hand is left, and neither PC is needed for one. The card may need `Reiniciar placa ezcap.bat` (the maintainer's
-desktop) after the sleeps.
+None: pull request #18 is merged into `main` (2026-12-27), CI green on both systems. The next spec is #10d. The card
+may need `Reiniciar placa ezcap.bat` (the maintainer's desktop) after the sleeps.
 
 The builds of `main` and the branch are in `target/sbs/main` and `target/sbs/branch` (the older ones in
 `code-structure/` there); the worktree `D:\Arquivos\Projetos\CapturaX-main` is at `566cb89`.
