@@ -27,11 +27,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 const AAC_PACKET_SECONDS: f64 = 1024.0 / AUDIO_RATE as f64;
 
 fn software(element: &'static str) -> Encoder {
-    Encoder {
-        codec: Codec::H264,
-        element,
-        vendor: Vendor::Software,
-    }
+    Encoder::new(Codec::H264, element, Vendor::Software)
 }
 
 fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
@@ -888,11 +884,7 @@ fn levels(
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.input_range = range;
-    plan.encoder = Encoder {
-        codec: Codec::H264,
-        element: encoder,
-        vendor,
-    };
+    plan.encoder = Encoder::new(Codec::H264, encoder, vendor);
     let path = plan.output.file().unwrap().to_path_buf();
     let (width, height) = (plan.width as usize, plan.height as usize);
     let mut frame = vec![low; width * height * 3 / 2];
@@ -973,11 +965,7 @@ fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8,
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.input_memory = InputMemory::D3d12;
     plan.input_range = capture::Range::Limited;
-    plan.encoder = Encoder {
-        codec: Codec::H264,
-        element: encoder,
-        vendor,
-    };
+    plan.encoder = Encoder::new(Codec::H264, encoder, vendor);
     let path = plan.output.file().unwrap().to_path_buf();
     let frames = Pulled::new(&format!(
         "videotestsrc pattern=bar ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 !          d3d12upload ! d3d12convert add-borders=true ! {}",
@@ -1215,11 +1203,7 @@ fn a_flash_and_a_beep_pushed_together_stay_together() {
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn a_flash_and_a_beep_pushed_together_stay_together_with_nvenc() {
-    flash_and_beep_in_step(Encoder {
-        codec: Codec::H264,
-        element: "nvh264enc",
-        vendor: Vendor::Nvidia,
-    });
+    flash_and_beep_in_step(Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia));
 }
 
 /// Starts a recording of `plan`, pushes `frame()` for 10 frames, asks a still, pushes 10 more and
@@ -1352,11 +1336,7 @@ fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.input_memory = InputMemory::D3d12;
     plan.input_range = capture::Range::Limited;
-    plan.encoder = Encoder {
-        codec: Codec::H264,
-        element: "nvh264enc",
-        vendor: Vendor::Nvidia,
-    };
+    plan.encoder = Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia);
     let frames = Pulled::new(&format!(
         "videotestsrc pattern=white ! video/x-raw,format=BGRA,width=1280,height=720,framerate=30/1 ! \
          d3d12upload ! d3d12convert ! {}",

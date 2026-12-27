@@ -43,12 +43,22 @@ impl Vendor {
 }
 
 /// One working encoder in the table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Encoder {
     pub codec: Codec,
     /// The GStreamer element's factory name.
-    pub element: &'static str,
+    pub element: String,
     pub vendor: Vendor,
+}
+
+impl Encoder {
+    pub fn new(codec: Codec, element: impl Into<String>, vendor: Vendor) -> Self {
+        Self {
+            codec,
+            element: element.into(),
+            vendor,
+        }
+    }
 }
 
 /// The candidates per format, best first: research R4's Windows and Linux columns in one list.
@@ -148,7 +158,7 @@ pub fn order(validated: &[Encoder], preferred: Option<Vendor>) -> Vec<Encoder> {
                     .filter(|e| codec == Codec::H264 && e.codec == codec && e.vendor == Vendor::Software)
                     .min_by_key(|e| position(e))
             };
-            hardware.or_else(software).copied()
+            hardware.or_else(software).cloned()
         })
         .collect()
 }
@@ -246,11 +256,7 @@ fn validate_all(preferred: Option<Vendor>, software_only: bool) -> Vec<Encoder> 
                 continue;
             }
             match check(element, preferred, OPEN_LIMIT) {
-                Ok(vendor) => validated.push(Encoder {
-                    codec: *codec,
-                    element,
-                    vendor,
-                }),
+                Ok(vendor) => validated.push(Encoder::new(*codec, *element, vendor)),
                 Err(reason) => log::info!("encoders: {element} left out: {reason}"),
             }
         }
@@ -286,14 +292,15 @@ enum Progress {
 /// Encodes test frames with `element`; its vendor when it opens within `open_limit` and a key
 /// frame comes out within [`CHECK_LIMIT`] of that. The encoder runs on a thread of its own, since
 /// a stuck driver returns neither from opening nor from closing: that thread is then abandoned.
-fn check(element: &'static str, preferred: Option<Vendor>, open_limit: Duration) -> Result<Vendor, String> {
+fn check(element: &str, preferred: Option<Vendor>, open_limit: Duration) -> Result<Vendor, String> {
     let (sender, progress) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = Arc::clone(&stop);
+    let name = element.to_owned();
     std::thread::Builder::new()
         .name("encoder-check".into())
         .spawn(move || {
-            encode_test(element, preferred, &sender, &stopped);
+            encode_test(&name, preferred, &sender, &stopped);
             let _ = sender.send(Progress::Closed);
         })
         .map_err(|e| e.to_string())?;
@@ -538,7 +545,7 @@ mod tests {
     use super::*;
 
     fn encoder(codec: Codec, element: &'static str, vendor: Vendor) -> Encoder {
-        Encoder { codec, element, vendor }
+        Encoder::new(codec, element, vendor)
     }
 
     fn software() -> Encoder {
@@ -574,7 +581,7 @@ mod tests {
         ];
         let table = order(&validated, Some(Vendor::Nvidia));
         assert_eq!(
-            table.iter().map(|e| e.element).collect::<Vec<_>>(),
+            table.iter().map(|e| e.element.as_str()).collect::<Vec<_>>(),
             ["nvh264enc", "nvh265enc", "nvav1enc"]
         );
         assert!(table.iter().all(|e| e.vendor == Vendor::Nvidia));
@@ -590,7 +597,7 @@ mod tests {
         ];
         let table = order(&validated, Some(Vendor::Nvidia));
         assert_eq!(
-            table.iter().map(|e| (e.codec, e.element)).collect::<Vec<_>>(),
+            table.iter().map(|e| (e.codec, e.element.as_str())).collect::<Vec<_>>(),
             [(Codec::H264, "nvh264enc"), (Codec::Hevc, "nvh265enc")]
         );
     }
@@ -606,7 +613,7 @@ mod tests {
         ];
         let table = order(&validated, Some(Vendor::Amd));
         assert_eq!(
-            table.iter().map(|e| e.element).collect::<Vec<_>>(),
+            table.iter().map(|e| e.element.as_str()).collect::<Vec<_>>(),
             ["amfh264enc", "nvh265enc", "nvav1enc"]
         );
         // With no NVIDIA, AMD comes before Intel.
@@ -642,7 +649,7 @@ mod tests {
         mark_failed(&mut validated, "nvh264enc");
         let table = order(&validated, Some(Vendor::Nvidia));
         assert_eq!(
-            table.iter().map(|e| e.element).collect::<Vec<_>>(),
+            table.iter().map(|e| e.element.as_str()).collect::<Vec<_>>(),
             ["amfh264enc", "nvh265enc"]
         );
         mark_failed(&mut validated, "amfh264enc");
@@ -1005,7 +1012,7 @@ mod tests {
         assert!(!nvenc.is_empty(), "no NVENC validated: {validated:?}");
         let _source = gst::ElementFactory::make("mfvideosrc").build().unwrap();
         for e in nvenc {
-            assert_eq!(check(e.element, None, OPEN_LIMIT), Ok(Vendor::Nvidia), "{}", e.element);
+            assert_eq!(check(&e.element, None, OPEN_LIMIT), Ok(Vendor::Nvidia), "{}", e.element);
         }
     }
 }

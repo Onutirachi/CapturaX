@@ -1019,13 +1019,13 @@ pub struct Live {
     /// is built.
     password: String,
     /// The encoder of the last pipeline built, left out of the table when its failure repeats.
-    encoder: Option<&'static str>,
+    encoder: Option<String>,
     /// The encoder of the last start's passing failure: the next **Try again** takes it, once; Go
     /// live clears it (reliability FR-014).
-    skip_once: Option<&'static str>,
+    skip_once: Option<String>,
     /// The encoder this live leaves out, from its **Try again** to its end: an Apply does not go
     /// back to the one that failed.
-    skipping: Option<&'static str>,
+    skipping: Option<String>,
     /// A pipeline was built and runs.
     built: bool,
     /// The audio sources of the pipeline built, by their number in its plan: the audio inputs
@@ -1208,9 +1208,12 @@ impl Live {
         };
         let shared = &ctx.facts.recording;
         // With no other encoder, the one that failed is tried again.
-        let skipped = shared.live_encoder.is_some_and(|e| Some(e.element) == self.skipping);
-        let next = shared.live_next.filter(|_| skipped);
-        let Some(encoder) = next.or(shared.live_encoder) else {
+        let skipped = shared
+            .live_encoder
+            .as_ref()
+            .is_some_and(|e| Some(&e.element) == self.skipping.as_ref());
+        let next = shared.live_next.clone().filter(|_| skipped);
+        let Some(encoder) = next.or_else(|| shared.live_encoder.clone()) else {
             log::warn!("live: no H.264 encoder");
             self.later.push_back(Event::EncoderFailed);
             return Vec::new();
@@ -1228,7 +1231,7 @@ impl Live {
             .screen_source
             .get(Consumer::Live)
             .map_or("device", |held| held.target.kind());
-        self.encoder = Some(encoder.element);
+        self.encoder = Some(encoder.element.clone());
         self.built = true;
         vec![Out::Do(Command::Build {
             video,
@@ -1247,12 +1250,12 @@ impl Live {
         self.built = false;
         match error {
             RecordError::EncoderFailed(Failure::Passing) => {
-                self.skip_once = self.encoder.filter(|_| self.machine.is_starting());
+                self.skip_once = self.encoder.clone().filter(|_| self.machine.is_starting());
                 self.later.push_back(Event::EncoderFailed);
                 Vec::new()
             }
             RecordError::EncoderFailed(Failure::Repeats) => {
-                let element = self.encoder.unwrap_or_default();
+                let element = self.encoder.clone().unwrap_or_default();
                 log::warn!("live: {element} left out for this run");
                 self.later.push_back(Event::EncoderFailed);
                 // The Record panel's Codec shows the format's next encoder.
@@ -2904,13 +2907,9 @@ mod tests {
             matrix: Some(capture::Matrix::Bt601),
             memory: record::pipeline::InputMemory::System,
         };
-        let encoder = Encoder {
-            codec: Codec::H264,
-            element: "x264enc",
-            vendor: Vendor::Software,
-        };
+        let encoder = Encoder::new(Codec::H264, "x264enc", Vendor::Software);
         let on_bytes: OnBytes = std::sync::Arc::new(|_: &[u8]| {});
-        let auto = plan(&source, None, encoder, None, Vec::new(), on_bytes.clone());
+        let auto = plan(&source, None, encoder.clone(), None, Vec::new(), on_bytes.clone());
         assert!(matches!(auto.output, Output::Stream { .. }));
         assert_eq!(auto.tracks, Tracks::MixOnly);
         assert_eq!(auto.audio_kbps, 128);
@@ -2920,7 +2919,7 @@ mod tests {
         assert_eq!(auto.input_matrix, Some(capture::Matrix::Bt601));
         // Automatic: research R10's table, 1080p60 = 6 Mbps.
         assert_eq!(auto.bitrate_kbps, 6000);
-        let set = plan(&source, None, encoder, Some(12), Vec::new(), on_bytes.clone());
+        let set = plan(&source, None, encoder.clone(), Some(12), Vec::new(), on_bytes.clone());
         assert_eq!(set.bitrate_kbps, 12_000);
 
         // A lower size: the source's is the input's, scaled; automatic for 720p30.
@@ -2929,7 +2928,14 @@ mod tests {
             height: 720,
             fps: 30,
         };
-        let scaled = plan(&source, Some(lower), encoder, None, Vec::new(), on_bytes.clone());
+        let scaled = plan(
+            &source,
+            Some(lower),
+            encoder.clone(),
+            None,
+            Vec::new(),
+            on_bytes.clone(),
+        );
         assert_eq!((scaled.width, scaled.height, scaled.fps), (1280, 720, 30));
         assert_eq!(scaled.input_size, Some((1920, 1080)));
         assert_eq!(scaled.bitrate_kbps, 3000);
@@ -3040,11 +3046,11 @@ mod tests {
             }
         );
         // The plan takes the session's size as its input, scaled with borders (d3d12convert).
-        let encoder = Encoder {
-            codec: record::encoders::Codec::H264,
-            element: "nvh264enc",
-            vendor: record::encoders::Vendor::Nvidia,
-        };
+        let encoder = Encoder::new(
+            record::encoders::Codec::H264,
+            "nvh264enc",
+            record::encoders::Vendor::Nvidia,
+        );
         let on_bytes: OnBytes = std::sync::Arc::new(|_: &[u8]| {});
         let plan = plan(&session, Some(lower), encoder, None, Vec::new(), on_bytes);
         assert_eq!((plan.width, plan.height, plan.fps), (1280, 720, 30));
@@ -3141,11 +3147,7 @@ mod tests {
         use record::encoders::{Codec, Vendor};
         let settings = settings::Settings::default();
         let mut facts = Facts::default();
-        facts.recording.live_encoder = Some(Encoder {
-            codec: Codec::H264,
-            element: "x264enc",
-            vendor: Vendor::Software,
-        });
+        facts.recording.live_encoder = Some(Encoder::new(Codec::H264, "x264enc", Vendor::Software));
         let ctx = Ctx {
             now,
             wall: std::time::SystemTime::UNIX_EPOCH,
@@ -3453,7 +3455,7 @@ mod tests {
             at,
         );
         assert_eq!(said(&outs), ["encoder-failed", "stop-server", "releasing"]);
-        assert!(matches!(&outs[0], Out::Tell(Note::LiveEncoderFailed("x264enc"))));
+        assert!(matches!(&outs[0], Out::Tell(Note::LiveEncoderFailed(element)) if element == "x264enc"));
         let outs = on(&mut live, Event::Released, at);
         assert_eq!(said(&outs), ["drop", "refused", "show", "shown"]);
         assert!(matches!(
@@ -3556,11 +3558,11 @@ mod tests {
         let mut settings = settings::Settings::default();
         settings.streaming.upnp = false;
         let mut facts = Facts::default();
-        facts.recording.live_encoder = Some(Encoder {
-            codec: record::encoders::Codec::H264,
-            element: "x264enc",
-            vendor: record::encoders::Vendor::Software,
-        });
+        facts.recording.live_encoder = Some(Encoder::new(
+            record::encoders::Codec::H264,
+            "x264enc",
+            record::encoders::Vendor::Software,
+        ));
         let ctx = Ctx {
             now: at,
             wall: std::time::SystemTime::UNIX_EPOCH,
@@ -4003,11 +4005,7 @@ mod tests {
     ) -> Outs {
         use record::encoders::{Codec, Vendor};
         let mut facts = facts.clone();
-        facts.recording.live_encoder = Some(Encoder {
-            codec: Codec::H264,
-            element: "x264enc",
-            vendor: Vendor::Software,
-        });
+        facts.recording.live_encoder = Some(Encoder::new(Codec::H264, "x264enc", Vendor::Software));
         on_facts(live, event, found, settings, &facts)
     }
 
@@ -4125,7 +4123,7 @@ mod tests {
     }
 
     /// Asks for a live of the ready screen with `ask`, up to its pipeline; gives its encoder.
-    fn asked_and_built(live: &mut Live, ask: Event, facts: &Facts) -> &'static str {
+    fn asked_and_built(live: &mut Live, ask: Event, facts: &Facts) -> String {
         let settings = screen_settings(None);
         // The screen is asked for first, then ready: the start comes back by another event.
         let mut opening = facts.clone();
@@ -4137,10 +4135,10 @@ mod tests {
     }
 
     /// The encoder of the pipeline `outs` build.
-    fn built_with(outs: &Outs) -> &'static str {
+    fn built_with(outs: &Outs) -> String {
         outs.iter()
             .find_map(|out| match out {
-                Out::Do(Command::Build { encoder, .. }) => Some(encoder.element),
+                Out::Do(Command::Build { encoder, .. }) => Some(encoder.element.clone()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("nothing built: {:?}", said(outs)))
@@ -4162,13 +4160,7 @@ mod tests {
     /// The ready screen, with NVENC first in the shared table and AMD's after it.
     fn two_encoders() -> Facts {
         use record::encoders::{Codec, Vendor};
-        let entry = |element, vendor| {
-            Some(Encoder {
-                codec: Codec::H264,
-                element,
-                vendor,
-            })
-        };
+        let entry = |element, vendor| Some(Encoder::new(Codec::H264, element, vendor));
         let mut facts = screen_held(crate::features::screen_source::logic::Stage::Ready);
         facts.recording.live_encoder = entry("nvh264enc", Vendor::Nvidia);
         facts.recording.live_next = entry("amfh264enc", Vendor::Amd);

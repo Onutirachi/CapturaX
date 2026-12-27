@@ -239,11 +239,7 @@ fn run() {
         input_memory: memory,
         input_range: capture::Range::Limited,
         input_matrix: None,
-        encoder: Encoder {
-            codec,
-            element,
-            vendor: Vendor::Software,
-        },
+        encoder: Encoder::new(codec, element, Vendor::Software),
         bitrate_kbps: capturax_record::bitrate::auto_bitrate_kbps(codec, height, fps),
         sources: Vec::new(),
     };

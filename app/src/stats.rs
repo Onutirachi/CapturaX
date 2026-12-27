@@ -290,7 +290,7 @@ pub struct PipelinePlan {
     /// `device`, `screen`, `window` or `portal`.
     pub src: &'static str,
     /// The encoder element.
-    pub enc: &'static str,
+    pub enc: String,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -304,7 +304,7 @@ impl PipelinePlan {
     pub fn new(src: &'static str, plan: &record::pipeline::Plan) -> Self {
         Self {
             src,
-            enc: plan.encoder.element,
+            enc: plan.encoder.element.clone(),
             width: plan.width,
             height: plan.height,
             fps: plan.fps,
@@ -665,7 +665,7 @@ mod tests {
     fn record_plan(tracks: &[&str]) -> PipelinePlan {
         PipelinePlan {
             src: "device",
-            enc: "nvh264enc",
+            enc: "nvh264enc".into(),
             width: 1920,
             height: 1080,
             fps: 60,

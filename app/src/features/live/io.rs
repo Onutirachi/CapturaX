@@ -119,7 +119,7 @@ impl Io {
                     video.height,
                     plan.bitrate_kbps,
                     plan.sources.len(),
-                    encoder.element
+                    plan.encoder.element
                 );
                 self.serial += 1;
                 let serial = self.serial;

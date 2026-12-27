@@ -686,7 +686,10 @@ pub fn quality_rows(
         |list: &[Option<u32>], chosen: Option<u32>| list.iter().position(|item| *item == chosen).unwrap_or(0);
     let codecs = table.to_vec();
     let encoder = recording::encoder(settings.codec, table);
-    let codec = encoder.and_then(|e| codecs.iter().position(|c| *c == e)).unwrap_or(0);
+    let codec = encoder
+        .as_ref()
+        .and_then(|e| codecs.iter().position(|c| c == e))
+        .unwrap_or(0);
     let auto_kbps = encoder.map_or(0, |e| record::bitrate::auto_bitrate_kbps(e.codec, height, fps));
     let kbps = settings.bitrate.map_or(auto_kbps, |mbps| mbps * 1000);
     QualityRows {
@@ -854,16 +857,8 @@ mod tests {
     fn nvidia_table() -> Vec<record::encoders::Encoder> {
         use record::encoders::{Codec, Encoder, Vendor};
         vec![
-            Encoder {
-                codec: Codec::H264,
-                element: "nvh264enc",
-                vendor: Vendor::Nvidia,
-            },
-            Encoder {
-                codec: Codec::Hevc,
-                element: "nvh265enc",
-                vendor: Vendor::Nvidia,
-            },
+            Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia),
+            Encoder::new(Codec::Hevc, "nvh265enc", Vendor::Nvidia),
         ]
     }
 

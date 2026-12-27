@@ -919,11 +919,7 @@ mod tests {
             input_memory: record::pipeline::InputMemory::System,
             input_range: capture::Range::Limited,
             input_matrix: None,
-            encoder: Encoder {
-                codec: Codec::H264,
-                element: "x264enc",
-                vendor: Vendor::Software,
-            },
+            encoder: Encoder::new(Codec::H264, "x264enc", Vendor::Software),
             bitrate_kbps: 500,
             sources: vec![Source {
                 title: "Input".into(),
@@ -1062,11 +1058,7 @@ mod tests {
             input_memory: record::pipeline::InputMemory::System,
             input_range: capture::Range::Limited,
             input_matrix: None,
-            encoder: Encoder {
-                codec: Codec::H264,
-                element: "x264enc",
-                vendor: Vendor::Software,
-            },
+            encoder: Encoder::new(Codec::H264, "x264enc", Vendor::Software),
             bitrate_kbps: 500,
             sources: vec![Source {
                 title: "gst-launch-1.0".into(),

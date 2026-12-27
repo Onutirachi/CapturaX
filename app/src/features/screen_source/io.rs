@@ -576,11 +576,11 @@ mod tests {
             input_memory: InputMemory::System,
             input_range: capture::Range::Limited,
             input_matrix: None,
-            encoder: record::encoders::Encoder {
-                codec: record::encoders::Codec::H264,
-                element: "x264enc",
-                vendor: record::encoders::Vendor::Software,
-            },
+            encoder: record::encoders::Encoder::new(
+                record::encoders::Codec::H264,
+                "x264enc",
+                record::encoders::Vendor::Software,
+            ),
             bitrate_kbps: 1000,
             live: false,
             sources: Vec::new(),

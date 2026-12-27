@@ -1177,9 +1177,9 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
     let mux = output(&pipeline, plan, &on_event, sent)?;
 
     // Video, first in the file.
-    let encoder = gst::ElementFactory::make(plan.encoder.element)
+    let encoder = gst::ElementFactory::make(&plan.encoder.element)
         .build()
-        .map_err(|e| encoder_failed(plan.encoder.element, Failure::Repeats, &e.to_string()))?;
+        .map_err(|e| encoder_failed(&plan.encoder.element, Failure::Repeats, &e.to_string()))?;
     if plan.live {
         encoders::configure_live(&encoder, plan.bitrate_kbps, plan.fps);
     } else {
@@ -1594,11 +1594,7 @@ mod tests {
 
     #[test]
     fn openh264_takes_i420() {
-        let encoder = |element| Encoder {
-            codec: Codec::H264,
-            element,
-            vendor: crate::encoders::Vendor::Software,
-        };
+        let encoder = |element| Encoder::new(Codec::H264, element, crate::encoders::Vendor::Software);
         assert_eq!(encoder_format(&encoder("openh264enc")), "I420");
         assert_eq!(encoder_format(&encoder("x264enc")), "NV12");
     }
@@ -1725,11 +1721,7 @@ mod tests {
             input_memory: InputMemory::System,
             input_range: capture::Range::Limited,
             input_matrix: None,
-            encoder: Encoder {
-                codec: Codec::H264,
-                element: "x264enc",
-                vendor: crate::encoders::Vendor::Software,
-            },
+            encoder: Encoder::new(Codec::H264, "x264enc", crate::encoders::Vendor::Software),
             bitrate_kbps: 1000,
             sources: vec![Track {
                 title: "System".into(),

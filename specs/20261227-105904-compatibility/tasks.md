@@ -50,7 +50,7 @@ Never stage `scratch/`.
 **Goal**: every usable hardware encoder is found, with its card, its limit and its rate held (FR-001, FR-003, FR-007).
 **Independent test**: simulated registries (only low-power, a second card, two makers) give the right list.
 
-- [ ] T007 [US1] `Encoder.element` in `crates/record/src/encoders.rs` owns its name instead of `&'static str`; follow it
+- [x] T007 [US1] `Encoder.element` in `crates/record/src/encoders.rs` owns its name instead of `&'static str`; follow it
   in `crates/record/src/pipeline.rs`, `app/src/core/{mod,route}.rs`, `app/src/features/{live,recording}/logic.rs`. No
   change in behavior
 - [ ] T008 [US1] Candidates from the registry in `crates/record/src/encoders.rs`: type encoder, rank NONE and up, by the

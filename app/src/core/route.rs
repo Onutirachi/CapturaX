@@ -1243,8 +1243,8 @@ mod tests {
         ));
         // The Record panel's Codec shows the format's next encoder.
         assert!(matches!(
-            route(Note::LiveEncoderFailed("nvh264enc")).as_slice(),
-            [Msg::Recording(recording::Event::EncoderFailed("nvh264enc"))]
+            route(Note::LiveEncoderFailed("nvh264enc".into())).as_slice(),
+            [Msg::Recording(recording::Event::EncoderFailed(element))] if element == "nvh264enc"
         ));
     }
 
