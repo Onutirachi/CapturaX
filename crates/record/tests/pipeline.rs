@@ -143,7 +143,8 @@ fn start_simulated(plan: Plan) -> (Recorder, mpsc::Receiver<RecordEvent>) {
 /// A `videotestsrc` in the plan's size and rate, and one `audiotestsrc` per source.
 fn sources(plan: &Plan) -> (Pulled, Vec<Pulled>) {
     gst::init().unwrap();
-    let (width, height, fps) = (plan.width, plan.height, plan.fps);
+    let (width, height) = plan.input_size.unwrap_or((plan.width, plan.height));
+    let fps = plan.fps;
     let video = Pulled::new(&format!(
         "videotestsrc pattern=ball ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1"
     ));
@@ -1023,6 +1024,153 @@ fn d3d12_frames_go_straight_into_the_d3d12_encoder() {
     assert_eq!(pushed, 90);
     assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
     assert!(limited(levels), "{levels:?}");
+}
+
+/// The wide screens of compatibility SC-001.
+const WIDE: [(u32, u32); 2] = [(5120, 1440), (7680, 2160)];
+/// Frames of each of their recordings.
+const WIDE_FRAMES: u64 = 15;
+
+/// `plan` for a picture of `size` as the app makes it: the size `fit` gives, scaled in the
+/// pipeline when it is another.
+fn fitted(mut plan: Plan, size: (u32, u32), encoder: &Encoder) -> Plan {
+    (plan.width, plan.height) = capturax_record::fit::fit(size, encoder.limit, plan.live);
+    plan.input_size = ((plan.width, plan.height) != size).then_some(size);
+    plan.encoder = encoder.clone();
+    plan.bitrate_kbps = 20_000;
+    plan
+}
+
+/// The video's size and number of frames in the file at `path`, any format.
+fn size_and_frames(path: &Path) -> ((i32, i32), u64) {
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d d.video_0 ! appsink name=out sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let (mut size, mut frames) = ((0, 0), 0);
+    while let Ok(sample) = sink.pull_sample() {
+        let structure = sample.caps().unwrap().structure(0).unwrap();
+        size = (structure.get("width").unwrap(), structure.get("height").unwrap());
+        frames += 1;
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+    (size, frames)
+}
+
+/// Records [`WIDE_FRAMES`] of `plan` on simulated time, from D3D12 memory when it says so; the
+/// size and the frames made.
+fn wide_made(plan: Plan) -> ((i32, i32), u64) {
+    let (width, height) = plan.input_size.unwrap_or((plan.width, plan.height));
+    let path = plan.output.file().unwrap().to_path_buf();
+    let fps = u64::from(plan.fps);
+    let frames = if plan.input_memory == InputMemory::D3d12 {
+        Pulled::new(&format!(
+            "videotestsrc pattern=ball ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 ! \
+             d3d12upload ! d3d12convert add-borders=true ! {}",
+            capture::screen::output_caps(width, height)
+        ))
+    } else {
+        Pulled::new(&format!(
+            "videotestsrc pattern=ball ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1"
+        ))
+    };
+    let (recorder, events) = start_simulated(plan);
+    let frame_time = |frame| frame * 1_000_000_000 / fps;
+    let seconds = WIDE_FRAMES as f64 / fps as f64;
+    push(&recorder, &frames, &[], fps as u32, seconds, &frame_time, false);
+    recorder.stop();
+    finished(&events, LIMIT);
+    drop(recorder);
+    let recorded = size_and_frames(&path);
+    copy(&path).unwrap();
+    assert_eq!(size_and_frames(&path), recorded, "the plain copy");
+    recorded
+}
+
+#[test]
+fn a_wide_picture_is_recorded_at_the_size_its_encoder_takes() {
+    gst::init().unwrap();
+    // A software encoder with the hardware ones' limit.
+    let mut encoder = software("x264enc");
+    encoder.limit = (4096, 4096);
+    let dir = tempfile::tempdir().unwrap();
+    let plan = fitted(plan(dir.path(), 720, 30, &[]), WIDE[0], &encoder);
+    let (size, frames) = wide_made(plan);
+    assert_eq!(size, (4096, 1152));
+    assert_eq!(frames, WIDE_FRAMES);
+}
+
+#[test]
+#[ignore = "needs hardware encoders"]
+fn wide_screens_are_made_in_h264_five_times() {
+    wide_screens_five_times(Codec::H264);
+}
+
+#[test]
+#[ignore = "needs hardware encoders"]
+fn wide_screens_are_made_in_hevc_five_times() {
+    wide_screens_five_times(Codec::Hevc);
+}
+
+#[test]
+#[ignore = "needs a hardware AV1 encoder"]
+fn wide_screens_are_made_in_av1_five_times() {
+    wide_screens_five_times(Codec::Av1);
+}
+
+/// SC-001: 5 recordings of each wide screen with every hardware encoder of `codec` this computer
+/// has, and with the live's settings in H.264.
+fn wide_screens_five_times(codec: Codec) {
+    gst::init().unwrap();
+    let (sender, ready) = mpsc::channel();
+    capturax_record::encoders::probe_encoders(
+        None,
+        |_| None,
+        move |found| {
+            let _ = sender.send(found);
+        },
+    );
+    let encoders = ready.recv_timeout(LIMIT).unwrap();
+    let memories: &[InputMemory] = if cfg!(windows) {
+        &[InputMemory::System, InputMemory::D3d12]
+    } else {
+        &[InputMemory::System]
+    };
+    let mut made = 0;
+    for encoder in encoders
+        .iter()
+        .filter(|e| e.codec == codec && e.vendor != Vendor::Software)
+    {
+        for size in WIDE {
+            for &memory in memories {
+                for live in [false, true] {
+                    if live && codec != Codec::H264 {
+                        continue;
+                    }
+                    for _ in 0..5 {
+                        let dir = tempfile::tempdir().unwrap();
+                        let mut plan = plan(dir.path(), 720, 30, &[]);
+                        plan.live = live;
+                        plan.input_memory = memory;
+                        plan.input_range = capture::Range::Limited;
+                        let plan = fitted(plan, size, encoder);
+                        let want = (plan.width as i32, plan.height as i32);
+                        let case = format!("{} from {size:?} {memory:?}, live {live}", encoder.element);
+                        assert_eq!(wide_made(plan), (want, WIDE_FRAMES), "{case}");
+                        made += 1;
+                    }
+                }
+            }
+            println!("{} from {size:?}: made", encoder.element);
+        }
+    }
+    println!("{made} recordings");
+    assert!(made > 0, "no hardware encoder");
 }
 
 /// One flash and one beep a second, both at half past: the first 21 ms of a recording's sound

@@ -62,3 +62,15 @@ the three formats). Limits read: H.264 4096 × 4096; HEVC 8192 × 8192 (NVIDIA) 
 The noise is weak (contrast 0.25, made at a quarter of the size) on purpose: with full noise every encoder's least,
 at the worst quality, is over the limit (`amfh264enc` at 1080p60: 11.2 Mb/s for a limit of 9), whatever its settings.
 Full noise at 1080p60 for 6 Mb/s: `lcvbr` 12.7 Mb/s, `vbr` and `cbr` 22.5.
+
+## The wide screens (T012, SC-001)
+
+`wide_screens_are_made_in_*`: 5120 × 1440 and 7680 × 2160, 15 frames, 5 times each from system and from D3D12
+memory, the recording's settings, and in H.264 the live's too; the size and the frames of the file and of its plain
+copy. 180 of 180 on the maintainer's Windows PC.
+
+| Format | Encoders | Made |
+|---|---|---|
+| H.264 | `nvh264enc`, `amfh264enc`, `d3d12h264device1enc` | 4096 × 1152, 120 of 120 |
+| HEVC | `nvh265enc`, `amfh265enc` | as the source, 40 of 40 |
+| AV1 | `nvav1enc` | as the source, 20 of 20, after the tier's fix (research R2); before it, none from 3840 × 2160 up |

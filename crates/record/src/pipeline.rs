@@ -1203,6 +1203,9 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
     gst::Element::link_many(&chain).map_err(other)?;
     let video_pad = mux.pad(false)?;
     let parsed = parse.static_pad("src").expect("a parser has a src pad");
+    if plan.encoder.codec == Codec::Av1 {
+        no_guessed_tier(&parsed);
+    }
     parsed.link(&video_pad).map_err(other)?;
     if !mux.stream {
         parsed.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
@@ -1440,6 +1443,29 @@ fn one_frame_rate(pad: &gst::Pad) {
     });
 }
 
+/// Drops the `tier` `av1parse` guesses (`main`) in the caps it gives before it reads the stream,
+/// which have no `level`. NVENC writes `high` from 3840 × 2160 up, and `mp4mux` refuses a tier that
+/// changes, so nothing was recorded; one that appears is taken. GStreamer's development branch takes
+/// both (`gstqtmux.c`, `check_field`), 1.28.8 does not.
+fn no_guessed_tier(pad: &gst::Pad) {
+    pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |_, info| {
+        if let Some(gst::PadProbeData::Event(event)) = &mut info.data
+            && let gst::EventView::Caps(caps) = event.view()
+            && caps
+                .caps()
+                .structure(0)
+                .is_some_and(|s| s.has_field("tier") && !s.has_field("level"))
+        {
+            let mut caps = caps.caps_owned();
+            if let Some(structure) = caps.make_mut().structure_mut(0) {
+                structure.remove_field("tier");
+            }
+            *event = gst::event::Caps::new(&caps);
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
+
 /// FR-028, research R3: copies a stopped recording into a plain MP4 without re-encoding (track
 /// order and titles kept) through [`part_path`], then replaces the recording with it. Refused
 /// before it starts (`DiskFull`) when `free_bytes`, the free space in the folder, is below the
@@ -1493,11 +1519,11 @@ pub fn copy_to_plain(
                 pad.link(&queue.static_pad("sink").ok_or("no sink pad")?)
                     .map_err(|e| e.to_string())?;
                 let target = mux.request_pad_simple(template).ok_or("mp4mux gave no pad")?;
-                parse
-                    .static_pad("src")
-                    .ok_or("no src pad")?
-                    .link(&target)
-                    .map_err(|e| e.to_string())?;
+                let parsed = parse.static_pad("src").ok_or("no src pad")?;
+                if parser == "av1parse" {
+                    no_guessed_tier(&parsed);
+                }
+                parsed.link(&target).map_err(|e| e.to_string())?;
                 parse.sync_state_with_parent().map_err(|e| e.to_string())?;
                 queue.sync_state_with_parent().map_err(|e| e.to_string())?;
                 Ok(())

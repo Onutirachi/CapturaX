@@ -60,6 +60,10 @@ codec, because the template is not always true: Media Foundation says 8192 for a
 driver reports none, and QSV uses its longest side for both. The picture is reduced by one factor for both sides,
 rounded down to even: 5120 × 1440 and 7680 × 2160 become 4096 × 1152.
 
+**AV1 in MP4**: `av1parse` says `tier=main` before it reads the stream; NVENC writes `high` from 3840 × 2160 up, and
+`mp4mux` 1.28.8 refuses the change, so nothing was recorded. GStreamer's development branch takes it (`gstqtmux.c`,
+`check_field`); until then the guessed tier is dropped after the parser.
+
 **A live** (FR-002): viewers' decoders limit the height too. Microsoft's H.264 decoder takes 4096 × 2304;
 Firefox on Windows checks the area of 4096 × 2304; a Pixel 3 has 4096 × 2304. **Decided** (maintainer, 2026-12-27): at
 most 4096 on the longest side **and** the area of 4096 × 2304. It only changes screens taller than 9:16 of 4096
