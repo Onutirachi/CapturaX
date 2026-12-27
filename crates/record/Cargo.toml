@@ -14,7 +14,13 @@ gst-audio.workspace = true
 gst-video.workspace = true
 log.workspace = true
 
+[features]
+# Simulated time for tests (reliability research R5): only dev-dependencies turn it on, so the
+# product is never built with it.
+test-support = []
+
 [dev-dependencies]
+capturax-record = { path = ".", features = ["test-support"] }
 tempfile.workspace = true
 # The screen_record example lists the screens and windows (task T036).
 platform = { package = "capturax-platform", path = "../platform" }

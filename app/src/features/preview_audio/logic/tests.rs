@@ -628,3 +628,35 @@ fn the_edits_write_the_choices_and_the_endpoint_names() {
     Edit::Volume { level: 30, muted: true }.apply(&mut settings);
     assert_eq!((settings.audio.volume, settings.audio.muted), (30, true));
 }
+
+// Reliability FR-004: the logic's timer makes the tries.
+#[test]
+fn a_reset_output_is_reopened_when_its_try_is_due() {
+    let mut run = Run::new();
+    run.send(listed());
+    run.send_linked(
+        Event::VideoOpened {
+            session: 1,
+            device: card(),
+        },
+        Some(CARD_LINK),
+    );
+    run.send(opened(1, Side::Input));
+    run.send(opened(1, Side::Output));
+    run.send(Event::Session(SessionEvent::Error {
+        number: 1,
+        side: Side::Output,
+        error: AudioError::Reset,
+    }));
+    let reopen = Out::Do(Command::ReopenOutput {
+        output: None,
+        exclusive: false,
+    });
+    assert!(!run.send(Event::Tick).contains(&reopen));
+    let due = run.now + Duration::from_secs(1);
+    assert_eq!(run.audio.next_wake(), Some(due));
+    run.now = due;
+    let outs = run.send(Event::Tick);
+    assert!(outs.contains(&reopen));
+    assert!(outs.contains(&Out::Tell(Note::PreviewOutput(OutputState::Opening))));
+}

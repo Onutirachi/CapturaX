@@ -39,6 +39,9 @@ export global Texts {
         @tr("{} disconnected", device)
     }
     out property <string> preview-disconnected-detail: @tr("Waiting to reconnect");
+    // The device failed while it played and is tried again; the detail is its name (reliability
+    // FR-025).
+    out property <string> reconnecting: @tr("Reconnecting");
     // Blocked on Windows (the desktop apps camera switch is off).
     out property <string> preview-blocked: @tr("Access blocked");
     out property <string> preview-blocked-detail: @tr("Desktop app permission is off");
@@ -208,6 +211,10 @@ export global Texts {
     out property <string> audio-device-in-use: @tr("Device in use");
     out property <string> audio-cannot-open: @tr("Cannot open");
     out property <string> audio-using-default: @tr("Using the system default");
+    // Linux without a connection to PipeWire (reliability FR-016, FR-025).
+    out property <string> audio-tag-unavailable: @tr("Unavailable");
+    out property <string> audio-unavailable: @tr("Audio unavailable");
+    out property <string> audio-unavailable-detail: @tr("Waiting for PipeWire");
     // An exclusive device refused exclusive mode and plays shared (User Story 4), and the tag of
     // a side playing exclusive.
     out property <string> audio-exclusive-unavailable: @tr("Exclusive mode unavailable");

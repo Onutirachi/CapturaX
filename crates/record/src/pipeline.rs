@@ -27,15 +27,15 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use gst::prelude::*;
 use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
-use crate::encoders::{self, Codec, Encoder};
-use crate::feeder::{Counts, Feeder};
+use crate::encoders::{self, Codec, Encoder, Failure};
+use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Time};
 
 /// The mix track's title, first after the video (FR-021).
 pub const MIX_TITLE: &str = "Mix";
@@ -113,6 +113,15 @@ impl Output {
         }
     }
 
+    /// How late a frame may come and still get its own slot: a file waits, a live does not
+    /// (reliability FR-008, FR-009).
+    fn tolerance(&self) -> Duration {
+        match self {
+            Self::File(_) => FILE_TOLERANCE,
+            Self::Stream { .. } => Duration::ZERO,
+        }
+    }
+
     /// What the log calls it: the file, or "stream".
     fn label(&self) -> String {
         match self {
@@ -175,8 +184,8 @@ pub struct Plan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordError {
-    /// The encoder could not start or stopped working.
-    EncoderFailed,
+    /// The encoder could not start or stopped working, and whether that repeats.
+    EncoderFailed(Failure),
     /// No space left on the disk.
     DiskFull,
     /// The file cannot be created or written.
@@ -187,7 +196,7 @@ pub enum RecordError {
 impl std::fmt::Display for RecordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::EncoderFailed => f.write_str("the encoder failed"),
+            Self::EncoderFailed(_) => f.write_str("the encoder failed"),
             Self::DiskFull => f.write_str("the disk is full"),
             Self::NotWritable => f.write_str("the file cannot be written"),
             Self::Other(reason) => f.write_str(reason),
@@ -234,6 +243,13 @@ impl VideoInput {
     /// A frame in the plan's format and size, captured at `captured`.
     pub fn push(&self, buffer: gst::Buffer, captured: Instant) {
         self.feeder.push(buffer, captured);
+    }
+
+    /// [`push`](Self::push) for a frame that reaches the recorder at `arrival`, on simulated time
+    /// only ([`Recorder::start_simulated`]).
+    #[cfg(feature = "test-support")]
+    pub fn push_arriving(&self, buffer: gst::Buffer, captured: Instant, arrival: Instant) {
+        self.feeder.push_arriving(buffer, captured, arrival);
     }
 }
 
@@ -335,8 +351,14 @@ struct Part {
 }
 
 impl Parts {
+    /// A part whose thread panicked with the lock held does not end the others (reliability
+    /// FR-013): the state stays consistent between statements.
+    fn lock(&self) -> MutexGuard<'_, PartsState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn add(&self, id: u64) {
-        let mut state = self.state.lock().expect("the parts' lock");
+        let mut state = self.lock();
         self.reap(&mut state);
         if state.stopped || state.live.contains_key(&id) {
             return;
@@ -377,7 +399,7 @@ impl Parts {
 
     fn push(&self, id: u64, samples: &[f32], pts: u64) {
         let source = {
-            let state = self.state.lock().expect("the parts' lock");
+            let state = self.lock();
             state.live.get(&id).map(|part| part.source.clone())
         };
         if let Some(source) = source {
@@ -386,7 +408,7 @@ impl Parts {
     }
 
     fn remove(&self, id: u64) {
-        let mut state = self.state.lock().expect("the parts' lock");
+        let mut state = self.lock();
         if let Some(part) = state.live.remove(&id) {
             log::info!("record: parts: part {id} removed");
             let _ = part.source.end_of_stream();
@@ -417,7 +439,7 @@ impl Parts {
     }
 
     fn end(&self) {
-        let mut state = self.state.lock().expect("the parts' lock");
+        let mut state = self.lock();
         state.stopped = true;
         for part in state.live.values() {
             let _ = part.source.end_of_stream();
@@ -450,13 +472,39 @@ pub struct Recorder {
 
 impl Recorder {
     /// Builds the pipeline for `plan` and starts it. A file that cannot be created is refused
-    /// here; an encoder that fails on its first frame comes later as `Failed(EncoderFailed)`,
+    /// here; an encoder that fails on its first frame comes later as `Failed(EncoderFailed(_))`,
     /// before `Started`.
     pub fn start(plan: Plan, on_event: impl Fn(RecordEvent) + Send + Sync + 'static) -> Result<Recorder, RecordError> {
+        Self::start_in(plan, Time::Real, on_event)
+    }
+
+    /// [`start`](Self::start) on simulated time, for tests: every frame arrives `delay` after its
+    /// capture ([`Time::Simulated`]), and the inputs wait when they are full instead of dropping,
+    /// so the file does not depend on the machine's speed (reliability research R5). Video and
+    /// sound are pushed in the order of their times, as fast as the caller can. Not for a source
+    /// made of parts ([`Track::parts`]), whose silence runs in real time.
+    #[cfg(feature = "test-support")]
+    pub fn start_simulated(
+        plan: Plan,
+        delay: Duration,
+        on_event: impl Fn(RecordEvent) + Send + Sync + 'static,
+    ) -> Result<Recorder, RecordError> {
+        Self::start_in(plan, Time::Simulated { delay }, on_event)
+    }
+
+    fn start_in(
+        plan: Plan,
+        time: Time,
+        on_event: impl Fn(RecordEvent) + Send + Sync + 'static,
+    ) -> Result<Recorder, RecordError> {
         gst::init().map_err(|e| RecordError::Other(e.to_string()))?;
         let on_event: OnEvent = Arc::new(on_event);
         let sent = Arc::new(AtomicU64::new(0));
         let built = build(&plan, on_event.clone(), sent.clone())?;
+        #[cfg(feature = "test-support")]
+        if let Time::Simulated { .. } = time {
+            wait_when_full(&built);
+        }
         let label = plan.output.label();
         let pipeline = built.pipeline;
 
@@ -517,7 +565,13 @@ impl Recorder {
             }
         };
 
-        let feeder = Feeder::new(built.video_source.clone(), plan.fps, zero);
+        let feeder = Feeder::new(
+            built.video_source.clone(),
+            plan.fps,
+            plan.output.tolerance(),
+            zero,
+            time,
+        );
         Ok(Recorder {
             pipeline,
             zero,
@@ -620,11 +674,12 @@ impl Recorder {
         }
     }
 
-    /// Ends the recording: no more frames, then the end of stream into every input. `Finished`
-    /// follows once the file is complete (for a stream, once the muxer gave its last bytes).
+    /// Ends the recording at this moment: the end of stream into every sound input now, and into the
+    /// video once a file's frames captured by now have come, at most [`FILE_TOLERANCE`] later
+    /// ([`Feeder::stop`]), so keep pushing frames until `Finished`. It follows once the file is
+    /// complete (for a stream, once the muxer gave its last bytes). Does not block.
     pub fn stop(&self) {
-        self.video.feeder.halt();
-        let _ = self.video_source.end_of_stream();
+        self.video.feeder.stop();
         for input in &self.audio {
             input.end();
         }
@@ -684,12 +739,30 @@ fn source(caps: &gst::Caps) -> gst_app::AppSrc {
     source.set_property("max-bytes", 0u64);
     source.set_property("max-buffers", 0u64);
     source.set_property("max-time", SOURCE_QUEUE.as_nanos() as u64);
-    source.set_property_from_str("leaky-type", "downstream");
+    capture::set_option(&source, "leaky-type", "downstream");
     // Buffers come stamped with their capture time; the encoders' and the mix's latencies add to
     // these, and a maximum above every minimum keeps the live aggregators' latency valid.
     source.set_property("min-latency", 0i64);
     source.set_property("max-latency", MAX_LATENCY.as_nanos() as i64);
     source
+}
+
+/// Makes the inputs not live, and a push into a full one wait ([`Recorder::start_simulated`]).
+/// The sound's queues hold more than an encoder keeps of the video, so one thread can push both.
+#[cfg(feature = "test-support")]
+fn wait_when_full(built: &Built) {
+    let wait = |source: &gst_app::AppSrc, holds: Duration| {
+        source.set_property("is-live", false);
+        capture::set_option(source, "leaky-type", "none");
+        source.set_property("max-time", holds.as_nanos() as u64);
+        source.set_property("block", true);
+    };
+    wait(&built.video_source, SOURCE_QUEUE);
+    for input in &built.audio {
+        if let Feed::Single(source) = &input.feed {
+            wait(source, MAX_LATENCY);
+        }
+    }
 }
 
 /// Whether frames in `format` carry a color range: YUV formats do; RGB is always full.
@@ -867,7 +940,7 @@ fn blank_frame(caps: &gst::Caps) -> Result<gst::Buffer, RecordError> {
     raw.make_mut().set_features(0, None);
     let pipeline = gst::Pipeline::with_name("blank-frame");
     let test = make("videotestsrc")?;
-    test.set_property_from_str("pattern", "black");
+    capture::set_option(&test, "pattern", "black");
     test.set_property("num-buffers", 1i32);
     let filter = make("capsfilter")?;
     filter.set_property("caps", &raw);
@@ -1106,7 +1179,7 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
     // Video, first in the file.
     let encoder = gst::ElementFactory::make(plan.encoder.element)
         .build()
-        .map_err(|_| RecordError::EncoderFailed)?;
+        .map_err(|e| encoder_failed(plan.encoder.element, Failure::Repeats, &e.to_string()))?;
     if plan.live {
         encoders::configure_live(&encoder, plan.bitrate_kbps, plan.fps);
     } else {
@@ -1213,7 +1286,7 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
 /// output (the source's caps) and the parts.
 fn parts_mixer(pipeline: &gst::Pipeline) -> Result<(gst::Element, Parts), RecordError> {
     let silence = make("audiotestsrc")?;
-    silence.set_property_from_str("wave", "silence");
+    capture::set_option(&silence, "wave", "silence");
     silence.set_property("is-live", true);
     silence.set_property("samplesperbuffer", (AUDIO_RATE / 100) as i32);
     let silence_caps = make("capsfilter")?;
@@ -1241,17 +1314,26 @@ fn from_element(error: &gst::message::Error, element: &gst::Element) -> bool {
         .is_some_and(|source| source == element.upcast_ref::<gst::Object>() || source.has_as_ancestor(element))
 }
 
+/// An encoder's failure, with its one log line.
+fn encoder_failed(element: &str, failure: Failure, text: &str) -> RecordError {
+    log::warn!("record: encoder {element} failed ({failure:?}): {text}");
+    RecordError::EncoderFailed(failure)
+}
+
 /// A pipeline error as the recording reports it.
 fn map_error(error: &gst::message::Error, encoder: Option<&gst::Element>) -> RecordError {
+    if let Some(encoder) = encoder.filter(|encoder| from_element(error, encoder)) {
+        let debug = error.debug().unwrap_or_default();
+        let name = encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
+        let failure = encoders::failure(&error.error(), &debug);
+        return encoder_failed(&name, failure, &format!("{} ({debug})", error.error()));
+    }
     log::warn!(
         "record: error from {}: {} ({:?})",
         error.src().map(|s| s.path_string().to_string()).unwrap_or_default(),
         error.error(),
         error.debug()
     );
-    if encoder.is_some_and(|encoder| from_element(error, encoder)) {
-        return RecordError::EncoderFailed;
-    }
     match error.error().kind::<gst::ResourceError>() {
         Some(gst::ResourceError::NoSpaceLeft) => RecordError::DiskFull,
         Some(
@@ -1487,6 +1569,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_file_waits_for_a_late_frame() {
+        assert_eq!(Output::File("a.mp4".into()).tolerance(), Duration::from_millis(100));
+        let stream = Output::Stream {
+            on_bytes: Arc::new(|_: &[u8]| {}),
+        };
+        assert_eq!(stream.tolerance(), Duration::ZERO);
+    }
+
+    #[test]
     fn titles_are_escaped_for_taginject() {
         assert_eq!(title_tags("Mix"), "title=\"Mix\"");
         assert_eq!(title_tags("A \"b\" \\c"), "title=\"A \\\"b\\\" \\\\c\"");
@@ -1510,6 +1601,36 @@ mod tests {
         };
         assert_eq!(encoder_format(&encoder("openh264enc")), "I420");
         assert_eq!(encoder_format(&encoder("x264enc")), "NV12");
+    }
+
+    #[test]
+    fn an_encoders_error_says_whether_it_repeats() {
+        gst::init().unwrap();
+        // Any element stands for the encoder: the error's source is what counts.
+        let element = gst::ElementFactory::make("identity").build().unwrap();
+        let other = gst::ElementFactory::make("identity").build().unwrap();
+        let reported = |debug: &str, encoder: &gst::Element| {
+            let message = gst::message::Error::builder(gst::StreamError::Encode, "Could not encode stream.")
+                .debug(debug)
+                .src(&element)
+                .build();
+            match message.view() {
+                gst::MessageView::Error(e) => map_error(e, Some(encoder)),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(
+            reported("Failed to open session", &element),
+            RecordError::EncoderFailed(Failure::Passing)
+        );
+        assert_eq!(
+            reported("status: NV_ENC_ERR_UNSUPPORTED_DEVICE (2)", &element),
+            RecordError::EncoderFailed(Failure::Repeats)
+        );
+        assert!(matches!(
+            reported("Failed to open session", &other),
+            RecordError::Other(_)
+        ));
     }
 
     fn caps(format: &str, features: Option<&str>) -> gst::Caps {
@@ -1553,5 +1674,189 @@ mod tests {
                 .allocator()
                 .is_some_and(|a| a.name().to_lowercase().contains("d3d12"))
         );
+    }
+
+    #[test]
+    fn parts_go_on_after_a_panic_with_their_lock_held() {
+        gst::init().unwrap();
+        let (_output, parts) = parts_mixer(&gst::Pipeline::new()).unwrap();
+        parts.add(1);
+        std::thread::scope(|scope| {
+            let holder = scope.spawn(|| {
+                let _state = parts.lock();
+                panic!("one part fails");
+            });
+            assert!(holder.join().is_err());
+        });
+        assert!(parts.state.is_poisoned());
+        parts.add(2);
+        parts.push(2, &[0.0; 960], 0);
+        parts.remove(1);
+        assert_eq!(parts.lock().live.keys().copied().collect::<Vec<_>>(), [2]);
+        parts.end();
+        assert!(parts.lock().stopped);
+        let _ = parts.pipeline.set_state(gst::State::Null);
+    }
+
+    /// A packet's time (ns) and bytes.
+    type Packets = Vec<(u64, Vec<u8>)>;
+
+    /// Records `seconds` of 60 fps video and one sound in real time through the product's pipeline,
+    /// past the feeder: every packet of sound is on time and every frame waits for the next multiple
+    /// of `hold`, so it is late by up to `hold` and they come in bursts. Returns what entered the
+    /// muxer and what the file holds, per track (video, mix, source).
+    fn hold_back_video(hold: Duration, seconds: u64) -> [Vec<Packets>; 2] {
+        const FPS: u64 = 60;
+        const PACKET: u64 = 10_000_000;
+        gst::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late.mp4");
+        let plan = Plan {
+            output: Output::File(path.clone()),
+            tracks: Tracks::Separate,
+            audio_kbps: RECORDING_AUDIO_KBPS,
+            input_size: None,
+            // An encoder that holds no frames, so none of its latency hides the wait.
+            live: true,
+            width: 320,
+            height: 180,
+            fps: FPS as u32,
+            input_format: capture::PixelFormat::Nv12,
+            input_memory: InputMemory::System,
+            input_range: capture::Range::Limited,
+            input_matrix: None,
+            encoder: Encoder {
+                codec: Codec::H264,
+                element: "x264enc",
+                vendor: crate::encoders::Vendor::Software,
+            },
+            bitrate_kbps: 1000,
+            sources: vec![Track {
+                title: "System".into(),
+                volume: 1.0,
+                parts: false,
+            }],
+        };
+        let built = build(&plan, Arc::new(|_| {}), Arc::default()).unwrap();
+        let mux = built
+            .pipeline
+            .iterate_elements()
+            .into_iter()
+            .flatten()
+            .find(|e| e.factory().is_some_and(|f| f.name() == "mp4mux"))
+            .unwrap();
+        let entered: Vec<Arc<Mutex<Packets>>> = mux.sink_pads().iter().map(collect).collect();
+
+        let clock = gst::SystemClock::obtain();
+        built.pipeline.use_clock(Some(&clock));
+        built.pipeline.set_start_time(gst::ClockTime::NONE);
+        built.pipeline.set_base_time(clock.time());
+        let zero = Instant::now();
+        built.pipeline.set_state(gst::State::Playing).unwrap();
+
+        let hold = hold.as_nanos() as u64;
+        let mut arrivals: Vec<(u64, Option<u64>, u64)> = (0..seconds * FPS)
+            .map(|frame| {
+                let pts = frame * 1_000_000_000 / FPS;
+                ((pts / hold + 1) * hold, Some(frame), pts)
+            })
+            .chain((0..seconds * 1_000_000_000 / PACKET).map(|n| (n * PACKET, None, n * PACKET)))
+            .collect();
+        arrivals.sort();
+        for (arrival, frame, pts) in arrivals {
+            std::thread::sleep((zero + Duration::from_nanos(arrival)).saturating_duration_since(Instant::now()));
+            match frame {
+                Some(frame) => {
+                    let mut buffer = gst::Buffer::from_mut_slice(vec![(frame * 4 % 256) as u8; 320 * 180 * 3 / 2]);
+                    let stamped = buffer.get_mut().unwrap();
+                    stamped.set_pts(gst::ClockTime::from_nseconds(pts));
+                    stamped.set_duration(gst::ClockTime::from_nseconds(1_000_000_000 / FPS));
+                    built.video_source.push_buffer(buffer).unwrap();
+                }
+                None => {
+                    let samples: Vec<f32> = (0..960).map(|i| ((pts + i) as f32).sin() * 0.3).collect();
+                    built.audio[0].push(&samples, pts);
+                }
+            }
+        }
+        built.video_source.end_of_stream().unwrap();
+        built.audio[0].end();
+        play_out(&built.pipeline);
+
+        let reader = gst::parse::launch(&format!(
+            "filesrc location=\"{}\" ! qtdemux name=d",
+            path.to_string_lossy().replace('\\', "/")
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let held: Arc<Mutex<Vec<Arc<Mutex<Packets>>>>> = Arc::default();
+        let (weak, tracks) = (reader.downgrade(), held.clone());
+        reader.by_name("d").unwrap().connect_pad_added(move |_, pad| {
+            tracks.lock().unwrap().push(collect(pad));
+            let sink = gst::ElementFactory::make("fakesink")
+                .property("async", false)
+                .build()
+                .unwrap();
+            weak.upgrade().unwrap().add(&sink).unwrap();
+            sink.sync_state_with_parent().unwrap();
+            pad.link(&sink.static_pad("sink").unwrap()).unwrap();
+        });
+        reader.set_state(gst::State::Playing).unwrap();
+        play_out(&reader);
+        let take =
+            |tracks: &[Arc<Mutex<Packets>>]| tracks.iter().map(|t| std::mem::take(&mut *t.lock().unwrap())).collect();
+        let held = held.lock().unwrap();
+        [take(&entered), take(&held)]
+    }
+
+    /// Every buffer that passes `pad` from now on.
+    fn collect(pad: &gst::Pad) -> Arc<Mutex<Packets>> {
+        let packets: Arc<Mutex<Packets>> = Arc::default();
+        let into = packets.clone();
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            if let Some(gst::PadProbeData::Buffer(buffer)) = &info.data {
+                let bytes = buffer.map_readable().unwrap().to_vec();
+                into.lock().unwrap().push((buffer.pts().unwrap().nseconds(), bytes));
+            }
+            gst::PadProbeReturn::Ok
+        });
+        packets
+    }
+
+    /// Waits for `pipeline`'s end of stream and closes it.
+    fn play_out(pipeline: &gst::Pipeline) {
+        let message = pipeline.bus().unwrap().timed_pop_filtered(
+            gst::ClockTime::from_seconds(60),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        pipeline.set_state(gst::State::Null).unwrap();
+        let message = message.expect("the stream ends");
+        assert!(matches!(message.view(), gst::MessageView::Eos(_)), "{message:?}");
+    }
+
+    /// The gate of the late-frame tolerance (reliability research R4): `mp4mux` waits for the late
+    /// video, whatever latency the inputs declare, and writes every frame and all the sound.
+    #[test]
+    fn a_file_keeps_everything_when_the_video_is_late() {
+        let [entered, held] = hold_back_video(Duration::from_millis(100), 2);
+        // 120 frames; 2 s of sound in packets of 1024 samples, in the mix and in the source's track.
+        assert_eq!(entered.iter().map(Vec::len).collect::<Vec<_>>(), [120, 94, 94]);
+        assert_eq!(held.len(), entered.len());
+        for (track, (entered, held)) in entered.iter().zip(&held).enumerate() {
+            assert_eq!(held.len(), entered.len(), "track {track}");
+            for (index, (entered_packet, held_packet)) in entered.iter().zip(held).enumerate() {
+                assert!(
+                    entered_packet.1 == held_packet.1,
+                    "track {track}: packet {index} changed"
+                );
+                // From the track's first packet: x264enc's times start at 1000 h.
+                let (want, got) = (entered_packet.0 - entered[0].0, held_packet.0 - held[0].0);
+                assert!(
+                    want.abs_diff(got) <= 1000,
+                    "track {track}: packet {index} at {got}, not {want} ns"
+                );
+            }
+        }
     }
 }

@@ -11,12 +11,14 @@
 
 pub mod machine;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use capture::mode::ModeChoice;
 use capture::session::SessionEvent;
 use capture::{Access, Device, Mode, MonitorEvent, Range, RangeChoice};
+use platform::BlockedCamera;
 use settings::Settings;
 
 pub use machine::{
@@ -31,9 +33,6 @@ use crate::services::sources::Seen;
 
 /// How often the preview's wake comes: a wake from sleep is noticed, and the waits below are read.
 pub const TICK: Duration = Duration::from_secs(1);
-/// A tick this much later than due, by the wall clock, means the system slept: the process does
-/// not run meanwhile, and on Linux `Instant` does not count the suspended time.
-pub const WAKE_GAP: Duration = Duration::from_secs(10);
 /// How long after a wake a device that does not open is tried again (device preview FR-014).
 pub const WAKE_TRIES: Duration = Duration::from_secs(30);
 /// How often the device list is read again while the preview waits for a device (research R1),
@@ -73,6 +72,13 @@ pub enum Event {
     RangePicked(i32),
     /// The state message's **Try again** (FR-019).
     TryAgain,
+    /// A try of this lost device starts: the preview opens it while it reconnects to it, before the
+    /// device source's turn (reliability FR-007).
+    TryDevice(String),
+    /// The time the preview waits for this lost device is over (reliability FR-002).
+    GaveUp(String),
+    /// This lost device plays again for the recording or the live, without the preview.
+    DeviceBack(String),
     /// The preview button (preview extras FR-006): hides the preview, or shows it while hidden.
     Toggled,
     /// **Open** on a "connected" notice (FR-027).
@@ -93,11 +99,15 @@ pub enum Event {
     Exiting,
 }
 
-/// An event with the camera access read as it is handled.
+/// An event with what is read as it is handled: the camera access, the devices this user may not open
+/// (Linux; empty on Windows) and how long the PC has slept since the app started
+/// (`platform::suspended`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     pub event: Event,
     pub camera: Access,
+    pub refused: Vec<BlockedCamera>,
+    pub suspended: Duration,
 }
 
 /// The toolbar's device and mode menus, whose rows the picks index.
@@ -119,7 +129,7 @@ pub struct Toolbar {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     StartMonitor,
-    /// Camera access came back while nothing is listed: a new monitor lists the devices again.
+    /// Access came back to a device the monitor does not list: a new one lists the devices again.
     RestartMonitor,
     StopMonitor,
     /// Reads the device list again off the main thread, answered as [`Event::Relisted`].
@@ -314,14 +324,17 @@ pub struct Preview {
     /// Camera access when the monitor started or was last checked: a monitor started while access
     /// was denied never lists the devices that come back with it (T045).
     monitor_access: Access,
+    /// The devices this user could not open since the monitor started (Linux): the monitor never
+    /// lists one whose permission changes, as GStreamer's `v4l2` provider only follows devices that
+    /// come and leave (reliability research R10).
+    monitor_refused: BTreeSet<String>,
     /// A re-read of the device list is running (`Some(timer)`), and one asked for meanwhile, run
     /// once it is back (a list read before a session error may still hold the device).
     relisting: Option<bool>,
     relist_queued: Option<bool>,
     tick_at: Instant,
-    /// The wall clock at the last tick (a wake from sleep); `None` before the first, so a slow
-    /// start is not taken for a sleep.
-    tick_wall: Option<SystemTime>,
+    /// How long the PC had slept at the last tick: more now is a wake from sleep.
+    suspended: Duration,
     /// The next 3 s re-read while the preview waits for a device.
     relist_at: Instant,
     /// When a wake's reopening tries end ([`WAKE_TRIES`]).
@@ -343,10 +356,11 @@ impl Preview {
             held: None,
             monitor: false,
             monitor_access: Access::Unknown,
+            monitor_refused: BTreeSet::new(),
             relisting: None,
             relist_queued: None,
             tick_at: now,
-            tick_wall: None,
+            suspended: Duration::ZERO,
             relist_at: now,
             wake_over_at: None,
         }
@@ -427,6 +441,8 @@ impl Preview {
             machine::Command::SetRange(range) => step.act(Command::SetRange(range)),
             machine::Command::ShowRange => self.show_range(step),
             machine::Command::ShowState => self.show_state(step),
+            machine::Command::TryNow(device) => step.tell(Note::TryDeviceAgain(device)),
+            machine::Command::StopWaiting(device) => step.tell(Note::PreviewLeftDevice(device)),
             machine::Command::Notice {
                 kind,
                 device_id,
@@ -518,17 +534,14 @@ impl Preview {
     /// The 1 s wake: a wake from sleep opens the device again (spec edge case); while the preview
     /// waits for a device the list is read again every 3 s (research R1), and while a listed device
     /// is blocked camera access is read every 3 s (FR-021).
-    fn tick(&mut self, camera: Access, wall: SystemTime, step: &mut Step) {
+    fn tick(&mut self, camera: Access, refused: &BTreeSet<String>, suspended: Duration, step: &mut Step) {
         let now = step.now;
-        let since = self
-            .tick_wall
-            .replace(wall)
-            .and_then(|last| wall.duration_since(last).ok())
-            .unwrap_or_default();
+        let slept = suspended.saturating_sub(std::mem::replace(&mut self.suspended, suspended));
         self.tick_at = now + TICK;
-        if since > WAKE_GAP {
-            log::info!("woke from sleep: {:.0} s since the last tick", since.as_secs_f64());
+        if !slept.is_zero() {
+            log::info!("woke from sleep: the PC slept {:.1} s", slept.as_secs_f64());
             self.wake_over_at = Some(now + WAKE_TRIES);
+            step.tell(Note::SystemWoke);
             self.run(machine::Event::Resumed, step);
         }
         if self.wake_over_at.take_if(|at| now >= *at).is_some() {
@@ -536,11 +549,13 @@ impl Preview {
         }
         if self.machine.waiting() && now >= self.relist_at {
             self.relist_at = now + RELIST_EVERY;
-            let restored = self.monitor_access == Access::Denied && camera != Access::Denied;
+            let restored = (self.monitor_access == Access::Denied && camera != Access::Denied)
+                || !self.monitor_refused.is_subset(refused);
             self.monitor_access = camera;
             if restored && self.machine.device().is_none() && self.monitor {
                 // The running monitor lists nothing: a new one lists the devices again.
                 log::info!("camera access is back: the device monitor starts again");
+                self.monitor_refused.clone_from(refused);
                 self.relisting = None;
                 self.relist_queued = None;
                 step.act(Command::RestartMonitor);
@@ -650,8 +665,16 @@ impl Logic for Preview {
     type Edit = Edit;
 
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Outs {
-        let Input { event, camera } = input;
+        let Input {
+            event,
+            camera,
+            refused,
+            suspended,
+        } = input;
         self.machine.set_access(camera);
+        let refused_ids: BTreeSet<String> = refused.iter().map(|camera| camera.id.clone()).collect();
+        self.monitor_refused.extend(refused_ids.iter().cloned());
+        self.machine.set_refused(refused);
         let mut step = Step {
             out: Vec::new(),
             settings: ctx.settings.clone(),
@@ -672,7 +695,14 @@ impl Logic for Preview {
                 if let MonitorEvent::Added(device) = &event {
                     step.act(Command::Added(device.clone()));
                 }
+                let removed = match &event {
+                    MonitorEvent::Removed(id) => Some(id.clone()),
+                    _ => None,
+                };
                 self.run(machine::Event::Monitor(event), &mut step);
+                if let Some(id) = removed {
+                    step.tell(Note::DeviceRemoved(id));
+                }
             }
             Event::Relisted { devices, timer } => {
                 self.relisting = None;
@@ -715,6 +745,9 @@ impl Logic for Preview {
             }
             Event::RangePicked(index) => self.run(machine::Event::ChooseRange(range_at(index)), &mut step),
             Event::TryAgain => self.run(machine::Event::TryAgain, &mut step),
+            Event::TryDevice(device) => self.run(machine::Event::TryDevice(device), &mut step),
+            Event::GaveUp(device) => self.run(machine::Event::GaveUp(device), &mut step),
+            Event::DeviceBack(device) => self.run(machine::Event::DeviceBack(device), &mut step),
             Event::Toggled => {
                 let event = if self.machine.preview_hidden() {
                     machine::Event::ShowPreview
@@ -739,7 +772,7 @@ impl Logic for Preview {
                 self.menus = None;
                 self.show_toolbar(&mut step);
             }
-            Event::Tick => self.tick(camera, ctx.wall, &mut step),
+            Event::Tick => self.tick(camera, &refused_ids, suspended, &mut step),
             Event::Exiting => {
                 // The session stops first, so no frame arrives during the rest of the quit.
                 let closed = self.held.take().and_then(|held| held.number.map(|_| held.session));

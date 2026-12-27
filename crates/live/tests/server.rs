@@ -3,7 +3,7 @@
 //! Every answer read here is checked for the five headers every answer carries.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use capturax_live::assets;
 use capturax_live::chunks::{Bytes, Chunk, Chunker, Piece};
 use capturax_live::server::{Config, Input, Look, Server, ServerEvent};
-use socket2::{Domain, SockAddr, Socket, Type};
+use socket2::{Domain, SockAddr, SockRef, Socket, Type};
 
 /// 10 s of the live pipeline's output: x264 640×360 at 30 fps, a key frame every second, AAC.
 const STREAM: &[u8] = include_bytes!("data/stream-x264.mp4");
@@ -210,7 +210,7 @@ impl Live {
         let address = listener.local_addr().unwrap();
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
-        let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e));
+        let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e)).unwrap();
         Live {
             server,
             address,
@@ -477,27 +477,280 @@ fn connections_past_64_from_one_address_are_told_to_wait() {
     }
 }
 
-#[test]
-fn connections_past_128_in_total_get_503() {
-    let live = Live::start(V4, Config::default());
-    // 128 connections from six loopback addresses, 22 or 21 each (64 is one address's limit).
-    let held: Vec<TcpStream> = (0..128u8)
+/// The `n`th connection of a crowd, spread over loopback addresses to stay within one's limit.
+fn crowd_connect(live: &Live, n: u8) -> TcpStream {
+    connect_from(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2 + n % 6)), live.address)
+}
+
+/// `count` event streams of `key`: connections with a request in progress.
+fn hold_events(live: &Live, key: &str, count: u8) -> Vec<TcpStream> {
+    (0..count)
         .map(|n| {
-            let source = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2 + n % 6));
-            let mut stream = connect_from(source, live.address);
-            stream.write_all(b"GET /x.svg HTTP/1.1\r\n\r\n").unwrap();
-            let (head, _) = read_answer(&mut stream);
+            let mut stream = crowd_connect(live, n);
+            stream
+                .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+                .unwrap();
+            let head = read_head(&mut stream);
             assert_eq!(status(&head), "200", "connection {n}: {head}");
             stream
         })
-        .collect();
-    let mut extra = connect_from(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 9)), live.address);
-    extra.write_all(b"GET /x.svg HTTP/1.1\r\n\r\n").unwrap();
-    let (head, _) = read_answer(&mut extra);
+        .collect()
+}
+
+/// `target` asked on a connection from an address of its own; the answer's head.
+fn ask_from_another(live: &Live, target: &str) -> (TcpStream, String) {
+    let mut stream = connect_from(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 9)), live.address);
+    stream
+        .write_all(format!("GET {target} HTTP/1.1\r\n\r\n").as_bytes())
+        .unwrap();
+    let head = read_head(&mut stream);
+    (stream, head)
+}
+
+#[test]
+fn the_last_16_places_serve_only_valid_keys() {
+    let live = Live::start(V4, Config::default());
+    let key = live.key("");
+    let _held = hold_events(&live, &key, 111);
+    // The 112th.
+    let (stream, head) = ask_from_another(&live, "/x.svg");
+    assert_eq!(status(&head), "200", "{head}");
+    drop(stream);
+    let _last = hold_events(&live, &key, 1);
+
+    for target in ["/x.svg", "/api/status", "/x.svg?k=AAAAAAAAAAAAAAAAAAAAAA", "/nothing"] {
+        // The connection before it may still be closing: it takes one of the 16 places.
+        let (mut stream, head) = ask_from_another(&live, target);
+        assert_eq!(status(&head), "503", "{target}: {head}");
+        assert_eq!(header(&head, "Retry-After"), Some("2"));
+        assert_closed(&mut stream);
+    }
+    let (_stream, head) = ask_from_another(&live, &format!("/x.svg?k={key}"));
+    assert_eq!(status(&head), "200", "{head}");
+    live.server.stop();
+}
+
+#[test]
+fn a_head_has_1_s_past_96_connections() {
+    let live = Live::start(V4, Config::default());
+    let key = live.key("");
+    let mut early = live.connect();
+    early.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+    let started = Instant::now();
+    let _held = hold_events(&live, &key, 96);
+    let head = read_head(&mut early);
+    assert_eq!(status(&head), "408", "{head}");
+    let waited = started.elapsed();
+    assert!(
+        (Duration::from_millis(900)..Duration::from_millis(3000)).contains(&waited),
+        "{waited:?}"
+    );
+    live.server.stop();
+}
+
+#[test]
+fn a_full_server_closes_the_connection_waiting_the_longest() {
+    let live = Live::start(V4, Config::default());
+    let key = live.key("");
+    let _held = hold_events(&live, &key, 126);
+    let mut first = live.connect();
+    // Only a part of a request: still waiting.
+    first.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+    thread::sleep(Duration::from_millis(100));
+    let mut second = live.connect();
+    thread::sleep(Duration::from_millis(100));
+
+    let (_viewer, head) = ask_from_another(&live, &format!("/api/events?k={key}"));
+    assert_eq!(status(&head), "200", "{head}");
+    // Closed without an answer: not its own 1 s limit, which gives `408`.
+    assert_closed(&mut first);
+    second
+        .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+        .unwrap();
+    let head = read_head(&mut second);
+    assert_eq!(status(&head), "200", "the second one stayed: {head}");
+
+    // All 128 have a request in progress.
+    let (mut refused, head) = ask_from_another(&live, &format!("/x.svg?k={key}"));
     assert_eq!(status(&head), "503", "{head}");
     assert_eq!(header(&head, "Retry-After"), Some("2"));
-    assert_closed(&mut extra);
-    drop(held);
+    assert_closed(&mut refused);
+    live.server.stop();
+}
+
+/// Runs `step` over and over on a thread of its own until `done`.
+fn repeat(done: &Arc<AtomicBool>, mut step: impl FnMut() + Send + 'static) -> JoinHandle<()> {
+    let done = Arc::clone(done);
+    thread::spawn(move || {
+        while !done.load(Ordering::SeqCst) {
+            step();
+        }
+    })
+}
+
+/// A connection of the attack. Dropping it resets it: closed the usual way, thousands of them would
+/// hold the system's ports for minutes and leave none to the other tests.
+fn attack_from(source: Ipv4Addr, to: SocketAddr) -> TcpStream {
+    let stream = connect_from(IpAddr::V4(source), to);
+    SockRef::from(&stream).set_linger(Some(Duration::ZERO)).unwrap();
+    stream
+}
+
+/// The `n`th address of 127.1.0.0/16.
+fn nth_address(n: u16) -> Ipv4Addr {
+    let [high, low] = n.to_be_bytes();
+    Ipv4Addr::new(127, 1, high, low)
+}
+
+/// A wrong password, gone without waiting for a late answer.
+fn guess_from(source: Ipv4Addr, to: SocketAddr) {
+    let mut stream = attack_from(source, to);
+    // The server may refuse it at any point.
+    let _ = stream.write_all(b"POST /api/key HTTP/1.1\r\nContent-Length: 4\r\n\r\nopen");
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.read_to_end(&mut Vec::new());
+}
+
+/// Connections from `source` that never finish their request, brought back to `count`.
+fn refill_unfinished(held: &mut Vec<TcpStream>, count: usize, source: Ipv4Addr, to: SocketAddr) {
+    held.retain(|mut stream| matches!(stream.read(&mut [0u8]), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+    while held.len() < count {
+        let mut stream = attack_from(source, to);
+        let _ = stream.write_all(b"GET / HTTP/1.1\r\nHost:");
+        stream.set_nonblocking(true).unwrap();
+        held.push(stream);
+    }
+}
+
+/// SC-006 and rule 5 of contracts/server-limits.md. The addresses are IPv4 ones: a PC has only one
+/// IPv6 loopback address, so a /64 counted as one client is tested on the limits alone.
+#[test]
+fn a_viewer_joins_and_another_sees_no_gap_during_an_attack() {
+    /// More addresses than the 4,096 clients the server remembers.
+    const ADDRESSES: u16 = 4200;
+    let recorded = stream();
+    let (live, _feeder) = Live::serving(
+        V4,
+        Config {
+            password: "sesame".into(),
+            ..Config::default()
+        },
+    );
+    let to = live.address;
+    let done = Arc::new(AtomicBool::new(false));
+
+    // The viewer already watching.
+    let mut watching = live.watch(&live.key("sesame"));
+    let (played, longest_wait) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Duration::ZERO)));
+    let watcher = {
+        let (played, longest_wait) = (Arc::clone(&played), Arc::clone(&longest_wait));
+        let mut buffer = [0u8; 16 * 1024];
+        let mut last = Instant::now();
+        repeat(&done, move || {
+            let n = watching.read(&mut buffer).unwrap();
+            assert_ne!(n, 0, "the stream ended");
+            played.lock().unwrap().extend_from_slice(&buffer[..n]);
+            let mut longest = longest_wait.lock().unwrap();
+            *longest = last.elapsed().max(*longest);
+            last = Instant::now();
+        })
+    };
+
+    // The table full.
+    thread::scope(|scope| {
+        for first in 0..16 {
+            scope.spawn(move || {
+                for n in (first..ADDRESSES).step_by(16) {
+                    let mut stream = attack_from(nth_address(n), to);
+                    stream.write_all(b"GET /nothing HTTP/1.1\r\n\r\n").unwrap();
+                    assert_eq!(status(&read_answer(&mut stream).0), "404");
+                    assert_closed(&mut stream);
+                }
+            });
+        }
+    });
+    // Wrong passwords past the limit, each from another address; then more of them all along.
+    for n in 0..21 {
+        guess_from(nth_address(n), to);
+    }
+    let mut n = 21;
+    let guessing = repeat(&done, move || {
+        guess_from(nth_address(n), to);
+        n += 1;
+        thread::sleep(Duration::from_millis(50));
+    });
+
+    // Nearly every place taken: one client keeps its 64 taken, another takes the rest once.
+    let mut held = Vec::new();
+    refill_unfinished(&mut held, 64, Ipv4Addr::new(127, 0, 0, 2), to);
+    let mut once = Vec::new();
+    refill_unfinished(&mut once, 62, Ipv4Addr::new(127, 0, 0, 3), to);
+    let refilling = repeat(&done, move || {
+        refill_unfinished(&mut held, 64, Ipv4Addr::new(127, 0, 0, 2), to);
+        thread::sleep(Duration::from_millis(20));
+    });
+
+    // A friend opens the link: the page, its state, the password, the stream. Asked again while
+    // the last places are kept for keys, as a reload does.
+    let opened = Instant::now();
+    let mut refused = 0;
+    let mut ask = |request: &str| loop {
+        let mut stream = connect_from(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 9)), to);
+        stream.write_all(request.as_bytes()).unwrap();
+        let (head, body) = read_answer(&mut stream);
+        if status(&head) == "200" {
+            break String::from_utf8(body).unwrap();
+        }
+        assert_eq!(status(&head), "503", "{head}");
+        assert!(opened.elapsed() < Duration::from_secs(5), "still refused: {request}");
+        refused += 1;
+        thread::sleep(Duration::from_millis(100));
+    };
+    ask("GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
+    ask("GET /api/status HTTP/1.1\r\nConnection: close\r\n\r\n");
+    let asked = Instant::now();
+    let answer = ask("POST /api/key HTTP/1.1\r\nConnection: close\r\nContent-Length: 6\r\n\r\nsesame");
+    let late = asked.elapsed();
+    let key = answer.split('"').nth(3).unwrap();
+    let (mut joined, head) = ask_from_another(&live, &format!("/live.mp4?k={key}"));
+    assert_eq!(status(&head), "200", "{head}");
+    let mut start = vec![0u8; recorded.init.len()];
+    joined.read_exact(&mut start).unwrap();
+    assert_eq!(start, &recorded.init[..]);
+    let mut body = Vec::new();
+    let mut buffer = [0u8; 16 * 1024];
+    while chunks_of(&recorded.init, &body).is_empty() {
+        let n = joined.read(&mut buffer).unwrap();
+        assert_ne!(n, 0, "the stream ended");
+        body.extend_from_slice(&buffer[..n]);
+    }
+    let playing = opened.elapsed();
+    assert!(chunks_of(&recorded.init, &body)[0].key, "starts with a key chunk");
+
+    done.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+    guessing.join().unwrap();
+    refilling.join().unwrap();
+    let longest_wait = *longest_wait.lock().unwrap();
+    eprintln!(
+        "playing after {playing:?}, {refused} times refused, the password answered in {late:?}; \
+         the other viewer waited {longest_wait:?} at most"
+    );
+    assert!(playing < Duration::from_secs(5), "{playing:?}");
+    // The attack was on: the places were nearly gone and the wrong passwords past their limit.
+    assert!(refused > 0, "never refused");
+    assert!(late >= Duration::from_secs(2), "{late:?}");
+
+    // The viewer already watching: every chunk in order, none late enough to stop the picture.
+    let played = played.lock().unwrap();
+    let got = chunks_of(&recorded.init, &played[recorded.init.len()..]);
+    let first = recorded.chunks.iter().position(|c| c.bytes == got[0].bytes).unwrap();
+    for (i, chunk) in got.iter().enumerate() {
+        let wanted = &recorded.chunks[(first + i) % recorded.chunks.len()];
+        assert_eq!(chunk.bytes, wanted.bytes, "chunk {i} of {}", got.len());
+    }
+    assert!(longest_wait < Duration::from_secs(1), "{longest_wait:?}");
+    assert_eq!(live.server.stats().skips, 0);
     live.server.stop();
 }
 
@@ -595,6 +848,41 @@ fn a_second_key_past_a_limit_of_one_is_refused() {
 }
 
 // --- The stream
+
+#[test]
+fn a_third_stream_of_a_key_closes_the_oldest() {
+    let (live, _feeder) = Live::serving(V4, Config::default());
+    let (key, other) = (live.key(""), live.key(""));
+    let mut bystander = live.watch(&other);
+    let mut first = live.watch(&key);
+    let mut second = live.watch(&key);
+    // Two of one key play together.
+    let mut some = vec![0u8; 64 * 1024];
+    first.read_exact(&mut some).unwrap();
+    second.read_exact(&mut some).unwrap();
+    live.wait_until("two viewers", Duration::from_secs(5), |l| l.server.stats().viewers == 2);
+
+    let mut third = live.watch(&key);
+    // What was already sent may still arrive, then the end.
+    let asked = Instant::now();
+    loop {
+        match first.read(&mut some) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => break,
+            Err(e) => panic!("the oldest stream is still open: {e}"),
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "the oldest stream still plays"
+        );
+    }
+    for stream in [&mut second, &mut third, &mut bystander] {
+        stream.read_exact(&mut some).unwrap();
+    }
+    assert_eq!(live.server.stats().viewers, 2);
+    live.server.stop();
+}
 
 #[test]
 fn a_stream_starts_with_the_init_segment_then_a_key_chunk() {

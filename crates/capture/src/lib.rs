@@ -9,6 +9,7 @@ pub mod device;
 pub mod frame;
 pub mod mode;
 pub mod monitor;
+mod option;
 pub mod recorded;
 pub mod screen;
 pub mod session;
@@ -22,8 +23,9 @@ pub use device::Device;
 pub use frame::{Frame, Matrix, PixelFormat, Plane, Range};
 pub use mode::{Mode, ModeChoice};
 pub use monitor::{Monitor, MonitorEvent};
+pub use option::set_option;
 pub use screen::{Feed, ScreenEvent, ScreenSession, ScreenSource};
-pub use session::{Access, DeviceError, ErrorContext, Session, SessionEvent};
+pub use session::{Access, DeviceError, ErrorContext, Failure, Session, SessionEvent};
 pub use still::{Still, conversion, still};
 pub use tap::Tap;
 

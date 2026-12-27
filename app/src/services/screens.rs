@@ -18,6 +18,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
+use super::sources::{LIVE_TAP_DEPTH, file_tap_depth};
+
 /// How often a window is checked (contracts/platform.md `window_state`).
 pub const WINDOW_POLL: Duration = Duration::from_millis(250);
 /// How often the screen list is read while a screen is missing.
@@ -95,18 +97,30 @@ pub enum Slot {
     View,
 }
 
+/// The depth of `consumer`'s feed tap on a session opened at `fps`: a file holds the frames of a
+/// late burst, a live the next one. A screen may give up to twice the rate asked: Windows Graphics
+/// Capture is asked for at most a picture every half frame, and the portal keeps its own rate
+/// (reliability research R4).
+pub fn feed_depth(consumer: Consumer, fps: u32) -> u32 {
+    match consumer {
+        Consumer::Recording => file_tap_depth(2.0 * f64::from(fps)),
+        Consumer::Live => LIVE_TAP_DEPTH,
+    }
+}
+
 /// What opens, closes and taps sessions, and reads the system's windows and screens.
 pub trait Backend {
     type Session;
     type Tap;
-    /// What a tap does with its frames (and its queue depth), kept to tap a reopened session.
+    /// What a tap does with its frames, kept to tap a reopened session.
     type OnBuffer: Clone;
     /// A new session number, unique among every session of the app.
     fn number(&mut self) -> u64;
     /// Opens `source` handing frames over at `size`; its events and frames carry `number`.
     fn open(&mut self, source: &Source, size: Size, number: u64) -> Self::Session;
     fn close(&mut self, session: Self::Session);
-    fn tap(&mut self, session: &Self::Session, on_buffer: Self::OnBuffer) -> Self::Tap;
+    /// `depth` is a feed tap's ([`feed_depth`]); the view has its own.
+    fn tap(&mut self, session: &Self::Session, depth: u32, on_buffer: Self::OnBuffer) -> Self::Tap;
     /// The buffers a tap's queue dropped.
     fn dropped(&self, tap: &Self::Tap) -> u64;
     /// The window's state; `None` once it is gone.
@@ -247,7 +261,8 @@ impl<B: Backend> Entry<B> {
     /// Makes `session`, numbered `number`, the entry's, with its taps.
     fn install(&mut self, backend: &mut B, session: B::Session, number: u64) {
         for t in &mut self.taps {
-            t.tap = Some(backend.tap(&session, t.on_buffer.clone()));
+            let depth = feed_depth(t.consumer, self.size.fps);
+            t.tap = Some(backend.tap(&session, depth, t.on_buffer.clone()));
         }
         self.session = Some(session);
         self.number = number;
@@ -394,10 +409,11 @@ impl<B: Backend> Hub<B> {
             return false;
         };
         entry.taps.retain(|t| (t.consumer, t.slot) != (consumer, slot));
+        let depth = feed_depth(consumer, entry.size.fps);
         let tap = entry
             .session
             .as_ref()
-            .map(|session| self.backend.tap(session, on_buffer.clone()));
+            .map(|session| self.backend.tap(session, depth, on_buffer.clone()));
         entry.taps.push(TapEntry {
             consumer,
             slot,
@@ -629,6 +645,8 @@ mod tests {
     #[derive(Default)]
     struct World {
         log: Vec<Call>,
+        /// Each tap's depth, in the order of the log's.
+        depths: Vec<u32>,
         numbers: u64,
         windows: HashMap<u64, platform::capture::WindowState>,
         monitors: HashMap<String, u64>,
@@ -673,7 +691,8 @@ mod tests {
         fn close(&mut self, session: u64) {
             self.0.borrow_mut().log.push(Call::Close(session));
         }
-        fn tap(&mut self, session: &u64, on_buffer: u8) -> FakeTap {
+        fn tap(&mut self, session: &u64, depth: u32, on_buffer: u8) -> FakeTap {
+            self.0.borrow_mut().depths.push(depth);
             self.0.borrow_mut().log.push(Call::Tap(*session, on_buffer));
             FakeTap {
                 session: *session,
@@ -1079,6 +1098,22 @@ mod tests {
         hub.first_frame(1);
         assert_eq!(hub.lost(1, now).unwrap().what, What::Missing);
         assert!(!take(&world).iter().any(|c| matches!(c, Call::Fallback { .. })));
+    }
+
+    #[test]
+    fn a_feed_tap_is_as_deep_as_its_consumer_needs_at_the_sessions_rate() {
+        let (mut hub, world) = hub();
+        let now = Instant::now();
+        let depths = |world: &Shared| std::mem::take(&mut world.borrow_mut().depths);
+        // The recording joins the live's session, at the live's rate whatever it asked.
+        hub.acquire(&screen(5), P720, Live, now);
+        hub.acquire(&screen(5), P1080, Recording, now);
+        hub.tap(&screen_key(), Live, Slot::Feed, 1);
+        hub.tap(&screen_key(), Recording, Slot::Feed, 2);
+        assert_eq!(depths(&world), [2, 6]);
+        // Opened again at another rate, each tap follows it.
+        hub.resize(&screen_key(), P1080);
+        assert_eq!(depths(&world), [2, 12]);
     }
 
     #[test]

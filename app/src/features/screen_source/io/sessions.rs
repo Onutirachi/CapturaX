@@ -18,10 +18,9 @@ use crate::features::screen_source::logic::Event;
 use crate::features::view::ViewSink;
 use crate::services::screens::{Backend, Size, Source};
 use crate::services::sources::Numbers;
-use crate::services::sources::TAP_DEPTH;
 
-/// What a consumer's tap does: feed its pipeline (a tap of depth [`TAP_DEPTH`]), or give
-/// **View in preview** its frames (`ScreenSession::view`).
+/// What a consumer's tap does: feed its pipeline, or give **View in preview** its
+/// frames (`ScreenSession::view`).
 #[derive(Clone)]
 pub enum OnBuffer {
     Feed(crate::services::sources::OnBuffer),
@@ -118,11 +117,11 @@ impl Backend for ScreenSessions {
         opened.session.close();
     }
 
-    fn tap(&mut self, opened: &Opened, on_buffer: OnBuffer) -> Tap {
+    fn tap(&mut self, opened: &Opened, depth: u32, on_buffer: OnBuffer) -> Tap {
         match on_buffer {
             OnBuffer::Feed(on_buffer) => {
                 let (framed, proxy, number) = (Arc::clone(&opened.framed), self.proxy.clone(), opened.number);
-                opened.session.tap(TAP_DEPTH, move |buffer, captured| {
+                opened.session.tap(depth, move |buffer, captured| {
                     if !framed.swap(true, Ordering::SeqCst) {
                         let _ = proxy.send_event(Event::Frame { number });
                     }

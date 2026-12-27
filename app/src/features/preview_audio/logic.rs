@@ -291,6 +291,7 @@ struct StatsClock {
 struct Step {
     out: Outs,
     settings: Settings,
+    now: Instant,
 }
 
 impl Step {
@@ -373,7 +374,7 @@ impl PreviewAudio {
     fn run(&mut self, event: controller::Event, step: &mut Step) {
         let reason = event.reason();
         let before = self.controller.state();
-        let commands = self.controller.handle(event, &step.settings);
+        let commands = self.controller.handle(event, &step.settings, step.now);
         let after = self.controller.state();
         if after != before {
             log::info!("audio state {before:?} -> {after:?} ({reason})");
@@ -585,12 +586,15 @@ impl PreviewAudio {
         }
     }
 
-    /// The 1 s and 3 s waits: microphone access while Blocked, the `[audio]` line, the queued
-    /// session's wait.
+    /// The waits: microphone access while Blocked, the tries of a side cut off, the `[audio]` line,
+    /// the queued session's wait.
     fn tick(&mut self, now: Instant, step: &mut Step) {
         if self.controller.watches_access() && now >= self.access_at {
             self.access_at = now + ACCESS_EVERY;
             self.run(controller::Event::AccessCheck, step);
+        }
+        if self.controller.wake_at().is_some_and(|at| now >= at) {
+            self.run(controller::Event::TriesDue, step);
         }
         if let Some(clock) = &mut self.stats
             && clock.next.is_some_and(|next| now >= next)
@@ -660,6 +664,7 @@ impl Logic for PreviewAudio {
         let mut step = Step {
             out: Vec::new(),
             settings: ctx.settings.clone(),
+            now: ctx.now,
         };
         if !self.enabled {
             match event {
@@ -760,7 +765,10 @@ impl Logic for PreviewAudio {
     fn next_wake(&self) -> Option<Instant> {
         let access = self.controller.watches_access().then_some(self.access_at);
         let stats = self.stats.and_then(|clock| clock.next);
-        [access, stats, self.queued].into_iter().flatten().min()
+        [access, stats, self.queued, self.controller.wake_at()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn publish(&self, facts: &mut Facts) {

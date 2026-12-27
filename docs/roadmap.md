@@ -21,7 +21,7 @@ another spec), or blank (not started).
 | 10 | [Direct link](#10-direct-link) ([spec](../specs/20261210-141616-direct-link/spec.md)) | F28–F33, F38, F48 (Live in the tray), F50 (stream, live screenshot), F51 (streaming), F53 | 9 | done |
 | 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | done |
 | 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | done |
-| 10c | [Reliability](#10c-reliability) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | |
+| 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | done |
 | 10d | [Compatibility](#10d-compatibility) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | |
 | 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
@@ -272,6 +272,10 @@ technique in use compared with similar open source programs and the systems' API
 
 ### 10c. Reliability
 
+Built and checked on both systems (2026-12-26): [spec](../specs/20261225-232827-reliability/spec.md).
+The latency did not change. What was not tested, and what covers each requirement:
+[measurements.md](../specs/20261225-232827-reliability/measurements.md), "Every requirement".
+
 Decided by the maintainer (2026-12-21), from the diagnosis of #10b: the faults found in our own
 code, each one a silent stop, a lost frame or a crash that does not depend on the user's
 hardware. Details and sources: the #10b folder's `diagnosis/bugs.md`, `hygiene.md`,
@@ -353,6 +357,10 @@ memory there, to be checked first): the #10b folder's `diagnosis/tech-media.md`,
   live, an amber tag on an IPv6 link without a pinhole; CGNAT detection by STUN needs a
   constitution change (principle V), the maintainer's call.
 - The latency bubble's constants measured on one setup.
+- A screen capture's first frame is sometimes the black background, without the picture, on a loaded PC
+  (`fed_pictures_are_scaled_with_bars_and_follow_a_new_size` in `crates/capture/src/screen.rs` fails by chance: 9
+  of 48 runs under load on `main` at `566cb89`). To see first: whether a real recording or live can start with
+  that black frame too; then fix the cause, not only the test (maintainer, 2026-12-26).
 
 ```text
 /speckit-specify Compatibility (see docs/roadmap.md #10d): what breaks or degrades on other PCs,

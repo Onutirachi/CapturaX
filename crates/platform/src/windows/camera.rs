@@ -17,6 +17,11 @@ use super::audio::Com;
 /// How long the reports may take; they came within 2 ms when probed.
 const ANSWER_WITHIN: Duration = Duration::from_millis(500);
 
+/// Windows lists a blocked camera; its privacy switch says that it is blocked (reliability R10).
+pub(crate) fn blocked() -> Vec<crate::BlockedCamera> {
+    Vec::new()
+}
+
 pub(crate) fn used_by_others(device_id: &str) -> bool {
     let Some(device) = device_id.strip_prefix("mf:").map(device_part) else {
         return false;

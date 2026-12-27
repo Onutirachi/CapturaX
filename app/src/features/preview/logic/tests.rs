@@ -1,7 +1,7 @@
 use std::time::SystemTime;
 
 use capture::mode::Format;
-use capture::{DeviceError, Matrix, PixelFormat};
+use capture::{DeviceError, Failure, Matrix, PixelFormat};
 
 use super::*;
 use crate::core::Os;
@@ -39,11 +39,12 @@ struct Run {
     preview: Preview,
     settings: Settings,
     start: Instant,
-    /// The time from the start of the next event, on both clocks unless `wall` is moved.
+    /// The time from the start of the next event.
     at: Duration,
-    /// How much further the wall clock is than `at` (a sleep).
-    slept: Duration,
+    /// How long the PC has slept.
+    suspended: Duration,
     camera: Access,
+    refused: Vec<BlockedCamera>,
 }
 
 impl Run {
@@ -54,8 +55,9 @@ impl Run {
             settings: Settings::default(),
             start,
             at: Duration::ZERO,
-            slept: Duration::ZERO,
+            suspended: Duration::ZERO,
             camera: Access::Allowed,
+            refused: Vec::new(),
         }
     }
 
@@ -63,7 +65,7 @@ impl Run {
         let facts = Facts::default();
         let ctx = Ctx {
             now: self.start + self.at,
-            wall: SystemTime::UNIX_EPOCH + self.at + self.slept,
+            wall: SystemTime::UNIX_EPOCH + self.at,
             settings: &self.settings,
             facts: &facts,
             os: Os::Windows,
@@ -71,6 +73,8 @@ impl Run {
         let input = Input {
             event,
             camera: self.camera,
+            refused: self.refused.clone(),
+            suspended: self.suspended,
         };
         let outs = self.preview.handle(input, &ctx);
         for out in &outs {
@@ -282,6 +286,15 @@ fn a_device_added_reaches_the_hub_before_the_preview_opens_it() {
 }
 
 #[test]
+fn a_device_removed_is_told_so_it_is_not_tried_again() {
+    let mut run = Run::listed(vec![card()]);
+    let outs = run.handle(Event::Monitor(MonitorEvent::Removed("card".into())));
+    assert_eq!(notes(&outs).last(), Some(&&Note::DeviceRemoved("card".into())));
+    let outs = run.handle(Event::Monitor(MonitorEvent::Added(card())));
+    assert!(!notes(&outs).contains(&&Note::DeviceRemoved("card".into())));
+}
+
+#[test]
 fn joining_a_running_session_tells_what_it_reported_and_a_late_answer_tells_nothing() {
     // Research R8 case 3: what the joined session reported before reaches its listeners after
     // the preview took it, the preview's own events among them.
@@ -412,7 +425,7 @@ fn try_again_and_a_notice_s_open_reach_the_machine() {
     let mut run = Run::listed(vec![card(), webcam()]);
     let outs = run.handle(Event::Session {
         session: 1,
-        event: SessionEvent::Error(DeviceError::InUse),
+        event: SessionEvent::Error(Failure::now(DeviceError::InUse, true)),
     });
     assert!(has(&outs, &Command::Close));
     // The running monitor may still list a device that left: one re-read.
@@ -423,6 +436,39 @@ fn try_again_and_a_notice_s_open_reach_the_machine() {
 
     let outs = run.handle(Event::NoticeOpen("cam".into()));
     assert_eq!(opened_device(&outs).map(|o| o.0).as_deref(), Some("cam"));
+}
+
+#[test]
+fn a_reconnecting_preview_tells_the_device_source_and_takes_its_tries() {
+    let mut run = Run::listed(vec![card(), webcam()]);
+    run.handle(Event::Session {
+        session: 1,
+        event: SessionEvent::FirstFrame,
+    });
+    run.handle(Event::Session {
+        session: 1,
+        event: SessionEvent::Error(Failure::now(DeviceError::Failed("read".into()), true)),
+    });
+    let outs = run.handle(Event::TryAgain);
+    assert!(notes(&outs).contains(&&Note::TryDeviceAgain("card".into())));
+    assert_eq!(opened_device(&run.handle(Event::TryDevice("cam".into()))), None);
+    let outs = run.handle(Event::TryDevice("card".into()));
+    assert_eq!(opened_device(&outs).map(|o| o.0).as_deref(), Some("card"));
+    let outs = run.handle(Event::GaveUp("card".into()));
+    assert!(notes(&outs).contains(&&Note::PreviewLeftDevice("card".into())));
+    assert_eq!(run.facts().preview.state(), PreviewState::Failed("card".into()));
+}
+
+#[test]
+fn a_device_back_for_a_recording_is_joined_after_the_preview_stopped() {
+    let mut run = Run::listed(vec![card(), webcam()]);
+    run.handle(Event::Session {
+        session: 1,
+        event: SessionEvent::Error(Failure::now(DeviceError::InUse, true)),
+    });
+    assert_eq!(opened_device(&run.handle(Event::DeviceBack("cam".into()))), None);
+    let outs = run.handle(Event::DeviceBack("card".into()));
+    assert_eq!(opened_device(&outs).map(|o| o.0).as_deref(), Some("card"));
 }
 
 #[test]
@@ -456,7 +502,7 @@ fn a_language_change_shows_the_menus_again() {
 }
 
 #[test]
-fn a_gap_on_the_wall_clock_is_a_sleep_and_the_device_opens_again() {
+fn after_a_sleep_the_device_opens_again() {
     let mut run = Run::listed(vec![card()]);
     assert_eq!(run.preview.next_wake(), Some(run.start));
     run.handle_at(Event::Tick, Duration::ZERO);
@@ -464,18 +510,19 @@ fn a_gap_on_the_wall_clock_is_a_sleep_and_the_device_opens_again() {
     // On time: nothing.
     let outs = run.handle_at(Event::Tick, SECOND);
     assert!(outs.is_empty());
-    // 20 s more on the wall clock than the tick's time: the system slept.
-    run.slept = 20 * SECOND;
+    // The PC slept, however shortly: once per sleep.
+    run.suspended = 3 * SECOND;
     let outs = run.handle_at(Event::Tick, 2 * SECOND);
     assert_eq!(opened(&outs), Some(2));
+    assert!(notes(&outs).contains(&&Note::SystemWoke));
     // An error after the wake is a disconnect.
     let mut woken = Run::listed(vec![card()]);
     woken.handle_at(Event::Tick, Duration::ZERO);
-    woken.slept = 20 * SECOND;
+    woken.suspended = 20 * SECOND;
     woken.handle_at(Event::Tick, SECOND);
     let error = |session| Event::Session {
         session,
-        event: SessionEvent::Error(DeviceError::InUse),
+        event: SessionEvent::Error(Failure::now(DeviceError::InUse, true)),
     };
     woken.handle_at(error(2), 2 * SECOND);
     assert_eq!(woken.facts().preview.state(), PreviewState::Disconnected("card".into()));
@@ -485,6 +532,19 @@ fn a_gap_on_the_wall_clock_is_a_sleep_and_the_device_opens_again() {
     }
     run.handle_at(error(2), 33 * SECOND);
     assert_eq!(run.facts().preview.state(), PreviewState::InUse("card".into()));
+}
+
+#[test]
+fn a_paused_app_is_not_a_sleep() {
+    let mut run = Run::listed(vec![card()]);
+    // A slow start, then a minute with no tick (a menu open, a busy PC).
+    assert!(run.handle_at(Event::Tick, 20 * SECOND).is_empty());
+    assert!(run.handle_at(Event::Tick, 80 * SECOND).is_empty());
+    assert_eq!(run.preview.next_wake(), Some(run.start + 81 * SECOND));
+    // Nor is the count of a sleep already seen.
+    run.suspended = 20 * SECOND;
+    assert_eq!(opened(&run.handle_at(Event::Tick, 81 * SECOND)), Some(2));
+    assert_eq!(opened(&run.handle_at(Event::Tick, 200 * SECOND)), None);
 }
 
 #[test]
@@ -538,7 +598,7 @@ fn camera_access_back_starts_the_monitor_again_or_reopens_the_blocked_device() {
     run.camera = Access::Denied;
     run.handle(Event::Session {
         session: 1,
-        event: SessionEvent::Error(DeviceError::Blocked { node: None }),
+        event: SessionEvent::Error(Failure::now(DeviceError::Blocked { node: None }, true)),
     });
     run.handle(Event::Relisted {
         devices: vec![card()],
@@ -547,6 +607,36 @@ fn camera_access_back_starts_the_monitor_again_or_reopens_the_blocked_device() {
     run.camera = Access::Allowed;
     let outs = run.handle_at(Event::Tick, 3 * SECOND);
     assert_eq!(opened_device(&outs).map(|o| o.0).as_deref(), Some("card"));
+}
+
+#[test]
+fn a_device_allowed_again_starts_the_monitor_again_once() {
+    let card_refused = BlockedCamera {
+        node: "/dev/video0".into(),
+        id: "card".into(),
+        name: "ezcap Live GAMER ULTRA".into(),
+    };
+    let mut run = Run::new(false);
+    run.camera = Access::Unknown;
+    run.refused = vec![card_refused];
+    run.handle(Event::Started);
+    run.handle(Event::Monitor(MonitorEvent::Listed(Vec::new())));
+    let relisted = Event::Relisted {
+        devices: Vec::new(),
+        timer: true,
+    };
+    // Refused: the list is only read again.
+    let outs = run.handle_at(Event::Tick, 3 * SECOND);
+    assert_eq!(outs, [Out::Do(Command::Relist { timer: true })]);
+    run.handle(relisted.clone());
+    // Allowed: the running monitor would never list it.
+    run.refused.clear();
+    let outs = run.handle_at(Event::Tick, 6 * SECOND);
+    assert_eq!(outs, [Out::Do(Command::RestartMonitor)]);
+    let outs = run.handle(Event::Monitor(MonitorEvent::Listed(Vec::new())));
+    assert!(!has(&outs, &Command::RestartMonitor));
+    let outs = run.handle_at(Event::Tick, 9 * SECOND);
+    assert_eq!(outs, [Out::Do(Command::Relist { timer: true })], "once");
 }
 
 #[test]

@@ -202,6 +202,17 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::HeldDeviceChanged(Consumer::Live, change) => vec![Msg::Live(live::Event::HeldDevice(change))],
         Note::PreviewSessionEvent { session, event } => vec![Msg::Preview(preview::Event::Session { session, event })],
         Note::DeviceSignalLost(device) => vec![Msg::DeviceSource(device_source::Event::RetrySignal(device))],
+        Note::DeviceRemoved(device) => vec![Msg::DeviceSource(device_source::Event::Removed(device))],
+        // The preview first: what it opened is no longer lost, so the device never opens twice.
+        Note::TryDevice(device) => vec![
+            Msg::Preview(preview::Event::TryDevice(device.clone())),
+            Msg::DeviceSource(device_source::Event::Reopen(device)),
+        ],
+        Note::TryDeviceAgain(device) => vec![Msg::DeviceSource(device_source::Event::TryAgain(device))],
+        Note::PreviewLeftDevice(device) => vec![Msg::DeviceSource(device_source::Event::PreviewLeft(device))],
+        Note::SystemWoke => vec![Msg::DeviceSource(device_source::Event::Woke)],
+        Note::PreviewGaveUp(device) => vec![Msg::Preview(preview::Event::GaveUp(device))],
+        Note::DeviceBack(device) => vec![Msg::Preview(preview::Event::DeviceBack(device))],
         Note::HeldScreenChanged(Consumer::Recording, change) => {
             vec![Msg::Recording(recording::Event::HeldScreen(change))]
         }
@@ -269,6 +280,11 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::DeviceSource(device_source::Event::Feed(consumer)),
             Msg::ScreenSource(screen_source::Event::Feed(consumer)),
             Msg::Inputs(inputs::Event::Feed { consumer, audio }),
+        ],
+        // The sound's taps push nothing after the end of stream; the video's frames still come.
+        Note::RecordingStopping => vec![
+            Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording)),
+            Msg::Recording(recording::Event::Released),
         ],
         // The taps go first, then the device and the screen; the recording hears it is done.
         Note::RecordingReleasing => {
@@ -345,10 +361,10 @@ fn noticed(action: NoticeAction) -> Vec<Msg> {
         NoticeAction::Settings => Msg::SettingsPanel(settings_panel::Event::FoldersAsked(Folder::Screenshots)),
         NoticeAction::RecordingFolder => Msg::SettingsPanel(settings_panel::Event::FoldersAsked(Folder::Recordings)),
         NoticeAction::RecordSource => Msg::Recording(recording::Event::SourceAsked),
-        NoticeAction::RetryRecording => Msg::Recording(recording::Event::StartAsked),
+        NoticeAction::RetryRecording => Msg::Recording(recording::Event::RetryAsked),
         NoticeAction::LiveSettings => Msg::Access(access::Event::PortAsked),
         NoticeAction::LiveSource => Msg::Live(live::Event::SourceAsked),
-        NoticeAction::RetryLive => Msg::Live(live::Event::GoAsked(live::logic::GoFrom::Panel)),
+        NoticeAction::RetryLive => Msg::Live(live::Event::RetryAsked),
     }]
 }
 
@@ -412,6 +428,8 @@ pub fn release(consumer: Consumer) -> [Msg; 4] {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::time::Duration;
 
     use settings::Store;
@@ -748,6 +766,37 @@ mod tests {
             route(Note::DeviceSignalLost("v4l2:1".into())).as_slice(),
             [Msg::DeviceSource(device_source::Event::RetrySignal(id))] if id == "v4l2:1"
         ));
+        assert!(matches!(
+            route(Note::DeviceRemoved("v4l2:1".into())).as_slice(),
+            [Msg::DeviceSource(device_source::Event::Removed(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::TryDevice("v4l2:1".into())).as_slice(),
+            [
+                Msg::Preview(preview::Event::TryDevice(previewed)),
+                Msg::DeviceSource(device_source::Event::Reopen(id))
+            ] if previewed == "v4l2:1" && id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::TryDeviceAgain("v4l2:1".into())).as_slice(),
+            [Msg::DeviceSource(device_source::Event::TryAgain(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::PreviewLeftDevice("v4l2:1".into())).as_slice(),
+            [Msg::DeviceSource(device_source::Event::PreviewLeft(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::SystemWoke).as_slice(),
+            [Msg::DeviceSource(device_source::Event::Woke)]
+        ));
+        assert!(matches!(
+            route(Note::PreviewGaveUp("v4l2:1".into())).as_slice(),
+            [Msg::Preview(preview::Event::GaveUp(id))] if id == "v4l2:1"
+        ));
+        assert!(matches!(
+            route(Note::DeviceBack("v4l2:1".into())).as_slice(),
+            [Msg::Preview(preview::Event::DeviceBack(id))] if id == "v4l2:1"
+        ));
     }
 
     #[test]
@@ -934,6 +983,14 @@ mod tests {
 
     #[test]
     fn the_taps_go_before_the_sources_are_released_or_their_feeding_stops() {
+        // A recording that stops keeps its video source for the frames on their way.
+        assert!(matches!(
+            route(Note::RecordingStopping).as_slice(),
+            [
+                Msg::Inputs(inputs::Event::Unfeed(Consumer::Recording)),
+                Msg::Recording(recording::Event::Released),
+            ]
+        ));
         assert!(matches!(
             route(Note::RecordingReleasing).as_slice(),
             [
@@ -1055,7 +1112,7 @@ mod tests {
         ));
         assert!(matches!(
             acted(NoticeAction::RetryRecording).as_slice(),
-            [Msg::Recording(recording::Event::StartAsked)]
+            [Msg::Recording(recording::Event::RetryAsked)]
         ));
         assert!(matches!(
             acted(NoticeAction::LiveSettings).as_slice(),
@@ -1067,7 +1124,7 @@ mod tests {
         ));
         assert!(matches!(
             acted(NoticeAction::RetryLive).as_slice(),
-            [Msg::Live(live::Event::GoAsked(live::logic::GoFrom::Panel))]
+            [Msg::Live(live::Event::RetryAsked)]
         ));
     }
 
@@ -1256,6 +1313,8 @@ mod tests {
             let input = preview::Input {
                 event,
                 camera: capture::Access::Allowed,
+                refused: Vec::new(),
+                suspended: Duration::ZERO,
             };
             // As `features::Bound` drives it: its answers are events, its input carries the access.
             let outs = self.preview.handle(input, ctx);
@@ -1549,6 +1608,7 @@ mod tests {
                             return vec![device_source::Event::Held {
                                 consumer,
                                 id: device.id,
+                                lost: false,
                                 playing: Some(playing_1080p60()),
                             }];
                         }
@@ -1603,6 +1663,7 @@ mod tests {
             router.queue(Msg::DeviceSource(device_source::Event::Held {
                 consumer,
                 id: card.into(),
+                lost: false,
                 playing: None,
             }));
         }
@@ -1648,15 +1709,15 @@ mod tests {
 
         // No signal: both hold the last frame, the preview shows it, then the session opens again.
         run.log.clear();
-        let lost = capture::SessionEvent::Error(capture::DeviceError::NoSignal);
+        let lost = capture::SessionEvent::Error(capture::Failure::now(capture::DeviceError::NoSignal, true));
         router.queue(session(lost.clone()));
         router.drain(&mut run, &store);
         assert!(
             matches!(
                 run.log.as_slice(),
                 [
-                    Step::Other(Msg::Recording(recording::Event::HeldDevice(Change::Missing))),
-                    Step::Other(Msg::Live(live::Event::HeldDevice(Change::Missing))),
+                    Step::Other(Msg::Recording(recording::Event::HeldDevice(Change::Missing(_)))),
+                    Step::Other(Msg::Live(live::Event::HeldDevice(Change::Missing(_)))),
                     Step::Other(Msg::Preview(preview::Event::Session { session: 7, event })),
                     Step::Retried(device)
                 ] if *event == lost && device == card
@@ -1664,6 +1725,704 @@ mod tests {
             "{:?}",
             run.log
         );
+    }
+
+    /// What a try asked of the hub, in order.
+    #[derive(Debug, PartialEq)]
+    enum Asked {
+        PreviewOpens(String),
+        Reopen(String),
+    }
+
+    /// The real router with the preview's and the device source's real logic; their executors only
+    /// record what they would ask the hub to open.
+    struct TryRun {
+        preview: preview::Preview,
+        source: device_source::DeviceSource,
+        asked: Vec<Asked>,
+    }
+
+    impl Features for TryRun {
+        type Msg = Msg;
+
+        fn spread(&self, msg: &Msg, _now: Instant) -> Option<Vec<Msg>> {
+            matches!(msg, Msg::Tick | Msg::Quit).then(Vec::new)
+        }
+
+        fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+            let asked = &mut self.asked;
+            match msg {
+                Msg::Preview(event) => {
+                    let input = preview::Input {
+                        event,
+                        camera: capture::Access::Allowed,
+                        refused: Vec::new(),
+                        suspended: Duration::ZERO,
+                    };
+                    let outs = self.preview.handle(input, ctx);
+                    turn.perform(
+                        outs,
+                        |command| {
+                            if let preview::logic::Command::Open { device, .. } = command {
+                                asked.push(Asked::PreviewOpens(device.id));
+                            }
+                            Vec::new()
+                        },
+                        Msg::Preview,
+                    );
+                }
+                Msg::DeviceSource(event) => turn.step(
+                    &mut self.source,
+                    event,
+                    ctx,
+                    |command| {
+                        if let device_source::logic::Command::Reopen(device) = command {
+                            asked.push(Asked::Reopen(device));
+                        }
+                        Vec::new()
+                    },
+                    Msg::DeviceSource,
+                ),
+                _ => {}
+            }
+        }
+
+        fn publish(&self, facts: &mut Facts) {
+            self.preview.publish(facts);
+            self.source.publish(facts);
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            self.source.next_wake()
+        }
+
+        fn quit_ready(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_try_reaches_the_preview_then_the_hub_through_the_device_source() {
+        // Reliability contracts/reconnection.md "Order of one try", from the timer and from
+        // **Try again**.
+        let card = || "card".to_string();
+        for (ago, again) in [(2, false), (0, true)] {
+            for hidden in [false, true] {
+                let store = store();
+                let mut router = Router::new(route);
+                let mut run = TryRun {
+                    preview: preview::Preview::new(false, Instant::now()),
+                    source: device_source::DeviceSource::default(),
+                    asked: Vec::new(),
+                };
+                for msg in [
+                    Msg::Preview(preview::Event::Started),
+                    Msg::Preview(preview::Event::Monitor(capture::MonitorEvent::Listed(vec![
+                        self::card(),
+                    ]))),
+                    Msg::DeviceSource(device_source::Event::Held {
+                        consumer: Consumer::Recording,
+                        id: card(),
+                        lost: false,
+                        playing: Some(playing_1080p60()),
+                    }),
+                    Msg::Preview(preview::Event::Session {
+                        session: 1,
+                        event: capture::SessionEvent::FirstFrame,
+                    }),
+                    Msg::DeviceSource(device_source::Event::Session {
+                        device: Some(card()),
+                        event: capture::SessionEvent::Error(capture::Failure {
+                            error: capture::DeviceError::Failed("read".into()),
+                            at: Instant::now() - std::time::Duration::from_secs(ago),
+                            played: true,
+                        }),
+                        playing: None,
+                        recording: true,
+                        preview: Some(1),
+                    }),
+                ] {
+                    router.queue(msg);
+                }
+                if hidden {
+                    router.queue(Msg::Preview(preview::Event::Toggled));
+                }
+                router.drain(&mut run, &store);
+                run.asked.clear();
+
+                // A hidden preview has no **Try again** to press.
+                router.queue(match (again, hidden) {
+                    (false, _) => Msg::DeviceSource(device_source::Event::Tick),
+                    (true, false) => Msg::Preview(preview::Event::TryAgain),
+                    (true, true) => Msg::DeviceSource(device_source::Event::TryAgain(card())),
+                });
+                router.drain(&mut run, &store);
+                // A hidden preview opens nothing; the recording's device is still tried.
+                let mut expected = vec![Asked::PreviewOpens(card()), Asked::Reopen(card())];
+                if hidden {
+                    expected.remove(0);
+                }
+                assert_eq!(run.asked, expected, "again: {again}, hidden: {hidden}");
+            }
+        }
+    }
+
+    /// A time the simulated device fails while it stays listed.
+    #[derive(Debug, Clone, Copy)]
+    struct Outage {
+        from: Instant,
+        to: Instant,
+        /// How long after a failure its session reports it (on Windows up to 1 s, the wait for the
+        /// device's removal).
+        report: Duration,
+    }
+
+    /// How long the simulated device takes from its opening to its first frame.
+    const OPENS_IN: Duration = Duration::from_millis(800);
+
+    /// The simulated device, its open session and the clock.
+    #[derive(Debug)]
+    struct Sim {
+        now: Instant,
+        outages: Vec<Outage>,
+        /// The open sessions: one at most.
+        sessions: Vec<SimSession>,
+        /// What the sessions will report, and when.
+        reports: Vec<(Instant, u64, capture::SessionEvent)>,
+        /// How many times the device was opened.
+        opened: u32,
+    }
+
+    #[derive(Debug)]
+    struct SimSession {
+        number: u64,
+        presenting: bool,
+        taps: Vec<Consumer>,
+        /// Frames come, unless the device fails.
+        plays: bool,
+    }
+
+    impl Sim {
+        fn outage(&self) -> Option<Outage> {
+            let now = self.now;
+            self.outages.iter().find(|o| o.from <= now && now < o.to).copied()
+        }
+
+        fn session(&mut self, number: u64) -> &mut SimSession {
+            self.sessions.iter_mut().find(|s| s.number == number).expect("open")
+        }
+
+        /// The device's frames reach `who` now; `None`: the preview.
+        fn feeds(&self, who: Option<Consumer>) -> bool {
+            self.outage().is_none()
+                && self.sessions.iter().any(|session| {
+                    session.plays && who.map_or(session.presenting, |consumer| session.taps.contains(&consumer))
+                })
+        }
+
+        /// The next report due by now, which changes its session.
+        fn report(&mut self) -> Option<Msg> {
+            let at = self.reports.iter().position(|(at, ..)| *at <= self.now)?;
+            let (_, number, event) = self.reports.remove(at);
+            match event {
+                capture::SessionEvent::FirstFrame => self.session(number).plays = true,
+                capture::SessionEvent::Error(_) => self.session(number).plays = false,
+                _ => {}
+            }
+            Some(Msg::Session { number, event })
+        }
+    }
+
+    /// The hub's backend over the simulated device.
+    #[derive(Clone)]
+    struct SimBackend(Rc<RefCell<Sim>>);
+
+    impl crate::services::sources::Backend for SimBackend {
+        type Session = u64;
+        type Tap = ();
+        type OnBuffer = Consumer;
+
+        fn open(&mut self, _: &capture::Device, _: &capture::Mode, _: capture::RangeChoice, number: u64) -> u64 {
+            let mut sim = self.0.borrow_mut();
+            assert!(sim.sessions.is_empty(), "the device is opened twice at once");
+            sim.opened += 1;
+            sim.sessions.push(SimSession {
+                number,
+                presenting: true,
+                taps: Vec::new(),
+                plays: false,
+            });
+            let now = sim.now;
+            let failure = |at, played| {
+                capture::SessionEvent::Error(capture::Failure {
+                    error: capture::DeviceError::Failed("simulated".into()),
+                    at,
+                    played,
+                })
+            };
+            if let Some(outage) = sim.outage() {
+                sim.reports.push((now + outage.report, number, failure(now, false)));
+                return number;
+            }
+            let plays = now + OPENS_IN;
+            let playing = capture::SessionEvent::Playing {
+                format: capture::PixelFormat::Nv12,
+                matrix: capture::Matrix::Bt709,
+            };
+            sim.reports.extend([
+                (plays, number, playing),
+                (plays, number, capture::SessionEvent::Range(capture::Range::Limited)),
+                (plays, number, capture::SessionEvent::FirstFrame),
+            ]);
+            if let Some(next) = sim.outages.iter().find(|outage| outage.from > now).copied() {
+                sim.reports
+                    .push((next.from + next.report, number, failure(next.from, true)));
+            }
+            number
+        }
+
+        fn close(&mut self, number: u64) {
+            let mut sim = self.0.borrow_mut();
+            sim.sessions.retain(|session| session.number != number);
+            sim.reports.retain(|(_, session, _)| *session != number);
+        }
+
+        fn set_presenting(&mut self, number: &u64, presenting: bool) {
+            self.0.borrow_mut().session(*number).presenting = presenting;
+        }
+
+        fn set_range(&mut self, _: &u64, _: capture::RangeChoice) {}
+
+        fn tap(&mut self, number: &u64, _: u32, consumer: Consumer) {
+            self.0.borrow_mut().session(*number).taps.push(consumer);
+        }
+
+        fn dropped(&self, (): &()) -> u64 {
+            0
+        }
+    }
+
+    /// The real router, routing table and source hub with the real logic of the preview, the device
+    /// source, a recording and a live, over a simulated device and clock. Nothing is clicked: only
+    /// the features' wakes and the device's reports move it.
+    struct ReturnRun {
+        sim: Rc<RefCell<Sim>>,
+        hub: crate::services::sources::Hub<SimBackend>,
+        source: device_source::DeviceSource,
+        preview: preview::Preview,
+        recording: Option<recording::Recording>,
+        live: Option<live::Live>,
+    }
+
+    impl ReturnRun {
+        fn wakes(&self) -> Wakes {
+            Wakes {
+                preview: self.preview.next_wake(),
+                device_source: self.source.next_wake(),
+                recording: self.recording.as_ref().and_then(|recording| recording.next_wake()),
+                live: self.live.as_ref().and_then(|live| live.next_wake()),
+                ..Wakes::default()
+            }
+        }
+    }
+
+    /// The preview's commands on the hub, as its executor runs them.
+    fn preview_command(
+        command: preview::logic::Command,
+        hub: &mut crate::services::sources::Hub<SimBackend>,
+    ) -> Vec<preview::Event> {
+        use crate::services::sources::{Acquired, Consumer};
+        match command {
+            preview::logic::Command::Open {
+                device,
+                mode,
+                range,
+                session,
+            } => {
+                hub.release(&device.id, Consumer::Preview);
+                let acquired = hub.acquire(&device, &mode, range, Consumer::Preview);
+                vec![preview::Event::Acquired {
+                    session,
+                    number: acquired.number(),
+                    joined: match acquired {
+                        Acquired::Joined { seen, .. } => Some(seen),
+                        Acquired::Opened { .. } => None,
+                    },
+                }]
+            }
+            preview::logic::Command::Close => {
+                hub.release("card", Consumer::Preview);
+                Vec::new()
+            }
+            // It stays listed.
+            preview::logic::Command::Relist { timer } => vec![preview::Event::Relisted {
+                devices: vec![card()],
+                timer,
+            }],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The device source's commands on the hub, as its executor runs them.
+    fn source_command(
+        command: device_source::logic::Command,
+        hub: &mut crate::services::sources::Hub<SimBackend>,
+    ) -> Vec<device_source::Event> {
+        use device_source::logic::Command;
+        match command {
+            Command::Hold {
+                consumer,
+                device,
+                mode,
+                range,
+            } => vec![device_source::io::hold(hub, &device, &mode, range, consumer)],
+            Command::Reopen(device) => device_source::io::reopen(hub, device).into_iter().collect(),
+            Command::Tap { consumer, id } => {
+                assert!(device_source::io::tap(hub, &id, consumer, consumer));
+                Vec::new()
+            }
+            command => panic!("not expected: {command:?}"),
+        }
+    }
+
+    impl Features for ReturnRun {
+        type Msg = Msg;
+
+        fn spread(&self, msg: &Msg, now: Instant) -> Option<Vec<Msg>> {
+            matches!(msg, Msg::Tick).then(|| ticks(self.wakes(), now))
+        }
+
+        fn handle(&mut self, msg: Msg, ctx: &Ctx, turn: &mut Turn<'_, Msg>) {
+            let hub = &mut self.hub;
+            match msg {
+                Msg::Preview(event) => {
+                    let input = preview::Input {
+                        event,
+                        camera: capture::Access::Allowed,
+                        refused: Vec::new(),
+                        suspended: Duration::ZERO,
+                    };
+                    let outs = self.preview.handle(input, ctx);
+                    turn.perform(outs, |command| preview_command(command, hub), Msg::Preview);
+                }
+                Msg::Session { number, event } => {
+                    let event = device_source::io::session(number, event, hub, ctx.facts);
+                    let run = |command| source_command(command, hub);
+                    turn.step(&mut self.source, event, ctx, run, Msg::DeviceSource);
+                }
+                Msg::DeviceSource(event) => {
+                    let run = |command| source_command(command, hub);
+                    turn.step(&mut self.source, event, ctx, run, Msg::DeviceSource);
+                }
+                Msg::Recording(event) => {
+                    if let Some(recording) = &mut self.recording {
+                        let input = recording::logic::Input {
+                            event,
+                            found: None,
+                            tapdrop: None,
+                        };
+                        turn.perform(recording.handle(input, ctx), |_| Vec::new(), Msg::Recording);
+                    }
+                }
+                Msg::Live(event) => {
+                    if let Some(live) = &mut self.live {
+                        let input = live::logic::Input {
+                            event,
+                            suspended: Duration::ZERO,
+                            found: None,
+                            tapdrop: None,
+                        };
+                        turn.perform(live.handle(input, ctx), |_| Vec::new(), Msg::Live);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        fn publish(&self, facts: &mut Facts) {
+            self.preview.publish(facts);
+            self.source.publish(facts);
+            if let Some(recording) = &self.recording {
+                recording.publish(facts);
+            }
+            if let Some(live) = &self.live {
+                live.publish(facts);
+            }
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            self.wakes().earliest()
+        }
+
+        fn quit_ready(&self) -> bool {
+            true
+        }
+    }
+
+    /// Who uses the simulated device.
+    #[derive(Debug, Clone, Copy)]
+    struct Users {
+        preview: bool,
+        recording: bool,
+        live: bool,
+    }
+
+    /// A [`ReturnRun`] with its router, moved through the simulated time.
+    struct Return {
+        run: ReturnRun,
+        router: Router<Msg>,
+        store: Store,
+        users: Users,
+        /// The preview's states, each with the moment it began.
+        states: Vec<(Instant, preview::logic::PreviewState)>,
+    }
+
+    impl Return {
+        /// `users` have the device playing 5 s after `at`.
+        fn new(at: Instant, users: Users, outages: Vec<Outage>) -> Self {
+            let sim = Rc::new(RefCell::new(Sim {
+                now: at,
+                outages,
+                sessions: Vec::new(),
+                reports: Vec::new(),
+                opened: 0,
+            }));
+            let mut this = Self {
+                run: ReturnRun {
+                    hub: crate::services::sources::Hub::new(SimBackend(Rc::clone(&sim))),
+                    sim,
+                    source: device_source::DeviceSource::default(),
+                    preview: preview::Preview::new(!users.preview, at),
+                    recording: users.recording.then(|| recording::logic::feature_recording(at)),
+                    live: users.live.then(|| live::logic::feature_live(at)),
+                },
+                router: Router::new(route),
+                store: store(),
+                users,
+                states: Vec::new(),
+            };
+            this.router.queue(Msg::Preview(preview::Event::Started));
+            this.router
+                .queue(Msg::Preview(preview::Event::Monitor(capture::MonitorEvent::Listed(
+                    vec![card()],
+                ))));
+            for (consumer, uses) in [(Consumer::Recording, users.recording), (Consumer::Live, users.live)] {
+                if uses {
+                    this.router.queue(Msg::DeviceSource(device_source::Event::Hold {
+                        consumer,
+                        device: Box::new(card()),
+                        mode: playing_1080p60().mode,
+                        range: capture::RangeChoice::Auto,
+                    }));
+                    // The pipeline is built once the device is held.
+                    this.drain();
+                    this.router
+                        .queue(Msg::DeviceSource(device_source::Event::Feed(consumer)));
+                }
+            }
+            this.drain();
+            this.until(at + Duration::from_secs(5), |_| false);
+            assert!(this.all_play(), "{users:?}: {:?}", this.states);
+            this
+        }
+
+        fn now(&self) -> Instant {
+            self.run.sim.borrow().now
+        }
+
+        fn drain(&mut self) {
+            let now = self.now();
+            self.router.drain_at(&mut self.run, &self.store, now);
+            let state = self.router.facts().preview.state();
+            if self.states.last().is_none_or(|(_, last)| *last != state) {
+                self.states.push((now, state));
+            }
+        }
+
+        /// Moves the time to each wake and report, up to `end` or until `done`; whether it was.
+        fn until(&mut self, end: Instant, done: impl Fn(&Self) -> bool) -> bool {
+            let mut still = 0;
+            while !done(self) {
+                let wake = self.run.next_wake();
+                let report = self.run.sim.borrow().reports.iter().map(|(at, ..)| *at).min();
+                let next = wake.into_iter().chain(report).min().unwrap_or(end).max(self.now());
+                if next > end {
+                    self.run.sim.borrow_mut().now = end;
+                    return false;
+                }
+                still = if next == self.now() { still + 1 } else { 0 };
+                assert!(still < 100, "the time stands still: {:?}", self.run.wakes());
+                self.run.sim.borrow_mut().now = next;
+                let report = self.run.sim.borrow_mut().report();
+                self.router.queue(report.unwrap_or(Msg::Tick));
+                self.drain();
+            }
+            true
+        }
+
+        /// The preview shows the device's frames.
+        fn preview_plays(&self) -> bool {
+            self.router.facts().preview.state() == preview::logic::PreviewState::Playing
+                && self.run.sim.borrow().feeds(None)
+        }
+
+        /// The device's frames reach `consumer`, which goes on and no longer misses it.
+        fn plays(&self, consumer: Consumer) -> bool {
+            let goes_on = match consumer {
+                Consumer::Recording => self.recorded().is_some_and(|run| run.missing_since.is_none()),
+                Consumer::Live => self.run.live.as_ref().is_some_and(|live| live.machine().is_live()),
+            };
+            let hold = self.router.facts().device_source.get(consumer);
+            goes_on && hold.is_some_and(|hold| !hold.missing) && self.run.sim.borrow().feeds(Some(consumer))
+        }
+
+        /// Every user of the device has it.
+        fn all_play(&self) -> bool {
+            (!self.users.preview || self.preview_plays())
+                && (!self.users.recording || self.plays(Consumer::Recording))
+                && (!self.users.live || self.plays(Consumer::Live))
+        }
+
+        /// The recording under way.
+        fn recorded(&self) -> Option<&recording::logic::Run> {
+            match self.run.recording.as_ref()?.machine().state() {
+                recording::logic::State::Recording(run) => Some(run),
+                _ => None,
+            }
+        }
+
+        /// The preview's states since `from`, in ms after it.
+        fn states_since(&self, from: Instant) -> Vec<(u128, preview::logic::PreviewState)> {
+            self.states
+                .iter()
+                .filter(|(at, _)| *at > from)
+                .map(|(at, state)| ((*at - from).as_millis(), state.clone()))
+                .collect()
+        }
+    }
+
+    /// Reliability SC-001: how soon the device is back once it works again.
+    const BACK_WITHIN: Duration = Duration::from_secs(6);
+
+    #[test]
+    fn a_device_that_fails_for_3_s_is_back_everywhere_within_6_s_5_times_of_5() {
+        // Reliability SC-001. The last two work again just after the try at 3 s: the longest wait.
+        let users = |preview, recording, live| Users {
+            preview,
+            recording,
+            live,
+        };
+        for users in [
+            users(true, true, true),
+            users(true, false, false),
+            users(false, true, false),
+            users(false, false, true),
+        ] {
+            let at = Instant::now();
+            let ms = Duration::from_millis;
+            let outages: Vec<Outage> = [(3000, 1), (3000, 400), (3000, 900), (3001, 1), (3001, 900)]
+                .into_iter()
+                .zip(1..)
+                .map(|((lasts, report), round)| {
+                    let from = at + Duration::from_secs(30) * round;
+                    Outage {
+                        from,
+                        to: from + ms(lasts),
+                        report: ms(report),
+                    }
+                })
+                .collect();
+            let mut run = Return::new(at, users, outages.clone());
+            let mut missing = Duration::ZERO;
+            for (outage, round) in outages.into_iter().zip(1..) {
+                assert!(!run.until(outage.to, |_| false));
+                assert!(!run.all_play(), "{users:?}, round {round}: the device did not fail");
+                let back = run.until(outage.to + BACK_WITHIN, Return::all_play);
+                assert!(back, "{users:?}, round {round}: {:?}", run.states_since(outage.from));
+                missing += run.now() - outage.from;
+            }
+            if let Some(recorded) = run.recorded() {
+                assert_eq!(recorded.missing_total, missing, "{users:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lost_device_prepared_again_is_missing_for_the_recording_and_the_live() {
+        // Reliability FR-024: the mark is the hub's state, whatever the consumer remembered.
+        for consumer in [Consumer::Recording, Consumer::Live] {
+            let at = Instant::now();
+            let from = at + Duration::from_secs(30);
+            let users = Users {
+                preview: false,
+                recording: consumer == Consumer::Recording,
+                live: consumer == Consumer::Live,
+            };
+            let outage = Outage {
+                from,
+                to: from + Duration::from_secs(3),
+                report: Duration::from_millis(1),
+            };
+            let mut run = Return::new(at, users, vec![outage]);
+            let missing = |run: &Return| run.router.facts().device_source.get(consumer).map(|held| held.missing);
+            let prepare = |run: &mut Return| {
+                run.router.queue(Msg::DeviceSource(device_source::Event::Hold {
+                    consumer,
+                    device: Box::new(card()),
+                    mode: playing_1080p60().mode,
+                    range: capture::RangeChoice::Auto,
+                }));
+                run.drain();
+            };
+            prepare(&mut run);
+            assert_eq!(missing(&run), Some(false), "{consumer:?}, playing");
+            assert!(run.until(from + Duration::from_secs(1), |run| run.run.hub.is_lost(&card().id)));
+            prepare(&mut run);
+            assert_eq!(missing(&run), Some(true), "{consumer:?}, lost");
+        }
+    }
+
+    #[test]
+    fn a_device_that_fails_for_10_minutes_is_back_in_a_recording_and_the_preview_fails_at_60_s() {
+        // Reliability SC-001. The second works again just after a try: the longest wait.
+        use preview::logic::PreviewState;
+        let failed = |id: &str| PreviewState::Failed(id.into());
+        for lasts in [600_000, 603_001] {
+            for recording in [true, false] {
+                let at = Instant::now();
+                let from = at + Duration::from_secs(30);
+                let outage = Outage {
+                    from,
+                    to: from + Duration::from_millis(lasts),
+                    report: Duration::from_millis(400),
+                };
+                let users = Users {
+                    preview: true,
+                    recording,
+                    live: false,
+                };
+                let mut run = Return::new(at, users, vec![outage]);
+                assert!(!run.until(from + Duration::from_secs(61), |_| false));
+                let opened = run.run.sim.borrow().opened;
+                assert!(!run.until(outage.to, |_| false));
+                assert_eq!(
+                    run.states_since(from),
+                    [
+                        (400, PreviewState::Reconnecting("card".into())),
+                        (60_000, failed("card"))
+                    ]
+                );
+                let back = run.until(outage.to + BACK_WITHIN, Return::all_play);
+                assert_eq!(back, recording, "{:?}", run.states_since(from));
+                if let Some(recorded) = run.recorded() {
+                    assert_eq!(recorded.missing_total, run.now() - from);
+                } else {
+                    // Alone, the preview opens nothing more until the user asks.
+                    assert_eq!(run.router.facts().preview.state(), failed("card"));
+                    assert_eq!(run.run.sim.borrow().opened, opened);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1708,6 +2467,7 @@ mod tests {
         router.queue(Msg::DeviceSource(device_source::Event::Held {
             consumer: Consumer::Live,
             id: card.into(),
+            lost: false,
             playing: Some(playing_1080p60()),
         }));
         router.drain(&mut run, &store);
@@ -1961,8 +2721,7 @@ mod tests {
                     self.log.push(Msg::Live(event.clone()));
                     let input = live::logic::Input {
                         event,
-                        uptime: Duration::ZERO,
-                        chunks: 0,
+                        suspended: Duration::ZERO,
                         found: None,
                         tapdrop: None,
                     };

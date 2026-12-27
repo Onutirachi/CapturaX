@@ -4,9 +4,9 @@
 //! an orange dot and Live reads Stop live. Windows uses `tray-icon`, Linux `ksni`
 //! (StatusNotifierItem over D-Bus).
 //!
-//! On Windows the tray must be created on the thread that runs the event loop (the main thread),
-//! after the loop exists; its events arrive there. On Linux `ksni` runs its own thread. Either way
-//! `on_event` must be cheap: it sends a user event to the main loop.
+//! On both systems the icon and its menu live on a thread of their own, so an open menu never stops
+//! the app (reliability FR-024). `on_event` runs there and must be cheap: it sends a user event to
+//! the main loop.
 
 use std::io;
 

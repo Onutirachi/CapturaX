@@ -17,6 +17,7 @@ use crate::features::{
     preview_audio, recording, screen_source, screenshot, settings_panel, sounds, source_tabs, tray, view, window,
 };
 
+pub mod backoff;
 pub mod proxy;
 pub mod route;
 pub mod router;
@@ -80,7 +81,7 @@ pub enum Out<C, E> {
 pub struct Ctx<'a> {
     /// The event's time, taken by the router.
     pub now: Instant,
-    /// The wall clock, only where a wall-clock gap is the decision (sleep detection).
+    /// The wall clock, only for a name with the date and time (a screenshot's file).
     pub wall: SystemTime,
     pub settings: &'a Settings,
     pub facts: &'a Facts,
@@ -250,6 +251,23 @@ pub enum Note {
     /// A held session was lost to No signal (device source, after every listener): it opens again
     /// unless the preview opened it again (hardening FR-002).
     DeviceSignalLost(String),
+    /// The monitor reported this device removed (preview): its reconnection ends (reliability FR-006).
+    DeviceRemoved(String),
+    /// A try of this lost device starts (device source): the preview opens it if it waits for it, then
+    /// the device source has the hub open it if it is still lost (reliability FR-007).
+    TryDevice(String),
+    /// **Try again** while the preview reconnects to this device (preview): its next try is now
+    /// (reliability FR-002).
+    TryDeviceAgain(String),
+    /// The preview no longer reconnects to this device, which does not play (preview).
+    PreviewLeftDevice(String),
+    /// The PC woke from sleep (preview).
+    SystemWoke,
+    /// The time the preview waits for this lost device is over (device source, reliability FR-002).
+    PreviewGaveUp(String),
+    /// This lost device plays again in a session the preview does not hold (device source): the
+    /// preview joins it.
+    DeviceBack(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
     /// Whether the recording's or the live's held source waits to play or give frames changed
@@ -315,8 +333,11 @@ pub enum Note {
         consumer: crate::services::screens::Consumer,
         audio: Vec<(usize, inputs::logic::Tapped)>,
     },
-    /// The recording lets its sources go (recording): the end of stream, the recorder dropped or the
-    /// file removed waits for their release.
+    /// The recording stops (recording): its sound's taps go, and the end of stream waits for that. The
+    /// device or the screen stays until the file is finished, for its last frames still on their way.
+    RecordingStopping,
+    /// The recording lets its sources go (recording): the recorder dropped or the file removed waits
+    /// for their release.
     RecordingReleasing,
     /// A recording began, or ended (recording): what shows it outside the Record panel follows.
     RecordingChanged(bool),
@@ -351,7 +372,7 @@ pub enum Note {
     LiveShown,
     /// A live ended by itself (live): "Live ended" names the reason.
     LiveEnded(live::logic::Reason),
-    /// The live's encoder failed (live): it leaves the shared table for this run.
+    /// The live's encoder failed and will again (live): it leaves the shared table for this run.
     LiveEncoderFailed(&'static str),
     /// The live's router openings are kept, or not (live): Access looks the address up without.
     LiveRouterStarted(bool),

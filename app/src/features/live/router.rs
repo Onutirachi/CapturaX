@@ -408,6 +408,7 @@ mod tests {
 
     const ADDRESS: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
     const NEVER: Duration = Duration::from_secs(60);
+    const LIMIT: Duration = Duration::from_secs(30);
     /// Nothing asked again.
     const ONCE: Every = Every {
         read: NEVER,
@@ -502,17 +503,32 @@ mod tests {
         }
     }
 
-    /// Runs [`keep`] for `time`; gives its events.
-    fn keep_for(fake: &Fake, time: Duration, every: Every) -> Vec<Event> {
+    /// Runs [`keep`] until `done`, whatever the machine's speed; gives its events. [`LIMIT`] only
+    /// ends a hung test: the caller's checks then fail.
+    fn keep_until(fake: &Fake, every: Every, done: impl Fn(&Fake, &[Event]) -> bool) -> Vec<Event> {
         let events = Mutex::new(Vec::new());
         let (stop, stopped) = channel();
         thread::scope(|scope| {
             let events = &events;
-            scope.spawn(move || keep(&fake, PC, &stopped, every, &|e| events.lock().unwrap().push(e)));
-            thread::sleep(time);
+            let keeping = scope.spawn(move || keep(&fake, PC, &stopped, every, &|e| events.lock().unwrap().push(e)));
+            let start = Instant::now();
+            while !done(fake, &events.lock().unwrap()) && !keeping.is_finished() && start.elapsed() < LIMIT {
+                thread::sleep(Duration::from_millis(1));
+            }
             drop(stop);
         });
         events.into_inner().unwrap()
+    }
+
+    /// Both openings were asked and told.
+    fn both_told(_: &Fake, events: &[Event]) -> bool {
+        states(events).len() == 2
+    }
+
+    /// The second round of renewals started, and [`keep`] ends a round before it stops: a round
+    /// notes one or two renewals.
+    fn renewed_twice(fake: &Fake, _: &[Event]) -> bool {
+        fake.asked().iter().filter(|asked| *asked == "renew").count() >= 3
     }
 
     /// The mapping and the pinhole of each state told.
@@ -535,7 +551,7 @@ mod tests {
     #[test]
     fn a_live_opens_both_and_closes_them_at_its_end() {
         let fake = Fake::default();
-        let events = keep_for(&fake, Duration::from_millis(50), ONCE);
+        let events = keep_until(&fake, ONCE, both_told);
         let mut asked = fake.asked();
         assert_eq!(asked[..2], ["map 8787", "pinhole 8787"]);
         asked[2..].sort();
@@ -554,7 +570,7 @@ mod tests {
             ..Fake::default()
         };
         let start = Instant::now();
-        keep_for(&fake, Duration::from_millis(50), ONCE);
+        keep_until(&fake, ONCE, both_told);
         assert!(start.elapsed() < Duration::from_millis(750), "{:?}", start.elapsed());
     }
 
@@ -564,7 +580,7 @@ mod tests {
             refuses: true,
             ..Fake::default()
         };
-        let events = keep_for(&fake, Duration::from_millis(50), ONCE);
+        let events = keep_until(&fake, ONCE, both_told);
         assert_eq!(fake.asked(), ["map 8787", "pinhole 8787", "close 1"]);
         assert_eq!(states(&events), [(Mapping::Conflict, false), (Mapping::Conflict, true)]);
     }
@@ -575,7 +591,7 @@ mod tests {
             restarted: true,
             ..Fake::default()
         };
-        let events = keep_for(&fake, Duration::from_millis(250), OFTEN);
+        let events = keep_until(&fake, OFTEN, renewed_twice);
         let asked = fake.asked();
         assert_eq!(asked[2..4], ["renew", "pinhole 8787"]);
         assert!(asked.contains(&"close 2".to_owned()) && !asked.contains(&"close 1".to_owned()));
@@ -596,7 +612,7 @@ mod tests {
             moved: Some(moved),
             ..Fake::default()
         };
-        let events = keep_for(&fake, Duration::from_millis(250), OFTEN);
+        let events = keep_until(&fake, OFTEN, renewed_twice);
         let told = events.iter().filter_map(|event| match event {
             Event::Found(state) => state.router?.external,
             _ => None,
@@ -614,7 +630,7 @@ mod tests {
                 renewal: Some(answer),
                 ..Fake::default()
             };
-            let events = keep_for(&fake, Duration::from_millis(250), OFTEN);
+            let events = keep_until(&fake, OFTEN, renewed_twice);
             assert_eq!(states(&events)[2..], [(mapping, true)]);
             assert_eq!(fake.asked().contains(&"unmap 8787".to_owned()), unmapped);
             assert_eq!(after(&events), []);
@@ -624,7 +640,7 @@ mod tests {
             renewal: Some(UpnpError::NoAnswer),
             ..Fake::default()
         };
-        let events = keep_for(&fake, Duration::from_millis(250), OFTEN);
+        let events = keep_until(&fake, OFTEN, renewed_twice);
         assert_eq!(states(&events).len(), 2);
     }
 

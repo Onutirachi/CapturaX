@@ -3,8 +3,9 @@
 //! camera access read for the event go in, commands come out. No GStreamer call, no settings write.
 
 use capture::mode::{self, ModeChoice, Tags};
-use capture::session::{DeviceError, SessionEvent};
+use capture::session::{DeviceError, Failure, SessionEvent};
 use capture::{Access, Device, Matrix, Mode, MonitorEvent, PixelFormat, Range, RangeChoice};
+use platform::BlockedCamera;
 use settings::{ColorRange, Settings};
 
 /// What the video area shows; one at a time. The string is the device id.
@@ -15,7 +16,8 @@ pub enum PreviewState {
     Opening(String),
     Playing,
     /// The system blocks access: a device that cannot be opened, or none listed while camera
-    /// access is denied (Windows, research R6); on Linux the node that could not be opened.
+    /// access is denied (Windows, research R6); on Linux the node that could not be opened, or a
+    /// device that is not listed because this user may not open it (reliability FR-023).
     Blocked {
         device: Option<String>,
         node: Option<String>,
@@ -24,6 +26,9 @@ pub enum PreviewState {
     Disconnected(String),
     NoSignal(String),
     Failed(String),
+    /// The device failed while it played and is still listed: it is tried again by itself
+    /// (reliability FR-002), and the state stays while a try opens it.
+    Reconnecting(String),
     /// Devices exist but none is open (the shell's "No source"); not reached at start.
     NoSource,
     /// The user hid the preview: no device is open (preview extras FR-008).
@@ -59,6 +64,14 @@ pub enum Event {
     ChooseRange(RangeChoice),
     /// The user pressed Try again.
     TryAgain,
+    /// A try of this lost device starts (reliability FR-001): it opens again while the preview
+    /// reconnects to it.
+    TryDevice(String),
+    /// The time the preview waits for this lost device is over (reliability FR-002).
+    GaveUp(String),
+    /// This lost device plays again for the recording or the live: the preview joins it, also after
+    /// it stopped waiting.
+    DeviceBack(String),
     /// Every 3 s while [`Machine::watches_access`]: camera access is read, and once it was read
     /// off and then on, the blocked device opens again (FR-021).
     AccessCheck,
@@ -93,6 +106,9 @@ impl Event {
             Self::ChooseMode(choice) => format!("mode {choice} chosen"),
             Self::ChooseRange(range) => format!("color range {range:?} chosen"),
             Self::TryAgain => "try again".into(),
+            Self::TryDevice(id) => format!("{id} tried again"),
+            Self::GaveUp(id) => format!("the time to reconnect to {id} is over"),
+            Self::DeviceBack(id) => format!("{id} plays again for the recording or the live"),
             Self::AccessCheck => "camera access is back".into(),
             Self::Hidden => "window hidden".into(),
             Self::Shown => "window shown".into(),
@@ -138,6 +154,10 @@ pub enum Command {
     ShowRange,
     /// The state changed: show [`Machine::state`].
     ShowState,
+    /// **Try again** while reconnecting to this device: its next try is now.
+    TryNow(String),
+    /// The preview stopped reconnecting to this device, which does not play.
+    StopWaiting(String),
     /// Store whether the preview is hidden (`preview.hidden`, preview extras FR-011).
     SaveHidden(bool),
     /// A device joined or left the list after the first list: tell the user (FR-027).
@@ -234,7 +254,11 @@ pub struct Machine {
     /// ([`Event::WakeOver`]), its errors are a disconnect.
     woke: bool,
     access: CameraAccess,
-    /// Camera access read off since the blocked state showed: access read on then reopens once.
+    /// The devices this user may not open, read for the event being handled (Linux, reliability
+    /// research R10): the capture does not list them.
+    refused: Vec<BlockedCamera>,
+    /// Access to the blocked device read off since the blocked state showed: read on then reopens
+    /// once.
     access_was_denied: bool,
     /// The device the recording holds (recording FR-024), set by the app: while it is the
     /// toolbar's device, its mode and color range are locked ([`Self::locked`]).
@@ -271,6 +295,27 @@ impl Machine {
     /// The camera access read for the event about to be handled.
     pub fn set_access(&mut self, access: Access) {
         self.access = CameraAccess(access);
+    }
+
+    /// The devices this user may not open, read for the event about to be handled.
+    pub fn set_refused(&mut self, refused: Vec<BlockedCamera>) {
+        for camera in &refused {
+            // A listed device's name may be numbered: it is kept.
+            if !self.names.iter().any(|(id, _)| *id == camera.id) {
+                self.names.push((camera.id.clone(), camera.name.clone()));
+            }
+        }
+        self.refused = refused;
+    }
+
+    /// This user may not open the device `id` (Linux).
+    fn refuses(&self, id: &str) -> bool {
+        self.refused.iter().any(|camera| camera.id == id)
+    }
+
+    /// The system blocks the device `id`: camera access is denied, or this user may not open it.
+    fn blocks(&self, id: &str) -> bool {
+        self.access.0 == Access::Denied || self.refuses(id)
     }
 
     /// The open device's `[source]` line data: its name and mode when it opened, and what it plays.
@@ -311,14 +356,16 @@ impl Machine {
         }
     }
 
-    /// The blocked state of a listed device (Windows' privacy switch, not a Linux node): the app
-    /// sends [`Event::AccessCheck`] every 3 s (FR-021).
+    /// The blocked state of a listed device (Windows' privacy switch, or a Linux node whose
+    /// permission was read off): the app sends [`Event::AccessCheck`] every 3 s (FR-021, reliability
+    /// FR-023).
     pub fn watches_access(&self) -> bool {
         !self.closed()
             && matches!(
                 self.state.as_ref(),
-                Some(PreviewState::Blocked { device: Some(id), node: None })
-                    if capture::device::find(id, &self.devices).is_some()
+                Some(PreviewState::Blocked { device: Some(id), node })
+                    if (node.is_none() || self.access_was_denied)
+                        && capture::device::find(id, &self.devices).is_some()
             )
     }
 
@@ -521,7 +568,12 @@ impl Machine {
                 } else if !self.closed()
                     && matches!(
                         self.state,
-                        Some(PreviewState::InUse(_) | PreviewState::NoSignal(_) | PreviewState::Failed(_))
+                        Some(
+                            PreviewState::InUse(_)
+                                | PreviewState::NoSignal(_)
+                                | PreviewState::Failed(_)
+                                | PreviewState::Reconnecting(_)
+                        )
                     )
                     && let Some(again) = &self.again
                 {
@@ -558,6 +610,8 @@ impl Machine {
             Event::ChooseDevice(id) | Event::NoticeOpen(id) => {
                 if self.open.as_ref().is_some_and(|o| o.device == id) {
                     log::info!("preview: {id} is already open");
+                } else if self.reconnecting() == Some(&id) {
+                    out.push(Command::TryNow(id));
                 } else if self.preview_hidden {
                     // Open on a "connected" notice shows the preview with it (FR-009).
                     self.again = None;
@@ -614,16 +668,54 @@ impl Machine {
                     out.push(Command::ShowRange);
                 }
             }
-            Event::TryAgain => self.try_again(settings, &mut out),
-            Event::AccessCheck if self.watches_access() => match self.access.0 {
-                Access::Denied => self.access_was_denied = true,
-                Access::Allowed if self.access_was_denied => {
+            Event::TryAgain => match self.reconnecting() {
+                Some(id) => out.push(Command::TryNow(id.to_string())),
+                None => self.try_again(settings, &mut out),
+            },
+            Event::TryDevice(id) => {
+                if self.reconnecting() == Some(&id) && self.open.is_none() {
+                    self.reopen(settings, &mut out);
+                    if self.open.is_some() {
+                        // No flicker to Opening at each try.
+                        self.state = Some(PreviewState::Reconnecting(id));
+                    }
+                }
+            }
+            // A try on its way goes on: the device plays if it opens.
+            Event::GaveUp(id) => {
+                if self.reconnecting() == Some(&id) {
+                    self.state = Some(PreviewState::Failed(id));
+                }
+            }
+            Event::DeviceBack(id) => {
+                let stopped = matches!(
+                    &self.state,
+                    Some(
+                        PreviewState::Reconnecting(_)
+                            | PreviewState::Failed(_)
+                            | PreviewState::InUse(_)
+                            | PreviewState::Blocked { .. }
+                    )
+                );
+                if stopped
+                    && self.state_device() == Some(&id)
+                    && self.open.is_none()
+                    && capture::device::find(&id, &self.devices).is_some()
+                {
+                    self.reopen(settings, &mut out);
+                }
+            }
+            Event::AccessCheck if self.watches_access() => {
+                let node = matches!(self.state, Some(PreviewState::Blocked { node: Some(_), .. }));
+                if self.state_device().is_some_and(|id| self.blocks(id)) {
+                    self.access_was_denied = true;
+                // Linux has no switch to read: the node's own permission is the answer.
+                } else if self.access_was_denied && (node || self.access.0 == Access::Allowed) {
                     self.access_was_denied = false;
                     log::info!("preview: camera access is back, opening the device again");
                     self.try_again(settings, &mut out);
                 }
-                _ => {}
-            },
+            }
             Event::AccessCheck => {}
             Event::Hidden => {
                 if !self.hidden {
@@ -631,6 +723,13 @@ impl Machine {
                     if let Some(open) = self.open.take() {
                         self.resume = Some(Again::of(&open));
                         out.push(Command::Close);
+                    }
+                    if let Some(id) = self.reconnecting().map(str::to_string) {
+                        // No tries in the tray: it opens when shown, as a device that plays does.
+                        if let Some(again) = self.again.take() {
+                            self.resume = Some(again);
+                        }
+                        self.state = Some(PreviewState::Opening(id));
                     }
                 }
             }
@@ -653,8 +752,15 @@ impl Machine {
         self.learn_names();
         if self.state != before {
             out.push(Command::ShowState);
+            if let Some(PreviewState::Reconnecting(id)) = before
+                && self.state != Some(PreviewState::Playing)
+            {
+                out.push(Command::StopWaiting(id));
+            }
             if matches!(self.state, Some(PreviewState::Blocked { .. })) {
-                self.access_was_denied = self.access.0 == Access::Denied;
+                self.access_was_denied = self
+                    .state_device()
+                    .map_or(self.access.0 == Access::Denied, |id| self.blocks(id));
             }
         }
         out
@@ -701,8 +807,27 @@ impl Machine {
         }
     }
 
-    /// Opens the start device (FR-005), or shows that there is none.
+    /// Opens the start device (FR-005), or shows that there is none. The last used device, when this
+    /// user may not open it, is shown Blocked and waited for (reliability FR-023): no other one takes
+    /// its place unasked.
     fn start(&mut self, settings: &Settings, out: &mut Vec<Command>) {
+        if let Some(id) = settings.preview.device.as_deref()
+            && self.refuses(id)
+            && capture::device::find(id, &self.devices).is_none()
+        {
+            let wanted = Again {
+                device: id.to_string(),
+                mode: None,
+                chosen: false,
+            };
+            if self.preview_hidden {
+                self.resume = Some(wanted);
+            } else {
+                self.again = Some(wanted);
+                self.state = Some(self.lost(id));
+            }
+            return;
+        }
         let chosen = capture::device::start_order(
             &self.devices,
             settings.preview.device.as_deref(),
@@ -725,11 +850,15 @@ impl Machine {
     }
 
     /// No device is listed: "No devices", or Blocked when camera access is denied (on Windows a
-    /// denied device is not listed at all, research R6).
+    /// denied device is not listed at all, research R6) or, on Linux, naming the first device this
+    /// user may not open.
     fn none_listed(&mut self) {
-        self.state = Some(if self.access.0 == Access::Denied {
+        let refused = self.refused.first().map(|camera| camera.id.clone());
+        // Nothing is waited for (Self::none_listed_state).
+        self.again = None;
+        self.state = Some(if refused.is_some() || self.access.0 == Access::Denied {
             PreviewState::Blocked {
-                device: None,
+                device: refused,
                 node: None,
             }
         } else {
@@ -737,12 +866,15 @@ impl Machine {
         });
     }
 
-    /// The state says that no device is listed (No devices, or Blocked without a device).
+    /// The state says that no device is listed (No devices, or Blocked without a device, or naming
+    /// one only because no other is listed): any device that comes opens.
     fn none_listed_state(&self) -> bool {
-        matches!(
-            self.state,
-            Some(PreviewState::NoDevices | PreviewState::Blocked { device: None, .. })
-        )
+        match &self.state {
+            Some(PreviewState::NoDevices | PreviewState::Blocked { device: None, .. }) => true,
+            // A device waited for is kept in `again`.
+            Some(PreviewState::Blocked { device: Some(_), .. }) => self.again.is_none(),
+            _ => false,
+        }
     }
 
     /// The device an error or disconnected state names.
@@ -752,7 +884,16 @@ impl Machine {
             PreviewState::InUse(id)
             | PreviewState::Disconnected(id)
             | PreviewState::NoSignal(id)
-            | PreviewState::Failed(id) => Some(id),
+            | PreviewState::Failed(id)
+            | PreviewState::Reconnecting(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The device being tried again.
+    fn reconnecting(&self) -> Option<&str> {
+        match self.state.as_ref()? {
+            PreviewState::Reconnecting(id) => Some(id),
             _ => None,
         }
     }
@@ -765,10 +906,12 @@ impl Machine {
             return;
         }
         // Hidden by the user, the device to open when shown is the one waited for.
-        let waited = matches!(
-            &self.state,
-            Some(PreviewState::Disconnected(w) | PreviewState::Blocked { device: Some(w), .. }) if w == id
-        ) || (self.preview_hidden && self.resume.as_ref().is_some_and(|r| r.device == id));
+        let waited = (!self.none_listed_state()
+            && matches!(
+                &self.state,
+                Some(PreviewState::Disconnected(w) | PreviewState::Blocked { device: Some(w), .. }) if w == id
+            ))
+            || (self.preview_hidden && self.resume.as_ref().is_some_and(|r| r.device == id));
         if new {
             let kind = if waited {
                 NoticeKind::Reconnected
@@ -829,9 +972,10 @@ impl Machine {
         });
     }
 
-    /// The state of a device that left: Blocked when camera access is denied, else Disconnected.
+    /// The state of a device that is not listed: Blocked when the system blocks it, else
+    /// Disconnected.
     fn lost(&self, id: &str) -> PreviewState {
-        if self.access.0 == Access::Denied {
+        if self.blocks(id) {
             PreviewState::Blocked {
                 device: Some(id.to_string()),
                 node: None,
@@ -874,14 +1018,13 @@ impl Machine {
             self.reopen(settings, out);
         }
         if self.listed && self.devices.is_empty() && self.none_listed_state() {
-            self.none_listed();
+            self.start(settings, out);
         }
-        // Camera access turned off while a device is waited for: the blocked state takes over,
-        // still waiting for it; back on with the device not listed, the wait shows again (spec
+        // Access turned off while a device is waited for: the blocked state takes over, still
+        // waiting for it; back on with the device not listed, the wait shows again (spec
         // edge case). Listed again, it reopens above (a monitor started again lists it).
-        let denied = self.access.0 == Access::Denied;
         match &self.state {
-            Some(PreviewState::Disconnected(id)) if denied => {
+            Some(PreviewState::Disconnected(id)) if self.blocks(id) => {
                 self.state = Some(PreviewState::Blocked {
                     device: Some(id.clone()),
                     node: None,
@@ -890,7 +1033,7 @@ impl Machine {
             Some(PreviewState::Blocked {
                 device: Some(id),
                 node: None,
-            }) if !denied && capture::device::find(id, &self.devices).is_none() => {
+            }) if !self.blocks(id) && capture::device::find(id, &self.devices).is_none() => {
                 self.state = Some(PreviewState::Disconnected(id.clone()));
             }
             _ => {}
@@ -943,14 +1086,14 @@ impl Machine {
     }
 
     /// Try again: the device of an error state opens again in the same mode; one no longer
-    /// listed disconnects (or stays Blocked while access is denied); Blocked without a device
+    /// listed disconnects (or stays Blocked while access is denied); Blocked with none listed
     /// goes through the start order again (list and access read again).
     fn try_again(&mut self, settings: &Settings, out: &mut Vec<Command>) {
         if self.closed() {
             return;
         }
         let id = match self.state.as_ref() {
-            Some(PreviewState::Blocked { device: None, .. }) => {
+            Some(PreviewState::Blocked { .. }) if self.none_listed_state() => {
                 self.start(settings, out);
                 return;
             }
@@ -1017,6 +1160,12 @@ impl Machine {
             Some(open) => {
                 let chosen = open.chosen;
                 self.open_device(&device.id, chosen, Some(mode), settings, out);
+            }
+            // The mode the tries open it in already.
+            None if self.reconnecting().is_some()
+                && self.again.as_ref().is_some_and(|a| a.mode.as_ref() == Some(&mode)) =>
+            {
+                log::info!("preview: reconnecting to {} in {} already", device.name, mode.text());
             }
             // An error state's device: it opens again in the mode picked.
             None => {
@@ -1115,8 +1264,14 @@ impl Machine {
                     }
                 }
             }
-            SessionEvent::Error(error) => {
+            SessionEvent::Error(Failure { error, played, .. }) => {
                 let id = open.device.clone();
+                // One that played starts the tries; a try that failed goes on with them.
+                let reconnects = match &self.state {
+                    Some(PreviewState::Playing) => played,
+                    Some(PreviewState::Reconnecting(_)) => true,
+                    _ => false,
+                };
                 log::warn!("preview: session {session} on {id} failed: {error:?}");
                 self.again = Some(Again::of(open));
                 self.open = None;
@@ -1130,6 +1285,7 @@ impl Machine {
                     DeviceError::Gone => PreviewState::Disconnected(id),
                     DeviceError::InUse => PreviewState::InUse(id),
                     DeviceError::NoSignal => PreviewState::NoSignal(id),
+                    DeviceError::Failed(_) if reconnects => PreviewState::Reconnecting(id),
                     DeviceError::Failed(_) => PreviewState::Failed(id),
                 });
                 self.retry_signal(settings, out);
@@ -1708,7 +1864,7 @@ mod tests {
         let out = p.handle(
             Event::Session {
                 session,
-                event: SessionEvent::Error(DeviceError::Failed("boom".into())),
+                event: SessionEvent::Error(Failure::now(DeviceError::Failed("boom".into()), true)),
             },
             &settings,
         );
@@ -1723,10 +1879,222 @@ mod tests {
         assert_eq!(p.state(), PreviewState::Opening("card".into()));
     }
 
+    #[test]
+    fn a_try_opens_only_the_device_the_preview_reconnects_to() {
+        let settings = Settings::default();
+        let tried = |p: &mut Machine, id: &str| opened(&p.handle(Event::TryDevice(id.into()), &settings));
+        let failed = || {
+            let mut p = Machine::new();
+            let session = playing_720(&mut p, &settings, vec![card(), webcam()]);
+            p.handle(error(session, DeviceError::Failed("boom".into())), &settings);
+            assert_eq!(p.state(), reconnecting());
+            p
+        };
+        let mut p = failed();
+        assert_eq!(tried(&mut p, "cam"), None, "another device");
+        let (id, mode, session) = tried(&mut p, "card").unwrap();
+        assert_eq!((id.as_str(), mode), ("card", self::mode(1280, 720, 60)));
+        assert_eq!(p.state(), reconnecting(), "no flicker to Opening");
+        assert_eq!(tried(&mut p, "card"), None, "on its way");
+        // It fails: the next one, in the same mode, until the device plays.
+        p.handle(not_opened(session, DeviceError::Failed("boom".into())), &settings);
+        assert_eq!(p.state(), reconnecting());
+        let (_, mode, session) = tried(&mut p, "card").unwrap();
+        assert_eq!(mode, self::mode(1280, 720, 60));
+        let out = p.handle(first_frame(session), &settings);
+        assert_eq!(p.state(), PreviewState::Playing);
+        assert!(!stops_waiting(&out));
+
+        for event in [
+            Event::Hidden,
+            Event::HidePreview,
+            Event::ChooseDevice("cam".into()),
+            removed("card"),
+        ] {
+            for on_its_way in [false, true] {
+                let mut p = failed();
+                if on_its_way {
+                    tried(&mut p, "card").unwrap();
+                }
+                let out = p.handle(event.clone(), &settings);
+                assert!(stops_waiting(&out), "{event:?}");
+                assert_eq!(tried(&mut p, "card"), None, "{event:?}");
+            }
+        }
+        // In use, blocked and no signal have their own rules (FR-005).
+        for reason in [
+            DeviceError::InUse,
+            DeviceError::Blocked { node: None },
+            DeviceError::NoSignal,
+        ] {
+            let mut p = Machine::new();
+            let session = playing_720(&mut p, &settings, vec![card()]);
+            p.handle(error(session, reason.clone()), &settings);
+            assert_eq!(tried(&mut p, "card"), None, "{reason:?}");
+        }
+    }
+
+    fn reconnecting() -> PreviewState {
+        PreviewState::Reconnecting("card".into())
+    }
+
+    /// The card in 1280 × 720 failed while it played.
+    fn reconnecting_720(settings: &Settings) -> Machine {
+        let mut p = Machine::new();
+        let session = playing_720(&mut p, settings, vec![card(), webcam()]);
+        p.handle(error(session, DeviceError::Failed("boom".into())), settings);
+        assert_eq!(p.state(), reconnecting());
+        p
+    }
+
+    fn stops_waiting(commands: &[Command]) -> bool {
+        has(commands, |c| matches!(c, Command::StopWaiting(id) if id == "card"))
+    }
+
+    /// A session that failed before a first frame.
+    fn not_opened(session: u64, error: DeviceError) -> Event {
+        Event::Session {
+            session,
+            event: SessionEvent::Error(Failure::now(error, false)),
+        }
+    }
+
+    #[test]
+    fn a_try_that_finds_another_state_ends_the_reconnection() {
+        let settings = Settings::default();
+        for (reason, state) in [
+            (DeviceError::InUse, PreviewState::InUse("card".into())),
+            (DeviceError::Blocked { node: None }, blocked(Some("card"), None)),
+            (DeviceError::Gone, PreviewState::Disconnected("card".into())),
+            (DeviceError::NoSignal, PreviewState::NoSignal("card".into())),
+        ] {
+            let mut p = reconnecting_720(&settings);
+            let session = opened(&p.handle(Event::TryDevice("card".into()), &settings)).unwrap().2;
+            let out = p.handle(not_opened(session, reason.clone()), &settings);
+            assert_eq!(p.state(), state, "{reason:?}");
+            assert!(stops_waiting(&out), "{reason:?}");
+        }
+    }
+
+    #[test]
+    fn a_device_that_leaves_while_reconnecting_disconnects_and_reopens_on_its_return() {
+        let settings = Settings::default();
+        for event in [removed("card"), relisted(vec![webcam()], false)] {
+            let mut p = reconnecting_720(&settings);
+            p.handle(event, &settings);
+            assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
+            let (_, mode, _) = opened(&p.handle(added(card()), &settings)).unwrap();
+            assert_eq!(mode, self::mode(1280, 720, 60));
+        }
+    }
+
+    #[test]
+    fn the_preview_gives_up_and_joins_the_device_back_for_a_recording() {
+        let settings = Settings::default();
+        let gave_up = || Event::GaveUp("card".into());
+        let back = |p: &mut Machine, id: &str| opened(&p.handle(Event::DeviceBack(id.into()), &settings));
+        let mut p = reconnecting_720(&settings);
+        p.handle(Event::GaveUp("cam".into()), &settings);
+        assert_eq!(p.state(), reconnecting());
+        p.handle(gave_up(), &settings);
+        assert_eq!(p.state(), PreviewState::Failed("card".into()));
+        assert!(opened(&p.handle(Event::TryDevice("card".into()), &settings)).is_none());
+        assert_eq!(back(&mut p, "cam"), None);
+        let (_, mode, session) = back(&mut p, "card").unwrap();
+        assert_eq!(mode, self::mode(1280, 720, 60));
+        p.handle(first_frame(session), &settings);
+        assert_eq!(p.state(), PreviewState::Playing);
+        assert_eq!(back(&mut p, "card"), None, "it plays");
+
+        // Found in use: the preview stopped, and joins all the same.
+        let mut p = reconnecting_720(&settings);
+        let session = opened(&p.handle(Event::TryDevice("card".into()), &settings)).unwrap().2;
+        p.handle(not_opened(session, DeviceError::InUse), &settings);
+        assert!(back(&mut p, "card").is_some());
+
+        // Not in the tray, nor hidden, nor for a device the user left.
+        for event in [Event::Hidden, Event::HidePreview, Event::ChooseDevice("cam".into())] {
+            let mut p = reconnecting_720(&settings);
+            p.handle(gave_up(), &settings);
+            p.handle(event.clone(), &settings);
+            assert_eq!(back(&mut p, "card"), None, "{event:?}");
+        }
+
+        // A try on its way when the time is over may still bring the picture.
+        let mut p = reconnecting_720(&settings);
+        let session = opened(&p.handle(Event::TryDevice("card".into()), &settings)).unwrap().2;
+        p.handle(gave_up(), &settings);
+        assert_eq!(p.state(), PreviewState::Failed("card".into()));
+        p.handle(first_frame(session), &settings);
+        assert_eq!(p.state(), PreviewState::Playing);
+        // Or fail, with no more tries.
+        let mut p = reconnecting_720(&settings);
+        let session = opened(&p.handle(Event::TryDevice("card".into()), &settings)).unwrap().2;
+        p.handle(gave_up(), &settings);
+        p.handle(not_opened(session, DeviceError::Failed("boom".into())), &settings);
+        assert_eq!(p.state(), PreviewState::Failed("card".into()));
+    }
+
+    #[test]
+    fn try_again_or_the_same_choice_while_reconnecting_asks_for_the_next_try() {
+        let settings = Settings::default();
+        for event in [Event::TryAgain, Event::ChooseDevice("card".into())] {
+            let mut p = reconnecting_720(&settings);
+            let out = p.handle(event, &settings);
+            assert_eq!(out, [Command::TryNow("card".into())]);
+            assert_eq!(p.state(), reconnecting());
+        }
+    }
+
+    #[test]
+    fn another_mode_ends_the_reconnection_and_the_same_one_does_not() {
+        let settings = Settings::default();
+        let mut p = reconnecting_720(&settings);
+        let out = p.handle(Event::ChooseMode(choice("1280x720@60")), &settings);
+        assert!(opened(&out).is_none());
+        assert_eq!(p.state(), reconnecting());
+        let out = p.handle(Event::ChooseMode(choice("1920x1080@60")), &settings);
+        assert_eq!(opened(&out).unwrap().1, mode(1920, 1080, 60));
+        assert!(stops_waiting(&out));
+        assert_eq!(p.state(), PreviewState::Opening("card".into()));
+    }
+
+    #[test]
+    fn a_reconnecting_device_opens_again_from_the_tray_a_hide_and_a_wake() {
+        let settings = Settings::default();
+        for on_its_way in [false, true] {
+            for (away, back) in [
+                (Some(Event::Hidden), Event::Shown),
+                (Some(Event::HidePreview), Event::ShowPreview),
+                (None, Event::Resumed),
+            ] {
+                let mut p = reconnecting_720(&settings);
+                if on_its_way {
+                    p.handle(Event::TryDevice("card".into()), &settings);
+                }
+                if let Some(away) = away {
+                    assert!(opened(&p.handle(away, &settings)).is_none());
+                    assert_eq!(p.session(), None);
+                }
+                let (_, mode, session) = opened(&p.handle(back.clone(), &settings)).unwrap();
+                assert_eq!(mode, self::mode(1280, 720, 60));
+                assert_eq!(p.state(), PreviewState::Opening("card".into()));
+                p.handle(not_opened(session, DeviceError::Failed("x".into())), &settings);
+                // The 30 s after a wake keep their own rule (device preview FR-014).
+                let state = if back == Event::Resumed {
+                    PreviewState::Disconnected("card".into())
+                } else {
+                    PreviewState::Failed("card".into())
+                };
+                assert_eq!(p.state(), state, "{back:?}");
+            }
+        }
+    }
+
     fn error(session: u64, error: DeviceError) -> Event {
         Event::Session {
             session,
-            event: SessionEvent::Error(error),
+            event: SessionEvent::Error(Failure::now(error, true)),
         }
     }
 
@@ -1813,6 +2181,8 @@ mod tests {
             let mut p = Machine::new();
             let session = playing_720(&mut p, &settings, vec![card()]);
             p.handle(error(session, err.clone()), &settings);
+            // Failed: once the tries are over.
+            p.handle(Event::GaveUp("card".into()), &settings);
             let (id, mode, new) = opened(&p.handle(Event::TryAgain, &settings)).unwrap();
             assert_eq!((id.as_str(), mode), ("card", self::mode(1280, 720, 60)), "{err:?}");
             assert!(new > session);
@@ -2006,6 +2376,123 @@ mod tests {
         assert!(opened(&p.handle(added(card()), &settings)).is_some());
     }
 
+    /// The device as the system names it to a user who may not open it.
+    fn refused(device: &Device) -> BlockedCamera {
+        BlockedCamera {
+            node: "/dev/video0".into(),
+            id: device.id.clone(),
+            name: device.name.clone(),
+        }
+    }
+
+    /// Settings whose last used device is the card.
+    fn card_used_last() -> Settings {
+        let mut settings = Settings::default();
+        settings.remember_device("card", "ezcap Live GAMER ULTRA");
+        settings
+    }
+
+    #[test]
+    fn a_device_the_user_may_not_open_is_named_when_no_other_is_listed() {
+        let settings = Settings::default();
+        let mut p = Machine::new();
+        p.set_refused(vec![refused(&card())]);
+        p.handle(listed(vec![]), &settings);
+        assert_eq!(p.state(), blocked(Some("card"), None));
+        assert_eq!(p.name("card"), "ezcap Live GAMER ULTRA");
+        assert!(p.waiting(), "the list is read again");
+        p.handle(Event::TryAgain, &settings);
+        p.handle(relisted(vec![], true), &settings);
+        assert_eq!(p.state(), blocked(Some("card"), None));
+        // Unplugged: nothing is there.
+        p.set_refused(vec![]);
+        p.handle(relisted(vec![], true), &settings);
+        assert_eq!(p.state(), PreviewState::NoDevices);
+        // Plugged in, still not allowed; then allowed: it opens by itself.
+        p.set_refused(vec![refused(&card())]);
+        p.handle(relisted(vec![], true), &settings);
+        assert_eq!(p.state(), blocked(Some("card"), None));
+        p.set_refused(vec![]);
+        let out = p.handle(listed(vec![card()]), &settings);
+        assert_eq!(opened(&out).unwrap().0, "card");
+    }
+
+    #[test]
+    fn another_device_opens_over_a_blocked_one_that_is_not_the_last_used() {
+        let settings = Settings::default();
+        let mut p = Machine::new();
+        p.set_refused(vec![refused(&card())]);
+        assert_eq!(opened(&p.handle(listed(vec![webcam()]), &settings)).unwrap().0, "cam");
+        // The same when it comes while the blocked one shows.
+        let mut p = Machine::new();
+        p.set_refused(vec![refused(&card())]);
+        p.handle(listed(vec![]), &settings);
+        assert_eq!(opened(&p.handle(added(webcam()), &settings)).unwrap().0, "cam");
+    }
+
+    #[test]
+    fn the_last_used_device_blocked_is_waited_for_and_opens_once_allowed() {
+        let settings = card_used_last();
+        let mut p = Machine::new();
+        p.set_refused(vec![refused(&webcam()), refused(&card())]);
+        assert!(opened(&p.handle(listed(vec![webcam()]), &settings)).is_none());
+        assert_eq!(p.state(), blocked(Some("card"), None));
+        assert!(p.waiting());
+        p.set_refused(vec![]);
+        let out = p.handle(listed(vec![webcam(), card()]), &settings);
+        assert_eq!(opened(&out).unwrap().0, "card");
+
+        // The user can pick the other one instead.
+        let mut p = Machine::new();
+        p.set_refused(vec![refused(&card())]);
+        p.handle(listed(vec![webcam()]), &settings);
+        let out = p.handle(Event::ChooseDevice("cam".into()), &settings);
+        assert_eq!(opened(&out).unwrap().0, "cam");
+
+        // Hidden from the start: shown, it is the one waited for.
+        let mut p = Machine::starting(true);
+        p.set_refused(vec![refused(&card())]);
+        p.handle(listed(vec![webcam()]), &settings);
+        assert_eq!(p.state(), PreviewState::Hidden);
+        assert!(opened(&p.handle(Event::ShowPreview, &settings)).is_none());
+        assert_eq!(p.state(), blocked(Some("card"), None));
+    }
+
+    #[test]
+    fn a_device_that_comes_back_blocked_shows_it_and_reopens_in_its_mode_once_allowed() {
+        let settings = Settings::default();
+        let mut p = Machine::new();
+        playing_720(&mut p, &settings, vec![card()]);
+        p.handle(removed("card"), &settings);
+        assert_eq!(p.state(), PreviewState::Disconnected("card".into()));
+        p.set_refused(vec![refused(&card())]);
+        p.handle(relisted(vec![], true), &settings);
+        assert_eq!(p.state(), blocked(Some("card"), None));
+        p.set_refused(vec![]);
+        let out = p.handle(listed(vec![card()]), &settings);
+        assert_eq!(opened(&out).unwrap().1, mode(1280, 720, 60));
+    }
+
+    #[test]
+    fn a_listed_device_whose_permission_is_taken_away_reopens_once_it_is_back() {
+        let settings = Settings::default();
+        let mut p = Machine::new();
+        let session = opened(&p.handle(listed(vec![card()]), &settings)).unwrap().2;
+        p.set_refused(vec![refused(&card())]);
+        let node = DeviceError::Blocked {
+            node: Some("/dev/video0".into()),
+        };
+        p.handle(error(session, node), &settings);
+        assert_eq!(p.state(), blocked(Some("card"), Some("/dev/video0")));
+        assert!(p.watches_access());
+        assert!(
+            opened(&p.handle(Event::AccessCheck, &settings)).is_none(),
+            "still refused"
+        );
+        p.set_refused(vec![]);
+        assert_eq!(opened(&p.handle(Event::AccessCheck, &settings)).unwrap().0, "card");
+    }
+
     #[test]
     fn unknown_access_is_not_blocked() {
         let mut p = with_access(Access::Unknown);
@@ -2063,7 +2550,7 @@ mod tests {
         assert_eq!(p.state(), PreviewState::Playing);
         // Playing again: errors map as usual.
         p.handle(error(again.2, DeviceError::Failed("x".into())), &settings);
-        assert_eq!(p.state(), PreviewState::Failed("card".into()));
+        assert_eq!(p.state(), reconnecting());
     }
 
     #[test]
@@ -2217,7 +2704,7 @@ mod tests {
         let out = p.handle(
             Event::Session {
                 session: first,
-                event: SessionEvent::Error(DeviceError::Gone),
+                event: SessionEvent::Error(Failure::now(DeviceError::Gone, true)),
             },
             &settings,
         );

@@ -82,7 +82,7 @@ pub fn event_text(notice: &EventNotice, texts: &Texts<'_>) -> SharedString {
         EventNotice::RecordingSaved(saved) => saved_text(texts, saved),
         EventNotice::RecordingRefused(refusal) => refusal_text(texts, refusal),
         EventNotice::RecordingNotStarted(error) => match error {
-            RecordError::EncoderFailed => texts.get_recording_encoder_failed(),
+            RecordError::EncoderFailed(_) => texts.get_recording_encoder_failed(),
             other => texts.invoke_recording_not_started(error_text(texts, other)),
         },
         EventNotice::NotRecording => texts.get_notice_not_recording(),
@@ -155,7 +155,7 @@ fn error_text(texts: &Texts<'_>, error: &RecordError) -> SharedString {
     match error {
         RecordError::DiskFull => texts.get_recording_disk_full(),
         RecordError::NotWritable => texts.get_recording_folder_not_writable(),
-        RecordError::EncoderFailed | RecordError::Other(_) => texts.get_recording_error(),
+        RecordError::EncoderFailed(_) | RecordError::Other(_) => texts.get_recording_error(),
     }
 }
 

@@ -14,8 +14,8 @@ pub(crate) struct Monitor {
 }
 
 impl Monitor {
-    /// Starts the `pipewire` thread when it is not running, waiting only for its connection to
-    /// PipeWire; the first list follows as an event.
+    /// Starts the `pipewire` thread when it is not running, without waiting for its connection to
+    /// PipeWire; the first list follows as an event once there is one.
     pub(crate) fn start(on_event: OnAudioEvent) -> Result<Self, AudioError> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let watcher = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -100,7 +100,7 @@ pub(crate) struct Session {
     /// The caller's number, carried by the events it gets.
     own: u64,
     on_event: OnSessionEvent,
-    /// The `pipewire` thread took the session; false when PipeWire could not be reached.
+    /// The `pipewire` thread took the session; false when the thread could not run.
     sent: bool,
     sides: Sides,
 }

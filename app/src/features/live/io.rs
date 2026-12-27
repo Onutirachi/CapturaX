@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use ::live::server::{BindError, Config, Server, ServerStats};
 use slint::Global as _;
 
-use super::logic::{Command, Event, Shown};
+use super::logic::{Command, Event, Refusal, Shown};
 use super::router;
 use crate::core::Msg;
 use crate::features::Shared;
@@ -47,11 +47,6 @@ impl Io {
     /// The server's numbers, while it holds the port.
     pub fn server_stats(&self) -> Option<ServerStats> {
         self.server.as_ref().map(|(_, server)| server.stats())
-    }
-
-    /// The chunks the server has sent, for the sleep check.
-    pub fn chunks(&self) -> u64 {
-        self.server_stats().map_or(0, |stats| stats.chunks)
     }
 
     /// The live's server holds the port.
@@ -253,7 +248,7 @@ impl Io {
             Ok(listener) => listener,
             Err(e) => {
                 log::warn!("live: port {port} not bound: {e}");
-                return Event::Bound(Err(BindError::from(e)));
+                return Event::Bound(Err(BindError::from(e).into()));
             }
         };
         self.serial += 1;
@@ -266,9 +261,16 @@ impl Io {
             // The delay measurement aid's `/api/time` (research R18, quickstart SC-004).
             debug_time: std::env::var_os("CAPTURAX_LIVE_DEBUG").is_some_and(|value| value == "1"),
         };
-        let server = Server::start(listener, config, move |event| {
+        let started = Server::start(listener, config, move |event| {
             let _ = proxy.send_event(Msg::Live(Event::Server { serial, event }));
         });
+        let server = match started {
+            Ok(server) => server,
+            Err(e) => {
+                log::warn!("live: the server did not start: {e}");
+                return Event::Bound(Err(Refusal::Other(e.to_string())));
+            }
+        };
         log::info!("live: serving on port {port}");
         self.server = Some((serial, server));
         Event::Bound(Ok(()))

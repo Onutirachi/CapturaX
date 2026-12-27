@@ -141,6 +141,7 @@ impl Inputs {
         match event {
             CaptureEvent::Opened { format } => {
                 log::info!("capture {number}: opened in {format}");
+                self.hub.capture_opened(number);
                 Vec::new()
             }
             CaptureEvent::Error(error) => {
@@ -222,7 +223,7 @@ mod tests {
     use platform::audio::{AudioError, Endpoint, Flow, Format, SampleFormat};
     use settings::Settings;
 
-    use super::hub::{RELEASE_WAIT, RETRY};
+    use super::hub::RELEASE_WAIT;
     use super::*;
     use crate::core::{Facts, Os};
 
@@ -419,19 +420,32 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_stream_opens_again_on_its_tick() {
+    fn a_failed_stream_opens_again_on_its_ticks_until_it_opens() {
+        let capture = |number, event| Event::Capture { number, event };
+        let error = || CaptureEvent::Error(AudioError::Reset);
+        let opened = CaptureEvent::Opened {
+            format: Format {
+                rate: 48000,
+                channels: 2,
+                sample: SampleFormat::F32,
+            },
+        };
         let mut run = Run::new();
         run.send(listed());
         run.send(tap(1, MIC));
-        let failed = Event::Capture {
-            number: 1,
-            event: CaptureEvent::Error(AudioError::InUse),
-        };
-        assert_eq!(run.send(failed), [close(1), route(1, Route::None)]);
+        assert_eq!(run.send(capture(1, error())), [close(1), route(1, Route::None)]);
         assert!(run.send(Event::Tick).is_empty(), "not due yet");
-        run.now += RETRY;
+        run.now += Duration::from_secs(1);
         assert_eq!(run.send(Event::Tick), [open(MIC, 2), route(1, Route::Capture(2))]);
+        run.send(capture(2, error()));
+        assert_eq!(run.inputs.next_wake(), Some(run.now + Duration::from_secs(2)));
+        run.now += Duration::from_secs(2);
+        assert_eq!(run.send(Event::Tick), [open(MIC, 3), route(1, Route::Capture(3))]);
+        assert!(run.send(capture(3, opened)).is_empty());
         assert_eq!(run.inputs.next_wake(), None);
+        // It came back: the next failure starts at the first step.
+        run.send(capture(3, error()));
+        assert_eq!(run.inputs.next_wake(), Some(run.now + Duration::from_secs(1)));
     }
 
     #[test]

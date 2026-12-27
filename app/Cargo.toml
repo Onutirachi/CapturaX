@@ -35,6 +35,7 @@ wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl", "dx12", "vu
 wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl", "vulkan", "gles"] }
 
 [dev-dependencies]
+record = { package = "capturax-record", path = "../crates/record", features = ["test-support"] }
 gst-app.workspace = true
 png.workspace = true
 tempfile.workspace = true

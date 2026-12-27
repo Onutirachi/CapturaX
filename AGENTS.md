@@ -34,7 +34,13 @@ adaptive quantization for recordings. The code structure (spec
 (`app/src/app.rs`) is a thin router, each feature lives in `app/src/features/<name>/` (pure `logic`,
 `io` for its effects, `ui`) and follows `handle(event, &Ctx) -> Vec<Out>`
 ([contract](specs/20261221-204822-code-structure/contracts/feature.md)), shared services are in
-`app/src/services/`, and `app/tests/feature_boundary.rs` guards the boundaries.
+`app/src/services/`, and `app/tests/feature_boundary.rs` guards the boundaries. The reliability
+fixes (spec `20261225-232827-reliability`) are built and accepted: a device that fails while listed
+and a reset Windows audio device reopen by themselves (**Reconnecting**), a file recording waits up
+to 100 ms for a late frame, panics reach the log, an encoder is left out only for a failure that
+repeats, the live's server counts IPv6 clients by /64 and keeps places for valid keys, blocked
+cameras and a missing PipeWire are shown on Linux, the Windows tray has its own thread, only a real
+sleep counts as one, and the sync tests run on simulated time.
 Build and run instructions are in the [README](README.md). The previous version lives in the
 [CapturaX-old](https://github.com/Onutirachi/CapturaX-old) repository and is reference only.
 

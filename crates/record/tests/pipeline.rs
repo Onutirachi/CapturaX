@@ -1,6 +1,7 @@
 //! The recording pipeline end to end (tasks T014, T015; the live's stream output, live task T015):
 //! test sources pushed through `Recorder` in real time with the Software encoder into a temp folder
-//! or a stream, then read back.
+//! or a stream, then read back. The tests of what a file holds to the frame and of sound against
+//! picture run on simulated time, at any machine speed (reliability research R5).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +19,12 @@ use gst::prelude::*;
 const MS: u64 = 1_000_000;
 /// The audio pushed per packet, as WASAPI's shared mode gives.
 const PACKET_NS: u64 = 10 * MS;
+/// From a frame's capture to the feeder, on simulated time.
+const SIMULATED_DELAY: Duration = Duration::from_millis(5);
+/// Only stops a hung test on simulated time: nothing is measured with it.
+const LIMIT: Duration = Duration::from_secs(120);
+/// An AAC packet: 1024 samples.
+const AAC_PACKET_SECONDS: f64 = 1024.0 / AUDIO_RATE as f64;
 
 fn software(element: &'static str) -> Encoder {
     Encoder {
@@ -104,6 +111,41 @@ fn record_paced(
     before: impl FnOnce(&Recorder),
     frame_time: &dyn Fn(u64) -> u64,
 ) -> (Recorder, mpsc::Receiver<RecordEvent>) {
+    let (video, audio) = sources(&plan);
+    let fps = plan.fps;
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start(plan, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    before(&recorder);
+    push(&recorder, &video, &audio, fps, seconds, frame_time, true);
+    (recorder, events)
+}
+
+/// [`record`] on simulated time: pushed as fast as the pipeline takes it, with nothing dropped.
+fn record_simulated(plan: Plan, seconds: f64) -> (Recorder, mpsc::Receiver<RecordEvent>) {
+    let (video, audio) = sources(&plan);
+    let fps = plan.fps;
+    let (recorder, events) = start_simulated(plan);
+    let frame_time = |frame| frame * 1_000_000_000 / u64::from(fps);
+    push(&recorder, &video, &audio, fps, seconds, &frame_time, false);
+    (recorder, events)
+}
+
+fn start_simulated(plan: Plan) -> (Recorder, mpsc::Receiver<RecordEvent>) {
+    let (sender, events) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let recorder = Recorder::start_simulated(plan, SIMULATED_DELAY, move |event| {
+        let _ = sender.lock().unwrap().send(event);
+    })
+    .unwrap();
+    (recorder, events)
+}
+
+/// A `videotestsrc` in the plan's size and rate, and one `audiotestsrc` per source.
+fn sources(plan: &Plan) -> (Pulled, Vec<Pulled>) {
     gst::init().unwrap();
     let (width, height, fps) = (plan.width, plan.height, plan.fps);
     let video = Pulled::new(&format!(
@@ -119,18 +161,11 @@ fn record_paced(
             ))
         })
         .collect();
-    let (sender, events) = mpsc::channel();
-    let sender = Mutex::new(sender);
-    let recorder = Recorder::start(plan, move |event| {
-        let _ = sender.lock().unwrap().send(event);
-    })
-    .unwrap();
-    before(&recorder);
-    push(&recorder, &video, &audio, fps, seconds, frame_time);
-    (recorder, events)
+    (video, audio)
 }
 
-/// Pushes frames and packets paced on the wall clock.
+/// Pushes frames and packets in the order of their times, each at its time on the wall clock when
+/// `paced`.
 fn push(
     recorder: &Recorder,
     video: &Pulled,
@@ -138,6 +173,7 @@ fn push(
     fps: u32,
     seconds: f64,
     frame_time: &dyn Fn(u64) -> u64,
+    paced: bool,
 ) {
     let zero = recorder.zero();
     let frames = (seconds * f64::from(fps)).round() as u64;
@@ -156,7 +192,7 @@ fn push(
         let next_packet = (packet < packets).then_some(packet * PACKET_NS);
         let next = next_frame.into_iter().chain(next_packet).min().unwrap();
         let at = zero + Duration::from_nanos(next);
-        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+        if paced && let Some(wait) = at.checked_duration_since(Instant::now()) {
             std::thread::sleep(wait);
         }
         if Some(next) == next_frame {
@@ -164,20 +200,25 @@ fn push(
             frame += 1;
         } else {
             for (source, pulled) in inputs.iter().zip(audio) {
-                let buffer = pulled.pull();
-                let map = buffer.map_readable().unwrap();
-                let samples: Vec<f32> = map
-                    .as_slice()
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|b| f32::from_le_bytes(*b))
-                    .collect();
-                source.push(&samples, next);
+                push_packet(source, pulled, next);
             }
             packet += 1;
         }
     }
+}
+
+/// Pushes the next packet of `pulled` into `source`, captured at `pts` ns since the recording's zero.
+fn push_packet(source: &pipeline::AudioInput, pulled: &Pulled, pts: u64) {
+    let buffer = pulled.pull();
+    let map = buffer.map_readable().unwrap();
+    let samples: Vec<f32> = map
+        .as_slice()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    source.push(&samples, pts);
 }
 
 /// Waits for `Finished`, failing on `Failed`; returns how long it took.
@@ -319,7 +360,7 @@ fn read_back(path: &Path) -> Vec<Read> {
     let bus = pipeline.bus().unwrap();
     let message = bus
         .timed_pop_filtered(
-            gst::ClockTime::from_seconds(60),
+            gst::ClockTime::from_seconds(LIMIT.as_secs()),
             &[gst::MessageType::Eos, gst::MessageType::Error],
         )
         .expect("the read-back ends");
@@ -396,6 +437,19 @@ fn assert_ends_near(tracks: &[Read], seconds: f64) {
     }
 }
 
+/// On simulated time the source's length is exact: a track ends within one AAC packet of it.
+fn assert_ends_at(tracks: &[Read], seconds: f64) {
+    for track in tracks {
+        assert!(
+            (track.seconds() - seconds).abs() <= AAC_PACKET_SECONDS,
+            "{} {:?} ends at {:.3} s, recorded {seconds} s",
+            track.kind,
+            track.title,
+            track.seconds()
+        );
+    }
+}
+
 fn no_part_file(path: &Path) {
     assert!(!pipeline::part_path(path).exists(), "a part file is left");
 }
@@ -406,7 +460,7 @@ fn copy(path: &Path) -> Result<(), RecordError> {
     let _handle = pipeline::copy_to_plain(path, None, move |result| {
         let _ = sender.send(result);
     })?;
-    receiver.recv_timeout(Duration::from_secs(30)).expect("the copy ends")
+    receiver.recv_timeout(LIMIT).expect("the copy ends")
 }
 
 #[test]
@@ -414,13 +468,12 @@ fn thirty_seconds_of_1080p30_with_two_sources() {
     let dir = tempfile::tempdir().unwrap();
     let plan = plan(dir.path(), 1080, 30, &[("System", 1.0), ("Card", 0.8)]);
     let path = plan.output.file().unwrap().to_path_buf();
-    let (recorder, events) = record(plan, 30.0);
+    let (recorder, events) = record_simulated(plan, 30.0);
     recorder.stop();
-    let took = finished(&events, Duration::from_secs(2));
-    let stats = recorder.stats();
+    finished(&events, LIMIT);
+    let video = recorder.stats().video;
     drop(recorder);
-    println!("Finished {} ms after stop; {stats:?}", took.as_millis());
-    assert_eq!(stats.video.pushed, 900);
+    assert_eq!((video.pushed, video.repeated, video.dropped), (900, 0, 0));
 
     let expected = [
         ("video/x-h264".to_string(), None),
@@ -434,7 +487,7 @@ fn thirty_seconds_of_1080p30_with_two_sources() {
     );
     let recorded = read_back(&path);
     assert_eq!(kinds_and_titles(&recorded), expected);
-    assert_ends_near(&recorded, 30.0);
+    assert_ends_at(&recorded, 30.0);
     let colorimetry: gst_video::VideoColorimetry = recorded[0]
         .colorimetry
         .as_deref()
@@ -450,7 +503,120 @@ fn thirty_seconds_of_1080p30_with_two_sources() {
     assert!(!boxes.iter().any(|b| b == "moof"), "plain MP4: {boxes:?}");
     let copied = read_back(&path);
     assert_eq!(kinds_and_titles(&copied), expected);
-    assert_ends_near(&copied, 30.0);
+    assert_ends_at(&copied, 30.0);
+}
+
+/// When each of `frames` frames at `fps` reaches the recorder, in ns since the recording's zero:
+/// [`SIMULATED_DELAY`] after its capture, but one in 30 is held back up to `most` ns, at random (the
+/// same every run), and those behind it wait for it. Most are on time on purpose: the feeder learns
+/// a delay that every frame has, and the file's tolerance would not be tested.
+fn held_back(frames: u64, fps: u64, most: u64) -> Vec<u64> {
+    let usual = SIMULATED_DELAY.as_nanos() as u64;
+    let mut state = 7u64;
+    let mut random = |bound: u64| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (state >> 33) % bound
+    };
+    let mut last = 0;
+    (0..frames)
+        .map(|frame| {
+            let held = random(30) == 0;
+            let delay = if held { usual + random(most - usual + 1) } else { usual };
+            last = last.max(frame * 1_000_000_000 / fps + delay);
+            last
+        })
+        .collect()
+}
+
+/// SC-003 of the reliability spec: frames that reach the recorder late, each by its own time, are all
+/// in the file, each in its own slot.
+#[test]
+fn sixty_seconds_of_late_frames_are_all_in_the_file() {
+    const SECONDS: u64 = 60;
+    const FPS: u64 = 60;
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan(dir.path(), 360, FPS as u32, &[("System", 1.0)]);
+    let path = plan.output.file().unwrap().to_path_buf();
+    let (video, audio) = sources(&plan);
+    let (recorder, events) = start_simulated(plan);
+    let zero = recorder.zero();
+    let input = recorder.video();
+    let arrivals = held_back(SECONDS * FPS, FPS, 90 * MS);
+    // The sound is on time: each frame comes after the packets captured before its arrival.
+    let mut packets = 0;
+    let push_sound = |until: u64, packets: &mut u64| {
+        while *packets * PACKET_NS < until.min(SECONDS * 1_000_000_000) {
+            push_packet(&recorder.audio(0).unwrap(), &audio[0], *packets * PACKET_NS);
+            *packets += 1;
+        }
+    };
+    for (frame, &arrival) in arrivals.iter().enumerate() {
+        push_sound(arrival, &mut packets);
+        let captured = frame as u64 * 1_000_000_000 / FPS;
+        input.push_arriving(
+            video.pull(),
+            zero + Duration::from_nanos(captured),
+            zero + Duration::from_nanos(arrival),
+        );
+    }
+    push_sound(u64::MAX, &mut packets);
+    recorder.stop();
+    finished(&events, LIMIT);
+    let counts = recorder.stats().video;
+    drop(recorder);
+    assert_eq!((counts.pushed, counts.repeated, counts.dropped), (SECONDS * FPS, 0, 0));
+
+    let (mut times, _) = played(&path, "video");
+    times.sort_unstable();
+    assert_eq!(times.len() as u64, SECONDS * FPS);
+    // The file's clock may round a time.
+    for (frame, &time) in times.iter().enumerate() {
+        let slot = frame as u64 * 1_000_000_000 / FPS;
+        assert!(time.abs_diff(slot) < MS, "frame {frame} plays at {time} ns, not {slot}");
+    }
+    assert_ends_at(&read_back(&path), SECONDS as f64);
+}
+
+/// The times of every decoded buffer of the first `video` or `audio` track of `path`, in the
+/// order a player gets them, and the track's end; ns.
+fn played(path: &Path, track: &str) -> (Vec<u64>, u64) {
+    let decoder = match track {
+        "video" => "h264parse ! avdec_h264",
+        _ => "aacparse ! avdec_aac",
+    };
+    let pulled = Pulled::new(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d d.{track}_0 ! queue ! {decoder}",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ));
+    let (mut times, mut end) = (Vec::new(), 0);
+    while let Ok(sample) = pulled.sink.pull_sample() {
+        let buffer = sample.buffer().unwrap();
+        let time = buffer.pts().unwrap().nseconds();
+        times.push(time);
+        end = end.max(time + buffer.duration().map_or(0, |d| d.nseconds()));
+    }
+    (times, end)
+}
+
+/// The one test of a whole recording on the wall clock: it checks only what holds on a machine of
+/// any speed. What the file holds to the frame is checked on simulated time.
+#[test]
+fn a_recording_in_real_time_plays_with_both_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan(dir.path(), 360, 30, &[("System", 1.0)]);
+    let path = plan.output.file().unwrap().to_path_buf();
+    let (recorder, events) = record(plan, 2.0);
+    recorder.stop();
+    // The source ran until here; the last frame's slot may end one frame later.
+    let source = recorder.zero().elapsed().as_nanos() as u64 + 1_000_000_000 / 30;
+    finished(&events, LIMIT);
+    drop(recorder);
+    for track in ["video", "audio"] {
+        let (times, end) = played(&path, track);
+        assert!(!times.is_empty(), "no {track}");
+        assert!(times.windows(2).all(|w| w[0] < w[1]), "{track} goes back: {times:?}");
+        assert!(end <= source, "{track} ends at {end} ns, its source at {source} ns");
+    }
 }
 
 #[test]
@@ -879,7 +1045,7 @@ const BEEP_HZ: f64 = 1000.0;
 const BEEP_SECONDS: f64 = 0.05;
 
 /// Records [`FLASH_SECONDS`] of a white frame and a beep each second, both pushed with identical
-/// times, through `plan` (720p60, one source; task T032a), and stops it.
+/// times, through `plan` (720p60, one source; task T032a) on simulated time, and stops it.
 fn record_flash_and_beep(plan: Plan) {
     gst::init().unwrap();
     let (width, height) = (plan.width as usize, plan.height as usize);
@@ -888,12 +1054,7 @@ fn record_flash_and_beep(plan: Plan) {
         data.extend(std::iter::repeat_n(128u8, width * height / 2));
         gst::Buffer::from_mut_slice(data)
     };
-    let (sender, events) = mpsc::channel();
-    let sender = Mutex::new(sender);
-    let recorder = Recorder::start(plan, move |event| {
-        let _ = sender.lock().unwrap().send(event);
-    })
-    .unwrap();
+    let (recorder, events) = start_simulated(plan);
     let zero = recorder.zero();
     let (video, audio) = (recorder.video(), recorder.audio(0).unwrap());
     let per_packet = (PACKET_NS * u64::from(AUDIO_RATE) / 1_000_000_000) as usize;
@@ -906,9 +1067,6 @@ fn record_flash_and_beep(plan: Plan) {
         let next_packet = (packet < packets).then_some(packet * PACKET_NS);
         let next = next_frame.into_iter().chain(next_packet).min().unwrap();
         let at = zero + Duration::from_nanos(next);
-        if let Some(wait) = at.checked_duration_since(Instant::now()) {
-            std::thread::sleep(wait);
-        }
         if Some(next) == next_frame {
             video.push(frame((30..33).contains(&(frame_index % 60))), at);
             frame_index += 1;
@@ -928,7 +1086,7 @@ fn record_flash_and_beep(plan: Plan) {
         }
     }
     recorder.stop();
-    finished(&events, Duration::from_secs(10));
+    finished(&events, LIMIT);
     drop(recorder);
 }
 
@@ -1002,7 +1160,7 @@ fn flash_and_beep_onsets(path: &Path) -> (Vec<u64>, Vec<u64>) {
         .bus()
         .unwrap()
         .timed_pop_filtered(
-            gst::ClockTime::from_seconds(30),
+            gst::ClockTime::from_seconds(LIMIT.as_secs()),
             &[gst::MessageType::Eos, gst::MessageType::Error],
         )
         .expect("the read-back ends");

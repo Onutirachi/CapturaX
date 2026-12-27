@@ -109,6 +109,8 @@ pub fn state_message(
             texts.get_preview_no_signal(),
             texts.get_preview_no_signal_detail(),
         ),
+        // The same while a try opens the device.
+        S::Reconnecting(_) => ("reconnecting", texts.get_reconnecting(), name),
         S::Failed(_) => ("failed", texts.invoke_preview_cannot_open(name), Default::default()),
     };
     (id, title.into(), detail.into())

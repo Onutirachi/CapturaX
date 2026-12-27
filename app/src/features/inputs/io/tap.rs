@@ -181,6 +181,28 @@ struct Packet {
     captured: Instant,
 }
 
+/// Where a tap's thread takes "now" from, since the recording's zero.
+#[derive(Debug, Clone, Copy)]
+enum Time {
+    /// The monotonic clock.
+    Real,
+    /// The last packet taken arrived `delay` after its capture, whenever it really came: a tap on
+    /// simulated time does not depend on the machine's speed (reliability research R5). A packet
+    /// without samples only moves the time, and a full channel makes the sender wait.
+    #[cfg(test)]
+    Packets { delay: Duration, now: Duration },
+}
+
+impl Time {
+    fn since(self, zero: Instant) -> Duration {
+        match self {
+            Time::Real => zero.elapsed(),
+            #[cfg(test)]
+            Time::Packets { now, .. } => now,
+        }
+    }
+}
+
 /// The audio threads' side of a tap: copies a packet into a pooled buffer and sends it; never
 /// blocks (a full channel drops the packet, a busy pool allocates).
 #[derive(Clone)]
@@ -190,6 +212,9 @@ pub struct TapSender {
     dropped: Arc<AtomicU64>,
     /// The parts that ended, to the tap's thread.
     removed: Sender<u64>,
+    /// On simulated time a full channel waits instead of dropping ([`Time::Packets`]).
+    #[cfg(test)]
+    waits: bool,
 }
 
 impl TapSender {
@@ -213,6 +238,11 @@ impl TapSender {
             },
             captured,
         };
+        #[cfg(test)]
+        if self.waits {
+            let _ = self.packets.send(packet);
+            return;
+        }
         if let Err(TrySendError::Full(_)) = self.packets.try_send(packet) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -305,16 +335,37 @@ impl RecordTap {
     /// Starts a tap pushing into `track` (the recording's input for its source), whose times
     /// count from `zero` ([`record::pipeline::Recorder::zero`]).
     pub fn start(input: record::pipeline::AudioInput, zero: Instant, name: &str) -> std::io::Result<Self> {
-        Self::start_with(zero, name, false, Single(input))
+        Self::start_with(zero, Time::Real, name, false, Single(input))
+    }
+
+    /// [`start`](Self::start) on simulated time: a packet arrives `delay` after its capture.
+    #[cfg(test)]
+    fn start_simulated(
+        input: record::pipeline::AudioInput,
+        zero: Instant,
+        name: &str,
+        delay: Duration,
+    ) -> std::io::Result<Self> {
+        let now = Duration::ZERO;
+        Self::start_with(zero, Time::Packets { delay, now }, name, false, Single(input))
+    }
+
+    /// Ends a tap on simulated time once its thread has pushed every packet sent.
+    #[cfg(test)]
+    fn finish(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        while !self._thread.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// A tap on a parts source (`Track::parts`): its packets come by part
     /// ([`TapSender::push_part`]), each part joining the input's mix at its first samples.
     pub fn start_parts(input: record::pipeline::AudioInput, zero: Instant, name: &str) -> std::io::Result<Self> {
-        Self::start_with(zero, name, true, Parts(input))
+        Self::start_with(zero, Time::Real, name, true, Parts(input))
     }
 
-    fn start_with(zero: Instant, name: &str, parts: bool, out: impl Out) -> std::io::Result<Self> {
+    fn start_with(zero: Instant, time: Time, name: &str, parts: bool, out: impl Out) -> std::io::Result<Self> {
         let (packets, received) = sync_channel::<Packet>(PACKETS);
         let (removed, removals) = channel::<u64>();
         let (give_back, pool) = sync_channel::<Vec<f32>>(PACKETS);
@@ -333,6 +384,7 @@ impl RecordTap {
                     out,
                     parts,
                     zero,
+                    time,
                     lanes: HashMap::new(),
                     removed: HashSet::new(),
                     out_buffer: Vec::new(),
@@ -346,6 +398,8 @@ impl RecordTap {
                 pool: Arc::new(Mutex::new(pool)),
                 dropped: Arc::new(AtomicU64::new(0)),
                 removed,
+                #[cfg(test)]
+                waits: matches!(time, Time::Packets { .. }),
             },
             stop,
             ratio,
@@ -389,6 +443,7 @@ struct Lanes<O: Out> {
     out: O,
     parts: bool,
     zero: Instant,
+    time: Time,
     lanes: HashMap<u64, Lane>,
     /// Parts removed: their late packets are dropped (ids are never reused).
     removed: HashSet<u64>,
@@ -428,17 +483,27 @@ impl<O: Out> Lanes<O> {
                 }
                 self.remove(part);
             }
-            if let Some(behind) = self.zero.elapsed().checked_sub(SILENCE_LAG) {
+            if let Some(behind) = self.time.since(self.zero).checked_sub(SILENCE_LAG) {
                 let frame = u64::try_from(frame_at(behind.as_nanos() as i128)).unwrap_or(0);
                 for track in self.lanes.values_mut().filter_map(|lane| lane.track.as_mut()) {
                     track.fill(frame);
                 }
             }
         }
+        #[cfg(test)]
+        if let Time::Packets { .. } = self.time {
+            while let Ok(packet) = received.try_recv() {
+                self.packet(packet, give_back, ratio);
+            }
+        }
     }
 
     /// A packet into its part's lane, made at its first.
     fn packet(&mut self, packet: Packet, give_back: &SyncSender<Vec<f32>>, ratio: &AtomicU64) {
+        #[cfg(test)]
+        if let Time::Packets { delay, now } = &mut self.time {
+            *now = packet.captured.saturating_duration_since(self.zero) + *delay;
+        }
         let part = if self.parts { packet.part } else { 0 };
         if !self.removed.contains(&part) {
             let origin = self.zero.checked_sub(BEFORE_ZERO).unwrap_or(self.zero);
@@ -615,6 +680,7 @@ mod tests {
         let zero = Instant::now();
         let tap = RecordTap::start_with(
             zero,
+            Time::Real,
             "test",
             false,
             Recorded(Arc::new(move |seen_now| {
@@ -658,6 +724,7 @@ mod tests {
         let zero = Instant::now();
         let tap = RecordTap::start_with(
             zero,
+            Time::Real,
             "test",
             true,
             Recorded(Arc::new(move |event| lock(&seen).push(event))),
@@ -729,6 +796,9 @@ mod tests {
             }
         }
     }
+
+    /// Only stops a hung test: nothing is measured with it.
+    const LIMIT: Duration = Duration::from_secs(120);
 
     /// The audio tracks of `path` (title, end in s, the decoded samples' RMS in each 10 ms).
     fn audio_tracks(path: &std::path::Path) -> Vec<(Option<String>, f64, Vec<f64>)> {
@@ -809,7 +879,7 @@ mod tests {
             .bus()
             .unwrap()
             .timed_pop_filtered(
-                gst::ClockTime::from_seconds(30),
+                gst::ClockTime::from_seconds(LIMIT.as_secs()),
                 &[gst::MessageType::Eos, gst::MessageType::Error],
             )
             .expect("the read-back ends");
@@ -826,7 +896,7 @@ mod tests {
 
     /// A 44.1 kHz mono input 50 ppm fast through a tap into a real recording, with a second
     /// missing in the middle (a disconnect): its track and the mix are as long as the video, the
-    /// missing second is silence, the rest is sound.
+    /// missing second is silence, the rest is sound. On simulated time (reliability research R5).
     #[test]
     fn a_tap_records_a_continuous_track_through_a_gap() {
         use gst::prelude::*;
@@ -863,12 +933,13 @@ mod tests {
         };
         let (sender, events) = std::sync::mpsc::channel();
         let sender = Mutex::new(sender);
-        let recorder = Recorder::start(plan, move |event| {
+        let delay = Duration::from_millis(10);
+        let recorder = Recorder::start_simulated(plan, delay, move |event| {
             let _ = lock(&sender).send(event);
         })
         .unwrap();
         let zero = recorder.zero();
-        let tap = RecordTap::start(recorder.audio(0).unwrap(), zero, "test").unwrap();
+        let tap = RecordTap::start_simulated(recorder.audio(0).unwrap(), zero, "test", delay).unwrap();
         let taps = Taps::default();
         taps.add(1, tap.sender());
 
@@ -898,9 +969,6 @@ mod tests {
             let (next_frame, next_packet) = (frame * frame_ns, packet * packet_ns);
             let next = next_frame.min(next_packet);
             let at = zero + Duration::from_nanos(next);
-            if let Some(wait) = at.checked_duration_since(Instant::now()) {
-                std::thread::sleep(wait);
-            }
             if next == next_frame {
                 input.push(frames.pull_sample().unwrap().buffer_owned().unwrap(), at);
                 frame += 1;
@@ -913,19 +981,17 @@ mod tests {
                     })
                     .collect();
                 let captured = zero + Duration::from_nanos((next_packet as f64 / fast) as u64);
-                if !(100..200).contains(&packet) {
-                    taps.push(&samples, format, captured);
-                }
+                // Nothing comes in the missing second: only the time goes on.
+                let missing = (100..200).contains(&packet);
+                taps.push(if missing { &[] } else { &samples }, format, captured);
                 packet += 1;
             }
         }
         // As the device source will: the tap first, then the recording.
-        std::thread::sleep(Duration::from_millis(100));
-        drop(tap);
-        std::thread::sleep(Duration::from_millis(50));
+        tap.finish();
         recorder.stop();
         loop {
-            match events.recv_timeout(Duration::from_secs(10)).expect("Finished comes") {
+            match events.recv_timeout(LIMIT).expect("Finished comes") {
                 RecordEvent::Finished => break,
                 RecordEvent::Failed(e) => panic!("recording failed: {e}"),
                 _ => {}
@@ -947,6 +1013,15 @@ mod tests {
             let silence = (90..110).find(|bin| rms[*bin] < 0.01).map(|bin| bin * 10);
             let sound = (190..210).find(|bin| rms[*bin] > 0.1).map(|bin| bin * 10);
             println!("{title:?}: ends {end:.3} s, silence from {silence:?} ms, sound again from {sound:?} ms");
+            // At its own times: within an AAC packet's spread around each edge.
+            assert!(
+                silence.is_some_and(|ms| (1000..=1030).contains(&ms)),
+                "{title:?}: {silence:?}"
+            );
+            assert!(
+                sound.is_some_and(|ms| (1970..=2010).contains(&ms)),
+                "{title:?}: {sound:?}"
+            );
         }
     }
 

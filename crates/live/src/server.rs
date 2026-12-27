@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::{self, JoinHandle};
@@ -16,39 +16,49 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::assets::{self, Asset};
 use crate::chunks::{Bytes, Chunk, Chunker, KeyWindow, Piece};
+use crate::clients::{self, Client};
 use crate::events::{self, Events, State};
 use crate::hls::Hls;
 use crate::viewers::{Admit, Key, Media, Mint, Viewers};
 
-/// A request head must be complete within this long (`408`).
+/// A request must be complete within this long (`408`)...
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+/// ...or this long while more than [`CROWDED`] connections are open (reliability FR-022).
+const HEAD_TIMEOUT_CROWDED: Duration = Duration::from_secs(1);
 /// The longest request head (`431`).
 const MAX_HEAD: usize = 8 * 1024;
 /// The most header lines in a head (`431` past it).
 const MAX_HEADERS: usize = 64;
 /// The longest request body (`413`): a password.
 const MAX_BODY: usize = 256;
-/// Connections open at once, all addresses (`503` past it).
+/// Connections open at once, all clients. One more closes the connection waiting the longest for a
+/// request (`503` when every one has a request in progress).
 const MAX_CONNECTIONS: usize = 128;
-/// Connections open at once from one address (`429` past it): ten viewers behind one router opening
+/// Past this many open, only a request with a valid key is served (`503` for the others): the last
+/// 16 places are the viewers'.
+const OPEN_TO_ALL: usize = 112;
+/// Past this many open (three quarters), requests have less time to arrive.
+const CROWDED: usize = 96;
+/// Connections open at once from one client (`429` past it): ten viewers behind one router opening
 /// the page at once, 6 connections each (research R6).
-const MAX_PER_ADDRESS: u32 = 64;
-/// Requests a second from one address, once its burst is spent (`429` past it).
+const MAX_PER_CLIENT: u32 = 64;
+/// Requests a second from one client, once its burst is spent (`429` past it).
 const REQUESTS_PER_SECOND: f64 = 30.0;
-/// The requests an address may make at once: the same ten pages, each asking for every file. A
+/// The requests a client may make at once: the same ten pages, each asking for every file. A
 /// browser does not ask again for a refused script, so a page over the limit would never start.
 const REQUEST_BURST: f64 = 400.0;
-/// An address's record is forgotten this long after its last connection or request.
-const ADDRESS_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
-/// The most addresses remembered at once; a new address past it is refused (`503`) until older
-/// records are forgotten. Keeps the table bounded when many addresses (an IPv6 prefix) connect.
-const MAX_ADDRESSES: usize = 4096;
+/// A client's record is forgotten this long after its last connection or request.
+const CLIENT_FORGOTTEN: Duration = Duration::from_secs(10 * 60);
 /// The `Retry-After` of a refusal over a limit, in seconds.
 const RETRY_AFTER: &str = "2";
+/// How late a password is answered while too many wrong ones arrive ([`Viewers::answers_late`]).
+const LATE_ANSWER: Duration = Duration::from_secs(2);
 /// A blocked read wakes this often to see whether the server stops.
 const READ_SLICE: Duration = Duration::from_millis(100);
 /// How long one write may block (research R6).
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a stream's blocked write is tried again: only a viewer already behind waits for it.
+const WRITE_POLL: Duration = Duration::from_millis(10);
 /// How often the acceptor looks for a connection when none is waiting.
 const ACCEPT_POLL: Duration = Duration::from_millis(10);
 /// A refused connection is kept this long after its answer (or until the client closes) so the
@@ -200,15 +210,26 @@ pub struct Server {
 
 impl Server {
     /// Serves on `listener` until [`Server::stop`]. `on_event` is called from the server's
-    /// threads. Pages see `restarting` until the first run's first key chunk.
+    /// threads. Pages see `restarting` until the first run's first key chunk. On an error nothing
+    /// runs and the port is free again (reliability FR-011).
     pub fn start(
         listener: TcpListener,
         config: Config,
         on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
-    ) -> Server {
-        listener
-            .set_nonblocking(true)
-            .expect("a bound listener can be made nonblocking");
+    ) -> io::Result<Server> {
+        Self::start_with(listener, config, on_event, |accept| {
+            thread::Builder::new().name("live-accept".into()).spawn(accept)
+        })
+    }
+
+    /// [`start`](Self::start) with the acceptor's thread started by `spawn`, which a test makes fail.
+    fn start_with(
+        listener: TcpListener,
+        config: Config,
+        on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>,
+    ) -> io::Result<Server> {
+        listener.set_nonblocking(true)?;
         let shared = Arc::new(Shared {
             debug_time: config.debug_time,
             look: Mutex::new(config.look),
@@ -226,15 +247,13 @@ impl Server {
         });
         let acceptor = {
             let shared = Arc::clone(&shared);
-            thread::Builder::new()
-                .name("live-accept".into())
-                .spawn(move || accept(&listener, &shared))
-                .expect("the OS starts the acceptor thread")
+            // The listener goes with the closure when no thread takes it.
+            spawn(Box::new(move || accept(&listener, &shared)))?
         };
-        Server {
+        Ok(Server {
             shared,
             acceptor: Some(acceptor),
-        }
+        })
     }
 
     /// The live pipeline's `Output::Stream` callback: feeds the chunker of the current run. Take
@@ -327,9 +346,9 @@ impl Server {
         }
         // Event streams write `ended`; quiet connections see the stop at their next read slice.
         let mut connections = shared.wait_for_connections(shared.lock_connections(), started + STOP_GRACE);
-        for stream in connections.open.values() {
+        for connection in connections.open.values() {
             // A thread blocked on a write sees its socket closed.
-            let _ = stream.shutdown(Shutdown::Both);
+            let _ = connection.stream.shutdown(Shutdown::Both);
         }
         connections = shared.wait_for_connections(connections, started + STOP_WAIT);
         if !connections.open.is_empty() {
@@ -469,6 +488,13 @@ impl Shared {
             Offer::Closed => false,
         });
         first
+    }
+
+    /// Closes connection `id` from another thread: its own sees the socket shut and ends.
+    fn close_connection(&self, id: u64) {
+        if let Some(connection) = self.lock_connections().open.get(&id) {
+            let _ = connection.stream.shutdown(Shutdown::Both);
+        }
     }
 
     /// Counts bytes written to a client.
@@ -691,6 +717,8 @@ fn peer_open(mut stream: &TcpStream) -> bool {
 struct Watching<'a> {
     shared: &'a Shared,
     key: Key,
+    /// Its connection.
+    id: u64,
     feed: Option<Arc<Feed>>,
 }
 
@@ -699,7 +727,7 @@ impl Drop for Watching<'_> {
         if let Some(feed) = &self.feed {
             feed.close();
         }
-        lock(&self.shared.viewers).stream_closed(&self.key, Instant::now());
+        lock(&self.shared.viewers).stream_closed(&self.key, self.id, Instant::now());
         self.shared.report_viewers();
     }
 }
@@ -718,13 +746,82 @@ impl Drop for Following<'_> {
     }
 }
 
-/// The open connections and the per-address limits.
+/// The open connections and the per-client limits.
 #[derive(Default)]
 struct Connections {
-    /// A handle on each open connection, to close it at stop.
-    open: HashMap<u64, TcpStream>,
+    /// Each connection whose thread runs.
+    open: HashMap<u64, OpenConnection>,
     next_id: u64,
     limits: Limits,
+}
+
+struct OpenConnection {
+    /// A handle on it, to close it from another thread.
+    stream: TcpStream,
+    client: Client,
+    phase: Phase,
+}
+
+/// Where a connection stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// No request in progress since then: none came yet, or only a part of one.
+    Waiting(Instant),
+    /// A request is being answered.
+    Busy,
+    /// Closed for a new connection: its place is already free, its thread is about to end.
+    Closed,
+}
+
+impl Connections {
+    /// A new connection from `client`; counted when admitted. With every place taken, the
+    /// connection waiting the longest gives its own.
+    fn connect(&mut self, client: Client, now: Instant) -> Result<(), Refusal> {
+        match self.limits.connect(client, now) {
+            Err(Refusal::Full) if self.close_longest_waiting() => self.limits.connect(client, now),
+            result => result,
+        }
+    }
+
+    /// Closes the connection waiting the longest; false when none waits.
+    fn close_longest_waiting(&mut self) -> bool {
+        let longest = self
+            .open
+            .values_mut()
+            .filter_map(|c| match c.phase {
+                Phase::Waiting(since) => Some((since, c)),
+                Phase::Busy | Phase::Closed => None,
+            })
+            .min_by_key(|(since, _)| *since);
+        let Some((_, connection)) = longest else {
+            return false;
+        };
+        connection.phase = Phase::Closed;
+        let _ = connection.stream.shutdown(Shutdown::Both);
+        self.limits.disconnect(connection.client);
+        true
+    }
+
+    /// Connection `id` starts on a request, or (`Waiting`) is done with one; false when it was
+    /// closed meanwhile.
+    fn set_phase(&mut self, id: u64, phase: Phase) -> bool {
+        match self.open.get_mut(&id) {
+            Some(connection) if connection.phase != Phase::Closed => {
+                connection.phase = phase;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Connection `id`'s thread ended: its place is free, unless it already gave it.
+    fn remove(&mut self, id: u64) {
+        if let Some(connection) = self.open.remove(&id)
+            && connection.phase != Phase::Closed
+        {
+            self.limits.disconnect(connection.client);
+        }
+    }
 }
 
 // --- Limits -------------------------------------------------------------------------------------
@@ -758,9 +855,9 @@ impl TokenBucket {
     }
 }
 
-/// One address's record.
+/// One client's record.
 #[derive(Debug)]
-struct Address {
+struct ClientRecord {
     open: u32,
     bucket: TokenBucket,
     last_seen: Instant,
@@ -769,68 +866,84 @@ struct Address {
 /// Why a connection is refused at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
-    /// `503`: the server is full.
+    /// `503`: every place is taken.
     Full,
-    /// `429`: the address holds its share.
-    Address,
+    /// `429`: the client holds its share.
+    Client,
 }
 
-/// The connection limits (contracts/http.md "General rules"). Pure: the clock comes in.
+/// The connection limits (contracts/http.md "General rules", contracts/server-limits.md). Pure: the
+/// clock comes in.
 #[derive(Debug, Default)]
 struct Limits {
     total: usize,
-    addresses: HashMap<IpAddr, Address>,
+    clients: HashMap<Client, ClientRecord>,
 }
 
 impl Limits {
-    /// A new connection from `ip`; counted when admitted.
-    fn connect(&mut self, ip: IpAddr, now: Instant) -> Result<(), Refusal> {
+    /// A new connection from `client`; counted when admitted.
+    fn connect(&mut self, client: Client, now: Instant) -> Result<(), Refusal> {
         self.forget(now);
+        // First: a client past its share never costs another one its connection.
+        if self.clients.get(&client).is_some_and(|c| c.open >= MAX_PER_CLIENT) {
+            return Err(Refusal::Client);
+        }
         if self.total >= MAX_CONNECTIONS {
             return Err(Refusal::Full);
         }
-        if !self.addresses.contains_key(&ip) && self.addresses.len() >= MAX_ADDRESSES {
+        if !clients::make_room(&mut self.clients, client, |c| (c.open == 0).then_some(c.last_seen)) {
             return Err(Refusal::Full);
         }
-        let address = self.addresses.entry(ip).or_insert_with(|| Address {
+        let record = self.clients.entry(client).or_insert_with(|| ClientRecord {
             open: 0,
             bucket: TokenBucket::full(now),
             last_seen: now,
         });
-        address.last_seen = now;
-        if address.open >= MAX_PER_ADDRESS {
-            return Err(Refusal::Address);
-        }
-        address.open += 1;
+        record.last_seen = now;
+        record.open += 1;
         self.total += 1;
         Ok(())
     }
 
-    /// A connection from `ip` closed.
-    fn disconnect(&mut self, ip: IpAddr) {
-        if let Some(address) = self.addresses.get_mut(&ip)
-            && address.open > 0
+    /// A connection from `client` closed.
+    fn disconnect(&mut self, client: Client) {
+        if let Some(record) = self.clients.get_mut(&client)
+            && record.open > 0
         {
-            address.open -= 1;
+            record.open -= 1;
             self.total -= 1;
         }
     }
 
-    /// A request from `ip`; false past the address's rate (`429`).
-    fn request(&mut self, ip: IpAddr, now: Instant) -> bool {
-        match self.addresses.get_mut(&ip) {
-            Some(address) => {
-                address.last_seen = now;
-                address.bucket.take(now)
+    /// A request from `client`; false past the client's rate (`429`).
+    fn request(&mut self, client: Client, now: Instant) -> bool {
+        match self.clients.get_mut(&client) {
+            Some(record) => {
+                record.last_seen = now;
+                record.bucket.take(now)
             }
             None => false,
         }
     }
 
-    /// Drops the records of addresses with nothing open and no activity for 10 minutes.
+    /// How long a request may take to arrive.
+    fn head_timeout(&self) -> Duration {
+        if self.total > CROWDED {
+            HEAD_TIMEOUT_CROWDED
+        } else {
+            HEAD_TIMEOUT
+        }
+    }
+
+    /// Whether only requests with a valid key are served.
+    fn keys_only(&self) -> bool {
+        self.total > OPEN_TO_ALL
+    }
+
+    /// Drops the records of clients with nothing open and no activity for 10 minutes.
     fn forget(&mut self, now: Instant) {
-        self.addresses
-            .retain(|_, a| a.open > 0 || now.saturating_duration_since(a.last_seen) < ADDRESS_FORGOTTEN);
+        self.clients
+            .retain(|_, c| c.open > 0 || now.saturating_duration_since(c.last_seen) < CLIENT_FORGOTTEN);
     }
 }
 
@@ -1169,13 +1282,14 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
 
 /// Starts a connection's thread, or answers a refusal and returns the stream to linger.
 fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<TcpStream> {
-    let ip = peer.ip().to_canonical();
+    let client = Client::of(peer.ip());
+    let now = Instant::now();
     let mut connections = shared.lock_connections();
-    if let Err(refusal) = connections.limits.connect(ip, Instant::now()) {
+    if let Err(refusal) = connections.connect(client, now) {
         drop(connections);
         let status = match refusal {
             Refusal::Full => Status::Unavailable,
-            Refusal::Address => Status::TooManyRequests,
+            Refusal::Client => Status::TooManyRequests,
         };
         return refuse(stream, status);
     }
@@ -1183,10 +1297,17 @@ fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<Tc
     connections.next_id += 1;
     let handle = stream.try_clone();
     let Ok(handle) = handle else {
-        connections.limits.disconnect(ip);
+        connections.limits.disconnect(client);
         return None;
     };
-    connections.open.insert(id, handle);
+    connections.open.insert(
+        id,
+        OpenConnection {
+            stream: handle,
+            client,
+            phase: Phase::Waiting(now),
+        },
+    );
     drop(connections);
 
     let thread_shared = Arc::clone(shared);
@@ -1194,13 +1315,13 @@ fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<Tc
         let _open = Open {
             shared: &thread_shared,
             id,
-            ip,
         };
         if stream.set_nonblocking(false).is_ok() && stream.set_write_timeout(Some(WRITE_TIMEOUT)).is_ok() {
             let _ = stream.set_nodelay(true);
             Connection {
                 stream,
-                ip,
+                id,
+                client,
                 shared: &thread_shared,
                 buffer: Vec::new(),
             }
@@ -1209,9 +1330,7 @@ fn admit(stream: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) -> Option<Tc
     });
     if let Err(e) = spawned {
         log::warn!("[live] no thread for a connection: {e}");
-        let mut connections = shared.lock_connections();
-        connections.open.remove(&id);
-        connections.limits.disconnect(ip);
+        shared.lock_connections().remove(id);
     }
     None
 }
@@ -1249,15 +1368,11 @@ fn linger(lingering: &mut Vec<(TcpStream, Instant)>) {
 struct Open<'a> {
     shared: &'a Shared,
     id: u64,
-    ip: IpAddr,
 }
 
 impl Drop for Open<'_> {
     fn drop(&mut self) {
-        let mut connections = self.shared.lock_connections();
-        connections.open.remove(&self.id);
-        connections.limits.disconnect(self.ip);
-        drop(connections);
+        self.shared.lock_connections().remove(self.id);
         self.shared.closed.notify_all();
     }
 }
@@ -1286,7 +1401,9 @@ enum Fill {
 /// One connection's thread.
 struct Connection<'a> {
     stream: TcpStream,
-    ip: IpAddr,
+    /// Its place in [`Connections::open`].
+    id: u64,
+    client: Client,
     shared: &'a Shared,
     /// Bytes read and not yet used (a pipelined request's start).
     buffer: Vec<u8>,
@@ -1308,17 +1425,31 @@ impl Connection<'_> {
             if !self.answer(&head, &body) {
                 return;
             }
+            let waiting = Phase::Waiting(Instant::now());
+            if !self.shared.lock_connections().set_phase(self.id, waiting) {
+                return;
+            }
         }
     }
 
     /// Answers one request; false when the connection closes after it.
     fn answer(&mut self, head: &Head, body: &[u8]) -> bool {
-        let allowed = self.shared.lock_connections().limits.request(self.ip, Instant::now());
+        let (allowed, keys_only) = {
+            let mut connections = self.shared.lock_connections();
+            if !connections.set_phase(self.id, Phase::Busy) {
+                return false;
+            }
+            let limits = &mut connections.limits;
+            (limits.request(self.client, Instant::now()), limits.keys_only())
+        };
         if !allowed {
             return self.refuse(Status::TooManyRequests, &[("Retry-After", RETRY_AFTER)]);
         }
         let (path, key) = split_target(&head.target);
         let key = key.map(Key::from_request);
+        if keys_only && !key.as_ref().is_some_and(|k| lock(&self.shared.viewers).is_valid(k)) {
+            return self.refuse(Status::Unavailable, &[("Retry-After", RETRY_AFTER)]);
+        }
         match route(&head.method, path, self.shared.debug_time) {
             Err(Miss::NotFound) => self.refuse(Status::NotFound, &[]),
             Err(Miss::Method(allow)) => self.refuse(Status::MethodNotAllowed, &[("Allow", allow)]),
@@ -1360,17 +1491,55 @@ impl Connection<'_> {
         let Ok(given) = std::str::from_utf8(body) else {
             return self.refuse(Status::BadRequest, &[]);
         };
-        let minted = lock(&self.shared.viewers).mint_or_keep(given, known, self.ip, Instant::now());
+        let (minted, late) = {
+            let now = Instant::now();
+            let mut viewers = lock(&self.shared.viewers);
+            let minted = viewers.mint_or_keep(given, known, self.client, now);
+            (minted, viewers.answers_late(now))
+        };
+        if late && !self.hold(LATE_ANSWER) {
+            return false;
+        }
         match minted {
             Mint::Key(key) => {
                 let text = format!("{{\"key\":\"{}\"}}", key.as_str());
                 self.reply(head, JSON, text.len(), text.as_bytes())
             }
             Mint::Wrong => self.refuse(Status::Unauthorized, &[]),
+            Mint::Busy => self.refuse(Status::Unavailable, &[("Retry-After", RETRY_AFTER)]),
             Mint::Wait(wait) => {
                 let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
                 let seconds = seconds.max(1).to_string();
                 self.refuse(Status::TooManyRequests, &[("Retry-After", &seconds)])
+            }
+        }
+    }
+
+    /// Waits `time` before an answer, with no lock held. False when the client left or the server
+    /// stops: nothing to answer. What the client sends meanwhile stays unread for the next request.
+    fn hold(&self, time: Duration) -> bool {
+        let until = Instant::now() + time;
+        loop {
+            if self.shared.stopping() {
+                return false;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            let slice = left.min(READ_SLICE).max(Duration::from_millis(1));
+            if self.stream.set_read_timeout(Some(slice)).is_err() {
+                return false;
+            }
+            match self.stream.peek(&mut [0u8]) {
+                Ok(0) => return false,
+                Ok(_) => thread::sleep(slice),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => return false,
             }
         }
     }
@@ -1407,7 +1576,11 @@ impl Connection<'_> {
         if lock(&self.shared.runs).served().is_none() {
             return self.refuse(Status::Unavailable, &[]);
         }
-        let admitted = lock(&self.shared.viewers).admit(&key, Media::Stream, Instant::now());
+        let (admitted, extra) = {
+            let mut viewers = lock(&self.shared.viewers);
+            let admitted = viewers.admit(&key, Media::Stream(self.id), Instant::now());
+            (admitted, viewers.extra_stream(&key))
+        };
         match admitted {
             Admit::Ok => {}
             Admit::Full => return self.full(),
@@ -1416,8 +1589,12 @@ impl Connection<'_> {
         let mut watching = Watching {
             shared: self.shared,
             key,
+            id: self.id,
             feed: None,
         };
+        if let Some(oldest) = extra {
+            self.shared.close_connection(oldest);
+        }
         let start = {
             let mut runs = lock(&self.shared.runs);
             match runs.served() {
@@ -1456,7 +1633,8 @@ impl Connection<'_> {
             None,
             true,
         );
-        if !self.send(&text, &init) {
+        if self.stream.set_nonblocking(true).is_err() || !self.send_stream(text.as_bytes()) || !self.send_stream(&init)
+        {
             return false;
         }
         let feed = watching.feed.clone().expect("set with the start");
@@ -1470,7 +1648,7 @@ impl Connection<'_> {
                     None => break,
                 },
             };
-            if !self.send("", &chunk.bytes) {
+            if !self.send_stream(&chunk.bytes) {
                 break;
             }
             if !counted {
@@ -1588,10 +1766,36 @@ impl Connection<'_> {
         written.is_ok()
     }
 
-    /// Reads the next request head and its body within `HEAD_TIMEOUT`. A connection that sends
+    /// [`Self::send`] for a stream, on a nonblocking socket: false also when nothing could be written
+    /// for `WRITE_TIMEOUT`. On Windows a socket shut by another thread does not wake a blocked write,
+    /// so this one never blocks and sees it at its next try.
+    fn send_stream(&mut self, mut bytes: &[u8]) -> bool {
+        let mut progress = Instant::now();
+        while !bytes.is_empty() {
+            match self.stream.write(bytes) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    self.shared.wrote(n);
+                    bytes = &bytes[n..];
+                    progress = Instant::now();
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if progress.elapsed() >= WRITE_TIMEOUT {
+                        return false;
+                    }
+                    thread::sleep(WRITE_POLL);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+
+    /// Reads the next request head and its body within [`Limits::head_timeout`]. A connection that sends
     /// nothing after an answered request closes quietly; on its first request it gets `408`.
     fn next_request(&mut self, first: bool) -> Next {
-        let deadline = Instant::now() + HEAD_TIMEOUT;
+        let since = Instant::now();
         let head = loop {
             if !self.buffer.is_empty() {
                 match parse_head(&self.buffer) {
@@ -1600,7 +1804,7 @@ impl Connection<'_> {
                     Err(status) => return Next::Refuse(status),
                 }
             }
-            match self.fill(deadline) {
+            match self.fill(since) {
                 Fill::More => {}
                 Fill::Closed => return Next::Close,
                 Fill::TimedOut if self.buffer.is_empty() && !first => return Next::Close,
@@ -1609,7 +1813,7 @@ impl Connection<'_> {
         };
         let end = head.length + head.body;
         while self.buffer.len() < end {
-            match self.fill(deadline) {
+            match self.fill(since) {
                 Fill::More => {}
                 Fill::Closed => return Next::Close,
                 Fill::TimedOut => return Next::Refuse(Status::RequestTimeout),
@@ -1620,19 +1824,20 @@ impl Connection<'_> {
         Next::Request { head, body }
     }
 
-    /// Reads what comes before `deadline`, waking every `READ_SLICE` to see whether the server
-    /// stops.
-    fn fill(&mut self, deadline: Instant) -> Fill {
+    /// Reads what comes in the time of a request awaited since `since`, waking every `READ_SLICE` to
+    /// see whether the server stops or got crowded.
+    fn fill(&mut self, since: Instant) -> Fill {
         let mut scratch = [0u8; 4096];
         loop {
             if self.shared.stopping() {
                 return Fill::Closed;
             }
-            let now = Instant::now();
-            if now >= deadline {
+            let timeout = self.shared.lock_connections().limits.head_timeout();
+            let left = timeout.saturating_sub(since.elapsed());
+            if left.is_zero() {
                 return Fill::TimedOut;
             }
-            let slice = (deadline - now).min(READ_SLICE).max(Duration::from_millis(1));
+            let slice = left.min(READ_SLICE).max(Duration::from_millis(1));
             if self.stream.set_read_timeout(Some(slice)).is_err() {
                 return Fill::Closed;
             }
@@ -1656,10 +1861,12 @@ impl Connection<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    fn ip(last: u8) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::new(192, 0, 2, last))
+    use crate::clients::MAX_CLIENTS;
+
+    fn ip(last: u8) -> Client {
+        Client::of(IpAddr::V4(Ipv4Addr::new(192, 0, 2, last)))
     }
 
     // --- The route table
@@ -1836,7 +2043,7 @@ mod tests {
         for _ in 0..64 {
             assert_eq!(limits.connect(ip(1), now), Ok(()));
         }
-        assert_eq!(limits.connect(ip(1), now), Err(Refusal::Address));
+        assert_eq!(limits.connect(ip(1), now), Err(Refusal::Client));
         assert_eq!(limits.connect(ip(2), now), Ok(()));
         limits.disconnect(ip(1));
         assert_eq!(limits.connect(ip(1), now), Ok(()));
@@ -1855,6 +2062,75 @@ mod tests {
         limits.disconnect(ip(3));
         assert_eq!(limits.connect(ip(200), now), Ok(()));
         assert_eq!(limits.total, 128);
+    }
+
+    #[test]
+    fn a_client_past_its_share_is_refused_as_such_even_when_full() {
+        let now = Instant::now();
+        let mut limits = Limits::default();
+        for i in 0..128u8 {
+            limits.connect(ip(i / 64), now).unwrap();
+        }
+        assert_eq!(limits.connect(ip(0), now), Err(Refusal::Client));
+        assert_eq!(limits.connect(ip(2), now), Err(Refusal::Full));
+    }
+
+    #[test]
+    fn the_limits_tighten_past_96_and_112_connections() {
+        let now = Instant::now();
+        let mut limits = Limits::default();
+        for open in 1..=128u8 {
+            limits.connect(ip(open / 8), now).unwrap();
+            let timeout = Duration::from_secs(if open > 96 { 1 } else { 5 });
+            assert_eq!(limits.head_timeout(), timeout, "{open}");
+            assert_eq!(limits.keys_only(), open > 112, "{open}");
+        }
+    }
+
+    #[test]
+    fn the_connection_waiting_the_longest_gives_its_place() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let start = Instant::now();
+        let mut connections = Connections::default();
+        let mut peers = Vec::new();
+        for i in 0..128u64 {
+            let client = ip((i / 8) as u8);
+            connections.connect(client, start).unwrap();
+            peers.push(TcpStream::connect(address).unwrap());
+            // 0 is answering, 2 waits the longest, 1 came first but was served since.
+            let phase = match i {
+                0 => Phase::Busy,
+                1 => Phase::Waiting(start + Duration::from_secs(9)),
+                _ => Phase::Waiting(start + Duration::from_millis(i)),
+            };
+            let stream = listener.accept().unwrap().0;
+            connections.open.insert(i, OpenConnection { stream, client, phase });
+        }
+        assert_eq!(connections.connect(ip(200), start), Ok(()));
+        assert_eq!(connections.limits.total, 128);
+        assert_eq!(connections.open[&2].phase, Phase::Closed);
+        assert_eq!(
+            connections.open.values().filter(|c| c.phase == Phase::Closed).count(),
+            1
+        );
+        peers[2].set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        assert_eq!(peers[2].read(&mut [0u8]).unwrap(), 0, "its client sees the close");
+
+        // A request that came at the same moment is not answered, and the place is freed once.
+        assert!(!connections.set_phase(2, Phase::Busy));
+        connections.remove(2);
+        assert_eq!(connections.limits.total, 128);
+        connections.remove(3);
+        assert_eq!(connections.limits.total, 127);
+
+        // None waits: refused.
+        assert_eq!(connections.connect(ip(201), start), Ok(()));
+        for connection in connections.open.values_mut() {
+            connection.phase = Phase::Busy;
+        }
+        assert_eq!(connections.connect(ip(202), start), Err(Refusal::Full));
+        assert_eq!(connections.limits.total, 128);
     }
 
     #[test]
@@ -1895,10 +2171,10 @@ mod tests {
         limits.request(ip(1), last);
         limits.disconnect(ip(1));
 
-        limits.forget(last + ADDRESS_FORGOTTEN - Duration::from_secs(1));
-        assert!(limits.addresses.contains_key(&ip(1)));
-        limits.forget(last + ADDRESS_FORGOTTEN);
-        assert!(!limits.addresses.contains_key(&ip(1)));
+        limits.forget(last + CLIENT_FORGOTTEN - Duration::from_secs(1));
+        assert!(limits.clients.contains_key(&ip(1)));
+        limits.forget(last + CLIENT_FORGOTTEN);
+        assert!(!limits.clients.contains_key(&ip(1)));
     }
 
     #[test]
@@ -1906,25 +2182,44 @@ mod tests {
         let start = Instant::now();
         let mut limits = Limits::default();
         limits.connect(ip(1), start).unwrap();
-        limits.forget(start + ADDRESS_FORGOTTEN * 3);
-        assert!(limits.addresses.contains_key(&ip(1)));
+        limits.forget(start + CLIENT_FORGOTTEN * 3);
+        assert!(limits.clients.contains_key(&ip(1)));
     }
 
     #[test]
-    fn the_address_table_is_bounded() {
+    fn ten_thousand_addresses_of_one_network_are_one_client() {
         let now = Instant::now();
         let mut limits = Limits::default();
-        for i in 0..MAX_ADDRESSES {
-            let address = IpAddr::V6(std::net::Ipv6Addr::from(i as u128));
-            limits.connect(address, now).unwrap();
-            limits.disconnect(address);
+        let network = 0x2001_0db8_0001_0002_u128 << 64;
+        for i in 0..10_000 {
+            let client = Client::of(IpAddr::V6(Ipv6Addr::from_bits(network | i)));
+            let expected = if i < 64 { Ok(()) } else { Err(Refusal::Client) };
+            assert_eq!(limits.connect(client, now), expected, "{i}");
         }
-        let new = IpAddr::V6(std::net::Ipv6Addr::from(u128::MAX));
-        assert_eq!(limits.connect(new, now), Err(Refusal::Full));
-        // A known address still comes in; once the old records are forgotten, a new one too.
-        let known = IpAddr::V6(std::net::Ipv6Addr::from(7u128));
-        assert_eq!(limits.connect(known, now), Ok(()));
-        assert_eq!(limits.connect(new, now + ADDRESS_FORGOTTEN), Ok(()));
+        assert_eq!(limits.clients.len(), 1);
+        assert_eq!(limits.connect(ip(1), now), Ok(()));
+    }
+
+    #[test]
+    fn a_full_client_table_drops_the_idle_client_unused_the_longest() {
+        let start = Instant::now();
+        let mut limits = Limits::default();
+        let nth = |i: usize| Client::of(IpAddr::V6(Ipv6Addr::from_bits((i as u128) << 64)));
+        for i in 0..MAX_CLIENTS {
+            limits.connect(nth(i), start + Duration::from_millis(i as u64)).unwrap();
+            // The first one stays connected.
+            if i > 0 {
+                limits.disconnect(nth(i));
+            }
+        }
+        let now = start + Duration::from_secs(60);
+        assert!(limits.request(nth(1), now));
+
+        assert_eq!(limits.connect(nth(MAX_CLIENTS), now), Ok(()));
+        assert_eq!(limits.clients.len(), MAX_CLIENTS);
+        assert!(limits.clients.contains_key(&nth(0)), "connected");
+        assert!(limits.clients.contains_key(&nth(1)), "used since");
+        assert!(!limits.clients.contains_key(&nth(2)));
     }
 
     // --- The header set
@@ -2085,7 +2380,21 @@ mod tests {
     fn start() -> (Server, u16) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        (Server::start(listener, Config::default(), |_| {}), port)
+        (Server::start(listener, Config::default(), |_| {}).unwrap(), port)
+    }
+
+    #[test]
+    fn a_server_without_its_thread_is_an_error_and_frees_the_port() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let started = Server::start_with(
+            listener,
+            Config::default(),
+            |_| {},
+            |_| Err(io::Error::from(io::ErrorKind::WouldBlock)),
+        );
+        assert_eq!(started.err().map(|e| e.kind()), Some(io::ErrorKind::WouldBlock));
+        TcpListener::bind(address).expect("the port is free again");
     }
 
     /// Reads one answer: its head and the body of its `Content-Length`.
@@ -2154,7 +2463,7 @@ mod tests {
     #[test]
     fn a_connection_past_an_address_s_share_is_told_to_wait() {
         let (server, port) = start();
-        let held: Vec<TcpStream> = (0..MAX_PER_ADDRESS)
+        let held: Vec<TcpStream> = (0..MAX_PER_CLIENT)
             .map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap())
             .collect();
         while server.shared.lock_connections().open.len() < held.len() {
@@ -2369,7 +2678,7 @@ mod tests {
             let port = listener.local_addr().unwrap().port();
             let events = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&events);
-            let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e));
+            let server = Server::start(listener, config, move |e| sink.lock().unwrap().push(e)).unwrap();
             Live { server, port, events }
         }
 
@@ -2531,6 +2840,114 @@ mod tests {
         live.server.stop();
     }
 
+    /// A live with a password, serving, and 21 wrong ones just now from 21 other clients.
+    fn live_under_guessing() -> Live {
+        let live = Live::start(Config {
+            password: "sesame".into(),
+            ..Config::default()
+        });
+        live.server.input()(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let mut viewers = lock(&live.server.shared.viewers);
+        for i in 0..21 {
+            assert_eq!(viewers.mint("x", ip(i), Instant::now()), Mint::Wrong);
+        }
+        drop(viewers);
+        live
+    }
+
+    fn password_request(password: &str) -> String {
+        format!(
+            "POST /api/key HTTP/1.1\r\nContent-Length: {}\r\n\r\n{password}",
+            password.len()
+        )
+    }
+
+    #[test]
+    fn late_answers_hold_back_nothing_else() {
+        let live = live_under_guessing();
+        let Mint::Key(key) = lock(&live.server.shared.viewers).mint("sesame", ip(100), Instant::now()) else {
+            panic!("the right password gives a key");
+        };
+        let key = key.as_str();
+        let (init, chunks) = stream_pieces();
+        let last_key = chunks.iter().rposition(|c| c.key).unwrap();
+        let window: usize = chunks[last_key..].iter().map(|c| c.bytes.len()).sum();
+        let mut watching = live.connect();
+        watching
+            .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_stream(&mut watching, init.len() + window);
+        let mut events = live.connect();
+        events
+            .write_all(format!("GET /api/events?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        read_until_state(&mut events, "live");
+
+        // The right password and a wrong one, both waiting.
+        let asked = Instant::now();
+        let mut waiting = ["sesame", "nope"].map(|password| {
+            let mut stream = live.connect();
+            stream.write_all(password_request(password).as_bytes()).unwrap();
+            stream
+        });
+        // Time for the server to read both.
+        thread::sleep(Duration::from_millis(200));
+
+        let next = &chunks[last_key];
+        live.server.input()(&next.bytes);
+        let mut more = vec![0u8; next.bytes.len()];
+        watching.read_exact(&mut more).unwrap();
+        assert_eq!(&more[..], &next.bytes[..]);
+        live.server.set_minimized(true);
+        read_until_state(&mut events, "minimized");
+        assert_eq!(status(&live.get("/api/status").0), "200");
+        assert_eq!(status(&live.get("/").0), "200");
+        assert_eq!(status(&live.get(&format!("/hls/live.m3u8?k={key}")).0), "200");
+        for stream in &waiting {
+            stream.set_nonblocking(true).unwrap();
+            let error = stream.peek(&mut [0u8]).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "still waiting");
+            stream.set_nonblocking(false).unwrap();
+        }
+        assert!(asked.elapsed() < LATE_ANSWER, "all of it during the wait");
+
+        let answers = waiting
+            .each_mut()
+            .map(|stream| status(&read_answer(stream).0).to_owned());
+        assert_eq!(answers, ["200", "401"]);
+        assert!(asked.elapsed() >= LATE_ANSWER);
+        live.server.stop();
+    }
+
+    #[test]
+    fn a_late_answer_ends_with_its_client_or_the_server() {
+        let live = live_under_guessing();
+        let open = |live: &Live| live.server.shared.lock_connections().open.len();
+        let wait_until_open = |count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while open(&live) != count {
+                assert!(Instant::now() < deadline, "{} open, not {count}", open(&live));
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let mut left = live.connect();
+        left.write_all(password_request("nope").as_bytes()).unwrap();
+        wait_until_open(1);
+        thread::sleep(Duration::from_millis(200));
+        drop(left);
+        wait_until_open(0);
+
+        let mut waiting = live.connect();
+        waiting.write_all(password_request("nope").as_bytes()).unwrap();
+        wait_until_open(1);
+        thread::sleep(Duration::from_millis(200));
+        let stopping = Instant::now();
+        live.server.stop();
+        assert!(stopping.elapsed() < STOP_WAIT);
+        assert_eq!(waiting.read(&mut [0u8]).unwrap_or(0), 0, "closed without an answer");
+    }
+
     #[test]
     fn the_hls_files_are_served_with_ranges() {
         let live = Live::start(Config::default());
@@ -2607,6 +3024,53 @@ mod tests {
         let (head, _) = read_stream(&mut other, 8);
         assert!(head.starts_with("HTTP/1.1 200 "));
         live.wait_for(ServerEvent::Viewers(2));
+        live.server.stop();
+    }
+
+    #[test]
+    fn a_third_stream_closes_the_oldest_even_blocked_on_a_write() {
+        let live = Live::start(Config::default());
+        let input = live.server.input();
+        input(STREAM);
+        live.wait_for(ServerEvent::Serving);
+        let key = live.key("");
+        let watch = || {
+            let mut stream = live.connect();
+            stream
+                .write_all(format!("GET /live.mp4?k={key} HTTP/1.1\r\n\r\n").as_bytes())
+                .unwrap();
+            read_stream(&mut stream, 8);
+            stream
+        };
+        // It reads no more: chunks go in until its thread is stuck, nothing written for 300 ms.
+        let stalled = watch();
+        let (_, chunks) = stream_pieces();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let (mut written, mut since) = (0, Instant::now());
+        while since.elapsed() < Duration::from_millis(300) {
+            assert!(Instant::now() < deadline, "the stalled stream never blocked");
+            for chunk in &chunks {
+                input(&chunk.bytes);
+            }
+            thread::sleep(Duration::from_millis(5));
+            let now = live.server.stats().bytes_out;
+            if now != written {
+                (written, since) = (now, Instant::now());
+            }
+        }
+
+        let _second = watch();
+        let _third = watch();
+        // Well before the write's own 10 s limit, with nothing read from it.
+        let asked = Instant::now();
+        while live.server.shared.lock_connections().open.len() > 2 {
+            assert!(
+                asked.elapsed() < Duration::from_secs(2),
+                "the oldest stream is still open"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(stalled);
         live.server.stop();
     }
 

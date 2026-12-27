@@ -20,7 +20,6 @@ impl std::fmt::Debug for Io {
 }
 
 impl Io {
-    /// Runs on the main thread once the event loop runs: the Windows tray needs its message pump.
     pub fn run(&mut self, command: Command, shared: &mut Shared) -> Vec<Event> {
         match command {
             Command::Create(activity) => {

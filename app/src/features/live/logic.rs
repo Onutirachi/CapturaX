@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use ::live::server::{self as server, BindError, Look, ServerEvent};
 use audio::sound::Sound;
-use record::encoders::Encoder;
+use record::encoders::{Encoder, Failure};
 use record::pipeline::{LIVE_AUDIO_KBPS, OnBytes, Output, Plan, RecordError, RecordEvent, Track, Tracks};
 
 use super::router;
@@ -72,18 +72,8 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(3);
 /// After an Apply the viewers reconnect: no viewer sound until this long after the live resumes
 /// (FR-025a).
 pub const QUIET_AFTER_APPLY: Duration = Duration::from_secs(10);
-/// A longer sleep of the PC ends the live (spec edge case).
+/// A sleep of the PC longer than this ends the live (spec edge case).
 const SLEEP_LIMIT: Duration = Duration::from_secs(5);
-
-/// What a chunk lasts (crates/record's `STREAM_CHUNK`).
-const CHUNK: Duration = Duration::from_millis(100);
-
-/// Whether the PC slept in the last `gap` (of `platform::uptime`), in which the server got `chunks`
-/// new chunks (research R16 "Sleep"): they came out while it was awake.
-pub fn slept(gap: Duration, chunks: u64) -> bool {
-    let awake = CHUNK.saturating_mul(u32::try_from(chunks).unwrap_or(u32::MAX));
-    gap.saturating_sub(awake) > SLEEP_LIMIT
-}
 
 /// Where Go live was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -171,7 +161,7 @@ pub enum Event {
         source: bool,
     },
     /// [`Step::StartServer`]'s answer: the port bound and the server started, or why not.
-    Bound(Result<(), BindError>),
+    Bound(Result<(), Refusal>),
     /// The server's `Serving`: the first key chunk of a run is served.
     Serving,
     /// The server's `Viewers`.
@@ -194,7 +184,7 @@ pub enum Event {
     SourceError(String),
     /// The pipeline failed: the encoder stopped working or never started.
     EncoderFailed,
-    /// The PC slept ([`slept`]): handed in before whatever else the sleep brought.
+    /// The PC slept more than [`SLEEP_LIMIT`]: handed in before whatever else the sleep brought.
     Sleep,
     /// The streamer finished the end: server stopped, openings removed, pipeline and sources
     /// released.
@@ -205,10 +195,13 @@ pub enum Event {
     Quit,
 
     // The feature's own events, around the machine's (code structure T038).
-    /// **Go live**, the popover's, the Live key or a notice's **Try again** (FR-019, FR-033): the
-    /// source is chosen now, with the saved choices, and held; a start or a live under way takes
-    /// it as is (the key cancels or stops it).
+    /// **Go live**, the popover's or the Live key (FR-019): the source is chosen now, with the
+    /// saved choices, and held; a start or a live under way takes it as is (the key cancels or
+    /// stops it).
     GoAsked(GoFrom),
+    /// A notice's **Try again** (FR-033): as the panel's Go live, less the encoder whose passing
+    /// failure the notice tells (reliability FR-014).
+    RetryAsked,
     /// **Apply** (FR-006): the machine's [`Event::Apply`] with what is pending and whether the
     /// chosen source is available.
     ApplyAsked,
@@ -675,9 +668,9 @@ impl Machine {
                 vec![C::BuildPipeline, C::OpenSources, C::OpenRouter],
             ),
             // Nothing else started yet: no sound, nothing to release.
-            (State::Starting { bound: false, .. }, Event::Bound(Err(error))) => {
-                log::warn!("live: port not bound: {error:?}");
-                (State::Idle, vec![C::Refuse(error.into()), C::ShowStatus])
+            (State::Starting { bound: false, .. }, Event::Bound(Err(refusal))) => {
+                log::warn!("live: not started: {refusal:?}");
+                (State::Idle, vec![C::Refuse(refusal), C::ShowStatus])
             }
             (State::Starting { .. }, Event::Serving) => (
                 State::Live(Run {
@@ -998,14 +991,13 @@ pub struct Published {
     pub window_audio: Option<WindowAudio>,
 }
 
-/// A live event with what the sleep check measures as it is handled: `platform::uptime` and the
-/// chunks the server has sent (research R16 "Sleep"; `uptime` counts the time the PC slept, the
-/// event's `Instant` may not); and, for a choice of the source, what the system and the hubs show.
+/// A live event with how long the PC has slept since the app started, read as it is handled
+/// (`platform::suspended`, reliability research R11); and, for a choice of the source, what the system
+/// and the hubs show.
 #[derive(Debug)]
 pub struct Input {
     pub event: Event,
-    pub uptime: Duration,
-    pub chunks: u64,
+    pub suspended: Duration,
     /// What the choice of the source reads of the system and the hubs, for the events that
     /// choose ([`Live::wants_found`]).
     pub found: Option<Box<Found>>,
@@ -1026,8 +1018,14 @@ pub struct Live {
     /// The password the server has: the applied one, whatever the settings hold when the pipeline
     /// is built.
     password: String,
-    /// The encoder of the last pipeline built, left out of the table when it fails.
+    /// The encoder of the last pipeline built, left out of the table when its failure repeats.
     encoder: Option<&'static str>,
+    /// The encoder of the last start's passing failure: the next **Try again** takes it, once; Go
+    /// live clears it (reliability FR-014).
+    skip_once: Option<&'static str>,
+    /// The encoder this live leaves out, from its **Try again** to its end: an Apply does not go
+    /// back to the one that failed.
+    skipping: Option<&'static str>,
     /// A pipeline was built and runs.
     built: bool,
     /// The audio sources of the pipeline built, by their number in its plan: the audio inputs
@@ -1043,8 +1041,8 @@ pub struct Live {
     /// The sources the running pipeline mixes, in mix order: a volume reaches its source through
     /// it (FR-009); a source added since waits for Apply.
     mixed: Vec<Mixed>,
-    /// `platform::uptime` and the server's chunks at the last event, to notice a sleep.
-    seen: (Duration, u64),
+    /// How long the PC had slept at the last event, to notice a sleep.
+    suspended: Duration,
     /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
     releasing: Option<Release>,
     held: VecDeque<Step>,
@@ -1208,7 +1206,11 @@ impl Live {
             self.later.push_back(Event::SourceError("no source".into()));
             return Vec::new();
         };
-        let Some(encoder) = ctx.facts.recording.live_encoder else {
+        let shared = &ctx.facts.recording;
+        // With no other encoder, the one that failed is tried again.
+        let skipped = shared.live_encoder.is_some_and(|e| Some(e.element) == self.skipping);
+        let next = shared.live_next.filter(|_| skipped);
+        let Some(encoder) = next.or(shared.live_encoder) else {
             log::warn!("live: no H.264 encoder");
             self.later.push_back(Event::EncoderFailed);
             return Vec::new();
@@ -1238,12 +1240,18 @@ impl Live {
         })]
     }
 
-    /// A pipeline error as the machine's event, handled after the steps; a failed encoder leaves
-    /// the table for this run (shared with the recording, recording research R4).
+    /// A pipeline error as the machine's event, handled after the steps; an encoder whose failure
+    /// repeats leaves the table for this run (shared with the recording, recording research R4),
+    /// and one that failed a start in passing is skipped by its **Try again** (reliability FR-014).
     fn failure(&mut self, error: RecordError) -> Vec<Out<Command, Edit>> {
         self.built = false;
         match error {
-            RecordError::EncoderFailed => {
+            RecordError::EncoderFailed(Failure::Passing) => {
+                self.skip_once = self.encoder.filter(|_| self.machine.is_starting());
+                self.later.push_back(Event::EncoderFailed);
+                Vec::new()
+            }
+            RecordError::EncoderFailed(Failure::Repeats) => {
                 let element = self.encoder.unwrap_or_default();
                 log::warn!("live: {element} left out for this run");
                 self.later.push_back(Event::EncoderFailed);
@@ -1293,7 +1301,8 @@ impl Live {
     /// reads, for the events that choose.
     fn event(&mut self, event: Event, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         match event {
-            Event::GoAsked(from) => self.go_asked(from, found, ctx),
+            Event::GoAsked(from) => self.go_asked(from, false, found, ctx),
+            Event::RetryAsked => self.go_asked(GoFrom::Panel, true, found, ctx),
             Event::ApplyAsked => found.map(|found| self.apply_asked(found, ctx)).unwrap_or_default(),
             Event::Swap => found.map(|found| self.swap(found, ctx)).unwrap_or_default(),
             Event::HeldDevice(change) => self.held_device(change, found, ctx),
@@ -1487,6 +1496,7 @@ impl Live {
         matches!(
             event,
             Event::GoAsked(_)
+                | Event::RetryAsked
                 | Event::ApplyAsked
                 | Event::Swap
                 | Event::HeldDevice(DeviceChange::Plays(_))
@@ -1526,12 +1536,21 @@ impl Live {
         })
     }
 
+    /// A live asked by the user: only a `retry` skips the encoder that failed. One under way, or
+    /// that waits for its source, is left as it is.
+    fn go_asked(&mut self, from: GoFrom, retry: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Live) {
+            self.skipping = self.skip_once.take().filter(|_| retry);
+        }
+        self.go(from, found, ctx)
+    }
+
     /// **Go live**, the Live key or a notice's **Try again** (FR-019, FR-033): the source is chosen
     /// now, with the saved choices; a start or a live under way takes the event as is (the key
     /// cancels or stops it). A source that opens for the live (a device, a screen, a window, a cast)
     /// comes back once it gives frames; meanwhile the Live key cancels and the other buttons are
     /// ignored.
-    fn go_asked(&mut self, from: GoFrom, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+    fn go(&mut self, from: GoFrom, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         if !self.machine.is_idle() {
             return self.event(Event::Go { from, source: None }, None, ctx);
         }
@@ -1771,7 +1790,7 @@ impl Live {
                 })
                 .into_iter()
                 .collect(),
-            DeviceChange::Missing | DeviceChange::Back => vec![Out::Tell(Note::SourceChanged(Consumer::Live))],
+            DeviceChange::Missing(_) | DeviceChange::Back => vec![Out::Tell(Note::SourceChanged(Consumer::Live))],
         }
     }
 
@@ -1786,7 +1805,7 @@ impl Live {
             ScreenChange::Ready if self.machine.is_live() => {
                 found.map(|found| self.swap(found, ctx)).unwrap_or_default()
             }
-            ScreenChange::Ready => self.go_asked(self.from, found, ctx),
+            ScreenChange::Ready => self.go(self.from, found, ctx),
             ScreenChange::Failed => self.not_playing(ctx),
             ScreenChange::Cancelled => self.cancel_wait(ctx),
             ScreenChange::Closed | ScreenChange::Stopped | ScreenChange::Missing if self.machine.is_idle() => {
@@ -1831,16 +1850,13 @@ impl Logic for Live {
     fn handle(&mut self, input: Input, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         let Input {
             event,
-            uptime,
-            chunks,
+            suspended,
             found,
             tapdrop,
         } = input;
-        let seen = (uptime, chunks);
-        let before = std::mem::replace(&mut self.seen, seen);
-        let (gap, chunks) = (seen.0.saturating_sub(before.0), seen.1.saturating_sub(before.1));
-        if !self.machine.is_idle() && slept(gap, chunks) {
-            log::info!("live: the PC slept: {} s with {chunks} chunk(s)", gap.as_secs());
+        let slept = suspended.saturating_sub(std::mem::replace(&mut self.suspended, suspended));
+        if !self.machine.is_idle() && slept > SLEEP_LIMIT {
+            log::info!("live: the PC slept {:.1} s", slept.as_secs_f64());
             self.later.push_back(Event::Sleep);
         }
         self.later.push_back(event);
@@ -2145,6 +2161,9 @@ fn end(reason: Option<Reason>) -> (State, Vec<Step>) {
 }
 
 #[cfg(test)]
+pub(crate) use tests::feature_live;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2236,7 +2255,7 @@ mod tests {
             let mut machine = Machine::new();
             let at = Instant::now();
             machine.handle(go(GoFrom::Panel), at);
-            let commands = machine.handle(Event::Bound(Err(error)), at);
+            let commands = machine.handle(Event::Bound(Err(error.into())), at);
             assert_eq!(commands, [C::Refuse(refusal), C::ShowStatus]);
             assert!(machine.is_idle());
         }
@@ -2252,13 +2271,26 @@ mod tests {
         let mut machine = Machine::new();
         assert_eq!(machine.handle(go(GoFrom::Panel), at), [C::StartServer, C::ShowStatus]);
         let error = platform::net::listen(port).unwrap_err();
-        let commands = machine.handle(Event::Bound(Err(error.into())), at);
+        let commands = machine.handle(Event::Bound(Err(BindError::from(error).into())), at);
         // No sound, the panel left open and nothing to release; the notice leads to the Port row.
         assert_eq!(commands, [C::Refuse(Refusal::PortInUse), C::ShowStatus]);
         assert_eq!(Refusal::PortInUse.action(), Some(Action::Settings));
         // The next Go live asks for the port again.
         assert!(machine.is_idle());
         assert_eq!(machine.handle(go(GoFrom::Panel), at), [C::StartServer, C::ShowStatus]);
+    }
+
+    #[test]
+    fn a_server_that_does_not_start_ends_the_start_with_its_reason() {
+        let at = Instant::now();
+        let mut machine = Machine::new();
+        machine.handle(go(GoFrom::Panel), at);
+        let refusal = Refusal::Other("no thread".into());
+        assert_eq!(
+            machine.handle(Event::Bound(Err(refusal.clone())), at),
+            [C::Refuse(refusal), C::ShowStatus]
+        );
+        assert!(machine.is_idle());
     }
 
     #[test]
@@ -2751,18 +2783,6 @@ mod tests {
     }
 
     #[test]
-    fn a_sleep_is_a_gap_the_chunks_do_not_fill() {
-        // A tick as any other, and one of an Apply, with no chunk.
-        assert!(!slept(secs(1), 10));
-        assert!(!slept(secs(1), 0));
-        // 20 s asleep: the chunks of the second before it and of the wake.
-        assert!(slept(secs(21), 12));
-        // The app was busy for 20 s; the encoder was not.
-        assert!(!slept(secs(20), 200));
-        assert!(!slept(SLEEP_LIMIT, 0));
-    }
-
-    #[test]
     fn what_a_sleep_broke_does_not_name_the_reason() {
         let at = Instant::now();
         for broken in [
@@ -3117,7 +3137,7 @@ mod tests {
 
     /// What a test's `handle` reads: the streaming settings' defaults (UPnP on) and the live's
     /// encoder in the shared table.
-    fn on_at(live: &mut Live, event: Event, now: Instant, uptime: Duration, chunks: u64) -> Outs {
+    fn on_at(live: &mut Live, event: Event, now: Instant, suspended: Duration) -> Outs {
         use record::encoders::{Codec, Vendor};
         let settings = settings::Settings::default();
         let mut facts = Facts::default();
@@ -3136,8 +3156,7 @@ mod tests {
         quiet(live.handle(
             Input {
                 event,
-                uptime,
-                chunks,
+                suspended,
                 found: None,
                 tapdrop: None,
             },
@@ -3176,8 +3195,7 @@ mod tests {
             };
             let input = Input {
                 event,
-                uptime: Duration::ZERO,
-                chunks: 0,
+                suspended: Duration::ZERO,
                 found: None,
                 tapdrop: None,
             };
@@ -3214,7 +3232,7 @@ mod tests {
 
     /// An event with no time slept.
     fn on(live: &mut Live, event: Event, now: Instant) -> Outs {
-        on_at(live, event, now, Duration::ZERO, 0)
+        on_at(live, event, now, Duration::ZERO)
     }
 
     fn said(outs: &Outs) -> Vec<&'static str> {
@@ -3297,7 +3315,7 @@ mod tests {
     }
 
     /// A feature live since `at`, its router openings kept.
-    fn feature_live(at: Instant) -> Live {
+    pub(crate) fn feature_live(at: Instant) -> Live {
         let mut live = Live::default();
         on(&mut live, go_with(GoFrom::Panel, prepared()), at);
         on(&mut live, Event::Bound(Ok(())), at);
@@ -3354,7 +3372,7 @@ mod tests {
         let at = Instant::now();
         let mut live = Live::default();
         on(&mut live, go_with(GoFrom::Panel, prepared()), at);
-        let outs = on(&mut live, Event::Bound(Err(BindError::InUse)), at);
+        let outs = on(&mut live, Event::Bound(Err(BindError::InUse.into())), at);
         assert_eq!(said(&outs), ["not-bound", "refused", "show", "shown", "releasing"]);
         assert!(matches!(
             &outs[1],
@@ -3429,7 +3447,11 @@ mod tests {
         let mut live = Live::default();
         on(&mut live, go_with(GoFrom::Panel, prepared()), at);
         on(&mut live, Event::Bound(Ok(())), at);
-        let outs = on(&mut live, Event::BuildFailed(RecordError::EncoderFailed), at);
+        let outs = on(
+            &mut live,
+            Event::BuildFailed(RecordError::EncoderFailed(record::encoders::Failure::Repeats)),
+            at,
+        );
         assert_eq!(said(&outs), ["encoder-failed", "stop-server", "releasing"]);
         assert!(matches!(&outs[0], Out::Tell(Note::LiveEncoderFailed("x264enc"))));
         let outs = on(&mut live, Event::Released, at);
@@ -3463,16 +3485,32 @@ mod tests {
     fn a_sleep_goes_in_before_the_event_that_notices_it() {
         let at = Instant::now();
         let mut live = feature_live(at);
-        // Awake: 20 s with 200 chunks.
-        let outs = on_at(&mut live, Event::Tick, at + secs(20), secs(20), 200);
-        assert_eq!(said(&outs), ["show", "shown"]);
-        // 60 s more with 10 chunks: a sleep.
-        let outs = on_at(&mut live, Event::Tick, at + secs(80), secs(80), 210);
+        // The app was paused for 20 s, then the PC slept for 5 s, then again: the live goes on.
+        for (now, slept) in [(20, 0), (26, 5), (32, 10)] {
+            let outs = on_at(&mut live, Event::Tick, at + secs(now), secs(slept));
+            assert_eq!(said(&outs), ["show", "shown"]);
+        }
+        // More than 5 s, and what it broke is the event that comes: the reason is the sleep.
+        let slept = secs(15) + Duration::from_millis(1);
+        let outs = on_at(&mut live, Event::SourceError("gone".into()), at + secs(33), slept);
         assert_eq!(
             said(&outs),
             ["sound-stop", "ended", "stop-server", "remove-openings", "releasing"]
         );
         assert!(matches!(&outs[1], Out::Tell(Note::LiveEnded(Reason::Sleep))));
+    }
+
+    #[test]
+    fn a_sleep_before_the_live_does_not_end_it() {
+        let at = Instant::now();
+        let mut live = Live::default();
+        on_at(&mut live, Event::Tick, at, secs(60));
+        let mut live = Live {
+            suspended: live.suspended,
+            ..feature_live(at)
+        };
+        let outs = on_at(&mut live, Event::Tick, at + secs(1), secs(60));
+        assert_eq!(said(&outs), ["show", "shown"]);
     }
 
     #[test]
@@ -3532,8 +3570,7 @@ mod tests {
         };
         let input = Input {
             event: Event::Bound(Ok(())),
-            uptime: Duration::ZERO,
-            chunks: 0,
+            suspended: Duration::ZERO,
             found: None,
             tapdrop: None,
         };
@@ -3643,8 +3680,7 @@ mod tests {
         };
         let input = Input {
             event,
-            uptime: Duration::ZERO,
-            chunks: 0,
+            suspended: Duration::ZERO,
             found: None,
             tapdrop: None,
         };
@@ -3972,17 +4008,27 @@ mod tests {
             element: "x264enc",
             vendor: Vendor::Software,
         });
+        on_facts(live, event, found, settings, &facts)
+    }
+
+    /// As [`on_found`], with the encoders `facts` have.
+    fn on_facts(
+        live: &mut Live,
+        event: Event,
+        found: Option<&Found>,
+        settings: &settings::Settings,
+        facts: &Facts,
+    ) -> Outs {
         let ctx = Ctx {
             now: Instant::now(),
             wall: std::time::SystemTime::UNIX_EPOCH,
             settings,
-            facts: &facts,
+            facts,
             os: crate::core::Os::Windows,
         };
         let input = Input {
             event,
-            uptime: Duration::ZERO,
-            chunks: 0,
+            suspended: Duration::ZERO,
             found: found.cloned().map(Box::new),
             tapdrop: None,
         };
@@ -4078,6 +4124,103 @@ mod tests {
         assert_eq!(said(&outs), ["starting", "start-server", "show", "shown"]);
     }
 
+    /// Asks for a live of the ready screen with `ask`, up to its pipeline; gives its encoder.
+    fn asked_and_built(live: &mut Live, ask: Event, facts: &Facts) -> &'static str {
+        let settings = screen_settings(None);
+        // The screen is asked for first, then ready: the start comes back by another event.
+        let mut opening = facts.clone();
+        opening.screen_source.live = None;
+        on_facts(live, ask, Some(&screen_found()), &settings, &opening);
+        let ready = Event::HeldScreen(ScreenChange::Ready);
+        on_facts(live, ready, Some(&screen_found()), &settings, facts);
+        built_with(&on_facts(live, Event::Bound(Ok(())), None, &settings, facts))
+    }
+
+    /// The encoder of the pipeline `outs` build.
+    fn built_with(outs: &Outs) -> &'static str {
+        outs.iter()
+            .find_map(|out| match out {
+                Out::Do(Command::Build { encoder, .. }) => Some(encoder.element),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("nothing built: {:?}", said(outs)))
+    }
+
+    /// The live's encoder fails; true: it leaves the shared table. The notice comes, and nothing is
+    /// tried again by itself.
+    fn encoder_failed(live: &mut Live, failure: Failure) -> bool {
+        let at = Instant::now();
+        let failed = Event::BuildFailed(RecordError::EncoderFailed(failure));
+        let left_out = said(&on(live, failed, at)).contains(&"encoder-failed");
+        let outs = on(live, Event::Released, at);
+        assert_eq!(said(&outs), ["drop", "refused", "show", "shown"]);
+        on(live, Event::ServerStopped { thread: true }, at);
+        assert!(live.machine().is_idle());
+        left_out
+    }
+
+    /// The ready screen, with NVENC first in the shared table and AMD's after it.
+    fn two_encoders() -> Facts {
+        use record::encoders::{Codec, Vendor};
+        let entry = |element, vendor| {
+            Some(Encoder {
+                codec: Codec::H264,
+                element,
+                vendor,
+            })
+        };
+        let mut facts = screen_held(crate::features::screen_source::logic::Stage::Ready);
+        facts.recording.live_encoder = entry("nvh264enc", Vendor::Nvidia);
+        facts.recording.live_next = entry("amfh264enc", Vendor::Amd);
+        facts
+    }
+
+    #[test]
+    fn try_again_skips_a_passing_failure_once_and_go_live_begins_with_the_first() {
+        let mut facts = two_encoders();
+        let mut live = Live::default();
+        let panel = || Event::GoAsked(GoFrom::Panel);
+        assert_eq!(live.wants_found(&Event::RetryAsked), Some(false));
+        assert_eq!(asked_and_built(&mut live, panel(), &facts), "nvh264enc");
+        assert!(!encoder_failed(&mut live, Failure::Passing));
+        assert_eq!(asked_and_built(&mut live, Event::RetryAsked, &facts), "amfh264enc");
+        // At most one is skipped: the last that failed.
+        assert!(!encoder_failed(&mut live, Failure::Passing));
+        assert_eq!(asked_and_built(&mut live, Event::RetryAsked, &facts), "nvh264enc");
+        // Go live and the key begin with the first one again.
+        assert!(!encoder_failed(&mut live, Failure::Passing));
+        assert_eq!(asked_and_built(&mut live, panel(), &facts), "nvh264enc");
+        assert!(!encoder_failed(&mut live, Failure::Passing));
+        let key = Event::GoAsked(GoFrom::Hotkey);
+        assert_eq!(asked_and_built(&mut live, key, &facts), "nvh264enc");
+        // A failure that repeats leaves the shared table.
+        assert!(encoder_failed(&mut live, Failure::Repeats));
+        // With no other encoder, the same one is tried again.
+        facts.recording.live_next = None;
+        assert_eq!(asked_and_built(&mut live, panel(), &facts), "nvh264enc");
+        assert!(!encoder_failed(&mut live, Failure::Passing));
+        assert_eq!(asked_and_built(&mut live, Event::RetryAsked, &facts), "nvh264enc");
+    }
+
+    #[test]
+    fn an_apply_keeps_the_encoder_of_the_live_s_try_again() {
+        let facts = two_encoders();
+        let settings = screen_settings(None);
+        let mut live = Live::default();
+        asked_and_built(&mut live, Event::GoAsked(GoFrom::Panel), &facts);
+        encoder_failed(&mut live, Failure::Passing);
+        assert_eq!(asked_and_built(&mut live, Event::RetryAsked, &facts), "amfh264enc");
+        on(&mut live, served(), Instant::now());
+        assert!(live.machine().is_live());
+        let mut on_live = |event| on_facts(&mut live, event, Some(&screen_found()), &settings, &facts);
+        on_live(Event::Apply {
+            changed: true,
+            source: true,
+        });
+        on_live(Event::Released);
+        assert_eq!(built_with(&on_live(Event::Swap)), "amfh264enc");
+    }
+
     #[test]
     fn a_device_that_plays_starts_the_live_at_the_lower_output_and_one_that_fails_refuses() {
         use crate::features::device_source::logic::{Hold, Playing};
@@ -4132,6 +4275,24 @@ mod tests {
             on_found(&mut live, back, None, &settings, &facts).as_slice(),
             [Out::Tell(Note::SourceChanged(Consumer::Live))]
         ));
+    }
+
+    #[test]
+    fn a_live_goes_on_for_as_long_as_its_device_is_tried() {
+        // Reliability FR-003: the tries have no limit, so neither has the wait for them.
+        let at = Instant::now();
+        let mut live = feature_live(at);
+        let source_changed = |outs: Outs| matches!(outs.as_slice(), [Out::Tell(Note::SourceChanged(Consumer::Live))]);
+        let missing = Event::HeldDevice(DeviceChange::Missing(at + secs(10)));
+        assert!(source_changed(on(&mut live, missing, at + secs(11))));
+        for second in 11..610 {
+            let outs = on(&mut live, Event::Tick, at + secs(second));
+            assert_eq!(said(&outs), ["show", "shown"], "{second} s");
+        }
+        assert!(matches!(live.machine().state, State::Live(_)));
+        let back = Event::HeldDevice(DeviceChange::Back);
+        assert!(source_changed(on(&mut live, back, at + secs(610))));
+        assert!(matches!(live.machine().state, State::Live(_)));
     }
 
     #[test]

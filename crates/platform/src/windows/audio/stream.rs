@@ -11,7 +11,8 @@
 //!   more, where a device can take two periods at once (FR-003b, research R17).
 //! - **Exclusive**: the first format the device takes (samples × rates × channels, research R2),
 //!   its minimum period, one period per event. In use or no format → the side opens shared
-//!   and reports `SharedAfterInUse`.
+//!   and reports `SharedAfterInUse`. The output is written only when the device asks; 2 s without
+//!   that is a `Reset` (reliability FR-017).
 //!
 //! The output, shared or exclusive, reopens itself at the first quiet moment once it has played
 //! 5 minutes (FR-003a, research R16: a delay grows after it).
@@ -21,14 +22,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, S_OK};
+use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, S_OK, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_CPUUSAGE_EXCEEDED,
     AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_ENDPOINT_CREATE_FAILED,
     AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED, AUDCLNT_E_RESOURCES_INVALIDATED, AUDCLNT_E_SERVICE_NOT_RUNNING,
     AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, DEVICE_STATE_ACTIVE, IAudioCaptureClient, IAudioClient, IAudioClient3,
-    IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, DEVICE_STATE, DEVICE_STATE_ACTIVE, IAudioCaptureClient, IAudioClient,
+    IAudioClient3, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, eConsole,
+    eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Threading::{
@@ -41,6 +43,9 @@ use crate::audio::{AudioError, Format, OnSessionEvent, Samples, SessionEvent, Se
 
 /// How long a side waits for its device before checking the stop flag and its requests.
 const WAIT_MS: u32 = 100;
+/// The waits in a row without a request from the device that make an exclusive output stalled:
+/// 2 s. Waits and not a clock, so the PC's own sleep is not taken for a stall.
+const STALLED_WAITS: u32 = 2_000 / WAIT_MS;
 /// The WASAPI buffer of a shared side opened the normal way: 20 ms.
 pub(super) const SHARED_BUFFER_HNS: i64 = 200_000;
 /// The rates exclusive mode tries after the other side's.
@@ -201,12 +206,16 @@ fn run(side: Side, first: Open, requests: &Receiver<Open>, shared: &Shared) {
         let _com = Com::init();
         let _pro_audio = ProAudio::register();
         let mut next = Some(first);
+        // The endpoint whose stream was cut off, until a stream opens again.
+        let mut cut: Option<Option<String>> = None;
         while let Some(open) = next.take() {
             if shared.stopped() {
                 break;
             }
-            next = match Stream::open(side, &open, shared) {
+            let again = cut.as_ref() == Some(&open.device);
+            next = match Stream::open(side, &open, shared, again) {
                 Ok(stream) => {
+                    cut = None;
                     shared.rate(side).store(stream.format.rate, Ordering::Release);
                     stream.report(shared);
                     let end = stream.run(requests, shared);
@@ -216,6 +225,9 @@ fn run(side: Side, first: Open, requests: &Receiver<Open>, shared: &Shared) {
                         Next::Reopen(open) => Some(open),
                         Next::Stop => None,
                         Next::Failed(error) => {
+                            if error == AudioError::Reset {
+                                cut = Some(open.device);
+                            }
                             shared.error(side, error);
                             idle(requests, shared)
                         }
@@ -267,7 +279,7 @@ fn control(requests: &Receiver<Open>, shared: &Shared) -> Option<Next> {
 
 /// The platform error of a WASAPI failure (research R7). `exclusive`: during an exclusive open,
 /// where an unsupported format makes the side open shared instead. An invalidated device is
-/// `Gone` here; [`taken`] tells it from a device another app took.
+/// `Gone` here; [`refused`] and [`interrupted`] tell it from a device that is still there.
 fn error(side: Side, exclusive: bool, error: &windows::core::Error) -> AudioError {
     let code = error.code();
     if code == AUDCLNT_E_DEVICE_INVALIDATED || code == NOT_FOUND {
@@ -345,9 +357,10 @@ impl Event {
             .map_err(|e| AudioError::Failed(e.to_string()))
     }
 
-    pub(super) fn wait(&self) {
+    /// Whether the device signalled within `WAIT_MS`.
+    pub(super) fn wait(&self) -> bool {
         // SAFETY: the handle lives as long as self.
-        let _ = unsafe { WaitForSingleObject(self.0, WAIT_MS) };
+        unsafe { WaitForSingleObject(self.0, WAIT_MS) == WAIT_OBJECT_0 }
     }
 }
 
@@ -585,20 +598,76 @@ fn open_exclusive(
     }
 }
 
+/// What an exclusive output does after a wait.
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    Write,
+    /// The device did not ask: writing now would overwrite sound it has not played.
+    Skip,
+    Stalled,
+}
+
+/// The waits in a row in which the device did not ask for sound (reliability FR-017).
+#[derive(Default)]
+struct Stall {
+    missed: u32,
+}
+
+impl Stall {
+    fn turn(&mut self, asked: bool) -> Turn {
+        if asked {
+            self.missed = 0;
+            return Turn::Write;
+        }
+        self.missed += 1;
+        if self.missed < STALLED_WAITS {
+            Turn::Skip
+        } else {
+            Turn::Stalled
+        }
+    }
+}
+
 /// The side's WASAPI service.
 enum Io {
     Capture(IAudioCaptureClient),
     Render(IAudioRenderClient),
 }
 
-/// `Gone` from a device whose endpoint is still active is `InUse`: another app took it in
-/// exclusive mode (measured: the shared streams on it are invalidated, the endpoint stays).
-fn taken(error: AudioError, device: &IMMDevice) -> AudioError {
+/// The endpoint's state now; None when the system does not say.
+fn state(device: &IMMDevice) -> Option<DEVICE_STATE> {
     // SAFETY: a COM call on this side's thread.
-    if error == AudioError::Gone && unsafe { device.GetState() }.is_ok_and(|s| s == DEVICE_STATE_ACTIVE) {
-        AudioError::InUse
+    unsafe { device.GetState() }.ok()
+}
+
+/// The error of an open: `Gone` from an endpoint that is still active is `InUse`, as another app
+/// holds the device in exclusive mode. `again`: the endpoint's stream was cut off and has not
+/// opened since; there it is a `Reset`, the device not usable yet (reliability research R3).
+fn refused(error: AudioError, state: Option<DEVICE_STATE>, again: bool) -> AudioError {
+    if error == AudioError::Gone && state == Some(DEVICE_STATE_ACTIVE) {
+        if again { AudioError::Reset } else { AudioError::InUse }
     } else {
         error
+    }
+}
+
+/// The error of a stream that was running (reliability research R3): an invalidated device, a
+/// stopped service or invalidated resources are a `Reset`, unless the endpoint is known to have
+/// left. Another app taking the device in exclusive mode looks the same here (measured: the
+/// shared streams on it are invalidated, the endpoint stays); the next open tells it.
+fn interrupted(side: Side, e: &windows::core::Error, state: Option<DEVICE_STATE>) -> AudioError {
+    let error = error(side, false, e);
+    let cut = error == AudioError::Gone
+        || [AUDCLNT_E_SERVICE_NOT_RUNNING, AUDCLNT_E_RESOURCES_INVALIDATED].contains(&e.code());
+    if cut { cut_off(state) } else { error }
+}
+
+/// The error of a stream that was cut off or stalled: a `Reset`, unless the endpoint is known to
+/// have left.
+fn cut_off(state: Option<DEVICE_STATE>) -> AudioError {
+    match state {
+        Some(state) if state != DEVICE_STATE_ACTIVE => AudioError::Gone,
+        _ => AudioError::Reset,
     }
 }
 
@@ -619,9 +688,9 @@ struct Stream {
 }
 
 impl Stream {
-    fn open(side: Side, open: &Open, shared: &Shared) -> Result<Self, AudioError> {
+    fn open(side: Side, open: &Open, shared: &Shared, again: bool) -> Result<Self, AudioError> {
         let device = device(side, open.device.as_deref())?;
-        Self::start(side, open, shared, device.clone()).map_err(|e| taken(e, &device))
+        Self::start(side, open, shared, device.clone()).map_err(|e| refused(e, state(&device), again))
     }
 
     fn start(side: Side, open: &Open, shared: &Shared, device: IMMDevice) -> Result<Self, AudioError> {
@@ -651,6 +720,19 @@ impl Stream {
                 Side::Output => Io::Render(opened.client.GetService().map_err(failed)?),
             }
         };
+        if mode == StreamMode::Exclusive
+            && let Io::Render(render) = &io
+        {
+            // The first period, silent: the device's first request comes after it (Microsoft's
+            // exclusive sample fills it before the start too).
+            // SAFETY: as above; the whole buffer is taken and released, and none of it is written.
+            unsafe {
+                render.GetBuffer(opened.buffer).map_err(failed)?;
+                render
+                    .ReleaseBuffer(opened.buffer, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)
+                    .map_err(failed)?;
+            }
+        }
         // SAFETY: as above.
         unsafe { opened.client.Start() }.map_err(failed)?;
         Ok(Self {
@@ -685,7 +767,9 @@ impl Stream {
     }
 
     fn failed(&self, e: &windows::core::Error) -> Next {
-        Next::Failed(taken(error(self.side, false, e), &self.device))
+        // The code itself goes to the log: `Reset` and `Gone` do not carry it.
+        log::info!("audio {:?}: the stream stopped: {}", self.side, text(e));
+        Next::Failed(interrupted(self.side, e, state(&self.device)))
     }
 
     /// Moves samples until a reopen, the stop or an error.
@@ -756,20 +840,31 @@ impl Stream {
         let mut samples = Vec::new();
         // The output reopens itself at a quiet moment every 5 minutes or more (FR-003a).
         let mut resync = audio::resync::Resync::new(self.format.rate);
+        let mut stall = Stall::default();
         loop {
-            self.event.wait();
+            let asked = self.event.wait();
             if let Some(next) = control(requests, shared) {
                 return next;
             }
-            let padding = if exclusive {
+            let turn = if exclusive { stall.turn(asked) } else { Turn::Write };
+            let padding = if exclusive && turn == Turn::Write {
                 0
             } else {
+                // Also on an exclusive output that did not ask: a lost device is told here at once.
                 // SAFETY: a COM call on this side's thread.
                 match unsafe { self.client.GetCurrentPadding() } {
                     Ok(frames) => frames,
                     Err(e) => return self.failed(&e),
                 }
             };
+            match turn {
+                Turn::Write => {}
+                Turn::Skip => continue,
+                Turn::Stalled => {
+                    log::info!("audio Output: the device asked for no sound for 2 s");
+                    return Next::Failed(cut_off(state(&self.device)));
+                }
+            }
             let frames = target.saturating_sub(padding);
             if frames == 0 {
                 continue;
@@ -814,7 +909,133 @@ impl Drop for Stream {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Media::Audio::{DEVICE_STATE_DISABLED, DEVICE_STATE_NOTPRESENT, DEVICE_STATE_UNPLUGGED};
+
     use super::*;
+
+    /// What cuts off a running stream.
+    const CUTS: [HRESULT; 3] = [
+        AUDCLNT_E_DEVICE_INVALIDATED,
+        AUDCLNT_E_SERVICE_NOT_RUNNING,
+        AUDCLNT_E_RESOURCES_INVALIDATED,
+    ];
+    const LEFT: [DEVICE_STATE; 3] = [DEVICE_STATE_DISABLED, DEVICE_STATE_NOTPRESENT, DEVICE_STATE_UNPLUGGED];
+
+    #[test]
+    fn a_running_stream_cut_off_is_reset_while_its_device_stays() {
+        for side in [Side::Input, Side::Output] {
+            for code in CUTS {
+                let e = windows::core::Error::from(code);
+                // A state the system cannot say (its service is down) is not a device that left.
+                for state in [Some(DEVICE_STATE_ACTIVE), None] {
+                    assert_eq!(interrupted(side, &e, state), AudioError::Reset, "{code:?} {state:?}");
+                }
+                for state in LEFT {
+                    assert_eq!(
+                        interrupted(side, &e, Some(state)),
+                        AudioError::Gone,
+                        "{code:?} {state:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_exclusive_output_is_written_only_when_asked() {
+        let mut stall = Stall::default();
+        // A stall one wait short of 2 s goes on by itself, and the next one counts from zero.
+        for _ in 0..3 {
+            assert_eq!(stall.turn(true), Turn::Write);
+            for _ in 1..STALLED_WAITS {
+                assert_eq!(stall.turn(false), Turn::Skip);
+            }
+        }
+        assert_eq!(stall.turn(false), Turn::Stalled);
+    }
+
+    #[test]
+    fn a_stall_lasts_2_s() {
+        assert_eq!(STALLED_WAITS * WAIT_MS, 2_000);
+    }
+
+    #[test]
+    fn a_stalled_stream_is_reset_while_its_device_stays() {
+        for state in [Some(DEVICE_STATE_ACTIVE), None] {
+            assert_eq!(cut_off(state), AudioError::Reset, "{state:?}");
+        }
+        for state in LEFT {
+            assert_eq!(cut_off(Some(state)), AudioError::Gone, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn an_event_says_whether_it_was_signalled() {
+        let event = Event::new().unwrap();
+        assert!(!event.wait());
+        // SAFETY: the event lives until the end of the test.
+        unsafe { windows::Win32::System::Threading::SetEvent(event.0) }.unwrap();
+        assert!(event.wait());
+        assert!(!event.wait(), "one signal is one request");
+    }
+
+    #[test]
+    fn a_running_stream_keeps_its_other_errors() {
+        let active = Some(DEVICE_STATE_ACTIVE);
+        let e = |code: HRESULT| windows::core::Error::from(code);
+        assert_eq!(
+            interrupted(Side::Output, &e(AUDCLNT_E_DEVICE_IN_USE), active),
+            AudioError::InUse
+        );
+        assert_eq!(
+            interrupted(Side::Input, &e(E_ACCESSDENIED), active),
+            AudioError::Blocked
+        );
+        for state in [active, Some(DEVICE_STATE_UNPLUGGED), None] {
+            assert!(matches!(
+                interrupted(Side::Output, &e(AUDCLNT_E_CPUUSAGE_EXCEEDED), state),
+                AudioError::Failed(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_first_open_is_never_reset() {
+        for side in [Side::Input, Side::Output] {
+            for exclusive in [false, true] {
+                for state in LEFT.map(Some).into_iter().chain([Some(DEVICE_STATE_ACTIVE), None]) {
+                    let open = |code| refused(error(side, exclusive, &windows::core::Error::from(code)), state, false);
+                    for code in CUTS {
+                        assert_ne!(open(code), AudioError::Reset, "{code:?} {state:?}");
+                    }
+                    let expected = if state == Some(DEVICE_STATE_ACTIVE) {
+                        AudioError::InUse
+                    } else {
+                        AudioError::Gone
+                    };
+                    assert_eq!(open(AUDCLNT_E_DEVICE_INVALIDATED), expected, "{state:?}");
+                    assert_eq!(open(AUDCLNT_E_DEVICE_IN_USE), AudioError::InUse, "{state:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_reopen_after_a_cut_tells_not_ready_from_in_use() {
+        let reopen = |code: HRESULT, state| {
+            refused(
+                error(Side::Output, false, &windows::core::Error::from(code)),
+                state,
+                true,
+            )
+        };
+        let active = Some(DEVICE_STATE_ACTIVE);
+        assert_eq!(reopen(AUDCLNT_E_DEVICE_INVALIDATED, active), AudioError::Reset);
+        assert_eq!(reopen(AUDCLNT_E_DEVICE_IN_USE, active), AudioError::InUse);
+        for state in LEFT {
+            assert_eq!(reopen(AUDCLNT_E_DEVICE_INVALIDATED, Some(state)), AudioError::Gone);
+        }
+    }
 
     #[test]
     fn errors_map_as_research_r7() {
