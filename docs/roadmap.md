@@ -22,7 +22,7 @@ another spec), or blank (not started).
 | 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | done |
 | 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | done |
 | 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | done |
-| 10d | [Compatibility](#10d-compatibility) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | |
+| 10d | [Compatibility](#10d-compatibility) ([spec](../specs/20261227-105904-compatibility/spec.md)) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | in progress |
 | 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
@@ -34,6 +34,7 @@ another spec), or blank (not started).
 | 18 | [Viewer quality](#18-viewer-quality) | F60 | 10 | later, no date |
 | 19 | [Viewer page extras](#19-viewer-page-extras) | info bubbles and a screenshot on the viewer page | 10, 10e | later, no date |
 | 20 | [Steady frames without the focus](#20-steady-frames-without-the-focus) | the preview and the recordings on a loaded PC (no new feature) | 10c | later, no date |
+| 21 | [PulseAudio](#21-pulseaudio) | F12–F17 on Linux without PipeWire sound | 10d | later, no date |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
@@ -630,4 +631,17 @@ scheduling, the way the window is presented); then how OBS Studio and others kee
 
 ```text
 /speckit-specify Steady frames without the focus (see docs/roadmap.md #20): find why the frames come irregularly and the preview waits on a loaded Windows PC when the window is not focused, and fix it if the cause is in the app.
+```
+
+### 21. PulseAudio
+
+For later (maintainer, 2026-12-27, from #10d's spec): sound on Linux systems where it does not go through
+PipeWire (Ubuntu 22.04 and Linux Mint 21, from memory: confirm). Until then the app says that PipeWire is
+required, and works without sound (#10d FR-026). It is a second sound system to build and keep: preview
+audio, recording inputs, System and per-app sound. To see first: how many such systems are still in use by
+then, whether OBS's way (the PulseAudio API, which PipeWire systems also answer) reaches the preview's
+latency, and the constitution, whose principle III names PipeWire as Linux's preview audio.
+
+```text
+/speckit-specify PulseAudio (see docs/roadmap.md #21): the preview's sound, the recording's and live's inputs, System and per-app sound on Linux systems whose sound does not go through PipeWire.
 ```
