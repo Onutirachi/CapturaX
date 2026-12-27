@@ -181,6 +181,25 @@ moment, cue me with a sound from the script, not with a time.
 - Never run a command that discards uncommitted changes (`git checkout -- <file>`, `git restore`,
   `git reset --hard`, `git clean`, `git stash drop`) without asking me first.
 
+### Checks on the server (CI)
+
+When the project has them (GitHub Actions or similar):
+
+- After every merge, follow the main branch's own run to its end. A red main branch is a problem to
+  solve or to report before new work, even when the pull request was green.
+- A check that fails by chance is a bug. Rerun it once at most to unblock the work, read why it failed,
+  and give the fix a place (the current work, or the roadmap). Never call it luck and move on.
+- Try a change to the checks, or a test that needs something new on the machine, on the same system
+  the server uses (a container, WSL, a virtual machine) before pushing. Say the cause is proven only
+  when the exact fix has passed there.
+- Never open a pull request or push a branch only to try something in the project's repository: its
+  number and its failed run stay in the history. Prove that a check blocks a fault locally or in a
+  throwaway repository.
+- Do not push again while a run you still need is going: it may cancel it. Gather the corrections.
+- Keep the checks fast: independent parts as jobs side by side, the main branch's cache saved even when
+  a test fails, a time limit well above a run with no cache. When a run gets much slower, find out
+  why before raising the limit.
+
 ### Suggest a new conversation at good points
 
 Tell me when it is a good moment to start a new conversation, in one line at the end of the
