@@ -310,6 +310,28 @@ fn asked(
     Some((Hold::new(target, name, own, memory, choices), own))
 }
 
+/// The size of the session the other consumer opened for `choice`, which `consumer` would join
+/// as it is (research R12); none when it would open its own.
+pub fn shared_size(
+    consumer: Consumer,
+    choice: &VideoChoice,
+    screens: &[platform::capture::Screen],
+    title_bar: bool,
+    facts: &Facts,
+) -> Option<(u32, u32)> {
+    let other = match consumer {
+        Consumer::Recording => Consumer::Live,
+        Consumer::Live => Consumer::Recording,
+    };
+    let (hold, _) = asked(choice, screens, title_bar, (None, None))?;
+    let held = facts.screen_source.get(other)?;
+    // Each has its own portal session.
+    (hold.target != Target::Portal && held.target.same(&hold.target)).then(|| {
+        let video = held.video();
+        (video.width, video.height)
+    })
+}
+
 /// What a portal choice does with no token to restore and no stream in the panel's tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoToken {

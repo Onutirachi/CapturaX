@@ -15,7 +15,8 @@ use crate::features::recording::logic as recording;
 use crate::features::recording::logic::{ShownName, VideoChoice};
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::audio::{self, AppChoice, AudioRows, AudioUi, InputChoice, KnownApp, WindowAudio};
-use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
+use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi, Reduced};
+use crate::panels::source;
 use crate::panels::{self, DeviceRow, Panel as PanelKind};
 use crate::services::screens::Consumer;
 
@@ -192,6 +193,15 @@ impl Panel {
             &listed.windows,
             listed.portal,
         );
+        let shared = choice.as_ref().and_then(|choice| {
+            source::shared_size(
+                Consumer::Recording,
+                choice,
+                screens,
+                settings.recording.title_bar,
+                facts,
+            )
+        });
         // A size not known yet (a portal source before it plays): the estimate takes 1080p.
         let screen_source = |name: ShownName, (width, height, fps): (u32, u32, u32)| {
             let (w, h) = if height == 0 { (1920, 1080) } else { (width, height) };
@@ -203,19 +213,23 @@ impl Panel {
                 height,
                 fps,
             };
-            (source.into(), (out.height, out.fps))
+            // As Start makes it: a session the live opened gives its own size.
+            let (width, height) = shared.unwrap_or((out.width, out.height));
+            (source.into(), (width, height, out.fps))
         };
         let (source, size): (SourceQuality, _) = match choice {
-            None => (QualitySource::None.into(), (1080, 60)),
+            None => (QualitySource::None.into(), (1920, 1080, 60)),
             Some(VideoChoice::Device) => match quality_device(settings, facts) {
                 Some(quality) => {
                     let size = match &quality.source {
-                        QualitySource::Device { mode: Some(m), .. } => (m.height, m.fps_f64().round().max(1.0) as u32),
-                        _ => (1080, 60),
+                        QualitySource::Device { mode: Some(m), .. } => {
+                            (m.width, m.height, m.fps_f64().round().max(1.0) as u32)
+                        }
+                        _ => (1920, 1080, 60),
                     };
                     (quality, size)
                 }
-                None => (QualitySource::None.into(), (1080, 60)),
+                None => (QualitySource::None.into(), (1920, 1080, 60)),
             },
             Some(VideoChoice::Screen(screen)) => {
                 let name = screens
@@ -660,14 +674,14 @@ pub fn audio_track_count(settings: &Recording) -> u32 {
     if sources == 0 { 0 } else { sources + 1 }
 }
 
-/// The Quality rows (FR-023–FR-026) for `source`, whose recorded video is `height` pixels tall at
-/// `fps` (the device's mode; a screen's native size narrowed by the choices), with the encoder
+/// The Quality rows (FR-023–FR-026) for `source`, whose recorded video is `width` × `height` at
+/// `fps` before the encoder's limit (the device's mode; a screen's native size narrowed by the choices), with the encoder
 /// `table`. Resolution and FPS offer the steps below a screen's native size and rate; a device
 /// has its Mode instead.
 pub fn quality_rows(
     source: SourceQuality,
     settings: &Recording,
-    (height, fps): (u32, u32),
+    (width, height, fps): (u32, u32, u32),
     table: &[record::encoders::Encoder],
 ) -> QualityRows {
     let SourceQuality { source, modes, range } = source;
@@ -690,6 +704,8 @@ pub fn quality_rows(
         .as_ref()
         .and_then(|e| codecs.iter().position(|c| c == e))
         .unwrap_or(0);
+    let reduced = encoder.as_ref().and_then(|e| Reduced::of((width, height), e, false));
+    let height = reduced.map_or(height, |reduced| reduced.size.1);
     let auto_kbps = encoder.map_or(0, |e| record::bitrate::auto_bitrate_kbps(e.codec, height, fps));
     let kbps = settings.bitrate.map_or(auto_kbps, |mbps| mbps * 1000);
     QualityRows {
@@ -700,6 +716,7 @@ pub fn quality_rows(
         source,
         auto: settings.bitrate.is_none(),
         kbps,
+        reduced,
         panel: PanelRows::Record {
             modes,
             range,
@@ -916,7 +933,7 @@ mod tests {
             height: 1440,
             fps: 144,
         });
-        let rows = quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table());
+        let rows = quality_rows(screen.clone(), &r, (1920, 1080, 60), &nvidia_table());
         assert_eq!(rows.resolutions, [None, Some(1080), Some(720)]);
         assert_eq!(rows.resolution, 1);
         assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
@@ -927,18 +944,18 @@ mod tests {
         assert_eq!(record_rows(&rows).2, 5.5);
         // HEVC: 8.5 Mbit/s.
         r.codec = settings::RecordCodec::Hevc;
-        let rows = quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table());
+        let rows = quality_rows(screen.clone(), &r, (1920, 1080, 60), &nvidia_table());
         assert_eq!((record_rows(&rows).1, rows.kbps), (1, 8_500));
         // AV1 is not in the table: H.264 shows (recording::encoder).
         r.codec = settings::RecordCodec::Av1;
         assert_eq!(
-            record_rows(&quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table())).1,
+            record_rows(&quality_rows(screen.clone(), &r, (1920, 1080, 60), &nvidia_table())).1,
             0
         );
         // A manual bitrate and the story's tracks (Mix, System, the card): 8 Mbit/s → 3.8 GB.
         r.bitrate = Some(8);
         r.sources = vec![input_source("HDMI")];
-        let rows = quality_rows(screen, &r, (1080, 60), &nvidia_table());
+        let rows = quality_rows(screen, &r, (1920, 1080, 60), &nvidia_table());
         assert_eq!((rows.auto, rows.kbps, record_rows(&rows).2), (false, 8_000, 3.8));
         // A source of unknown size offers every step.
         let portal = SourceQuality::from(QualitySource::Screen {
@@ -947,15 +964,116 @@ mod tests {
             height: 0,
             fps: 0,
         });
-        let rows = quality_rows(portal, &Recording::default(), (1080, 60), &nvidia_table());
+        let rows = quality_rows(portal, &Recording::default(), (1920, 1080, 60), &nvidia_table());
         assert_eq!(rows.resolutions, [None, Some(1440), Some(1080), Some(720)]);
         assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
         // A device has neither.
-        let rows = quality_rows(QualitySource::None.into(), &Recording::default(), (1080, 60), &[]);
+        let rows = quality_rows(QualitySource::None.into(), &Recording::default(), (1920, 1080, 60), &[]);
         assert_eq!(
             (rows.resolutions.len(), rows.rates.len(), record_rows(&rows).0.len()),
             (1, 1, 0)
         );
+    }
+
+    #[test]
+    fn the_size_warned_of_is_the_size_made() {
+        let screen = |width, height| platform::capture::Screen {
+            path: "wide".into(),
+            model: "Wide".into(),
+            left: 0,
+            top: 0,
+            width,
+            height,
+            refresh_hz: 60,
+            handle: 1,
+        };
+        let table = nvidia_table();
+        for (width, height) in [(5120, 1440), (7680, 2160), (3840, 2160), (4319, 7680)] {
+            for codec in [settings::RecordCodec::H264, settings::RecordCodec::Hevc] {
+                for resolution in [None, Some(1440), Some(1080)] {
+                    let listed = Listed {
+                        screens: vec![screen(width, height)],
+                        windows: Vec::new(),
+                        portal: false,
+                    };
+                    let mut settings = Settings::default();
+                    settings.recording.source = settings::RecordSource::Screen;
+                    settings.recording.screen = "wide".into();
+                    settings.recording.codec = codec;
+                    settings.recording.resolution = resolution;
+                    let rows = Panel::default().quality_rows(&listed, &settings, &Facts::default(), &table);
+                    let own = recording::screen_video(width, height, 60, record::pipeline::InputMemory::D3d12);
+                    let plan = recording::plan(
+                        &recording::StartFacts {
+                            settings: &settings.recording,
+                            folder: std::path::Path::new("D:/Videos"),
+                            folder_ready: true,
+                            free: None,
+                            source: Some(recording::narrowed(own, resolution, None)),
+                            encoders: &table,
+                            now: record::name::LocalTime {
+                                year: 2026,
+                                month: 12,
+                                day: 27,
+                                hour: 20,
+                                minute: 0,
+                                second: 0,
+                            },
+                        },
+                        |_| false,
+                    )
+                    .unwrap();
+                    let case = format!("{width}x{height} {codec:?} {resolution:?}");
+                    let made = plan.input_size.map(|_| (plan.width, plan.height));
+                    assert_eq!(rows.reduced.map(|reduced| reduced.size), made, "{case}");
+                    assert_eq!(rows.kbps, plan.bitrate_kbps, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_screen_the_live_already_opened_is_warned_of_at_its_size() {
+        use crate::features::screen_source::logic::{Hold, Target};
+        let screen = platform::capture::Screen {
+            path: "wide".into(),
+            model: "Wide".into(),
+            left: 0,
+            top: 0,
+            width: 5120,
+            height: 1440,
+            refresh_hz: 60,
+            handle: 1,
+        };
+        let target = Target::Screen(crate::services::screens::Source::Monitor {
+            path: screen.path.clone(),
+            handle: 1,
+        });
+        let listed = Listed {
+            screens: vec![screen],
+            windows: Vec::new(),
+            portal: false,
+        };
+        let mut settings = Settings::default();
+        settings.recording.source = settings::RecordSource::Screen;
+        settings.recording.screen = "wide".into();
+        let mut facts = Facts::default();
+        let reduced = |facts: &Facts| {
+            Panel::default()
+                .quality_rows(&listed, &settings, facts, &nvidia_table())
+                .reduced
+                .map(|reduced| reduced.size)
+        };
+        assert_eq!(reduced(&facts), Some((4096, 1152)));
+        // Opened by the live at 1080p, 3840 wide: joined as it is.
+        facts.screen_source.live = Some(Hold::new(
+            target,
+            ShownName::Screen,
+            (5120, 1440, 60),
+            record::pipeline::InputMemory::D3d12,
+            (Some(1080), None),
+        ));
+        assert_eq!(reduced(&facts), None);
     }
 
     #[test]
@@ -967,7 +1085,7 @@ mod tests {
             ..Recording::default()
         };
         assert_eq!(audio_track_count(&r), 3);
-        let rows = quality_rows(QualitySource::None.into(), &r, (1080, 60), &nvidia_table());
+        let rows = quality_rows(QualitySource::None.into(), &r, (1920, 1080, 60), &nvidia_table());
         let estimated = record_rows(&rows).2 * 1e9 * 600.4 / 3600.0;
         let actual = 973_307_748.0;
         let off = (actual - estimated) / estimated;

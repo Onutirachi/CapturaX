@@ -51,7 +51,7 @@ use crate::features::screen_source::logic::Change as ScreenChange;
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::DeviceRow;
 use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
-use crate::panels::quality::{QualityRows, QualityUi};
+use crate::panels::quality::{QualityRows, QualityUi, Reduced};
 use crate::panels::running::{StatsAsk, StatsWake};
 use crate::panels::source::{self, Found, NoToken, Prepared, Session};
 use crate::services::screens::Consumer;
@@ -1063,6 +1063,11 @@ pub struct Live {
     lower: Option<Lower>,
     /// Where the last Go live was asked: a start that waits for its source comes back with it.
     from: GoFrom,
+    /// The last Go live did not come from the panel: its warning was not seen, a notice tells of a
+    /// reduced size.
+    unseen: bool,
+    /// The reduced size to tell once the live runs.
+    reduced: Option<Reduced>,
     /// The Stream panel.
     panel: panel::Panel,
 }
@@ -1219,6 +1224,8 @@ impl Live {
             return Vec::new();
         };
         let (video, lower) = (source.video, source.lower);
+        // An Apply comes from the panel.
+        self.reduced = reduced(&video, lower, &encoder).filter(|_| self.unseen && self.machine.is_starting());
         let mut applied = source.choices.clone();
         // What really runs: the server's password.
         applied.live.password.clone_from(&self.password);
@@ -1544,6 +1551,7 @@ impl Live {
     fn go_asked(&mut self, from: GoFrom, retry: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         if self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Live) {
             self.skipping = self.skip_once.take().filter(|_| retry);
+            self.unseen = retry || from != GoFrom::Panel;
         }
         self.go(from, found, ctx)
     }
@@ -1875,6 +1883,11 @@ impl Logic for Live {
             self.source = None;
             outs.push(Out::Tell(Note::LiveReleasing(Release::All)));
         }
+        if self.machine.is_live()
+            && let Some(reduced) = self.reduced.take()
+        {
+            outs.push(Out::Tell(Note::ShowNotice(EventNotice::LiveReduced(reduced))));
+        }
         self.status_at = self.next_status(ctx.now);
         outs.extend(self.show_starting(ctx));
         // A pipeline built again during a live (an Apply) starts its line's clock.
@@ -2028,6 +2041,13 @@ pub fn live_exclude(live: &settings::Live) -> Vec<String> {
     crate::features::recording::logic::exclude_keys(&live.exclude, &live.sources)
 }
 
+/// The output `source` and `lower` ask for, when the encoder or the viewers do not take its size
+/// (compatibility FR-002).
+fn reduced(source: &SourceVideo, lower: Option<Lower>, encoder: &Encoder) -> Option<Reduced> {
+    let chosen = lower.map_or((source.width, source.height), |l| (l.width, l.height));
+    Reduced::of(chosen, encoder, true)
+}
+
 /// The live pipeline's plan (contracts/live.md "crates/record additions"): the source's size and
 /// rate, or `lower`'s with the source's size as the input's (scaled with borders, research R10),
 /// one mixed AAC track at 128 kb/s, the low-delay encoder settings, and the muxer's bytes into
@@ -2044,6 +2064,18 @@ pub fn plan(
     let (width, height, fps) = lower.map_or((source.width, source.height, source.fps), |l| {
         (l.width, l.height, l.fps)
     });
+    let chosen = (width, height);
+    let (width, height) = reduced(source, lower, &encoder).map_or(chosen, |reduced| reduced.size);
+    if (width, height) != chosen {
+        log::info!(
+            "live: reduced from {}x{} to {width}x{height}: the limit of {} is {}x{}, a live's 4096x2304 in area",
+            chosen.0,
+            chosen.1,
+            encoder.element,
+            encoder.limit.0,
+            encoder.limit.1
+        );
+    }
     let bitrate_kbps = match bitrate_mbps {
         Some(mbps) => mbps.saturating_mul(1000),
         None => record::bitrate::live_auto_kbps(height, fps),
@@ -4155,6 +4187,35 @@ mod tests {
         on(live, Event::ServerStopped { thread: true }, at);
         assert!(live.machine().is_idle());
         left_out
+    }
+
+    #[test]
+    fn a_reduced_live_is_told_once_it_runs_unless_the_panel_started_it() {
+        let settings = screen_settings(None);
+        let mut facts = two_encoders();
+        if let Some(hold) = &mut facts.screen_source.live {
+            (hold.width, hold.height) = (5120, 1440);
+        }
+        let told = |outs: &Outs| {
+            outs.iter().find_map(|out| match out {
+                Out::Tell(Note::ShowNotice(EventNotice::LiveReduced(reduced))) => Some(reduced.size),
+                _ => None,
+            })
+        };
+        for (ask, want) in [
+            (Event::GoAsked(GoFrom::Hotkey), Some((4096, 1152))),
+            (Event::GoAsked(GoFrom::Popover), Some((4096, 1152))),
+            (Event::RetryAsked, Some((4096, 1152))),
+            (Event::GoAsked(GoFrom::Panel), None),
+        ] {
+            let mut live = Live::default();
+            asked_and_built(&mut live, ask, &facts);
+            let outs = on_facts(&mut live, served(), None, &settings, &facts);
+            assert!(live.machine().is_live());
+            assert_eq!(told(&outs), want);
+            let outs = on_facts(&mut live, Event::Tick, None, &settings, &facts);
+            assert_eq!(told(&outs), None, "told once");
+        }
     }
 
     /// The ready screen, with NVENC first in the shared table and AMD's after it.

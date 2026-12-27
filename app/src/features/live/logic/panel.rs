@@ -14,8 +14,10 @@ use crate::features::preview::logic as preview;
 use crate::features::recording::logic::{self as recording, AppTarget, ShownName, VideoChoice};
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::audio::{self, AppChoice, AudioRows, AudioUi, InputChoice, KnownApp, WindowAudio};
-use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
+use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi, Reduced};
+use crate::panels::source;
 use crate::panels::{self, DeviceRow, Panel as PanelKind};
+use crate::services::screens::Consumer;
 
 type Outs = Vec<Out<Command, Edit>>;
 
@@ -149,7 +151,12 @@ impl Panel {
             self.quality = None;
             return Vec::new();
         };
-        let rows = quality_rows(self.quality_source(listed, settings, facts), &settings.live);
+        let source = self.quality_source(listed, settings, facts);
+        let reduced = facts.recording.live_encoder.as_ref().and_then(|encoder| {
+            let chosen = self.output(&source, listed, settings, facts)?;
+            Reduced::of(chosen, encoder, true)
+        });
+        let rows = quality_rows(source, &settings.live, reduced);
         if self.quality.as_ref() == Some(&rows) {
             return Vec::new();
         }
@@ -200,6 +207,42 @@ impl Panel {
             }
             None => QualitySource::None,
         }
+    }
+
+    /// The size the live would make of `source` before the encoder's limit, as Go live does: from
+    /// the mode a device would open in, or the session a recording already opened. None while the
+    /// source's size is not known.
+    fn output(
+        &self,
+        source: &QualitySource,
+        listed: &Listed,
+        settings: &Settings,
+        facts: &Facts,
+    ) -> Option<(u32, u32)> {
+        let live = &settings.live;
+        let (width, height) = match source {
+            QualitySource::Device { mode, preview, .. } => {
+                let shared = listed.device.as_ref().is_some_and(|opened| !opened.alone);
+                let opens = (!preview && !shared)
+                    .then(|| super::open_mode(&live_device(settings, facts)?.modes, live.resolution, live.fps))
+                    .flatten();
+                let mode = opens.or_else(|| mode.clone())?;
+                (mode.width, mode.height)
+            }
+            QualitySource::Screen { width, height, .. } => {
+                let screens = &listed.screens;
+                recording::video_choice(live, screens, self.window, &listed.windows, listed.portal)
+                    .and_then(|choice| source::shared_size(Consumer::Live, &choice, screens, live.title_bar, facts))
+                    .unwrap_or((*width, *height))
+            }
+            QualitySource::None => return None,
+        };
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let own = recording::screen_video(width, height, 0, record::pipeline::InputMemory::System);
+        let out = recording::narrowed(own, live.resolution, None);
+        Some((out.width, out.height))
     }
 
     /// A screen, a device or the portal's cast chosen: the window picked before is dropped, and
@@ -691,8 +734,8 @@ pub fn whole_fps(mode: &capture::Mode) -> u32 {
 /// its first items give, or a screen or window with its size and rate, Native first; the live's
 /// **Resolution** and **FPS** never above the source, and the **Bitrate** with its "≈ X
 /// Mbps/viewer". Without a source, or while a screen's size or rate is not known, the bitrate
-/// counts 1080p60.
-pub fn quality_rows(source: QualitySource, live: &Live) -> QualityRows {
+/// counts 1080p60. `reduced`: the smaller size the live makes of these choices.
+pub fn quality_rows(source: QualitySource, live: &Live, reduced: Option<Reduced>) -> QualityRows {
     let size = match &source {
         QualitySource::Device { mode: Some(mode), .. } => Some((mode.height, whole_fps(mode))),
         QualitySource::Screen { height, fps, .. } => Some((*height, *fps)),
@@ -715,6 +758,7 @@ pub fn quality_rows(source: QualitySource, live: &Live) -> QualityRows {
         .copied()
         .flatten()
         .unwrap_or(if height > 0 { height } else { 1080 });
+    let out_height = reduced.map_or(out_height, |reduced| reduced.size.1);
     let out_fps = rates
         .get(rate)
         .copied()
@@ -732,6 +776,7 @@ pub fn quality_rows(source: QualitySource, live: &Live) -> QualityRows {
         rate,
         auto: live.bitrate.is_none(),
         kbps,
+        reduced,
         panel: PanelRows::Stream {
             per_viewer: record::bitrate::mbps_per_viewer(kbps),
         },

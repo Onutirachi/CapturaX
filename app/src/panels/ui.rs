@@ -7,7 +7,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 
 use super::DeviceRow;
 use super::audio::{self, AppRow, AudioRows, KnownState, SourceRow};
-use super::quality::QualitySource;
+use super::quality::{QualitySource, Reduced};
 use crate::features::recording::logic::ShownName;
 use crate::ui::{AudioSheetRow, MenuItem, RecordAudioSource, RecordDevice, Texts};
 
@@ -188,6 +188,12 @@ pub fn source_name(source: &QualitySource) -> (SharedString, i32, i32) {
         } => (SharedString::default(), 0, 2),
         QualitySource::None => (SharedString::default(), 0, -1),
     }
+}
+
+/// "Video reduced to 4096 × 1152: H.264 limit" (compatibility FR-030).
+pub fn reduced_text(texts: &Texts, reduced: &Reduced) -> SharedString {
+    let (size, codec) = reduced.texts();
+    texts.invoke_video_reduced(size.into(), codec.into())
 }
 
 /// A screen's or window's first Resolution item: "Native (1080p)", or "Native" while its size is

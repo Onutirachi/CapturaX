@@ -4,6 +4,8 @@
 //! estimate; the Stream panel's "≈ X Mbps/viewer"). Each panel builds its rows
 //! (`recording::logic::panel::quality_rows`, `live::logic::panel::quality_rows`); the types are one.
 
+use record::encoders::{Codec, Encoder};
+
 use crate::features::preview::logic::Item;
 use crate::features::recording::logic::ShownName;
 
@@ -43,6 +45,40 @@ impl QualitySource {
     }
 }
 
+/// A video made smaller than chosen, as its encoder or a live's viewers cannot take the size
+/// (compatibility FR-002, FR-002a): what the panel warns of, the notice tells and the plan makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reduced {
+    /// The size made.
+    pub size: (u32, u32),
+    pub codec: Codec,
+}
+
+impl Reduced {
+    /// What `encoder` makes of `size`; none when it takes it as it is.
+    pub fn of(size: (u32, u32), encoder: &Encoder, live: bool) -> Option<Self> {
+        let fitted = record::fit::fit(size, encoder.limit, live);
+        (fitted != size).then_some(Self {
+            size: fitted,
+            codec: encoder.codec,
+        })
+    }
+
+    /// The final size and the format, as the warning and the notice write them.
+    pub fn texts(&self) -> (String, &'static str) {
+        (format!("{} × {}", self.size.0, self.size.1), codec_name(self.codec))
+    }
+}
+
+/// A format as Codec names it (recording FR-025).
+pub fn codec_name(codec: Codec) -> &'static str {
+    match codec {
+        Codec::H264 => "H.264",
+        Codec::Hevc => "HEVC",
+        Codec::Av1 => "AV1",
+    }
+}
+
 /// The Quality category's rows: the source, Resolution's and FPS's items (None the source's own)
 /// with the chosen ones, the Bitrate, and the panel's own rows.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +92,8 @@ pub struct QualityRows {
     /// on).
     pub auto: bool,
     pub kbps: u32,
+    /// The warning: the size made when the choices need a smaller one.
+    pub reduced: Option<Reduced>,
     pub panel: PanelRows,
 }
 

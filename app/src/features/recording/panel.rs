@@ -120,6 +120,10 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
         source_kind,
         mbps: panels::quality::mbps_text(rows.kbps).into(),
         estimate: format!("{gb_per_hour:.1}").into(),
+        warning: rows
+            .reduced
+            .map(|reduced| panels::ui::reduced_text(&texts, &reduced))
+            .unwrap_or_default(),
         ..RecordQuality::default()
     };
     match &rows.source {
@@ -179,7 +183,7 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
                     vendor => vendor_name(vendor).into(),
                 },
                 tag_kind: "rate".into(),
-                ..plain(codec_name(e.codec).into())
+                ..plain(panels::quality::codec_name(e.codec).into())
             })
             .collect(),
     );
@@ -202,15 +206,6 @@ fn plain(text: slint::SharedString) -> MenuItem {
     MenuItem {
         text,
         ..MenuItem::default()
-    }
-}
-
-/// A format as Codec names it (FR-025).
-fn codec_name(codec: record::encoders::Codec) -> &'static str {
-    match codec {
-        record::encoders::Codec::H264 => "H.264",
-        record::encoders::Codec::Hevc => "HEVC",
-        record::encoders::Codec::Av1 => "AV1",
     }
 }
 

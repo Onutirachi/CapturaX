@@ -169,6 +169,11 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
     stream.set_quality_preview(preview);
     stream.set_quality_resolutions(slint::ModelRc::new(slint::VecModel::from(resolutions)));
     stream.set_quality_resolution(index(rows.resolution));
+    stream.set_quality_warning(
+        rows.reduced
+            .map(|reduced| panels::ui::reduced_text(&texts, &reduced))
+            .unwrap_or_default(),
+    );
     stream.set_quality_rates(slint::ModelRc::new(slint::VecModel::from(rates)));
     stream.set_quality_rate(index(rows.rate));
     stream.set_quality_auto(rows.auto);

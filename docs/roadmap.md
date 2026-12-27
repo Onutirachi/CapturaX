@@ -575,6 +575,8 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   how other players and the system map their volume, and the level the source itself arrives at. Check
   the source first: that day it was a PS5 recording of a game whose own volume had been turned down, so
   the curve may be right and nothing may need to change (maintainer, same day).
+- The toolbar's **Color range** menu goes away; where Color range and **Color standard** (added to that
+  menu by spec Compatibility, #10d) go instead is decided here (maintainer, 2026-12-27).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the

@@ -60,6 +60,13 @@ where there is one (constitution II, IV).
 - Q: A live's largest picture? → A: 4096 px on the longest side and the area of 4096 × 2304, since viewers'
   devices limit the height too (FR-002).
 
+### Session 2026-12-27, with the mockup
+
+- Q: How does the panel warn of a reduced size? → A: An amber card under the row, like the Stream panel's
+  card for a closed port; shown to the maintainer before it is built (FR-002a).
+- Q: Where is **Color standard** in the toolbar? → A: A second group in the **Color range** menu. That menu
+  goes away in the UI review (roadmap #17), which decides its new place (FR-013).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Recording and streaming work on any screen and graphics card (Priority: P1)
@@ -255,7 +262,8 @@ KDE and in the other desktops the plan can run there.
   whatever the encoder, as viewers' devices share these limits.
 - **FR-002a**: The user MUST be told of it: the Record and Stream panels MUST show a warning (FR-030)
   with the final size, under Codec in Record and under Resolution in Stream, for as long as the choice
-  needs the reduction; and a recording or a live started by its key MUST show a notice (FR-030).
+  needs the reduction; and a recording or a live started from anywhere else (its key, a notice's **Try
+  again**, the toolbar's **Go live**) MUST show a notice once it runs (FR-030).
 - **FR-003**: The app MUST consider every hardware encoder the system offers, Intel's low-power ones
   and those of a second graphics card included, each checked as today and tagged with its real maker.
   One whose bitrate cannot be held (FR-007) is left out.

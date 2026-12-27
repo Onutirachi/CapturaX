@@ -857,6 +857,9 @@ msgstr "Em uso no preview"
 msgid "Recording screenshot"
 msgstr "Captura da gravação"
 
+msgid "Video reduced to {}: {} limit"
+msgstr "Vídeo reduzido para {}: limite do {}"
+
 msgid "Not recording"
 msgstr "Não está gravando"
 

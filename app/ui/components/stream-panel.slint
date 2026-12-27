@@ -140,6 +140,8 @@ export global Stream {
     in-out property <bool> quality-auto: true;
     in-out property <string> quality-mbps;
     in-out property <string> quality-per-viewer;
+    // The size made when the choices need a smaller one (compatibility FR-002a); empty: none.
+    in-out property <string> quality-warning;
     callback quality-resolution-picked(int);
     callback quality-fps-picked(int);
     callback quality-auto-toggled(bool);

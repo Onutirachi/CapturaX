@@ -38,7 +38,7 @@ use crate::features::screen_source::logic::Change as ScreenChange;
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::DeviceRow;
 use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
-use crate::panels::quality::{QualityRows, QualityUi};
+use crate::panels::quality::{QualityRows, QualityUi, Reduced};
 use crate::panels::running::{StatsAsk, StatsWake};
 use crate::panels::source::{self, Found, NoToken, Prepared};
 use crate::services::screens::Consumer;
@@ -130,19 +130,22 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
     let source = facts.source.ok_or(Refusal::NoSource)?;
     let settings = facts.settings;
     let encoder = encoder(settings.codec, facts.encoders).ok_or(Refusal::NoEncoder)?;
+    let chosen = (source.width, source.height);
+    let (width, height) = Reduced::of(chosen, &encoder, false).map_or(chosen, |reduced| reduced.size);
     let bitrate_kbps = match settings.bitrate {
         Some(mbps) => mbps * 1000,
-        None => record::bitrate::auto_bitrate_kbps(encoder.codec, source.height, source.fps),
+        None => record::bitrate::auto_bitrate_kbps(encoder.codec, height, source.fps),
     };
     let name = file_name(facts.now, |name| exists(&facts.folder.join(name)));
     Ok(Plan {
         output: Output::File(facts.folder.join(name)),
         tracks: Tracks::Separate,
         audio_kbps: RECORDING_AUDIO_KBPS,
-        input_size: None,
+        // Scaled down when the encoder does not take the source's size (compatibility FR-002).
+        input_size: ((width, height) != chosen).then_some(chosen),
         live: false,
-        width: source.width,
-        height: source.height,
+        width,
+        height,
         fps: source.fps,
         input_format: source.format,
         input_memory: source.memory,
@@ -152,6 +155,25 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
         encoder,
         bitrate_kbps,
         sources: tracks(settings),
+    })
+}
+
+/// The size `plan` makes, when its encoder does not take the source's.
+fn reduced(plan: &Plan) -> Option<Reduced> {
+    let from = plan.input_size?;
+    log::info!(
+        "recording: reduced from {}x{} to {}x{}: the limit of {} is {}x{}",
+        from.0,
+        from.1,
+        plan.width,
+        plan.height,
+        plan.encoder.element,
+        plan.encoder.limit.0,
+        plan.encoder.limit.1
+    );
+    Some(Reduced {
+        size: (plan.width, plan.height),
+        codec: plan.encoder.codec,
     })
 }
 
@@ -1233,6 +1255,11 @@ pub struct Recording {
     /// The encoder of the last start's passing failure: the next **Try again** leaves it out, once;
     /// Start clears it.
     skip_once: Option<String>,
+    /// The last start came from the key or a notice's **Try again**: the panel's warning was not
+    /// seen, a notice tells of a reduced size.
+    unseen: bool,
+    /// The reduced size to tell once it records.
+    reduced: Option<Reduced>,
     /// The Start under way, waiting for its measures: the source and the settings in effect.
     pending: Option<(Option<SourceVideo>, Box<settings::Recording>)>,
     /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
@@ -1444,6 +1471,7 @@ impl Recording {
         if let Err(refusal) = &plan {
             log::info!("recording: start refused: {refusal:?}");
         }
+        self.reduced = plan.as_ref().ok().and_then(reduced).filter(|_| self.unseen);
         let steps = self.machine.handle(Event::Start(plan), ctx.now);
         self.steps(steps, ctx)
     }
@@ -1474,11 +1502,14 @@ impl Recording {
         self.steps(steps, ctx)
     }
 
-    /// A start asked by the user: only a `retry` keeps the encoder to skip. One that waits for its
-    /// source is left as it is.
-    fn start_asked(&mut self, retry: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
-        if !retry && self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Recording) {
-            self.skip_once = None;
+    /// A start asked by the user: only a `retry` keeps the encoder to skip; `unseen` when not from
+    /// the panel. One that waits for its source is left as it is.
+    fn start_asked(&mut self, retry: bool, unseen: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Recording) {
+            self.unseen = unseen;
+            if !retry {
+                self.skip_once = None;
+            }
         }
         self.start(found, ctx)
     }
@@ -1558,7 +1589,7 @@ impl Recording {
             return vec![Out::Tell(Note::ReleaseSources(Consumer::Recording))];
         }
         if self.machine.is_idle() {
-            return self.start_asked(false, found, ctx);
+            return self.start_asked(false, true, found, ctx);
         }
         self.machine_event(Event::Stop(StopFrom::Hotkey), ctx)
     }
@@ -1656,8 +1687,8 @@ impl Logic for Recording {
         let Input { event, found, tapdrop } = input;
         let found = found.as_deref();
         let mut outs = match event {
-            Event::StartAsked => self.start_asked(false, found, ctx),
-            Event::RetryAsked => self.start_asked(true, found, ctx),
+            Event::StartAsked => self.start_asked(false, false, found, ctx),
+            Event::RetryAsked => self.start_asked(true, true, found, ctx),
             Event::KeyPressed => self.key_pressed(found, ctx),
             Event::HeldDevice(change) => self.held_device(change, ctx),
             Event::HeldScreen(change) => self.held_screen(change, found, ctx),
@@ -1766,6 +1797,11 @@ impl Logic for Recording {
                 self.steps(steps, ctx)
             }
         };
+        if self.machine.is_recording()
+            && let Some(reduced) = self.reduced.take()
+        {
+            outs.push(Out::Tell(Note::ShowNotice(EventNotice::RecordingReduced(reduced))));
+        }
         self.status_at = self.next_status(ctx.now);
         // "Starting…" follows the machine and the source's wait, as each event leaves them.
         let starting = source::waiting(ctx.facts, Consumer::Recording) || self.machine.is_starting();
@@ -1967,6 +2003,36 @@ mod tests {
         assert_eq!(plan.encoder.element, "nvh264enc");
         // Research R5: 1080p60 H.264.
         assert_eq!(plan.bitrate_kbps, 12_000);
+    }
+
+    #[test]
+    fn a_wide_screen_is_reduced_for_the_codec_that_does_not_take_it() {
+        let folder = folder_path();
+        let table = [
+            entry(Codec::H264, "nvh264enc", Vendor::Nvidia),
+            entry(Codec::Hevc, "nvh265enc", Vendor::Nvidia),
+        ];
+        let made = |width, height, codec| {
+            let settings = settings::Recording {
+                codec,
+                ..settings::Recording::default()
+            };
+            let mut facts = facts(&settings, &folder, &table);
+            facts.source = Some(screen_video(width, height, 60, InputMemory::D3d12));
+            let plan = plan(&facts, |_| false).unwrap();
+            ((plan.width, plan.height), plan.input_size, plan.bitrate_kbps)
+        };
+        // The bitrate is the size made's: 1152 lines, not 2160.
+        assert_eq!(
+            made(5120, 1440, RecordCodec::H264),
+            ((4096, 1152), Some((5120, 1440)), 20_000)
+        );
+        assert_eq!(
+            made(7680, 2160, RecordCodec::H264),
+            ((4096, 1152), Some((7680, 2160)), 20_000)
+        );
+        assert_eq!(made(7680, 2160, RecordCodec::Hevc), ((7680, 2160), None, 24_500));
+        assert_eq!(made(3840, 2160, RecordCodec::H264), ((3840, 2160), None, 35_000));
     }
 
     #[test]
@@ -3342,6 +3408,54 @@ mod tests {
         assert!(said(&outs).contains(&"not-started") && !said(&outs).contains(&"build"));
         assert!(recording.machine().is_idle());
         element
+    }
+
+    /// The reduced size `outs` tell.
+    fn told_reduced(outs: &Outs) -> Option<Reduced> {
+        outs.iter().find_map(|out| match out {
+            Out::Tell(Note::ShowNotice(EventNotice::RecordingReduced(reduced))) => Some(*reduced),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_reduced_recording_is_told_once_it_records_unless_the_panel_started_it() {
+        let at = Instant::now();
+        let mut wide = screen("Wide", 0, 0);
+        (wide.width, wide.height) = (5120, 1440);
+        let settings = screen_settings(&wide);
+        let mut held = screen_held(&wide, crate::features::screen_source::logic::Stage::Ready);
+        if let Some(hold) = &mut held.screen_source.recording {
+            (hold.width, hold.height) = (5120, 1440);
+        }
+        let found = Found {
+            screens: vec![wide],
+            ..Found::default()
+        };
+        let want = Reduced {
+            size: (4096, 1152),
+            codec: Codec::H264,
+        };
+        for (ask, told) in [
+            (Event::KeyPressed, Some(want)),
+            (Event::RetryAsked, Some(want)),
+            (Event::StartAsked, None),
+        ] {
+            let mut recording = Recording::default();
+            on(&mut recording, Event::Encoders(table()), at);
+            // The screen opens first: the start comes back by another event.
+            on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());
+            let ready = Event::HeldScreen(ScreenChange::Ready);
+            on_found(&mut recording, ready, Some(&found), &settings, &held);
+            let outs = on(&mut recording, Event::Measured(measures(&[])), at);
+            assert_eq!(told_reduced(&outs), None, "not recording yet");
+            let outs = on(&mut recording, recorder(RecordEvent::Started), at);
+            assert_eq!(told_reduced(&outs), told);
+            assert_eq!(
+                told_reduced(&on(&mut recording, recorder(RecordEvent::Size(1)), at)),
+                None
+            );
+        }
     }
 
     /// NVENC, AMD's and the software H.264.
