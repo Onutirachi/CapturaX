@@ -6,7 +6,7 @@
 
 Phases 1 to 6 are done (T001 to T031; T014 was dropped): a lost video device and, on Windows, a reset
 audio device come back by themselves. Phase 7 (encoders) is done (T032 to T034) and
-so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Phase 12, the Windows half, has started: T052 and T053 are done. Tests now: Windows 1657 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
+so are Phase 8 (T035, T036) and Phase 9 (the live's server) with T037 to T041. Phase 10 is done (T042 to T048): every fix is in. Phase 11, the Linux half of the final checks, is done (T049 to T051). Phase 12, the Windows half, has started: T052 to T054 are done. Tests now: Windows 1657 passed, Linux 1633, none failed; fmt, clippy (both systems) and the Windows release build are clean.
 
 ## Baseline (T001, code of `566cb89`)
 
@@ -15,9 +15,10 @@ The number passed never drops.
 
 ## Done in the last session
 
-- T053: on Windows the preview, the sound and the live are within 1 ms of `main`:
-  [measurements.md](measurements.md), "Windows half". The app's own live runs could not decide 1 ms, so the live
-  was measured with the recorder and server alone. No code changed.
+- T054: the agent's rows of quickstart part 4 passed on Windows (1 to 3, 5, 13, 14):
+  [measurements.md](measurements.md), "By hand, Windows". No code changed.
+- After a rate change the sound comes back with a 2 ms hole in its first 10 ms. Another program has it on the
+  same output, so it is not the app's and nothing compensates for it.
 
 Before that: [handoff-history.md](handoff-history.md).
 
@@ -61,10 +62,10 @@ Not proven yet: modern standby, which no PC here has (plan step 10); reports abo
 
 ## Next step
 
-Phase 12, on Windows: T054 (quickstart part 4, the agent's rows 1 to 3, 5, 13 and 14), then T055 (the
-maintainer's rows). Both are in the foreground: tell the maintainer before, and wait for the go. T054 also
-covers the audio choice's **Reconnecting** in both languages and themes, which only Windows shows. The Linux
-PC is no longer needed, and was left clean.
+T055 (quickstart part 4 on Windows, the maintainer's rows): 4 (10 min exclusive under load, listening), 6 (sleep
+and wake), 7 (the C920 unplugged and back, 3 times) and 8 (4K60 recording with a game). Tell the maintainer before
+and wait for the go. With row 4, have them also listen to a rate change (`scratch/t054/resets.py rate`): the 2 ms
+hole was only measured. The Linux PC is no longer needed, and was left clean.
 
 The card can come back from the PC's sleep with no picture (T053): check it first with `gst-launch-1.0`. The
 maintainer has `Reiniciar placa ezcap.bat` on the desktop, which restarts its controller (not run yet as a
@@ -77,5 +78,6 @@ Local scripts, in `scratch/` (not in git): `r-check.sh` (quickstart part 1 on Wi
 side by side), `r-linux.sh <log>` (sends the branch's commits, tests and clippy on the Linux PC),
 `r-load.sh` (the runs under load), `t047-app.sh` (the app through a pause and two sleeps on the Linux
 PC, about 70 s), `t050/` (part 3: the camera with the time in each frame, the viewer and the analysis;
-the Windows version is `t053/`), `t051/` (part 4: `go.sh <script>` runs one on the Linux PC). Run the first two together, in the background: the release build
+the Windows version is `t053/`), `t054/` (part 4 on Windows; `lib.py` drives the app),
+`t051/` (part 4 on Linux: `go.sh <script>` runs one on the Linux PC). Run the first two together, in the background: the release build
 is the long part (about 2.5 min).

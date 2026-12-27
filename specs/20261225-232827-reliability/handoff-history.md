@@ -2,6 +2,12 @@
 
 Finished sessions, newest first. The current state is in [handoff.md](handoff.md).
 
+- T053: on Windows the preview, the sound and the live are within 1 ms of `main`:
+  [measurements.md](measurements.md), "Windows half". The app's own live runs could not decide 1 ms, so the live
+  was measured with the recorder and server alone. No code changed.
+
+Before that:
+
 - T052: on Windows the four tests of FR-026 passed 50 of 50 under load on the finished code, and all four
   fail with the sound moved 50 ms: [measurements.md](measurements.md). No code changed.
 

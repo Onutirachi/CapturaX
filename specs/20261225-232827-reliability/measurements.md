@@ -139,3 +139,32 @@ CachyOS, KDE Wayland, the release build of `2cde289` (only documents changed sin
 - A second start stays open until its message "already open" is closed: the app shell's contract, unchanged.
 
 Scripts and screenshots: `scratch/t051/` (`go.sh <script>` runs one there), not in git.
+
+## By hand, Windows, the agent's rows (T054, quickstart step 4, 2026-12-26)
+
+The release build of `2115ee0` (only documents changed since), the capture card at 1920x1080@60 with a game on
+the PS5, sound on `Voicemeeter VAIO3 Input` (exclusive, 2 ms), recorded from B3.
+
+| Row | Check | Result |
+|---|---|---|
+| 1 | the output's rate changed 5 times, in each of two runs | sound back by itself 10 of 10, 2.0 s after the change (Windows takes 1 s of it to change the rate); **Reconnecting** meanwhile |
+| 2 | Voicemeeter's engine restarted 5 times, and twice more | sound back by itself every time, after 1.0 to 1.2 s of silence; Windows reports no loss, so the app shows no state |
+| 3 | another program takes the output alone, then frees it | chosen output: plays on the default one, as before. Default output: **Device in use** 1.1 s later; **Try again** plays at once after it is freed |
+| 5 | tray menu open for 30.0 s, preview and 60 fps recording | nothing reopened, slowest window answer 1 ms; file of 34.1 s with every video step 16.7 ms and sound step 21.3 ms: no gap |
+| 13 | the audio's **Reconnecting**, tag and card, Portuguese with the dark theme and English with the light one | as FR-025's table |
+| 14 | audio states | missing input: Disconnected; missing output: plays on the default, with its notice (ids that do not exist, in the settings; nothing was unplugged) |
+| | tray | close hides, a second start shows the window and exits with 0, the menu follows the recording, **Quit** exits with code 0 |
+| | encoders | NVENC H.264, HEVC and AV1, and Software H.264: 5 s files at 60 fps with no gap, no warning |
+| | viewer page | wrong password refused, right one plays in 0.3 s, "Transmissão encerrada" at the end |
+| | tab handover | the second tab plays with no password, the first says "Aberta em outra aba", **Assistir aqui** takes it back |
+
+- **A 2 ms hole after row 1's return, from outside the app.** In the 4 recordings of the 5 whose start could
+  be read, B3 has 2.0 ms of pure silence 4 to 9 ms after the sound returns, at a low level (0.001 to 0.003).
+  GStreamer's `wasapisink` alone, exclusive on the same output, has the same hole in 3 of 3 starts, so nothing
+  compensates for it. The app's own first start did not show it (3 of 3, `main` and branch); not explained,
+  perhaps as it falls while the start is still silent. Not listened to.
+- Row 2's recordings have an 8 ms hole every 30 ms after the restart in 6 of the 7. It is the recorder: one opened
+  after the restart, side by side with it, has none (2 of 2).
+- The preview's **Reconnecting** was not forced on Windows: seen on Linux (T051), and the same interface code.
+
+Scripts, logs and pictures: `scratch/t054/`, not in git.
