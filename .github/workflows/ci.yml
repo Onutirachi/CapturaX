@@ -15,6 +15,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   GST_VERSION: "1.28.8"
+  # Of the Windows installer: the `.sha256sum` file beside it. Changes with the version.
+  GST_SHA256: e4c41ee6ee9c6c32a45d198463ec08d79bac3bd5fa58adc93d13fe4a08abc9d9
 
 jobs:
   checks:
@@ -97,8 +99,17 @@ jobs:
         run: |
           $name = "gstreamer-1.0-msvc-x86_64-$env:GST_VERSION.exe"
           $url = "https://gstreamer.freedesktop.org/data/pkg/windows/$env:GST_VERSION/msvc/$name"
-          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\$name"
-          $p = Start-Process "$env:RUNNER_TEMP\$name" -Wait -PassThru `
+          $file = "$env:RUNNER_TEMP\$name"
+          # The server sometimes cuts this 540 MB download, or refuses for minutes: each try goes on
+          # from what came, after a longer wait.
+          foreach ($try in 1..12) {
+            curl.exe --fail --location --silent --show-error --continue-at - --output $file $url
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Host "Download cut (curl $LASTEXITCODE), try $try"
+            Start-Sleep -Seconds (10 * $try)
+          }
+          if ((Get-FileHash $file).Hash -ne $env:GST_SHA256) { throw "GStreamer installer incomplete or changed" }
+          $p = Start-Process $file -Wait -PassThru `
             -ArgumentList '/VERYSILENT', '/NORESTART', '/ALLUSERS', '/TYPE=devel'
           if ($p.ExitCode -ne 0) { throw "GStreamer installer exited with $($p.ExitCode)" }
       # Saved at once, so that a failed test does not lose it; from main only, whose caches every
