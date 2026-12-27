@@ -39,7 +39,7 @@ Never stage `scratch/`.
   context; caller in `app/src/services/screens.rs`. T004 then passes 50 of 50, 8 at once. If the system memory path
   still gives a black first frame, follow it to its cause: the fallbacks of T018 may use it
   Results: [measurements.md](measurements.md)
-- [ ] T006 [US1] **Foreground**, Windows: a script in `scratch/` makes 50 short recordings of a screen with the
+- [x] T006 [US1] **Foreground**, Windows: a script in `scratch/` makes 50 short recordings of a screen with the
   processors loaded and reads each first frame, with T002's build and with T005's (quickstart §3, 1 and 2); both
   counts in `specs/20261227-105904-compatibility/measurements.md`
 

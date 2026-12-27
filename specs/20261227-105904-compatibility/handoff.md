@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T005 are done. T006 waits for the maintainer's go (it captures the screen).
+Implementation approved and started: T001 to T006 are done (phase 2 complete).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -24,6 +24,7 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 - T004, T005: `open_fed` prepares the capture on the session's worker and gives its Direct3D 11 context to the pipeline
   before it plays (`FedSource`, `GpuDevice`). 0 of 50 before, 50 of 50 after; the test had a race of its own, fixed:
   [measurements.md](measurements.md).
+- T006: 100 real recordings on a loaded PC. First frame black in 2 of 50 on `main`, 0 of 50 with T005.
 
 ## Decisions
 
@@ -42,6 +43,6 @@ From T003's mockup; T013 and T030 wait for the answers:
 
 ## Next step
 
-T006, foreground: ask first, then write its script in `scratch/` (50 short recordings of a screen with the processors
-loaded, with each of the two Windows binaries above). If the maintainer cannot be interrupted, T007 to T010 need no
-one. Test builds of one crate: `--target-dir target/k`, load runs: `scratch/k-load.sh`, Linux: `scratch/k-linux.sh`.
+T007 (`Encoder.element` owns its name), then T008 to T010; none needs the maintainer. T013 and T030 wait for the open
+questions. Test builds of one crate: `--target-dir target/k`, load runs: `scratch/k-load.sh`, Linux:
+`scratch/k-linux.sh`; real recordings under load: `scratch/t006/run.py`.
