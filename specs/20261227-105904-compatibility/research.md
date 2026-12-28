@@ -243,6 +243,9 @@ only for a change of matrix: YUY2 and BGRx took 7 and 10 ms on one.
 - **Auto range**: no project found with repeated evidence (FFmpeg's `colordetect` uses the same 0.1 %). Ours:
   0.1 % under 16 in **3 samplings in a row** (1.5 s) makes it Full; a new mode, or a signal that comes back,
   starts again.
+- **As built (T031)**: the first sampling is at the first frame, so Full comes 1 s after it at the earliest. A signal
+  that comes back needed no code: **No signal** ends the session, and the new one has a detector of its own. A choice by
+  hand in between also starts the count again.
 
 ## R9. Sound (FR-023 to FR-027)
 

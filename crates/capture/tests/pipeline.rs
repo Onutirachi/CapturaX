@@ -2,7 +2,7 @@
 //! with their planes and times, and events arrive in order. Skipped with a message when
 //! GStreamer cannot start.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -396,6 +396,19 @@ fn card(
     declared: Option<&str>,
     color: ColorChoice,
 ) -> (Session, mpsc::Receiver<Seen>) {
+    let picture = gst::Buffer::from_slice(picture);
+    card_sending(format, declared, color, move |source| {
+        let _ = source.push_buffer(picture.copy());
+    })
+}
+
+/// [`card`], with `send` called for each frame.
+fn card_sending(
+    format: Format,
+    declared: Option<&str>,
+    color: ColorChoice,
+    send: impl Fn(&gst_app::AppSrc) + Send + Sync + 'static,
+) -> (Session, mpsc::Receiver<Seen>) {
     let mode = Mode {
         width: BARS_SIZE.0 as u32,
         height: BARS_SIZE.1 as u32,
@@ -407,7 +420,6 @@ fn card(
     if let Some(declared) = declared {
         caps.make_mut().set("colorimetry", declared);
     }
-    let picture = gst::Buffer::from_slice(picture);
     let source = gst_app::AppSrc::builder()
         .caps(&caps)
         .is_live(true)
@@ -417,7 +429,7 @@ fn card(
             gst_app::AppSrcCallbacks::builder()
                 .need_data(move |source, _| {
                     std::thread::sleep(Duration::from_millis(33));
-                    let _ = source.push_buffer(picture.copy());
+                    send(source);
                 })
                 .build(),
         )
@@ -555,4 +567,39 @@ fn a_standard_leaves_an_rgb_card_alone() {
         assert!(right(off_by(&frame)), "{standard:?}: {:?}", off_by(&frame));
         session.close();
     }
+}
+
+/// Compatibility FR-014: Auto leaves a wrong declared range only after three samplings in a row,
+/// half a second apart, and judges again when the signal changes while it plays.
+#[test]
+fn auto_changes_the_range_on_repeated_evidence_and_judges_a_new_signal_again() {
+    if !gstreamer_available() {
+        return;
+    }
+    let full = gst::Buffer::from_slice(nv12_bars(Matrix::Bt709, Range::Full));
+    let limited = gst::Buffer::from_slice(nv12_bars(Matrix::Bt601, Range::Limited));
+    let changed = Arc::new(AtomicBool::new(false));
+    let change = changed.clone();
+    let (session, rx) = card_sending(Format::Nv12, Some("bt709"), ColorChoice::default(), move |source| {
+        if !change.load(Ordering::SeqCst) {
+            let _ = source.push_buffer(full.copy());
+            return;
+        }
+        let mut caps = source.caps().expect("the card has caps");
+        caps.make_mut().set("colorimetry", "bt601");
+        source.set_caps(Some(&caps));
+        let _ = source.push_buffer(limited.copy());
+    });
+    let (first, _) = frame_where(&rx, |_| true);
+    assert_eq!(first.range, Range::Limited, "the declared range first");
+    let (frame, events) = frame_where(&rx, |frame| frame.range == Range::Full);
+    assert!(events.contains(&SessionEvent::Range(Range::Full)), "{events:?}");
+    let after = frame.ready.duration_since(first.captured);
+    assert!(after >= Duration::from_secs(1), "Full after {after:?}");
+
+    changed.store(true, Ordering::SeqCst);
+    let (frame, events) = frame_where(&rx, |frame| frame.matrix == Matrix::Bt601);
+    assert_eq!(frame.range, Range::Limited, "judged again: {events:?}");
+    assert!(events.contains(&SessionEvent::Range(Range::Limited)), "{events:?}");
+    session.close();
 }

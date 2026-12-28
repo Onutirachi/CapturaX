@@ -167,7 +167,7 @@ Never stage `scratch/`.
   `app/ui/components/record-panel.slint`, `app/src/features/preview/{logic,ui}.rs`, `app/src/features/recording/logic/panel.rs` and
   `app/src/panels/source.rs`. **Auto**, **BT.601**, **BT.709**; one value shown in both places, independent of the range, saved,
   applied at once, locked wherever Color range is
-- [ ] T031 [US2] Range detector in `crates/capture/src/analysis.rs` and `session.rs`: `streak` 0 to 3; Full at 3 samplings in a
+- [x] T031 [US2] Range detector in `crates/capture/src/analysis.rs` and `session.rs`: `streak` 0 to 3; Full at 3 samplings in a
   row with 0.1 % under 16; one without evidence sets it to 0; a new device or mode, or frames back after **No signal**, sets it to
   0 and the range to the declared one. Tests: stray dark pixels, a real full range, a signal that changes
 

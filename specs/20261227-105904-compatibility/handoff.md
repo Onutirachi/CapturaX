@@ -4,14 +4,14 @@
 
 ## State
 
-Implementation approved and started: T001 to T030 are done.
+Implementation approved and started: T001 to T031 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
-After T030: Windows 1734, Linux 1699.
+After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -22,10 +22,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T030: **Color standard** is the second group of the toolbar's Color range menu and a row under Color range in Record. The hub,
-the preview and the holds carry `ColorChoice` (range and standard); `range_only` is gone. The range stays separate for the
-preview and Record, the standard is the device's one value. The toolbar and Record were looked at in images drawn off screen
-(both toolbar widths, dark theme, Portuguese), not yet in the running app. Every finished task in
+T031: Color range's **Auto** becomes Full after 3 samplings in a row with evidence (1 s at the earliest), not after one, and
+judges again on a new mode or signal (`RangeDetector` in `crates/capture/src/analysis.rs`; `session.rs` needed no change).
+US2 is complete except its final checks. Every finished task in
 [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -74,10 +73,13 @@ None.
 
 ## Next step
 
-T031: the steadier range detector (FR-014), in `crates/capture/src/analysis.rs` and `session.rs`.
+T032: the new resampler (FR-024, research R9), in `crates/audio/src/resample.rs`; it replaces `interpolate` in `bridge.rs`,
+`follower.rs` and `sound.rs`.
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.
+T030 was looked at only in images drawn off screen, before that lock. In the same session, T031 with the card in Auto: the
+range becomes Full about 1 s after the picture comes, with one change of the picture's contrast and no more.
 Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
 the build; not again in 13 runs. One of the two had not been changed. Cause not known.
 The preview's latency with the 4 threads (SC-003) is not measured yet: quickstart §2, with the final checks.
@@ -85,6 +87,6 @@ The build folders in `target/` were deleted on 2026-12-28 (disk full); the app's
 Disk D: is a hard disk that nearly stops after much writing (5 MB/s, a build held for 15 minutes on 2026-12-28): build on the SSD
 with `CARGO_TARGET_DIR=E:/capturax-target` (11 GB, already built; delete it when the spec is merged).
 Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
-Checks: `scratch/k-check3.sh <name>` (Windows, whole, clippy on E: too), `scratch/k-linux.sh <log>` (Linux, committed code only); one
+Checks: `scratch/k-check3.sh <name>` (Windows, whole, clippy on E: too), `scratch/k-linux.sh <log>` (Linux, committed code only); both can run side by side; one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

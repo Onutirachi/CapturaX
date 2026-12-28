@@ -52,3 +52,4 @@ Finished sessions, moved from [handoff.md](handoff.md).
   Whole checks: Windows 1730, Linux 1695.
 - T030: the control in the toolbar and Record; `ColorChoice` through the hub; Record's row locked while the live holds the
   device. Looked at off screen, before that lock. Whole checks: Windows 1734, Linux 1699.
+- T031: `streak` in `RangeDetector`; research R8, "As built (T031)". Whole checks: Windows 1737, Linux 1702.
