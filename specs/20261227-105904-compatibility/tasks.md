@@ -155,7 +155,7 @@ Never stage `scratch/`.
 - [x] T026 [US2] **Gate**: test in `crates/record/tests/pipeline.rs` that new color caps on the running `appsrc` change the
   picture from the next frame on and do not restart the encoder (research R8, not proven). If it fails, the change waits
   for the next recording or live, and FR-013 is updated before T029
-- [ ] T027 [US2] `color_standard` per device in `crates/settings/src/model.rs`: values `auto`, `bt601`, `bt709`; default `auto`; "an
+- [x] T027 [US2] `color_standard` per device in `crates/settings/src/model.rs`: values `auto`, `bt601`, `bt709`; default `auto`; "an
   unknown value reads as it"; a file without it is valid
 - [ ] T028 [US2] The session's color choice carries range and standard (`crates/capture/src/session.rs`); the standard replaces
   the declared matrix in `matrix_for` (`crates/capture/src/frame.rs`), before any consumer reads it. Color bar tests with each

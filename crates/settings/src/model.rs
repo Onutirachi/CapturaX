@@ -713,6 +713,9 @@ pub struct DeviceChoices {
     /// empty when none was chosen. An unknown value is kept and opens the default mode (rule 2).
     pub mode: String,
     pub color_range: ColorRange,
+    /// The color standard, one value for the preview and Record: it describes the device
+    /// (compatibility FR-013).
+    pub color_standard: ColorStandard,
     /// The audio choice as text (`"auto"`, `"none"` or an input endpoint id), read by the audio
     /// crate (`AudioChoice::parse`). A missing or empty value is `"auto"` (preview audio rule 1).
     pub audio: String,
@@ -729,6 +732,7 @@ impl Default for DeviceChoices {
             name: String::new(),
             mode: String::new(),
             color_range: ColorRange::default(),
+            color_standard: ColorStandard::default(),
             audio: "auto".into(),
             record_mode: String::new(),
             record_range: ColorRange::default(),
@@ -742,6 +746,15 @@ pub enum ColorRange {
     Auto,
     Full,
     Limited,
+}
+
+/// The matrix a device's colors are read with; Auto follows what the device declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorStandard {
+    #[default]
+    Auto,
+    Bt601,
+    Bt709,
 }
 
 /// Text values of the enums, both ways.
@@ -780,6 +793,7 @@ text_values!(ModeDisplay {
 });
 text_values!(RecordingDisplay { Time = "time", Size = "size", TimeSize = "time+size", Rec = "rec" });
 text_values!(ColorRange { Auto = "auto", Full = "full", Limited = "limited" });
+text_values!(ColorStandard { Auto = "auto", Bt601 = "bt601", Bt709 = "bt709" });
 text_values!(RecordCategory { Source = "source", Audio = "audio", Quality = "quality" });
 text_values!(RecordSource { Device = "device", Screen = "screen" });
 text_values!(RecordCodec { H264 = "h264", Hevc = "hevc", Av1 = "av1" });
@@ -1067,6 +1081,10 @@ impl Settings {
             let mode = (!choices.mode.is_empty()).then(|| Value::String(choices.mode.clone()));
             set_or_remove(&mut entry, "mode", mode);
             entry.insert("color_range".into(), Value::String(choices.color_range.as_str().into()));
+            entry.insert(
+                "color_standard".into(),
+                Value::String(choices.color_standard.as_str().into()),
+            );
             entry.insert("audio".into(), Value::String(choices.audio.clone()));
             let record_mode = (!choices.record_mode.is_empty()).then(|| Value::String(choices.record_mode.clone()));
             set_or_remove(&mut entry, "record_mode", record_mode);
@@ -1468,6 +1486,7 @@ fn read_devices(devices: Option<&Table>) -> Vec<(String, DeviceChoices)> {
                     name: text("name").unwrap_or_default().to_string(),
                     mode: text("mode").unwrap_or_default().to_string(),
                     color_range: ColorRange::parse(text("color_range")),
+                    color_standard: ColorStandard::parse(text("color_standard")),
                     audio: text("audio")
                         .filter(|text| !text.is_empty())
                         .map_or_else(|| DeviceChoices::default().audio, str::to_string),
@@ -2879,6 +2898,32 @@ recording_screenshot = \"Ctrl+Shift+F8\"",
             ("anything at all", "not checked")
         );
         assert_eq!(recording("screen = 5").screen, "");
+    }
+
+    #[test]
+    fn device_color_standard() {
+        let stored = |line: &str| {
+            let s = read(&format!("[devices.'{C920}']\ncolor_range = \"full\"\n{line}"));
+            let device = s.device(C920).unwrap();
+            assert_eq!(device.color_range, ColorRange::Full);
+            device.color_standard
+        };
+        assert_eq!(stored("color_standard = \"auto\""), ColorStandard::Auto);
+        assert_eq!(stored("color_standard = \"bt601\""), ColorStandard::Bt601);
+        assert_eq!(stored("color_standard = \"bt709\""), ColorStandard::Bt709);
+        // Missing (a file of an earlier version), unknown or not a text: Auto.
+        for line in ["", "color_standard = \"bt2020\"", "color_standard = 709"] {
+            assert_eq!(stored(line), ColorStandard::Auto, "{line}");
+        }
+
+        let mut s = Settings::default();
+        s.touch_device("other", "Other");
+        s.touch_device(C920, "C920").color_standard = ColorStandard::Bt601;
+        let mut table = Table::new();
+        s.write_into(&mut table);
+        assert_eq!(table["devices"][C920]["color_standard"].as_str(), Some("bt601"));
+        assert_eq!(table["devices"]["other"]["color_standard"].as_str(), Some("auto"));
+        assert_eq!(Settings::read(&table, LANGUAGES), s);
     }
 
     #[test]
