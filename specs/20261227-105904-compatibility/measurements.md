@@ -192,3 +192,35 @@ Linux, GStreamer 1.28.9, no window: `vivid` with one HDMI input at 1280 × 720, 
 - A debug build gives 53 a second at 1920 × 1080: measure with a release build.
 - **Auto max resolution** took that largest size, which cannot be used here. Since then the automatic modes stop at
   4096 × 2160 for a range (FR-012); proven by tests with `vivid`'s own range, not played again.
+
+## Conversions on several threads (T025, FR-015)
+
+Windows PC (32 threads), GStreamer 1.28.8, no window, milliseconds for a 3840 × 2160 frame; the PC in normal use. GStreamer's
+elements by run time (170 frames less 20); the balance's table in its own test, median of 300.
+
+| Conversion | 1 thread | 4 threads | All |
+|---|---|---|---|
+| BGRx to NV12 | 10.4 | 2.8 | 1.5 |
+| YUY2 to NV12 | 7.0 | 2.1 | 0.9 |
+| I420 to NV12 | 1.4 | 0.5 | 0.3 |
+| P010 to NV12 | 5.7 | 1.6 | 0.9 |
+| BGR to NV12 | 12.2 | 3.4 | 0.6 |
+| NV12, BT.601 to BT.709 | 6.3 | 1.6 | 0.7 |
+| NV12 to 1920 × 1080 (`videoscale`) | 0.7 | 0.2 | 0.2 |
+
+Full to limited range, median (the table's 99 % in brackets). "Loaded" is the Linux PC (8 threads) with 8 endless loops:
+
+| Format | Windows: `videobalance` | Table | Linux: `videobalance` | Table | Loaded: `videobalance` | Table |
+|---|---|---|---|---|---|---|
+| NV12 | about 6 | 0.34 (0.60) | 5.7 | 1.6 (2.3) | 10.0 | 8.0 (11.2) |
+| I420 | about 5 | 0.35 (0.58) | 5.7 | 1.6 (1.8) | 10.3 | 8.0 (12.0) |
+| YUY2 | about 10 | 0.48 (0.79) | 8.0 | 2.2 (2.4) | 15.2 | 8.3 (13.3) |
+| UYVY | about 6.5 | 0.48 (0.87) | 8.0 | 2.1 (2.3) | 15.5 | 8.2 (13.0) |
+
+- `videobalance` is over the 4 ms limit in every format, so the table took its place (`crates/record/src/balance.rs`). The
+  bytes are the same as its own in the four formats, checked by a test against the element.
+- `videobalance` on Windows is by the run time of 300 frames, the program's start included; on Linux it is not.
+- On a loaded PC the wait for the last thread is most of the time: with one wait per plane, NV12 took 11.6 ms and I420
+  14.5, worse than `videobalance`. All planes in one wait: the table above.
+- Not optimized, the table took over 100 ms a frame, and 6 real-time tests of the recorder failed: the crate is now
+  optimized in debug builds too (`Cargo.toml`).

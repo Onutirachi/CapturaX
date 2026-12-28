@@ -218,6 +218,11 @@ too, common or not. A range's step counts from 0 in GStreamer (multiples), not f
 for the recording, has none. **Decision**: up to 4 threads for the preview's conversion and 0 (all) for the
 portal's. The balance is measured at 2160p60; over 4 ms a frame, a table applied on several threads takes its place.
 
+**As built (T025)**: the balance took 5 to 10 ms, so the table is in, in `rayon` tasks of 64 rows on up to 8 threads, all planes in one wait. GStreamer
+splits its own conversions by rows too (`GstParallelizedTaskRunner`), but its Rust bindings do not offer that runner;
+`rayon` was already compiled for Slint. The recording's and live's `videoconvert` takes all threads for every input, not
+only for a change of matrix: YUY2 and BGRx took 7 and 10 ms on one.
+
 ## R8. Color (FR-013, FR-014)
 
 - With nothing declared, UVC 1.5 (3.9.2.6) says BT.601. OBS on Windows offers Default, 601 and 709 per device.

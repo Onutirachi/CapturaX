@@ -143,7 +143,7 @@ Never stage `scratch/`.
 - [x] T024 [P] [US2] `modes_from_caps` in `crates/capture/src/mode.rs` expands a size range: research R7's fixed list inside the
   range and on its step, plus the largest; tests with a stepped range, one with no listed size inside, and today's
   lists unchanged. Then `vivid` with HDMI inputs on the Linux PC: sizes listed, picture (quickstart §3, 8)
-- [ ] T025 [P] [US2] Threads (FR-015): up to 4 for the preview's conversion in `crates/capture/src/session.rs`, 0 (all) for the
+- [x] T025 [P] [US2] Threads (FR-015): up to 4 for the preview's conversion in `crates/capture/src/session.rs`, 0 (all) for the
   portal's in `crates/capture/src/screen.rs`. Measure `videobalance` at 2160p60 in `crates/record/src/pipeline.rs`: over 4 ms a
   frame, a table applied on several threads takes its place, with the same output bytes. Numbers in `measurements.md`
 

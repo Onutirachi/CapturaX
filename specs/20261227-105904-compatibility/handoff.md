@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T024 are done.
+Implementation approved and started: T001 to T025 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685.
+numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -20,8 +20,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T023 checked on Linux; T024: the common sizes of a device that reports a range (`sizes` in `crates/capture/src/mode.rs`), seen with
-`vivid` on the Linux PC (unloaded after). Results in `measurements.md`, last section; every finished task in
+T025: the processor's conversions on several threads (preview 4, the others all), and a table on several threads in place of
+`videobalance` (`crates/record/src/balance.rs`, same bytes, 0.3 to 0.5 ms for 5 to 10). `capturax-record` is now optimized in debug
+builds. The D3D12 recording tests run on simulated time. Results in `measurements.md`, last section; every finished task in
 [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -55,6 +56,8 @@ T023 checked on Linux; T024: the common sizes of a device that reports a range (
 - Taken by the agent in T024, open to correction: the input's own size, which V4L2 names beside the range, is offered
   too, common or not.
 
+- Taken by the agent in T025, open to correction: `rayon` is a direct dependency now (it was already compiled for Slint).
+
 - Maintainer, 2026-12-28 (FR-012): the automatic modes take no range's largest above 4096 × 2160 (`Mode::manual_only`); it stays
   in the list for a choice by hand. A size the device names has no limit.
 
@@ -64,9 +67,10 @@ None.
 
 ## Next step
 
-T025 (threads).
-`d3d12_frames_are_downloaded_for_a_software_encoder` (`crates/record/tests/pipeline.rs`) runs in real time and lost 2 of 90
-frames once on a loaded PC (alone it passes): move it to simulated time before the pull request.
+T026 (gate: new color caps on the running `appsrc`).
+Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
+the build; not again in 13 runs. One of the two had not been changed. Cause not known.
+The preview's latency with the 4 threads (SC-003) is not measured yet: quickstart §2, with the final checks.
 The build folders in `target/` were deleted on 2026-12-28 (disk full); the app's settings and logs are in `target/kept/`.
 Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
 Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
