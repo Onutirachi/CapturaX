@@ -956,7 +956,7 @@ fn a_full_range_input_is_recorded_in_limited_range_by_nvenc() {
 
 /// Records 3 s of a white bar on black, 1280 × 720 at 30 fps, pushed as NV12 in D3D12 memory in
 /// limited range as a screen session gives (task T036: `d3d12convert` in another pipeline), through
-/// `encoder`; the frames pushed, the video's end in seconds and the first frame's lowest and
+/// `encoder`, on simulated time; the frames pushed, the video's end in seconds and the first frame's lowest and
 /// highest luma. None without the encoder or the D3D12 elements (Windows).
 fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8, u8))> {
     gst::init().unwrap();
@@ -972,18 +972,10 @@ fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8,
         "videotestsrc pattern=bar ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 !          d3d12upload ! d3d12convert add-borders=true ! {}",
         capture::screen::output_caps(1280, 720)
     ));
-    let (sender, events) = mpsc::channel();
-    let sender = Mutex::new(sender);
-    let recorder = Recorder::start(plan, move |event| {
-        let _ = sender.lock().unwrap().send(event);
-    })
-    .unwrap();
+    let (recorder, events) = start_simulated(plan);
     let input = recorder.video();
     for n in 0..90u64 {
         let at = recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / 30);
-        if let Some(wait) = at.checked_duration_since(Instant::now()) {
-            std::thread::sleep(wait);
-        }
         input.push(frames.pull(), at);
     }
     recorder.stop();
