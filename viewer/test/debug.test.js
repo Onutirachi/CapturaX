@@ -1,7 +1,7 @@
 // The delay measurement aid's pure parts (src/debug.ts), on the compiled module.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bestOffset, clockText } from "../dist/debug.js";
+import { bestOffset, clockText, delayText } from "../dist/debug.js";
 
 test("the offset comes from the shortest round trip, at its middle", () => {
   const trips = [
@@ -12,6 +12,11 @@ test("the offset comes from the shortest round trip, at its middle", () => {
   ];
   assert.equal(bestOffset(trips), 4500);
   assert.equal(bestOffset([]), null);
+});
+
+test("the delay's line shows the target, but with the browser's own HLS", () => {
+  assert.equal(delayText(0.312, 0.45, 1), "ahead 0.31 s  target 0.45 s  rate 1.00");
+  assert.equal(delayText(2, null, 1), "ahead 2.00 s  rate 1.00");
 });
 
 test("the clock reads hours to milliseconds", () => {

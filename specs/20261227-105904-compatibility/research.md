@@ -350,6 +350,19 @@ steady network keeps today's actions (120,000 looks compared with the earlier co
 The last row cannot be met: a first long delay after a quiet minute always stops a page 0.3 s behind. From 1.5 s, a
 steady network is back at 0.3 s within 4 minutes.
 
+**As built (T038)**. The browser's `waiting` is a stall only when the playhead has moved 0.05 s from where the load or a seek
+put it, with the page in sight, not paused and not seeking; `playing` ends it. Tried with the page's own player in Chrome
+and Firefox, no window, against a server that delays or leaves out pieces (`scratch/t038n/run.sh`):
+
+- **A slow viewer's skip froze the page for good**, in both, since the direct link: the playhead stops 0.02 to 0.05 s before
+  the hole and neither browser crosses it, while our jump waited for a playhead outside the buffer. Now contract rule 9 (hls.js
+  also jumps holes by itself). The page plays again at its first look after the later piece comes.
+- Firefox may stop up to 0.004 s past the buffer's end: that was taken for outside it, and replayed the last 0.3 s.
+- 0.7 s without data: target 0.3 to 0.8 s, and no stop at the same delay 8 s later. 4 s without data: loaded again, target
+  kept. Steady: 0.3 s throughout.
+
+Safari was not tried.
+
 **Appending**. Queued pieces are joined up to 1 MB; no player was found doing it, and the
 standard allows any split. Chrome holds 150 MB of video, 15 to 80 on small phones; what is kept behind goes from
 10 s to 3 s.

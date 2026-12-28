@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T037 are done.
+Implementation approved and started: T001 to T038 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T037 are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,8 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T037: the delay's rules in `viewer/src/edge.ts` (`stalled`, `resumed`, `reloaded`, `steer`), `viewer/dist` rebuilt. The
-player does not tell stalls yet, so the page behaves as before until T038 (research R11, "As built (T037)").
+T038: the player tells the stalls, so the page's delay now moves with the network; `?debug` shows the target. Found and fixed on the
+way: a slow viewer's skip froze the page for good, also on `main` (research R11, "As built (T038)").
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -83,6 +83,8 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Taken by the agent in T037, open to correction (FR-016 and contract rules 4 and 6 changed; the first ones failed the
   simulation): after a stall the page plays at 0.92 until the target is buffered, or jumps back once where the rate has no
   effect (iOS); the target goes down only when the last 30 s had data to spare for it.
+- Taken by the agent in T038, open to correction (contract rules 8 to 10): a stop that ends in a slow viewer's skip or in a new
+  load does not raise the target; a new load and a skip fill up to a raised target.
 
 ## Open questions
 
@@ -90,8 +92,7 @@ None.
 
 ## Next step
 
-T038: `viewer/src/player.ts` tells `edge.ts` the stalls: `stalled` and `resumed` for a real one only, `reloaded` in place of
-`fresh` for a new load; the target in `debug.ts`. The jump back is a seek of ours, not a stall. Phase 10 of [tasks.md](tasks.md).
+T039: appending in `viewer/src/player.ts` ("Appending" in [viewer-delay](contracts/viewer-delay.md)). Phase 10 of [tasks.md](tasks.md).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.
@@ -105,6 +106,8 @@ The build folders in `target/` were deleted on 2026-12-28 (disk full); the app's
 Disk D: is a hard disk that nearly stops after much writing (5 MB/s, a build held for 15 minutes on 2026-12-28): build on the SSD
 with `CARGO_TARGET_DIR=E:/capturax-target` (11 GB, already built; delete it when the spec is merged).
 Simulation of the delay: `node scratch/t037-sim.mjs`; against the earlier code: `node scratch/t037-old.mjs`.
+The page in Chrome or Firefox with no window and late pieces: `bash scratch/t038n/run.sh <chrome|firefox> <steady|late|gap|short|reload> 22
+<dist> <log>`, both paths absolute (`D:/...`); many at once make Firefox stall at its start.
 Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
 Checks: `scratch/k-check3.sh <name>` (Windows, whole, clippy on E: too), `scratch/k-linux.sh <log>` (Linux, committed code only); both can run side by side; one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`;

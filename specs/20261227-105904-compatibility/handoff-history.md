@@ -68,3 +68,6 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T037: `stalled`, `resumed`, `reloaded` and the moving target in `viewer/src/edge.ts`; research R11, "As built (T037)".
   Simulated only, no real network or browser tried: the player tells no stall before T038. Viewer 88; `capturax-live` run on
   Windows, no other crate changed.
+- T038: `isStall` and `dropped` in `viewer/src/edge.ts`, told by `viewer/src/player.ts`; the page frozen by a slow viewer's skip
+  fixed; research R11, "As built (T038)". Tried in Chrome and Firefox with no window, against a test server, not a real live.
+  Viewer 95; `capturax-live` run on Windows, no other crate changed.

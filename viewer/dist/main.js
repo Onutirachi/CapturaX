@@ -344,7 +344,7 @@ async function main() {
     });
     element("watch-here").addEventListener("click", () => void watchHere());
     claimLive = startTabs(taken);
-    void startDebug(video);
+    void startDebug(video, () => player?.target ?? null);
     await connect();
 }
 void main();

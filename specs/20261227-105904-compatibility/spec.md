@@ -323,8 +323,9 @@ KDE and in the other desktops the plan can run there.
 
 **Viewer page (US3)**
 
-- **FR-016**: After a stop for lack of data, the page MUST play further behind, up to 1.5 s, and return step
-  by step to today's 0.3 s, a step after each 30 s without a stop in which the data came evenly enough for it.
+- **FR-016**: After a stop for lack of data, the page MUST play further behind, up to 1.5 s, further still while the
+  data left ahead stays too little, and return step by step to today's 0.3 s, a step after each 30 s without a stop in
+  which the data came evenly enough for it. A stop MUST NOT go on once enough data has come.
 - **FR-017**: Received data MUST be handed to the player together when it piles up, and a full video
   memory MUST be freed of what was already played, without loading the stream again.
 

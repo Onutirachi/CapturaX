@@ -214,8 +214,8 @@ Never stage `scratch/`.
 - [x] T037 [US3] Delay in `viewer/src/edge.ts`, every rule of [viewer-delay](contracts/viewer-delay.md) "Delay": target 0.3 to
   1.5 s, `stalledAt`, `quietSince`, thresholds that move with the target; tests of each line in
   `viewer/test/edge.test.js`, with the uneven 3 minutes and, on a steady network, the same actions as today's code look by look. Results: research R11, "As built (T037)"
-- [ ] T038 [US3] `viewer/src/player.ts` tells `edge.ts` what is a stall and what is not (first start, our seek, pause, hidden
-  page, slow viewer's skip, new load) and keeps the target over a new load; the target shown in `viewer/src/debug.ts`
+- [x] T038 [US3] `viewer/src/player.ts` tells `edge.ts` what is a stall and what is not (first start, our seek, pause, hidden
+  page, slow viewer's skip, new load) and keeps the target over a new load; the target shown in `viewer/src/debug.ts`. Results: research R11, "As built (T038)"
 - [ ] T039 [US3] Appending in `viewer/src/player.ts`, its decisions pure and tested: everything queued in one append up to 1 MB;
   `QuotaExceededError` removes what is more than 1 s behind and appends the same data again; a second refusal in a row, or any
   other error, loads again; 3 s kept behind. Rebuild and commit `viewer/dist`
