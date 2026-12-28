@@ -27,6 +27,7 @@
 | no address for a moment | nothing, until there is one |
 | the default gateway changed | search again |
 | end of the live | close everything made |
+| an earlier run's opening, at the start | closed if still the PC's it was made for; no answer or refused: kept, tried 5 times 60 s apart and at the next start |
 
 Each change tells the state once. An opening is recorded for the cleanup before the state is told, as today.
 Address changes arrive with Access's 30 s gathering, so within 60 s.

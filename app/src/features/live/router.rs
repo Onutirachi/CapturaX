@@ -18,6 +18,9 @@ const SEARCH: Duration = Duration::from_secs(2);
 /// When a live searches again after no router answered, asks again for an opening that failed, and
 /// reads the router's internet address again, which may change (FR-013).
 const AGAIN: Duration = Duration::from_secs(60);
+/// How many times an earlier run's openings are tried at one start, [`AGAIN`] apart: an app started with the
+/// system may come before its network. What is left waits for the next start.
+const CLEAN_TRIES: u32 = 5;
 /// The openings' renewal; the router drops them an hour after the last time ([`upnp::LEASE`]).
 const RENEW: Duration = Duration::from_secs(20 * 60);
 /// The most a quit that did not end the live first waits for its openings to close.
@@ -90,14 +93,22 @@ impl Keeper {
     }
 }
 
-/// Closes the openings an earlier run left (`left`, the settings' list), on a thread. `pc` is this
-/// PC's IPv4 address now.
-pub fn clean(left: Vec<Saved>, pc: Option<Ipv4Addr>, send: impl Fn(Event) + Send + 'static) -> Option<JoinHandle<()>> {
+/// Closes the openings an earlier run left (`left`, the settings' list), on a thread, until stopped.
+pub fn clean(mut left: Vec<Saved>, send: impl Fn(Event) + Send + 'static) -> Option<Keeper> {
     if left.is_empty() {
         return None;
     }
     log::info!("router: {} opening(s) left by an earlier run", left.len());
-    spawn(move || clean_up(left, pc, |saved| upnp::router_at(&saved.service, &saved.router), &send))
+    let (stop, stopped) = channel();
+    let thread = spawn(move || {
+        for _ in 0..CLEAN_TRIES {
+            left = clean_up(left, |saved| upnp::router_at(&saved.service, &saved.router), &send);
+            if left.is_empty() || stopped.recv_timeout(AGAIN) != Err(RecvTimeoutError::Timeout) {
+                break;
+            }
+        }
+    })?;
+    Some(Keeper { stop, thread })
 }
 
 /// Asks the router, on a thread, what a live on `port` would find (Access shown before a live);
@@ -417,32 +428,38 @@ fn look(router: &impl Gateway, port: u16, pc: Ipv4Addr) -> RouterFound {
     }
 }
 
-/// Closes each of `left` on its router. A port only while it is still mapped to this PC: another may
-/// have taken it since. Whatever the router says, the record goes: the lease ends what is left.
+/// Closes each of `left` on its router and gives back those it could not. A port only while it is still mapped to
+/// the PC it was made for: another may have taken it since. Not closed, it stays recorded: on a router with no
+/// leases nothing else ever closes it (compatibility research R13, LIV-1).
 fn clean_up<G: Gateway>(
     left: Vec<Saved>,
-    pc: Option<Ipv4Addr>,
     router_of: impl Fn(&Saved) -> Option<G>,
     send: &impl Fn(Event),
-) {
+) -> Vec<Saved> {
+    let mut kept = Vec::new();
     for saved in left {
         match (router_of(&saved), opening(&saved)) {
             (Some(router), Some(opening)) => {
                 let ours = match opening {
-                    Opening::Port { port, .. } => router
+                    Opening::Port { port, client: made_for } => router
                         .mapping(port)
-                        .map(|client| client.is_some_and(|client| Some(*client.ip()) == pc)),
+                        .map(|client| client.is_some_and(|client| *client.ip() == made_for)),
                     Opening::Pinhole { .. } => Ok(true),
                 };
                 match ours.and_then(|ours| if ours { router.remove(&opening) } else { Ok(()) }) {
                     Ok(()) => log::info!("router: cleaned {} {}", saved.kind.as_str(), saved.id),
-                    Err(e) => log::warn!("router: {} {} not cleaned: {e:?}", saved.kind.as_str(), saved.id),
+                    Err(e) => {
+                        log::warn!("router: {} {} not cleaned: {e:?}", saved.kind.as_str(), saved.id);
+                        kept.push(saved);
+                        continue;
+                    }
                 }
             }
             _ => log::warn!("router: an opening that cannot be read; forgotten"),
         }
         send(Event::Closed(saved));
     }
+    kept
 }
 
 /// `opening` as the settings keep it.
@@ -928,21 +945,34 @@ mod tests {
 
     #[test]
     fn the_cleanup_removes_a_port_only_while_it_is_this_pcs() {
-        for (mapped, pc, asked) in [
-            (Some(PC4), Some(PC4), &["mapping 8787", "unmap 8787"][..]),
-            (Some(OTHER), Some(PC4), &["mapping 8787"]),
-            (None, Some(PC4), &["mapping 8787"]),
-            (None, None, &["mapping 8787"]),
+        for (mapped, asked) in [
+            (Some(PC4), &["mapping 8787", "unmap 8787"][..]),
+            (Some(OTHER), &["mapping 8787"]),
+            (None, &["mapping 8787"]),
         ] {
             let fake = Fake::mapped_to(mapped);
             let left = saved(&&fake, &PORT);
             let events = Mutex::new(Vec::new());
-            clean_up(vec![left.clone()], pc, |_| Some(&fake), &|e| {
+            let kept = clean_up(vec![left.clone()], |_| Some(&fake), &|e| {
                 events.lock().unwrap().push(e);
             });
+            assert!(kept.is_empty());
             assert_eq!(fake.asked(), asked);
             assert_eq!(events.into_inner().unwrap(), [Event::Closed(left)]);
         }
+    }
+
+    #[test]
+    fn the_cleanup_keeps_what_the_router_did_not_close() {
+        let mut fake = Fake::mapped_to(Some(PC4));
+        fake.silent = true;
+        let left = saved(&&fake, &PORT);
+        let kept = clean_up(vec![left.clone()], |_| Some(&fake), &|e| panic!("{e:?}"));
+        assert_eq!(kept, [left]);
+        // It answers at the next try.
+        fake.silent = false;
+        assert!(clean_up(kept, |_| Some(&fake), &|_| {}).is_empty());
+        assert!(fake.is_closed());
     }
 
     #[test]
@@ -954,7 +984,7 @@ mod tests {
             ..pinhole.clone()
         };
         let closed = Mutex::new(0);
-        clean_up(vec![broken, pinhole], Some(PC4), |_| Some(&fake), &|_| {
+        clean_up(vec![broken, pinhole], |_| Some(&fake), &|_| {
             *closed.lock().unwrap() += 1;
         });
         assert_eq!(fake.asked(), ["close 7"]);

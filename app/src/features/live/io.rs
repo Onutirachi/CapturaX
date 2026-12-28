@@ -26,9 +26,10 @@ pub struct Io {
     server: Option<(u64, Server)>,
     /// The live's router openings, from Go live to its end (FR-016).
     router: Option<router::Keeper>,
-    /// The thread that last talked to the router (an earlier run's openings, or the live before):
-    /// the next live's openings wait for it.
+    /// The live before's thread: the next one's openings wait for it.
     router_before: Option<JoinHandle<()>>,
+    /// Closes an earlier run's openings; stopped by a live, whose openings wait for it too.
+    cleaning: Option<router::Keeper>,
     /// The last number given to a server or a pipeline.
     serial: u64,
 }
@@ -168,7 +169,7 @@ impl Io {
             }
             Command::Clean { openings } => {
                 let proxy = shared.proxy.clone();
-                self.router_before = router::clean(openings, platform::net::local_ipv4(), move |event| {
+                self.cleaning = router::clean(openings, move |event| {
                     let _ = proxy.send_event(Msg::Live(Event::Router(event)));
                 });
             }
@@ -288,7 +289,8 @@ impl Io {
             ipv6: platform::net::global_ipv6(),
         };
         let proxy = shared.proxy.clone();
-        self.router = router::Keeper::start(pc, self.router_before.take(), move |event| {
+        let cleaning = self.cleaning.take().map(router::Keeper::stop);
+        self.router = router::Keeper::start(pc, self.router_before.take().or(cleaning), move |event| {
             let _ = proxy.send_event(Msg::Live(Event::Router(event)));
         });
         self.router.is_some()
