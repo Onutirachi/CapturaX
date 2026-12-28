@@ -19,6 +19,10 @@
 | an opening refused, or no answer | ask again every 60 s |
 | 718, at the start or at a renewal | ask who has the port: this PC with the same port, **made**; another, **conflict**; no entry or no answer, **refused** |
 | conflict | asked again every 60 s too: the other may leave |
+| 718 for this PC's own mapping | **made**, asked again every 60 s: the router did not renew it, so it may end |
+| a renewal with no answer | as it was, asked again every 60 s |
+| a renewal refused | told, asked again every 60 s; closed at the end too |
+| the router has no IPv6 firewall service | not asked again |
 | the PC's IPv4 or IPv6 differs from the openings' | close the old ones, make the new ones; only the kind that changed |
 | no address for a moment | nothing, until there is one |
 | the default gateway changed | search again |

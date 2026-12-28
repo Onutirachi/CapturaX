@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T041 are done.
+Implementation approved and started: T001 to T042 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T041 are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,9 +23,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T041: the search goes out twice and the default gateway wins, else the best connected router (`upnp::discover`). The live and
-Access use it. `connected()`, `firewall_enabled()` and `mapping()` (the PC and its port) are ready for T042 and T045, and
-`links::is_public` for T045. No router answers UPnP on this network: only simulated ones were tried (list it per FR-032).
+T042: the keeper is one loop, `Keeping` in `app/src/features/live/router.rs`: no router, a refusal and a conflict are asked again
+every 60 s, and a 718 is a conflict only when another has the port. Tried on simulated routers only (none answers UPnP on
+this network: list it per FR-032). `firewall_enabled()` and `links::is_public` are ready for T045.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -93,14 +93,18 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Taken by the agent in T041, open to correction: when the gateway does not answer and only one other router does, it is used
   without being asked its state.
 
+- Taken by the agent in T042, open to correction (contract "Keeping"): this PC's own mapping answered with 718 is asked again
+  every 60 s; a router with no IPv6 firewall service is not asked again; a renewal with no answer changes nothing on screen.
+
 ## Open questions
 
 None.
 
 ## Next step
 
-T042: the keeper in `app/src/features/live/router.rs` as one loop, contract "Keeping" up to conflicts of
-[router](contracts/router.md), with its tests in simulated time. Phase 11 of [tasks.md](tasks.md).
+T043: the openings follow a new IPv4, IPv6 or gateway: the last lines of "Keeping" in [router](contracts/router.md). `Keeping`
+holds `pc` and each opening's next time; the new addresses must reach its thread (its channel carries only the stop today), and
+an old opening is closed on the router that made it. Phase 11 of [tasks.md](tasks.md).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.

@@ -79,3 +79,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
   (T041)". New questions `connected()` and `firewall_enabled()`, not used yet; `mapping()` now gives the PC and its port. Three faults
   put in the code were caught by the tests. No router answers UPnP on the maintainer's network (an independent search from both
   PCs, 2026-12-28), so it was tried only on simulated ones. Whole checks: Windows 1764, Linux 1727.
+- T042: `Keeping` in `app/src/features/live/router.rs`, one step at a time with the caller's clock; research R11, "As built (T042)".
+  Access needed no change: it already follows each state told. Simulated routers only. Whole checks: Windows 1768, Linux 1731.

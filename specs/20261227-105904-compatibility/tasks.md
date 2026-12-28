@@ -230,7 +230,7 @@ Never stage `scratch/`.
 - [x] T041 [US4] Search and choice in `crates/live/src/upnp.rs`, contract "Choice": sent twice, 300 ms apart, every answer within 2 s;
   order by gateway, connected with a public address, connected, other. New questions: connection state, who has the port,
   the IPv6 firewall's state. Tests in `crates/live/tests/upnp.rs`, two routers with the wrong one first
-- [ ] T042 [US4] The keeper in `app/src/features/live/router.rs` as one loop, contract "Keeping" up to conflicts: search, ask and renew,
+- [x] T042 [US4] The keeper in `app/src/features/live/router.rs` as one loop, contract "Keeping" up to conflicts: search, ask and renew,
   each with its next time; a failure asked again every 60 s; 718 told apart as made, conflict or refused. Each opening
   recorded for the cleanup before its state is told. Tests in simulated time: third search, refused twice, 718 with each answer
 - [ ] T043 [US4] The openings follow a new IPv4, IPv6 or gateway within 60 s, in `app/src/features/live/router.rs` and `logic.rs`, from

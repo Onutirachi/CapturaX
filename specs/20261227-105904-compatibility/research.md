@@ -393,6 +393,11 @@ Each description is read on its own thread, so a device that hangs does not hide
 side, only when two or more answer without the gateway; one that does not tell its state counts as not connected, as in
 miniupnpc. `Up` counts as connected, also from there. `GetFirewallStatus` and `GetStatusInfo` are written from miniupnpd's source.
 
+**As built (T042)**. `Keeping` in `app/src/features/live/router.rs`: one step at a time, each thing with its next time, the
+clock given by the caller, so the tests run hours of a live at once. A 718 for this PC's own mapping counts as made and is asked
+again every 60 s, not 20 minutes: the router did not renew it, and it could end between two renewals. The port and the
+internet address are told together: a router told without its address would start the lookup outside. A failure that repeats is logged once.
+
 ## R12. The diagnosis's claims that were wrong
 
 | Claim | Fact |
