@@ -57,3 +57,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
   optimized in debug builds too. Whole checks: Windows 1740, Linux 1705.
 - T033: `Layout` in `crates/audio/src/layout.rs`, carried by both `Format`s; `capturax-platform` now needs `capturax-audio` on
   Linux too. Research R9, "As built (T033)". Tests only, no surround device tried. Whole checks: Windows 1747, Linux 1712.
+- T034: `Matrix` in `crates/audio/src/layout.rs`, in place of `ChannelMap`; research R9, "As built (T034)". Tests only, no
+  surround device tried. Whole checks: Windows 1753, Linux 1718.

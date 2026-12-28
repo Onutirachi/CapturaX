@@ -1,15 +1,11 @@
-//! Rate and channel conversion for the bridge, the recording's follower and the event sounds: a
-//! windowed sinc read at a fractional position (compatibility research R9), which serves both a
-//! device rate change (48 ↔ 44.1 kHz) and the rate followers' ±1000 ppm, and the map from the
-//! input's channels to the output's.
+//! Rate conversion for the bridge, the recording's follower and the event sounds: a windowed sinc
+//! read at a fractional position (compatibility research R9), which serves both a device rate
+//! change (48 ↔ 44.1 kHz) and the rate followers' ±1000 ppm. The channels are the
+//! [`Matrix`](crate::layout::Matrix)'s work.
 
-use std::f32::consts::FRAC_1_SQRT_2;
 use std::f64::consts::TAU;
 
 use crate::layout::Layout;
-
-/// −3 dB, for the channels mixed into both sides or into their side.
-const MINUS_3_DB: f32 = FRAC_1_SQRT_2;
 
 /// The rate and the channels of a device stream (samples are interleaved `f32`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,65 +133,6 @@ impl Resampler {
             }
         }
     }
-}
-
-/// How one input frame becomes one output frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChannelMap {
-    input: usize,
-    output: usize,
-}
-
-impl ChannelMap {
-    pub fn new(input: u16, output: u16) -> Self {
-        Self {
-            input: usize::from(input.max(1)),
-            output: usize::from(output.max(1)),
-        }
-    }
-
-    /// Maps one `input` frame to one `output` frame: mono to every output channel; up to the
-    /// output's count, each input channel to the same output channel (stereo to 0 and 1) and the
-    /// others silent; more input channels than the output's mixed down to stereo (channels 0
-    /// and 1 kept, center and LFE (2, 3) added at −3 dB to both sides, the rest added at −3 dB
-    /// to their side by even/odd index) and clamped to ±1, averaged for a mono output.
-    pub fn apply(&self, input: &[f32], output: &mut [f32]) {
-        let input = &input[..self.input];
-        let output = &mut output[..self.output];
-        if self.input == 1 {
-            output.fill(input[0]);
-        } else if self.input <= self.output {
-            output[..self.input].copy_from_slice(input);
-            output[self.input..].fill(0.0);
-        } else {
-            let (left, right) = mix_down(input);
-            if self.output == 1 {
-                output[0] = (left + right) * 0.5;
-            } else {
-                output[0] = left;
-                output[1] = right;
-                output[2..].fill(0.0);
-            }
-        }
-    }
-}
-
-/// Stereo from more than two channels in the WAVEFORMATEXTENSIBLE/PipeWire order
-/// (FL FR FC LFE …), clamped to ±1.
-fn mix_down(input: &[f32]) -> (f32, f32) {
-    let (mut left, mut right) = (input[0], input[1]);
-    for (index, &sample) in input.iter().enumerate().skip(2) {
-        let sample = sample * MINUS_3_DB;
-        match index {
-            2 | 3 => {
-                left += sample;
-                right += sample;
-            }
-            _ if index % 2 == 0 => left += sample,
-            _ => right += sample,
-        }
-    }
-    (left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0))
 }
 
 #[cfg(test)]
@@ -366,57 +303,5 @@ mod tests {
                 assert!((frame[0] - 0.5).abs() < 1e-6, "{from} to {to}: {}", frame[0]);
             }
         }
-    }
-
-    #[test]
-    fn mono_goes_to_every_output_channel() {
-        let mut out = [9.0f32; 2];
-        ChannelMap::new(1, 2).apply(&[0.25], &mut out);
-        assert_eq!(out, [0.25, 0.25]);
-        let mut out = [9.0f32; 6];
-        ChannelMap::new(1, 6).apply(&[-0.5], &mut out);
-        assert_eq!(out, [-0.5; 6]);
-    }
-
-    #[test]
-    fn stereo_goes_to_the_front_pair() {
-        let mut out = [9.0f32; 2];
-        ChannelMap::new(2, 2).apply(&[0.1, 0.2], &mut out);
-        assert_eq!(out, [0.1, 0.2]);
-        let mut out = [9.0f32; 6];
-        ChannelMap::new(2, 6).apply(&[0.1, 0.2], &mut out);
-        assert_eq!(out, [0.1, 0.2, 0.0, 0.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn surround_center_reaches_both_sides_at_minus_3_db() {
-        let mut out = [9.0f32; 2];
-        ChannelMap::new(6, 2).apply(&[0.0, 0.0, 0.5, 0.0, 0.0, 0.0], &mut out);
-        assert_eq!(out[0], out[1]);
-        let change = db(f64::from(out[0]) / 0.5);
-        assert!((change + 3.0).abs() < 0.02, "{change} dB");
-    }
-
-    #[test]
-    fn surround_rears_go_to_their_side() {
-        let mut out = [9.0f32; 2];
-        ChannelMap::new(6, 2).apply(&[0.0, 0.0, 0.0, 0.0, 0.5, 0.0], &mut out);
-        assert!(out[0] > 0.35 && out[1] == 0.0);
-        ChannelMap::new(6, 2).apply(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.5], &mut out);
-        assert!(out[0] == 0.0 && out[1] > 0.35);
-    }
-
-    #[test]
-    fn mix_down_is_clamped() {
-        let mut out = [9.0f32; 2];
-        ChannelMap::new(6, 2).apply(&[1.0, -1.0, 0.0, 0.0, 1.0, -1.0], &mut out);
-        assert_eq!(out, [1.0, -1.0]);
-    }
-
-    #[test]
-    fn surround_to_mono_averages_the_sides() {
-        let mut out = [9.0f32; 1];
-        ChannelMap::new(6, 1).apply(&[0.4, 0.2, 0.0, 0.0, 0.0, 0.0], &mut out);
-        assert!((out[0] - 0.3).abs() < 1e-6);
     }
 }

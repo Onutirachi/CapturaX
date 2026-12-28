@@ -6,7 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::resample::{ChannelMap, Format, Resampler};
+use crate::layout::Matrix;
+use crate::resample::{Format, Resampler};
 
 /// The fixed level of every sound, about -6 dB; not the preview's volume nor its mute (FR-010).
 pub const GAIN: f32 = 0.5;
@@ -169,12 +170,12 @@ pub struct Prepared {
 }
 
 /// Converts a sound to the output's rate (the bridge's resampler) and channels (the
-/// bridge's channel map). Made off the audio thread, when the output's format becomes known.
+/// bridge's channel matrix). Made off the audio thread, when the output's format becomes known.
 pub fn prepare(decoded: &Decoded, output: Format) -> Prepared {
     let input = decoded.format;
     let (in_channels, out_channels) = (usize::from(input.channels), usize::from(output.channels));
     let frames = decoded.samples.len() / in_channels;
-    let map = ChannelMap::new(input.channels, output.channels);
+    let matrix = Matrix::new(input, output);
     let mut samples = Vec::new();
     if input.rate == output.rate {
         samples.resize(frames * out_channels, 0.0);
@@ -183,7 +184,7 @@ pub fn prepare(decoded: &Decoded, output: Format) -> Prepared {
             .chunks_exact(in_channels)
             .zip(samples.chunks_exact_mut(out_channels))
         {
-            map.apply(from, to);
+            matrix.apply(from, to);
         }
     } else {
         // Silence before and after, so every position has its neighbours.
@@ -198,7 +199,7 @@ pub fn prepare(decoded: &Decoded, output: Format) -> Prepared {
         for (n, to) in samples.chunks_exact_mut(out_channels).enumerate() {
             let position = resampler.before() as f64 + n as f64 * step;
             resampler.read(&padded, in_channels, position, &mut frame);
-            map.apply(&frame, to);
+            matrix.apply(&frame, to);
         }
     }
     Prepared {

@@ -270,6 +270,13 @@ FFmpeg does so for whole-number output; PipeWire does not and mixes the low chan
 `Format`s. A single channel is always `Mono` (Windows calls it front center). A mask of 0, and PipeWire's numbered `AUX`
 channels (Pro Audio profile), count as no positions. PipeWire's places without a Windows name go to the nearest one on
 their side. The standard layout of 3 and 5 channels has no low-frequency one: a wrong guess would silence a channel in stereo.
+**As built (T034)**: `Matrix` in the same file. A channel the output has goes there unchanged; the others go to the
+speakers that stand in for them, at −3 dB. As in FFmpeg (`libswresample/rematrix.c`) and Chromium
+(`media/base/channel_mixing_matrix.cc`), a 5.1's back and side pairs are each other's at full level, and at −3 dB only when
+the input has both. Front of center and top channels follow Chromium's −3 dB (FFmpeg: 0 dB for some). A channel with
+no known place is left out, as FFmpeg does with an unused one: nobody knows its side. An output whose
+names leave out the front pair is taken as the standard one, so that no sound is lost. Stereo in mono is half of each side, as before.
+Mono in a surround output now plays in the front pair only, not in every speaker.
 
 **Old Windows** (FR-025): Microsoft documents build 20348; OBS uses 19041 because it works there. **Decision**:
 19041, read with `RtlGetVersion`, and an activation refused as not supported counts the same.

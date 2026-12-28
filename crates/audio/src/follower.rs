@@ -7,9 +7,10 @@
 //! The clock part ([`Clock`]) keeps the read position of the next output frame on the input
 //! frame captured at that output frame's time: a slow PI loop over the error between the two,
 //! low-passed against the jitter of the capture times. The samples go through the bridge's
-//! resampler and channel map (`resample.rs`).
+//! resampler (`resample.rs`) and channel matrix (`layout.rs`).
 
-use crate::resample::{ChannelMap, Format, Resampler};
+use crate::layout::Matrix;
+use crate::resample::{Format, Resampler};
 
 /// The output rate.
 pub const OUTPUT_RATE: u32 = 48_000;
@@ -148,7 +149,7 @@ impl Clock {
 /// (research R2). Pure: tested with synthetic drift and jitter.
 pub struct Follower {
     input: Format,
-    map: ChannelMap,
+    matrix: Matrix,
     resampler: Resampler,
     clock: Clock,
     /// Stereo input frames, interleaved; frame 0 is input frame `base` from the start.
@@ -163,7 +164,7 @@ impl Follower {
         let resampler = Resampler::new(input.rate, OUTPUT_RATE);
         Follower {
             input,
-            map: ChannelMap::new(input.channels, OUTPUT_CHANNELS),
+            matrix: Matrix::new(input, Format::standard(OUTPUT_RATE, OUTPUT_CHANNELS)),
             clock: Clock::new(input.rate, resampler.after()),
             resampler,
             history: Vec::new(),
@@ -193,14 +194,14 @@ impl Follower {
         if packet.restart {
             // The frames before the first are the first again, for the resampler.
             self.history.clear();
-            self.map.apply(&samples[..channels], &mut self.stereo);
+            self.matrix.apply(&samples[..channels], &mut self.stereo);
             for _ in 0..before {
                 self.history.extend_from_slice(&self.stereo);
             }
             self.base = -(before as i64);
         }
         for frame in samples.chunks_exact(channels) {
-            self.map.apply(frame, &mut self.stereo);
+            self.matrix.apply(frame, &mut self.stereo);
             self.history.extend_from_slice(&self.stereo);
         }
         out.reserve(packet.count * 2);
@@ -227,6 +228,8 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Layout;
+    use crate::layout::Speaker::{BackLeft, BackRight, FrontLeft, FrontRight};
 
     const RATE: u32 = 48_000;
     /// 10 ms packets, as WASAPI's shared mode gives.
@@ -392,5 +395,20 @@ mod tests {
         // One second in, one second out, less the resampler's frames.
         let frames = out.len() / 2;
         assert!((47_985..=48_000).contains(&frames), "{frames}");
+    }
+
+    #[test]
+    fn surround_is_recorded_on_its_side() {
+        // Four channels with sound only in the third: the back left one, or the front right by its position.
+        let standard = Format::standard(RATE, 4);
+        let layout = Layout::new(4, [BackLeft, BackRight, FrontRight, FrontLeft]);
+        for (input, heard, silent) in [(standard, 0, 1), (Format { layout, ..standard }, 1, 0)] {
+            let mut follower = Follower::new(input);
+            let mut out = Vec::new();
+            follower.push(&[0.0, 0.0, 1.0, 0.0].repeat(PACKET), 0, &mut out);
+            let (frames, _) = out.as_chunks::<2>();
+            assert!(!frames.is_empty());
+            assert!(frames.iter().all(|f| f[heard] > 0.4 && f[silent] == 0.0), "{input:?}");
+        }
     }
 }

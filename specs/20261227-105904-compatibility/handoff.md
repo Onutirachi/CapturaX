@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T033 are done.
+Implementation approved and started: T001 to T034 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,6 +12,7 @@ Implementation approved and started: T001 to T033 are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
+After T034: Windows 1753, Linux 1718.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -22,9 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T033: `Layout` in the new `crates/audio/src/layout.rs`, carried by the audio crate's and the platform's `Format`, from
-`dwChannelMask` and PipeWire's list. What is heard does not change yet: `ChannelMap` still goes by the channel's number
-(research R9, "As built (T033)"). Every finished task in
+T034: `Matrix` in `crates/audio/src/layout.rs`, by position, in place of `ChannelMap`, in the preview, the event sounds and the
+recordings and lives (research R9, "As built (T034)"). Every finished task in
 [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -71,6 +71,8 @@ T033: `Layout` in the new `crates/audio/src/layout.rs`, carried by the audio cra
   keep it, for more delay. At the same rate nothing is cut.
 
 - Taken by the agent in T033, open to correction: without positions, 3 and 5 channels are taken as having no low-frequency one.
+- Taken by the agent in T034, open to correction: a channel with no known place is left out when the layouts differ; mono in a
+  surround output plays in the front pair only (it played in every speaker).
 
 ## Open questions
 
@@ -78,13 +80,13 @@ None.
 
 ## Next step
 
-T034: the matrix by position in `crates/audio/src/layout.rs`, from two `Layout`s (`speaker(channel)`), in place of `ChannelMap` in
-`bridge.rs`, `follower.rs` and `sound.rs`. Decide there what a channel with no place (`Speaker::Unknown`) does.
+T035: `app_sound()` in `crates/platform/src/windows/audio/loopback.rs`, and System and apps disabled with the reason. T036 may go
+beside it.
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.
 T030 was looked at only in images drawn off screen, before that lock. In the same session, T031 with the card in Auto: the
-range becomes Full about 1 s after the picture comes, with one change of the picture's contrast and no more. And T032: the preview's sound and an event sound,
+range becomes Full about 1 s after the picture comes, with one change of the picture's contrast and no more. And T032 and T034: the preview's sound and an event sound,
 listened to.
 Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
 the build; not again in 13 runs. One of the two had not been changed. Cause not known.

@@ -185,7 +185,7 @@ Never stage `scratch/`.
 - [X] T033 [US5] Channel positions in `Format` (`crates/audio/src/resample.rs`), given by
   `crates/platform/src/windows/audio/format.rs` (`dwChannelMask`) and `crates/platform/src/linux/pipewire.rs`; the standard layout
   when there is none
-- [ ] T034 [US5] Matrix by position in the new `crates/audio/src/layout.rs`, in place of `ChannelMap`: center and surrounds at
+- [X] T034 [US5] Matrix by position in the new `crates/audio/src/layout.rs`, in place of `ChannelMap`: center and surrounds at
   −3 dB, low frequency left out of stereo, divided by its largest row; the same layout passes unchanged; mono to the front left and
   right. Used by the preview (`bridge.rs`) and by recordings and lives (`follower.rs`,
   `app/src/features/inputs/io/tap.rs`). Tests: 5.1, 7.1 and four channels, each on its side, no clipped sample at full level

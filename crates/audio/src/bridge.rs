@@ -6,7 +6,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::resample::{ChannelMap, Format, Resampler};
+use crate::layout::Matrix;
+use crate::resample::{Format, Resampler};
 use crate::volume::Ramp;
 
 /// Spare audio held above what the output takes.
@@ -107,7 +108,7 @@ impl Reader {
 pub struct Bridge {
     input: Format,
     output: Format,
-    map: ChannelMap,
+    matrix: Matrix,
     resampler: Resampler,
     /// Input frames per output frame at the nominal rates.
     step: f64,
@@ -134,7 +135,7 @@ impl Bridge {
         Self {
             input,
             output,
-            map: ChannelMap::new(input.channels, output.channels),
+            matrix: Matrix::new(input, output),
             step: f64::from(input.rate) / f64::from(output.rate),
             margin: frames(input, MARGIN_MS),
             cut_above: frames(input, CUT_ABOVE_MS),
@@ -204,7 +205,7 @@ impl Bridge {
 
     /// Output thread: fills `out` with interleaved output frames. Silence (counted as a gap)
     /// until enough audio waits, after which it plays with the follower's rate, the
-    /// resampler, the channel map and the gain ramp.
+    /// resampler, the channel matrix and the gain ramp.
     pub fn pull(&self, out: &mut [f32]) {
         let in_channels = usize::from(self.input.channels);
         let out_channels = usize::from(self.output.channels);
@@ -245,7 +246,7 @@ impl Bridge {
             for frame in out.chunks_exact_mut(out_channels) {
                 self.resampler
                     .read(&ring.samples, in_channels, reader.position, &mut reader.frame);
-                self.map.apply(&reader.frame, frame);
+                self.matrix.apply(&reader.frame, frame);
                 reader.position += step;
             }
             let used = reader.position.floor() as usize - before;
@@ -331,6 +332,8 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Layout;
+    use crate::layout::Speaker::{BackLeft, BackRight, FrontLeft, FrontRight};
 
     const STEREO_48K: Format = Format::standard(48_000, 2);
     /// 3 ms input packets and 2.67 ms output packets at 48 kHz.
@@ -532,5 +535,21 @@ mod tests {
         let stats = bridge.take_stats();
         assert!(close(stats.drop_ms, 100.0, 1e-9), "{stats:?}");
         assert!(bridge.ring.lock().unwrap().samples.capacity() == 9600 * 2);
+    }
+
+    #[test]
+    fn surround_plays_on_its_side() {
+        // Four channels with sound only in the third: the back left one, or the front right by its position.
+        let standard = Format::standard(48_000, 4);
+        let layout = Layout::new(4, [BackLeft, BackRight, FrontRight, FrontLeft]);
+        for (input, heard, silent) in [(standard, 0, 1), (Format { layout, ..standard }, 1, 0)] {
+            let bridge = Bridge::new(input, STEREO_48K);
+            bridge.set_input_period(INPUT_PERIOD as u32);
+            bridge.set_gain(1.0);
+            let packet = [0.0, 0.0, 1.0, 0.0].repeat(INPUT_PERIOD);
+            let out = run(&bridge, &packet, 48_000);
+            let (frames, _) = out.as_chunks::<2>();
+            assert!(frames.iter().all(|f| f[heard] > 0.4 && f[silent] == 0.0), "{out:?}");
+        }
     }
 }
