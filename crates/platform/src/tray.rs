@@ -106,7 +106,14 @@ pub fn available() -> bool {
     os::available()
 }
 
-/// Shows the tray icon, idle, until the returned [`Tray`] drops. `icons` are the sizes the app has
+/// Calls `on_change` from a thread with whether the desktop shows tray icons: once at the start, then
+/// each time its panel comes or goes (compatibility FR-029). Never on Windows, which always does.
+pub fn watch(on_change: impl Fn(bool) + Send + 'static) {
+    os::watch(on_change);
+}
+
+/// Shows the tray icon, idle, until the returned [`Tray`] drops. On Linux with no panel it is made
+/// too and shows when one comes. `icons` are the sizes the app has
 /// for each activity, in the order of [`Activity::ALL`]; each platform takes the sizes it needs.
 pub fn create(
     icons: &[Vec<IconImage<'_>>; 4],

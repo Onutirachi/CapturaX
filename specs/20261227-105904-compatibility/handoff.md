@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T045, T041a, T051a and T051b are done.
+Implementation approved and started: T001 to T046, T041a, T051a and T051b are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T045, T041a, T051a and T051b are do
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,8 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T045: the amber **VPN/CGNAT** (IPv4) and **No UPnP** (IPv6, during a live), research R11, "As built (T045)"; contract "Keeping". US4 is
-complete. Seen only in images drawn off screen and on simulated routers: no router answers UPnP on the maintainer's network.
+T046: the Linux tray icon comes with a panel started later, research R10, "As built (T046)". Not clicked with the mouse: the
+clicks were sent over D-Bus. `dbus-daemon` was added to the CI's Linux packages, for the tray's tests.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -107,6 +107,9 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Taken by the agent in T045, open to correction: with the two addresses different, the IPv4 link keeps the router's; a refused
   IPv6 opening is still asked for every 60 s with the router's firewall off, since it may be turned on.
 
+- Taken by the agent in T046, open to correction: while the panel is gone (it restarts), closing the window quits, since no
+  icon would bring it back; a window already hidden stays so and the icon returns with the panel.
+
 - Maintainer, 2026-12-28: no other external port when the router's is taken (LIV-8): rare, left out, also of roadmap #10f. A new
   IPv4 on a router in secure mode may stay closed up to an hour (research R11, T043).
 
@@ -123,8 +126,10 @@ None.
 
 ## Next step
 
-T046: `ksni` 0.3 to 0.4 and the tray icon that comes with a panel started later, in `crates/platform/src/linux/tray.rs`: Phase 12 of
-[tasks.md](tasks.md). Linux only: its tests run on the Linux PC (`scratch/k-linux.sh`).
+T047: started with the system, wait up to 10 s for the panel before the window opens instead: Phase 12 of [tasks.md](tasks.md).
+Today it opens at once with no panel: `app/src/app.rs`, after `tray::Event::Started`, reads `facts.tray_shown`; the panel's
+arrival is `tray::Event::Available(true)`. Try it with `scratch/t046-app.sh` (its second part starts the panel after 6 s; run it
+through `timeout`, a portal it leaves behind holds the SSH session).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.

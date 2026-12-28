@@ -101,7 +101,9 @@ windows-core = "0.62"
 # 0.3.49 for `target.object` and a playback buffer's requested size
 pipewire = { version = "0.10", features = ["v0_3_49"] }
 zbus = "5"
-ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+# 0.4 watches for the panel before it registers, so one that starts at that moment is not missed
+# (spec 20261227-105904-compatibility, research R10)
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
 # NVIDIA driver library on Linux (spec 20261106-170507-device-preview, research R14)
 libloading = "0.8"
 # Raise the window with an XDG activation token on Wayland (spec 20261106-170507-device-preview,

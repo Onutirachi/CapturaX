@@ -323,6 +323,24 @@ drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_proper
 - **Shortcuts**: `GlobalShortcuts` is told the same way. KDE, Hyprland and GNOME 48 have it; wlr, COSMIC and GTK
   do not.
 
+**As built (T046)**.
+
+- `ksni` 0.4.0 follows the watcher's name before it registers (source: `src/service.rs`, `run`, "Subscribe before
+  registering/querying so changes during initialization are not lost"). 0.3.9 still registers first and follows after
+  (source: its `src/service.rs`, `run`), so staying on 0.3 would not do.
+- The icon is made with Keep in tray on, panel or not. A thread of ours (`tray::watch`) follows the owner of
+  `org.kde.StatusNotifierWatcher` and tells the app. `ksni` tells the same, but only while there is an icon: with Keep in
+  tray off, the setting would stay hidden until a restart. While there is no panel, closing the window quits.
+- An icon that could not be made is tried again when a panel comes.
+- 0.4 needs `zbus` 6; ours and Slint's stay on 5, so both are compiled on Linux: 6 new packages in `Cargo.lock`.
+  Licenses and bans pass. `zbus` 6 is held at 6.9.0 or later in `Cargo.lock`: before it, RUSTSEC-2026-0724 (a message can cut the
+  program off from D-Bus).
+- Measured: `crates/platform/tests/tray.rs`, on a bus of its own with a stand-in panel: a later panel, a restarted one, and
+  40 panels started at different moments of the icon's start, none missed. On the Linux PC (`scratch/t046-app.sh`,
+  `scratch/t046-click.sh`), the app: in Plasma's tray, a click with a token raises the window and the menu's Quit quits, both
+  sent over D-Bus and not with the mouse; on a bus of its own, the icon registers with a panel started 6 s later and again
+  after it restarts.
+
 ## R11. The live (FR-016 to FR-022)
 
 **Page**. hls.js grows its delay by stall and never shrinks it; dash.js holds the normal speed after a stall until

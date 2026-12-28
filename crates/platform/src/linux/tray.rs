@@ -44,8 +44,18 @@ impl ksni::Tray for Item {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
-        open(self);
+    fn activate(&mut self, _x: i32, _y: i32, token: Option<String>) {
+        open(self, token);
+    }
+
+    /// The icon waits for the panel and shows when one comes (compatibility FR-029).
+    fn tray_unavailable(&self, reason: ksni::Error) -> bool {
+        log::info!("tray: the icon waits for a panel: {reason}");
+        true
+    }
+
+    fn tray_available(&self) {
+        log::info!("tray: a panel came, the icon shows");
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -58,20 +68,20 @@ impl ksni::Tray for Item {
             .into(),
             StandardItem {
                 label: menu_text(self.labels.record_item(self.activity)),
-                activate: Box::new(|item: &mut Self| show(item, TrayEvent::Record)),
+                activate: Box::new(|item: &mut Self, token| show(item, TrayEvent::Record, token)),
                 ..Default::default()
             }
             .into(),
             StandardItem {
                 label: menu_text(self.labels.live_item(self.activity)),
-                activate: Box::new(|item: &mut Self| show(item, TrayEvent::Live)),
+                activate: Box::new(|item: &mut Self, token| show(item, TrayEvent::Live, token)),
                 ..Default::default()
             }
             .into(),
             MenuItem::Separator,
             StandardItem {
                 label: menu_text(&self.labels.quit),
-                activate: Box::new(|item: &mut Self| (item.handler)(TrayEvent::Quit)),
+                activate: Box::new(|item: &mut Self, _| (item.handler)(TrayEvent::Quit)),
                 ..Default::default()
             }
             .into(),
@@ -79,15 +89,14 @@ impl ksni::Tray for Item {
     }
 }
 
-fn open(item: &mut Item) {
-    show(item, TrayEvent::Open);
+fn open(item: &mut Item, token: Option<String>) {
+    show(item, TrayEvent::Open, token);
 }
 
 /// Sends an event that can show the window, with the host's activation token kept for it (research
-/// R15, T077); KDE Plasma sends it before the click, so it is there when the click arrives (else
-/// none, logged).
-fn show(item: &mut Item, event: TrayEvent) {
-    match ksni::current_xdg_activation_token() {
+/// R15, T077); `ksni` waits up to 20 ms for it (else none, logged).
+fn show(item: &mut Item, event: TrayEvent, token: Option<String>) {
+    match token {
         Some(token) => crate::activation::offer(token),
         None => log::info!("tray: no activation token with the click"),
     }
@@ -114,7 +123,11 @@ impl Tray {
             activity: Activity::Idle,
             handler,
         };
-        item.spawn().map(Tray).map_err(|e| io::Error::other(e.to_string()))
+        // Made with no panel too: it registers when one comes (compatibility FR-029).
+        item.assume_sni_available(true)
+            .spawn()
+            .map(Tray)
+            .map_err(|e| io::Error::other(e.to_string()))
     }
 
     pub(crate) fn set_labels(&self, labels: &Labels) {
@@ -143,6 +156,28 @@ pub(crate) fn available() -> bool {
         log::info!("tray: no session bus or watcher: {e}");
         false
     })
+}
+
+pub(crate) fn watch(on_change: impl Fn(bool) + Send + 'static) {
+    let run = move || -> zbus::Result<()> {
+        let connection = zbus::blocking::Connection::session()?;
+        let bus = zbus::blocking::fdo::DBusProxy::new(&connection)?;
+        // Followed before it is read, so a panel that starts in between is not missed.
+        let changes = bus.receive_name_owner_changed_with_args(&[(0, WATCHER)])?;
+        on_change(bus.name_has_owner(WATCHER.try_into()?)?);
+        for change in changes {
+            on_change(change.args()?.new_owner().is_some());
+        }
+        Ok(())
+    };
+    let spawned = std::thread::Builder::new().name("tray watch".into()).spawn(move || {
+        if let Err(e) = run() {
+            log::info!("tray: not following the panel: {e}");
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("tray: cannot start the watch: {e}");
+    }
 }
 
 #[cfg(test)]

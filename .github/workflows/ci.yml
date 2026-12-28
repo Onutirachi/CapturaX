@@ -72,7 +72,7 @@ jobs:
       # libpipewire-0.3-dev and clang: the pipewire crate builds its bindings with bindgen
       # (preview audio research R14). pipewire-bin: the client's configuration and
       # modules, without which no PipeWire client can be made, and the server that reliability
-      # T035's test starts.
+      # T035's test starts. dbus-daemon: dbus-run-session, for the tray's tests.
       - name: Install system libraries (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -82,7 +82,7 @@ jobs:
             gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly gstreamer1.0-plugins-bad \
             gstreamer1.0-libav \
             libxkbcommon-dev libwayland-dev libdbus-1-dev libfontconfig1-dev \
-            libpipewire-0.3-dev pipewire-bin clang
+            libpipewire-0.3-dev pipewire-bin clang dbus-daemon
 
       # One Inno Setup installer with runtime and development files since 1.28. The default
       # all-users folder matches PKG_CONFIG_PATH in .cargo/config.toml.

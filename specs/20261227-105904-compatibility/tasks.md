@@ -251,8 +251,8 @@ Never stage `scratch/`.
 **Goal**: missing desktop services have a fallback or a reason on screen (FR-029, FR-030, FR-031).
 **Independent test**: a private session bus with each service missing (SC-010).
 
-- [ ] T046 [US6] `ksni` 0.3 → 0.4 in `Cargo.toml`; `crates/platform/src/linux/tray.rs` is made with no panel, tells when one comes or goes,
-  and shows the icon whenever one appears
+- [X] T046 [US6] `ksni` 0.3 → 0.4 in `Cargo.toml`; `crates/platform/src/linux/tray.rs` is made with no panel, tells when one comes or goes,
+  and shows the icon whenever one appears. Results: research R10, "As built (T046)"
 - [ ] T047 [US6] Started with the system, the app waits up to 10 s for the panel before it opens its window instead, in
   `app/src/features/tray/logic.rs` and `app/src/features/window/logic.rs`; tests: panel at 5 s (no window), never (window at
   10 s), at 20 s (window, then icon); a start by hand does not wait

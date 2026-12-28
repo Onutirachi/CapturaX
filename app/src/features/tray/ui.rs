@@ -22,10 +22,15 @@ pub fn labels(app: &AppWindow) -> Labels {
     }
 }
 
+/// Offers Keep in tray in the settings panel while the system has a tray.
+pub fn offer(app: &AppWindow, available: bool) {
+    app.global::<Prefs>().set_tray_available(available);
+}
+
 /// Shows Keep in tray in the settings panel, offered where the system has a tray, and binds it.
 pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings, available: bool) {
     let prefs = app.global::<Prefs>();
-    prefs.set_tray_available(available);
+    offer(app, available);
     prefs.set_keep_in_tray(settings.general.keep_in_tray);
     let on = proxy.clone();
     prefs.on_keep_in_tray_changed(move |v| {

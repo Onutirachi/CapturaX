@@ -366,6 +366,10 @@ impl ApplicationHandler<Msg> for App {
         platform::theme::watch(move |theme| {
             let _ = proxy.send_event(appearance::Event::SystemTheme(theme.map(SystemTheme::from)));
         });
+        let proxy = self.proxy.clone();
+        tray::watch(move |available| {
+            let _ = proxy.send_event(features::tray::Event::Available(available));
+        });
         if let Some(size) = self.options.test_video {
             if let Err(err) = capture::test_source::available() {
                 let err = format!("test video unavailable: {err}");

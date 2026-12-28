@@ -95,3 +95,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T045: `Tag::MaybeCgnat` and `ipv6_unconfirmed` in `crates/live/src/links.rs`, `app/src/features/access/logic.rs` and
   `app/src/features/live/router.rs`; research R11, "As built (T045)". Simulated routers only; both tags and their Portuguese tooltips
   looked at off screen. Whole checks: Windows 1794, Linux 1757.
+- T046: `ksni` 0.4 and `tray::watch` in `crates/platform/src/linux/tray.rs`, `Event::Available` in `app/src/features/tray/logic.rs`;
+  research R10, "As built (T046)". Whole checks: Windows 1796, Linux 1763.

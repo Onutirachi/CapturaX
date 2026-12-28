@@ -270,6 +270,8 @@ pub(crate) fn available() -> bool {
     true
 }
 
+pub(crate) fn watch(_on_change: impl Fn(bool) + Send + 'static) {}
+
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
