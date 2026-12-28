@@ -395,6 +395,11 @@ it. Each item, with its source and place in our code, is in #10d's
   the gateway itself (LIV-6), a refused IPv6 renewal (LIV-7), a lost STUN packet (LIV-19), the page's refused event
   stream (LIV-29) and a stall that does not end (LIV-35). System: a failed settings save (PLA-3), a second start while
   the app is busy (PLA-7), the Linux clipboard at exit (PLA-8).
+- Dependencies with known vulnerabilities (maintainer, 2026-12-28; found in #10d's T046 with `cargo deny check
+  advisories`): `serde_json` to 1.0.157 or later (RUSTSEC-2026-0649, 0650, 0659), `url` to 2.5.9 or later (RUSTSEC-2026-0592)
+  and `zbus` 5 to 5.19.1 or later (RUSTSEC-2026-0724; `zbus` 6 is already fixed). Then the CI checks advisories too: today it
+  checks only licenses and bans. Six crates are only unmaintained, with no safe upgrade (`pin-utils`, `proc-macro-error`,
+  `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`): each replaced, or ignored in `deny.toml` with its reason.
 - Left out, each its own outcome, with no place yet: HDR capture cards (CAP-10), interlaced modes (CAP-7), exact 59.94
   rates (REC-6, CAP-8), NVENC lookahead and two passes (REC-3), a longer resampler for recordings (AUD-5), portal hotkeys
   after a restart (PLA-4, PLA-5). The other differences are rare or cosmetic and stay only in the comparison.
@@ -402,7 +407,8 @@ it. Each item, with its source and place in our code, is in #10d's
 ```text
 /speckit-specify Source fixes (see docs/roadmap.md #10f): the faults and small differences of earlier specs found
 by comparing our code with established open source projects, listed there by ID with their sources in
-specs/20261227-105904-compatibility/source-comparison.md. Short spec, no new feature.
+specs/20261227-105904-compatibility/source-comparison.md; and the dependencies with known vulnerabilities updated, with
+the CI checking advisories. Short spec, no new feature.
 ```
 
 ### 10e. Design system
