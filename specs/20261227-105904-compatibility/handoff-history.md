@@ -73,3 +73,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
   Viewer 95; `capturax-live` run on Windows, no other crate changed.
 - T039: `viewer/src/append.ts`, used by `viewer/src/player.ts`; 3 s kept behind; research R11, "As built (T039)". Tried in
   Chrome and Firefox with a refusal made by the test page. Viewer 104; `capturax-live` run on Windows, no other crate changed.
+- T040: `default_gateway()` in `crates/platform/src/net.rs`; no router on a route that names none (a VPN's direct link). On both
+  PCs it gives the system's own, `192.168.0.1`. Nothing uses it before T041. Whole checks: Windows 1757, Linux 1720.

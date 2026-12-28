@@ -40,7 +40,7 @@ pub(crate) fn make_exclusive(socket: &Socket) -> io::Result<()> {
 /// The default route interface's IPv4 address (research R13): `GetBestRoute2` to `0.0.0.0`, then
 /// that interface's unicast addresses.
 pub(crate) fn local_ipv4() -> Option<Ipv4Addr> {
-    let interface = default_route_interface()?;
+    let interface = default_route()?.InterfaceIndex;
     let mut addresses = Vec::new();
     for_each_unicast(AF_INET, |adapter, unicast| {
         // SAFETY: the adapter is a live entry of the list `for_each_unicast` holds.
@@ -52,6 +52,15 @@ pub(crate) fn local_ipv4() -> Option<Ipv4Addr> {
         }
     });
     crate::net::pick_ipv4(addresses)
+}
+
+/// The default route's router: the next hop `GetBestRoute2` gives.
+pub(crate) fn default_gateway() -> Option<Ipv4Addr> {
+    let route = default_route()?;
+    // SAFETY: the route was asked for an IPv4 destination, so its next hop is an IPv4 address; every
+    // bit pattern is a valid one.
+    let address = unsafe { route.NextHop.Ipv4.sin_addr.S_un.S_addr };
+    crate::net::next_hop(Ipv4Addr::from(u32::from_be(address)))
 }
 
 /// A global IPv6 address of an interface that is up and not a tunnel (research R13).
@@ -73,8 +82,8 @@ pub(crate) fn global_ipv6() -> Option<Ipv6Addr> {
     crate::net::pick_ipv6(entries)
 }
 
-/// The index of the interface that holds the IPv4 default route. A route lookup: nothing is sent.
-fn default_route_interface() -> Option<u32> {
+/// The IPv4 default route. A route lookup: nothing is sent.
+fn default_route() -> Option<MIB_IPFORWARD_ROW2> {
     let mut destination = SOCKADDR_INET::default();
     destination.si_family = AF_INET;
     let mut route = MIB_IPFORWARD_ROW2::default();
@@ -96,7 +105,7 @@ fn default_route_interface() -> Option<u32> {
         log::debug!("net: no IPv4 default route ({result})");
         return None;
     }
-    Some(route.InterfaceIndex)
+    Some(route)
 }
 
 /// Calls `each` with every unicast address of `family` of every adapter (`GetAdaptersAddresses`).

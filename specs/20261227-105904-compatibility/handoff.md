@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T039 are done.
+Implementation approved and started: T001 to T040 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T039 are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,8 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T039: the page gives the player everything queued at once, and frees a full video memory without loading the live again
-(research R11, "As built (T039)"). Phase 10 is done.
+T040: `platform::net::default_gateway()`, the router of the IPv4 default route; None where that route has no router (a VPN).
+Right on both PCs. Nothing uses it yet.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -95,7 +95,8 @@ None.
 
 ## Next step
 
-T040: `default_gateway()` in `crates/platform/src/net.rs`, `windows/net.rs` and `linux/net.rs`, tested on both PCs. Phase 11 of [tasks.md](tasks.md).
+T041: the search and the choice between routers in `crates/live/src/upnp.rs`, contract "Choice" of
+[router](contracts/router.md), with its tests. Phase 11 of [tasks.md](tasks.md).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.

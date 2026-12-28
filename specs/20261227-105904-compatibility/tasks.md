@@ -225,7 +225,7 @@ Never stage `scratch/`.
 **Goal**: the port opens on the right router and stays open, or the link says it may not work (FR-018 to FR-022).
 **Independent test**: every simulated router of [router](contracts/router.md) ends with the right tag and no opening left.
 
-- [ ] T040 [US4] `default_gateway()`, the IPv4 of the default route, in `crates/platform/src/net.rs`, `windows/net.rs` and
+- [x] T040 [US4] `default_gateway()`, the IPv4 of the default route, in `crates/platform/src/net.rs`, `windows/net.rs` and
   `linux/net.rs`; tested on both PCs
 - [ ] T041 [US4] Search and choice in `crates/live/src/upnp.rs`, contract "Choice": sent twice, 300 ms apart, every answer within 2 s;
   order by gateway, connected with a public address, connected, other. New questions: connection state, who has the port,

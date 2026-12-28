@@ -45,6 +45,12 @@ pub fn local_ipv4() -> Option<Ipv4Addr> {
     os::net::local_ipv4()
 }
 
+/// The router the PC's IPv4 default route goes through (FR-018). None: no network, or a route with
+/// no router (a VPN's or a modem's direct link). Windows: `GetBestRoute2`; Linux: `/proc/net/route`.
+pub fn default_gateway() -> Option<Ipv4Addr> {
+    os::net::default_gateway()
+}
+
 /// A global unicast IPv6 address of this PC, a stable one before a temporary one (FR-015). None:
 /// the IPv6 link is not shown. Windows: `GetAdaptersAddresses`; Linux: `/proc/net/if_inet6`.
 pub fn global_ipv6() -> Option<Ipv6Addr> {
@@ -95,28 +101,39 @@ pub(crate) fn pick_ipv4(addresses: impl IntoIterator<Item = Ipv4Addr>) -> Option
         .find(|a| !a.is_loopback() && !a.is_link_local() && !a.is_unspecified())
 }
 
-/// The interface of the default route in `/proc/net/route` (columns `Iface Destination Gateway
-/// Flags RefCnt Use Metric Mask …`, hexadecimal): destination and mask `00000000`, the route up
-/// (flag `0x1`); the lowest metric when there are several.
+/// A route's next hop as a router's address: `0.0.0.0` says the route has none.
+pub(crate) fn next_hop(address: Ipv4Addr) -> Option<Ipv4Addr> {
+    (!address.is_unspecified()).then_some(address)
+}
+
+/// The interface and the router of the default route in `/proc/net/route` (columns `Iface
+/// Destination Gateway Flags RefCnt Use Metric Mask …`, hexadecimal): destination and mask
+/// `00000000`, the route up (flag `0x1`); the lowest metric when there are several. The file prints
+/// an address as the number its bytes make in memory: `0100A8C0` is `192.168.0.1` on a
+/// little-endian PC.
 #[cfg_attr(
     not(target_os = "linux"),
     allow(dead_code, reason = "only Linux calls it; tested on every system")
 )]
-pub(crate) fn default_route_interface(route: &str) -> Option<&str> {
+pub(crate) fn default_route(route: &str) -> Option<(&str, Option<Ipv4Addr>)> {
     route
         .lines()
         .skip(1)
         .filter_map(|line| {
             let columns: Vec<&str> = line.split_whitespace().collect();
-            let [name, destination, _gateway, flags, _refs, _use, metric, mask, ..] = columns[..] else {
+            let [name, destination, gateway, flags, _refs, _use, metric, mask, ..] = columns[..] else {
                 return None;
             };
             let up = u32::from_str_radix(flags, 16).ok()? & 0x1 != 0;
             let default = destination == "00000000" && mask == "00000000";
-            (default && up).then_some((metric.parse::<u32>().ok()?, name))
+            if !default || !up {
+                return None;
+            }
+            let gateway = Ipv4Addr::from(u32::from_str_radix(gateway, 16).ok()?.to_ne_bytes());
+            Some((metric.parse::<u32>().ok()?, name, next_hop(gateway)))
         })
-        .min_by_key(|(metric, _)| *metric)
-        .map(|(_, name)| name)
+        .min_by_key(|(metric, ..)| *metric)
+        .map(|(_, name, gateway)| (name, gateway))
 }
 
 /// `/proc/net/if_inet6`'s lines (the address in 32 hexadecimal digits, interface index, prefix
@@ -267,7 +284,8 @@ mod tests {
 
     #[test]
     fn the_linux_default_route_is_on_enp3s0() {
-        assert_eq!(default_route_interface(&dump("linux-route.txt")), Some("enp3s0"));
+        let router = Ipv4Addr::new(192, 168, 0, 1);
+        assert_eq!(default_route(&dump("linux-route.txt")), Some(("enp3s0", Some(router))));
     }
 
     #[test]
@@ -278,15 +296,26 @@ mod tests {
                      eth0\t00000000\t0100A8C0\t0003\t0\t0\t100\t00000000\n\
                      eth0\t0000A8C0\t00000000\t0001\t0\t0\t5\t00FFFFFF\n";
         // eth1 is down (no 0x1 flag); the subnet route is not a default route.
-        assert_eq!(default_route_interface(route), Some("eth0"));
+        assert_eq!(
+            default_route(route),
+            Some(("eth0", Some(Ipv4Addr::new(192, 168, 0, 1))))
+        );
+    }
+
+    #[test]
+    fn a_default_route_with_no_router_keeps_its_interface() {
+        let route = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n\
+                     tun0\t00000000\t00000000\t0001\t0\t0\t50\t00000000\n\
+                     eth0\t00000000\t0100A8C0\t0003\t0\t0\t100\t00000000\n";
+        assert_eq!(default_route(route), Some(("tun0", None)));
     }
 
     #[test]
     fn no_default_route_is_no_interface() {
         let route = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n\
                      eth0\t0000A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\n";
-        assert_eq!(default_route_interface(route), None);
-        assert_eq!(default_route_interface(""), None);
+        assert_eq!(default_route(route), None);
+        assert_eq!(default_route(""), None);
     }
 
     #[test]
@@ -466,9 +495,18 @@ mod tests {
         if let Some(v4) = local_ipv4() {
             assert!(!v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified(), "{v4}");
         }
+        if let Some(router) = default_gateway() {
+            assert!(!router.is_loopback() && !router.is_unspecified(), "{router}");
+            assert_ne!(Some(router), local_ipv4());
+        }
         if let Some(v6) = global_ipv6() {
             assert!(is_global_unicast(v6), "{v6}");
         }
-        eprintln!("local_ipv4 {:?}, global_ipv6 {:?}", local_ipv4(), global_ipv6());
+        eprintln!(
+            "local_ipv4 {:?}, default_gateway {:?}, global_ipv6 {:?}",
+            local_ipv4(),
+            default_gateway(),
+            global_ipv6()
+        );
     }
 }
