@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T019a are done (phases 2 to 4 complete, phase 5 started).
+Implementation approved and started: T001 to T020 are done (phases 2 to 4 complete; phase 5 but for T021).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T019a: Windows 1708, Linux 1675.
+numbers never drop. After T020: Windows 1709, Linux 1676.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -48,6 +48,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
   failed on, gives about 60 frames a second. `platform::capture::rate_capped`, the hub's `Seen::capped`, `Hold::capped`;
   the card under FPS (`QualityRows::with_cap`) and the notice (`tells_cap` in `app/src/panels/source.rs`). Tested with
   simulated sessions only: this PC is not capped, so neither the card nor the notice was seen in the running app.
+- T020: `surface_format` in `app/src/render/gpu.rs`: the first of `Bgra8Unorm` and `Rgba8Unorm` in the surface's list;
+  without one, the first that is not sRGB, as before. Tested on lists only; the window on an HDR screen: T021.
 
 ## Decisions
 
@@ -77,7 +79,8 @@ None.
 
 ## Next step
 
-Phase 5: T020 (the preview surface's format, `app/src/render/gpu.rs`), then T021 (foreground: ask the maintainer first).
+T021 (foreground, Windows: say what it will do and wait for the maintainer's go), with everything above marked "T021".
+If the maintainer is not available, phase 6 (T022 on) does not wait for it.
 Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

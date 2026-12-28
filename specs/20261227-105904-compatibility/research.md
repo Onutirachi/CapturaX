@@ -174,6 +174,7 @@ pictures can be bound to the shader, that a pool made again gives a picture of a
 stale when HDR is switched. Before 24H2 nothing changed: `reinhard` was already set, for duplication only.
 
 **Preview**: the surface picks `Bgra8Unorm` or `Rgba8Unorm` by name instead of "the first that is not sRGB".
+Without either (T020), the first that is not sRGB is still taken.
 
 ## R7. Capture cards (FR-011, FR-012, FR-015)
 

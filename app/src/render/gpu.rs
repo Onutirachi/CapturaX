@@ -243,6 +243,18 @@ pub struct Gpu {
     presents: u64,
 }
 
+/// The surface's format: plain 8-bit, so that the video bytes are shown as they are. An HDR screen
+/// may list a 10-bit or a half-float format first, and a half-float one is read as linear light:
+/// another format that is not sRGB is only taken when there is no 8-bit one.
+fn surface_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
+    use wgpu::TextureFormat::{Bgra8Unorm, Rgba8Unorm};
+    formats
+        .iter()
+        .find(|f| matches!(f, Bgra8Unorm | Rgba8Unorm))
+        .or_else(|| formats.iter().find(|f| !f.is_srgb()))
+        .copied()
+}
+
 /// The present mode's name in the `[present]` line.
 fn header_mode(mode: PresentMode, follow: bool) -> &'static str {
     if follow { "fifo-follow" } else { mode_name(mode) }
@@ -295,9 +307,8 @@ impl Gpu {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("surface not supported by the adapter")?;
-        // Plain (non-sRGB) format: the video bytes are shown as they are.
-        if let Some(format) = caps.formats.iter().find(|f| !f.is_srgb()) {
-            config.format = *format;
+        if let Some(format) = surface_format(&caps.formats) {
+            config.format = format;
         }
         config.present_mode = wgpu_mode(mode);
         // At most one frame waiting in the swap chain.
@@ -1089,6 +1100,19 @@ mod tests {
             order(LINUX, forced(Some(Dx12), None)),
             vec![(Dx12, vec![Mailbox, Immediate, Fifo])]
         );
+    }
+
+    #[test]
+    fn the_surface_is_plain_8_bit_whatever_comes_first() {
+        use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm, Rgba16Float};
+        assert_eq!(
+            surface_format(&[Rgb10a2Unorm, Rgba16Float, Bgra8UnormSrgb, Bgra8Unorm]),
+            Some(Bgra8Unorm)
+        );
+        assert_eq!(surface_format(&[Rgba16Float, Rgba8Unorm]), Some(Rgba8Unorm));
+        // Without one, any that is not sRGB, and nothing when all are.
+        assert_eq!(surface_format(&[Bgra8UnormSrgb, Rgb10a2Unorm]), Some(Rgb10a2Unorm));
+        assert_eq!(surface_format(&[Bgra8UnormSrgb]), None);
     }
 
     #[test]
