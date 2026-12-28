@@ -172,7 +172,8 @@ impl Panel {
                 name: e.name.clone(),
             })
             .collect();
-        let rows = audio::list_rows(&inputs, known, &self.in_effect(settings).recording).with_app_sound(app_sound);
+        let rows = audio::list_rows(&inputs, known, &self.in_effect(settings).recording)
+            .with_app_sound(app_sound && !facts.preview_audio.no_sound());
         if self.audio.as_ref() == Some(&rows) {
             return Vec::new();
         }

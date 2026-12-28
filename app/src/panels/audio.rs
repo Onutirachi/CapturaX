@@ -60,7 +60,8 @@ pub struct AudioRows {
     /// 8 sources counting System: both buttons are disabled ("Up to 8 sources").
     pub full: bool,
     /// Whether this system captures System and apps (`platform::audio::app_sound`); false: they
-    /// show as unavailable with the reason, the saved ones kept (compatibility FR-025).
+    /// show as unavailable with the reason, the saved ones kept (compatibility FR-025). False too
+    /// on a Linux whose sound does not go through PipeWire (FR-026).
     pub app_sound: bool,
 }
 

@@ -180,8 +180,12 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::PreviewAudio(preview_audio::Event::StateShown),
             Msg::Power(power::Event::Check),
         ],
-        // The Stream panel's Audio list shows the preview's input.
-        Note::PreviewAudioChanged => vec![Msg::Live(live::Event::Show(live::logic::Part::Audio))],
+        // The panels' Audio lists: the preview's input in Stream's, and whether there is sound at
+        // all in both.
+        Note::PreviewAudioChanged => vec![
+            Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Audio)),
+        ],
         // What the audio inputs hear of the preview audio's session.
         Note::AudioMonitor(event) => vec![Msg::Inputs(inputs::Event::Monitor(event))],
         Note::PreviewInputAsked { input, exclusive } => {
@@ -1158,10 +1162,13 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_audio_s_changes_reach_the_stream_panel_s_audio_list() {
+    fn the_preview_audio_s_changes_reach_the_panels_audio_lists() {
         assert!(matches!(
             route(Note::PreviewAudioChanged).as_slice(),
-            [Msg::Live(live::Event::Show(live::logic::Part::Audio))]
+            [
+                Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Audio))
+            ]
         ));
     }
 

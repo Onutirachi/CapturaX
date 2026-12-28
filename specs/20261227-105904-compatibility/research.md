@@ -287,7 +287,13 @@ reason takes the room of the volume and of **Choose apps**; a saved app can stil
 
 **PipeWire without sound** (FR-026): Ubuntu 22.04 uses it only for screen sharing (its own test plan). The sign is
 no output and no input listed after the first full list. `org.pulseaudio.Server` tells nothing: PipeWire claims
-the name too. A PC with no sound card has PipeWire's dummy output (**not proven**, checked on the Linux PC).
+the name too. A PC with no sound card has PipeWire's dummy output.
+**Checked** on the Linux PC (WirePlumber 0.5.21, 2026-12-28): with every card's profile off, WirePlumber lists `auto_null`
+at once, so such a PC does not show the notice. A restart of the sound services leaves the list empty for about 30 ms: the
+notice may show for that moment, and no delay was added for it.
+**As built (T036)**: `NoSound` is said after each connection's full list and at every change. In the preview it is a state of
+its own; what was chosen waits as any missing input and opens when it is listed. In the panels the reason takes the place
+FR-025's has, on System, the apps, **Add app** and **Add device**; a saved System or app keeps its track, silent.
 
 **Quantum** (FR-027), **measured** on the Linux PC, silence for 14 s with 8 processors:
 

@@ -42,8 +42,12 @@ export global AudioRow {
     out property <length> lead-gap: 6px;
     // A source row's height: the same for every row, so a dragged row's place is its index.
     out property <length> source-height: 62px;
-    // Why System and apps are unavailable (compatibility FR-025, FR-030).
-    out property <string> app-sound-needs: @tr("Windows 10 version 2004 or later required");
+    // Set by Rust (`platform::IS_WINDOWS`): what sound needs differs.
+    in property <bool> windows: true;
+    // Why System and apps are unavailable (compatibility FR-025, FR-026, FR-030).
+    out property <string> app-sound-needs: root.windows
+        ? @tr("Windows 10 version 2004 or later required")
+        : @tr("PipeWire required");
 }
 
 // The Track column's cell (FR-016): a grip's room (the grip itself in the source rows), then the
@@ -773,7 +777,10 @@ component AddRow inherits HorizontalLayout {
             text: @tr("Add device");
             enabled: !root.locked && !root.full && !root.no-inputs;
             tip-wanted: !root.locked && (root.full || root.no-inputs);
-            tip-text: root.full ? @tr("Up to 8 sources") : @tr("No inputs");
+            // Linux without sound has no inputs for the same reason as no apps.
+            tip-text: root.full ? @tr("Up to 8 sources")
+                : !AudioRow.windows && !root.app-sound ? AudioRow.app-sound-needs
+                : @tr("No inputs");
             clicked => { root.add-device(); }
         }
     }

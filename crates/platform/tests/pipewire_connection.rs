@@ -1,15 +1,18 @@
 //! The `pipewire` thread's connection: tried again from the first one on, with its state said
-//! (spec 20261225-232827-reliability, FR-016). The server is one of the test's own, in a folder
+//! (spec 20261225-232827-reliability, FR-016), and a server without sound told from one with it
+//! (spec 20261227-105904-compatibility, FR-026). The server is one of the test's own, in a folder
 //! of its own and with no devices: the user's sound is never touched. The only test of this file:
 //! it sets the process's environment.
 #![cfg(target_os = "linux")]
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use capturax_platform::audio::{AudioEvent, Monitor};
+use capturax_platform::audio::AudioEvent::{self, Added};
+use capturax_platform::audio::Monitor;
 
 /// Enough for a try every second and a server's start on a busy machine.
 const WAIT: Duration = Duration::from_secs(20);
@@ -20,8 +23,13 @@ context.spa-libs = { support.* = support/libspa-support }
 context.modules = [
     { name = libpipewire-module-protocol-native }
     { name = libpipewire-module-access }
+    { name = libpipewire-module-adapter }
 ]
 "#;
+
+/// Makes an output without a device.
+const SINK: &str = "create-node adapter { factory.name=support.null-audio-sink node.name=capturax.test.sink \
+                    media.class=Audio/Sink }";
 
 /// The test's folder, removed at the end.
 struct Folder(PathBuf);
@@ -91,11 +99,36 @@ fn a_server_that_is_not_there_is_waited_for() {
         default_output: None,
     };
     assert_eq!(next(&events), empty);
+    assert_eq!(next(&events), AudioEvent::NoSound(true));
+
+    // An output comes and leaves. `pw-cli` keeps what it made while it runs.
+    match Command::new("pw-cli")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+    {
+        Ok(mut cli) => {
+            let mut commands = cli.stdin.take().unwrap();
+            writeln!(commands, "{SINK}").unwrap();
+            let Added(sink) = next(&events) else {
+                panic!("the sink was not added");
+            };
+            assert_eq!(sink.id, "capturax.test.sink");
+            assert_eq!(next(&events), AudioEvent::NoSound(false));
+            let _ = cli.kill();
+            let _ = cli.wait();
+            assert_eq!(next(&events), AudioEvent::Removed(sink.id));
+            assert_eq!(next(&events), AudioEvent::NoSound(true));
+        }
+        Err(error) => eprintln!("pw-cli: {error}: the output that comes was not tested"),
+    }
 
     // Lost later, and back: the list is not sent again.
     drop(server);
     assert_eq!(next(&events), AudioEvent::Connected(false));
+    assert_eq!(next(&events), AudioEvent::NoSound(false));
     let _server = Server::start(&folder.0);
     assert_eq!(next(&events), AudioEvent::Connected(true));
+    assert_eq!(next(&events), AudioEvent::NoSound(true));
     assert_eq!(events.recv_timeout(Duration::from_millis(500)).ok(), None);
 }

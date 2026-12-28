@@ -3928,6 +3928,14 @@ mod tests {
         };
         let outs = on_panel(&mut recording, refused, &mut settings);
         assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if !rows.app_sound && rows.system));
+        // So does a PipeWire without sound, whatever the system can capture (compatibility FR-026).
+        let facts = Facts {
+            preview_audio: std::sync::Arc::new(crate::features::preview_audio::logic::Published::without_sound()),
+            ..Facts::default()
+        };
+        recording.panel.forget();
+        let outs = recording.panel.known_apps(&[], false, true, &settings, &facts);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if !rows.app_sound));
         // A reset shows every part again even if unchanged.
         assert!(on_panel(&mut recording, Event::MenusReset, &mut settings).is_empty());
         assert_eq!(

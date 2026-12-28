@@ -14,7 +14,9 @@
 //! `Removed` and the thread connects again, trying once a second; the endpoints of the new
 //! connection are then reported `Added`. The watchers stay through it. A first connection that
 //! fails is tried again the same way. `Connected` says each change: false when there is no
-//! connection, true when the server of a new one has answered.
+//! connection, true when the server of a new one has answered. `NoSound` says when that server has
+//! no input and no output (compatibility research R9): a system that uses PipeWire for screen
+//! sharing alone. One with no sound card still has WirePlumber's dummy output.
 //!
 //! The session's side lives here too: each side is a stream in the node group
 //! `capturax.preview`, so PipeWire runs the capture and the playback in one cycle (research R3).
@@ -372,6 +374,8 @@ struct Reports {
     connected: Cell<bool>,
     /// The first list was sent.
     listed: Cell<bool>,
+    /// The `NoSound` last said.
+    no_sound: Cell<bool>,
     /// The endpoints reported present, by global id.
     present: RefCell<BTreeMap<u32, Endpoint>>,
     /// Ids of reported endpoints whose node left, to report at the next flush.
@@ -385,6 +389,7 @@ impl Reports {
         Self {
             connected: Cell::new(true),
             listed: Cell::default(),
+            no_sound: Cell::default(),
             present: RefCell::default(),
             gone: RefCell::default(),
             default_output: RefCell::default(),
@@ -402,12 +407,23 @@ impl Reports {
         }
     }
 
+    /// Says whether the server has neither input nor output, when that changed.
+    fn set_no_sound(&self, no_sound: bool) {
+        if self.no_sound.replace(no_sound) != no_sound {
+            log::info!("pipewire: no input and no output: {no_sound}");
+            self.emit(&AudioEvent::NoSound(no_sound));
+        }
+    }
+
     fn watch(&self, number: u64, on_event: OnAudioEvent) {
         if !self.connected.get() {
             on_event(AudioEvent::Connected(false));
         }
         if self.listed.get() {
             on_event(self.list());
+        }
+        if self.no_sound.get() {
+            on_event(AudioEvent::NoSound(true));
         }
         self.watchers.borrow_mut().push((number, on_event));
     }
@@ -442,6 +458,7 @@ impl Reports {
     /// The connection closed: everything reported is gone.
     fn lost(&self) {
         self.set_connected(false);
+        self.set_no_sound(false);
         let present = self.present.take();
         let ids = self.gone.take().into_iter().chain(present.into_values().map(|e| e.id));
         for id in ids {
@@ -777,6 +794,7 @@ impl State {
             *reports.present.borrow_mut() = current.into_iter().collect();
             *reports.default_output.borrow_mut() = default;
             reports.emit(&reports.list());
+            reports.set_no_sound(reports.present.borrow().is_empty());
             return;
         }
         for id in reports.gone.take() {
@@ -792,6 +810,7 @@ impl State {
             reports.default_output.borrow_mut().clone_from(&default);
             reports.emit(&AudioEvent::DefaultOutput(default));
         }
+        reports.set_no_sound(reports.present.borrow().is_empty());
     }
 }
 

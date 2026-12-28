@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T035 are done.
+Implementation approved and started: T001 to T036 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T035 are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,9 +23,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T035: `platform::audio::app_sound()`; on a Windows without per-app sound, System and apps are disabled in both panels with
-the reason, and a recording or live goes on with the others (research R9, "As built (T035)"). Every finished task in
-[handoff-history.md](handoff-history.md).
+T036: a PipeWire with no input and no output says **Audio unavailable** / **PipeWire required** in the toolbar, and
+**PipeWire required** in both panels' Audio lists; it leaves by itself when a device is listed (research R9, "As built (T036)").
+Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -75,6 +75,10 @@ the reason, and a recording or live goes on with the others (research R9, "As bu
   surround output plays in the front pair only (it played in every speaker).
 - Taken by the agent in T035, open to correction: a saved System or app that is unavailable keeps its track, silent, and its
   switch as saved; the volume and **Choose apps** leave the row, for the reason to fit.
+- Maintainer, 2026-12-28 (FR-026), from `mockups/pipewire-title.html`: the panels show only the reason, **PipeWire required**, on
+  System and the apps, without the title **Audio unavailable**, which stays in the toolbar's menu.
+- Taken by the agent in T036, open to correction: the Record panel's Audio list now also follows inputs that come and go while
+  it is open (Stream's did).
 
 ## Open questions
 
@@ -82,7 +86,7 @@ None.
 
 ## Next step
 
-T036: `NoSound(bool)` on Linux, "Audio unavailable" / "PipeWire required" in the toolbar and panels (on the Linux PC, over SSH).
+T037: the viewer page (plan step 10; US3), phase 10 of [tasks.md](tasks.md).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.
@@ -97,5 +101,6 @@ Disk D: is a hard disk that nearly stops after much writing (5 MB/s, a build hel
 with `CARGO_TARGET_DIR=E:/capturax-target` (11 GB, already built; delete it when the spec is merged).
 Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
 Checks: `scratch/k-check3.sh <name>` (Windows, whole, clippy on E: too), `scratch/k-linux.sh <log>` (Linux, committed code only); both can run side by side; one
-crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
+crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`;
+the app on the Linux PC with no sound: `scratch/t036-app.sh "<steps>"`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

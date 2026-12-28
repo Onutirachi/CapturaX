@@ -93,6 +93,7 @@ impl App {
             options.stats,
         );
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
+        crate::ui::AudioRow::get(&ui.app).set_windows(platform::IS_WINDOWS);
         let sender = proxy.clone();
         let on = sender.clone();
         ui.app.on_dismiss_notice(move || {

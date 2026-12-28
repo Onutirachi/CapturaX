@@ -61,3 +61,7 @@ Finished sessions, moved from [handoff.md](handoff.md).
   surround device tried. Whole checks: Windows 1753, Linux 1718.
 - T035: `app_sound` in `crates/platform/src/windows/audio/loopback.rs`, `AudioRows::app_sound`; research R9, "As built (T035)".
   Looked at off screen, both panels, wide and compact, in English; no old Windows tried. Whole checks: Windows 1755, Linux 1718.
+- T036: `AudioEvent::NoSound`, `AudioState::NoSound`, `Published::no_sound`; research R9, "As built (T036)". Looked at in the
+  real app on the Linux PC, in Portuguese, with a PipeWire of the test's own without sound: the menu, both panels, and Record's
+  list and the menu changing back when an output came. Not tried: the buttons' tooltips, a recording or a live there. Whole
+  checks: Windows 1756, Linux 1719.

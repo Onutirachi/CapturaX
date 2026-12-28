@@ -198,11 +198,11 @@ Never stage `scratch/`.
 - [X] T035 [P] [US5] `app_sound()` in `crates/platform/src/windows/audio/loopback.rs`: false under build 19041 (`RtlGetVersion`) or after
   an activation refused as not supported; true on Linux. System and apps disabled with the reason in
   `app/src/panels/audio.rs` and `app/ui/components/audio-list.slint`; a recording or live with a saved one goes on with the others
-- [ ] T036 [P] [US5] `NoSound(bool)` in `crates/platform/src/audio.rs` and `crates/platform/src/linux/pipewire.rs`: connected, first full
+- [X] T036 [P] [US5] `NoSound(bool)` in `crates/platform/src/audio.rs` and `crates/platform/src/linux/pipewire.rs`: connected, first full
   list received, no input and no output; false as soon as one is listed. "Audio unavailable" / "PipeWire required" in the
   toolbar and panels through `app/src/services/audio.rs`, `app/src/features/preview_audio/logic/controller.rs` and
   `app/ui/texts.slint`, apart from "Waiting for PipeWire". Check on the Linux PC that a PC with no sound card, which has
-  PipeWire's dummy output, does not show it (research R9, not proven)
+  PipeWire's dummy output, does not show it (research R9)
 
 **Checkpoint**: US5 complete except its final checks.
 

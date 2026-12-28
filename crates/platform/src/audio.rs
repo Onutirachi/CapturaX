@@ -155,6 +155,10 @@ pub enum AudioEvent {
     /// when PipeWire does not answer (`Listed` then comes after the true) and when a connection
     /// is lost, before its endpoints are `Removed`; true before those of the new one.
     Connected(bool),
+    /// Linux: PipeWire answers and lists no input and no output, so the system's sound does not go
+    /// through it (compatibility FR-026), said when it changes. True only after a connection's full
+    /// list; false once an endpoint is listed, or with the connection lost.
+    NoSound(bool),
 }
 
 /// Why an audio side could not open or stopped (research R7).

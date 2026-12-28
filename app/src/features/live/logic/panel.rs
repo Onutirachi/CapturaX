@@ -161,7 +161,8 @@ impl Panel {
         if stale {
             self.audio = None;
         }
-        let rows = audio_rows(&inputs(facts), known, settings, self.window_audio.as_ref()).with_app_sound(app_sound);
+        let rows = audio_rows(&inputs(facts), known, settings, self.window_audio.as_ref())
+            .with_app_sound(app_sound && !facts.preview_audio.no_sound());
         if self.audio.as_ref() == Some(&rows) {
             return Vec::new();
         }

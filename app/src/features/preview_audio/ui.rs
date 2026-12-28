@@ -132,7 +132,8 @@ fn audio_notice_tone(notice: &super::logic::Notice) -> &'static str {
         | Notice::InUse(_)
         | Notice::Held(_)
         | Notice::Fallback(_)
-        | Notice::Unavailable => "warn",
+        | Notice::Unavailable
+        | Notice::NoSound => "warn",
         Notice::Blocked | Notice::Failed(_) => "bad",
     }
 }
@@ -142,7 +143,7 @@ fn audio_notice_tone(notice: &super::logic::Notice) -> &'static str {
 fn audio_notice_name(notice: &super::logic::Notice, texts: &Texts) -> slint::SharedString {
     use super::logic::Notice;
     match notice {
-        Notice::NoPair | Notice::Blocked | Notice::Unavailable => Default::default(),
+        Notice::NoPair | Notice::Blocked | Notice::Unavailable | Notice::NoSound => Default::default(),
         Notice::Failed(name) | Notice::Reconnecting(name) if name.is_empty() => {
             texts.get_audio_system_default_unnamed()
         }
@@ -166,6 +167,7 @@ fn audio_notice_detail(notice: &super::logic::Notice, texts: &Texts) -> slint::S
         Notice::Reconnecting(_) | Notice::Held(_) | Notice::Failed(_) => Default::default(),
         Notice::Fallback(_) => texts.get_audio_using_default(),
         Notice::Unavailable => texts.get_audio_unavailable_detail(),
+        Notice::NoSound => texts.get_audio_no_sound_detail(),
     }
 }
 
@@ -217,7 +219,7 @@ fn audio_label(label: &super::logic::Label, texts: &Texts) -> slint::SharedStrin
                 Notice::Blocked => texts.get_preview_blocked(),
                 Notice::InUse(_) | Notice::Held(_) => texts.get_audio_device_in_use(),
                 Notice::Failed(_) => texts.get_audio_cannot_open(),
-                Notice::Unavailable => texts.get_audio_unavailable(),
+                Notice::Unavailable | Notice::NoSound => texts.get_audio_unavailable(),
             }
         }
         Label::Action(Action::TryAgain) => texts.get_try_again(),

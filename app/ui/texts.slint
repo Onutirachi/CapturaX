@@ -226,6 +226,8 @@ export global Texts {
     out property <string> audio-tag-unavailable: @tr("Unavailable");
     out property <string> audio-unavailable: @tr("Audio unavailable");
     out property <string> audio-unavailable-detail: @tr("Waiting for PipeWire");
+    // Linux whose sound does not go through PipeWire (compatibility FR-026).
+    out property <string> audio-no-sound-detail: @tr("PipeWire required");
     // An exclusive device refused exclusive mode and plays shared (User Story 4), and the tag of
     // a side playing exclusive.
     out property <string> audio-exclusive-unavailable: @tr("Exclusive mode unavailable");
