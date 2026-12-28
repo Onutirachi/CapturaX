@@ -30,18 +30,19 @@
 //!
 //! ```text
 //! pipewiresrc fd=<fd> path=<node> always-copy=true
-//!   ! videoconvert ! videoscale add-borders=true
+//!   ! videocrop (the part of the picture the stream marks) ! videoconvert ! videoscale add-borders=true
 //!   ! video/x-raw,format=NV12,width=<w>,height=<h>,colorimetry=<limited>
 //!   ! tee ─ taps
 //! ```
 //!
-//! in system memory, the same size and range (`InputMemory::System`). The portal's rate is not
+//! in system memory, the same size and range (`InputMemory::System`). GNOME gives a window as a picture of the whole
+//! screen's size with the window's part marked (`SPA_META_VideoCrop`), which OBS also cuts (compatibility R13, SCR-1). The portal's rate is not
 //! forced: a static screen sends frames only when it changes, and the recording's feeder repeats
 //! the last one.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gst::prelude::*;
 use gst_video::VideoFrameExt;
@@ -225,6 +226,104 @@ impl Shared {
             return;
         }
         (self.on_event)(event);
+    }
+
+    /// The source gives pictures of `size` at `fps`: told once.
+    fn plays(&self, (width, height): (u32, u32), fps: u32) {
+        if !self.playing.swap(true, Ordering::SeqCst) {
+            self.event(ScreenEvent::Playing { width, height, fps });
+        }
+    }
+}
+
+/// How long a stream's first picture is waited for before its size is taken from its caps: a still source may
+/// give none.
+const FIRST_PICTURE: Duration = Duration::from_secs(1);
+
+/// Tells the size of the caps when no picture came to tell its own.
+fn playing_soon(shared: &Arc<Shared>, size: (u32, u32), fps: u32) {
+    if shared.playing.load(Ordering::SeqCst) {
+        return;
+    }
+    let weak = Arc::downgrade(shared);
+    let spawned = std::thread::Builder::new()
+        .name(format!("screen-{}-size", shared.session))
+        .spawn(move || {
+            std::thread::sleep(FIRST_PICTURE);
+            if let Some(shared) = weak.upgrade() {
+                shared.plays(size, fps);
+            }
+        });
+    if spawned.is_err() {
+        shared.plays(size, fps);
+    }
+}
+
+/// Cuts the part of each picture its `GstVideoCropMeta` marks (`pipewiresrc` adds it from PipeWire's).
+struct Cropper {
+    /// The `videocrop`.
+    element: gst::Element,
+    state: Mutex<CropState>,
+}
+
+#[derive(Default)]
+struct CropState {
+    /// The pictures' size and rate, from their caps.
+    size: (u32, u32),
+    fps: u32,
+    /// What is cut at the left, top, right and bottom.
+    cut: [u32; 4],
+}
+
+impl Cropper {
+    fn new(element: gst::Element) -> Self {
+        Self {
+            element,
+            state: Mutex::default(),
+        }
+    }
+
+    /// Pictures of `size` come: nothing is cut until the first one tells, as the old cut may not fit.
+    fn reset(&self, size: (u32, u32), fps: u32) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (state.size, state.fps) = (size, fps);
+        self.cut(&mut state, [0; 4]);
+    }
+
+    /// Cuts `buffer`'s marked part from it on; the size and rate it leaves, if the caps came. The mark is taken
+    /// off: `videocrop` would add its own cut to it.
+    fn follow(&self, buffer: &mut gst::Buffer) -> Option<((u32, u32), u32)> {
+        let marked = buffer.meta::<gst_video::VideoCropMeta>().map(|meta| meta.rect());
+        if marked.is_some()
+            && let Some(meta) = buffer.make_mut().meta_mut::<gst_video::VideoCropMeta>()
+        {
+            let _ = meta.remove();
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (width, height) = state.size;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let cut = marked.map_or([0; 4], |(x, y, w, h)| {
+            let (x, y) = (x.min(width), y.min(height));
+            let (w, h) = (w.min(width - x), h.min(height - y));
+            match w == 0 || h == 0 {
+                true => [0; 4],
+                false => [x, y, width - x - w, height - y - h],
+            }
+        });
+        self.cut(&mut state, cut);
+        Some(((width - cut[0] - cut[2], height - cut[1] - cut[3]), state.fps))
+    }
+
+    fn cut(&self, state: &mut CropState, cut: [u32; 4]) {
+        if state.cut == cut {
+            return;
+        }
+        for (side, pixels) in ["left", "top", "right", "bottom"].into_iter().zip(cut) {
+            self.element.set_property(side, to_i32(pixels));
+        }
+        state.cut = cut;
     }
 }
 
@@ -762,6 +861,7 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
     };
     // The first element after the source: its sink pad sees the source's own caps.
     let first = chain.len();
+    let mut cropper = None;
     match memory {
         Memory::D3d12 => {
             // Pushed pictures keep their own times: the feeders downstream drop or repeat them
@@ -791,10 +891,12 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                     .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
                     .build(),
             );
+            let crop = make("videocrop")?;
             let convert = on_every_core("videoconvert")?;
             let scale = on_every_core("videoscale")?;
             scale.set_property("add-borders", true);
-            chain.extend([square, convert, scale]);
+            cropper = Some(crop.clone());
+            chain.extend([square, crop, convert, scale]);
         }
     }
     let first = chain[first].clone();
@@ -809,6 +911,8 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
     pipeline.add_many(&chain).map_err(|e| format!("pipeline: {e}"))?;
     gst::Element::link_many(&chain).map_err(|e| format!("pipeline: {e}"))?;
 
+    let cropper = cropper.map(|element| Arc::new(Cropper::new(element)));
+    let cropped = cropper.clone();
     // Playing: the source's first caps, its own size and rate.
     if let Some(pad) = first.static_pad("sink") {
         let weak = Arc::downgrade(shared);
@@ -829,19 +933,34 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                     video.par().numer(),
                     video.par().denom()
                 );
-                if !shared.playing.swap(true, Ordering::SeqCst) {
-                    let fps = caps.caps().structure(0).map_or(fps, |s| source_fps(s, fps));
-                    shared.event(ScreenEvent::Playing {
-                        width: video.width(),
-                        height: video.height(),
-                        fps,
-                    });
-                }
                 let size = (video.width(), video.height());
+                let fps = caps.caps().structure(0).map_or(fps, |s| source_fps(s, fps));
+                match &cropper {
+                    // The first picture says which part of it is the source's.
+                    Some(cropper) => {
+                        cropper.reset(size, fps);
+                        playing_soon(&shared, size, fps);
+                    }
+                    None => shared.plays(size, fps),
+                }
                 let previous = shared.size.lock().ok().and_then(|mut last| last.replace(size));
                 if shared.restart_on_resize && previous.is_some_and(|previous| previous != size) {
                     restart_source(&shared);
                 }
+            }
+            gst::PadProbeReturn::Ok
+        });
+    }
+    if let Some(pad) = first.static_pad("sink")
+        && let Some(cropper) = cropped
+    {
+        let weak = Arc::downgrade(shared);
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            if let Some(gst::PadProbeData::Buffer(buffer)) = &mut info.data
+                && let Some((size, fps)) = cropper.follow(buffer)
+                && let Some(shared) = weak.upgrade()
+            {
+                shared.plays(size, fps);
             }
             gst::PadProbeReturn::Ok
         });
@@ -986,8 +1105,7 @@ fn on_message(shared: &Shared, message: &gst::Message) {
 mod tests {
     use super::*;
     use std::str::FromStr;
-    use std::sync::{Mutex, mpsc};
-    use std::time::Duration;
+    use std::sync::mpsc;
 
     const WAIT: Duration = Duration::from_secs(10);
 
@@ -1227,6 +1345,86 @@ mod tests {
             );
             session.close();
         }
+    }
+
+    #[test]
+    fn a_marked_part_is_cut_and_keeps_its_shape() {
+        gst::init().unwrap();
+        let (on_event, events) = events();
+        // GNOME's window stream: a picture of the screen's size, the window's part marked.
+        let session = ScreenSession::open_test(Memory::System, (1920, 1080), "white", None, (640, 360, 30), on_event);
+        let part = Arc::new(Mutex::new((0u32, 0u32, 960u32, 540u32)));
+        let deadline = Instant::now() + WAIT;
+        let source = loop {
+            let pipeline = session.shared.taps.pipeline();
+            if let Some(source) = pipeline.and_then(|p| p.by_name("test-size")) {
+                break source;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        let marked = Arc::clone(&part);
+        source
+            .static_pad("src")
+            .unwrap()
+            .add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                if let Some(gst::PadProbeData::Buffer(buffer)) = &mut info.data {
+                    let part = *marked.lock().unwrap();
+                    let buffer = buffer.make_mut();
+                    gst_video::VideoCropMeta::add(buffer, part);
+                    // Outside the part, black: it must not show.
+                    let (x, y, w, h) = part;
+                    let mut map = buffer.map_writable().unwrap();
+                    for (i, pixel) in map.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let (px, py) = (i as u32 % 1920, i as u32 / 1920);
+                        if px < x || px >= x + w || py < y || py >= y + h {
+                            pixel.fill(0);
+                        }
+                    }
+                }
+                gst::PadProbeReturn::Ok
+            });
+        let (sender, buffers) = mpsc::sync_channel(1);
+        let _tap = session.tap(1, move |buffer, _| {
+            let _ = sender.try_send(buffer);
+        });
+        let ScreenEvent::Playing { width, height, .. } = events.recv_timeout(WAIT).unwrap() else {
+            panic!("not playing");
+        };
+        // The probe may come after the first pictures, which are then whole.
+        assert!(
+            [(960, 540), (1920, 1080)].contains(&(width, height)),
+            "{width}x{height}"
+        );
+        let until = |wanted: &dyn Fn(&[u8]) -> bool, y: usize| {
+            let deadline = Instant::now() + WAIT;
+            loop {
+                let row = luma_row(&buffers.recv_timeout(WAIT).unwrap(), y, 640);
+                if wanted(&row) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{:?}",
+                    [row[5], row[200], row[320], row[635]]
+                );
+            }
+        };
+        let white = |luma: u8| luma > 230;
+        let black = |luma: u8| luma < 20;
+        until(&|row| [5, 320, 635].iter().all(|&x| white(row[x])), 355);
+        // The window gets tall, elsewhere in the picture: 3:4 into 640 × 360 is 270 wide.
+        *part.lock().unwrap() = (300, 200, 600, 800);
+        until(
+            &|row| [5, 175, 465, 635].iter().all(|&x| black(row[x])) && [195, 320, 445].iter().all(|&x| white(row[x])),
+            5,
+        );
+        assert_eq!(
+            session.shared.restarts.load(Ordering::SeqCst),
+            0,
+            "the picture's size is the same"
+        );
+        session.close();
     }
 
     #[test]
