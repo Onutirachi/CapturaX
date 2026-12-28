@@ -388,6 +388,11 @@ of late data went in one append of 27 KB. Safari was not tried.
   tag** shows. miniupnpd refuses an opening asked from another address than the one to open; our requests go by
   IPv4, so it refuses them (known, direct link R14). FR-022 makes that visible.
 
+**As built (T041)**. `discover` in `crates/live/src/upnp.rs`. The gateway is known by the address in its description's URL.
+Each description is read on its own thread, so a device that hangs does not hide the router. The others are asked, side by
+side, only when two or more answer without the gateway; one that does not tell its state counts as not connected, as in
+miniupnpc. `Up` counts as connected, also from there. `GetFirewallStatus` and `GetStatusInfo` are written from miniupnpd's source.
+
 ## R12. The diagnosis's claims that were wrong
 
 | Claim | Fact |

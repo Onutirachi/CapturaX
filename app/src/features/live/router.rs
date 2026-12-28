@@ -4,7 +4,7 @@
 //! the openings that a crash left. Each opening made or closed is an [`Event`]: the app keeps the
 //! settings' list with them.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -78,7 +78,7 @@ impl Keeper {
             if is_stopped(&stopped) {
                 return;
             }
-            match upnp::discover(pc.ipv4, SEARCH) {
+            match upnp::discover(pc.ipv4, platform::net::default_gateway(), SEARCH) {
                 Ok(router) => keep(&router, pc, &stopped, EVERY, &send),
                 Err(_) => {
                     send(Event::Found(State {
@@ -123,7 +123,7 @@ pub fn clean(left: Vec<Saved>, pc: Option<Ipv4Addr>, send: impl Fn(Event) + Send
 /// None for no router. False when no thread starts.
 pub fn check(port: u16, pc: Ipv4Addr, send: impl FnOnce(Option<RouterFound>) + Send + 'static) -> bool {
     spawn(move || {
-        let found = upnp::discover(pc, SEARCH).ok();
+        let found = upnp::discover(pc, platform::net::default_gateway(), SEARCH).ok();
         send(found.map(|router| look(&router, port, pc)));
     })
     .is_some()
@@ -156,7 +156,7 @@ impl<F: Fn()> Drop for OnDrop<F> {
 /// What is asked of a router; the tests have their own.
 trait Gateway: Sync {
     fn external_ipv4(&self) -> Result<Ipv4Addr, UpnpError>;
-    fn mapping(&self, port: u16) -> Result<Option<Ipv4Addr>, UpnpError>;
+    fn mapping(&self, port: u16) -> Result<Option<SocketAddrV4>, UpnpError>;
     fn add_mapping(&self, port: u16, client: Ipv4Addr) -> Result<Opening, UpnpError>;
     fn add_pinhole(&self, client: Ipv6Addr, port: u16) -> Result<Opening, UpnpError>;
     fn renew(&self, opening: &Opening) -> Result<(), UpnpError>;
@@ -169,7 +169,7 @@ impl Gateway for Router {
     fn external_ipv4(&self) -> Result<Ipv4Addr, UpnpError> {
         self.external_ipv4()
     }
-    fn mapping(&self, port: u16) -> Result<Option<Ipv4Addr>, UpnpError> {
+    fn mapping(&self, port: u16) -> Result<Option<SocketAddrV4>, UpnpError> {
         self.mapping(port)
     }
     fn add_mapping(&self, port: u16, client: Ipv4Addr) -> Result<Opening, UpnpError> {
@@ -311,7 +311,7 @@ fn renew_one(
 /// not tell is asked at Go live.
 fn look(router: &impl Gateway, port: u16, pc: Ipv4Addr) -> RouterFound {
     let mapping = match router.mapping(port) {
-        Ok(Some(client)) if client != pc => Mapping::Conflict,
+        Ok(Some(client)) if *client.ip() != pc => Mapping::Conflict,
         _ => Mapping::Possible,
     };
     RouterFound {
@@ -332,7 +332,9 @@ fn clean_up<G: Gateway>(
         match (router_of(&saved), opening(&saved)) {
             (Some(router), Some(opening)) => {
                 let ours = match opening {
-                    Opening::Port { port, .. } => router.mapping(port).map(|client| client.is_some() && client == pc),
+                    Opening::Port { port, .. } => router
+                        .mapping(port)
+                        .map(|client| client.is_some_and(|client| Some(*client.ip()) == pc)),
                     Opening::Pinhole { .. } => Ok(true),
                 };
                 match ours.and_then(|ours| if ours { router.remove(&opening) } else { Ok(()) }) {
@@ -455,9 +457,9 @@ mod tests {
             let told = std::mem::replace(&mut *self.told.lock().unwrap(), true);
             Ok(self.moved.filter(|_| told).unwrap_or(ADDRESS))
         }
-        fn mapping(&self, port: u16) -> Result<Option<Ipv4Addr>, UpnpError> {
+        fn mapping(&self, port: u16) -> Result<Option<SocketAddrV4>, UpnpError> {
             self.note(format!("mapping {port}"));
-            Ok(self.mapped)
+            Ok(self.mapped.map(|client| SocketAddrV4::new(client, port)))
         }
         fn add_mapping(&self, port: u16, client: Ipv4Addr) -> Result<Opening, UpnpError> {
             self.note(format!("map {port}"));

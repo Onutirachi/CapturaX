@@ -168,7 +168,7 @@ fn ipv4(found: &Found) -> Link {
         return link(best_known, Some(Tag::PortClosed), Some(Card::PortClosed), false);
     }
     if let Some(router) = router {
-        if let Some(external) = external.filter(|a| is_cgnat(*a)) {
+        if let Some(external) = external.filter(|a| !is_public(*a)) {
             return link(Some(external), Some(Tag::Cgnat), Some(Card::Cgnat), false);
         }
         match router.mapping {
@@ -194,6 +194,32 @@ pub fn is_cgnat(address: Ipv4Addr) -> bool {
     let [first, second, ..] = address.octets();
     address.is_private() || (first == 100 && second & 0xc0 == 64)
 }
+
+/// An address the internet can reach: not shared or private, and not one of a side that is down
+/// (`0.0.0.0`) or of the machine or link alone.
+pub fn is_public(address: Ipv4Addr) -> bool {
+    !RESERVED.iter().any(|(network, bits)| {
+        let shift = 32 - bits;
+        u32::from(address) >> shift == u32::from(*network) >> shift
+    })
+}
+
+/// The ranges no router can have as its internet address, with their length in bits: miniupnpc's list
+/// (`addr_is_reserved.c`), without the ones kept for documentation and for other services, which no router gets.
+const RESERVED: [(Ipv4Addr, u32); 11] = [
+    (Ipv4Addr::new(0, 0, 0, 0), 8),
+    (Ipv4Addr::new(10, 0, 0, 0), 8),
+    (Ipv4Addr::new(100, 64, 0, 0), 10),
+    (Ipv4Addr::new(127, 0, 0, 0), 8),
+    (Ipv4Addr::new(169, 254, 0, 0), 16),
+    (Ipv4Addr::new(172, 16, 0, 0), 12),
+    // DS-Lite: the carrier shares its IPv4 among routers with an address of this one (RFC 6333).
+    (Ipv4Addr::new(192, 0, 0, 0), 24),
+    (Ipv4Addr::new(192, 168, 0, 0), 16),
+    (Ipv4Addr::new(198, 18, 0, 0), 15),
+    (Ipv4Addr::new(224, 0, 0, 0), 4),
+    (Ipv4Addr::new(240, 0, 0, 0), 4),
+];
 
 /// The settings' Public address (FR-030): an IPv4 address or a host name (labels of letters,
 /// digits and inner hyphens, 1–63 characters each, at most 253 in all, the last not all digits).
@@ -308,7 +334,14 @@ mod tests {
 
     #[test]
     fn a_private_or_shared_router_address_is_cgnat() {
-        for external in ["10.1.2.3", "172.20.0.1", "192.168.1.1", "100.64.0.1", "100.127.255.254"] {
+        for external in [
+            "10.1.2.3",
+            "172.20.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "192.0.0.2",
+        ] {
             let found = Found {
                 router: router(external, Mapping::Made),
                 stun: Some(v4("203.0.113.9")),
@@ -503,6 +536,36 @@ mod tests {
             "8.8.8.8",
         ] {
             assert!(!is_cgnat(v4(address)), "{address}");
+        }
+    }
+
+    #[test]
+    fn addresses_the_internet_reaches() {
+        for text in [
+            "203.0.113.7",
+            "8.8.8.8",
+            "100.128.0.1",
+            "192.0.1.1",
+            "198.17.255.255",
+            "198.20.0.1",
+            "223.255.255.255",
+        ] {
+            assert!(is_public(v4(text)), "{text}");
+        }
+        for text in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "192.0.0.2",
+            "198.18.0.1",
+            "198.19.255.255",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+        ] {
+            assert!(!is_public(v4(text)), "{text}");
         }
     }
 

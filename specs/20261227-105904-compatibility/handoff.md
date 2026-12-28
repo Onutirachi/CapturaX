@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T040 are done.
+Implementation approved and started: T001 to T041 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T040 are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,8 +23,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T040: `platform::net::default_gateway()`, the router of the IPv4 default route; None where that route has no router (a VPN).
-Right on both PCs. Nothing uses it yet.
+T041: the search goes out twice and the default gateway wins, else the best connected router (`upnp::discover`). The live and
+Access use it. `connected()`, `firewall_enabled()` and `mapping()` (the PC and its port) are ready for T042 and T045, and
+`links::is_public` for T045. No router answers UPnP on this network: only simulated ones were tried (list it per FR-032).
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -89,14 +90,17 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Taken by the agent in T039, open to correction (contract, "Appending", rule 3): with nothing more than 1 s behind to remove, a
   full memory loads the live again at once.
 
+- Taken by the agent in T041, open to correction: when the gateway does not answer and only one other router does, it is used
+  without being asked its state.
+
 ## Open questions
 
 None.
 
 ## Next step
 
-T041: the search and the choice between routers in `crates/live/src/upnp.rs`, contract "Choice" of
-[router](contracts/router.md), with its tests. Phase 11 of [tasks.md](tasks.md).
+T042: the keeper in `app/src/features/live/router.rs` as one loop, contract "Keeping" up to conflicts of
+[router](contracts/router.md), with its tests in simulated time. Phase 11 of [tasks.md](tasks.md).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.

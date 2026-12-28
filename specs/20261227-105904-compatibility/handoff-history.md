@@ -75,3 +75,7 @@ Finished sessions, moved from [handoff.md](handoff.md).
   Chrome and Firefox with a refusal made by the test page. Viewer 104; `capturax-live` run on Windows, no other crate changed.
 - T040: `default_gateway()` in `crates/platform/src/net.rs`; no router on a route that names none (a VPN's direct link). On both
   PCs it gives the system's own, `192.168.0.1`. Nothing uses it before T041. Whole checks: Windows 1757, Linux 1720.
+- T041: the search and the choice in `crates/live/src/upnp.rs`, already used by the live and by Access; research R11, "As built
+  (T041)". New questions `connected()` and `firewall_enabled()`, not used yet; `mapping()` now gives the PC and its port. Three faults
+  put in the code were caught by the tests. No router answers UPnP on the maintainer's network (an independent search from both
+  PCs, 2026-12-28), so it was tried only on simulated ones. Whole checks: Windows 1764, Linux 1727.

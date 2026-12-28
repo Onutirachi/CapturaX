@@ -62,6 +62,8 @@ Masking changes lengths, so a masked file no longer matches the original Content
 | `soap-GetExternalIPAddress-miniupnpd-src.xml` | from miniupnpd upnpsoap.c `GetExternalIPAddress` + `BuildSendAndCloseSoapResp` | BSD-3-Clause | derived |
 | `soap-GetSpecificPortMappingEntry.xml` | miniupnpc fixture https://github.com/miniupnp/miniupnp/blob/9d820440bbeb3374049a69f8c5edec045b1ae4be/miniupnpc/testreplyparse/GetSpecificPortMappingEntryResp.xml (added in af085e8276b6) | BSD-3-Clause | capture (fixture; origin router not stated) |
 | `soap-GetSpecificPortMappingEntry-miniupnpd-src.xml` | from miniupnpd upnpsoap.c `GetSpecificPortMappingEntry` | BSD-3-Clause | derived |
+| `soap-GetStatusInfo-miniupnpd-src.xml` | from miniupnpd upnpsoap.c `GetStatusInfo` | BSD-3-Clause | derived |
+| `soap-GetFirewallStatus-miniupnpd-src.xml` | from miniupnpd upnpsoap.c `GetFirewallStatus`, with its firewall off | BSD-3-Clause | derived |
 | `soap-AddPortMapping.xml` | FRITZ!Box 7590 AX, WANIPConnection:2. https://github.com/nicotine-plus/nicotine-plus/issues/3487#issuecomment-3367982637 | GitHub issue text | capture (Python bytes repr) |
 | `soap-AddPortMapping-mikrotik.xml` | MikroTik RouterOS. https://github.com/nicotine-plus/nicotine-plus/issues/2200#issuecomment-1272337219 | GitHub issue text | capture (Python bytes repr); 282 bytes, equal to the CONTENT-LENGTH: 282 of another MikroTik capture in tailscale issue #9343 |
 | `soap-AddPortMapping-tplink-er605.xml` | TP-Link ER605, https://github.com/tailscale/tailscale/issues/7377#issuecomment-1454859771 | GitHub issue text | capture (Go %q) |

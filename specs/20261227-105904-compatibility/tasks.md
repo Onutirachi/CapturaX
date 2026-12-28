@@ -227,7 +227,7 @@ Never stage `scratch/`.
 
 - [x] T040 [US4] `default_gateway()`, the IPv4 of the default route, in `crates/platform/src/net.rs`, `windows/net.rs` and
   `linux/net.rs`; tested on both PCs
-- [ ] T041 [US4] Search and choice in `crates/live/src/upnp.rs`, contract "Choice": sent twice, 300 ms apart, every answer within 2 s;
+- [x] T041 [US4] Search and choice in `crates/live/src/upnp.rs`, contract "Choice": sent twice, 300 ms apart, every answer within 2 s;
   order by gateway, connected with a public address, connected, other. New questions: connection state, who has the port,
   the IPv6 firewall's state. Tests in `crates/live/tests/upnp.rs`, two routers with the wrong one first
 - [ ] T042 [US4] The keeper in `app/src/features/live/router.rs` as one loop, contract "Keeping" up to conflicts: search, ask and renew,

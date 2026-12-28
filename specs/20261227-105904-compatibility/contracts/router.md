@@ -4,10 +4,12 @@
 
 ## Choice
 
-1. The search is sent twice, 300 ms apart, and every answer within 2 s is read.
+1. The search is sent twice, 300 ms apart, and every answer within 2 s is taken; a description
+   asked for by then has 3 s to come.
 2. Order: the default gateway; then connected (`Connected` or `Up`) with a public address; connected; any other.
 3. When the default gateway answers and can map ports, nothing more is asked.
-4. An answer from another address is still used when the gateway gave none.
+4. A router that lists several connections (IP and PPP) is used through the best of them, in the order of rule 2.
+5. An answer from another address is still used when the gateway gave none.
 
 ## Keeping
 

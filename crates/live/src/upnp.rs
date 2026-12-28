@@ -6,9 +6,13 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use socket2::SockRef;
+
+use crate::links::is_public;
 
 /// Where the SSDP search goes.
 pub const SSDP: (Ipv4Addr, u16) = (Ipv4Addr::new(239, 255, 255, 250), 1900);
@@ -78,13 +82,18 @@ impl From<io::Error> for UpnpError {
     }
 }
 
-/// How long one HTTP exchange may take.
-const EXCHANGE: Duration = Duration::from_secs(2);
+/// How long one HTTP exchange may take: some routers answer only after a second (Tailscale gives the
+/// description 3 s for the NETGEAR RS700; miniupnpc 3 s to connect).
+const EXCHANGE: Duration = Duration::from_secs(3);
+/// When the search goes out again: a datagram may be lost.
+const SEARCH_AGAIN: Duration = Duration::from_millis(300);
+/// The most descriptions read in one search.
+const MAX_DESCRIPTIONS: usize = 16;
 /// The longest answer read; the saved descriptions are far smaller.
 const MAX_ANSWER: usize = 256 * 1024;
 const MAX_HEADERS: usize = 64;
 
-/// A router that answers UPnP. Its calls block, at most 2 s for each request.
+/// A router that answers UPnP. Its calls block, at most 3 s for each request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Router(Services);
 
@@ -97,15 +106,21 @@ pub enum Opening {
     Pinhole { id: u16, client: Ipv6Addr },
 }
 
-/// The first router on the network of `local` (the default route's IPv4) that answers and can map
-/// ports, within `wait`.
-pub fn discover(local: Ipv4Addr, wait: Duration) -> Result<Router, UpnpError> {
-    discover_at(SocketAddrV4::new(SSDP.0, SSDP.1), local, wait)
+/// The router to ask, on the network of `local` (the default route's IPv4): `gateway`, the default
+/// route's own, when it answers and can map ports; else the best of the others that answered within
+/// `wait` (contracts/router.md "Choice").
+pub fn discover(local: Ipv4Addr, gateway: Option<Ipv4Addr>, wait: Duration) -> Result<Router, UpnpError> {
+    discover_at(SocketAddrV4::new(SSDP.0, SSDP.1), local, gateway, wait)
 }
 
 /// [`discover`] with the search sent to `ssdp`: the tests' fake router.
-pub fn discover_at(ssdp: SocketAddrV4, local: Ipv4Addr, wait: Duration) -> Result<Router, UpnpError> {
-    let found = search_router(ssdp, local, Instant::now() + wait);
+pub fn discover_at(
+    ssdp: SocketAddrV4,
+    local: Ipv4Addr,
+    gateway: Option<Ipv4Addr>,
+    wait: Duration,
+) -> Result<Router, UpnpError> {
+    let found = search_routers(ssdp, local, gateway, Instant::now() + wait).and_then(best);
     match &found {
         Ok(Router(services)) => {
             let kind = |service: &Option<Service>| service.as_ref().map_or("none", |s| s.kind);
@@ -120,41 +135,148 @@ pub fn discover_at(ssdp: SocketAddrV4, local: Ipv4Addr, wait: Duration) -> Resul
     found
 }
 
-fn search_router(ssdp: SocketAddrV4, local: Ipv4Addr, deadline: Instant) -> Result<Router, UpnpError> {
+/// What the search's threads tell it.
+enum Heard {
+    /// Where a router's description is.
+    Answer(String),
+    /// What a description gave: a router that can map ports, if it is one, and whether it is the default gateway.
+    Described(Option<Router>, bool),
+}
+
+/// The routers that can map ports, in the order they answered; the default gateway alone, at once,
+/// when it is one of them. Answers are taken until `deadline`; the descriptions they gave are waited for.
+fn search_routers(
+    ssdp: SocketAddrV4,
+    local: Ipv4Addr,
+    gateway: Option<Ipv4Addr>,
+    deadline: Instant,
+) -> Result<Vec<Router>, UpnpError> {
     let socket = UdpSocket::bind((local, 0))?;
     // The bound address alone does not choose the interface of a multicast on Windows.
     SockRef::from(&socket).set_multicast_if_v4(&local)?;
-    for target in GATEWAYS {
-        socket.send_to(search(target).as_bytes(), ssdp)?;
-    }
+    let send = || {
+        GATEWAYS
+            .iter()
+            .try_for_each(|target| socket.send_to(search(target).as_bytes(), ssdp).map(drop))
+    };
+    send()?;
+    let mut again = Some(Instant::now() + SEARCH_AGAIN);
+
+    let (tell, heard) = channel();
+    let answers = (socket.try_clone()?, tell.clone());
+    spawn(move || read_answers(&answers.0, &answers.1, deadline))?;
     // A router answers each search, often with the same description.
     let mut read: Vec<String> = Vec::new();
+    let mut routers = Vec::new();
+    let mut reading = 0;
+    loop {
+        if again.is_some_and(|at| Instant::now() >= at) {
+            again = None;
+            // The first one went out: its answers still count.
+            if let Err(e) = send() {
+                log::info!("upnp: second search: {e}");
+            }
+        }
+        let news = match left(again.map_or(deadline, |at| at.min(deadline))) {
+            Ok(left) => heard.recv_timeout(left).ok(),
+            Err(_) if Instant::now() < deadline => continue,
+            // Each ends by itself: its exchanges have their own limit.
+            Err(_) if reading > 0 => heard.recv().ok(),
+            Err(_) => break,
+        };
+        match news {
+            Some(Heard::Answer(url)) if read.len() < MAX_DESCRIPTIONS && !read.contains(&url) => {
+                read.push(url.clone());
+                let tell = tell.clone();
+                // Each on its own: a device that hangs must not hide the router.
+                spawn(move || {
+                    let is_gateway = gateway.is_some_and(|gateway| host(&url) == Some(gateway));
+                    // Not read any more once the search is over.
+                    let _ = tell.send(Heard::Described(describe(&url), is_gateway));
+                })?;
+                reading += 1;
+            }
+            Some(Heard::Described(Some(router), true)) => return Ok(vec![router]),
+            Some(Heard::Described(router, _)) => {
+                reading -= 1;
+                routers.extend(router);
+            }
+            Some(Heard::Answer(_)) | None => {}
+        }
+    }
+    Ok(routers)
+}
+
+fn spawn(run: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    thread::Builder::new().name("upnp".into()).spawn(run).map(drop)
+}
+
+/// Tells the search every router's answer until `deadline`, or until the search is over.
+fn read_answers(socket: &UdpSocket, tell: &Sender<Heard>, deadline: Instant) {
     // Any datagram fits: Windows makes one that does not an error.
     let mut datagram = vec![0; 65536];
-    loop {
-        socket.set_read_timeout(Some(left(deadline)?))?;
-        let length = match socket.recv_from(&mut datagram) {
-            Ok((length, _)) => length,
-            // Windows reports here that no one listens where the search went.
-            Err(e) if e.kind() == ErrorKind::ConnectionReset => continue,
-            Err(e) => return Err(e.into()),
-        };
-        let Some(url) = location(&datagram[..length]).filter(|url| !read.contains(url)) else {
-            continue;
-        };
-        let request =
-            |host: &str, path: &str| format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
-        match exchange(&url, request, deadline.min(Instant::now() + EXCHANGE)) {
-            Ok((status, description)) => {
-                log::info!("upnp: description: HTTP {status}");
-                let services = services(&description, &url);
-                if services.connection.is_some() {
-                    return Ok(Router(services));
+    while let Ok(left) = left(deadline) {
+        if socket.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
+        match socket.recv_from(&mut datagram) {
+            Ok((length, _)) => {
+                if let Some(url) = location(&datagram[..length])
+                    && tell.send(Heard::Answer(url)).is_err()
+                {
+                    return;
                 }
             }
-            Err(e) => log::info!("upnp: description: {e:?}"),
+            // Windows reports here that no one listens where the search went.
+            Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::Interrupted) => {}
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {}
+            Err(e) => {
+                log::info!("upnp: search: {e}");
+                return;
+            }
         }
-        read.push(url);
+    }
+}
+
+/// The router whose description is at `url`, when it can map ports: through the best of its services for it, as a
+/// router may list one for each kind of connection and use only one.
+fn describe(url: &str) -> Option<Router> {
+    let request = |host: &str, path: &str| format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    let (status, description) = exchange(url, request, Instant::now() + EXCHANGE)
+        .inspect_err(|e| log::info!("upnp: description: {e:?}"))
+        .ok()?;
+    log::info!("upnp: description: HTTP {status}");
+    let firewall = services(&description, url).firewall;
+    let ways = connections(&description, url).into_iter().map(|connection| {
+        Router(Services {
+            connection: Some(connection),
+            firewall: firewall.clone(),
+        })
+    });
+    best(ways.collect()).ok()
+}
+
+/// The best of `routers`, or of one's services: connected with a public address, then connected, then any; the first to
+/// answer among equals. They are asked side by side, and only when there is a choice.
+fn best(mut routers: Vec<Router>) -> Result<Router, UpnpError> {
+    if routers.len() > 1 {
+        log::info!("upnp: {} ways to the internet to choose from", routers.len());
+        let ranks: Vec<u8> = thread::scope(|scope| {
+            let asked: Vec<_> = routers.iter().map(|router| scope.spawn(|| rank(router))).collect();
+            asked.into_iter().map(|rank| rank.join().unwrap_or(u8::MAX)).collect()
+        });
+        let first = (0..routers.len()).min_by_key(|&at| ranks[at]).unwrap_or_default();
+        routers.swap(0, first);
+    }
+    routers.into_iter().next().ok_or(UpnpError::NoAnswer)
+}
+
+/// A router's place in the choice, the lowest first. One that does not tell is as one not connected.
+fn rank(router: &Router) -> u8 {
+    match router.connected() {
+        Ok(true) if router.external_ipv4().is_ok_and(is_public) => 0,
+        Ok(true) => 1,
+        _ => 2,
     }
 }
 
@@ -180,8 +302,20 @@ impl Router {
         external_address(&answer).ok_or_else(unreadable)
     }
 
-    /// The PC that `port` (TCP) is mapped to, if any.
-    pub fn mapping(&self, port: u16) -> Result<Option<Ipv4Addr>, UpnpError> {
+    /// Whether the router's internet side is connected.
+    pub fn connected(&self) -> Result<bool, UpnpError> {
+        let answer = call(&self.0.connection, Action::GetStatusInfo)?;
+        is_connected(&answer).ok_or_else(unreadable)
+    }
+
+    /// Whether the IPv6 firewall is on; off, everything comes in and no pinhole is needed.
+    pub fn firewall_enabled(&self) -> Result<bool, UpnpError> {
+        let answer = call(&self.0.firewall, Action::GetFirewallStatus)?;
+        firewall_state(&answer).ok_or_else(unreadable)
+    }
+
+    /// Who has `port` (TCP): the PC and its port that it is mapped to, if any.
+    pub fn mapping(&self, port: u16) -> Result<Option<SocketAddrV4>, UpnpError> {
         match call(&self.0.connection, Action::GetSpecificPortMappingEntry { port }) {
             Ok(answer) => mapped_client(&answer).map(Some).ok_or_else(unreadable),
             Err(UpnpError::Refused(NO_SUCH_ENTRY)) => Ok(None),
@@ -298,6 +432,14 @@ fn exchange(url: &str, request: impl Fn(&str, &str) -> String, deadline: Instant
 fn left(deadline: Instant) -> Result<Duration, UpnpError> {
     let left = deadline.saturating_duration_since(Instant::now());
     (!left.is_zero()).then_some(left).ok_or(UpnpError::NoAnswer)
+}
+
+/// The local address that a request for `url` goes to.
+fn host(url: &str) -> Option<Ipv4Addr> {
+    match target(url)?.0 {
+        SocketAddr::V4(address) => Some(*address.ip()),
+        SocketAddr::V6(_) => None,
+    }
 }
 
 /// Where a request for `url` goes: the address, the `Host` and the path. None unless it is an IPv4
@@ -417,6 +559,40 @@ pub struct Services {
 /// Finds the services in the `description` read from `location`. Control URLs are resolved against
 /// its `URLBase` when it has one, else against `location`.
 pub fn services(description: &str, location: &str) -> Services {
+    let firewall = listed(description, location)
+        .into_iter()
+        .find_map(|(kind, control_url)| known(FIREWALLS, &kind, control_url));
+    Services {
+        connection: connections(description, location).into_iter().next(),
+        firewall,
+    }
+}
+
+/// Every service of the `description` that maps IPv4 ports, the preferred kinds first; one for each control URL,
+/// as a router may list two versions of the same one.
+fn connections(description: &str, location: &str) -> Vec<Service> {
+    let listed = listed(description, location);
+    let mut found: Vec<Service> = Vec::new();
+    for kinds in CONNECTIONS {
+        for (kind, url) in &listed {
+            if let Some(service) = known(kinds, kind, url.clone())
+                && found.iter().all(|other| other.control_url != service.control_url)
+            {
+                found.push(service);
+            }
+        }
+    }
+    found
+}
+
+/// The service of type `kind` when it is one of `kinds`.
+fn known(kinds: &[&'static str], kind: &str, control_url: String) -> Option<Service> {
+    let kind = kinds.iter().copied().find(|known| *known == kind)?;
+    Some(Service { kind, control_url })
+}
+
+/// The type and control URL of each service in the `description`.
+fn listed(description: &str, location: &str) -> Vec<(String, String)> {
     let base = element(description, "URLBase").and_then(|base| http_url(&base));
     let base = base.as_deref().unwrap_or(location);
 
@@ -446,19 +622,7 @@ pub fn services(description: &str, location: &str) -> Services {
         }
     }
 
-    let first = |kinds: &[&'static str]| {
-        found.iter().find_map(|(kind, url)| {
-            let kind = kinds.iter().copied().find(|k| k == kind)?;
-            Some(Service {
-                kind,
-                control_url: url.clone(),
-            })
-        })
-    };
-    Services {
-        connection: CONNECTIONS.iter().find_map(|kinds| first(kinds)),
-        firewall: first(FIREWALLS),
-    }
+    found
 }
 
 /// `url` when it is plain HTTP with a host and nothing that could break a request line.
@@ -494,6 +658,8 @@ fn resolve(base: &str, url: &str) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     GetExternalIpAddress,
+    GetStatusInfo,
+    GetFirewallStatus,
     GetSpecificPortMappingEntry {
         port: u16,
     },
@@ -524,6 +690,8 @@ impl Action {
     pub fn name(&self) -> &'static str {
         match self {
             Self::GetExternalIpAddress => "GetExternalIPAddress",
+            Self::GetStatusInfo => "GetStatusInfo",
+            Self::GetFirewallStatus => "GetFirewallStatus",
             Self::GetSpecificPortMappingEntry { .. } => "GetSpecificPortMappingEntry",
             Self::AddPortMapping { .. } => "AddPortMapping",
             Self::DeletePortMapping { .. } => "DeletePortMapping",
@@ -564,7 +732,7 @@ impl Action {
             ]
         };
         match *self {
-            Self::GetExternalIpAddress => Vec::new(),
+            Self::GetExternalIpAddress | Self::GetStatusInfo | Self::GetFirewallStatus => Vec::new(),
             Self::GetSpecificPortMappingEntry { port } | Self::DeletePortMapping { port } => entry(port),
             Self::AddPortMapping { port, client, lease } => {
                 let mut arguments = entry(port);
@@ -616,9 +784,27 @@ pub fn external_address(body: &str) -> Option<Ipv4Addr> {
     element(body, "NewExternalIPAddress")?.parse().ok()
 }
 
-/// The PC a port is mapped to, in `GetSpecificPortMappingEntry`'s answer.
-pub fn mapped_client(body: &str) -> Option<Ipv4Addr> {
-    element(body, "NewInternalClient")?.parse().ok()
+/// `GetStatusInfo`'s answer. `Up` is the word of another action, which some routers give here.
+pub fn is_connected(body: &str) -> Option<bool> {
+    let status = element(body, "NewConnectionStatus")?;
+    Some(status == "Connected" || status == "Up")
+}
+
+/// Whether the IPv6 firewall is on, in `GetFirewallStatus`'s answer.
+pub fn firewall_state(body: &str) -> Option<bool> {
+    // The standard's three ways to write a boolean.
+    match element(body, "FirewallEnabled")?.as_str() {
+        "1" | "true" | "yes" => Some(true),
+        "0" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// The PC and its port that a port is mapped to, in `GetSpecificPortMappingEntry`'s answer.
+pub fn mapped_client(body: &str) -> Option<SocketAddrV4> {
+    let client = element(body, "NewInternalClient")?.parse().ok()?;
+    let port = element(body, "NewInternalPort")?.parse().ok()?;
+    Some(SocketAddrV4::new(client, port))
 }
 
 /// The new pinhole's id, in `AddPinhole`'s answer.
@@ -1016,6 +1202,8 @@ mod tests {
                      <NewProtocol>TCP</NewProtocol>";
         for (action, name, arguments) in [
             (Action::GetExternalIpAddress, "GetExternalIPAddress", ""),
+            (Action::GetStatusInfo, "GetStatusInfo", ""),
+            (Action::GetFirewallStatus, "GetFirewallStatus", ""),
             (
                 Action::GetSpecificPortMappingEntry { port: 8787 },
                 "GetSpecificPortMappingEntry",
@@ -1068,12 +1256,42 @@ mod tests {
     #[test]
     fn the_mapped_client_and_the_pinhole_id_are_read() {
         let mapped = mapped_client(data!("soap-GetSpecificPortMappingEntry.xml"));
-        assert_eq!(mapped, Some(Ipv4Addr::new(192, 168, 10, 110)));
+        assert_eq!(mapped, Some("192.168.10.110:12345".parse().unwrap()));
         let mapped = mapped_client(data!("soap-GetSpecificPortMappingEntry-miniupnpd-src.xml"));
-        assert_eq!(mapped, Some(Ipv4Addr::new(192, 168, 1, 10)));
+        assert_eq!(mapped, Some("192.168.1.10:40000".parse().unwrap()));
+        assert_eq!(
+            mapped_client("<NewInternalClient>192.168.1.10</NewInternalClient>"),
+            None
+        );
         assert_eq!(pinhole_id(data!("soap-AddPinhole.xml")), Some(1));
         assert_eq!(pinhole_id(data!("soap-AddPinhole-miniupnpd-src.xml")), Some(7));
         assert_eq!(pinhole_id(data!("soap-DeletePinhole.xml")), None);
+    }
+
+    #[test]
+    fn the_connection_and_the_firewall_states_are_read() {
+        assert_eq!(is_connected(data!("soap-GetStatusInfo-miniupnpd-src.xml")), Some(true));
+        let status = |text: &str| is_connected(&format!("<NewConnectionStatus>{text}</NewConnectionStatus>"));
+        assert_eq!(status("Up"), Some(true));
+        for other in ["Disconnected", "Connecting", "Unconfigured", ""] {
+            assert_eq!(status(other), Some(false), "{other}");
+        }
+        assert_eq!(is_connected(data!("fault-501.xml")), None);
+
+        assert_eq!(
+            firewall_state(data!("soap-GetFirewallStatus-miniupnpd-src.xml")),
+            Some(false)
+        );
+        let firewall = |text: &str| firewall_state(&format!("<FirewallEnabled>{text}</FirewallEnabled>"));
+        for (text, state) in [
+            ("1", Some(true)),
+            ("true", Some(true)),
+            ("false", Some(false)),
+            ("", None),
+        ] {
+            assert_eq!(firewall(text), state, "{text}");
+        }
+        assert_eq!(firewall_state(data!("fault-501.xml")), None);
     }
 
     #[test]
