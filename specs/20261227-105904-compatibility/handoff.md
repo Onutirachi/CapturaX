@@ -47,14 +47,13 @@ to or from an HDR screen. Results in `measurements.md`; every finished task in [
 
 ## Open questions
 
-- T022, FR-011: NVIDIA's camera does not open with its program closed; with it open is not tried (its window opens and it
-  uses the C920: wait for the maintainer's go). In use and Disconnected do not show for these devices: accept as
-  limits of the path, or take FR-011's decision again.
+- FR-011, from T022 (all checks run): NVIDIA's camera plays only at its current size and the app opens it at the largest,
+  so it fails. Recommended: for these devices the automatic mode is the filter's current format (`GetFormat`), in T023.
+- FR-011: In use and Disconnected do not show for these devices. Recommended: accept as limits, written in the spec.
 
 ## Next step
 
-T022 is half done (`measurements.md`, last section): run `device_record` on "Broadcast" with NVIDIA Broadcast open, then the
-decision above, then T023. Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
+T022's checks are done (`measurements.md`, last section): the maintainer's two decisions above, then T023. Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
 Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

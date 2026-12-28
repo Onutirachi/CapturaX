@@ -147,22 +147,25 @@ Scripts: `scratch/t021/hdrrun.py`, `hdrwin.py`, `windowhdr.py`.
 GStreamer 1.28.8, no window, with the example `device_record`. In place of a softcam, OBS's virtual camera (32.2.2),
 already installed, fed through its shared memory with known colors at 1280 × 720, 60 a second. Scripts: `scratch/t022/`.
 
-| Check | OBS Virtual Camera | Camera (NVIDIA Broadcast), its program closed |
+| Check | OBS Virtual Camera | Camera (NVIDIA Broadcast), its program open at 1920 × 1080 |
 |---|---|---|
 | Listed | once, but only while fed (below) | once, 12 modes |
-| Picture | 59.9 a second, colors right | none: **Failed**, 1.5 s after opening |
-| Recording and live, together | 60 a second, 0 lost at the encoder | not tried |
-| Two programs at once | both play, 60 a second | not tried |
+| Picture | 59.9 a second, colors right | 29.4 a second, right; **only at 1920 × 1080**, the other 11 sizes fail (below) |
+| Recording and live, together | 60 a second, 0 lost at the encoder | 30 a second, 0 lost at the encoder |
+| Two programs at once | both play, 60 a second | both play, 29 a second |
 | Its source stops | goes on with OBS's own picture, no error | not tried |
 
 - **OBS's camera is not listed until OBS has started it once**: until then the filter offers no format, asked without
   GStreamer too. Outside the project.
-- **NVIDIA's camera with its program closed**: the filter does not find its program's shared memory, then refuses the
-  formats it lists itself (`VFW_E_TYPE_NOT_ACCEPTED`), at 3840 × 2160 and 1280 × 720, also in `gst-launch`. **Not proven**
-  that it plays with the program open.
+- **NVIDIA's camera accepts only the size it has now**: it lists 12 and refuses 11 (`VFW_E_TYPE_NOT_ACCEPTED`), asked without
+  GStreamer too, and also after `IAMStreamConfig::SetFormat`, which OBS calls and GStreamer does not (`fmt.py`). So the
+  fault is the filter's. But the app's own choice is the largest, 3840 × 2160: **the camera fails until 1920 × 1080 is
+  chosen by hand**. `IAMStreamConfig::GetFormat` gives the current size.
+- **With its program closed** it does not find that program's shared memory and failed at both sizes tried: **Failed**.
 - **Sound**: an entry named as the C920 gets the C920's microphone by name. NVIDIA's and OBS's have no input here: none.
 - **In use** is not expected for these devices: the app asks Windows' camera activity report, which knows Media
   Foundation cameras (not tried: OBS's filter accepts two programs). NVIDIA's refusal was told as **Failed**.
+  The C920 itself, held by NVIDIA Broadcast, was told as **In use**, as before.
 - **Disconnected** is not shown: an entry removed while it played went on playing and stayed listed.
 
 The path's four limits (research R7): no MJPEG or P010; no declared colors; no cards that are Plug and Play but missing
