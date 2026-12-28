@@ -256,6 +256,17 @@ Rules only CapturaX needs. They add to the working rules and win where they disa
   one the maintainer opened, without asking and without working around it; say so in the reply.
   A live or a recording running in it is lost, so do it only when the test no longer needs it.
 
+### Disk space
+
+- The build folders grew to about 500 GB in two months and filled the disk. When a spec is merged, delete
+  its build folders in `target/` (those with `debug/` or `release/`, and what a `--target-dir` made).
+  First move what a build does not make again (settings, logs, captures) to `target/kept/`; keep
+  `target/capturax.bundle` and the binaries the current spec compares with. Then build the current
+  version again.
+- Use few build folders: the default one and the ones the check scripts already have, not a new one per
+  test. Check the free space before a full build; under 30 GB, build on another disk
+  (`CARGO_TARGET_DIR`), which the maintainer allows, and say so.
+
 ### Measurements
 
 - Measure on the path the maintainer really uses. Windows audio: the output `Voicemeeter VAIO3
