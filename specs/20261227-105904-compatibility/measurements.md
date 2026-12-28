@@ -171,3 +171,7 @@ already installed, fed through its shared memory with known colors at 1280 × 72
 The path's four limits (research R7): no MJPEG or P010; no declared colors; no cards that are Plug and Play but missing
 from Media Foundation; and no arrival while the app runs (seen: an entry added was not reported in 11 s).
 The first three are read from GStreamer's source, not measured.
+
+**After T023**, with no mode chosen: NVIDIA's camera opens at 1920 × 1080 (29.2 a second) and OBS's at 1280 × 720 (59.9), each
+the camera's current format. The move by name and the single entry are proven by tests only: no device here is in both
+interfaces.

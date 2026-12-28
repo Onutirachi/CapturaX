@@ -309,7 +309,7 @@ fn start(
 fn list_devices() -> i32 {
     let (sender, receiver) = std::sync::mpsc::channel();
     let sender = std::sync::Mutex::new(sender);
-    let monitor = capture::Monitor::start(move |event| {
+    let monitor = capture::Monitor::start(features::preview::io::current_format, move |event| {
         if let capture::MonitorEvent::Listed(devices) = event
             && let Ok(sender) = sender.lock()
         {

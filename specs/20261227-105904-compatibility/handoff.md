@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T022 are done.
+Implementation approved and started: T001 to T023 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T020: Windows 1709, Linux 1676.
+numbers never drop. After T020: Windows 1709, Linux 1676. After T023: Windows 1716.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -44,9 +44,12 @@ to or from an HDR screen. Results in `measurements.md`; every finished task in [
   standard** is a second group in the Color range menu (2A), a row under Color range in Record. That menu goes away
   in the UI review (roadmap #17).
 - Taken by the agent in T016, open to correction: a live whose encoder changes at an **Apply** keeps its session's card.
-
 - Maintainer, 2026-12-28 (FR-011): older interface's cameras open at their current size by themselves (T023); no In use and
   no Disconnected for them, accepted.
+
+- Taken by the agent in T023, open to correction: the current size of those cameras is the existing **Auto source** mode; a
+  saved device moves by name only from the older interface to the newer, never back (an unplugged camera must not become
+  a program's camera), and not when two devices have its name.
 
 ## Open questions
 
@@ -54,7 +57,11 @@ None.
 
 ## Next step
 
-T023. T022 is done (`measurements.md`, last section). Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
+T024. T022 and T023 are done (`measurements.md`, last section); T023 is not checked on Linux yet (`k-linux.sh`).
+`d3d12_frames_are_downloaded_for_a_software_encoder` (`crates/record/tests/pipeline.rs`) runs in real time and lost 2 of 90
+frames once on a loaded PC (alone it passes): move it to simulated time before the pull request.
+The build folders in `target/` were deleted on 2026-12-28 (disk full); the app's settings and logs are in `target/kept/`.
+Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
 Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

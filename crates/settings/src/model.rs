@@ -836,6 +836,24 @@ impl Settings {
         self.touch_device(id, name);
     }
 
+    /// A device whose id changed (compatibility FR-011): it stays the preview's, the recording's or the
+    /// live's device, with the choices it had. The new id's own choices win.
+    pub fn move_device(&mut self, from: &str, to: &str) {
+        let ids = self.preview.device.iter_mut().chain(&mut self.preview.recent);
+        for id in ids.chain([&mut self.recording.device, &mut self.live.device]) {
+            if id == from {
+                *id = to.to_string();
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        self.preview.recent.retain(|id| seen.insert(id.clone()));
+        if self.device(to).is_some() {
+            self.devices.retain(|(id, _)| id != from);
+        } else if let Some((id, _)) = self.devices.iter_mut().find(|(id, _)| id == from) {
+            *id = to.to_string();
+        }
+    }
+
     /// Reads the known values from `table`, each on its own: a missing or invalid value takes its
     /// default, an unknown language or theme becomes automatic (rule 3). `known_languages` are
     /// the codes the app has.
@@ -1876,6 +1894,28 @@ mod tests {
         assert_eq!(&s.preview.recent[..2], ["d3", "d9"]);
         assert_eq!(s.preview.device.as_deref(), Some("d3"));
         assert_eq!(s.devices[0].0, "d3");
+    }
+
+    #[test]
+    fn a_moved_device_keeps_its_choices() {
+        let mut s = Settings::default();
+        s.remember_device("new", "Card");
+        s.devices.clear();
+        s.remember_device("old", "Card");
+        s.touch_device("old", "Card").mode = "1280x720@60".into();
+        s.recording.device = "old".into();
+        s.live.device = "other".into();
+        s.move_device("old", "new");
+        assert_eq!(s.preview.device.as_deref(), Some("new"));
+        assert_eq!(s.preview.recent, ["new"]);
+        assert_eq!((s.recording.device.as_str(), s.live.device.as_str()), ("new", "other"));
+        assert_eq!(s.device("new").unwrap().mode, "1280x720@60");
+        assert!(s.device("old").is_none());
+        // Choices already made for the new id stay.
+        s.touch_device("old", "Card").mode = "auto-max-fps".into();
+        s.move_device("old", "new");
+        assert_eq!(s.device("new").unwrap().mode, "1280x720@60");
+        assert_eq!(s.devices.len(), 1);
     }
 
     #[test]

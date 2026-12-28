@@ -53,7 +53,14 @@ fn main() {
     let at = move || format!("{:>6} ms", started.elapsed().as_millis());
     let (sender, listed) = mpsc::channel();
     let sender = Mutex::new(sender);
-    let _monitor = Monitor::start(move |event| match event {
+    let current_format = |id: &str| {
+        platform::camera_current_format(id).map(|format| capture::mode::Signal {
+            width: format.width,
+            height: format.height,
+            fps: (10_000_000, format.interval_100ns),
+        })
+    };
+    let _monitor = Monitor::start(current_format, move |event| match event {
         MonitorEvent::Listed(devices) => {
             let _ = sender.lock().unwrap().send(devices);
         }

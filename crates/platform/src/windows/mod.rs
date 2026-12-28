@@ -26,6 +26,7 @@ pub mod autostart;
 pub(crate) mod camera;
 pub(crate) mod capture;
 mod cards;
+mod filter;
 pub(crate) use cards::cards;
 mod dpi_rect;
 pub(crate) mod files;

@@ -685,3 +685,20 @@ fn edits_write_their_settings() {
     Edit::Hidden(true).apply(&mut settings);
     assert!(settings.preview.hidden);
 }
+
+#[test]
+fn a_saved_device_that_moved_to_the_newer_interface_opens_with_its_choices() {
+    let old = r"mf:@device:sw:{860bb310}\{a3fce0f5}";
+    let mut run = Run::new(false);
+    run.settings.remember_device(old, "ezcap Live GAMER ULTRA");
+    run.settings.touch_device(old, "ezcap Live GAMER ULTRA").mode = "1280x720@60".into();
+    run.handle(Event::Started);
+    let out = run.handle(Event::Monitor(MonitorEvent::Listed(vec![webcam(), card()])));
+    let opened = out.iter().find_map(|out| match out {
+        Out::Do(Command::Open { device, mode, .. }) => Some((device.id.as_str(), mode.width)),
+        _ => None,
+    });
+    assert_eq!(opened, Some(("card", 1280)));
+    assert_eq!(run.settings.preview.device.as_deref(), Some("card"));
+    assert!(run.settings.device(old).is_none());
+}

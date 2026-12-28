@@ -1075,13 +1075,18 @@ impl Machine {
 
     /// Opens `again`'s device in its mode when still offered.
     fn open_again(&mut self, again: &Again, settings: &Settings, out: &mut Vec<Command>) {
-        let mode = self.offered(again);
+        let mode = self.offered(again, settings);
         self.open_device(&again.device, again.chosen, mode, settings, out);
     }
 
-    /// The mode of `again` when its device still offers it.
-    fn offered(&self, again: &Again) -> Option<Mode> {
+    /// The mode of `again` when its device still offers it. None in **Auto source**, which follows the
+    /// device's format now: it may be another than when it opened (compatibility FR-011).
+    fn offered(&self, again: &Again, settings: &Settings) -> Option<Mode> {
         let device = capture::device::find(&again.device, &self.devices)?;
+        let stored = settings.device(&device.id).map(|c| c.mode.as_str());
+        if device.signal.is_some() && mode_choice(device, stored) == ModeChoice::AutoSource {
+            return None;
+        }
         again.mode.clone().filter(|m| device.modes.contains(m))
     }
 
@@ -2188,6 +2193,31 @@ mod tests {
             assert!(new > session);
             assert_eq!(p.state(), PreviewState::Opening("card".into()));
         }
+    }
+
+    /// NVIDIA Broadcast's camera lists 12 sizes and takes only the one it has (compatibility FR-011).
+    #[test]
+    fn try_again_follows_a_device_that_changed_its_format() {
+        let in_format = |width, height| Device {
+            signal: Some(capture::mode::Signal {
+                width,
+                height,
+                fps: (60, 1),
+            }),
+            ..card()
+        };
+        let mut settings = Settings::default();
+        let run = |settings: &Settings| {
+            let mut p = Machine::new();
+            let (_, first, session) = opened(&p.handle(listed(vec![in_format(1920, 1080)]), settings)).unwrap();
+            p.handle(error(session, DeviceError::Failed("x".into())), settings);
+            p.handle(relisted(vec![in_format(1280, 720)], false), settings);
+            (first, opened(&p.handle(Event::TryAgain, settings)).unwrap().1)
+        };
+        assert_eq!(run(&settings), (mode(1920, 1080, 60), mode(1280, 720, 60)));
+        // One chosen by hand stays.
+        settings.touch_device("card", "Card").mode = "1920x1080@120".into();
+        assert_eq!(run(&settings), (mode(1920, 1080, 120), mode(1920, 1080, 120)));
     }
 
     #[test]

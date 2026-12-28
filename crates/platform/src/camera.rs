@@ -9,6 +9,22 @@ pub fn camera_used_by_others(device_id: &str) -> bool {
     os::camera::used_by_others(device_id)
 }
 
+/// The size and rate a camera has now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CameraFormat {
+    pub width: u32,
+    pub height: u32,
+    /// The time between two frames, in units of 100 ns.
+    pub interval_100ns: i32,
+}
+
+/// The format a camera of the older Windows interface has now (its capture id, `mf:@device:…`), which
+/// may be the only one it accepts (compatibility FR-011). Loads the camera's filter without playing
+/// it. None for every other device, and always on Linux.
+pub fn camera_current_format(device_id: &str) -> Option<CameraFormat> {
+    os::camera::current_format(device_id)
+}
+
 /// A capture device that exists but that this user may not open (reliability FR-023, research R10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockedCamera {

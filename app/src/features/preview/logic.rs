@@ -168,6 +168,8 @@ pub enum Command {
 pub enum Edit {
     /// Remembers the device the user chose: `preview.device`, `preview.recent` and its entry.
     Remember { id: String, name: String },
+    /// A saved device is now listed with another id (compatibility FR-011).
+    Moved { from: String, to: String },
     /// A device's mode choice (`devices."<id>".mode`, FR-009).
     Mode {
         id: String,
@@ -188,6 +190,7 @@ impl Apply for Edit {
     fn apply(&self, settings: &mut Settings) {
         match self {
             Self::Remember { id, name } => settings.remember_device(id, name),
+            Self::Moved { from, to } => settings.move_device(from, to),
             Self::Mode { id, name, choice } => settings.touch_device(id, name).mode = choice.to_string(),
             Self::Range { id, name, range } => settings.touch_device(id, name).color_range = color_range(*range),
             Self::Hidden(hidden) => settings.preview.hidden = *hidden,
@@ -628,6 +631,28 @@ impl Preview {
     }
 }
 
+/// Saved devices that `devices` lists with another id keep their place and choices, before the list
+/// is acted on (compatibility FR-011).
+fn follow_moved(devices: &[Device], step: &mut Step) {
+    let edits: Vec<Edit> = step
+        .settings
+        .devices
+        .iter()
+        .filter_map(|(id, choices)| {
+            let to = capture::device::moved(id, &choices.name, devices)?;
+            Some(Edit::Moved {
+                from: id.clone(),
+                to: to.id.clone(),
+            })
+        })
+        .collect();
+    for edit in edits {
+        log::info!("a saved device has another id: {edit:?}");
+        edit.apply(&mut step.settings);
+        step.out.push(Out::Save(edit));
+    }
+}
+
 /// The settings edit a machine command stands for.
 fn edit(command: &machine::Command) -> Option<Edit> {
     Some(match command {
@@ -680,6 +705,17 @@ impl Logic for Preview {
             settings: ctx.settings.clone(),
             now: ctx.now,
         };
+        match &event {
+            Event::Monitor(MonitorEvent::Listed(devices)) | Event::Relisted { devices, .. } => {
+                follow_moved(devices, &mut step);
+            }
+            Event::Monitor(MonitorEvent::Added(device)) => {
+                let mut devices = self.machine.devices().to_vec();
+                devices.push(device.clone());
+                follow_moved(&devices, &mut step);
+            }
+            _ => {}
+        }
         match event {
             Event::Started => {
                 self.monitor = true;

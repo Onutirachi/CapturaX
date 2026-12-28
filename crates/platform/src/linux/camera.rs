@@ -7,6 +7,11 @@ use std::path::Path;
 
 use crate::BlockedCamera;
 
+/// Linux has one camera interface.
+pub(crate) fn current_format(_: &str) -> Option<crate::CameraFormat> {
+    None
+}
+
 pub(crate) fn used_by_others(_: &str) -> bool {
     false
 }

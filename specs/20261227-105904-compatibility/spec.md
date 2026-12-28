@@ -247,8 +247,8 @@ KDE and in the other desktops the plan can run there.
 - **The encoder is overloaded only for a moment** (a game loading): no notice.
 - **A device listed first by the older interface, then by the newer one** (a driver update): the saved
   device is recognized by name.
-- **A camera of the older interface that accepts only its current size** (NVIDIA Broadcast): the automatic
-  modes open that size.
+- **A camera of the older interface that accepts only its current size** (NVIDIA Broadcast): it opens
+  in that size unless another is chosen; if the size changes later, **Try again** opens the new one.
 - **A size range that includes sizes the device then refuses**: the failed state, as any mode that
   does not open.
 - **A PC with both the wrong color standard and the wrong range**: the two settings are independent.
@@ -303,8 +303,8 @@ KDE and in the other desktops the plan can run there.
 
 - **FR-011**: On Windows, the device list MUST include devices offered only through the older interface
   (DirectShow), each device once, and they MUST play, record and stream, with the audio pairing of the
-  others. Their automatic modes MUST open the format the device has at that moment, when it tells one it
-  lists: such a device may refuse every other size it lists. GStreamer's own path is used; what it does not
+  others. By default (**Auto source**) they MUST open in the format the device has when the list is read, when
+  it tells one it lists: such a device may refuse every other size it lists. GStreamer's own path is used; what it does not
   give (compressed and 10-bit modes, the declared colors, a device added or removed while the app runs, so
   no **Disconnected**; no **In use**: a refusal is **Failed**) MUST be listed in the measurements. Accepted
   by the maintainer on 2026-12-28, after the checks of this path.

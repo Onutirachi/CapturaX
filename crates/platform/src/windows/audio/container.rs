@@ -26,11 +26,21 @@ pub(super) fn link(container_id: &str) -> Option<String> {
     (!text.is_empty() && text != NULL_CONTAINER).then_some(text)
 }
 
-/// The container id of a Media Foundation video device (`mf:<symbolic link>`): the interface's
+/// The path of the device interface in a video device's id: Media Foundation's symbolic link
+/// (`mf:<path>`), or what the older interface's name of a hardware filter has after `@device:pnp:`, which
+/// libdshowcapture takes the audio's device from too (compatibility FR-011). A program's filter
+/// (`@device:sw:`) has none.
+fn interface_path(video_id: &str) -> Option<&str> {
+    let id = video_id.strip_prefix("mf:")?;
+    let path = id.strip_prefix("@device:pnp:").unwrap_or(id);
+    (!path.starts_with("@device:")).then_some(path)
+}
+
+/// The container id of a video device ([`interface_path`]): the interface's
 /// device instance, located in the device tree, then its container id. None for other ids, a
 /// device that is gone, or one without a container.
 pub(crate) fn video_link(video_id: &str) -> Option<String> {
-    let symbolic_link = wide(video_id.strip_prefix("mf:")?);
+    let symbolic_link = wide(interface_path(video_id)?);
     let instance = match interface_property(&symbolic_link, &DEVPKEY_Device_InstanceId)? {
         Property::Text(text) => wide(&text),
         Property::Guid(_) => return None,
@@ -122,6 +132,15 @@ mod tests {
             .as_deref(),
             Some("ef06585b-1df1-51ae-b61b-8b660c165769")
         );
+    }
+
+    #[test]
+    fn a_hardware_filter_of_the_older_interface_has_its_path() {
+        let path = r"\\?\usb#vid_32ed&pid_3201&mi_00#1#{65e8773d}\global";
+        assert_eq!(interface_path(&format!("mf:{path}")), Some(path));
+        assert_eq!(interface_path(&format!("mf:@device:pnp:{path}")), Some(path));
+        assert_eq!(interface_path(r"mf:@device:sw:{860bb310}\{a3fce0f5}"), None);
+        assert_eq!(interface_path("v4l2:1"), None);
     }
 
     #[test]

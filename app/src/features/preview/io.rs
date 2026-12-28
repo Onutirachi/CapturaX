@@ -18,6 +18,15 @@ pub fn camera_access() -> Access {
     }
 }
 
+/// The format a camera of the older Windows interface has now, as the capture crate takes it.
+pub fn current_format(device_id: &str) -> Option<capture::mode::Signal> {
+    platform::camera_current_format(device_id).map(|format| capture::mode::Signal {
+        width: format.width,
+        height: format.height,
+        fps: (10_000_000, format.interval_100ns),
+    })
+}
+
 #[derive(Default)]
 pub struct Io {
     /// The device monitor, unless the test video plays or GStreamer cannot start.
@@ -118,7 +127,7 @@ impl Io {
     /// the shell's No source.
     fn start(&mut self, shared: &mut Shared) -> Vec<Event> {
         let proxy = shared.proxy.clone();
-        match capture::Monitor::start(move |event| {
+        match capture::Monitor::start(current_format, move |event| {
             let _ = proxy.send_event(Event::Monitor(event));
         }) {
             Ok(monitor) => {
