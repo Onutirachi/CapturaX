@@ -297,6 +297,8 @@ impl Logic for Access {
                 self.next = Some(ctx.now + REGATHER);
                 self.live_upnp = Some(s.settings.streaming.upnp);
                 self.looked = false;
+                // Not known before the router answers.
+                self.found.ipv6_unconfirmed = false;
                 self.gather(false, &mut s);
             }
             Event::LiveBound(false) => self.gather(false, &mut s),
@@ -304,6 +306,8 @@ impl Logic for Access {
                 self.live_waits = asked;
                 if !asked {
                     self.found.router = None;
+                    // With UPnP off, no tag shows it.
+                    self.found.ipv6_unconfirmed = true;
                     self.look_up(&mut s);
                 }
                 self.show(&mut s);
@@ -313,6 +317,7 @@ impl Logic for Access {
             Event::RouterFound(state) => {
                 let changed = self.router_said(state.router);
                 self.found.pinhole = state.pinhole;
+                self.found.ipv6_unconfirmed = state.ipv6_unconfirmed;
                 if std::mem::take(&mut self.live_waits) || (changed && shown) {
                     self.look_up(&mut s);
                 }
@@ -325,6 +330,7 @@ impl Logic for Access {
                 self.live_upnp = None;
                 self.live_waits = false;
                 self.found.pinhole = None;
+                self.found.ipv6_unconfirmed = false;
                 if let Some(router) = &mut self.found.router
                     && router.mapping == Mapping::Made
                 {
@@ -591,10 +597,13 @@ pub enum LinkTag {
     Upnp = 1,
     Cgnat = 2,
     PortClosed = 3,
-    /// The amber one: the address is known (STUN), the port may need forwarding.
+    /// The amber one: the address is known, the port may need forwarding (IPv4) or no router let
+    /// inbound IPv6 in.
     NoUpnpKnown = 4,
     /// The red one: the address is unknown.
     NoUpnp = 5,
+    /// The amber one: the router's address is not the one looked up.
+    MaybeCgnat = 6,
 }
 
 /// The **Link** row from what was found and `live.link`. A saved path that is not offered (IPv6
@@ -631,6 +640,7 @@ pub fn link_row(found: &Found, chosen: LiveLink, unanswered: bool) -> LinkRow {
         None => LinkTag::None,
         Some(Tag::Upnp) => LinkTag::Upnp,
         Some(Tag::Cgnat) => LinkTag::Cgnat,
+        Some(Tag::MaybeCgnat) => LinkTag::MaybeCgnat,
         Some(Tag::PortClosed) => LinkTag::PortClosed,
         Some(Tag::NoUpnp { known: true }) => LinkTag::NoUpnpKnown,
         Some(Tag::NoUpnp { known: false }) => LinkTag::NoUpnp,
@@ -967,6 +977,7 @@ mod tests {
         let state = router::State {
             router: None,
             pinhole: None,
+            ipv6_unconfirmed: true,
         };
         assert_eq!(names(&run.send(Event::RouterFound(state))), ["lookup", "show"]);
         run.send(Event::Stun(Some("203.0.113.7".parse().unwrap())));
@@ -1126,6 +1137,7 @@ mod tests {
         Event::RouterFound(router::State {
             router: routed(external),
             pinhole: None,
+            ipv6_unconfirmed: false,
         })
     }
 
@@ -1196,6 +1208,59 @@ mod tests {
         assert_eq!(names(&run.send(told("203.0.113.7"))), ["show"]);
         assert_eq!(names(&run.send(Event::Shown)), ["show", "tell"]);
         assert_eq!(names(&tick(&mut run)), ["show", "tell"]);
+    }
+
+    #[test]
+    fn a_lookup_that_differs_from_the_router_shows_the_amber_cgnat() {
+        let mut run = Run::new();
+        run.send(Event::Shown);
+        assert_eq!(shown_row(&run.send(checked("203.0.113.7"))).tag, LinkTag::Upnp);
+        let row = shown_row(&run.send(Event::Stun(Some(v4("198.51.100.4")))));
+        assert_eq!((row.tag, row.card, row.copy), (LinkTag::MaybeCgnat, None, true));
+        assert_eq!(row.url, "http://203.0.113.7:8787");
+        // The router connected again with the other one: nothing to compare until the next lookup.
+        assert_eq!(shown_row(&run.send(checked("198.51.100.4"))).tag, LinkTag::Upnp);
+    }
+
+    #[test]
+    fn ipv6_no_router_confirmed_is_told_only_during_a_live_with_upnp() {
+        let ipv6 = "2001:db8::1".parse().unwrap();
+        let start = |upnp| {
+            let mut run = Run::new();
+            run.settings.streaming.upnp = upnp;
+            run.settings.live.link = LiveLink::Ipv6;
+            run.net.pc.ipv6 = Some(ipv6);
+            assert_eq!(shown_row(&run.send(Event::Shown)).tag, LinkTag::None);
+            run.bound = true;
+            assert_eq!(shown_row(&run.send(Event::LiveBound(true))).tag, LinkTag::None);
+            run
+        };
+        let state = |pinhole: Option<core::net::Ipv6Addr>, ipv6_unconfirmed| {
+            Event::RouterFound(router::State {
+                router: routed("203.0.113.7"),
+                pinhole,
+                ipv6_unconfirmed,
+            })
+        };
+        let mut run = start(true);
+        // Nothing before the router answers about IPv6; nothing either with its firewall off.
+        assert_eq!(shown_row(&run.send(Event::RouterStarted(true))).tag, LinkTag::None);
+        assert_eq!(shown_row(&run.send(state(None, false))).tag, LinkTag::None);
+        let row = shown_row(&run.send(state(None, true)));
+        assert_eq!((row.tag, row.card, row.copy), (LinkTag::NoUpnpKnown, None, true));
+        assert_eq!(shown_row(&run.send(state(Some(ipv6), false))).tag, LinkTag::Upnp);
+        run.send(state(None, true));
+        run.bound = false;
+        assert_eq!(shown_row(&run.send(Event::ServerClosed)).tag, LinkTag::None);
+        // No thread to ask a router on; then UPnP off in the settings.
+        assert_eq!(
+            shown_row(&start(true).send(Event::RouterStarted(false))).tag,
+            LinkTag::NoUpnpKnown
+        );
+        assert_eq!(
+            shown_row(&start(false).send(Event::RouterStarted(false))).tag,
+            LinkTag::None
+        );
     }
 
     #[test]

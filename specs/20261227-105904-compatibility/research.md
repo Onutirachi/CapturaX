@@ -420,8 +420,17 @@ them. Each opening keeps the router that made it. **Source**, opened 2026-12-28:
 
 **As built (T044)**. `look_up`, `network_changed` and `router_said` in `app/src/features/access/logic.rs`. The router's link never waits
 for the lookup. An address looked up counts only for the network, and the router's internet address, it was made with: compared
-with a newer one of the router's, T045 would show a false **CGNAT**. After a change of network the router's state is told again even
+with a newer one of the router's, T045 would show a false **VPN/CGNAT**. After a change of network the router's state is told again even
 when equal, since Access forgot it.
+
+**As built (T045)**. `links` in `crates/live/src/links.rs`; `State::ipv6_unconfirmed` in `app/src/features/live/router.rs`. IPv4's link
+keeps the router's address when the two differ: with a VPN on the PC, it is the one that works. No IPv6 tag shows before the
+router's first answer about IPv6. **Source**, opened 2026-12-28: miniupnpd (`upnpsoap.c`, master at 070420de) answers `AddPinhole`
+with 702 when its firewall is off (`CheckStatus`, line 1806: `if (GETFLAG(IPV6FCFWDISABLEDMASK))`), and `GetFirewallStatus`
+gives `FirewallEnabled` from the same flag (line 1793). So the state is asked for after an opening that failed, not before.
+
+**Assumed (T045)**: that other routers' `FirewallEnabled` 0 also means that everything comes in. False: an IPv6 link that does not open
+shows no tag. Proof: a router of another maker with IPv6, its firewall off, and a try from outside.
 
 **Assumed**: that a second try at each port request is enough for an old opening whose removal got no answer. False: it stays open until
 its lease ends, or, with no lease, until the next start's cleanup. Simulated routers only: no router answers UPnP on the maintainer's network.

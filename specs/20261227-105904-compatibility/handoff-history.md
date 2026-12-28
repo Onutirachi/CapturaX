@@ -92,3 +92,6 @@ Finished sessions, moved from [handoff.md](handoff.md).
   only, no real lookup made. Whole checks: Windows 1788, Linux 1751. Found on the way: `the_connected_service_of_one_router_is_used`
   failed by chance (2 of 12 runs), since the simulated router answered in order what the app asks side by side; answered by service
   now, 200 of 200, folded into the router choice's commit.
+- T045: `Tag::MaybeCgnat` and `ipv6_unconfirmed` in `crates/live/src/links.rs`, `app/src/features/access/logic.rs` and
+  `app/src/features/live/router.rs`; research R11, "As built (T045)". Simulated routers only; both tags and their Portuguese tooltips
+  looked at off screen. Whole checks: Windows 1794, Linux 1757.

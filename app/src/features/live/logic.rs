@@ -3626,6 +3626,7 @@ mod tests {
         let found = router::State {
             router: None,
             pinhole: None,
+            ipv6_unconfirmed: false,
         };
         assert_eq!(
             said(&on(&mut live, Event::Router(router::Event::Found(found)), at)),

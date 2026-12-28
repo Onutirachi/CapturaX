@@ -22,7 +22,9 @@
 | 718 for this PC's own mapping | **made**, asked again every 60 s: the router did not renew it, so it may end |
 | a renewal with no answer | as it was, asked again every 60 s |
 | a renewal refused | told, asked again every 60 s; closed at the end too |
-| the router has no IPv6 firewall service | not asked again |
+| the router has no IPv6 firewall service | not asked again; IPv6 not confirmed |
+| IPv6's opening refused, or no answer | asked whether its firewall is on: off, no tag; on or not known, IPv6 not confirmed |
+| no router, or no thread to ask it on, with UPnP on | IPv6 not confirmed |
 | the PC's IPv4 changed | close the port, search again (the same gateway address may be another network's), map it; IPv6's opening stays |
 | the PC's IPv6 changed | close the old opening, make the new one; the port stays |
 | the default gateway changed | close both, search again, make both |

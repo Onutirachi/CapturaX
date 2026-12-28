@@ -1253,6 +1253,7 @@ mod tests {
         let state = live::router::State {
             router: None,
             pinhole: None,
+            ipv6_unconfirmed: false,
         };
         assert!(matches!(
             route(Note::LiveRouterFound(state)).as_slice(),

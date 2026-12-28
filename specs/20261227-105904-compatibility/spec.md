@@ -342,7 +342,7 @@ KDE and in the other desktops the plan can run there.
 - **FR-021**: The app MUST also make the public address lookup when the router gave a public address, to
   find a CGNAT the router does not show, at the same moments as today and never when a Public address
   is set (constitution V, 1.5.0; this widens direct link FR-013). When the two addresses differ, IPv4
-  MUST show **CGNAT** in amber (FR-030) with **Copy** on, since a VPN gives the same sign and the link
+  MUST show **VPN/CGNAT** in amber (FR-030) with **Copy** on, since a VPN gives the same sign and the link
   may still work. A lookup that fails changes nothing.
 - **FR-022**: During a live with UPnP on, an IPv6 link whose opening no router confirmed MUST show the
   amber **No UPnP** tag (FR-030), unless the router says its firewall is off: nothing needs opening then,
@@ -387,7 +387,8 @@ KDE and in the other desktops the plan can run there.
   | Notice: capture at about 60 | Recording* / Live* · ~60 FPS: limit of Windows 11 23H2 and earlier | Gravação* / Ao vivo* · ~60 FPS: limite do Windows 11 23H2 e anteriores |
   | Notice: encoder overloaded | Encoder overloaded: frames lost | Codificador sobrecarregado: quadros perdidos |
   | Setting: color standard | Color standard | Padrão de cor |
-  | IPv4 link, addresses differ: tooltip | Public address differs from the router's: CGNAT or VPN | Endereço público diferente do roteador: CGNAT ou VPN |
+  | IPv4 link, addresses differ: tag | VPN/CGNAT | VPN/CGNAT |
+  | IPv4 link, addresses differ: tooltip | Public address differs from the router's: VPN or CGNAT | Endereço público diferente do roteador: VPN ou CGNAT |
   | IPv6 link, not confirmed: tooltip | Inbound IPv6 not confirmed by the router | Entrada IPv6 não confirmada pelo roteador |
   | System and apps, old Windows: detail | Windows 10 version 2004 or later required | Requer Windows 10 versão 2004 ou posterior |
   | Audio, Linux without PipeWire sound: title / detail | Audio unavailable* / PipeWire required | Áudio indisponível* / Requer PipeWire |

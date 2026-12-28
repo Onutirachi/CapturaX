@@ -67,7 +67,7 @@ States and rules: [contracts/router.md](contracts/router.md).
 
 | Link | New case | Tag | Copy |
 |---|---|---|---|
-| IPv4 | router's address public and different from the looked-up one | **CGNAT**, amber, with its tooltip, no card | on |
+| IPv4 | router's address public and different from the looked-up one | **VPN/CGNAT**, amber, with its tooltip, no card | on |
 | IPv6 | live, UPnP on, no opening, firewall not known to be off | **No UPnP**, amber, with its tooltip | on |
 
 The new IPv4 row comes after Port closed and before UPnP. No lookup answer: no new row.

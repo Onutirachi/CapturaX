@@ -984,6 +984,15 @@ msgstr "Pode não funcionar: os espectadores precisam de IPv6."
 msgid "Manual forwarding of port {} required"
 msgstr "Encaminhamento manual da porta {} necessário"
 
+msgid "VPN/CGNAT"
+msgstr "VPN/CGNAT"
+
+msgid "Public address differs from the router's: VPN or CGNAT"
+msgstr "Endereço público diferente do roteador: VPN ou CGNAT"
+
+msgid "Inbound IPv6 not confirmed by the router"
+msgstr "Entrada IPv6 não confirmada pelo roteador"
+
 msgid "CGNAT detected: IPv4 unavailable."
 msgstr "CGNAT detectado: IPv4 indisponível."
 

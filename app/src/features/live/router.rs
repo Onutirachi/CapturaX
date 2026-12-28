@@ -46,6 +46,9 @@ pub struct State {
     pub router: Option<RouterFound>,
     /// The PC's address it lets inbound IPv6 to the port in for; None: for none.
     pub pinhole: Option<Ipv6Addr>,
+    /// Asked, no router let inbound IPv6 in, and none said that its firewall is off (compatibility
+    /// FR-022). False until the answer.
+    pub ipv6_unconfirmed: bool,
 }
 
 /// The PC's side of its network, read again every 30 s during a live (Access's gathering). None: none now.
@@ -173,6 +176,7 @@ trait Gateway: Clone + Sync {
     fn mapping(&self, port: u16) -> Result<Option<SocketAddrV4>, UpnpError>;
     fn add_mapping(&self, port: u16, client: Ipv4Addr) -> Result<Opening, UpnpError>;
     fn add_pinhole(&self, client: Ipv6Addr, port: u16) -> Result<Opening, UpnpError>;
+    fn firewall_enabled(&self) -> Result<bool, UpnpError>;
     fn renew(&self, opening: &Opening) -> Result<(), UpnpError>;
     fn remove(&self, opening: &Opening) -> Result<(), UpnpError>;
     /// The type and control URL of the service that made `opening`.
@@ -191,6 +195,9 @@ impl Gateway for Router {
     }
     fn add_pinhole(&self, client: Ipv6Addr, port: u16) -> Result<Opening, UpnpError> {
         self.add_pinhole(client, port)
+    }
+    fn firewall_enabled(&self) -> Result<bool, UpnpError> {
+        self.firewall_enabled()
     }
     fn renew(&self, opening: &Opening) -> Result<(), UpnpError> {
         self.renew(opening)
@@ -308,6 +315,7 @@ where
             state: State {
                 router: None,
                 pinhole: None,
+                ipv6_unconfirmed: false,
             },
             told: None,
         }
@@ -388,6 +396,7 @@ where
         self.router = self.pc.ipv4.and_then(|ipv4| (self.find)(ipv4, self.pc.gateway));
         if self.router.is_none() {
             self.search = Some(now + AGAIN);
+            self.state.ipv6_unconfirmed = self.pinhole.held.is_none();
             return;
         }
         self.search = None;
@@ -479,7 +488,8 @@ where
     }
 
     /// Opens the IPv6 firewall or renews the opening; one the router lost (it restarted) is made
-    /// again.
+    /// again. Not open, the router is asked whether its firewall is on: miniupnpd refuses an opening
+    /// also when it is off (702), and then everything comes in without one.
     fn ask_pinhole(&mut self, now: Instant) {
         let wanted = &mut self.pinhole;
         wanted.next = None;
@@ -526,6 +536,9 @@ where
             }
         }
         wanted.heard("IPv6 inbound", result.err());
+        let router = wanted.held.as_ref().map(|held| &held.router).or(self.router.as_ref());
+        self.state.ipv6_unconfirmed =
+            self.state.pinhole.is_none() && router.is_none_or(|router| router.firewall_enabled() != Ok(false));
     }
 
     /// Closes everything made. What is left stays recorded: the next start tries again.
@@ -707,6 +720,8 @@ mod tests {
         port: Mutex<Vec<Result<(), UpnpError>>>,
         /// The same for the pinholes' requests and renewals.
         pinhole: Mutex<Vec<Result<(), UpnpError>>>,
+        /// Its firewall is off, and it says so.
+        firewall_off: bool,
         /// Restarts before the first renewal: its pinholes are lost.
         restarts: Mutex<bool>,
         /// The pinholes open, and the last one's id.
@@ -801,6 +816,9 @@ mod tests {
             open.push(*last);
             Ok(Opening::Pinhole { id: *last, client })
         }
+        fn firewall_enabled(&self) -> Result<bool, UpnpError> {
+            Ok(!self.firewall_off)
+        }
         fn renew(&self, opening: &Opening) -> Result<(), UpnpError> {
             let Opening::Pinhole { id, .. } = opening else {
                 panic!("a port is renewed by mapping it again");
@@ -874,6 +892,15 @@ mod tests {
     fn states(events: &[(u64, Event)]) -> Vec<(u64, Option<Mapping>, bool)> {
         let state = |(at, event): &(u64, Event)| match event {
             Event::Found(state) => Some((*at, state.router.map(|r| r.mapping), state.pinhole == Some(PC6))),
+            _ => None,
+        };
+        events.iter().filter_map(state).collect()
+    }
+
+    /// Each state told: its second and whether IPv6 is told as not confirmed.
+    fn unconfirmed(events: &[(u64, Event)]) -> Vec<(u64, bool)> {
+        let state = |(at, event): &(u64, Event)| match event {
+            Event::Found(state) => Some((*at, state.ipv6_unconfirmed)),
             _ => None,
         };
         events.iter().filter_map(state).collect()
@@ -958,8 +985,14 @@ mod tests {
             assert_eq!(pinhole.times("pinhole 8787"), [0, 60, 120]);
             assert_eq!(
                 states(&events),
-                [(0, Some(Mapping::Made), false), (120, Some(Mapping::Made), true)]
+                [
+                    (0, Some(Mapping::Made), false),
+                    (0, Some(Mapping::Made), false),
+                    (120, Some(Mapping::Made), true)
+                ]
             );
+            // Told only once it was asked for.
+            assert_eq!(unconfirmed(&events), [(0, false), (0, true), (120, false)]);
         }
     }
 
@@ -971,7 +1004,27 @@ mod tests {
         };
         let events = live(&fake, 600);
         assert_eq!(fake.times("pinhole 8787"), [0]);
-        assert_eq!(states(&events), [(0, Some(Mapping::Made), false)]);
+        assert_eq!(unconfirmed(&events), [(0, false), (0, true)]);
+    }
+
+    #[test]
+    fn ipv6_is_not_unconfirmed_with_the_router_s_firewall_off() {
+        // miniupnpd's 702, FirewallDisabled (`upnpsoap.c`, `CheckStatus`).
+        let fake = Fake {
+            pinhole: Mutex::new(vec![Err(UpnpError::Refused(702)); 3]),
+            firewall_off: true,
+            ..Fake::default()
+        };
+        let events = live(&fake, 600);
+        // Asked again all the same: the firewall may be turned on.
+        assert_eq!(fake.times("pinhole 8787"), [0, 60, 120, 180]);
+        assert_eq!(unconfirmed(&events), [(0, false), (180, false)]);
+    }
+
+    #[test]
+    fn ipv6_is_unconfirmed_while_no_router_answers() {
+        let events = live_from(3, &Fake::default(), 600);
+        assert_eq!(unconfirmed(&events), [(0, true), (120, true), (120, false)]);
     }
 
     #[test]

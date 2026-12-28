@@ -241,8 +241,8 @@ Never stage `scratch/`.
 - [x] T044 [P] [US4] The lookup also when the router gave an address, once per showing and per live and never with a Public address
   set, in `app/src/features/access/{logic,io}.rs`; a failure changes nothing (FR-021; constitution V). An address looked up
   before the PC's network changed (`router::Addresses`, T043) is forgotten: today it is kept for the whole live
-- [ ] T045 [US4] Two new rows in `crates/live/src/links.rs` and `app/src/features/access/logic.rs`: IPv4 with both addresses public and
-  different, amber **CGNAT**, Copy on, no card, after Port closed and before UPnP; IPv6 in a live with UPnP on, no opening and the
+- [X] T045 [US4] Two new rows in `crates/live/src/links.rs` and `app/src/features/access/logic.rs`: IPv4 with both addresses public and
+  different, amber **VPN/CGNAT**, Copy on, no card, after Port closed and before UPnP; IPv6 in a live with UPnP on, no opening and the
   firewall not known to be off, amber **No UPnP**, Copy on. Tooltips and the tags' kinds in
   `app/ui/components/stream-panel.slint`. Tests: addresses equal, different, unknown; UPnP off in the settings: no tag
 
@@ -291,7 +291,7 @@ Never stage `scratch/`.
 - [ ] T056 `specs/20261227-105904-compatibility/measurements.md`: "Every requirement", what covers each one, and what was
   **not tried on real hardware** (FR-032, the quickstart's list)
 - [ ] T057 [P] Docs: `AGENTS.md` status, `docs/roadmap.md` #10d, `docs/product.md` (Color standard) and `README.md` where a changed limit is
-  described; T002's worktrees removed; `handoff.md` updated
+  described, and its table of link tags (amber **VPN/CGNAT**, **No UPnP** on the IPv6 link); T002's worktrees removed; `handoff.md` updated
 - [ ] T058 With the maintainer's go: push, pull request (surround is quieter in stereo: say so), CI green, and `main`'s own run followed
   after the merge
 

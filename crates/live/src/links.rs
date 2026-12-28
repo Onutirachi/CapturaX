@@ -26,6 +26,9 @@ pub struct Found {
     /// The PC's address the router let inbound IPv6 to the port in for (during a live). It no
     /// longer counts when `global_ipv6` has changed since.
     pub pinhole: Option<Ipv6Addr>,
+    /// During a live: no router confirmed that inbound IPv6 comes in, nor said that its firewall is
+    /// off (compatibility FR-022).
+    pub ipv6_unconfirmed: bool,
 }
 
 /// A router that answered UPnP.
@@ -65,9 +68,13 @@ pub enum Tag {
     Upnp,
     /// Red: the router's internet address is shared or private.
     Cgnat,
+    /// Amber: the router's internet address is public but not the one looked up: another NAT stands
+    /// before it, or the PC uses a VPN and the link still works (compatibility FR-021).
+    MaybeCgnat,
     /// Red: the router refused the port, or another program uses it.
     PortClosed,
-    /// No router answered UPnP: amber when the address is still known (STUN), red when not.
+    /// No router answered UPnP, or none let inbound IPv6 in: amber when the address is still known,
+    /// red when not.
     NoUpnp { known: bool },
 }
 
@@ -129,7 +136,11 @@ pub fn links(found: &Found) -> [Option<Link>; 3] {
         path: Path::Ipv6,
         address: Some(address.to_string()),
         port: found.port,
-        tag: (found.pinhole == Some(address)).then_some(Tag::Upnp),
+        tag: if found.pinhole == Some(address) {
+            Some(Tag::Upnp)
+        } else {
+            (found.upnp_enabled && found.ipv6_unconfirmed).then_some(Tag::NoUpnp { known: true })
+        },
         card: None,
         copy: true,
     });
@@ -175,6 +186,10 @@ fn ipv4(found: &Found) -> Link {
             Mapping::Refused | Mapping::Conflict => {
                 return link(best_known, Some(Tag::PortClosed), Some(Card::PortClosed), false);
             }
+            // The router's address stays in the link: with a VPN, it is the one that works.
+            Mapping::Made | Mapping::Possible if differs(external, found.stun) => {
+                return link(external, Some(Tag::MaybeCgnat), None, true);
+            }
             // A router that opens the port but gives no address and no STUN answer: unknown.
             Mapping::Made | Mapping::Possible if best_known.is_some() => {
                 return link(best_known, Some(Tag::Upnp), None, true);
@@ -186,6 +201,14 @@ fn ipv4(found: &Found) -> Link {
         return link(Some(stun), tag, None, true);
     }
     link(None, Some(Tag::NoUpnp { known: false }), Some(Card::NoUpnp), false)
+}
+
+/// Both addresses are known, public and not the same.
+fn differs(router: Option<Ipv4Addr>, looked_up: Option<Ipv4Addr>) -> bool {
+    match (router, looked_up) {
+        (Some(router), Some(looked_up)) => router != looked_up && is_public(router) && is_public(looked_up),
+        _ => false,
+    }
 }
 
 /// A shared or private internet address on the router: the private ranges (`10.0.0.0/8`,
@@ -377,13 +400,38 @@ mod tests {
     #[test]
     fn a_made_or_possible_mapping_is_upnp() {
         for mapping in [Mapping::Made, Mapping::Possible] {
-            let found = Found {
-                router: router("198.51.100.1", mapping),
-                stun: Some(v4("203.0.113.9")),
-                ..idle()
-            };
-            assert_eq!(row(&found), (some("198.51.100.1"), Some(Tag::Upnp), None, true));
+            // The same address looked up, none, or one that cannot be the internet's.
+            for stun in [Some("198.51.100.1"), None, Some("100.64.0.1")] {
+                let found = Found {
+                    router: router("198.51.100.1", mapping),
+                    stun: stun.map(v4),
+                    ..idle()
+                };
+                assert_eq!(row(&found), (some("198.51.100.1"), Some(Tag::Upnp), None, true));
+            }
         }
+    }
+
+    #[test]
+    fn a_router_address_other_than_the_one_looked_up_may_be_cgnat() {
+        let differ = |mapping| Found {
+            router: router("198.51.100.1", mapping),
+            stun: Some(v4("203.0.113.9")),
+            ..idle()
+        };
+        for mapping in [Mapping::Made, Mapping::Possible] {
+            assert_eq!(
+                row(&differ(mapping)),
+                (some("198.51.100.1"), Some(Tag::MaybeCgnat), None, true)
+            );
+        }
+        // After Port closed, and never with UPnP off.
+        assert_eq!(row(&differ(Mapping::Refused)).1, Some(Tag::PortClosed));
+        let off = Found {
+            upnp_enabled: false,
+            ..differ(Mapping::Made)
+        };
+        assert_eq!(row(&off), (some("203.0.113.9"), None, None, true));
     }
 
     #[test]
@@ -475,6 +523,31 @@ mod tests {
             ..open
         };
         assert_eq!(links(&moved)[1].as_ref().unwrap().tag, None);
+    }
+
+    #[test]
+    fn ipv6_no_router_confirmed_is_the_amber_no_upnp() {
+        let address: Ipv6Addr = "2a02:8070::5".parse().unwrap();
+        let found = Found {
+            global_ipv6: Some(address),
+            ipv6_unconfirmed: true,
+            ..idle()
+        };
+        let ipv6 = links(&found)[1].clone().unwrap();
+        assert_eq!(
+            (ipv6.tag, ipv6.card, ipv6.copy),
+            (Some(Tag::NoUpnp { known: true }), None, true)
+        );
+        let off = Found {
+            upnp_enabled: false,
+            ..found.clone()
+        };
+        assert_eq!(links(&off)[1].as_ref().unwrap().tag, None);
+        let open = Found {
+            pinhole: Some(address),
+            ..found
+        };
+        assert_eq!(links(&open)[1].as_ref().unwrap().tag, Some(Tag::Upnp));
     }
 
     #[test]
