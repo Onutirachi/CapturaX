@@ -321,6 +321,8 @@ struct Frames {
     /// The window was minimized at the last picture: the first ones after its restore may still
     /// hold only its caption.
     restoring: AtomicBool,
+    /// A lost picture was told: the next ones only in the detailed log.
+    lost: AtomicBool,
     stopped: AtomicBool,
 }
 
@@ -452,6 +454,7 @@ impl Capture {
             white: AtomicU32::new(1f32.to_bits()),
             // SAFETY: any handle is accepted.
             restoring: AtomicBool::new(window.is_some_and(|(hwnd, _)| unsafe { IsIconic(hwnd) }.as_bool())),
+            lost: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         });
         let format = frames.format_for(white);
@@ -464,7 +467,7 @@ impl Capture {
                     && !handler.stopped.load(Ordering::SeqCst)
                     && let Err(error) = handler.arrived(pool, &on_picture)
                 {
-                    log::debug!("capture: a picture was lost: {error}");
+                    handler.tell_lost(&error.to_string());
                 }
                 Ok(())
             },
@@ -579,6 +582,15 @@ impl Drop for Capture {
 }
 
 impl Frames {
+    /// A picture was lost: the first one as a warning.
+    fn tell_lost(&self, why: &str) {
+        let level = match self.lost.swap(true, Ordering::Relaxed) {
+            false => log::Level::Warn,
+            true => log::Level::Debug,
+        };
+        log::log!(level, "capture: a picture was lost: {why}");
+    }
+
     /// The pool's format for a screen of this HDR white level (None: not in HDR), which the next
     /// pictures are drawn with; in the log. 8 bits also when the shader cannot be made: Windows then
     /// cuts what is brighter than white.
@@ -717,7 +729,7 @@ impl Frames {
         };
         match self.wrapper.wrap(lent) {
             Some(buffer) => on_picture(buffer, size, arrived),
-            None => log::debug!("capture: GStreamer refused a picture"),
+            None => self.tell_lost("GStreamer refused it"),
         }
         Ok(())
     }

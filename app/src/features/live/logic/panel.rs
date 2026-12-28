@@ -48,6 +48,8 @@ pub struct Listed {
     pub windows: Vec<platform::capture::Window>,
     pub portal: bool,
     pub device: Option<Opened>,
+    /// Windows gives about 60 frames a second at most of a window (`platform::capture::rate_capped`).
+    pub capped: bool,
 }
 
 /// The Stream panel: the rows last shown and the window picked in this run.
@@ -171,7 +173,15 @@ impl Panel {
             let chosen = self.output(&source, listed, settings, facts)?;
             Reduced::of(chosen, encoder, true)
         });
-        let rows = quality_rows(source, &settings.live, reduced);
+        let choice = recording::video_choice(
+            &settings.live,
+            &listed.screens,
+            self.window,
+            &listed.windows,
+            listed.portal,
+        );
+        let capped = choice.is_some_and(|choice| source::capped(&choice, listed.capped, facts));
+        let rows = quality_rows(source, &settings.live, reduced).with_cap(capped);
         if self.quality.as_ref() == Some(&rows) {
             return Vec::new();
         }
@@ -792,6 +802,7 @@ pub fn quality_rows(source: QualitySource, live: &Live, reduced: Option<Reduced>
         auto: live.bitrate.is_none(),
         kbps,
         reduced,
+        capped: false,
         panel: PanelRows::Stream {
             per_viewer: record::bitrate::mbps_per_viewer(kbps),
         },

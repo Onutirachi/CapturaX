@@ -211,6 +211,12 @@ impl GpuCapture {
     }
 }
 
+/// Whether Windows Graphics Capture gives about 60 pictures a second at most here: Windows before 11
+/// 24H2, without `MinUpdateInterval` (compatibility FR-005a). False on Linux, which has none.
+pub fn rate_capped() -> bool {
+    cfg!(windows) && !GpuCapture::full_rate()
+}
+
 /// `MinUpdateInterval` for a `fps` output, in 100 ns units: half the frame period, at least 1 ms
 /// (OBS, Apollo; below 1 ms Windows falls back to its default pacing).
 #[cfg_attr(

@@ -1070,6 +1070,11 @@ pub struct Live {
     warned: Option<Reduced>,
     /// The reduced size to tell once the live runs.
     reduced: Option<Reduced>,
+    /// The rate the pipeline takes its frames at, and whether the panel's warnings were not seen for its
+    /// source: an Apply comes from the panel.
+    runs: (u32, bool),
+    /// This live's capped capture was told (compatibility FR-005a).
+    capped_told: bool,
     /// This live's overloaded encoder was told (compatibility FR-008).
     overloaded: bool,
     /// The Stream panel.
@@ -1234,6 +1239,8 @@ impl Live {
         let starting = self.machine.is_starting();
         // The panel's warning may be out of date (a window that grew, a recording that ended).
         self.reduced = reduced(&video, lower, &encoder).filter(|made| starting && self.warned != Some(*made));
+        self.runs = (lower.map_or(video.fps, |lower| lower.fps), self.unseen && starting);
+        self.capped_told &= !starting;
         self.overloaded &= !starting;
         let mut applied = source.choices.clone();
         // What really runs: the server's password.
@@ -1897,6 +1904,13 @@ impl Logic for Live {
             self.releasing = Some(Release::All);
             self.source = None;
             outs.push(Out::Tell(Note::LiveReleasing(Release::All)));
+        }
+        // Read as it runs: a screen may turn to its other way after the start.
+        // Before the reduced size's notice, which takes its place when both come.
+        let (fps, unseen) = self.runs;
+        if self.machine.is_live() && !self.capped_told && source::tells_cap(ctx.facts, Consumer::Live, fps, unseen) {
+            self.capped_told = true;
+            outs.push(Out::Tell(Note::ShowNotice(EventNotice::LiveCapped)));
         }
         if self.machine.is_live()
             && let Some(reduced) = self.reduced.take()
@@ -4238,6 +4252,41 @@ mod tests {
             assert_eq!(told(&outs), want);
             let outs = on_facts(&mut live, Event::Tick, None, &settings, &facts);
             assert_eq!(told(&outs), None, "told once");
+        }
+    }
+
+    #[test]
+    fn a_capture_held_at_about_60_is_told_once_the_live_runs() {
+        use crate::features::screen_source::logic::Target;
+        let told = |outs: &Outs| {
+            outs.iter()
+                .any(|out| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::LiveCapped))))
+        };
+        let settings = screen_settings(None);
+        for (from, a_window, fps, want) in [
+            (GoFrom::Panel, false, 144, true),
+            (GoFrom::Hotkey, false, 60, false),
+            (GoFrom::Panel, true, 144, false),
+            (GoFrom::Hotkey, true, 144, true),
+        ] {
+            let case = format!("{from:?} window {a_window} {fps}");
+            let mut facts = two_encoders();
+            let hold = facts.screen_source.live.as_mut().unwrap();
+            (hold.fps, hold.capped) = (fps, true);
+            let mut live = Live::default();
+            asked_and_built(&mut live, Event::GoAsked(from), &facts);
+            if a_window {
+                facts.screen_source.live.as_mut().unwrap().target =
+                    Target::Screen(crate::services::screens::Source::Window {
+                        handle: 7,
+                        title_bar: false,
+                    });
+            }
+            let outs = on_facts(&mut live, served(), None, &settings, &facts);
+            assert!(live.machine().is_live());
+            assert_eq!(told(&outs), want, "{case}");
+            let outs = on_facts(&mut live, Event::Tick, None, &settings, &facts);
+            assert!(!told(&outs), "once: {case}");
         }
     }
 

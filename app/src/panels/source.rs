@@ -15,6 +15,7 @@ use crate::features::recording::logic::{self as recording, ShownName, SourceVide
 use crate::features::screen_source::ScreenHub;
 use crate::features::screen_source::logic::{Hold, OPEN_WAIT, PORTAL_SIZE, Stage, Target};
 use crate::panels::Panel;
+use crate::panels::quality::CAPPED_FPS;
 use crate::services::screens::{self, Consumer};
 use crate::services::sources::{self, Hub, Sessions};
 
@@ -330,6 +331,32 @@ pub fn shared_size(
     (hold.target != Target::Portal && held.target.same(&hold.target)).then(|| {
         let video = held.video();
         (video.width, video.height)
+    })
+}
+
+/// Whether the capture of `choice` gives about 60 frames a second at most (compatibility FR-005a): a
+/// window where Windows caps it (`windows_capped`), a screen while the recording or the live holds it
+/// that way.
+pub fn capped(choice: &VideoChoice, windows_capped: bool, facts: &Facts) -> bool {
+    match choice {
+        VideoChoice::Window(_) => windows_capped,
+        VideoChoice::Screen(screen) => {
+            let key = screens::Key::Monitor(screen.path.clone());
+            [Consumer::Recording, Consumer::Live]
+                .into_iter()
+                .filter_map(|consumer| facts.screen_source.get(consumer))
+                .any(|held| held.capped && held.target.key().as_ref() == Some(&key))
+        }
+        VideoChoice::Device | VideoChoice::Portal => false,
+    }
+}
+
+/// Whether a notice tells `consumer`, running at `fps`, of its capped capture: a window's only when its
+/// panel's warning was not seen (`unseen`), a screen's always, as nothing said it before.
+pub fn tells_cap(facts: &Facts, consumer: Consumer, fps: u32, unseen: bool) -> bool {
+    facts.screen_source.get(consumer).is_some_and(|held| {
+        let window = matches!(held.target, Target::Screen(screens::Source::Window { .. }));
+        held.capped && fps > CAPPED_FPS && (unseen || !window)
     })
 }
 

@@ -36,13 +36,23 @@ pub struct Opened {
     framed: Arc<AtomicBool>,
 }
 
-/// The other way to capture the screen `handle` when the usual one fails to start: desktop
-/// duplication after the full-rate capture, Windows Graphics Capture after desktop duplication.
-fn other_way(full_rate: bool, handle: u64) -> ScreenSource {
-    match full_rate {
+/// The other way to capture `source`, a screen, when the usual one fails to start: desktop
+/// duplication after the full-rate capture, Windows Graphics Capture after desktop duplication. A
+/// window has none.
+fn other_way(full_rate: bool, source: &Source) -> Option<ScreenSource> {
+    let Source::Monitor { handle, .. } = *source else {
+        return None;
+    };
+    Some(match full_rate {
         true => ScreenSource::Duplication { handle },
         false => ScreenSource::Monitor { handle },
-    }
+    })
+}
+
+/// Whether Windows Graphics Capture at about 60 a second (`limited`: before Windows 11 24H2) gives
+/// `source`: a window, or a screen opened the other way.
+fn capped(limited: bool, source: &Source, fallback: bool) -> bool {
+    limited && (fallback || matches!(source, Source::Window { .. }))
 }
 
 pub struct ScreenSessions {
@@ -105,19 +115,21 @@ impl Backend for ScreenSessions {
         }
     }
 
+    /// Windows Graphics Capture before Windows 11 24H2: a window, or a screen duplication failed on.
+    fn capped(&self, source: &Source, fallback: bool) -> bool {
+        capped(platform::capture::rate_capped(), source, fallback)
+    }
+
     fn has_fallback(&self, source: &Source) -> bool {
-        matches!(source, Source::Monitor { .. })
+        other_way(GpuCapture::full_rate(), source).is_some()
     }
 
     fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<Opened> {
-        let Source::Monitor { handle, .. } = *source else {
-            return None;
-        };
+        let source = other_way(GpuCapture::full_rate(), source)?;
         let events = self.proxy.clone();
         let on_event = move |event: ScreenEvent| {
             let _ = events.send_event(Event::Screen { number, event });
         };
-        let source = other_way(GpuCapture::full_rate(), handle);
         Some(Opened {
             session: ScreenSession::open(source, size.width, size.height, size.fps, number, on_event),
             number,
@@ -164,9 +176,35 @@ impl Backend for ScreenSessions {
 mod tests {
     use super::*;
 
+    fn sources() -> (Source, Source) {
+        let screen = Source::Monitor {
+            path: "DISPLAY1".into(),
+            handle: 5,
+        };
+        (
+            screen,
+            Source::Window {
+                handle: 6,
+                title_bar: true,
+            },
+        )
+    }
+
     #[test]
     fn each_way_to_capture_a_screen_has_the_other() {
-        assert_eq!(other_way(true, 5), ScreenSource::Duplication { handle: 5 });
-        assert_eq!(other_way(false, 5), ScreenSource::Monitor { handle: 5 });
+        let (screen, window) = sources();
+        assert_eq!(other_way(true, &screen), Some(ScreenSource::Duplication { handle: 5 }));
+        assert_eq!(other_way(false, &screen), Some(ScreenSource::Monitor { handle: 5 }));
+        assert_eq!(other_way(true, &window), None);
+        assert_eq!(other_way(false, &window), None);
+    }
+
+    #[test]
+    fn a_window_and_a_screen_opened_the_other_way_are_limited_on_an_older_windows() {
+        let (screen, window) = sources();
+        for (source, fallback, limited) in [(&screen, false, false), (&screen, true, true), (&window, false, true)] {
+            assert_eq!(capped(true, source, fallback), limited);
+            assert!(!capped(false, source, fallback));
+        }
     }
 }

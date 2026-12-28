@@ -91,6 +91,7 @@ pub fn list_screens(windows: bool, portal: bool, device: Option<&str>, shared: &
             Vec::new()
         },
         portal: portal && platform::screencast::ScreenCast::available(),
+        capped: platform::capture::rate_capped(),
         device,
     }))
 }
@@ -174,6 +175,7 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
             .map(|reduced| panels::ui::reduced_text(&texts, &reduced))
             .unwrap_or_default(),
     );
+    stream.set_quality_rate_warning(panels::ui::capped_text(&texts, rows.capped));
     stream.set_quality_rates(slint::ModelRc::new(slint::VecModel::from(rates)));
     stream.set_quality_rate(index(rows.rate));
     stream.set_quality_auto(rows.auto);

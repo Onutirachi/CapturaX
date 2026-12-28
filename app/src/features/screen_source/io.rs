@@ -300,6 +300,7 @@ impl Io {
                     };
                     hub.playing(*number, size);
                 }
+                ScreenEvent::TurnedToWgc => hub.turned_to_wgc(*number),
                 ScreenEvent::Lost | ScreenEvent::Error(_) => {
                     if let ScreenEvent::Error(text) = screen {
                         log::warn!("screens: session {number}: {text}");
@@ -330,6 +331,10 @@ impl Io {
                 .and_then(|key| hub.seen(key))
                 .is_some_and(|seen| seen.window == WindowState::Minimized),
             alone: key.as_ref().is_none_or(|key| hub.alone(key, consumer)),
+            capped: key
+                .as_ref()
+                .and_then(|key| hub.seen(key))
+                .is_some_and(|seen| seen.capped),
             framed: self.framed(hub, consumer, key.as_ref()),
         }
     }

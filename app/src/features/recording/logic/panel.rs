@@ -40,6 +40,8 @@ pub struct Listed {
     pub screens: Vec<platform::capture::Screen>,
     pub windows: Vec<platform::capture::Window>,
     pub portal: bool,
+    /// Windows gives about 60 frames a second at most of a window (`platform::capture::rate_capped`).
+    pub capped: bool,
 }
 
 /// What a typed or picked executable does: **Add app** adds it, **Choose apps** excludes it, or the
@@ -217,6 +219,9 @@ impl Panel {
                 facts,
             )
         });
+        let capped = choice
+            .as_ref()
+            .is_some_and(|choice| source::capped(choice, listed.capped, facts));
         // A size not known yet (a portal source before it plays): the estimate takes 1080p.
         let screen_source = |name: ShownName, (width, height, fps): (u32, u32, u32)| {
             let (w, h) = if height == 0 { (1920, 1080) } else { (width, height) };
@@ -268,7 +273,7 @@ impl Panel {
                 screen_source(name, (width, height, 0))
             }
         };
-        quality_rows(source, &settings.recording, size, table)
+        quality_rows(source, &settings.recording, size, table).with_cap(capped)
     }
 
     /// A screen, a device or the portal's cast chosen: the window picked before is dropped, and the
@@ -732,6 +737,7 @@ pub fn quality_rows(
         auto: settings.bitrate.is_none(),
         kbps,
         reduced,
+        capped: false,
         panel: PanelRows::Record {
             modes,
             range,
@@ -1008,8 +1014,7 @@ mod tests {
                 for resolution in [None, Some(1440), Some(1080)] {
                     let listed = Listed {
                         screens: vec![screen(width, height)],
-                        windows: Vec::new(),
-                        portal: false,
+                        ..Listed::default()
                     };
                     let mut settings = Settings::default();
                     settings.recording.source = settings::RecordSource::Screen;
@@ -1066,8 +1071,7 @@ mod tests {
         });
         let listed = Listed {
             screens: vec![screen],
-            windows: Vec::new(),
-            portal: false,
+            ..Listed::default()
         };
         let mut settings = Settings::default();
         settings.recording.source = settings::RecordSource::Screen;
@@ -1089,6 +1093,75 @@ mod tests {
             (Some(1080), None),
         ));
         assert_eq!(reduced(&facts), None);
+    }
+
+    #[test]
+    fn a_screen_captured_at_about_60_is_warned_of_while_it_is_held_that_way() {
+        use crate::features::screen_source::logic::{Hold, Target};
+        let screen = platform::capture::Screen {
+            path: "fast".into(),
+            model: "Fast".into(),
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 144,
+            handle: 1,
+        };
+        let target = Target::Screen(crate::services::screens::Source::Monitor {
+            path: screen.path.clone(),
+            handle: 1,
+        });
+        let listed = Listed {
+            screens: vec![screen],
+            capped: true,
+            ..Listed::default()
+        };
+        let mut settings = Settings::default();
+        settings.recording.source = settings::RecordSource::Screen;
+        settings.recording.screen = "fast".into();
+        let capped = |settings: &Settings, facts: &Facts| {
+            Panel::default()
+                .quality_rows(&listed, settings, facts, &nvidia_table())
+                .capped
+        };
+        let mut facts = Facts::default();
+        assert!(!capped(&settings, &facts), "its first way is not capped");
+        let mut hold = Hold::new(
+            target,
+            ShownName::Screen,
+            (1920, 1080, 144),
+            record::pipeline::InputMemory::D3d12,
+            (None, None),
+        );
+        facts.screen_source.live = Some(hold.clone());
+        assert!(!capped(&settings, &facts));
+        hold.capped = true;
+        facts.screen_source.live = Some(hold);
+        assert!(capped(&settings, &facts), "also held by the live");
+        settings.recording.fps = Some(60);
+        assert!(!capped(&settings, &facts), "no more than 60 chosen");
+    }
+
+    #[test]
+    fn a_window_is_warned_of_as_soon_as_it_is_chosen_where_windows_caps_it() {
+        let window = platform::capture::Window {
+            handle: 7,
+            process_id: 1,
+            app: "game".into(),
+            title: "Game".into(),
+            icon: None,
+            width: 1280,
+            height: 720,
+            minimized: false,
+            screen: 1,
+        };
+        let choice = VideoChoice::Window(window);
+        let facts = Facts::default();
+        assert!(source::capped(&choice, true, &facts));
+        assert!(!source::capped(&choice, false, &facts), "Windows 11 24H2 and later");
+        assert!(!source::capped(&VideoChoice::Device, true, &facts));
+        assert!(!source::capped(&VideoChoice::Portal, true, &facts));
     }
 
     #[test]

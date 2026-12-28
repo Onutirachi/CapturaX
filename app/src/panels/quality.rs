@@ -70,6 +70,10 @@ impl Reduced {
     }
 }
 
+/// The frames a second a capped capture gives at most (compatibility FR-005a): more than it chosen
+/// is warned of.
+pub const CAPPED_FPS: u32 = 60;
+
 /// A format as Codec names it (recording FR-025).
 pub fn codec_name(codec: Codec) -> &'static str {
     match codec {
@@ -94,7 +98,23 @@ pub struct QualityRows {
     pub kbps: u32,
     /// The warning: the size made when the choices need a smaller one.
     pub reduced: Option<Reduced>,
+    /// The warning under FPS: more is chosen than the capture gives ([`CAPPED_FPS`]).
+    pub capped: bool,
     pub panel: PanelRows,
+}
+
+impl QualityRows {
+    /// The rows of a source whose capture is `capped`: warned of when a screen's or window's chosen
+    /// rate is above what it gives.
+    pub fn with_cap(mut self, capped: bool) -> Self {
+        let chosen = self.rates.get(self.rate).copied().flatten();
+        self.capped = capped
+            && match self.source {
+                QualitySource::Screen { fps, .. } => chosen.unwrap_or(fps) > CAPPED_FPS,
+                QualitySource::Device { .. } | QualitySource::None => false,
+            };
+        self
+    }
 }
 
 /// The rows only one panel has.

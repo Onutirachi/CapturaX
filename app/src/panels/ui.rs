@@ -190,6 +190,15 @@ pub fn source_name(source: &QualitySource) -> (SharedString, i32, i32) {
     }
 }
 
+/// "~60 FPS: limit of Windows 11 23H2 and earlier" when `capped` (compatibility FR-030), else empty.
+pub fn capped_text(texts: &Texts, capped: bool) -> SharedString {
+    if capped {
+        texts.get_capture_capped()
+    } else {
+        SharedString::default()
+    }
+}
+
 /// "Video reduced to 4096 × 1152: H.264 limit" (compatibility FR-030).
 pub fn reduced_text(texts: &Texts, reduced: &Reduced) -> SharedString {
     let (size, codec) = reduced.texts();

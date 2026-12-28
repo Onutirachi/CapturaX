@@ -216,7 +216,16 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::HeldScreenChanged(Consumer::Recording, change) => {
             vec![Msg::Recording(recording::Event::HeldScreen(change))]
         }
-        Note::HeldScreenChanged(Consumer::Live, change) => vec![Msg::Live(live::Event::HeldScreen(change))],
+        // A recording of the same screen takes the live's session, at its size: the Record panel's warning
+        // follows (compatibility FR-002a).
+        Note::HeldScreenChanged(Consumer::Live, change) => vec![
+            Msg::Live(live::Event::HeldScreen(change)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+        ],
+        Note::CaptureCapped => vec![
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+            Msg::Live(live::Event::Show(live::logic::Part::Quality)),
+        ],
         Note::SourceWaiting(Consumer::Recording) => vec![Msg::Recording(recording::Event::SourceWaiting)],
         Note::SourceWaiting(Consumer::Live) => vec![Msg::Live(live::Event::SourceWaiting)],
         Note::ReleaseSources(consumer) => release(consumer).into(),
@@ -334,6 +343,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LiveReleasing(live::logic::Release::All) => {
             let mut msgs = vec![Msg::Inputs(inputs::Event::Unfeed(Consumer::Live))];
             msgs.extend(release(Consumer::Live));
+            msgs.push(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)));
             msgs.push(Msg::Live(live::Event::Released));
             msgs
         }
@@ -808,7 +818,10 @@ mod tests {
         ));
         assert!(matches!(
             route(Note::HeldScreenChanged(Consumer::Live, Change::Closed)).as_slice(),
-            [Msg::Live(live::Event::HeldScreen(Change::Closed))]
+            [
+                Msg::Live(live::Event::HeldScreen(Change::Closed)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))
+            ]
         ));
     }
 
@@ -1019,6 +1032,7 @@ mod tests {
                 Msg::DeviceSource(device_source::Event::Release(Consumer::Live)),
                 Msg::ScreenSource(screen_source::Event::Release(Consumer::Live)),
                 Msg::SourceTabs(source_tabs::Event::Return(Panel::Stream)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
                 Msg::Live(live::Event::Released),
             ]
         ));
@@ -1053,6 +1067,13 @@ mod tests {
         assert!(matches!(
             route(Note::SourceWaiting(Consumer::Live)).as_slice(),
             [Msg::Live(live::Event::SourceWaiting)]
+        ));
+        assert!(matches!(
+            route(Note::CaptureCapped).as_slice(),
+            [
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+                Msg::Live(live::Event::Show(live::logic::Part::Quality))
+            ]
         ));
     }
 
@@ -2485,6 +2506,7 @@ mod tests {
                     Step::Released(device),
                     Step::Other(Msg::ScreenSource(screen_source::Event::Release(Consumer::Live))),
                     Step::Other(Msg::SourceTabs(source_tabs::Event::Return(Panel::Stream))),
+                    Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                     Step::Other(Msg::Live(live::Event::Released)),
                     Step::Other(Msg::Preview(preview::Event::Streamed(None))),
                 ] if device == card
@@ -2649,6 +2671,7 @@ mod tests {
                         Some(Stage::Ready)
                     ),
                     Step::Screen(Msg::Live(live::Event::HeldScreen(Change::Ready)), Some(Stage::Ready)),
+                    Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                     Step::Other(Msg::Recording(recording::Event::SourceWaiting)),
                     Step::Other(Msg::Live(live::Event::SourceWaiting))
                 ]
@@ -2676,6 +2699,7 @@ mod tests {
                 run.log.as_slice(),
                 [
                     Step::Screen(Msg::Live(live::Event::HeldScreen(Change::Ready)), Some(Stage::Ready)),
+                    Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                     Step::Other(Msg::Live(live::Event::SourceWaiting))
                 ]
             ),

@@ -112,6 +112,8 @@ Never stage `scratch/`.
   compress the rest on the brightest channel; the pool is made again when HDR is switched. Before 24H2: duplication with
   `reinhard`. Pure curve tested: grays to 224 exact, white 240, rising to the end, hues kept. Log: HDR on or off, white level.
   Results: research R6, "As built (T019)"
+- [x] T019a [US1] Tell of a capture held at about 60 (FR-005a): the hub says it of its session, the hold carries it
+  (`app/src/features/screen_source/logic.rs`), the card under FPS in both panels and the notice; tests of each
 - [ ] T020 [P] [US1] The preview's surface picks `Bgra8Unorm` or `Rgba8Unorm` by name in `app/src/render/gpu.rs` instead of the
   first that is not sRGB; test with a list that starts with a 10-bit and an FP16 format
 - [ ] T021 [US1] **Foreground**, Windows, one session: quickstart §3, 3, with the capture on the encoder's card and on the

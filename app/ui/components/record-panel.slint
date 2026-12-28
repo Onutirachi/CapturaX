@@ -52,6 +52,8 @@ export struct RecordQuality {
     mbps: string,
     estimate: string,
     warning: string,
+    // Under FPS: the capture gives about 60 frames a second at most (compatibility FR-005a).
+    rate-warning: string,
 }
 
 export global Record {
@@ -536,6 +538,7 @@ export component RecordPanel inherits PanelShell {
 
                 if !quality-area.q.device && quality-area.q.source-kind >= 0: QualityRow {
                     text: @tr("FPS");
+                    warning: quality-area.q.rate-warning;
 
                     VerticalLayout {
                         alignment: center;

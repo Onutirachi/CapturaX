@@ -121,6 +121,9 @@ export global Texts {
     public pure function video-reduced(size: string, codec: string) -> string {
         @tr("Video reduced to {}: {} limit", size, codec)
     }
+    // The panels' warning under FPS, and after "Recording · " or "Live · " a notice, when Windows gives
+    // about 60 frames a second at most (compatibility FR-005a, FR-030).
+    out property <string> capture-capped: @tr("~60 FPS: limit of Windows 11 23H2 and earlier");
     // A recording or a live loses frames (compatibility FR-030).
     out property <string> encoder-overloaded: @tr("Encoder overloaded: frames lost");
     // Live notices (direct link FR-033): why Go live did not start a live ("The encoder failed to

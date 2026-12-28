@@ -270,6 +270,9 @@ pub enum Note {
     DeviceBack(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
+    /// The recording or the live began or ceased to hold a capture of about 60 frames a second at most
+    /// (screen source): both panels' Quality warn of it (compatibility FR-005a).
+    CaptureCapped,
     /// Whether the recording's or the live's held source waits to play or give frames changed
     /// (device source, screen source): "Starting…" and the port's lock follow.
     SourceWaiting(crate::services::screens::Consumer),

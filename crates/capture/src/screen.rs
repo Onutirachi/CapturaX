@@ -113,6 +113,8 @@ pub enum ScreenEvent {
     Lost,
     /// The capture failed, with GStreamer's text.
     Error(String),
+    /// Desktop duplication does not take this screen and GStreamer went on with Windows Graphics Capture.
+    TurnedToWgc,
 }
 
 type EventSink = dyn Fn(ScreenEvent) + Send + Sync;
@@ -834,6 +836,23 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                 }
             }
             gst::PadProbeReturn::Ok
+        });
+    }
+    if matches!(source, Source::Screen(ScreenSource::Duplication { .. }))
+        && let Some(element) = pipeline.by_name("source")
+    {
+        let weak = Arc::downgrade(shared);
+        element.connect_notify(Some("capture-api"), move |element, _| {
+            let api = element.property_value("capture-api");
+            if gst::glib::EnumValue::from_value(&api).is_some_and(|(_, api)| api.nick() == "wgc")
+                && let Some(shared) = weak.upgrade()
+            {
+                log::warn!(
+                    "session {}: no desktop duplication, on Windows Graphics Capture",
+                    shared.session
+                );
+                shared.event(ScreenEvent::TurnedToWgc);
+            }
         });
     }
     // The first frame, and the end of stream: a closed window (probe P3).

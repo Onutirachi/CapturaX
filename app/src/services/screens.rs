@@ -26,6 +26,9 @@ use super::sources::{LIVE_TAP_DEPTH, file_tap_depth};
 pub const WINDOW_POLL: Duration = Duration::from_millis(250);
 /// How often the screen list is read while a screen is missing.
 pub const SCREEN_POLL: Duration = Duration::from_secs(1);
+/// A screen whose session gives nothing for this long did not start: the backend's other way, before
+/// the consumer's own 5 s are over (compatibility FR-005).
+pub const SILENT: Duration = Duration::from_secs(4);
 
 /// Who holds a screen or window session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -135,6 +138,12 @@ pub trait Backend {
     fn window_state(&self, handle: u64) -> Option<platform::capture::WindowState>;
     /// The current handle of the screen at `path`, if the screen list shows it.
     fn monitor(&self, path: &str) -> Option<u64>;
+    /// Whether `source`, opened the usual way or the other (`fallback`), gives about 60 frames a second
+    /// at most, whatever is asked (compatibility FR-005a).
+    fn capped(&self, source: &Source, fallback: bool) -> bool {
+        let _ = (source, fallback);
+        false
+    }
     /// Whether [`Self::open_fallback`] has another way for `source`.
     fn has_fallback(&self, source: &Source) -> bool {
         let _ = source;
@@ -158,6 +167,8 @@ pub struct Seen {
     pub window: WindowState,
     /// A screen left and has not given a frame since.
     pub missing: bool,
+    /// It gives about 60 frames a second at most ([`Backend::capped`]).
+    pub capped: bool,
 }
 
 /// What [`Hub::acquire`] did.
@@ -227,6 +238,8 @@ struct Entry<B: Backend> {
     poll_at: Instant,
     /// When a missing window opens again.
     retry_at: Instant,
+    /// When a screen's first session that gave nothing goes the backend's other way.
+    silent_at: Option<Instant>,
     /// Opened the backend's other way (the usual one failed to start).
     fallback: bool,
     /// A session of the entry gave a frame once: a later failure is not a start failure.
@@ -350,6 +363,9 @@ impl<B: Backend> Hub<B> {
             Source::Monitor { .. } => WindowState::Normal,
         };
         let session = self.backend.open(source, size, card, number);
+        let capped = self.backend.capped(source, false);
+        let silent_at =
+            (matches!(source, Source::Monitor { .. }) && self.backend.has_fallback(source)).then_some(now + SILENT);
         log::info!(
             "screens: {consumer:?} opened {source:?} at {}x{}@{} on {} as session {number}",
             size.width,
@@ -372,9 +388,11 @@ impl<B: Backend> Hub<B> {
                     first_frame: false,
                     window,
                     missing: false,
+                    capped,
                 },
                 poll_at: now + WINDOW_POLL,
                 retry_at: now,
+                silent_at,
                 fallback: false,
                 framed: false,
             },
@@ -524,13 +542,22 @@ impl<B: Backend> Hub<B> {
     pub fn playing(&mut self, number: u64, size: Size) -> Option<&Key> {
         let (key, entry) = self.open.iter_mut().find(|(_, e)| e.number == number)?;
         entry.seen.playing = Some(size);
+        entry.silent_at = None;
         Some(key)
+    }
+
+    /// The session went to the backend's other way by itself (`ScreenEvent::TurnedToWgc`), with its limit.
+    pub fn turned_to_wgc(&mut self, number: u64) {
+        if let Some(entry) = self.open.values_mut().find(|e| e.number == number) {
+            entry.seen.capped = self.backend.capped(&entry.source, true);
+        }
     }
 
     /// The session's first frame; a missing screen is back.
     pub fn first_frame(&mut self, number: u64) -> Option<Change> {
         let entry = self.open.values_mut().find(|e| e.number == number)?;
         entry.seen.first_frame = true;
+        entry.silent_at = None;
         entry.framed = true;
         if !entry.seen.missing {
             return None;
@@ -565,6 +592,7 @@ impl<B: Backend> Hub<B> {
             return Some(entry.change(What::Gone));
         }
         entry.close_session(&mut self.backend);
+        entry.silent_at = None;
         if matches!(entry.source, Source::Monitor { .. })
             && !entry.fallback
             && !entry.framed
@@ -575,6 +603,7 @@ impl<B: Backend> Hub<B> {
             if let Some(session) = self.backend.open_fallback(&entry.source, entry.size, number) {
                 log::warn!("screens: {key:?} did not start as session {failed}; the other way as session {number}");
                 entry.fallback = true;
+                entry.seen.capped = self.backend.capped(&entry.source, true);
                 entry.install(&mut self.backend, session, number);
                 return Some(entry.change(What::Reopened { number }));
             }
@@ -592,7 +621,17 @@ impl<B: Backend> Hub<B> {
 
     /// The window checks and the missing screens' return, when due.
     pub fn tick(&mut self, now: Instant) -> Vec<Change> {
+        let silent: Vec<u64> = self
+            .open
+            .values()
+            .filter(|e| e.silent_at.is_some_and(|at| now >= at))
+            .map(|e| e.number)
+            .collect();
         let mut changes = Vec::new();
+        for number in silent {
+            log::warn!("screens: session {number} gave nothing in {SILENT:?}");
+            changes.extend(self.lost(number, now));
+        }
         let due: Vec<Key> = self
             .open
             .iter()
@@ -651,7 +690,8 @@ impl<B: Backend> Hub<B> {
 
     /// When [`Self::tick`] has something to do.
     pub fn wake(&self) -> Option<Instant> {
-        self.open.values().filter(|e| e.polls()).map(|e| e.poll_at).min()
+        let polls = self.open.values().filter(|e| e.polls()).map(|e| e.poll_at);
+        polls.chain(self.open.values().filter_map(|e| e.silent_at)).min()
     }
 }
 
@@ -740,6 +780,10 @@ mod tests {
         }
         fn monitor(&self, path: &str) -> Option<u64> {
             self.0.borrow().monitors.get(path).copied()
+        }
+        /// As before Windows 11 24H2.
+        fn capped(&self, source: &Source, fallback: bool) -> bool {
+            fallback || matches!(source, Source::Window { .. })
         }
         fn has_fallback(&self, source: &Source) -> bool {
             self.0.borrow().fallback && matches!(source, Source::Monitor { .. })
@@ -886,6 +930,7 @@ mod tests {
                     first_frame: true,
                     window: WindowState::Normal,
                     missing: false,
+                    capped: false,
                 }
             }
         );
@@ -1085,6 +1130,39 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_that_turned_to_the_other_way_by_itself_is_capped() {
+        let (mut hub, _world) = hub();
+        hub.acquire(&screen(5), P1080, None, Recording, Instant::now());
+        assert!(!hub.seen(&screen_key()).unwrap().capped);
+        hub.turned_to_wgc(1);
+        assert!(hub.seen(&screen_key()).unwrap().capped);
+    }
+
+    #[test]
+    fn a_screen_that_gives_nothing_opens_the_other_way() {
+        let (mut hub, world) = hub();
+        world.borrow_mut().fallback = true;
+        let now = Instant::now();
+        hub.acquire(&screen(5), P1080, None, Recording, now);
+        assert_eq!(hub.wake(), Some(now + SILENT));
+        assert!(hub.tick(now + SILENT - Duration::from_millis(1)).is_empty());
+        assert_eq!(hub.tick(now + SILENT)[0].what, What::Reopened { number: 2 });
+        // Once: the other way's own silence is the consumer's to end.
+        assert_eq!(hub.wake(), None);
+        // One that plays, and a backend with one way only, wait for nothing.
+        for (other_way, plays) in [(true, true), (false, false)] {
+            let (mut hub, world) = self::hub();
+            world.borrow_mut().fallback = other_way;
+            hub.acquire(&screen(5), P1080, None, Recording, now);
+            if plays {
+                hub.playing(1, P1080);
+            }
+            assert_eq!(hub.wake(), None);
+            assert!(hub.tick(now + SILENT).is_empty());
+        }
+    }
+
+    #[test]
     fn a_screen_that_fails_to_start_opens_the_other_way_once() {
         let (mut hub, world) = hub();
         world.borrow_mut().fallback = true;
@@ -1119,6 +1197,24 @@ mod tests {
             take(&world)[..],
             [Call::Fallback { number: 3, .. }, Call::Tap(3, 1)]
         ));
+    }
+
+    #[test]
+    fn a_session_says_when_it_gives_about_60_at_most() {
+        let (mut hub, world) = hub();
+        world.borrow_mut().fallback = true;
+        set_window(&world, Some(Os::Normal));
+        let now = Instant::now();
+        let capped = |hub: &Hub<Fake>, key: &Key| hub.seen(key).unwrap().capped;
+        hub.acquire(&window(true), P1080, None, Live, now);
+        assert!(capped(&hub, &Key::Window(77)), "a window from the start");
+        hub.acquire(&screen(5), P1080, None, Recording, now);
+        assert!(!capped(&hub, &screen_key()));
+        hub.lost(2, now);
+        assert!(capped(&hub, &screen_key()), "a screen once opened the other way");
+        // Kept when it opens again.
+        hub.resize(&screen_key(), P720);
+        assert!(capped(&hub, &screen_key()));
     }
 
     #[test]

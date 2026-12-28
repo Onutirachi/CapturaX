@@ -81,6 +81,7 @@ pub fn list_screens(windows: bool, portal: bool, shared: &Shared<'_>) -> Event {
             Vec::new()
         },
         portal: portal && platform::screencast::ScreenCast::available(),
+        capped: platform::capture::rate_capped(),
     }))
 }
 
@@ -124,6 +125,7 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
             .reduced
             .map(|reduced| panels::ui::reduced_text(&texts, &reduced))
             .unwrap_or_default(),
+        rate_warning: panels::ui::capped_text(&texts, rows.capped),
         ..RecordQuality::default()
     };
     match &rows.source {

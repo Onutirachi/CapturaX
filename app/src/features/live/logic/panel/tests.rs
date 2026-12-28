@@ -425,9 +425,7 @@ fn the_size_warned_of_is_the_size_the_live_makes() {
                 refresh_hz: 60,
                 handle: 1,
             }],
-            windows: Vec::new(),
-            portal: false,
-            device: None,
+            ..Listed::default()
         };
         let mut settings = Settings::default();
         settings.live.source = settings::RecordSource::Screen;

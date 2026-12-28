@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T019 are done (phases 2 to 4 complete, phase 5 started).
+Implementation approved and started: T001 to T019a are done (phases 2 to 4 complete, phase 5 started).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T019: Windows 1702; Linux 1669 after T018 (T019 changes only Windows files).
+numbers never drop. After T019a: Windows 1708, Linux 1675.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -44,6 +44,10 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
   `gpu_capture.rs`. Research R6, "As built": not seen on a real HDR screen. T021 must look, with HDR switched on **and**
   off during a recording of a still screen, the white level moved, and a window taken from one screen to the other; the
   log says `capture: the screen's HDR is on, SDR white at N nits`, and warns once if a picture cannot be converted.
+- T019a, asked by the maintainer after T018 (FR-005a): before Windows 11 24H2 a window, or a screen duplication
+  failed on, gives about 60 frames a second. `platform::capture::rate_capped`, the hub's `Seen::capped`, `Hold::capped`;
+  the card under FPS (`QualityRows::with_cap`) and the notice (`tells_cap` in `app/src/panels/source.rs`). Tested with
+  simulated sessions only: this PC is not capped, so neither the card nor the notice was seen in the running app.
 
 ## Decisions
 
@@ -74,6 +78,6 @@ None.
 ## Next step
 
 Phase 5: T020 (the preview surface's format, `app/src/render/gpu.rs`), then T021 (foreground: ask the maintainer first).
-Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
+Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

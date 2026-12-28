@@ -142,6 +142,8 @@ export global Stream {
     in-out property <string> quality-per-viewer;
     // The size made when the choices need a smaller one (compatibility FR-002a); empty: none.
     in-out property <string> quality-warning;
+    // Under FPS: the capture gives about 60 frames a second at most (FR-005a); empty: none.
+    in-out property <string> quality-rate-warning;
     callback quality-resolution-picked(int);
     callback quality-fps-picked(int);
     callback quality-auto-toggled(bool);
@@ -618,6 +620,7 @@ export component StreamPanel inherits PanelShell {
 
                 if Stream.quality-rates.length > 0: QualityRow {
                     text: @tr("FPS");
+                    warning: Stream.quality-rate-warning;
 
                     VerticalLayout {
                         alignment: center;

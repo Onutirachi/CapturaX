@@ -860,6 +860,9 @@ msgstr "Captura da gravação"
 msgid "Video reduced to {}: {} limit"
 msgstr "Vídeo reduzido para {}: limite do {}"
 
+msgid "~60 FPS: limit of Windows 11 23H2 and earlier"
+msgstr "~60 FPS: limite do Windows 11 23H2 e anteriores"
+
 msgid "Encoder overloaded: frames lost"
 msgstr "Codificador sobrecarregado: quadros perdidos"
 

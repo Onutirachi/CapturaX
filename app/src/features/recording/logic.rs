@@ -1262,6 +1262,8 @@ pub struct Recording {
     warned: Option<Reduced>,
     /// The reduced size to tell once it records.
     reduced: Option<Reduced>,
+    /// This recording's capped capture was told (compatibility FR-005a).
+    capped_told: bool,
     /// The Start under way, waiting for its measures: the source and the settings in effect.
     pending: Option<(Option<SourceVideo>, Box<settings::Recording>)>,
     /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
@@ -1473,6 +1475,7 @@ impl Recording {
         if let Err(refusal) = &plan {
             log::info!("recording: start refused: {refusal:?}");
         }
+        self.capped_told = false;
         // The panel's warning may be out of date (a window that grew, a live that ended).
         let made = plan.as_ref().ok().and_then(reduced);
         self.reduced = made.filter(|made| self.warned != Some(*made));
@@ -1820,6 +1823,20 @@ impl Logic for Recording {
                 self.steps(steps, ctx)
             }
         };
+        // Read as it runs: a screen may turn to its other way after the start.
+        // Before the reduced size's notice, which takes its place when both come.
+        let fps = ctx
+            .facts
+            .screen_source
+            .get(Consumer::Recording)
+            .map_or(0, |held| held.video().fps);
+        if self.machine.is_recording()
+            && !self.capped_told
+            && source::tells_cap(ctx.facts, Consumer::Recording, fps, self.unseen)
+        {
+            self.capped_told = true;
+            outs.push(Out::Tell(Note::ShowNotice(EventNotice::RecordingCapped)));
+        }
         if self.machine.is_recording()
             && let Some(reduced) = self.reduced.take()
         {
@@ -3488,6 +3505,60 @@ mod tests {
                 told_reduced(&on(&mut recording, recorder(RecordEvent::Size(1)), at)),
                 None
             );
+        }
+    }
+
+    #[test]
+    fn a_capture_held_at_about_60_is_told_once_it_records() {
+        use crate::features::screen_source::logic::{Stage, Target};
+        let at = Instant::now();
+        let told = |outs: &Outs| {
+            outs.iter()
+                .any(|out| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::RecordingCapped))))
+        };
+        let fast = screen("Fast", 0, 0);
+        let settings = screen_settings(&fast);
+        let found = Found {
+            screens: vec![fast.clone()],
+            ..Found::default()
+        };
+        let window = Target::Screen(crate::services::screens::Source::Window {
+            handle: 7,
+            title_bar: false,
+        });
+        // The window's warning was seen in the panel; a screen's could not be.
+        for (ask, a_window, fps, want) in [
+            (Event::StartAsked, false, 144, true),
+            (Event::KeyPressed, false, 144, true),
+            (Event::KeyPressed, false, 60, false),
+            (Event::StartAsked, true, 144, false),
+            (Event::KeyPressed, true, 144, true),
+        ] {
+            let case = format!("{ask:?} window {a_window} {fps}");
+            let mut held = screen_held(&fast, Stage::Ready);
+            let mut recording = Recording::default();
+            on(&mut recording, Event::Encoders(table()), at);
+            on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());
+            let ready = Event::HeldScreen(ScreenChange::Ready);
+            on_found(&mut recording, ready, Some(&found), &settings, &held);
+            on(&mut recording, Event::Measured(measures(&[])), at);
+            let hold = held.screen_source.recording.as_mut().unwrap();
+            hold.fps = fps;
+            if a_window {
+                hold.target = window.clone();
+            }
+            let started = recorder(RecordEvent::Started);
+            assert!(
+                !told(&on_found(&mut recording, started, None, &settings, &held)),
+                "{case}"
+            );
+            // The capture turns to its other way.
+            held.screen_source.recording.as_mut().unwrap().capped = true;
+            let reopened = || Event::HeldScreen(ScreenChange::Reopened);
+            let outs = on_found(&mut recording, reopened(), None, &settings, &held);
+            assert_eq!(told(&outs), want, "{case}");
+            let outs = on_found(&mut recording, reopened(), None, &settings, &held);
+            assert!(!told(&outs), "once: {case}");
         }
     }
 

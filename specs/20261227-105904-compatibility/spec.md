@@ -67,6 +67,13 @@ where there is one (constitution II, IV).
 - Q: Where is **Color standard** in the toolbar? → A: A second group in the **Color range** menu. That menu
   goes away in the UI review (roadmap #17), which decides its new place (FR-013).
 
+### Session 2026-12-27, after T019
+
+- Q: Is the user told when the capture falls back to a worse way? → A: Yes, where something is lost: the same
+  amber card, under FPS, and a notice, for windows too, which have the same limit. The text names the Windows
+  versions, so that the limit is not taken for the app's nor for every Windows'. No choice of the capture way in
+  the interface (FR-005a).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Recording and streaming work on any screen and graphics card (Priority: P1)
@@ -273,6 +280,12 @@ KDE and in the other desktops the plan can run there.
   used today unless the measurement shows a gain.
 - **FR-005**: When Windows' first way to capture a screen fails to start, the app MUST try the other,
   in both directions.
+- **FR-005a**: Before Windows 11 24H2, Windows Graphics Capture gives about 60 frames a second: always for a
+  window, and for a screen whose first way failed (FR-005), also when GStreamer changes the way by itself. When more than 60 are chosen, the user MUST be told
+  (FR-030): a warning under FPS in the Record and Stream panels, for a window as soon as it is chosen, for a
+  screen for as long as a recording or a live holds it that way; and a notice once the recording or the live
+  runs, once each: for a window when it was not started from the panel (as FR-002a), for a screen always.
+  When the size is reduced too, its notice (FR-002a) shows instead; the panels show both warnings.
 - **FR-006**: With AMD and Intel encoders on Windows, a screen's frames MUST reach the encoder without
   passing through the processor's memory where the system allows it.
 - **FR-007**: A live's bitrate peaks MUST be held to the same limit with every maker's encoder: at most
@@ -361,6 +374,8 @@ KDE and in the other desktops the plan can run there.
   |---|---|---|
   | Record and Stream panels: warning | Video reduced to {}: {} limit | Vídeo reduzido para {}: limite do {} |
   | Notice, started by the key | Recording* / Live* · Video reduced to {}: {} limit | Gravação* / Ao vivo* · Vídeo reduzido para {}: limite do {} |
+  | Record and Stream panels, under FPS: warning | ~60 FPS: limit of Windows 11 23H2 and earlier | ~60 FPS: limite do Windows 11 23H2 e anteriores |
+  | Notice: capture at about 60 | Recording* / Live* · ~60 FPS: limit of Windows 11 23H2 and earlier | Gravação* / Ao vivo* · ~60 FPS: limite do Windows 11 23H2 e anteriores |
   | Notice: encoder overloaded | Encoder overloaded: frames lost | Codificador sobrecarregado: quadros perdidos |
   | Setting: color standard | Color standard | Padrão de cor |
   | IPv4 link, addresses differ: tooltip | Public address differs from the router's: CGNAT or VPN | Endereço público diferente do roteador: CGNAT ou VPN |
