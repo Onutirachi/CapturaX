@@ -100,6 +100,25 @@ on the other screens. Script: `scratch/t021/run.py`.
 - Outside the app, 480 pictures of that page as fast as it takes them: `quality` (ours) 120 fps, `balanced` 293, `speed` 306;
   `ultra-low-latency` with `quality` 138. The same PSNR (48.7 dB), but on an easy picture (1.6 Mb/s).
 
+### AMD's presets on hard pictures (T021a)
+
+Outside the app, 3 s at 1080p60 of fine detail that turns, zooms and has grain ("game"), and of a fast pan; brightness
+only. `scratch/t021/hard.py`.
+
+| Picture, settings | `quality` | `balanced` | `speed` |
+|---|---|---|---|
+| game, H.264 recording, 12 Mb/s | 123 fps, 38.67 dB | 260 fps, 38.64 dB | 261 fps, 38.62 dB |
+| game, H.264 live, 6 Mb/s | 126 fps, 38.41 dB | 256 fps, 38.41 dB | 261 fps, 38.41 dB |
+| game, HEVC recording, 8 Mb/s | 223 fps, 38.54 dB | 258 fps, 38.54 dB | 260 fps, 38.39 dB |
+| pan, H.264 recording | 125 fps, 43.49 dB | 262 fps, 43.49 dB | 226 fps, 43.49 dB |
+| pan, H.264 live | 126 fps, 43.23 dB | 262 fps, 43.23 dB | 265 fps, 43.24 dB |
+| pan, HEVC recording | 206 fps, 44.16 dB | 261 fps, 44.15 dB | 224 fps, 44.12 dB |
+
+`balanced` is taken for all: twice as fast in H.264, at most 0.03 dB and 0.0012 of SSIM lost. The live's peaks with it: at
+most 1.04 times the bitrate. In the app, 60 s of the ARZOPA with it: 0 of 3607 lost,
+the encoder at 54 %. **Not proven**: that it ends the losses above, which cannot be brought about at will; AV1 and
+AMD's own cards were not tried.
+
 **The preview's window** moved between the AOC and the ARZOPA: 60 presented a second on both, about 2 ms, colors right.
 
 ## HDR (T021, FR-010)
@@ -117,6 +136,8 @@ Scripts: `scratch/t021/hdrrun.py`, `hdrwin.py`, `windowhdr.py`.
   `nvh264enc` and `amfh264enc`, each capturing on its card. With `amfh264enc`, where every frame was checked, none had
   wrong grays.
 - A window recorded while it went from the HDR screen to the AOC and back: right on each. **On leaving the HDR screen, 23
-  frames (about 0.4 s) are dark**: research R6.
+  frames (about 0.4 s) are dark**: research R6. With T021b's first form none is dark, but on coming back to the HDR
+  screen 12 (0.2 s) are too bright; since the pictures left in 8 bits are dropped, no frame is wrong either way
+  (`nvh264enc` 639 frames, `amfh264enc` 641).
 - The preview's window on the HDR screen, off and on: 60 a second, the same colors in the interface.
 - **Not tried**: a real HDR monitor, a live (it takes the same capture), Windows before 24H2.

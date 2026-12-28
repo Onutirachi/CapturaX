@@ -112,7 +112,8 @@ card it works too, with the copy through the processor. A screenshot of the reco
 **Measured (T021)**: the choice of card loses no frame either way with NVENC, so **the encoder's card is kept**: with it
 the other card does nothing. AMD's encoder lost frames in some runs and none in others, on either card: not the capture's
 card (measurements.md). OBS (`texture-amf.cpp`, `check_preset_compatibility`) lowers AMF's preset a step at a time
-(quality, balanced, speed) when the card's reported throughput is not enough; it checks once, at the start.
+(quality, balanced, speed) when the card's reported throughput is not enough; it checks once, at the start. **Ours (T021a)**: `balanced` always, which
+costs nothing that shows (measurements.md); a check at the start would not see a card that slows down later.
 
 **What others do**: Sunshine captures and encodes on the card whose screen passes a test
 (SUN `display_base.cpp`); OBS uses one configured card and changes to WGC on a laptop with two.
@@ -181,6 +182,9 @@ stale when HDR is switched. Before 24H2 nothing changed: `reinhard` was already 
 **Seen (T021)**, on a virtual HDR screen: the three open points above hold (the shader takes Windows' pictures, a still
 screen follows every change, the factory goes stale). **Fault found**: a window that leaves an HDR screen is dark for up
 to about 0.4 s, because the white level is read only every 250 ms and the old one is used until then.
+**Fixed (T021b)**: with each picture of a window its monitor is compared with the known one (a cheap call), and a change is
+followed before that picture is drawn; half-float pictures left over on a standard screen are drawn with white at 1,
+and 8-bit ones left over on an HDR screen, which Windows has cut, are dropped: the last picture stays meanwhile.
 
 **Preview**: the surface picks `Bgra8Unorm` or `Rgba8Unorm` by name instead of "the first that is not sRGB".
 Without either (T020), the first that is not sRGB is still taken.

@@ -119,6 +119,11 @@ Never stage `scratch/`.
 - [x] T021 [US1] **Foreground**, Windows, one session: quickstart §3, 3, with the capture on the encoder's card and on the
   screen's, and 4 (HDR on for a virtual screen); also the preview's window moved to the other card's screen.
   Keep the encoder's card only if it is better; HDR off after. Results in `measurements.md`, the choice in research R3
+- [x] T021a [US1] AMD's encoder in `crates/record/src/encoders.rs`: `preset=balanced` instead of `quality`, for recordings
+  and lives, if a hard picture keeps its quality (measured before; T021 lost frames in some runs). Numbers in
+  `measurements.md`, the choice in research R3
+- [x] T021b [US1] A window that leaves an HDR screen is not recorded dark: its screen is looked at with each picture, not only
+  every 250 ms (`gpu_capture.rs`, `hdr.rs`); seen on a virtual HDR screen as in T021 (**foreground**, with the maintainer's go)
 
 **Checkpoint**: US1 complete except its final checks.
 
@@ -303,7 +308,7 @@ warning. Then US1's cards and HDR, US2, and the P2 and P3 stories in the plan's 
 
 | Story | Tasks |
 |---|---|
-| US1 Any screen and card | T004–T021 (18) |
+| US1 Any screen and card | T004–T021b (20) |
 | US2 Other capture cards, color | T022–T031 (10) |
 | US3 Viewer page | T037–T039 (3) |
 | US4 Router and links | T040–T045 (6) |
