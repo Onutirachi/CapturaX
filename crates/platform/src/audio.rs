@@ -20,6 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use ::audio::layout::Layout;
+use ::audio::resample;
+
 use crate::os;
 
 /// Which way an endpoint carries sound.
@@ -61,7 +64,32 @@ pub struct Format {
     pub rate: u32,
     /// Samples per frame, interleaved.
     pub channels: u16,
+    /// Where each channel is heard.
+    pub layout: Layout,
     pub sample: SampleFormat,
+}
+
+impl Format {
+    /// A format whose channels are in the standard layout of their count.
+    pub const fn standard(rate: u32, channels: u16, sample: SampleFormat) -> Self {
+        Self {
+            rate,
+            channels,
+            layout: Layout::standard(channels),
+            sample,
+        }
+    }
+}
+
+/// What the bridge and the followers convert between: the streams hand over `f32` anyway.
+impl From<Format> for resample::Format {
+    fn from(format: Format) -> Self {
+        Self {
+            rate: format.rate,
+            channels: format.channels,
+            layout: format.layout,
+        }
+    }
 }
 
 impl fmt::Display for Format {
@@ -525,11 +553,7 @@ mod tests {
         assert_eq!(endpoints[3].name, "USB Audio (2)");
     }
 
-    const FORMAT: Format = Format {
-        rate: 48000,
-        channels: 2,
-        sample: SampleFormat::F32,
-    };
+    const FORMAT: Format = Format::standard(48000, 2, SampleFormat::F32);
 
     #[test]
     fn a_capture_reports_its_inputs_events() {
@@ -654,11 +678,7 @@ mod tests {
 
     #[test]
     fn formats_and_modes_print_as_the_stats_write_them() {
-        let format = Format {
-            rate: 48000,
-            channels: 2,
-            sample: SampleFormat::I24In32,
-        };
+        let format = Format::standard(48000, 2, SampleFormat::I24In32);
         assert_eq!(format.to_string(), "48000/2/i24in32");
         assert_eq!(StreamMode::SharedAfterInUse.to_string(), "shared-in-use");
         assert_eq!(StreamMode::Exclusive.to_string(), "exclusive");

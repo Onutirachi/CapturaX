@@ -159,10 +159,7 @@ pub struct Follower {
 
 impl Follower {
     pub fn new(input: Format) -> Follower {
-        let input = Format {
-            rate: input.rate.max(1),
-            channels: input.channels.max(1),
-        };
+        let input = input.or_least();
         let resampler = Resampler::new(input.rate, OUTPUT_RATE);
         Follower {
             input,
@@ -338,10 +335,7 @@ mod tests {
 
     #[test]
     fn the_output_is_continuous_and_stamped_from_the_first_packet() {
-        let format = Format {
-            rate: RATE,
-            channels: 2,
-        };
+        let format = Format::standard(RATE, 2);
         let mut follower = Follower::new(format);
         let mut out = Vec::new();
         let start = 1_000_000_000u64;
@@ -368,10 +362,7 @@ mod tests {
 
     #[test]
     fn a_gap_restarts_the_stamping() {
-        let format = Format {
-            rate: RATE,
-            channels: 1,
-        };
+        let format = Format::standard(RATE, 1);
         let mut follower = Follower::new(format);
         let mut out = Vec::new();
         let mono = vec![0.25f32; PACKET];
@@ -391,10 +382,7 @@ mod tests {
 
     #[test]
     fn another_rate_comes_out_at_48_khz() {
-        let format = Format {
-            rate: 44_100,
-            channels: 2,
-        };
+        let format = Format::standard(44_100, 2);
         let mut follower = Follower::new(format);
         let mut out = Vec::new();
         let packet = vec![0.0f32; 441 * 2];

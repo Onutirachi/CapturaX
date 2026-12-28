@@ -18,14 +18,8 @@ const SETTLED_SECONDS: u32 = 10;
 /// Plays `MINUTES` of a stereo input whose clock runs `ppm` fast against the output's, and
 /// checks every second's stats.
 fn drift(output_rate: u32, output_period: usize, ppm: f64) {
-    let input = Format {
-        rate: 48_000,
-        channels: 2,
-    };
-    let output = Format {
-        rate: output_rate,
-        channels: 2,
-    };
+    let input = Format::standard(48_000, 2);
+    let output = Format::standard(output_rate, 2);
     let bridge = Bridge::new(input, output);
     bridge.set_input_period(INPUT_PERIOD as u32);
     bridge.set_gain(1.0);

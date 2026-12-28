@@ -182,7 +182,7 @@ Never stage `scratch/`.
   with linear interpolation. It replaces `interpolate` in `bridge.rs`, `follower.rs` and `sound.rs`; no memory taken on the
   audio thread. Tests between 44.1, 48, 96 and 192 kHz: 15 kHz varies by at most 0.5 dB, nothing not in the source above
   −60 dB, at most 0.3 ms of delay; `crates/audio/tests/drift.rs` still passes. Note its processor time in `measurements.md`
-- [ ] T033 [US5] Channel positions in `Format` (`crates/audio/src/resample.rs`), given by
+- [X] T033 [US5] Channel positions in `Format` (`crates/audio/src/resample.rs`), given by
   `crates/platform/src/windows/audio/format.rs` (`dwChannelMask`) and `crates/platform/src/linux/pipewire.rs`; the standard layout
   when there is none
 - [ ] T034 [US5] Matrix by position in the new `crates/audio/src/layout.rs`, in place of `ChannelMap`: center and surrounds at

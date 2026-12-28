@@ -139,7 +139,7 @@ fn read_format(chunk: &[u8]) -> Result<(Format, Encoding), WavError> {
             "{channels} channels, {rate} Hz, block {block_align}"
         )));
     }
-    Ok((Format { rate, channels }, encoding))
+    Ok((Format::standard(rate, channels), encoding))
 }
 
 fn read_samples(data: &[u8], channels: u16, encoding: Encoding) -> Vec<f32> {
@@ -272,14 +272,8 @@ impl Voice {
 mod tests {
     use super::*;
 
-    const MONO_48K: Format = Format {
-        rate: 48_000,
-        channels: 1,
-    };
-    const STEREO_48K: Format = Format {
-        rate: 48_000,
-        channels: 2,
-    };
+    const MONO_48K: Format = Format::standard(48_000, 1);
+    const STEREO_48K: Format = Format::standard(48_000, 2);
 
     /// A WAV file: `fmt ` (plain, or extensible when `extensible`), a `LIST` chunk of odd length
     /// to skip, then `data`.
@@ -345,13 +339,7 @@ mod tests {
                 (WAVE_FORMAT_IEEE_FLOAT, 32, &f32s),
             ] {
                 let decoded = decode(&wav(tag, 2, 44_100, bits, data, extensible)).unwrap();
-                assert_eq!(
-                    decoded.format,
-                    Format {
-                        rate: 44_100,
-                        channels: 2
-                    }
-                );
+                assert_eq!(decoded.format, Format::standard(44_100, 2));
                 assert_close(&decoded.samples, &want);
             }
         }
@@ -396,10 +384,7 @@ mod tests {
     #[test]
     fn resampling_keeps_the_length_in_time() {
         let decoded = Decoded {
-            format: Format {
-                rate: 44_100,
-                channels: 1,
-            },
+            format: Format::standard(44_100, 1),
             samples: (0..4410).map(|n| (n as f32 * 0.01).sin() * 0.5).collect(),
         };
         let prepared = prepare(&decoded, MONO_48K);

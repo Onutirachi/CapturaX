@@ -266,6 +266,10 @@ frames kept only for the filter.
 there is none): center and surrounds at −3 dB (ITU-R BS.775), low frequency left out of stereo, then divided by
 its largest row so nothing can distort. 5.1 content is then 7.7 dB quieter in stereo, 7.1 with everything 9.9 dB.
 FFmpeg does so for whole-number output; PipeWire does not and mixes the low channel in, so neither is copied whole.
+**As built (T033)**: `Layout` in `crates/audio/src/layout.rs`, the speaker of each of the first 16 channels, travels in both
+`Format`s. A single channel is always `Mono` (Windows calls it front center). A mask of 0, and PipeWire's numbered `AUX`
+channels (Pro Audio profile), count as no positions. PipeWire's places without a Windows name go to the nearest one on
+their side. The standard layout of 3 and 5 channels has no low-frequency one: a wrong guess would silence a channel in stereo.
 
 **Old Windows** (FR-025): Microsoft documents build 20348; OBS uses 19041 because it works there. **Decision**:
 19041, read with `RtlGetVersion`, and an activation refused as not supported counts the same.

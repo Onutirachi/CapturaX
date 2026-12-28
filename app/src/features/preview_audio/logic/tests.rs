@@ -54,11 +54,7 @@ fn opened(number: u64, side: Side) -> Event {
         number,
         side,
         mode: StreamMode::Shared,
-        format: Format {
-            rate: 48000,
-            channels: 2,
-            sample: SampleFormat::F32,
-        },
+        format: Format::standard(48000, 2, SampleFormat::F32),
         period_ms: 10.0,
         reported_latency_ms: None,
     })
@@ -230,10 +226,7 @@ fn the_session_s_sides_reach_the_inputs_and_the_event_sounds() {
     let outs = run.send(opened(1, Side::Input));
     assert!(outs.contains(&Out::Tell(Note::PreviewInputLive(CARD_INPUT.into()))));
     let outs = run.send(opened(1, Side::Output));
-    let format = ::audio::resample::Format {
-        rate: 48000,
-        channels: 2,
-    };
+    let format = ::audio::resample::Format::standard(48000, 2);
     assert!(outs.contains(&Out::Tell(Note::PreviewOutput(OutputState::Open))));
     assert_eq!(run.facts.preview_audio.output(), Some(format));
     // An older session's sides are not heard.

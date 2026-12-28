@@ -6,14 +6,40 @@
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::f64::consts::TAU;
 
+use crate::layout::Layout;
+
 /// −3 dB, for the channels mixed into both sides or into their side.
 const MINUS_3_DB: f32 = FRAC_1_SQRT_2;
 
-/// The rate and channel count of a device stream (samples are interleaved `f32`).
+/// The rate and the channels of a device stream (samples are interleaved `f32`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Format {
     pub rate: u32,
     pub channels: u16,
+    /// Where each channel is heard.
+    pub layout: Layout,
+}
+
+impl Format {
+    /// A format whose channels are in the standard layout of their count.
+    pub const fn standard(rate: u32, channels: u16) -> Self {
+        Self {
+            rate,
+            channels,
+            layout: Layout::standard(channels),
+        }
+    }
+
+    /// The format with a rate and a channel to work with, when a device names none.
+    pub(crate) fn or_least(self) -> Self {
+        if self.channels == 0 {
+            return Self::standard(self.rate.max(1), 1);
+        }
+        Self {
+            rate: self.rate.max(1),
+            ..self
+        }
+    }
 }
 
 /// Zero crossings of the filter on both sides together, when the output is not slower; a slower

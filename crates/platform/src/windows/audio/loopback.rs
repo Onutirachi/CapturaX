@@ -103,11 +103,7 @@ const FORMATS: [(Format, bool); 4] = [
 ];
 
 const fn format_of(rate: u32, sample: SampleFormat) -> Format {
-    Format {
-        rate,
-        channels: 2,
-        sample,
-    }
+    Format::standard(rate, 2, sample)
 }
 
 /// Which processes a capture wants.

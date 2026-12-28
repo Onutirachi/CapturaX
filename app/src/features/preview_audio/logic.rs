@@ -642,10 +642,7 @@ impl PreviewAudio {
     /// The format the open session's output opened in, as its last `Opened` said.
     fn output(&self) -> Option<resample::Format> {
         let side = self.sides.as_ref()?.output.as_ref()?;
-        Some(resample::Format {
-            rate: side.format.rate,
-            channels: side.format.channels,
-        })
+        Some(side.format.into())
     }
 }
 

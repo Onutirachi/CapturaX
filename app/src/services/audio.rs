@@ -86,10 +86,7 @@ impl Feed {
 
     /// [`Feed::bridge`], and the voice, under one lock.
     fn side(&self, format: Format, input: bool) -> (Option<Arc<Bridge>>, Option<Arc<Voice>>) {
-        let format = resample::Format {
-            rate: format.rate,
-            channels: format.channels,
-        };
+        let format = resample::Format::from(format);
         let mut formats = lock(&self.formats);
         let side = if input { &mut formats.input } else { &mut formats.output };
         if *side != Some(format) {
@@ -143,13 +140,7 @@ impl Samples for Feed {
             None => out.fill(0.0),
         }
         if let Some(voice) = voice {
-            voice.mix(
-                out,
-                resample::Format {
-                    rate: format.rate,
-                    channels: format.channels,
-                },
-            );
+            voice.mix(out, format.into());
         }
     }
 }
@@ -328,11 +319,7 @@ mod tests {
     use super::*;
 
     fn format(rate: u32, channels: u16) -> Format {
-        Format {
-            rate,
-            channels,
-            sample: SampleFormat::F32,
-        }
+        Format::standard(rate, channels, SampleFormat::F32)
     }
 
     fn current(feed: &Feed) -> Option<Arc<Bridge>> {
@@ -348,20 +335,8 @@ mod tests {
         feed.fill(&mut out, format(44100, 1));
         assert!(out.iter().all(|s| *s == 0.0), "silence before priming");
         let bridge = current(&feed).expect("both formats known");
-        assert_eq!(
-            bridge.input(),
-            resample::Format {
-                rate: 48000,
-                channels: 2
-            }
-        );
-        assert_eq!(
-            bridge.output(),
-            resample::Format {
-                rate: 44100,
-                channels: 1
-            }
-        );
+        assert_eq!(bridge.input(), resample::Format::standard(48000, 2));
+        assert_eq!(bridge.output(), resample::Format::standard(44100, 1));
         // Same formats keep the bridge; another output format makes a new one.
         feed.on_input(&[0.5; 960], format(48000, 2), Instant::now());
         assert!(Arc::ptr_eq(&bridge, &current(&feed).unwrap()));
@@ -380,22 +355,13 @@ mod tests {
         feed.fill(&mut [0.0; 64], format(48000, 2));
         assert!(current(&feed).is_none(), "waits for the new input's first call");
         feed.on_input(&[0.5; 32], format(32000, 1), Instant::now());
-        assert_eq!(
-            current(&feed).unwrap().input(),
-            resample::Format {
-                rate: 32000,
-                channels: 1
-            }
-        );
+        assert_eq!(current(&feed).unwrap().input(), resample::Format::standard(32000, 1));
     }
 
     #[test]
     fn the_voice_plays_over_the_output_with_or_without_a_bridge() {
         use ::audio::sound::{Decoded, GAIN, prepare};
-        let mono = resample::Format {
-            rate: 48000,
-            channels: 1,
-        };
+        let mono = resample::Format::standard(48000, 1);
         let feed = Feed::new(1.0);
         assert_eq!(feed.output_format(), None);
         let mut out = [1.0; 4];

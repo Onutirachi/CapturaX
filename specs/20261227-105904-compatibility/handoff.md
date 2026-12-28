@@ -4,14 +4,14 @@
 
 ## State
 
-Implementation approved and started: T001 to T032 are done.
+Implementation approved and started: T001 to T033 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
-After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705.
+After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -22,8 +22,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T032: `Resampler` in `crates/audio/src/resample.rs` replaces the cubic in the bridge, the follower and the event sounds
-(FR-024 met by tests; research R9, "As built"). Every finished task in
+T033: `Layout` in the new `crates/audio/src/layout.rs`, carried by the audio crate's and the platform's `Format`, from
+`dwChannelMask` and PipeWire's list. What is heard does not change yet: `ChannelMap` still goes by the channel's number
+(research R9, "As built (T033)"). Every finished task in
 [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -69,14 +70,16 @@ T032: `Resampler` in `crates/audio/src/resample.rs` replaces the cubic in the br
   (FR-024 as written), which dulls the last treble (18 kHz about 5 dB down between 44.1 and 48 kHz); a longer filter would
   keep it, for more delay. At the same rate nothing is cut.
 
+- Taken by the agent in T033, open to correction: without positions, 3 and 5 channels are taken as having no low-frequency one.
+
 ## Open questions
 
 None.
 
 ## Next step
 
-T033: channel positions in `Format` (`crates/audio/src/resample.rs`), from `dwChannelMask` and PipeWire's list; then T034, the matrix
-by position in the new `layout.rs`.
+T034: the matrix by position in `crates/audio/src/layout.rs`, from two `Layout`s (`speaker(channel)`), in place of `ChannelMap` in
+`bridge.rs`, `follower.rs` and `sound.rs`. Decide there what a channel with no place (`Speaker::Unknown`) does.
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.

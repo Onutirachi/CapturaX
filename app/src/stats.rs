@@ -607,22 +607,14 @@ mod tests {
         let input = AudioSide {
             name: "Digital Audio Interface (ezcap Live Gamer Ultra)".into(),
             mode: StreamMode::Exclusive,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::I32,
-            },
+            format: Format::standard(48000, 2, SampleFormat::I32),
             period_ms: 3.0,
             latency_ms: Some(4.0),
         };
         let mut output = AudioSide {
             name: "Speakers (Logitech G533)".into(),
             mode: StreamMode::Shared,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::F32,
-            },
+            format: Format::standard(48000, 2, SampleFormat::F32),
             period_ms: 2.6667,
             latency_ms: Some(8.12),
         };

@@ -55,3 +55,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T031: `streak` in `RangeDetector`; research R8, "As built (T031)". Whole checks: Windows 1737, Linux 1702.
 - T032: `Resampler` in `crates/audio/src/resample.rs`; research R9, "As built (T032)"; `measurements.md`. `capturax-audio` is
   optimized in debug builds too. Whole checks: Windows 1740, Linux 1705.
+- T033: `Layout` in `crates/audio/src/layout.rs`, carried by both `Format`s; `capturax-platform` now needs `capturax-audio` on
+  Linux too. Research R9, "As built (T033)". Tests only, no surround device tried. Whole checks: Windows 1747, Linux 1712.

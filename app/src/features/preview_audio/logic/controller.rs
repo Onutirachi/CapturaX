@@ -1294,11 +1294,7 @@ mod tests {
             number,
             side,
             mode: StreamMode::Shared,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::I16,
-            },
+            format: Format::standard(48000, 2, SampleFormat::I16),
             period_ms: 10.0,
             reported_latency_ms: None,
         })
@@ -1543,11 +1539,7 @@ mod tests {
             number: 1,
             side: Side::Input,
             mode: StreamMode::SharedAfterInUse,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::F32,
-            },
+            format: Format::standard(48000, 2, SampleFormat::F32),
             period_ms: 10.0,
             reported_latency_ms: None,
         }));

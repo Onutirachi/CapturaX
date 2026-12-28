@@ -113,11 +113,10 @@ impl Sounds {
                 number, format: opened, ..
             } => {
                 log::info!("sound session {number}: opened {opened}");
-                let opened = resample::Format {
-                    rate: opened.rate,
-                    channels: opened.channels,
-                };
-                let mut outs = vec![Out::Do(Command::Opened { number, format: opened })];
+                let mut outs = vec![Out::Do(Command::Opened {
+                    number,
+                    format: opened.into(),
+                })];
                 let actions = self.router.opened(number, now);
                 outs.extend(self.run(actions, format));
                 outs
@@ -229,10 +228,7 @@ mod tests {
 
     const LENGTH: Duration = Duration::from_millis(120);
     const HEADSET: &str = "headset";
-    const FORMAT: resample::Format = resample::Format {
-        rate: 48000,
-        channels: 2,
-    };
+    const FORMAT: resample::Format = resample::Format::standard(48000, 2);
 
     struct Run {
         sounds: Sounds,
@@ -277,11 +273,7 @@ mod tests {
             number,
             side: Side::Output,
             mode: StreamMode::Shared,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::F32,
-            },
+            format: Format::standard(48000, 2, SampleFormat::F32),
             period_ms: 10.0,
             reported_latency_ms: None,
         })

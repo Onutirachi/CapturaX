@@ -127,14 +127,7 @@ pub struct Bridge {
 impl Bridge {
     /// An empty, unprimed bridge; its gain starts at 0 and ramps to the first `set_gain`.
     pub fn new(input: Format, output: Format) -> Self {
-        let input = Format {
-            rate: input.rate.max(1),
-            channels: input.channels.max(1),
-        };
-        let output = Format {
-            rate: output.rate.max(1),
-            channels: output.channels.max(1),
-        };
+        let (input, output) = (input.or_least(), output.or_least());
         let channels = usize::from(input.channels);
         let capacity = frames(input, RING_MS) * channels;
         let resampler = Resampler::new(input.rate, output.rate);
@@ -339,10 +332,7 @@ impl Bridge {
 mod tests {
     use super::*;
 
-    const STEREO_48K: Format = Format {
-        rate: 48_000,
-        channels: 2,
-    };
+    const STEREO_48K: Format = Format::standard(48_000, 2);
     /// 3 ms input packets and 2.67 ms output packets at 48 kHz.
     const INPUT_PERIOD: usize = 144;
     const OUTPUT_PERIOD: usize = 128;
@@ -500,14 +490,8 @@ mod tests {
 
     #[test]
     fn rate_and_channels_are_converted() {
-        let input = Format {
-            rate: 48_000,
-            channels: 1,
-        };
-        let output = Format {
-            rate: 44_100,
-            channels: 2,
-        };
+        let input = Format::standard(48_000, 1);
+        let output = Format::standard(44_100, 2);
         let bridge = Bridge::new(input, output);
         bridge.set_input_period(144);
         bridge.set_gain(1.0);
