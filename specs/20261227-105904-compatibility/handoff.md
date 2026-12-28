@@ -4,13 +4,14 @@
 
 ## State
 
-Implementation approved and started: T001 to T029 are done.
+Implementation approved and started: T001 to T030 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
+After T030: Windows 1734, Linux 1699.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -21,11 +22,11 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T029: a change of the matrix or range in use reaches a running recording and live as one (`Change::Color` in `device_source`,
-`Command::InputColor`, `Recorder::set_input_color`; `set_input_range` is gone), and is applied again when the pipeline is built, for
-a change during "Starting…" (this last step has no test of its own: it needs a real session). The hub still takes a
-`RangeChoice` only: `range_only` in `app/src/services/sources.rs` gives the sessions **Auto** as the standard, and the saved
-`color_standard` (T027) is not read by the app yet. Every finished task in [handoff-history.md](handoff-history.md).
+T030: **Color standard** is the second group of the toolbar's Color range menu and a row under Color range in Record. The hub,
+the preview and the holds carry `ColorChoice` (range and standard); `range_only` is gone. The range stays separate for the
+preview and Record, the standard is the device's one value. The toolbar and Record were looked at in images drawn off screen
+(both toolbar widths, dark theme, Portuguese), not yet in the running app. Every finished task in
+[handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -63,15 +64,20 @@ a change during "Starting…" (this last step has no test of its own: it needs a
 - Maintainer, 2026-12-28 (FR-012): the automatic modes take no range's largest above 4096 × 2160 (`Mode::manual_only`); it stays
   in the list for a choice by hand. A size the device names has no limit.
 
+- Taken by the agent in T030, open to correction: the Color range button names only the range, also with a standard chosen.
+- Maintainer, 2026-12-28 (FR-013): Record's Color standard row is locked while a live uses the device ("In use by the live"),
+  since a change there would change the live unseen. Its Color range row stays free: it is the recording's own.
+
 ## Open questions
 
 None.
 
 ## Next step
 
-T030: the **Color standard** control, as in FR-013 and the decision above (2A); it also makes the hub carry `ColorChoice` in
-place of `RangeChoice` and removes `range_only`. Changing it in the real app, before, during "Starting…" and while recording,
-is a foreground check for after it.
+T031: the steadier range detector (FR-014), in `crates/capture/src/analysis.rs` and `session.rs`.
+Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
+screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
+Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.
 Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
 the build; not again in 13 runs. One of the two had not been changed. Cause not known.
 The preview's latency with the 4 threads (SC-003) is not measured yet: quickstart §2, with the final checks.

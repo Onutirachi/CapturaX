@@ -542,7 +542,13 @@ impl Panel {
 /// A Quality choice saved: a device's record Mode and Color range (not the preview's, FR-024), a
 /// screen's Resolution and FPS, the Codec, the Bitrate.
 fn apply_quality(outs: &mut Outs, rows: &QualityRows, ui: QualityUi, settings: &mut Settings) {
-    let PanelRows::Record { modes, codecs, .. } = &rows.panel else {
+    let PanelRows::Record {
+        modes,
+        codecs,
+        streamed,
+        ..
+    } = &rows.panel
+    else {
         return;
     };
     let device = match &rows.source {
@@ -575,6 +581,16 @@ fn apply_quality(outs: &mut Outs, rows: &QualityRows, ui: QualityUi, settings: &
                 _ => settings::ColorRange::Auto,
             };
             save(outs, settings, Edit::RecordRange { id, name, range });
+        }
+        // The device's own, the preview's too; locked while the live holds the device
+        // (compatibility FR-013).
+        QualityUi::Standard(_) if *streamed => {}
+        QualityUi::Standard(index) => {
+            let Some((id, name)) = device else {
+                return;
+            };
+            let standard = preview::standard_at(index);
+            save(outs, settings, Edit::Standard { id, name, standard });
         }
         QualityUi::Resolution(index) => {
             if let Some(&choice) = rows.resolutions.get(index) {
@@ -621,7 +637,18 @@ fn quality_device(settings: &Settings, facts: &Facts) -> Option<SourceQuality> {
         capture::device::find(&settings.recording.device, preview.devices())?
     };
     let preview_s = previews.is_some_and(|p| p.id == device.id);
-    Some(device_quality(device, preview_s, settings))
+    Some(SourceQuality {
+        streamed: live_holds(facts, &device.id),
+        ..device_quality(device, preview_s, settings)
+    })
+}
+
+/// Whether the live holds device `id`.
+fn live_holds(facts: &Facts, id: &str) -> bool {
+    facts
+        .device_source
+        .get(Consumer::Live)
+        .is_some_and(|held| held.id == id)
 }
 
 /// The **Devices** tab's rows: every listed device with the mode it will record in. The preview's
@@ -650,13 +677,15 @@ pub fn device_rows(
 }
 
 /// The Record panel's Quality source (FR-023): the source and, for a device, its Mode items as
-/// the toolbar's (the choice it records in marked) and its Color range choice. The preview's
+/// the toolbar's (the choice it records in marked) and its color choices. The preview's
 /// device shows the preview's choices, locked (FR-024).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceQuality {
     pub source: QualitySource,
     pub modes: Vec<Item>,
-    pub range: capture::RangeChoice,
+    pub color: capture::ColorChoice,
+    /// The live holds the device: its color standard is locked (compatibility FR-013).
+    pub streamed: bool,
 }
 
 impl From<QualitySource> for SourceQuality {
@@ -665,7 +694,8 @@ impl From<QualitySource> for SourceQuality {
         SourceQuality {
             source,
             modes: Vec::new(),
-            range: capture::RangeChoice::Auto,
+            color: capture::ColorChoice::default(),
+            streamed: false,
         }
     }
 }
@@ -673,7 +703,8 @@ impl From<QualitySource> for SourceQuality {
 /// A device's Quality source with the mode it records in: the preview's device the preview's
 /// choices, another its record choices (FR-024, `recording::device_open_choice`).
 pub fn device_quality(device: &Device, previews: bool, settings: &Settings) -> SourceQuality {
-    let (stored, range) = recording::device_open_choice(settings.device(&device.id), previews);
+    let choices = settings.device(&device.id);
+    let (stored, range) = recording::device_open_choice(choices, previews);
     let choice = preview::mode_choice(device, stored);
     SourceQuality {
         source: QualitySource::Device {
@@ -683,7 +714,8 @@ pub fn device_quality(device: &Device, previews: bool, settings: &Settings) -> S
             mode: capture::mode::resolve(&choice, &device.modes, device.signal),
         },
         modes: preview::mode_items(device, &choice),
-        range: preview::range_choice(range),
+        color: preview::color_choice(choices, range),
+        streamed: false,
     }
 }
 
@@ -704,7 +736,12 @@ pub fn quality_rows(
     (width, height, fps): (u32, u32, u32),
     table: &[record::encoders::Encoder],
 ) -> QualityRows {
-    let SourceQuality { source, modes, range } = source;
+    let SourceQuality {
+        source,
+        modes,
+        color,
+        streamed,
+    } = source;
     let (resolutions, rates) = match &source {
         QualitySource::Screen { height, fps, .. } => (
             native_choices(
@@ -740,7 +777,8 @@ pub fn quality_rows(
         capped: false,
         panel: PanelRows::Record {
             modes,
-            range,
+            color,
+            streamed,
             codecs,
             codec,
             gb_per_hour: record::bitrate::gb_per_hour(kbps, audio_track_count(settings)),
@@ -926,7 +964,7 @@ mod tests {
             panic!("a device: {quality:?}");
         };
         assert!(*preview);
-        assert_eq!(quality.range, capture::RangeChoice::Auto);
+        assert_eq!(quality.color.range, capture::RangeChoice::Auto);
         let current = quality.modes.iter().find(|i| i.current).expect("a current mode");
         assert_eq!(current.text, preview::Label::Plain("1280 × 720".into()));
         assert_eq!(mode.as_ref().map(|m| (m.width, m.height)), Some((1280, 720)));
@@ -937,8 +975,62 @@ mod tests {
         };
         assert!(!*preview);
         assert_eq!(id, &cam.id);
-        assert_eq!(quality.range, capture::RangeChoice::Limited);
+        assert_eq!(quality.color.range, capture::RangeChoice::Limited);
         assert_eq!(mode.as_ref().map(|m| (m.width, m.height)), Some((1920, 1080)));
+    }
+
+    #[test]
+    fn quality_shows_and_saves_one_standard_for_the_device() {
+        let cam = c920();
+        let mut settings = Settings::default();
+        let rows = |settings: &Settings, previews| {
+            quality_rows(
+                device_quality(&cam, previews, settings),
+                &settings.recording,
+                (1920, 1080, 30),
+                &nvidia_table(),
+            )
+        };
+        let mut outs = Vec::new();
+        let shown = rows(&settings, false);
+        apply_quality(&mut outs, &shown, QualityUi::Standard(1), &mut settings);
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Save(Edit::Standard { id, standard: capture::StandardChoice::Bt601, .. })
+            ] if *id == cam.id
+        ));
+        // One value, whether the preview shows the device or not; the ranges stay.
+        for previews in [false, true] {
+            let color = device_quality(&cam, previews, &settings).color;
+            assert_eq!(color.standard, capture::StandardChoice::Bt601);
+            assert_eq!(color.range, capture::RangeChoice::Auto);
+        }
+        // The live holds it: the standard is locked, the recording's own range is not.
+        let mut facts = Facts::default();
+        assert!(!live_holds(&facts, &cam.id));
+        facts.device_source.live = Some(crate::features::device_source::logic::Hold {
+            id: cam.id.clone(),
+            waiting: None,
+            missing: false,
+            native: crate::features::live::logic::Native { height: 1080, fps: 30 },
+        });
+        assert!(!live_holds(&facts, "another"));
+        let held = SourceQuality {
+            streamed: live_holds(&facts, &cam.id),
+            ..device_quality(&cam, false, &settings)
+        };
+        let shown = quality_rows(held, &settings.recording, (1920, 1080, 30), &nvidia_table());
+        outs.clear();
+        apply_quality(&mut outs, &shown, QualityUi::Standard(2), &mut settings);
+        assert!(outs.is_empty());
+        apply_quality(&mut outs, &shown, QualityUi::Range(1), &mut settings);
+        assert!(matches!(outs.as_slice(), [Out::Save(Edit::RecordRange { .. })]));
+        // The preview's device is locked here.
+        let shown = rows(&settings, true);
+        outs.clear();
+        apply_quality(&mut outs, &shown, QualityUi::Standard(2), &mut settings);
+        assert!(outs.is_empty());
     }
 
     #[test]

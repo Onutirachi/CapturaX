@@ -195,7 +195,11 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::AudioReleased => vec![Msg::PreviewAudio(preview_audio::Event::Released)],
         // The preview locks its toolbar while its device is held.
         Note::DeviceHeld(Consumer::Recording, device) => vec![Msg::Preview(preview::Event::Recorded(device))],
-        Note::DeviceHeld(Consumer::Live, device) => vec![Msg::Preview(preview::Event::Streamed(device))],
+        // The Record panel locks the device's color standard while the live holds it.
+        Note::DeviceHeld(Consumer::Live, device) => vec![
+            Msg::Preview(preview::Event::Streamed(device)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+        ],
         Note::HeldDeviceChanged(Consumer::Recording, change) => {
             vec![Msg::Recording(recording::Event::HeldDevice(change))]
         }
@@ -246,12 +250,12 @@ pub fn route(note: Note) -> Vec<Msg> {
             consumer,
             device,
             mode,
-            range,
+            color,
         } => vec![Msg::DeviceSource(device_source::Event::Hold {
             consumer,
             device,
             mode,
-            range,
+            color,
         })],
         Note::LendCast(panel) => vec![Msg::SourceTabs(source_tabs::Event::Lend(panel))],
         Note::HoldScreen(consumer, hold) => vec![Msg::ScreenSource(screen_source::Event::Hold { consumer, hold })],
@@ -755,7 +759,10 @@ mod tests {
         ));
         assert!(matches!(
             route(Note::DeviceHeld(Consumer::Live, None)).as_slice(),
-            [Msg::Preview(preview::Event::Streamed(None))]
+            [
+                Msg::Preview(preview::Event::Streamed(None)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))
+            ]
         ));
         assert!(matches!(
             route(Note::HeldDeviceChanged(Consumer::Live, Change::Failed)).as_slice(),
@@ -871,7 +878,7 @@ mod tests {
                 consumer: Consumer::Recording,
                 device: Box::new(capture::Device::described("v4l2:1", "Card", vec![mode.clone()])),
                 mode,
-                range: capture::RangeChoice::Auto,
+                color: capture::ColorChoice::default(),
             })
             .as_slice(),
             [Msg::DeviceSource(device_source::Event::Hold {
@@ -1966,7 +1973,7 @@ mod tests {
         type Tap = ();
         type OnBuffer = Consumer;
 
-        fn open(&mut self, _: &capture::Device, _: &capture::Mode, _: capture::RangeChoice, number: u64) -> u64 {
+        fn open(&mut self, _: &capture::Device, _: &capture::Mode, _: capture::ColorChoice, number: u64) -> u64 {
             let mut sim = self.0.borrow_mut();
             assert!(sim.sessions.is_empty(), "the device is opened twice at once");
             sim.opened += 1;
@@ -2015,7 +2022,7 @@ mod tests {
             self.0.borrow_mut().session(*number).presenting = presenting;
         }
 
-        fn set_range(&mut self, _: &u64, _: capture::RangeChoice) {}
+        fn set_color(&mut self, _: &u64, _: capture::ColorChoice) {}
 
         fn tap(&mut self, number: &u64, _: u32, consumer: Consumer) {
             self.0.borrow_mut().session(*number).taps.push(consumer);
@@ -2060,11 +2067,11 @@ mod tests {
             preview::logic::Command::Open {
                 device,
                 mode,
-                range,
+                color,
                 session,
             } => {
                 hub.release(&device.id, Consumer::Preview);
-                let acquired = hub.acquire(&device, &mode, range, Consumer::Preview);
+                let acquired = hub.acquire(&device, &mode, color, Consumer::Preview);
                 vec![preview::Event::Acquired {
                     session,
                     number: acquired.number(),
@@ -2098,8 +2105,8 @@ mod tests {
                 consumer,
                 device,
                 mode,
-                range,
-            } => vec![device_source::io::hold(hub, &device, &mode, range, consumer)],
+                color,
+            } => vec![device_source::io::hold(hub, &device, &mode, color, consumer)],
             Command::Reopen(device) => device_source::io::reopen(hub, device).into_iter().collect(),
             Command::Tap { consumer, id } => {
                 assert!(device_source::io::tap(hub, &id, consumer, consumer));
@@ -2236,7 +2243,7 @@ mod tests {
                         consumer,
                         device: Box::new(card()),
                         mode: playing_1080p60().mode,
-                        range: capture::RangeChoice::Auto,
+                        color: capture::ColorChoice::default(),
                     }));
                     // The pipeline is built once the device is held.
                     this.drain();
@@ -2394,7 +2401,7 @@ mod tests {
                     consumer,
                     device: Box::new(card()),
                     mode: playing_1080p60().mode,
-                    range: capture::RangeChoice::Auto,
+                    color: capture::ColorChoice::default(),
                 }));
                 run.drain();
             };
@@ -2463,7 +2470,7 @@ mod tests {
             consumer: Consumer::Recording,
             device: Box::new(capture::Device::described("v4l2:card", "Card", vec![mode.clone()])),
             mode,
-            range: capture::RangeChoice::Auto,
+            color: capture::ColorChoice::default(),
         }));
         router.drain(&mut run, &store);
         assert!(
@@ -2512,6 +2519,7 @@ mod tests {
                     Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                     Step::Other(Msg::Live(live::Event::Released)),
                     Step::Other(Msg::Preview(preview::Event::Streamed(None))),
+                    Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                 ] if device == card
             ),
             "{:?}",

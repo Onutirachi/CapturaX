@@ -113,7 +113,7 @@ fn a_hold_is_the_executor_s() {
         consumer,
         device: device.clone(),
         mode: full_hd().mode,
-        range: RangeChoice::Auto,
+        color: ColorChoice::default(),
     };
     for consumer in CONSUMERS {
         assert_eq!(
@@ -122,7 +122,7 @@ fn a_hold_is_the_executor_s() {
                 consumer,
                 device: device.clone(),
                 mode: full_hd().mode,
-                range: RangeChoice::Auto,
+                color: ColorChoice::default(),
             })]
         );
         assert_eq!(run.held(consumer), None);

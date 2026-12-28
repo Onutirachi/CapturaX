@@ -4,7 +4,7 @@
 //! opens and in which mode, and the hold of a screen, window or portal cast with what goes before
 //! it. The consumer's logic chooses and tells the notes; the source features hold.
 
-use capture::{Device, Mode, RangeChoice};
+use capture::{ColorChoice, Device, Mode};
 use record::encoders::{Card, Encoder};
 use record::pipeline::InputMemory;
 
@@ -24,7 +24,7 @@ use crate::services::sources::{self, Hub, Sessions};
 pub struct Session {
     pub id: String,
     pub mode: Mode,
-    pub range: RangeChoice,
+    pub color: ColorChoice,
     /// The live alone holds it.
     pub live_alone: bool,
 }
@@ -45,8 +45,8 @@ pub struct Found {
 }
 
 impl Found {
-    /// The mode and range device `id`'s session runs in.
-    pub fn opened_in(&self, id: &str) -> Option<(Mode, RangeChoice)> {
+    /// The mode and colors device `id`'s session runs in.
+    pub fn opened_in(&self, id: &str) -> Option<(Mode, ColorChoice)> {
         sessions_opened_in(&self.sessions, id)
     }
 
@@ -56,12 +56,12 @@ impl Found {
     }
 }
 
-/// The mode and range device `id`'s session runs in, among `sessions`.
-fn sessions_opened_in(sessions: &[Session], id: &str) -> Option<(Mode, RangeChoice)> {
+/// The mode and colors device `id`'s session runs in, among `sessions`.
+fn sessions_opened_in(sessions: &[Session], id: &str) -> Option<(Mode, ColorChoice)> {
     sessions
         .iter()
         .find(|session| session.id == id)
-        .map(|session| (session.mode.clone(), session.range))
+        .map(|session| (session.mode.clone(), session.color))
 }
 
 /// Whether the live alone holds device `id`'s session.
@@ -85,11 +85,11 @@ pub fn sessions(facts: &Facts, hub: &Hub<Sessions>) -> Vec<Session> {
         if found.iter().any(|session| session.id == id) {
             continue;
         }
-        if let Some((mode, range)) = hub.opened_in(id) {
+        if let Some((mode, color)) = hub.opened_in(id) {
             found.push(Session {
                 id: id.to_owned(),
                 mode,
-                range,
+                color,
                 live_alone: hub.alone(id, sources::Consumer::Live),
             });
         }
@@ -151,13 +151,13 @@ pub fn waiting(facts: &Facts, consumer: Consumer) -> bool {
         || facts.screen_source.get(consumer).is_some_and(Hold::waiting)
 }
 
-/// The device to record, with the mode and range it opens in when the hub has no session for
+/// The device to record, with the mode and colors it opens in when the hub has no session for
 /// it: the preview's device (`recording.device` empty) or the chosen one, when listed. The
-/// preview's device records in the preview's mode and range (FR-024): the open ones, or while it
+/// preview's device records in the preview's mode and colors (FR-024): the open ones, or while it
 /// is closed the stored ones it would open in; another device in its `record_mode` and
-/// `record_range` (`recording::device_open_choice`). The source kind is chosen before
-/// (`recording::video_choice`).
-pub fn record_device(settings: &settings::Settings, facts: &Facts) -> Option<(Device, Mode, RangeChoice)> {
+/// `record_range` (`recording::device_open_choice`), the color standard being the device's own
+/// (compatibility FR-013). The source kind is chosen before (`recording::video_choice`).
+pub fn record_device(settings: &settings::Settings, facts: &Facts) -> Option<(Device, Mode, ColorChoice)> {
     let preview = &facts.preview;
     let previews = preview.device().or_else(|| preview.resting_device());
     let device = if settings.recording.device.is_empty() {
@@ -168,21 +168,23 @@ pub fn record_device(settings: &settings::Settings, facts: &Facts) -> Option<(De
     if preview.previewed().is_some_and(|(held, _)| held == device.id)
         && let Some(source) = preview.source().filter(|source| source.id == device.id)
     {
-        return Some((device, source.mode, preview.range().0));
+        return Some((device, source.mode, preview.color()));
     }
     let preview_s = previews.is_some_and(|p| p.id == device.id);
-    let (stored, range) = recording::device_open_choice(settings.device(&device.id), preview_s);
+    let stored_choices = settings.device(&device.id);
+    let (stored, range) = recording::device_open_choice(stored_choices, preview_s);
     let mode = preview::mode_to_open(&device, stored)?;
-    Some((device, mode, preview::range_choice(range)))
+    let color = preview::color_choice(stored_choices, range);
+    Some((device, mode, color))
 }
 
-/// The device to stream, with the mode and range it opens in when the hub has no session for
+/// The device to stream, with the mode and colors it opens in when the hub has no session for
 /// it: the preview's device (`live.device` empty, FR-007) or the chosen one, when listed. A
 /// session the hub has open is joined as it runs (FR-008); otherwise the preview's device opens
-/// in the mode and range the preview would open it in, another device in the smallest of its
+/// in the mode and colors the preview would open it in, another device in the smallest of its
 /// modes that gives the live's Resolution and FPS (FR-010), also while only the live holds it: an
 /// Apply may open it in another mode (FR-006).
-pub fn live_device(settings: &settings::Settings, facts: &Facts, found: &Found) -> Option<(Device, Mode, RangeChoice)> {
+pub fn live_device(settings: &settings::Settings, facts: &Facts, found: &Found) -> Option<(Device, Mode, ColorChoice)> {
     let preview = &facts.preview;
     let device = if settings.live.device.is_empty() {
         preview.device().or_else(|| preview.resting_device()).cloned()?
@@ -190,10 +192,10 @@ pub fn live_device(settings: &settings::Settings, facts: &Facts, found: &Found) 
         capture::device::find(&settings.live.device, preview.devices())?.clone()
     };
     let previews = settings.live.device.is_empty() || preview.previews_device() == Some(device.id.as_str());
-    if let Some((mode, range)) = found.opened_in(&device.id)
+    if let Some((mode, color)) = found.opened_in(&device.id)
         && (previews || !found.live_alone(&device.id))
     {
-        return Some((device, mode, range));
+        return Some((device, mode, color));
     }
     let stored = settings.device(&device.id);
     let mode = if previews {
@@ -201,8 +203,8 @@ pub fn live_device(settings: &settings::Settings, facts: &Facts, found: &Found) 
     } else {
         crate::features::live::logic::open_mode(&device, settings.live.resolution, settings.live.fps)?
     };
-    let range = preview::range_choice(stored.map(|c| c.color_range).unwrap_or_default());
-    Some((device, mode, range))
+    let color = preview::color_choice(stored, stored.map(|c| c.color_range).unwrap_or_default());
+    Some((device, mode, color))
 }
 
 /// What Resolution and FPS start from for the device the live holds (FR-010): the mode it runs
@@ -248,7 +250,7 @@ pub fn release_screen(facts: &Facts, consumer: Consumer, notes: &mut Vec<Note>) 
 pub fn hold_device(
     facts: &Facts,
     consumer: Consumer,
-    (device, mode, range): (Device, Mode, RangeChoice),
+    (device, mode, color): (Device, Mode, ColorChoice),
     released: bool,
     notes: &mut Vec<Note>,
 ) -> Prepared {
@@ -264,7 +266,7 @@ pub fn hold_device(
         consumer,
         device: Box::new(device),
         mode,
-        range,
+        color,
     });
     Prepared::Waiting
 }

@@ -1,7 +1,7 @@
 //! The preview's part of the interface: the toolbar's Device, Mode and Color range selects, the
 //! state message's **Try again** and the dock's preview button.
 
-use capture::{Range, RangeChoice};
+use capture::{ColorChoice, Range, RangeChoice, StandardChoice};
 use slint::Global;
 
 use super::logic::{Event, Item, Lock, Menus, PreviewButton, PreviewIcon, Toolbar};
@@ -13,6 +13,10 @@ pub fn bind(app: &AppWindow, proxy: &Proxy) {
     let on = proxy.clone();
     app.on_color_range_changed(move |index| {
         let _ = on.send_event(Event::RangePicked(index));
+    });
+    let on = proxy.clone();
+    app.on_color_standard_changed(move |index| {
+        let _ = on.send_event(Event::StandardPicked(index));
     });
     let on = proxy.clone();
     app.on_device_picked(move |index| {
@@ -32,15 +36,25 @@ pub fn bind(app: &AppWindow, proxy: &Proxy) {
     });
 }
 
-/// The color range of the toolbar's device: the choice, and the range in use when known.
-pub fn show_range(app: &AppWindow, choice: RangeChoice, in_use: Option<Range>) {
-    app.set_color_range(match choice {
+/// The colors of the toolbar's device: the choices, and the range in use when known.
+pub fn show_color(app: &AppWindow, choice: ColorChoice, in_use: Option<Range>) {
+    app.set_color_range(match choice.range {
         RangeChoice::Auto => 0,
         RangeChoice::Full => 1,
         RangeChoice::Limited => 2,
     });
+    app.set_color_standard(standard_index(choice.standard));
     app.set_range_full(in_use == Some(Range::Full));
     app.set_range_known(in_use.is_some());
+}
+
+/// The index of a color standard in the toolbar's group and the Record panel's row.
+pub fn standard_index(standard: StandardChoice) -> i32 {
+    match standard {
+        StandardChoice::Auto => 0,
+        StandardChoice::Bt601 => 1,
+        StandardChoice::Bt709 => 2,
+    }
 }
 
 pub fn show_button(app: &AppWindow, button: PreviewButton) {

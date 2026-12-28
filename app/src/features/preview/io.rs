@@ -71,14 +71,14 @@ impl Io {
             Command::Open {
                 device,
                 mode,
-                range,
+                color,
                 session,
             } => {
                 // The session closes unless the recording or the live keeps it (recording research R1).
                 if let Some(previous) = self.held.take() {
                     shared.sources.release(&previous, Consumer::Preview);
                 }
-                let acquired = shared.sources.acquire(&device, &mode, range, Consumer::Preview);
+                let acquired = shared.sources.acquire(&device, &mode, color, Consumer::Preview);
                 self.held = Some(device.id);
                 let joined = match acquired {
                     Acquired::Joined { seen, .. } => Some(seen),
@@ -95,13 +95,13 @@ impl Io {
                     shared.sources.release(&previous, Consumer::Preview);
                 }
             }
-            Command::SetRange(range) => {
+            Command::SetColor(color) => {
                 if let Some(held) = &self.held {
-                    shared.sources.set_range(held, range);
+                    shared.sources.set_color(held, color);
                 }
             }
-            Command::ShowRange { choice, in_use } => {
-                ui::show_range(&shared.ui.app, choice, in_use);
+            Command::ShowColor { choice, in_use } => {
+                ui::show_color(&shared.ui.app, choice, in_use);
                 shared.request_redraw();
             }
             Command::ShowButton(button) => ui::show_button(&shared.ui.app, button),

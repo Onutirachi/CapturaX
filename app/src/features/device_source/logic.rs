@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use capture::{Device, DeviceError, Failure, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
+use capture::{ColorChoice, Device, DeviceError, Failure, Matrix, Mode, PixelFormat, Range, SessionEvent};
 use record::pipeline::InputMemory;
 
 use crate::core::backoff::{Backoff, PREVIEW_LIMIT};
@@ -135,13 +135,13 @@ pub enum Change {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// `consumer` asks for `device`, opened in `mode` and `range` when the hub has no session for it
+    /// `consumer` asks for `device`, opened in `mode` and `color` when the hub has no session for it
     /// (Start, Go live, an Apply; told by the recording or the live).
     Hold {
         consumer: Consumer,
         device: Box<Device>,
         mode: Mode,
-        range: RangeChoice,
+        color: ColorChoice,
     },
     /// The executor's answer: `consumer` holds device `id` in the hub; `playing`: its session's
     /// mode, format and range, none while it opens; `lost`: its session reported an error and was
@@ -194,13 +194,13 @@ pub enum Event {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// `consumer` holds `device` in the hub, opened in `mode` and `range` when it has no session.
+    /// `consumer` holds `device` in the hub, opened in `mode` and `color` when it has no session.
     /// The executor answers [`Event::Held`].
     Hold {
         consumer: Consumer,
         device: Box<Device>,
         mode: Mode,
-        range: RangeChoice,
+        color: ColorChoice,
     },
     RetrySignal(String),
     /// One try: the hub opens the device again if it is still lost. Its session's events end the try,
@@ -526,12 +526,12 @@ impl Logic for DeviceSource {
                 consumer,
                 device,
                 mode,
-                range,
+                color,
             } => vec![Out::Do(Command::Hold {
                 consumer,
                 device,
                 mode,
-                range,
+                color,
             })],
             Event::Held {
                 consumer,

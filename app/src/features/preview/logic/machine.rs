@@ -4,9 +4,11 @@
 
 use capture::mode::{self, ModeChoice, Tags};
 use capture::session::{DeviceError, Failure, SessionEvent};
-use capture::{Access, Device, Matrix, Mode, MonitorEvent, PixelFormat, Range, RangeChoice};
+use capture::{
+    Access, ColorChoice, Device, Matrix, Mode, MonitorEvent, PixelFormat, Range, RangeChoice, StandardChoice,
+};
 use platform::BlockedCamera;
-use settings::{ColorRange, Settings};
+use settings::{ColorRange, ColorStandard, DeviceChoices, Settings};
 
 /// What the video area shows; one at a time. The string is the device id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +64,8 @@ pub enum Event {
     ChooseMode(ModeChoice),
     /// The user picked a color range for the open device.
     ChooseRange(RangeChoice),
+    /// The user picked a color standard for the open device (compatibility FR-013).
+    ChooseStandard(StandardChoice),
     /// The user pressed Try again.
     TryAgain,
     /// A try of this lost device starts (reliability FR-001): it opens again while the preview
@@ -105,6 +109,7 @@ impl Event {
             Self::ChooseDevice(id) => format!("{id} chosen"),
             Self::ChooseMode(choice) => format!("mode {choice} chosen"),
             Self::ChooseRange(range) => format!("color range {range:?} chosen"),
+            Self::ChooseStandard(standard) => format!("color standard {standard:?} chosen"),
             Self::TryAgain => "try again".into(),
             Self::TryDevice(id) => format!("{id} tried again"),
             Self::GaveUp(id) => format!("the time to reconnect to {id} is over"),
@@ -126,7 +131,7 @@ pub enum Command {
     Open {
         device: Device,
         mode: Mode,
-        range: RangeChoice,
+        color: ColorChoice,
         session: u64,
     },
     /// Close the current session.
@@ -142,16 +147,22 @@ pub enum Command {
         name: String,
         choice: ModeChoice,
     },
-    /// Apply a color range choice to the open session (no restart, FR-010).
-    SetRange(RangeChoice),
+    /// Apply a color range or standard choice to the open session (no restart, FR-010).
+    SetColor(ColorChoice),
     /// Store a device's color range choice (`devices."<id>".color_range`).
     SaveRange {
         id: String,
         name: String,
         range: RangeChoice,
     },
-    /// The color range choice or the range in use changed: show [`Machine::range`].
-    ShowRange,
+    /// Store a device's color standard choice (`devices."<id>".color_standard`).
+    SaveStandard {
+        id: String,
+        name: String,
+        standard: StandardChoice,
+    },
+    /// A color choice or the range in use changed: show [`Machine::color`] and [`Machine::range`].
+    ShowColor,
     /// The state changed: show [`Machine::state`].
     ShowState,
     /// **Try again** while reconnecting to this device: its next try is now.
@@ -220,7 +231,7 @@ struct Open {
     mode: Mode,
     /// Opened because the user chose it (saved when it plays), not a fallback.
     chosen: bool,
-    range: RangeChoice,
+    color: ColorChoice,
     /// The range frames are converted with, once the session reports it.
     in_use: Option<Range>,
     /// The device's name when it opened, for the `[source]` line and the bubbles.
@@ -422,12 +433,21 @@ impl Machine {
     pub fn range(&self, settings: &Settings) -> (RangeChoice, Option<Range>) {
         if let Some(open) = &self.open {
             let playing = self.state == Some(PreviewState::Playing);
-            return (open.range, open.in_use.filter(|_| playing));
+            return (open.color.range, open.in_use.filter(|_| playing));
         }
-        match self.resume.as_ref().filter(|_| self.preview_hidden) {
-            Some(resume) => (stored_range(settings, &resume.device), None),
-            None => (RangeChoice::Auto, None),
+        (self.color(settings).range, None)
+    }
+
+    /// The color choices of the open device, or while hidden the stored ones of the device showing
+    /// would open; Auto with no device.
+    pub fn color(&self, settings: &Settings) -> ColorChoice {
+        if let Some(open) = &self.open {
+            return open.color;
         }
+        self.resume
+            .as_ref()
+            .filter(|_| self.preview_hidden)
+            .map_or_else(ColorChoice::default, |resume| stored_color(settings, &resume.device))
     }
 
     /// While hidden, the listed device showing would open: the toolbar's choices are its own
@@ -633,9 +653,9 @@ impl Machine {
                     self.open_device(&id, true, None, settings, &mut out);
                 }
             }
-            Event::ChooseMode(_) | Event::ChooseRange(_) if self.locked() => {
+            Event::ChooseMode(_) | Event::ChooseRange(_) | Event::ChooseStandard(_) if self.locked() => {
                 log::info!(
-                    "preview: the device is in use ({:?}); its mode and color range are locked",
+                    "preview: the device is in use ({:?}); its mode and colors are locked",
                     self.lock()
                 );
             }
@@ -643,29 +663,56 @@ impl Machine {
             Event::ChooseRange(range) if self.preview_hidden => {
                 // Saved for the device showing would open; nothing opens (FR-010a).
                 if let Some(device) = self.hidden_device()
-                    && stored_range(settings, &device.id) != range
+                    && stored_color(settings, &device.id).range != range
                 {
                     out.push(Command::SaveRange {
                         id: device.id.clone(),
                         name: device.base_name.clone(),
                         range,
                     });
-                    out.push(Command::ShowRange);
+                    out.push(Command::ShowColor);
                 }
             }
             Event::ChooseRange(range) => {
                 if let Some(open) = self.open.as_mut()
-                    && open.range != range
+                    && open.color.range != range
                 {
-                    open.range = range;
-                    out.push(Command::SetRange(range));
+                    open.color.range = range;
+                    out.push(Command::SetColor(open.color));
                     out.push(Command::SaveRange {
                         id: open.device.clone(),
                         name: capture::device::find(&open.device, &self.devices)
                             .map_or_else(String::new, |d| d.base_name.clone()),
                         range,
                     });
-                    out.push(Command::ShowRange);
+                    out.push(Command::ShowColor);
+                }
+            }
+            Event::ChooseStandard(standard) if self.preview_hidden => {
+                if let Some(device) = self.hidden_device()
+                    && stored_color(settings, &device.id).standard != standard
+                {
+                    out.push(Command::SaveStandard {
+                        id: device.id.clone(),
+                        name: device.base_name.clone(),
+                        standard,
+                    });
+                    out.push(Command::ShowColor);
+                }
+            }
+            Event::ChooseStandard(standard) => {
+                if let Some(open) = self.open.as_mut()
+                    && open.color.standard != standard
+                {
+                    open.color.standard = standard;
+                    out.push(Command::SetColor(open.color));
+                    out.push(Command::SaveStandard {
+                        id: open.device.clone(),
+                        name: capture::device::find(&open.device, &self.devices)
+                            .map_or_else(String::new, |d| d.base_name.clone()),
+                        standard,
+                    });
+                    out.push(Command::ShowColor);
                 }
             }
             Event::TryAgain => match self.reconnecting() {
@@ -774,7 +821,7 @@ impl Machine {
         if let Some(open) = self.open.take() {
             self.resume = Some(Again::of(&open));
             out.push(Command::Close);
-            out.push(Command::ShowRange);
+            out.push(Command::ShowColor);
         } else if let Some(again) = self.again.take() {
             self.resume = Some(again);
         }
@@ -1205,20 +1252,20 @@ impl Machine {
     }
 
     /// Opens a device in `mode`, else in the mode its stored choice resolves to, with its stored
-    /// color range.
+    /// color choices.
     fn open_device(&mut self, id: &str, chosen: bool, mode: Option<Mode>, settings: &Settings, out: &mut Vec<Command>) {
         let Some(device) = capture::device::find(id, &self.devices).cloned() else {
             log::warn!("preview: device {id} is not listed");
             return;
         };
         let stored = settings.device(&device.id);
-        let range = range_choice(stored.map(|c| c.color_range).unwrap_or_default());
+        let color = stored_color(settings, &device.id);
         let Some(mode) = mode.or_else(|| mode_to_open(&device, stored.map(|c| c.mode.as_str()))) else {
             log::error!("preview: {} ({}) offers no mode", device.name, device.id);
             if self.open.take().is_some() {
                 out.push(Command::Close);
             }
-            out.push(Command::ShowRange);
+            out.push(Command::ShowColor);
             self.again = Some(Again {
                 device: device.id.clone(),
                 mode: None,
@@ -1235,17 +1282,17 @@ impl Machine {
             session,
             mode: mode.clone(),
             chosen,
-            range,
+            color,
             in_use: None,
             name: device.name.clone(),
             playing: None,
         });
-        out.push(Command::ShowRange);
+        out.push(Command::ShowColor);
         self.state = Some(PreviewState::Opening(device.id.clone()));
         out.push(Command::Open {
             device,
             mode,
-            range,
+            color,
             session,
         });
     }
@@ -1297,7 +1344,7 @@ impl Machine {
             }
             SessionEvent::Range(range) => {
                 open.in_use = Some(range);
-                out.push(Command::ShowRange);
+                out.push(Command::ShowColor);
             }
             SessionEvent::Playing { format, matrix } => open.playing = Some((format, matrix)),
             SessionEvent::Matrix(matrix) => {
@@ -1534,9 +1581,36 @@ pub fn mode_items(device: &Device, choice: &ModeChoice) -> Vec<Item> {
     items
 }
 
-/// A device's stored color range choice; Auto when it has none.
-fn stored_range(settings: &Settings, id: &str) -> RangeChoice {
-    range_choice(settings.device(id).map(|c| c.color_range).unwrap_or_default())
+/// A device's stored color choices for the preview; Auto when it has none.
+fn stored_color(settings: &Settings, id: &str) -> ColorChoice {
+    let stored = settings.device(id);
+    color_choice(stored, stored.map(|c| c.color_range).unwrap_or_default())
+}
+
+/// The colors a device opens with: `range`, its preview's or its recording's, and its one stored
+/// standard (compatibility FR-013).
+pub fn color_choice(stored: Option<&DeviceChoices>, range: ColorRange) -> ColorChoice {
+    ColorChoice {
+        range: range_choice(range),
+        standard: standard_choice(stored.map(|c| c.color_standard).unwrap_or_default()),
+    }
+}
+
+pub fn standard_choice(stored: ColorStandard) -> StandardChoice {
+    match stored {
+        ColorStandard::Auto => StandardChoice::Auto,
+        ColorStandard::Bt601 => StandardChoice::Bt601,
+        ColorStandard::Bt709 => StandardChoice::Bt709,
+    }
+}
+
+/// A color standard choice as stored.
+pub fn color_standard(choice: StandardChoice) -> ColorStandard {
+    match choice {
+        StandardChoice::Auto => ColorStandard::Auto,
+        StandardChoice::Bt601 => ColorStandard::Bt601,
+        StandardChoice::Bt709 => ColorStandard::Bt709,
+    }
 }
 
 pub fn range_choice(stored: ColorRange) -> RangeChoice {
@@ -1658,14 +1732,14 @@ mod tests {
         let mut p = Machine::new();
         let out = p.handle(listed(vec![card(), webcam()]), &settings);
         let Some(Command::Open {
-            device, mode, range, ..
+            device, mode, color, ..
         }) = out.iter().find(|c| matches!(c, Command::Open { .. }))
         else {
             panic!("no open: {out:?}");
         };
         assert_eq!(device.id, "cam");
         assert_eq!(*mode, self::mode(640, 480, 30));
-        assert_eq!(*range, RangeChoice::Full);
+        assert_eq!(color.range, RangeChoice::Full);
     }
 
     #[test]
@@ -2818,7 +2892,7 @@ mod tests {
             },
             &settings,
         );
-        assert!(has(&out, |c| matches!(c, Command::ShowRange)));
+        assert!(has(&out, |c| matches!(c, Command::ShowColor)));
         // Named only once video shows (FR-010b).
         assert_eq!(p.range(&settings), (RangeChoice::Limited, None));
         p.handle(first_frame(session), &settings);
@@ -2826,7 +2900,13 @@ mod tests {
 
         let out = p.handle(Event::ChooseRange(RangeChoice::Auto), &settings);
         assert!(opened(&out).is_none(), "no reopen");
-        assert!(has(&out, |c| matches!(c, Command::SetRange(RangeChoice::Auto))));
+        assert!(has(&out, |c| matches!(
+            c,
+            Command::SetColor(ColorChoice {
+                range: RangeChoice::Auto,
+                ..
+            })
+        )));
         assert!(has(&out, |c| matches!(
             c,
             Command::SaveRange { id, range: RangeChoice::Auto, .. } if id == "card"
@@ -2834,6 +2914,74 @@ mod tests {
         assert_eq!(p.range(&settings).0, RangeChoice::Auto);
         // The same choice again does nothing.
         assert!(p.handle(Event::ChooseRange(RangeChoice::Auto), &settings).is_empty());
+    }
+
+    #[test]
+    fn a_standard_choice_applies_with_the_range_and_is_stored_without_reopening() {
+        let mut settings = Settings::default();
+        let entry = settings.touch_device("card", "ezcap Live GAMER ULTRA");
+        entry.color_range = ColorRange::Limited;
+        entry.color_standard = ColorStandard::Bt709;
+        let mut p = Machine::new();
+        let out = p.handle(listed(vec![card()]), &settings);
+        let session = opened(&out).unwrap().2;
+        let stored = ColorChoice {
+            range: RangeChoice::Limited,
+            standard: StandardChoice::Bt709,
+        };
+        assert!(has(
+            &out,
+            |c| matches!(c, Command::Open { color, .. } if *color == stored)
+        ));
+        p.handle(first_frame(session), &settings);
+
+        let out = p.handle(Event::ChooseStandard(StandardChoice::Bt601), &settings);
+        assert!(opened(&out).is_none(), "no reopen");
+        let chosen = ColorChoice {
+            standard: StandardChoice::Bt601,
+            ..stored
+        };
+        assert!(has(&out, |c| *c == Command::SetColor(chosen)));
+        assert!(has(&out, |c| matches!(
+            c,
+            Command::SaveStandard { id, standard: StandardChoice::Bt601, .. } if id == "card"
+        )));
+        assert!(has(&out, |c| matches!(c, Command::ShowColor)));
+        assert_eq!(p.color(&settings), chosen);
+        // The same choice again does nothing.
+        assert!(
+            p.handle(Event::ChooseStandard(StandardChoice::Bt601), &settings)
+                .is_empty()
+        );
+        // The range changes alone: the standard stays.
+        p.handle(Event::ChooseRange(RangeChoice::Full), &settings);
+        assert_eq!(p.color(&settings).standard, StandardChoice::Bt601);
+        // Locked with the range.
+        p.set_recorded(Some("card".into()));
+        assert!(
+            p.handle(Event::ChooseStandard(StandardChoice::Auto), &settings)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_standard_chosen_while_hidden_is_saved_for_that_device() {
+        let mut settings = Settings::default();
+        let mut p = Machine::new();
+        playing_720(&mut p, &settings, vec![card()]);
+        p.handle(Event::HidePreview, &settings);
+        let out = p.handle(Event::ChooseStandard(StandardChoice::Bt601), &settings);
+        assert!(!has(&out, |c| matches!(c, Command::Open { .. } | Command::SetColor(_))));
+        assert!(has(&out, |c| matches!(
+            c,
+            Command::SaveStandard { id, standard: StandardChoice::Bt601, .. } if id == "card"
+        )));
+        settings.touch_device("card", "ezcap Live GAMER ULTRA").color_standard = ColorStandard::Bt601;
+        assert_eq!(p.color(&settings).standard, StandardChoice::Bt601);
+        assert!(
+            p.handle(Event::ChooseStandard(StandardChoice::Bt601), &settings)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2859,7 +3007,13 @@ mod tests {
             .2;
         assert!(!p.locked());
         assert!(has(&p.handle(Event::ChooseRange(RangeChoice::Full), &settings), |c| {
-            matches!(c, Command::SetRange(RangeChoice::Full))
+            matches!(
+                c,
+                Command::SetColor(ColorChoice {
+                    range: RangeChoice::Full,
+                    ..
+                })
+            )
         }));
         assert_eq!(p.session(), Some(cam));
 
@@ -3430,14 +3584,14 @@ mod tests {
         let Some(Command::Open {
             device,
             mode,
-            range,
+            color,
             session: new,
         }) = out.iter().find(|c| matches!(c, Command::Open { .. }))
         else {
             panic!("no open: {out:?}");
         };
         assert_eq!(
-            (device.id.as_str(), mode, *range),
+            (device.id.as_str(), mode, color.range),
             ("card", &self::mode(1280, 720, 60), RangeChoice::Full)
         );
         assert!(*new > session);
@@ -3494,7 +3648,7 @@ mod tests {
             c,
             Command::SaveRange { id, range: RangeChoice::Full, .. } if id == "card"
         )));
-        assert!(has(&out, |c| matches!(c, Command::ShowRange)));
+        assert!(has(&out, |c| matches!(c, Command::ShowColor)));
         assert_eq!(p.state(), PreviewState::Hidden);
         // The app stores it; the toolbar then shows it.
         settings.touch_device("card", "ezcap Live GAMER ULTRA").color_range = ColorRange::Full;

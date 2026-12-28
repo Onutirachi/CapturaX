@@ -46,6 +46,8 @@ export struct RecordQuality {
     device: bool,
     modes: [MenuItem],
     preview-lock: bool,
+    // The live uses the device: Color standard is locked, as it would change the live too.
+    live-lock: bool,
     resolutions: [MenuItem],
     rates: [MenuItem],
     codecs: [MenuItem],
@@ -158,12 +160,15 @@ export global Record {
     in-out property <RecordQuality> quality;
     in-out property <int> quality-mode;
     in-out property <int> quality-range;
+    // 0 Auto, 1 BT.601, 2 BT.709: the device's one color standard (compatibility FR-013).
+    in-out property <int> quality-standard;
     in-out property <int> quality-resolution;
     in-out property <int> quality-fps;
     in-out property <int> quality-codec;
     in-out property <bool> quality-auto: true;
     callback quality-mode-picked(int);
     callback quality-range-picked(int);
+    callback quality-standard-picked(int);
     callback quality-resolution-picked(int);
     callback quality-fps-picked(int);
     callback quality-codec-picked(int);
@@ -471,6 +476,8 @@ export component RecordPanel inherits PanelShell {
         property <string> recording-tip: Record.recording ? @tr("Locked while recording") : "";
         property <string> device-tip: Record.recording ? @tr("Locked while recording")
             : self.q.preview-lock ? @tr("In use by the preview") : "";
+        property <string> standard-tip: self.device-tip != "" ? self.device-tip
+            : self.q.live-lock ? @tr("In use by the live") : "";
         property <length> select-width: min(200px, self.width / 2);
 
         Flickable {
@@ -516,6 +523,26 @@ export component RecordPanel inherits PanelShell {
                             current <=> Record.quality-range;
                             enabled: quality-area.device-tip == "";
                             selected(index) => { Record.quality-range-picked(index); }
+                        }
+                    }
+                }
+
+                if quality-area.q.device: QualityRow {
+                    text: @tr("Color standard");
+
+                    if quality-area.standard-tip != "": VerticalLayout {
+                        alignment: center;
+                        LockMark { text: quality-area.standard-tip; }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Segmented {
+                            label: @tr("Color standard");
+                            options: [@tr("Auto"), @tr("BT.601"), @tr("BT.709")];
+                            current <=> Record.quality-standard;
+                            enabled: quality-area.standard-tip == "";
+                            selected(index) => { Record.quality-standard-picked(index); }
                         }
                     }
                 }

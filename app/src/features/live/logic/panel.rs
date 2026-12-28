@@ -537,8 +537,8 @@ impl Panel {
                     save_live(&mut outs, settings, |l| l.bitrate = Some(mbps));
                 }
             }
-            // The Record panel's only: the Stream panel has no Mode, Color range or Codec.
-            QualityUi::Mode(_) | QualityUi::Range(_) | QualityUi::Codec(_) => {
+            // The Record panel's only: the Stream panel has no Mode, color choices or Codec.
+            QualityUi::Mode(_) | QualityUi::Range(_) | QualityUi::Standard(_) | QualityUi::Codec(_) => {
                 self.quality = Some(rows);
                 return Vec::new();
             }

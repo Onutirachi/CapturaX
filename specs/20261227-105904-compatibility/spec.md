@@ -313,7 +313,9 @@ KDE and in the other desktops the plan can run there.
   the device has another mode (maintainer, 2026-12-28).
 - **FR-013**: Beside **Color range**, a **Color standard** setting MUST offer **Auto** (default: today's
   rule), **BT.601** and **BT.709**, saved per device, applied at once to the preview, screenshots,
-  recordings and lives, and locked wherever Color range is.
+  recordings and lives, and locked wherever Color range is. Its row in the Record panel MUST also be locked while a
+  live uses the device, with "In use by the live": the value is the device's, so a change there would change the live too
+  (maintainer, 2026-12-28).
 - **FR-014**: Color range's **Auto** MUST change only on repeated evidence, and MUST judge again when
   the mode or the signal changes.
 - **FR-015**: Color and size conversions done by the processor MUST use more than one core, without

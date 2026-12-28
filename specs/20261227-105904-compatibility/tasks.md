@@ -163,7 +163,7 @@ Never stage `scratch/`.
 - [x] T029 [US2] `set_input_color(matrix, range)` in `crates/record/src/pipeline.rs`, sent by
   `app/src/features/device_source/` to a running recording and live; color bar tests with each standard in a file and a
   live stream
-- [ ] T030 [US2] **Color standard**, as chosen in T003: `app/ui/components/toolbar.slint`,
+- [x] T030 [US2] **Color standard**, as chosen in T003: `app/ui/components/toolbar.slint`,
   `app/ui/components/record-panel.slint`, `app/src/features/preview/{logic,ui}.rs`, `app/src/features/recording/logic/panel.rs` and
   `app/src/panels/source.rs`. **Auto**, **BT.601**, **BT.709**; one value shown in both places, independent of the range, saved,
   applied at once, locked wherever Color range is

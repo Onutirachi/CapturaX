@@ -2,7 +2,7 @@
 //! per device, shared by its consumers (the preview, the recording, the live: direct link FR-008,
 //! research R12). A session closes when its last consumer leaves; while the recording or the live
 //! holds a device the preview released, the session keeps running without presenting. A session that lost its device is opened again, with the
-//! same mode, range and taps, when the device monitor lists the device again (FR-013a), or when a
+//! same mode, colors and taps, when the device monitor lists the device again (FR-013a), or when a
 //! try finds it still lost (reliability FR-007): whoever asks, one opening at a time.
 //!
 //! The core is generic over [`Backend`], so it is tested without GStreamer; the app's backend
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use capture::{ColorChoice, Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
+use capture::{ColorChoice, Device, Matrix, Mode, PixelFormat, Range, SessionEvent};
 
 /// Who holds a device's session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -30,10 +30,10 @@ pub trait Backend {
     /// A tap's buffer callback, kept to tap a reopened session again.
     type OnBuffer: Clone;
     /// Opens `device`; the session's frames and events carry `number`.
-    fn open(&mut self, device: &Device, mode: &Mode, range: RangeChoice, number: u64) -> Self::Session;
+    fn open(&mut self, device: &Device, mode: &Mode, color: ColorChoice, number: u64) -> Self::Session;
     fn close(&mut self, session: Self::Session);
     fn set_presenting(&mut self, session: &Self::Session, presenting: bool);
-    fn set_range(&mut self, session: &Self::Session, range: RangeChoice);
+    fn set_color(&mut self, session: &Self::Session, color: ColorChoice);
     fn tap(&mut self, session: &Self::Session, depth: u32, on_buffer: Self::OnBuffer) -> Self::Tap;
     /// The buffers a tap's queue dropped.
     fn dropped(&self, tap: &Self::Tap) -> u64;
@@ -77,7 +77,7 @@ struct Entry<B: Backend> {
     /// The device as last listed, to open it again.
     device: Device,
     mode: Mode,
-    range: RangeChoice,
+    color: ColorChoice,
     number: u64,
     session: Option<B::Session>,
     consumers: BTreeSet<Consumer>,
@@ -137,9 +137,9 @@ impl<B: Backend> Hub<B> {
     }
 
     /// Adds `consumer` to the device's session, opening one if the device has none. Mode and
-    /// range are the same for every consumer (FR-024 locks them); a different one asked for an
+    /// color are the same for every consumer (FR-024 locks them); a different one asked for an
     /// open session is logged and the session's are kept.
-    pub fn acquire(&mut self, device: &Device, mode: &Mode, range: RangeChoice, consumer: Consumer) -> Acquired {
+    pub fn acquire(&mut self, device: &Device, mode: &Mode, color: ColorChoice, consumer: Consumer) -> Acquired {
         if let Some(entry) = self.open.get_mut(&device.id).filter(|e| e.lost) {
             // A dead session is not joined: it opens again with this consumer.
             entry.consumers.insert(consumer);
@@ -149,13 +149,13 @@ impl<B: Backend> Hub<B> {
             }
         }
         if let Some(entry) = self.open.get_mut(&device.id) {
-            if entry.mode != *mode || entry.range != range {
+            if entry.mode != *mode || entry.color != color {
                 log::warn!(
-                    "sources: {consumer:?} asked {} for {} {range:?}, open in {} {:?}: kept",
+                    "sources: {consumer:?} asked {} for {} {color:?}, open in {} {:?}: kept",
                     device.id,
                     mode.text(),
                     entry.mode.text(),
-                    entry.range
+                    entry.color
                 );
             }
             let before = entry.presenting();
@@ -174,7 +174,7 @@ impl<B: Backend> Hub<B> {
             };
         }
         let number = self.next_number();
-        let session = self.backend.open(device, mode, range, number);
+        let session = self.backend.open(device, mode, color, number);
         if consumer != Consumer::Preview {
             self.backend.set_presenting(&session, false);
         }
@@ -183,7 +183,7 @@ impl<B: Backend> Hub<B> {
             Entry {
                 device: device.clone(),
                 mode: mode.clone(),
-                range,
+                color,
                 number,
                 session: Some(session),
                 consumers: BTreeSet::from([consumer]),
@@ -298,12 +298,12 @@ impl<B: Backend> Hub<B> {
         log::info!("sources: session {} of {device} viewed {viewed}", entry.number);
     }
 
-    /// Changes the color range of the device's session (FR-010), kept for a reopen.
-    pub fn set_range(&mut self, device: &str, range: RangeChoice) {
+    /// Changes the color choice of the device's session (FR-010), kept for a reopen.
+    pub fn set_color(&mut self, device: &str, color: ColorChoice) {
         if let Some(entry) = self.open.get_mut(device) {
-            entry.range = range;
+            entry.color = color;
             if let Some(session) = &entry.session {
-                self.backend.set_range(session, range);
+                self.backend.set_color(session, color);
             }
         }
     }
@@ -313,9 +313,9 @@ impl<B: Backend> Hub<B> {
         self.open.get(device).map(|e| e.number)
     }
 
-    /// The mode and range the device's open session runs in: a consumer joining asks for them.
-    pub fn opened_in(&self, device: &str) -> Option<(Mode, RangeChoice)> {
-        self.open.get(device).map(|e| (e.mode.clone(), e.range))
+    /// The mode and color choice the device's open session runs in: a consumer joining asks for them.
+    pub fn opened_in(&self, device: &str) -> Option<(Mode, ColorChoice)> {
+        self.open.get(device).map(|e| (e.mode.clone(), e.color))
     }
 
     /// Whether `consumer` holds the device.
@@ -392,7 +392,7 @@ impl<B: Backend> Hub<B> {
     }
 
     /// The device monitor listed `device`: a session that lost it opens again, with a new
-    /// number, the same mode and range, its taps and its presenting state (FR-013a). Returns the
+    /// number, the same mode and color choice, its taps and its presenting state (FR-013a). Returns the
     /// new number.
     pub fn added(&mut self, device: &Device) -> Option<u64> {
         if !self.is_lost(&device.id) {
@@ -401,7 +401,7 @@ impl<B: Backend> Hub<B> {
         self.reopen(&device.id, device)
     }
 
-    /// Opens the entry of `id` again as `device`: a new number, the same mode and range, its
+    /// Opens the entry of `id` again as `device`: a new number, the same mode and color choice, its
     /// taps and its presenting state (FR-013a).
     fn reopen(&mut self, id: &str, device: &Device) -> Option<u64> {
         let number = self.next_number();
@@ -414,7 +414,7 @@ impl<B: Backend> Hub<B> {
         if let Some(session) = entry.session.take() {
             self.backend.close(session);
         }
-        let session = self.backend.open(device, &entry.mode, entry.range, number);
+        let session = self.backend.open(device, &entry.mode, entry.color, number);
         if !entry.presenting() {
             self.backend.set_presenting(&session, false);
         }
@@ -462,27 +462,18 @@ pub struct Sessions {
     pub on_event: Arc<dyn Fn(u64, SessionEvent) + Send + Sync>,
 }
 
-/// The color choice of a device with no standard chosen: the setting reaches the sessions with
-/// its control (compatibility T030).
-fn range_only(range: RangeChoice) -> ColorChoice {
-    ColorChoice {
-        range,
-        ..ColorChoice::default()
-    }
-}
-
 impl Backend for Sessions {
     type Session = capture::Session;
     type Tap = capture::Tap;
     type OnBuffer = OnBuffer;
 
-    fn open(&mut self, device: &Device, mode: &Mode, range: RangeChoice, number: u64) -> capture::Session {
+    fn open(&mut self, device: &Device, mode: &Mode, color: ColorChoice, number: u64) -> capture::Session {
         let on_frame = Arc::clone(&self.on_frame);
         let on_event = Arc::clone(&self.on_event);
         capture::Session::open(
             device,
             mode,
-            range_only(range),
+            color,
             number,
             (self.context)(),
             move |frame| on_frame(frame),
@@ -498,8 +489,8 @@ impl Backend for Sessions {
         session.set_presenting(presenting);
     }
 
-    fn set_range(&mut self, session: &capture::Session, range: RangeChoice) {
-        session.set_color(range_only(range));
+    fn set_color(&mut self, session: &capture::Session, color: ColorChoice) {
+        session.set_color(color);
     }
 
     fn tap(&mut self, session: &capture::Session, depth: u32, on_buffer: OnBuffer) -> capture::Tap {
@@ -514,19 +505,31 @@ impl Backend for Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use capture::{RangeChoice, StandardChoice};
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    const AUTO: ColorChoice = chosen(RangeChoice::Auto);
+    const FULL: ColorChoice = chosen(RangeChoice::Full);
+    const LIMITED: ColorChoice = chosen(RangeChoice::Limited);
+
+    const fn chosen(range: RangeChoice) -> ColorChoice {
+        ColorChoice {
+            range,
+            standard: StandardChoice::Auto,
+        }
+    }
 
     #[derive(Debug, Clone, PartialEq)]
     enum Call {
         Open {
             device: String,
             number: u64,
-            range: RangeChoice,
+            color: ColorChoice,
         },
         Close(u64),
         Presenting(u64, bool),
-        Range(u64, RangeChoice),
+        Color(u64, ColorChoice),
         Tap(u64, u32, u8),
         Untap(u64, u8),
     }
@@ -555,11 +558,11 @@ mod tests {
         type Tap = FakeTap;
         type OnBuffer = u8;
 
-        fn open(&mut self, device: &Device, _mode: &Mode, range: RangeChoice, number: u64) -> u64 {
+        fn open(&mut self, device: &Device, _mode: &Mode, color: ColorChoice, number: u64) -> u64 {
             self.log.borrow_mut().push(Call::Open {
                 device: device.id.clone(),
                 number,
-                range,
+                color,
             });
             number
         }
@@ -569,8 +572,8 @@ mod tests {
         fn set_presenting(&mut self, session: &u64, presenting: bool) {
             self.log.borrow_mut().push(Call::Presenting(*session, presenting));
         }
-        fn set_range(&mut self, session: &u64, range: RangeChoice) {
-            self.log.borrow_mut().push(Call::Range(*session, range));
+        fn set_color(&mut self, session: &u64, color: ColorChoice) {
+            self.log.borrow_mut().push(Call::Color(*session, color));
         }
         fn tap(&mut self, session: &u64, depth: u32, on_buffer: u8) -> FakeTap {
             self.log.borrow_mut().push(Call::Tap(*session, depth, on_buffer));
@@ -614,35 +617,35 @@ mod tests {
     #[test]
     fn the_preview_alone_opens_and_closes_as_before() {
         let (mut hub, log) = hub();
-        let got = hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        let got = hub.acquire(&card(), &mode(), AUTO, Preview);
         assert_eq!(got, Acquired::Opened { number: 1 });
         assert_eq!(
             take(&log),
             [Call::Open {
                 device: "card".into(),
                 number: 1,
-                range: RangeChoice::Auto
+                color: AUTO
             }]
         );
         hub.release("card", Preview);
         assert_eq!(take(&log), [Call::Close(1)]);
         assert_eq!(hub.number("card"), None);
         // A new open gets a new number.
-        assert_eq!(hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview).number(), 2);
+        assert_eq!(hub.acquire(&card(), &mode(), AUTO, Preview).number(), 2);
     }
 
     #[test]
     fn the_recording_keeps_the_session_the_preview_leaves() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
-        let got = hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Preview);
+        let got = hub.acquire(&card(), &mode(), AUTO, Recording);
         assert!(matches!(got, Acquired::Joined { number: 1, .. }));
         take(&log);
         hub.release("card", Preview);
         assert_eq!(take(&log), [Call::Presenting(1, false)]);
         assert!(hub.holds("card", Recording));
         // The preview comes back to the running session.
-        let got = hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        let got = hub.acquire(&card(), &mode(), AUTO, Preview);
         assert!(matches!(got, Acquired::Joined { number: 1, .. }));
         assert_eq!(take(&log), [Call::Presenting(1, true)]);
         hub.release("card", Recording);
@@ -654,14 +657,14 @@ mod tests {
     #[test]
     fn a_session_opened_for_the_recording_does_not_present() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Full, Recording);
+        hub.acquire(&card(), &mode(), FULL, Recording);
         assert_eq!(
             take(&log),
             [
                 Call::Open {
                     device: "card".into(),
                     number: 1,
-                    range: RangeChoice::Full
+                    color: FULL
                 },
                 Call::Presenting(1, false)
             ]
@@ -673,7 +676,7 @@ mod tests {
     #[test]
     fn a_viewed_recording_session_presents_until_the_view_ends() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         take(&log);
         hub.set_viewed("card", true);
         assert_eq!(take(&log), [Call::Presenting(1, true)]);
@@ -687,7 +690,7 @@ mod tests {
         assert_eq!(hub.added(&card()), Some(2));
         assert!(!take(&log).contains(&Call::Presenting(2, false)));
         // The preview joining and leaving leaves it presenting while viewed.
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        hub.acquire(&card(), &mode(), AUTO, Preview);
         hub.release("card", Preview);
         assert!(take(&log).is_empty());
         hub.set_viewed("card", false);
@@ -700,7 +703,7 @@ mod tests {
     #[test]
     fn playing_needs_the_format_and_the_range_and_ends_with_an_error() {
         let (mut hub, _log) = hub();
-        let number = hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording).number();
+        let number = hub.acquire(&card(), &mode(), AUTO, Recording).number();
         assert!(hub.playing("card").is_none());
         let playing = SessionEvent::Playing {
             format: PixelFormat::Nv12,
@@ -730,7 +733,7 @@ mod tests {
     #[test]
     fn a_changed_matrix_is_what_a_joining_consumer_sees() {
         let (mut hub, _log) = hub();
-        let number = hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview).number();
+        let number = hub.acquire(&card(), &mode(), AUTO, Preview).number();
         hub.event(
             number,
             &SessionEvent::Playing {
@@ -739,7 +742,7 @@ mod tests {
             },
         );
         hub.event(number, &SessionEvent::Matrix(Matrix::Bt601));
-        let Acquired::Joined { seen, .. } = hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording) else {
+        let Acquired::Joined { seen, .. } = hub.acquire(&card(), &mode(), AUTO, Recording) else {
             panic!("the open session is joined");
         };
         assert_eq!(seen.playing, Some((PixelFormat::Nv12, Matrix::Bt601)));
@@ -748,7 +751,7 @@ mod tests {
     #[test]
     fn a_joining_consumer_gets_what_the_session_reported() {
         let (mut hub, _log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         let playing = SessionEvent::Playing {
             format: PixelFormat::Nv12,
             matrix: Matrix::Bt709,
@@ -757,7 +760,7 @@ mod tests {
         hub.event(1, &SessionEvent::Range(Range::Limited));
         hub.event(1, &SessionEvent::FirstFrame);
         assert_eq!(hub.event(7, &SessionEvent::FirstFrame), None);
-        let got = hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        let got = hub.acquire(&card(), &mode(), AUTO, Preview);
         assert_eq!(
             got,
             Acquired::Joined {
@@ -774,15 +777,15 @@ mod tests {
     #[test]
     fn releasing_removes_the_consumers_tap_and_closing_drops_taps_first() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        hub.acquire(&card(), &mode(), AUTO, Preview);
         assert!(!hub.tap("card", Recording, 9), "not held by the recording");
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         assert!(hub.tap("card", Recording, 9));
         assert_eq!(hub.tap_dropped("card", Recording), 3);
         take(&log);
         hub.release("card", Recording);
         assert_eq!(take(&log), [Call::Untap(1, 9)]);
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         hub.tap("card", Recording, 9);
         take(&log);
         hub.close_all();
@@ -792,11 +795,11 @@ mod tests {
     #[test]
     fn a_lost_session_reopens_with_its_mode_range_and_taps() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Preview);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         hub.tap("card", Recording, 9);
-        hub.set_range("card", RangeChoice::Limited);
-        assert_eq!(hub.opened_in("card"), Some((mode(), RangeChoice::Limited)));
+        hub.set_color("card", LIMITED);
+        assert_eq!(hub.opened_in("card"), Some((mode(), LIMITED)));
         assert_eq!(hub.opened_in("other"), None);
         hub.event(1, &SessionEvent::FirstFrame);
         // Not lost: nothing to do.
@@ -817,7 +820,7 @@ mod tests {
                 Call::Open {
                     device: "card".into(),
                     number: 2,
-                    range: RangeChoice::Limited
+                    color: LIMITED
                 },
                 Call::Presenting(2, false),
                 Call::Tap(2, 6, 9),
@@ -828,7 +831,7 @@ mod tests {
         // What the old session reported is forgotten; its late events are not the device's.
         assert_eq!(hub.event(1, &SessionEvent::FirstFrame), None);
         assert!(matches!(
-            hub.acquire(&card(), &mode(), RangeChoice::Limited, Preview),
+            hub.acquire(&card(), &mode(), LIMITED, Preview),
             Acquired::Joined { number: 2, seen } if seen == Seen::default()
         ));
         assert_eq!(hub.added(&card()), None);
@@ -837,7 +840,7 @@ mod tests {
     #[test]
     fn a_session_lost_to_no_signal_reopens_for_the_recording() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         hub.tap("card", Recording, 9);
         hub.event(1, &SessionEvent::FirstFrame);
         // Another error waits for the device to be listed again.
@@ -862,7 +865,7 @@ mod tests {
                 Call::Open {
                     device: "card".into(),
                     number: 2,
-                    range: RangeChoice::Auto
+                    color: AUTO
                 },
                 Call::Presenting(2, false),
                 Call::Tap(2, 6, 9),
@@ -881,8 +884,8 @@ mod tests {
     #[test]
     fn the_preview_reopens_a_lost_session_instead_of_joining_it() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Preview);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         hub.event(1, &SessionEvent::FirstFrame);
         hub.event(
             1,
@@ -892,7 +895,7 @@ mod tests {
         take(&log);
         // The preview opens it again: a new session that presents.
         assert_eq!(
-            hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview),
+            hub.acquire(&card(), &mode(), AUTO, Preview),
             Acquired::Opened { number: 2 }
         );
         assert_eq!(
@@ -902,7 +905,7 @@ mod tests {
                 Call::Open {
                     device: "card".into(),
                     number: 2,
-                    range: RangeChoice::Auto
+                    color: AUTO
                 },
             ]
         );
@@ -917,8 +920,8 @@ mod tests {
     #[test]
     fn a_try_reopens_a_device_still_lost_with_all_its_taps() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Live);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Live);
         hub.tap("card", Recording, 1);
         hub.tap("card", Live, 2);
         assert!(!hub.is_lost("card"));
@@ -937,7 +940,7 @@ mod tests {
                 Call::Open {
                     device: "card".into(),
                     number: 2,
-                    range: RangeChoice::Auto
+                    color: AUTO
                 },
                 Call::Presenting(2, false),
                 Call::Tap(2, 6, 1),
@@ -954,13 +957,13 @@ mod tests {
     #[test]
     fn a_try_does_nothing_after_the_preview_reopened_the_device() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Preview);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         hub.tap("card", Recording, 9);
         failed(&mut hub, 1, capture::DeviceError::Failed("x".into()));
         hub.release("card", Preview);
         assert_eq!(
-            hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview),
+            hub.acquire(&card(), &mode(), AUTO, Preview),
             Acquired::Opened { number: 2 }
         );
         assert!(take(&log).contains(&Call::Tap(2, 6, 9)));
@@ -971,7 +974,7 @@ mod tests {
     #[test]
     fn a_try_leaves_a_device_lost_to_no_signal_to_its_own_retry() {
         let (mut hub, _log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
         failed(&mut hub, 1, capture::DeviceError::NoSignal);
         assert!(hub.is_lost("card"));
         assert_eq!(hub.reopen_lost("card"), None);
@@ -1003,7 +1006,7 @@ mod tests {
                 steps.push((step, consumer));
                 match step {
                     0 | 1 => {
-                        hub.acquire(&card(), &mode(), RangeChoice::Auto, consumer);
+                        hub.acquire(&card(), &mode(), AUTO, consumer);
                     }
                     2 => hub.release("card", consumer),
                     3 => {
@@ -1028,7 +1031,7 @@ mod tests {
                     _ => {
                         // One try: the preview first when it waits, then the hub.
                         if was_lost && consumer == Preview {
-                            hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+                            hub.acquire(&card(), &mode(), AUTO, Preview);
                         }
                         tries += u32::from(hub.reopen_lost("card").is_some());
                     }
@@ -1046,7 +1049,7 @@ mod tests {
                             let at = taps.iter().position(|t| *t == (number, tag)).unwrap();
                             taps.remove(at);
                         }
-                        Call::Presenting(..) | Call::Range(..) => {}
+                        Call::Presenting(..) | Call::Color(..) => {}
                     }
                     assert!(sessions.len() <= 1, "two sessions open: {steps:?}");
                 }
@@ -1073,15 +1076,15 @@ mod tests {
     #[test]
     fn the_preview_the_recording_and_the_live_share_one_session_with_two_taps() {
         let (mut hub, log) = hub();
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview);
+        hub.acquire(&card(), &mode(), AUTO, Preview);
         // The live joins in the preview's mode; another one asked is kept as it is.
         let other = Mode { fps: (30, 1), ..mode() };
         assert!(matches!(
-            hub.acquire(&card(), &other, RangeChoice::Full, Live),
+            hub.acquire(&card(), &other, FULL, Live),
             Acquired::Joined { number: 1, .. }
         ));
         assert!(matches!(
-            hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording),
+            hub.acquire(&card(), &mode(), AUTO, Recording),
             Acquired::Joined { number: 1, .. }
         ));
         take(&log);
@@ -1114,13 +1117,13 @@ mod tests {
     fn the_live_alone_is_known_and_its_tap_goes_without_the_device() {
         let (mut hub, _log) = hub();
         assert!(!hub.alone("card", Consumer::Live));
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Consumer::Live);
+        hub.acquire(&card(), &mode(), AUTO, Consumer::Live);
         assert!(hub.alone("card", Consumer::Live));
         assert!(hub.tap("card", Consumer::Live, 1));
         hub.untap("card", Consumer::Live);
         assert!(hub.holds("card", Consumer::Live));
         assert_eq!(hub.tap_dropped("card", Consumer::Live), 0);
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Consumer::Preview);
+        hub.acquire(&card(), &mode(), AUTO, Consumer::Preview);
         assert!(!hub.alone("card", Consumer::Live));
         hub.release("card", Consumer::Live);
         assert!(!hub.alone("card", Consumer::Live));
@@ -1131,7 +1134,7 @@ mod tests {
     fn a_session_opened_for_the_live_does_not_present() {
         let (mut hub, log) = hub();
         assert_eq!(
-            hub.acquire(&card(), &mode(), RangeChoice::Limited, Live),
+            hub.acquire(&card(), &mode(), LIMITED, Live),
             Acquired::Opened { number: 1 }
         );
         assert_eq!(
@@ -1140,13 +1143,13 @@ mod tests {
                 Call::Open {
                     device: "card".into(),
                     number: 1,
-                    range: RangeChoice::Limited
+                    color: LIMITED
                 },
                 Call::Presenting(1, false)
             ]
         );
         // The preview joins and leaves: the live keeps it, presenting only meanwhile.
-        hub.acquire(&card(), &mode(), RangeChoice::Limited, Preview);
+        hub.acquire(&card(), &mode(), LIMITED, Preview);
         hub.release("card", Preview);
         assert_eq!(take(&log), [Call::Presenting(1, true), Call::Presenting(1, false)]);
         hub.release("card", Live);
@@ -1157,8 +1160,8 @@ mod tests {
     fn other_devices_are_independent() {
         let (mut hub, log) = hub();
         let webcam = Device::described("webcam", "HD Pro Webcam C920", vec![mode()]);
-        hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording);
-        hub.acquire(&webcam, &webcam.modes[0], RangeChoice::Auto, Preview);
+        hub.acquire(&card(), &mode(), AUTO, Recording);
+        hub.acquire(&webcam, &webcam.modes[0], AUTO, Preview);
         assert_eq!(hub.number("card"), Some(1));
         assert_eq!(hub.number("webcam"), Some(2));
         take(&log);

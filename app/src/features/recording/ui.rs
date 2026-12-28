@@ -58,13 +58,16 @@ pub fn bind(app: &AppWindow, proxy: &Proxy, settings: &Settings) {
     });
     let on = send.clone();
     record.on_view_changed(move || on(tabs::msg(TabsUi::ViewChanged)));
-    // Quality's callbacks only the Record panel has: Mode, Color range and Codec.
+    // Quality's callbacks only the Record panel has: Mode, Color range, Color standard and
+    // Codec.
     let index = |i: i32| usize::try_from(i).ok();
     let quality = |ui: QualityUi| Msg::from(Event::Quality(ui));
     let on = send.clone();
     record.on_quality_mode_picked(move |i| index(i).into_iter().for_each(|i| on(quality(QualityUi::Mode(i)))));
     let on = send.clone();
     record.on_quality_range_picked(move |i| index(i).into_iter().for_each(|i| on(quality(QualityUi::Range(i)))));
+    let on = send.clone();
+    record.on_quality_standard_picked(move |i| index(i).into_iter().for_each(|i| on(quality(QualityUi::Standard(i)))));
     let on = send.clone();
     record.on_quality_codec_picked(move |i| index(i).into_iter().for_each(|i| on(quality(QualityUi::Codec(i)))));
     crate::panels::ui::bind_shared!(

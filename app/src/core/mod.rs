@@ -290,12 +290,12 @@ pub enum Note {
         hand_back: bool,
     },
     /// The recording or the live asks for this device (recording, live): the device source holds
-    /// it, opened in `mode` and `range` when the hub has no session for it.
+    /// it, opened in `mode` and `color` when the hub has no session for it.
     HoldDevice {
         consumer: crate::services::screens::Consumer,
         device: Box<capture::Device>,
         mode: capture::Mode,
-        range: capture::RangeChoice,
+        color: capture::ColorChoice,
     },
     /// A portal cast is about to be held for the panel's consumer (recording, live): the panel's
     /// tab lends its stream, when it holds one, through the cast service.

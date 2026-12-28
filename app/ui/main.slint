@@ -103,10 +103,12 @@ export component AppWindow inherits Window {
     in property <[MenuItem]> modes;
     in-out property <int> mode: -1;
     callback mode-picked(int);
-    in-out property <int> color-range;
+    in property <int> color-range;
     in property <bool> range-full;
     in property <bool> range-known;
     callback color-range-changed(int);
+    in property <int> color-standard;
+    callback color-standard-changed(int);
     // The Audio dropdown (preview audio FR-008, FR-009), set by Rust: its menu, the row the
     // keyboard starts on, the value and the No audio icon.
     in property <[MenuItem]> audio-items;
@@ -467,10 +469,12 @@ export component AppWindow inherits Window {
                 modes: root.modes;
                 mode <=> root.mode;
                 mode-picked(index) => { root.mode-picked(index); }
-                color-range <=> root.color-range;
+                color-range: root.color-range;
                 range-full: root.range-full;
                 range-known: root.range-known;
                 color-range-changed(index) => { root.color-range-changed(index); }
+                color-standard: root.color-standard;
+                color-standard-changed(index) => { root.color-standard-changed(index); }
                 audio-items: root.audio-items;
                 audio-current <=> root.audio-current;
                 audio-value: root.audio-value;

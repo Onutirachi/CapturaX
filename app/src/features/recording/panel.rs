@@ -103,7 +103,8 @@ pub fn resolve_app(text: &str, target: AppTarget, shared: &Shared<'_>) -> Event 
 pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
     let PanelRows::Record {
         modes,
-        range,
+        color,
+        streamed,
         codecs,
         codec,
         gb_per_hour,
@@ -132,6 +133,7 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
         QualitySource::Device { preview, .. } => {
             quality.preview = *preview;
             quality.preview_lock = *preview;
+            quality.live_lock = *streamed;
             quality.device = true;
             quality.modes = model(
                 modes
@@ -141,7 +143,8 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
             );
             let current = modes.iter().position(|i| i.current).map_or(-1, index);
             record.set_quality_mode(current);
-            record.set_quality_range(match range {
+            record.set_quality_standard(crate::features::preview::ui::standard_index(color.standard));
+            record.set_quality_range(match color.range {
                 capture::RangeChoice::Auto => 0,
                 capture::RangeChoice::Full => 1,
                 capture::RangeChoice::Limited => 2,

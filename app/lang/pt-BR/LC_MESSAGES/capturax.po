@@ -146,6 +146,15 @@ msgstr "Mostrar preview"
 msgid "Color range"
 msgstr "Faixa de cor"
 
+msgid "Color standard"
+msgstr "Padrão de cor"
+
+msgid "BT.601"
+msgstr "BT.601"
+
+msgid "BT.709"
+msgstr "BT.709"
+
 msgid "Auto"
 msgstr "Auto"
 

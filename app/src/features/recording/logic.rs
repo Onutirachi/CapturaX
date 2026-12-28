@@ -1199,6 +1199,12 @@ pub enum Edit {
         name: String,
         range: settings::ColorRange,
     },
+    /// A device's color standard, the preview's too (compatibility FR-013).
+    Standard {
+        id: String,
+        name: String,
+        standard: capture::StandardChoice,
+    },
 }
 
 impl Apply for Edit {
@@ -1208,6 +1214,10 @@ impl Apply for Edit {
             Self::Recording(recording) => settings.recording = (**recording).clone(),
             Self::RecordMode { id, name, mode } => settings.touch_device(id, name).record_mode = mode.clone(),
             Self::RecordRange { id, name, range } => settings.touch_device(id, name).record_range = *range,
+            Self::Standard { id, name, standard } => {
+                settings.touch_device(id, name).color_standard =
+                    crate::features::preview::logic::color_standard(*standard);
+            }
         }
     }
 }

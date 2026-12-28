@@ -48,6 +48,9 @@ export component Select inherits Rectangle {
     // Not empty: the select is locked, and this is why ("In use by the recording"), its tooltip in
     // both looks.
     in property <string> locked-tip;
+    // The menu has a choice per group: a pick is only reported, and `current` stays what its owner
+    // binds it to.
+    in property <bool> grouped;
     out property <bool> has-focus: focus.has-focus;
     callback selected(int);
 
@@ -82,8 +85,10 @@ export component Select inherits Rectangle {
     property <int> picks: Menus.picked-owner == self.id ? Menus.picks : 0;
     changed picks => {
         if (self.picks != 0) {
-            self.current = Menus.picked-index - self.offset;
-            self.selected(self.current);
+            if (!self.grouped) {
+                self.current = Menus.picked-index - self.offset;
+            }
+            self.selected(Menus.picked-index - self.offset);
             // A pick with the pointer shows the new value in the tooltip for a moment.
             if (self.icon-look && !Input.keyboard) {
                 self.just-picked = true;

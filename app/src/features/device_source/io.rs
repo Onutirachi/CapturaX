@@ -2,7 +2,7 @@
 //! release are the logic's commands, the hold answered with what the hub has of the session; the
 //! held device taps into a pipeline just built, from the pipelines service.
 
-use capture::{Device, Mode, RangeChoice};
+use capture::{ColorChoice, Device, Mode};
 
 use super::logic::{Command, Event, Playing};
 use crate::core::Facts;
@@ -20,8 +20,8 @@ impl Io {
                 consumer,
                 device,
                 mode,
-                range,
-            } => return vec![hold(shared.sources, &device, &mode, range, consumer)],
+                color,
+            } => return vec![hold(shared.sources, &device, &mode, color, consumer)],
             Command::RetrySignal(device) => {
                 shared.sources.retry_signal(&device);
             }
@@ -55,18 +55,18 @@ fn hub_consumer(consumer: Consumer) -> sources::Consumer {
     }
 }
 
-/// Holds `device` for `consumer` (opened in `mode` and `range` when the hub has no session for
+/// Holds `device` for `consumer` (opened in `mode` and `color` when the hub has no session for
 /// it). The answer has its session's video when it already plays, and whether that session is lost.
 pub fn hold<B: Backend>(
     hub: &mut Hub<B>,
     device: &Device,
     mode: &Mode,
-    range: RangeChoice,
+    color: ColorChoice,
     consumer: Consumer,
 ) -> Event {
     let holder = hub_consumer(consumer);
     if !hub.holds(&device.id, holder) {
-        hub.acquire(device, mode, range, holder);
+        hub.acquire(device, mode, color, holder);
     }
     Event::Held {
         consumer,

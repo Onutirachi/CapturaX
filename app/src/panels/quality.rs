@@ -121,11 +121,14 @@ impl QualityRows {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PanelRows {
     Record {
-        /// A device's Mode items as the toolbar's (the choice it records in marked) and its Color
-        /// range choice; empty and Auto for another source. The preview's device shows the
+        /// A device's Mode items as the toolbar's (the choice it records in marked) and its color
+        /// choices; empty and Auto for another source. The preview's device shows the
         /// preview's choices, locked (FR-024).
         modes: Vec<Item>,
-        range: capture::RangeChoice,
+        color: capture::ColorChoice,
+        /// The live holds the device: its color standard is locked, as a change would reach the live
+        /// (compatibility FR-013).
+        streamed: bool,
         /// Codec's items, one per format the encoder table holds (FR-025), and the chosen one.
         codecs: Vec<record::encoders::Encoder>,
         codec: usize,
@@ -139,11 +142,13 @@ pub enum PanelRows {
 }
 
 /// What either panel's Quality category asks (indexes into the rows last shown). Mode, Color
-/// range and Codec are the Record panel's only.
+/// range, Color standard and Codec are the Record panel's only.
 #[derive(Debug, Clone)]
 pub enum QualityUi {
     Mode(usize),
     Range(usize),
+    /// The device's color standard: 0 Auto, 1 BT.601, 2 BT.709.
+    Standard(usize),
     /// An item of Resolution: 0 the source's, then the heights below it.
     Resolution(usize),
     /// An item of FPS: 0 the source's, then the rates below it.
