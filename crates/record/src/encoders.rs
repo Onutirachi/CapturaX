@@ -617,8 +617,11 @@ fn encode_key_frame(
     }
     configure(&encoder, 4000, 30);
     let sink = gst_app::AppSink::builder().sync(false).build();
-    let chain = [&source, &filter, &convert, &encoder, sink.upcast_ref::<gst::Element>()];
-    pipeline.add_many(chain).map_err(|e| e.to_string())?;
+    let profile = high_profile(&encoder).map_err(|e| e.to_string())?;
+    let mut chain = vec![&source, &filter, &convert, &encoder];
+    chain.extend(&profile);
+    chain.push(sink.upcast_ref::<gst::Element>());
+    pipeline.add_many(&chain).map_err(|e| e.to_string())?;
     gst::Element::link_many(chain).map_err(|e| e.to_string())?;
 
     // The session opens as the encoder takes the format, which comes before the first frame.
@@ -685,6 +688,23 @@ pub fn configure(encoder: &gst::Element, bitrate_kbps: u32, fps: u32) {
         set_option(encoder, "spatial-aq", "true");
         set_option(encoder, "temporal-aq", "true");
     }
+}
+
+/// Asks an H.264 encoder that can for the High profile, as OBS and Sunshine do; it goes right after the encoder.
+/// Asked for nothing, `nvh264enc` takes the first profile by name, Constrained Baseline, and `amfh264enc`
+/// Main (compatibility research R13, REC-1). `openh264enc` only writes the name in the stream: left as it is.
+pub(crate) fn high_profile(encoder: &gst::Element) -> Result<Option<gst::Element>, gst::glib::BoolError> {
+    let high = gst::Caps::builder("video/x-h264").field("profile", "high").build();
+    let can = encoder
+        .static_pad("src")
+        .is_some_and(|pad| pad.pad_template_caps().can_intersect(&high));
+    if !can || family(encoder) == Some(Family::OpenH264) {
+        return Ok(None);
+    }
+    gst::ElementFactory::make("capsfilter")
+        .property("caps", &high)
+        .build()
+        .map(Some)
 }
 
 /// Each live encoder's low-delay switch (live research R3), set over [`configure`]'s settings.
@@ -1179,6 +1199,61 @@ mod tests {
             x264.property::<String>("option-string"),
             "vbv-maxrate=18000:vbv-bufsize=18000"
         );
+    }
+
+    /// The profile that comes out, as the pipelines link it: a recording's and a live's.
+    #[test]
+    fn h264_is_encoded_in_the_high_profile() {
+        if gst::init().is_err() {
+            return;
+        }
+        load_media_foundation();
+        for element in ["x264enc", "nvh264enc", "amfh264enc"] {
+            let (_, checked) = check(element, None, |_| None, Duration::from_secs(10));
+            if checked.is_err() {
+                continue;
+            }
+            for live in [false, true] {
+                let pipeline = gst::Pipeline::new();
+                let source = gst::parse::bin_from_description(
+                    "videotestsrc num-buffers=5 ! \
+                     capsfilter caps=video/x-raw,format=NV12,width=1280,height=720,framerate=30/1",
+                    true,
+                )
+                .unwrap();
+                let encoder = gst::ElementFactory::make(element).build().unwrap();
+                if live {
+                    configure_live(&encoder, 4000, 30);
+                } else {
+                    configure(&encoder, 4000, 30);
+                }
+                let profile = high_profile(&encoder).unwrap().expect("it has the profile");
+                let parse = gst::ElementFactory::make("h264parse").build().unwrap();
+                let sink = gst_app::AppSink::builder().sync(false).build();
+                let chain = [
+                    source.upcast_ref(),
+                    &encoder,
+                    &profile,
+                    &parse,
+                    sink.upcast_ref::<gst::Element>(),
+                ];
+                pipeline.add_many(chain).unwrap();
+                gst::Element::link_many(chain).unwrap();
+                pipeline.set_state(gst::State::Playing).unwrap();
+                let sample = sink.try_pull_sample(gst::ClockTime::from_seconds(10)).expect(element);
+                let _ = pipeline.set_state(gst::State::Null);
+                // `avcC`: version, then the stream's own profile; 100 is High.
+                let codec = sample.caps().unwrap().structure(0).unwrap();
+                let profile = codec.get::<gst::Buffer>("codec_data").map_or_else(
+                    |_| codec.get::<String>("profile").unwrap(),
+                    |data| data.map_readable().unwrap()[1].to_string(),
+                );
+                assert!(
+                    profile == "100" || profile == "high",
+                    "{element}, live {live}: {profile}"
+                );
+            }
+        }
     }
 
     #[test]

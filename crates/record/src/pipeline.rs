@@ -1287,7 +1287,9 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
             (source, None, None, chain)
         }
     };
-    chain.extend([encoder.clone(), parse.clone()]);
+    chain.push(encoder.clone());
+    chain.extend(encoders::high_profile(&encoder).map_err(other)?);
+    chain.push(parse.clone());
     pipeline.add(&video_source).map_err(other)?;
     pipeline.add_many(&chain).map_err(other)?;
     video_source.link(&chain[0]).map_err(other)?;
