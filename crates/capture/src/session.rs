@@ -254,6 +254,8 @@ pub struct Session {
     shared: Arc<Shared>,
 }
 
+/// The most threads the preview's conversion takes: all of them busy would delay it.
+const CONVERT_THREADS: u32 = 4;
 /// The formats the video thread uploads, as GStreamer names.
 const UPLOADED: [&str; 6] = ["NV12", "YUY2", "UYVY", "I420", "BGRx", "RGBA"];
 
@@ -547,12 +549,12 @@ fn build(source: &Source, shared: &Arc<Shared>) -> Result<gst::Pipeline, String>
                 .map_err(|e| format!("pipeline: {e}"))?;
             parser = Some(parse);
             // Passthrough when the decoder already gives an uploaded format.
-            chain.push(make("videoconvert")?);
+            chain.push(convert()?);
             UPLOADED.to_vec()
         }
         Format::Other(name) => {
             log::info!("session {}: {name} converted to NV12", shared.session);
-            chain.push(make("videoconvert")?);
+            chain.push(convert()?);
             vec!["NV12"]
         }
         raw => vec![raw.name()],
@@ -586,6 +588,14 @@ fn build(source: &Source, shared: &Arc<Shared>) -> Result<gst::Pipeline, String>
         });
     }
     Ok(pipeline)
+}
+
+/// The preview's `videoconvert`, on up to [`CONVERT_THREADS`] threads (compatibility FR-015).
+fn convert() -> Result<gst::Element, String> {
+    let convert = make("videoconvert")?;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    convert.set_property("n-threads", cores.min(CONVERT_THREADS));
+    Ok(convert)
 }
 
 /// Picks the JPEG decoder when `jpegparse` announces its caps (their `sampling`), and links it
@@ -1026,6 +1036,15 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+
+    /// Not GStreamer's one (compatibility FR-015).
+    #[test]
+    fn the_preview_s_conversion_uses_up_to_four_threads() {
+        gst::init().unwrap();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let threads = convert().unwrap().property::<u32>("n-threads");
+        assert_eq!(threads, cores.min(4));
+    }
 
     fn windows(code: ErrorCode, listed: bool, access: Access, used: bool) -> DeviceError {
         map_error(true, code, "Internal data stream error.", "", listed, access, || used)

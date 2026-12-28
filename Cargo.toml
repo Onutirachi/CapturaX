@@ -47,6 +47,10 @@ httparse = "1"
 socket2 = "0.6"
 getrandom = "0.3"
 
+# A frame split over threads in crates/record (spec 20261227-105904-compatibility, research R7):
+# already compiled through Slint's compiler.
+rayon = "1"
+
 # OS crates: only crates/platform may depend on these (constitution IV, research R2, R13)
 windows-sys = { version = "0.61", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
@@ -113,6 +117,11 @@ x11rb = "0.13"
 # `statvfs` for the recording folder's free space on Linux (spec 20261126-171330-recording,
 # research R20); already in the lock file
 libc = "0.2"
+
+# Every byte of a frame goes through its range table: not optimized, it is too slow for the tests in
+# real time and for a debug build of the app (compatibility FR-015).
+[profile.dev.package.capturax-record]
+opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"

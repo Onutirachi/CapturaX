@@ -3,6 +3,7 @@
 //! screens and windows. No OS calls: handles come in as integers, and anything else goes through
 //! `crates/platform` in the app.
 
+mod balance;
 pub mod bitrate;
 pub mod encoders;
 pub mod feeder;

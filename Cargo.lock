@@ -845,6 +845,7 @@ dependencies = [
  "gstreamer-audio",
  "gstreamer-video",
  "log",
+ "rayon",
  "tempfile",
 ]
 

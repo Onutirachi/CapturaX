@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use gst::prelude::*;
 use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
+use crate::balance::Balance;
 use crate::encoders::{self, Codec, Encoder, Failure};
 use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Time};
 use crate::overload::{Frames, Overload};
@@ -471,7 +472,7 @@ pub struct Recorder {
     encoder: gst::Element,
     /// Maps a full-range input to limited range (research R6); none for a D3D12 input, already
     /// limited.
-    balance: Option<gst::Element>,
+    balance: Option<Balance>,
     input_format: capture::PixelFormat,
     audio: Vec<AudioInput>,
     volumes: Vec<gst::Element>,
@@ -678,7 +679,7 @@ impl Recorder {
     /// The input's color range in use changed (FR-027): the next frames are mapped with it.
     pub fn set_input_range(&self, range: capture::Range) {
         if let Some(balance) = &self.balance {
-            set_balance(balance, self.input_format, range);
+            balance.set_full(is_full(self.input_format, range));
         }
     }
 
@@ -730,7 +731,7 @@ struct Built {
     pipeline: gst::Pipeline,
     encoder: gst::Element,
     video_source: gst_app::AppSrc,
-    balance: Option<gst::Element>,
+    balance: Option<Balance>,
     audio: Vec<AudioInput>,
     volumes: Vec<gst::Element>,
 }
@@ -790,20 +791,10 @@ fn is_yuv(format: capture::PixelFormat) -> bool {
     }
 }
 
-/// The `videobalance` that maps a full-range YUV input to limited range (research R6): Y 0–255 to
-/// 16–235 and chroma 0–255 to 16–240; neutral (passthrough) for limited range and RGB.
-/// `videoconvert` does not convert the range between YUV formats of one matrix.
-fn set_balance(balance: &gst::Element, format: capture::PixelFormat, range: capture::Range) {
-    let (contrast, brightness, saturation) = if is_yuv(format) && range == capture::Range::Full {
-        let contrast = 219.0 / 255.0;
-        // videobalance: y' = 16 + (y − 16)·contrast + brightness·256.
-        (contrast, 16.0 * contrast / 256.0, 224.0 / 255.0)
-    } else {
-        (1.0, 0.0, 1.0)
-    };
-    balance.set_property("contrast", contrast);
-    balance.set_property("brightness", brightness);
-    balance.set_property("saturation", saturation);
+/// Whether the frames need [`Balance`]: full-range YUV (research R6). `videoconvert` does not
+/// convert the range between YUV formats of one matrix; it does for RGB.
+fn is_full(format: capture::PixelFormat, range: capture::Range) -> bool {
+    is_yuv(format) && range == capture::Range::Full
 }
 
 /// The raw format the encoder takes: NV12, except `openh264enc`, which takes only I420.
@@ -1017,10 +1008,8 @@ fn output_sized<T>(caps: gst::caps::Builder<T>, plan: &Plan) -> gst::caps::Build
 /// the output's size.
 fn into_encoder_format(plan: &Plan) -> Result<Vec<gst::Element>, RecordError> {
     let convert = make("videoconvert")?;
-    if is_yuv(plan.input_format) && input_matrix(plan) != capture::frame::matrix_for(None, plan.height) {
-        // 0: one thread per core; a change of matrix computes every pixel (research R6).
-        convert.set_property("n-threads", 0u32);
-    }
+    // 0: one thread per core (compatibility FR-015).
+    convert.set_property("n-threads", 0u32);
     let mut chain = vec![convert];
     let mut limited = gst::Caps::builder("video/x-raw")
         .field("format", encoder_format(&plan.encoder))
@@ -1042,9 +1031,9 @@ fn into_encoder_format(plan: &Plan) -> Result<Vec<gst::Element>, RecordError> {
     Ok(chain)
 }
 
-/// A system-memory input: its `appsrc`, the balance mapping it to limited range (research R6) and
+/// A system-memory input: its `appsrc`, the balance on it mapping it to limited range (research R6) and
 /// the elements up to the encoder. A YUV input is declared limited: the balance makes it so.
-fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, gst::Element, Vec<gst::Element>), RecordError> {
+fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, Balance, Vec<gst::Element>), RecordError> {
     let declared = if is_yuv(plan.input_format) {
         capture::Range::Limited
     } else {
@@ -1060,11 +1049,12 @@ fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, gst::Element, Vec<gst::
         capture::frame::colorimetry_in(matrix, declared).to_string(),
     )
     .build();
-    let balance = make("videobalance")?;
-    set_balance(&balance, plan.input_format, plan.input_range);
-    let mut chain = vec![balance.clone()];
-    chain.extend(into_encoder_format(plan)?);
-    Ok((source(&caps), balance, chain))
+    let source = source(&caps);
+    let pad = source.static_pad("src").expect("an appsrc has a src pad");
+    let info = gst_video::VideoInfo::from_caps(&caps).map_err(other)?;
+    let balance = Balance::on(&pad, info).map_err(other)?;
+    balance.set_full(is_full(plan.input_format, plan.input_range));
+    Ok((source, balance, into_encoder_format(plan)?))
 }
 
 /// Whether `encoder` takes frames in `memory` (probe P2: NVENC and `d3d12*` take D3D12's, AMF only
@@ -1666,6 +1656,22 @@ pub fn copy_to_plain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One thread per core, not GStreamer's one (compatibility FR-015).
+    #[test]
+    fn the_processor_s_conversions_use_every_core() {
+        gst::init().unwrap();
+        let plan = Plan {
+            input_size: Some((640, 480)),
+            ..small_plan("threads.mp4".into(), 30, Vec::new())
+        };
+        let chain = into_encoder_format(&plan).unwrap();
+        let threads = chain.iter().filter(|e| e.has_property("n-threads"));
+        assert_eq!(
+            threads.map(|e| e.property::<u32>("n-threads")).collect::<Vec<_>>(),
+            [0, 0]
+        );
+    }
 
     #[test]
     fn only_a_file_waits_for_a_late_frame() {

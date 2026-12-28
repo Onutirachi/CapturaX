@@ -551,6 +551,13 @@ fn make(name: &str) -> Result<gst::Element, String> {
         .map_err(|_| format!("the GStreamer element {name} is missing"))
 }
 
+/// `name`, a conversion the processor does, with one thread per core (0; compatibility FR-015).
+fn on_every_core(name: &str) -> Result<gst::Element, String> {
+    let element = make(name)?;
+    element.set_property("n-threads", 0u32);
+    Ok(element)
+}
+
 fn to_i32(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
@@ -784,9 +791,10 @@ fn build(source: &Source, width: u32, height: u32, fps: u32, shared: &Arc<Shared
                     .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
                     .build(),
             );
-            let scale = make("videoscale")?;
+            let convert = on_every_core("videoconvert")?;
+            let scale = on_every_core("videoscale")?;
             scale.set_property("add-borders", true);
-            chain.extend([square, make("videoconvert")?, scale]);
+            chain.extend([square, convert, scale]);
         }
     }
     let first = chain[first].clone();
@@ -982,6 +990,15 @@ mod tests {
     use std::time::Duration;
 
     const WAIT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn the_processor_s_conversions_use_every_core() {
+        gst::init().unwrap();
+        for name in ["videoconvert", "videoscale"] {
+            let element = on_every_core(name).unwrap();
+            assert_eq!(element.property::<u32>("n-threads"), 0, "{name}");
+        }
+    }
 
     fn events() -> (
         impl Fn(ScreenEvent) + Send + Sync + 'static,
