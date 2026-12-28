@@ -6,16 +6,19 @@
 //! The desktop owns the keys: the settings' key is only proposed (`preferred_trigger`) the first
 //! time, and what the desktop bound comes back as [`HotkeyEvent::Bound`]. Any failure before the
 //! session exists (no portal, no interface, the app id refused) reports
-//! [`HotkeyEvent::WindowOnly`].
+//! [`HotkeyEvent::WindowOnly`], which tells whether the desktop has no global shortcuts at all
+//! (spec 20261227-105904-compatibility, research R10).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 
+use zbus::blocking::fdo::PropertiesProxy;
 use zbus::blocking::{Connection, MessageIterator, Proxy};
 use zbus::message::Type;
+use zbus::names::InterfaceName;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
-use zbus::{MatchRule, Message};
+use zbus::{MatchRule, Message, fdo};
 
 use super::super::desktop_entry::{self, Ensured};
 use super::super::portal::{self, DESTINATION, PATH, REQUEST, SESSION};
@@ -25,6 +28,19 @@ const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 
 type Results = HashMap<String, OwnedValue>;
 type Shortcuts = Vec<(String, Results)>;
+
+/// Why there are no global keys.
+enum Failure {
+    /// The desktop has no global shortcuts.
+    Unsupported(fdo::Error),
+    Other(zbus::Error),
+}
+
+impl<E: Into<zbus::Error>> From<E> for Failure {
+    fn from(err: E) -> Self {
+        Self::Other(err.into())
+    }
+}
 
 /// What the `hotkeys` thread is given.
 enum Input {
@@ -54,12 +70,8 @@ impl Portal {
         let shared = Arc::new(Shared::default());
         let (sender, state) = (inputs.clone(), shared.clone());
         let spawned = std::thread::Builder::new().name("hotkeys".into()).spawn(move || {
-            if let Err(err) = run(received, sender, state.clone(), &on_event) {
-                state.session.store(false, Ordering::Relaxed);
-                log::warn!("hotkeys: no global shortcuts portal: {err}");
-                log::info!("hotkeys: no global keys here; the keys work while the window has the focus");
-                on_event(HotkeyEvent::WindowOnly);
-            }
+            ensure_desktop_entry();
+            serve(received, sender, &state, &on_event);
         });
         if let Err(err) = spawned {
             log::warn!("hotkeys: cannot start the hotkeys thread: {err}");
@@ -112,13 +124,8 @@ struct State<'a> {
     suspended: bool,
 }
 
-fn run(
-    inputs: mpsc::Receiver<Input>,
-    sender: mpsc::Sender<Input>,
-    shared: Arc<Shared>,
-    on_event: &OnHotkeyEvent,
-) -> zbus::Result<()> {
-    // The portal accepts only an app id with a desktop entry (probe T004).
+/// The portal accepts only an app id with a desktop entry (probe T004).
+fn ensure_desktop_entry() {
     match desktop_entry::executable().and_then(|exe| desktop_entry::ensure(&exe)) {
         Ok(Ensured::Installed(path)) => log::info!("hotkeys: desktop entry {}", path.display()),
         Ok(Ensured::Current(_)) => {}
@@ -126,7 +133,53 @@ fn run(
         Ok(Ensured::Updated(path)) => log::info!("hotkeys: desktop entry {} now names this program", path.display()),
         Err(err) => log::warn!("hotkeys: cannot write the desktop entry: {err}"),
     }
+}
 
+/// Runs the keys until the app ends, or tells why there are none.
+fn serve(inputs: mpsc::Receiver<Input>, sender: mpsc::Sender<Input>, shared: &Arc<Shared>, on_event: &OnHotkeyEvent) {
+    let Err(failure) = run(inputs, sender, shared.clone(), on_event) else {
+        return;
+    };
+    shared.session.store(false, Ordering::Relaxed);
+    let unsupported = match failure {
+        Failure::Unsupported(err) => {
+            log::info!("hotkeys: no global shortcuts on this desktop: {err}");
+            true
+        }
+        Failure::Other(err) => {
+            log::warn!("hotkeys: the global shortcuts portal failed: {err}");
+            false
+        }
+    };
+    on_event(HotkeyEvent::WindowOnly { unsupported });
+}
+
+/// The version of the portal's GlobalShortcuts. The portal has the interface only with a backend
+/// for it (xdg-desktop-portal, global-shortcuts.c, `init_global_shortcuts`).
+fn version(connection: &Connection) -> Result<u32, Failure> {
+    let interface = InterfaceName::from_static_str_unchecked(SHORTCUTS);
+    match PropertiesProxy::new(connection, DESTINATION, PATH)?.get(interface, "version") {
+        Ok(version) => Ok(version.try_into()?),
+        // No such interface: InvalidArgs from GLib (gdbusconnection.c), and UnknownMethod where the
+        // portal has nothing at all; the others from other D-Bus libraries. Then no portal.
+        Err(
+            err @ (fdo::Error::InvalidArgs(_)
+            | fdo::Error::UnknownMethod(_)
+            | fdo::Error::UnknownInterface(_)
+            | fdo::Error::UnknownObject(_)
+            | fdo::Error::ServiceUnknown(_)
+            | fdo::Error::NameHasNoOwner(_)),
+        ) => Err(Failure::Unsupported(err)),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn run(
+    inputs: mpsc::Receiver<Input>,
+    sender: mpsc::Sender<Input>,
+    shared: Arc<Shared>,
+    on_event: &OnHotkeyEvent,
+) -> Result<(), Failure> {
     let connection = Connection::session()?;
     // Every signal under the portal's path (the requests' answers, the shortcuts' and the
     // session's signals), subscribed before any call so no answer is missed.
@@ -153,9 +206,7 @@ fn run(
 
     portal::register(&connection, "hotkeys");
     let shortcuts = Proxy::new_owned(connection.clone(), DESTINATION, PATH, SHORTCUTS)?;
-    let version: u32 = shortcuts
-        .get_property("version")
-        .map_err(|err| zbus::Error::Failure(format!("no GlobalShortcuts interface: {err}")))?;
+    let version = version(&connection)?;
     shared.version.store(version, Ordering::Relaxed);
     log::info!("hotkeys: GlobalShortcuts portal version {version}");
 
@@ -386,5 +437,89 @@ impl State<'_> {
             _ => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::super::super::test_bus::on_own_bus;
+    use super::*;
+
+    /// What a desktop's portal answers.
+    #[derive(Clone, Copy, Debug)]
+    enum Desktop {
+        /// No program has the portal's name.
+        Bare,
+        /// This error for the interface's version.
+        Version(&'static str),
+        /// Version 2, and this error for a session.
+        Session(&'static str),
+    }
+
+    /// A portal that answers every call by hand, with the errors GLib gives: a zbus server has
+    /// others for an interface that is not there.
+    fn portal(desktop: Desktop) -> Option<Connection> {
+        if matches!(desktop, Desktop::Bare) {
+            return None;
+        }
+        let connection = Connection::session().unwrap();
+        let messages = MessageIterator::from(&connection);
+        connection.request_name(DESTINATION).unwrap();
+        let server = connection.clone();
+        std::thread::spawn(move || {
+            for message in messages.map_while(Result::ok) {
+                let header = message.header();
+                if message.message_type() != Type::MethodCall {
+                    continue;
+                }
+                let error = match (header.member().unwrap().as_str(), desktop) {
+                    ("Get", Desktop::Session(_)) => {
+                        server.reply(&header, &Value::from(2u32)).unwrap();
+                        continue;
+                    }
+                    ("Get", Desktop::Version(error)) | ("CreateSession", Desktop::Session(error)) => error,
+                    // The registry an older portal does not have.
+                    _ => "UnknownMethod",
+                };
+                let name = format!("org.freedesktop.DBus.Error.{error}");
+                server.reply_error(&header, name, &"stand-in").unwrap();
+            }
+        });
+        Some(connection)
+    }
+
+    #[test]
+    fn only_a_desktop_without_the_interface_is_the_reason() {
+        if !on_own_bus(module_path!(), "only_a_desktop_without_the_interface_is_the_reason") {
+            return;
+        }
+        for (desktop, unsupported) in [
+            // Measured on xdg-desktop-portal 1.22.1 and dbus-broker 37 (research R10, T050).
+            (Desktop::Bare, true),
+            (Desktop::Version("InvalidArgs"), true),
+            // From GLib's gdbusconnection.c, "Object does not exist at path".
+            (Desktop::Version("UnknownMethod"), true),
+            // Invented failures: the portal may have it.
+            (Desktop::Version("NoReply"), false),
+            (Desktop::Version("Spawn.ChildExited"), false),
+            (Desktop::Session("AccessDenied"), false),
+            (Desktop::Session("InvalidArgs"), false),
+        ] {
+            let portal = portal(desktop);
+            let (events, told) = mpsc::channel();
+            let on_event: OnHotkeyEvent = Arc::new(move |event| events.send(event).unwrap());
+            let (inputs, received) = mpsc::channel();
+            serve(received, inputs, &Arc::default(), &on_event);
+            assert_eq!(
+                told.recv_timeout(Duration::from_secs(5)),
+                Ok(HotkeyEvent::WindowOnly { unsupported }),
+                "{desktop:?}"
+            );
+            if let Some(portal) = portal {
+                portal.close().unwrap();
+            }
+        }
     }
 }

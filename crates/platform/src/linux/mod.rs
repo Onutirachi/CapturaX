@@ -34,6 +34,8 @@ pub(crate) mod screencast;
 pub(crate) mod sleep;
 pub(crate) mod snap;
 pub(crate) mod taskbar;
+#[cfg(test)]
+mod test_bus;
 pub(crate) mod theme;
 pub(crate) mod tray;
 

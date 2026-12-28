@@ -353,51 +353,8 @@ mod tests {
 
     use zbus::object_server::SignalEmitter;
 
+    use super::super::test_bus::on_own_bus;
     use super::*;
-
-    /// Set in the copy of this program that runs on the bus of its own.
-    const ON_OWN_BUS: &str = "CAPTURAX_TEST_OWN_BUS";
-    /// A bus that starts no service by itself: the PC's own portal would answer for the desktop.
-    const BUS: &str = r#"<busconfig>
-  <type>session</type>
-  <listen>unix:tmpdir=/tmp</listen>
-  <auth>EXTERNAL</auth>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>"#;
-
-    /// Whether the caller is on a bus of its own; if not, runs the test `name` again on one.
-    fn on_own_bus(name: &str) -> bool {
-        if std::env::var_os(ON_OWN_BUS).is_some() {
-            return true;
-        }
-        let config = std::env::temp_dir().join(format!("capturax-{}-{name}.conf", std::process::id()));
-        std::fs::write(&config, BUS).unwrap();
-        let status = Command::new("dbus-run-session")
-            .arg("--config-file")
-            .arg(&config)
-            .arg("--")
-            .arg(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!("{}::{name}", module_path!().split_once("::").unwrap().1),
-            ])
-            .arg("--nocapture")
-            .env(ON_OWN_BUS, "1")
-            .output();
-        let _ = std::fs::remove_file(&config);
-        let output = status.expect("dbus-run-session (package dbus or dbus-daemon)");
-        let said = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && said.contains("1 passed"),
-            "{name} on its own bus: {said}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        false
-    }
 
     /// The desktop's dialog programs: a folder of stand-ins, which write down how they were called.
     struct Programs(PathBuf);
@@ -517,7 +474,7 @@ mod tests {
 
     #[test]
     fn the_portals_answer_opens_no_other_dialog() {
-        if !on_own_bus("the_portals_answer_opens_no_other_dialog") {
+        if !on_own_bus(module_path!(), "the_portals_answer_opens_no_other_dialog") {
             return;
         }
         let programs = Programs::new("portal", &[("zenity", "echo /tmp/z"), ("kdialog", "echo /tmp/k")]);
@@ -532,7 +489,10 @@ mod tests {
 
     #[test]
     fn a_portal_that_picks_no_folder_leaves_it_to_the_programs() {
-        if !on_own_bus("a_portal_that_picks_no_folder_leaves_it_to_the_programs") {
+        if !on_own_bus(
+            module_path!(),
+            "a_portal_that_picks_no_folder_leaves_it_to_the_programs",
+        ) {
             return;
         }
         let programs = Programs::new("no-portal", &[("zenity", "echo /tmp/z"), ("kdialog", "echo /tmp/k")]);
@@ -551,7 +511,7 @@ mod tests {
 
     #[test]
     fn the_first_program_that_works_answers() {
-        if !on_own_bus("the_first_program_that_works_answers") {
+        if !on_own_bus(module_path!(), "the_first_program_that_works_answers") {
             return;
         }
         const ZENITY: &str = "zenity --file-selection --directory --filename /tmp/";
@@ -592,7 +552,7 @@ mod tests {
 
     #[test]
     fn the_programs_are_owned_by_the_window_on_x11() {
-        if !on_own_bus("the_programs_are_owned_by_the_window_on_x11") {
+        if !on_own_bus(module_path!(), "the_programs_are_owned_by_the_window_on_x11") {
             return;
         }
         let programs = Programs::new("owner", &[("zenity", "exit 2"), ("kdialog", "echo sftp://pc/folder")]);

@@ -104,3 +104,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
   (T048)". Stand-in services and an Xvfb only. Whole checks: Windows 1799, Linux 1772.
 - T049: `ask_folder` in `crates/platform/src/linux/files.rs`, `FolderAnswer` in `crates/platform/src/files.rs`, `ShowPickerMissing` in
   `app/src/features/settings_panel/logic.rs`; research R10, "As built (T049)". Whole checks: Windows 1799, Linux 1776.
+- T050: `version` and `serve` in `crates/platform/src/linux/hotkeys/portal.rs`, `WindowOnly { unsupported }`, the tests' own bus in
+  `crates/platform/src/linux/test_bus.rs`; research R10, "As built (T050)". Whole checks: Windows 1800, Linux 1778.

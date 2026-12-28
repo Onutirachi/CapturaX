@@ -403,6 +403,26 @@ drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_proper
 - **Assumed**: zenity 3 (older distributions) behaves as 4 here; only 4 was run. If false, its dialog could start in another
   folder or not be owned by the window. Proof: a run on a distribution that has it.
 
+**As built (T050)**. Sources read on 2026-12-28; each commit is the file's last.
+
+- The portal has `GlobalShortcuts` only with a backend for it (source: `desktop-portal/global-shortcuts.c`, `7e77ea95`,
+  `init_global_shortcuts`: "if (impl_config == NULL) return"). wlr, GTK and COSMIC list none and Hyprland does (source: their
+  `.portal` files, `1c62820c`, `a3de6baa`, `74a0f0ee`, `220c58cb`).
+- Chromium asks for `version` and takes any failure as "not available" (source: `components/dbus/xdg/portal.cc`, `436f4a77`,
+  "0 means the interface is unavailable"). Ours looks at the error, since the text gives a reason: no such interface, or no portal,
+  is the desktop; a time limit, a portal that does not start or a refused session keeps today's text.
+- The error for a missing interface is `InvalidArgs` (source: GLib `gdbusconnection.c`, `9909858a`, "Fail with DBUS_ERROR_INVALID_ARGS
+  if there is no such interface registered"; measured: xdg-desktop-portal 1.22.1). For a missing portal it is `ServiceUnknown`
+  (measured: dbus-broker 37, `scratch/t050/real.sh`). `UnknownMethod` is GLib's for a path with nothing on it (source: the same file).
+- Asked while the portal starts, it does not answer too early: it waits for its parts first (source: `xdp-context.c`,
+  `58e715e4`, `await_pending_inits`). Measured on 1.22.1 with a backend that needs 1 s to start: the first answer, at 1.15 s, was
+  right in 3 of 3 (`scratch/t050/slow.sh`); with KDE's, 3 of 3 (`race.sh`).
+- Measured on the Linux PC: a stand-in portal giving each error (25 runs, none failed; three faults put in the code were caught);
+  the app started with the real portal and only the GTK backend logs "no global shortcuts on this desktop"
+  (`scratch/t050/linux.sh`). The text itself was not looked at in the window.
+- **Assumed**: a real Sway, COSMIC or older GNOME answers as the real portal did with only the GTK backend. If false, the text there
+  has no reason, as today. Proof: a run on one of them.
+
 ## R11. The live (FR-016 to FR-022)
 
 **Page**. hls.js grows its delay by stall and never shrinks it; dash.js holds the normal speed after a stall until

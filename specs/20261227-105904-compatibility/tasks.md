@@ -262,7 +262,7 @@ Never stage `scratch/`.
 - [X] T049 [P] [US6] `pick_folder` in `crates/platform/src/linux/files.rs`: the portal when its `FileChooser` answers `version`, then
   `zenity --file-selection --directory`, then `kdialog --getexistingdirectory`, else false ("No folder picker on this
   desktop"). A cancel opens no other picker; tests with stand-in programs
-- [ ] T050 [P] [US6] Hotkeys: `crates/platform/src/linux/hotkeys.rs` and `hotkeys/portal.rs` say whether the desktop has no
+- [X] T050 [P] [US6] Hotkeys: `crates/platform/src/linux/hotkeys.rs` and `hotkeys/portal.rs` say whether the desktop has no
   `GlobalShortcuts`; the reason in `app/src/features/hotkeys/logic.rs` and `app/ui/components/settings-panel.slint`. Other causes keep
   today's text
 - [ ] T051 [P] [US6] The estimate's tooltip in the latency bubble, `app/ui/components/info-bubbles.slint` (FR-031)

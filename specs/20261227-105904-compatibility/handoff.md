@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T049, T041a, T051a and T051b are done.
+Implementation approved and started: T001 to T050, T041a, T051a and T051b are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T049, T041a, T051a and T051b are do
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763. After T047: Windows 1799, Linux 1766. After T048: Windows 1799, Linux 1772. After T049: Windows 1799, Linux 1776.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763. After T047: Windows 1799, Linux 1766. After T048: Windows 1799, Linux 1772. After T049: Windows 1799, Linux 1776. After T050: Windows 1800, Linux 1778.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,8 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T049: choosing a folder on Linux falls back from the portal to zenity, then kdialog, then the text; research R10, "As built
-(T049)". The real programs were tried on a private X server; the app's whole path was not (quickstart 10).
+T050: the Hotkeys category says when the desktop has no global shortcuts; research R10, "As built (T050)". Tried in the real
+app against the real portal by its log; the text was not looked at in the window (add it to the foreground checks below).
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -118,6 +118,8 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Taken by the agent in T049, open to correction: a portal whose backend failed (response 2) also leads to the next picker, as in
   Chromium; `pick_folder` answers "no picker" later instead of returning false, so the window never waits for the portal.
 
+- Taken by the agent in T050, open to correction: a desktop with no portal at all is also told as having no global shortcuts.
+
 - Maintainer, 2026-12-28: no other external port when the router's is taken (LIV-8): rare, left out, also of roadmap #10f. A new
   IPv4 on a router in secure mode may stay closed up to an hour (research R11, T043).
 
@@ -135,10 +137,9 @@ Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Next step
 
-T050: the Hotkeys category says when the desktop has no global shortcuts: Phase 12 of [tasks.md](tasks.md) and research R10,
-"Shortcuts". Its Linux part is tested on the Linux PC.
-The folder dialog there, with uncommitted code, repeated and with faults put in: `scratch/t049/linux.sh` (quick, a model for
-T050); the real programs: `scratch/t049/real.sh`.
+T051: the estimate's tooltip in the latency bubble (FR-031): Phase 12 of [tasks.md](tasks.md). Then Phase 13.
+The shortcuts there, with uncommitted code, faults put in and the app against the real portal: `scratch/t050/linux.sh`.
+The folder dialog there, with uncommitted code, repeated and with faults put in: `scratch/t049/linux.sh` (quick); the real programs: `scratch/t049/real.sh`.
 The display hold there, with uncommitted code, repeated and with faults put in: `scratch/t048/linux.sh`.
 The app on private buses there: `scratch/t047-app.sh` (four starts side by side, about 25 s; run it through `timeout`, output to
 a file). Each leaves an `xdg-desktop-portal-kde` behind, with a KDE shortcuts window: end those by their process id.

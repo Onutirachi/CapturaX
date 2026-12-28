@@ -47,7 +47,7 @@ impl Hotkeys {
             return Hotkeys::Portal(portal::Portal::start(on_event));
         }
         log::info!("hotkeys: no global keys here; the keys work while the window has the focus");
-        on_event(HotkeyEvent::WindowOnly);
+        on_event(HotkeyEvent::WindowOnly { unsupported: false });
         Hotkeys::WindowOnly
     }
 
