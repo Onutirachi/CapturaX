@@ -111,7 +111,8 @@ instruction files (a constitution, project rules) add to them and win where they
 - When I decide on a new spec, or on something for a planned one, write it into the roadmap at
   once: a new entry (what it delivers, what it depends on, its place in the order, the message
   that starts it), or the planned spec's entry. A handoff may point to it, but never be the only
-  place it is written.
+  place it is written. The same for a fault or a doubt left for later: at that moment it becomes a
+  task or a roadmap entry, never only a note.
 - If a decision changes during implementation, update the spec before the code.
 - Experiments stay on their own branch; their code is not merged unless a spec adopts it.
 
@@ -122,7 +123,28 @@ instruction files (a constitution, project rules) add to them and win where they
   projects close to the problem solve it, and the platform's own API for it. Do it first, not
   after several failed attempts. Prefer a tested technique to one of our own, write down what
   each does with the source and why ours differs when it does, and copy code only when its
-  license fits the project's. Not for small, obvious changes.
+  license fits the project's. A small, obvious change may skip this. Never obvious: a constant or
+  a limit, an error code, a protocol or file format, and how a device, a driver, a library or
+  another program behaves.
+- Everything of that kind has one of three states, written beside it in the research:
+  - **source**: opened during this work, with the project's file, line and version (or the
+    documentation's address) and a short quote;
+  - **measured**: the command or test, and its result;
+  - **assumed**: neither yet.
+
+  Memory, an earlier spec's notes, a comment in the code and another agent's conclusion are
+  leads, never proof: open what they point to. Saving context is no reason to skip it.
+- Tell me what is assumed; do not pass it off as decided. The summary I approve lists it, with
+  what goes wrong if it is false and how it could be proven. A decision you took by yourself says
+  which of the three it is.
+- Test data that stands for another program's or device's answer (a router's reply, a driver's
+  error, a network's delays) names where it was taken from, or says it is invented. A test that
+  passes on invented data shows only that the code does what we imagined.
+- Before marking a task done, compare the finished code with the source again, not with the plan
+  or the notes: the cases the source handles and ours does not are the usual fault.
+- Before the pull request, open the sources again for what the work built, everything assumed
+  first, preferably with an agent that did not write it and gets the code and no conclusions.
+  What stays assumed goes into the pull request's text.
 - When reviewing existing code, do the same with the techniques already in use: is ours
   correct, and is there a more robust one?
 - When a problem is proven to come from outside the project (a device, a driver, another
