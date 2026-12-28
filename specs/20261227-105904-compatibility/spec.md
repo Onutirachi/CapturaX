@@ -309,7 +309,8 @@ KDE and in the other desktops the plan can run there.
   no **Disconnected**; no **In use**: a refusal is **Failed**) MUST be listed in the measurements. Accepted
   by the maintainer on 2026-12-28, after the checks of this path.
 - **FR-012**: A device that reports a range of sizes MUST offer the standard sizes inside it, plus the
-  range's largest.
+  range's largest. A largest above 4096 × 2160 is only for a choice by hand: the automatic modes MUST NOT take it while
+  the device has another mode (maintainer, 2026-12-28).
 - **FR-013**: Beside **Color range**, a **Color standard** setting MUST offer **Auto** (default: today's
   rule), **BT.601** and **BT.709**, saved per device, applied at once to the preview, screenshots,
   recordings and lives, and locked wherever Color range is.

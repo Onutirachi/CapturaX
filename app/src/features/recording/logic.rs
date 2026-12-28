@@ -4342,6 +4342,7 @@ mod tests {
                 height: 1080,
                 fps: (60, 1),
                 format: capture::mode::Format::Nv12,
+                manual_only: false,
             },
             format: capture::PixelFormat::Nv12,
             matrix: capture::Matrix::Bt709,

@@ -330,7 +330,7 @@ fn a_screen_offers_native_then_the_steps_below_it() {
 #[test]
 fn the_largest_mode_is_the_tallest_then_the_fastest() {
     let card = ezcap();
-    let largest = largest_mode(&card.modes).unwrap();
+    let largest = largest_mode(&card).unwrap();
     assert!(card.modes.iter().all(|m| m.height <= largest.height));
     assert!(
         card.modes
@@ -338,7 +338,7 @@ fn the_largest_mode_is_the_tallest_then_the_fastest() {
             .filter(|m| m.height == largest.height)
             .all(|m| m.fps_f64() <= largest.fps_f64())
     );
-    assert_eq!(largest_mode(&[]), None);
+    assert_eq!(largest_mode(&Device::described("none", "None", Vec::new())), None);
 }
 
 #[test]

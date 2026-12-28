@@ -249,7 +249,7 @@ impl Panel {
             QualitySource::Device { mode, preview, .. } => {
                 let shared = listed.device.as_ref().is_some_and(|opened| !opened.alone);
                 let opens = (!preview && !shared)
-                    .then(|| super::open_mode(&live_device(settings, facts)?.modes, live.resolution, live.fps))
+                    .then(|| super::open_mode(live_device(settings, facts)?, live.resolution, live.fps))
                     .flatten();
                 let mode = opens.or_else(|| mode.clone())?;
                 (mode.width, mode.height)
@@ -597,8 +597,8 @@ fn device_source(settings: &Settings, facts: &Facts, opened: Option<&Opened>) ->
             preview::mode_to_open(device, stored)?
         }
         _ => {
-            let open = super::open_mode(&device.modes, settings.live.resolution, settings.live.fps)?;
-            largest_mode(&device.modes).cloned().unwrap_or(open)
+            let open = super::open_mode(device, settings.live.resolution, settings.live.fps)?;
+            largest_mode(device).cloned().unwrap_or(open)
         }
     };
     Some(QualitySource::Device {
@@ -741,13 +741,24 @@ pub fn live_rates(native: u32) -> Vec<Option<u32>> {
         .collect()
 }
 
-/// A device's largest mode: the tallest, then the fastest (what another device offers, FR-010).
-pub fn largest_mode(modes: &[capture::Mode]) -> Option<&capture::Mode> {
-    modes.iter().max_by(|a, b| {
+/// A device's largest mode: the tallest, then the fastest (what another device offers, FR-010), one only
+/// for a choice by hand left out. The format it has now where it tells one: a camera of the older Windows
+/// interface may refuse every other (compatibility FR-011, FR-012).
+pub fn largest_mode(device: &Device) -> Option<&capture::Mode> {
+    if let Some(now) = current_mode(device) {
+        return Some(now);
+    }
+    capture::mode::for_automatic(&device.modes).into_iter().max_by(|a, b| {
         (a.height, a.width)
             .cmp(&(b.height, b.width))
             .then(a.fps_f64().total_cmp(&b.fps_f64()))
     })
+}
+
+/// The mode of the format `device` says it has now.
+pub fn current_mode(device: &Device) -> Option<&capture::Mode> {
+    let now = capture::mode::resolve(&capture::ModeChoice::AutoSource, &device.modes, device.signal)?;
+    device.modes.iter().find(|mode| **mode == now)
 }
 
 /// A frame rate as the FPS items count it: rounded, at least 1.

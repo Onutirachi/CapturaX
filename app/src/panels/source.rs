@@ -199,7 +199,7 @@ pub fn live_device(settings: &settings::Settings, facts: &Facts, found: &Found) 
     let mode = if previews {
         preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?
     } else {
-        crate::features::live::logic::open_mode(&device.modes, settings.live.resolution, settings.live.fps)?
+        crate::features::live::logic::open_mode(&device, settings.live.resolution, settings.live.fps)?
     };
     let range = preview::range_choice(stored.map(|c| c.color_range).unwrap_or_default());
     Some((device, mode, range))
@@ -215,8 +215,8 @@ pub fn live_device_native(facts: &Facts, sessions: &[Session]) -> Option<Native>
     if previews || !live_alone(sessions, &held.id) {
         return Some(held.native);
     }
-    let largest = capture::device::find(&held.id, preview.devices())
-        .and_then(|device| crate::features::live::logic::panel::largest_mode(&device.modes));
+    let largest =
+        capture::device::find(&held.id, preview.devices()).and_then(crate::features::live::logic::panel::largest_mode);
     Some(largest.map_or(held.native, |mode| Native {
         height: mode.height,
         fps: crate::features::live::logic::panel::whole_fps(mode),

@@ -14,6 +14,7 @@ fn mode(width: u32, height: u32, fps: i32) -> Mode {
         height,
         fps: (fps, 1),
         format: Format::Nv12,
+        manual_only: false,
     }
 }
 

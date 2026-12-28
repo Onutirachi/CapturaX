@@ -1562,6 +1562,7 @@ mod tests {
             height,
             fps: (fps, 1),
             format: Format::Nv12,
+            manual_only: false,
         }
     }
 

@@ -211,6 +211,9 @@ those within the range and on its step, plus the largest. V4L2 gives frame rates
 so a listed rate may fail: the failed state, as the spec says. Test: `vivid` with HDMI inputs, which reports a
 stepped range while it streams (`v4l2loopback` stops doing so).
 
+**As built (T024)**: beside the range V4L2's caps name the input's own size, `{ 1280, [ 16, 16384 ] }`, so that size is offered
+too, common or not. A range's step counts from 0 in GStreamer (multiples), not from its smallest size.
+
 **Threads**: `videoconvert` and `videoscale` have `n-threads` (default 1); `videobalance`, which maps full range
 for the recording, has none. **Decision**: up to 4 threads for the preview's conversion and 0 (all) for the
 portal's. The balance is measured at 2160p60; over 4 ms a frame, a table applied on several threads takes its place.

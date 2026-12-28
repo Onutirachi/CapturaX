@@ -336,6 +336,7 @@ mod tests {
             height: 1080,
             fps: (30, 1),
             format: mode::Format::Bgrx,
+            manual_only: false,
         }];
         let older = Device::described(r"mf:@device:sw:{0}\{1}", "Virtual", modes.clone());
         let newer = Device::described("mf:card", "Card", modes);

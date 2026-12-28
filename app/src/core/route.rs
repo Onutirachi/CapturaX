@@ -864,6 +864,7 @@ mod tests {
             height: 1080,
             fps: (60, 1),
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         };
         assert!(matches!(
             route(Note::HoldDevice {
@@ -1377,6 +1378,7 @@ mod tests {
             height: 1080,
             fps: (60, 1),
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         };
         capture::Device::described("card", "ezcap Live GAMER ULTRA", vec![mode])
     }
@@ -1664,6 +1666,7 @@ mod tests {
                 height: 1080,
                 fps: (60, 1),
                 format: capture::mode::Format::Nv12,
+                manual_only: false,
             },
             format: capture::PixelFormat::Nv12,
             matrix: capture::Matrix::Bt709,

@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T023 are done.
+Implementation approved and started: T001 to T024 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T020: Windows 1709, Linux 1676. After T023: Windows 1716.
+numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -20,8 +20,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T021, T021a and T021b: the two graphics cards, HDR on a virtual screen, AMD's `balanced` preset, and a window that crosses
-to or from an HDR screen. Results in `measurements.md`; every finished task in [handoff-history.md](handoff-history.md).
+T023 checked on Linux; T024: the common sizes of a device that reports a range (`sizes` in `crates/capture/src/mode.rs`), seen with
+`vivid` on the Linux PC (unloaded after). Results in `measurements.md`, last section; every finished task in
+[handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -51,13 +52,19 @@ to or from an HDR screen. Results in `measurements.md`; every finished task in [
   saved device moves by name only from the older interface to the newer, never back (an unplugged camera must not become
   a program's camera), and not when two devices have its name.
 
+- Taken by the agent in T024, open to correction: the input's own size, which V4L2 names beside the range, is offered
+  too, common or not.
+
+- Maintainer, 2026-12-28 (FR-012): the automatic modes take no range's largest above 4096 × 2160 (`Mode::manual_only`); it stays
+  in the list for a choice by hand. A size the device names has no limit.
+
 ## Open questions
 
 None.
 
 ## Next step
 
-T024. T022 and T023 are done (`measurements.md`, last section); T023 is not checked on Linux yet (`k-linux.sh`).
+T025 (threads).
 `d3d12_frames_are_downloaded_for_a_software_encoder` (`crates/record/tests/pipeline.rs`) runs in real time and lost 2 of 90
 frames once on a loaded PC (alone it passes): move it to simulated time before the pull request.
 The build folders in `target/` were deleted on 2026-12-28 (disk full); the app's settings and logs are in `target/kept/`.

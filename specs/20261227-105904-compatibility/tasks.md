@@ -140,7 +140,7 @@ Never stage `scratch/`.
   one has the same name and vendor and product numbers; by default it opens in its current format (`GetFormat`, FR-011); the saved device is found again by name when it moves from one
   interface to the other; its sound pairs by name (`crates/audio/src/pairing.rs`). Tests: same card in both, two equal cards,
   the move with its saved settings
-- [ ] T024 [P] [US2] `modes_from_caps` in `crates/capture/src/mode.rs` expands a size range: research R7's fixed list inside the
+- [x] T024 [P] [US2] `modes_from_caps` in `crates/capture/src/mode.rs` expands a size range: research R7's fixed list inside the
   range and on its step, plus the largest; tests with a stepped range, one with no listed size inside, and today's
   lists unchanged. Then `vivid` with HDMI inputs on the Linux PC: sizes listed, picture (quickstart §3, 8)
 - [ ] T025 [P] [US2] Threads (FR-015): up to 4 for the preview's conversion in `crates/capture/src/session.rs`, 0 (all) for the

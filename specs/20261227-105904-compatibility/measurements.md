@@ -175,3 +175,20 @@ The first three are read from GStreamer's source, not measured.
 **After T023**, with no mode chosen: NVIDIA's camera opens at 1920 × 1080 (29.2 a second) and OBS's at 1280 × 720 (59.9), each
 the camera's current format. The move by name and the single entry are proven by tests only: no device here is in both
 interfaces.
+
+## Size ranges (T024, FR-012)
+
+Linux, GStreamer 1.28.9, no window: `vivid` with one HDMI input at 1280 × 720, 60 a second, whose sizes are 16 × 16 to
+16384 × 8640; `device_record` (release), 6 s, with a recording and a live at once. Listed: the 16 common sizes and the largest.
+
+| Mode | Preview, frames a second | Recording and live |
+|---|---|---|
+| 1920 × 1080 (the app's own choice) | 59.6 | 0 lost at the encoder |
+| 640 × 480 | 60.0 | 0 lost |
+| 3840 × 2160 | 58.3 | 68 and 103 lost: two encodes at that size on the RTX 3050 |
+| 16384 × 8640 (debug build only) | 8.2, then **No signal** | both failed |
+
+- The picture, seen at 1920 × 1080, is right. The device alone, without the app: 59.99 a second at 640 × 480 and 1920 × 1080.
+- A debug build gives 53 a second at 1920 × 1080: measure with a release build.
+- **Auto max resolution** took that largest size, which cannot be used here. Since then the automatic modes stop at
+  4096 × 2160 for a range (FR-012); proven by tests with `vivid`'s own range, not played again.

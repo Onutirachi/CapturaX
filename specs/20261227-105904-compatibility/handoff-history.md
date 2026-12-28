@@ -41,3 +41,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T021b: a window's screen is looked at with each picture (`look_at_screen` in `gpu_capture.rs`), and 8-bit pictures left
   over on an HDR screen are dropped; seen on the virtual screen, no frame wrong. Whole checks passed:
   Windows 1709, Linux 1676.
+- T022, T023: the older Windows interface's cameras, `measurements.md`; T023's whole checks: Windows 1716, Linux 1681.
+- T024: `sizes` in `crates/capture/src/mode.rs`; `measurements.md`, "Size ranges". Whole checks: Windows 1720, Linux 1685.

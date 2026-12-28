@@ -93,6 +93,7 @@ fn full_hd() -> Box<Playing> {
             height: 1080,
             fps: (60, 1),
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         },
         format: PixelFormat::Nv12,
         matrix: Matrix::Bt709,

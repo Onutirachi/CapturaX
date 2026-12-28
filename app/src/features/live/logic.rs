@@ -1997,13 +1997,17 @@ pub fn lower_video(source: &SourceVideo, resolution: Option<u32>, fps: Option<u3
 
 /// The mode a device outside the preview opens in for the live (FR-010): the smallest of its modes
 /// at least as tall as the chosen height and at least as fast as the chosen rate (none chosen: the
-/// largest), else its largest.
-pub fn open_mode(modes: &[capture::Mode], resolution: Option<u32>, fps: Option<u32>) -> Option<capture::Mode> {
-    let largest = panel::largest_mode(modes)?;
+/// largest), else its largest. A device that says its format now opens in it, whatever is chosen
+/// (compatibility FR-011): the live's pipeline makes it smaller.
+pub fn open_mode(device: &capture::Device, resolution: Option<u32>, fps: Option<u32>) -> Option<capture::Mode> {
+    if let Some(now) = panel::current_mode(device) {
+        return Some(now.clone());
+    }
+    let largest = panel::largest_mode(device)?;
     let height = resolution.unwrap_or(largest.height);
     let rate = fps.unwrap_or_else(|| panel::whole_fps(largest));
-    modes
-        .iter()
+    capture::mode::for_automatic(&device.modes)
+        .into_iter()
         .filter(|m| m.height >= height && panel::whole_fps(m) >= rate)
         .min_by(|a, b| {
             (a.height, a.width)
@@ -3017,6 +3021,7 @@ mod tests {
             height,
             fps,
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         }
     }
 
@@ -3129,7 +3134,8 @@ mod tests {
             mode(1280, 720, (120, 1)),
             mode(640, 480, (30, 1)),
         ];
-        let open = |resolution, fps| open_mode(&modes, resolution, fps).map(|m| m.text());
+        let mut card = capture::Device::described("card", "Card", modes.to_vec());
+        let open = |resolution, fps| open_mode(&card, resolution, fps).map(|m| m.text());
         // Nothing chosen: the largest.
         assert_eq!(open(None, None).as_deref(), Some("3840x2160@30"));
         assert_eq!(open(Some(720), Some(60)).as_deref(), Some("1280x720@59.94"));
@@ -3138,7 +3144,28 @@ mod tests {
         assert_eq!(open(Some(480), None).as_deref(), Some("640x480@30"));
         // None gives it: the largest.
         assert_eq!(open(Some(1440), Some(60)).as_deref(), Some("3840x2160@30"));
-        assert_eq!(open_mode(&[], None, None), None);
+        assert_eq!(
+            open_mode(&capture::Device::described("none", "None", Vec::new()), None, None),
+            None
+        );
+        // A size only for a choice by hand is left out (compatibility FR-012).
+        card.modes.push(capture::Mode {
+            manual_only: true,
+            ..mode(16384, 8640, (30, 1))
+        });
+        for (resolution, fps) in [(None, None), (Some(1440), Some(60))] {
+            assert_eq!(open_mode(&card, resolution, fps).unwrap().text(), "3840x2160@30");
+        }
+        // The older Windows interface's camera: the format it has now (compatibility FR-011).
+        card.signal = Some(capture::mode::Signal {
+            width: 1280,
+            height: 720,
+            fps: (120, 1),
+        });
+        for (resolution, fps) in [(None, None), (Some(480), Some(30)), (Some(1080), None)] {
+            assert_eq!(open_mode(&card, resolution, fps).unwrap().text(), "1280x720@120");
+        }
+        assert_eq!(panel::largest_mode(&card).unwrap().text(), "1280x720@120");
     }
 
     #[test]
@@ -4428,6 +4455,7 @@ mod tests {
                 height: 1080,
                 fps: (60, 1),
                 format: capture::mode::Format::Nv12,
+                manual_only: false,
             },
             format: capture::PixelFormat::Nv12,
             matrix: capture::Matrix::Bt709,
