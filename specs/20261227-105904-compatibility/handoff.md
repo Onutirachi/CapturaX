@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T016 are done (phases 2 to 4 complete, phase 5 started).
+Implementation approved and started: T001 to T017 are done (phases 2 to 4 complete, phase 5 started).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T016: Windows 1692, Linux 1664.
+numbers never drop. After T017: Windows 1695, Linux 1667.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -34,6 +34,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
   the one a **Try again** will use included. The hub keeps it for the session's life, also when it opens again. T021
   changes only that function if the screen's card proves better. Log: `screens: … opened … on card …` (the encoder's)
   and `screens: session N captures on card …` (the real one); not seen in a running app yet: T021.
+- T017: an encoder that takes Direct3D 11 and not 12 (AMD's) gets the screen's frames copied on the graphics card
+  (`d3d12_input`), and the recording's screenshot reads them with `d3d11download`. Research R3, "As built (T017)". Its
+  gain in a real recording was not measured: T021's session, with `CAPTURAX_ENCODER=amd`.
 
 ## Decisions
 
@@ -63,7 +66,7 @@ None.
 
 ## Next step
 
-Phase 5: T017 (AMD's encoder without a processor copy: `d3d12_input` in `crates/record/src/pipeline.rs`), then T018 on.
+Phase 5: T018 (each way of capture falls back to the other, once: `app/src/services/screens.rs`), then T019 on.
 Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

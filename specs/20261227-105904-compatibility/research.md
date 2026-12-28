@@ -103,6 +103,12 @@ change to the card of the first picture they get (1.28.8, `gstd3d12memorycopy.cp
 the first one whole. NVENC does not say its card: it gets the first of NVIDIA's. A card that is not there (its
 identifier changes when its driver restarts) gives the default one.
 
+**As built (T017)**: `d3d12_input` asks for Direct3D 11 memory after `d3d12download` when the encoder takes 11 and not
+12; the rest is as before. **Measured** (1.28.8): 60 of 60 pictures of the AMD card copied on the card ("Copy
+12-to-11"); AMD's encoder makes the same picture, byte for byte, as from system memory. With pictures of the NVIDIA
+card it works too, with the copy through the processor. A screenshot of the recording needs `d3d11download`:
+`d3d12download` links with Direct3D 11 memory and then refuses it (`not-negotiated`).
+
 **What others do**: Sunshine captures and encodes on the card whose screen passes a test
 (SUN `display_base.cpp`); OBS uses one configured card and changes to WGC on a laptop with two.
 

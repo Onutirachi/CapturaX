@@ -102,9 +102,9 @@ Never stage `scratch/`.
   `crates/platform/src/windows/gpu_capture.rs`; `app/src/services/screens.rs` and
   `app/src/features/screen_source/io/sessions.rs` give it the encoder's, chosen in one place. Desktop duplication keeps
   the screen's own card; a session shared by a recording and a live keeps the card of the first. Both cards in the log
-- [ ] T017 [US1] An encoder that takes Direct3D 11 and not 12 gets `d3d12download` to `memory:D3D11Memory` in
+- [x] T017 [US1] An encoder that takes Direct3D 11 and not 12 gets `d3d12download` to `memory:D3D11Memory` in
   `crates/record/src/pipeline.rs` instead of a processor copy (FR-006); test on the caps agreed with AMD's encoder,
-  skipped where there is none
+  skipped where there is none. Results: research R3, "As built (T017)"
 - [ ] T018 [US1] Each way of capture falls back to the other, once, in `app/src/services/screens.rs` (FR-005): duplication
   to Windows Graphics Capture and back; the first's error in the log; tests in both directions and with both failing
 - [ ] T019 [US1] HDR in the new `crates/platform/src/windows/hdr.rs` and in `gpu_capture.rs` (research R6): on an HDR screen

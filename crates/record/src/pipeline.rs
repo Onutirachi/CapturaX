@@ -3,7 +3,9 @@
 //!
 //! ```text
 //! appsrc(video) ! videoconvert ! limited-range caps ! encoder ! parser ───────────────┐
-//!   (D3D12 input: appsrc ! [d3d12download ! videoconvert ! caps] ! encoder ! parser)  │
+//!   (D3D12 input: appsrc ! encoder ! parser, with, before the encoder, for one that   │
+//!    takes D3D11 only: d3d12download ! D3D11 caps                                     │
+//!    takes neither:    d3d12download ! videoconvert ! caps)                           │
 //! appsrc(source) ! volume ! tee ─┬─ queue ! audioconvert ! avenc_aac ! taginject ────┤
 //!                                └─ queue ─┐                                          │
 //! … one appsrc ! volume ! tee per source … ├ audiomixer ! avenc_aac ! taginject(Mix) ─┤
@@ -87,7 +89,8 @@ pub enum InputMemory {
     /// System memory: a device's tap, in its own format and range (mapped to limited range here).
     System,
     /// NV12 in D3D12 memory, already in the plan's size and limited range: a screen session's
-    /// tap (Windows, research R7). Downloaded only for an encoder that takes no D3D12 memory.
+    /// tap (Windows, research R7). Copied on the graphics card for an encoder that takes D3D11
+    /// memory only, downloaded for one that takes neither.
     D3d12,
 }
 
@@ -627,7 +630,7 @@ impl Recorder {
 
     /// The next frame going into the encoder, at the recording's size and after its range mapping,
     /// as sRGB (FR-036, research R18): a one-shot probe on the encoder's input hands the buffer to
-    /// a short conversion on its own thread (`d3d12download` for D3D12 memory, then `videoconvert`).
+    /// a short conversion on its own thread (downloaded from the graphics card, then `videoconvert`).
     /// `on_still` gets None when no frame comes within [`STILL_WAIT`] (the recording ended) or the
     /// frame cannot be converted. The feeder repeats frames, so one comes at the recording's rate.
     pub fn still(&self, on_still: impl FnOnce(Option<capture::Still>) + Send + 'static) {
@@ -894,24 +897,29 @@ fn audio_caps() -> gst::Caps {
         .build()
 }
 
+/// The caps features of frames on the graphics card (Windows).
+const D3D12_MEMORY: &str = "memory:D3D12Memory";
+const D3D11_MEMORY: &str = "memory:D3D11Memory";
+
 /// How long [`Recorder::still`] waits for a frame.
 pub const STILL_WAIT: Duration = Duration::from_secs(1);
 
-/// A frame of `caps` (system or D3D12 memory, any raw format the encoder takes) as an sRGB still,
-/// converted by `videoconvert` with the caps' colorimetry; None when the conversion gives nothing
-/// within 2 s.
+/// A frame of `caps` (system, D3D12 or D3D11 memory, any raw format the encoder takes) as an sRGB
+/// still, converted by `videoconvert` with the caps' colorimetry; None when the conversion gives
+/// nothing within 2 s.
 fn convert_still(buffer: &gst::Buffer, caps: &gst::Caps) -> Option<capture::Still> {
     use gst_video::prelude::*;
-    let d3d12 = caps
-        .features(0)
-        .is_some_and(|features| features.contains("memory:D3D12Memory"));
+    let is_in = |memory| caps.features(0).is_some_and(|features| features.contains(memory));
     let pipeline = gst::Pipeline::with_name("recording-still");
     let source = gst_app::AppSrc::builder().caps(caps).format(gst::Format::Time).build();
     let rgb = gst::Caps::builder("video/x-raw").field("format", "RGB").build();
     let sink = gst_app::AppSink::builder().caps(&rgb).sync(false).build();
     let mut chain: Vec<gst::Element> = vec![source.clone().upcast()];
-    if d3d12 {
+    if is_in(D3D12_MEMORY) {
         chain.push(make("d3d12download").ok()?);
+    } else if is_in(D3D11_MEMORY) {
+        // `d3d12download` links with D3D11 memory but does not download it.
+        chain.push(make("d3d11download").ok()?);
     }
     chain.push(make("videoconvert").ok()?);
     chain.push(sink.clone().upcast());
@@ -946,9 +954,7 @@ fn convert_still(buffer: &gst::Buffer, caps: &gst::Caps) -> Option<capture::Stil
 /// The input caps' frame size and rate, progressive (`d3d12h264enc` takes only caps that say so).
 /// One black frame in `caps` (system or D3D12 memory), from `videotestsrc`, uploaded for D3D12.
 fn blank_frame(caps: &gst::Caps) -> Result<gst::Buffer, RecordError> {
-    let d3d12 = caps
-        .features(0)
-        .is_some_and(|features| features.contains("memory:D3D12Memory"));
+    let d3d12 = caps.features(0).is_some_and(|features| features.contains(D3D12_MEMORY));
     let mut raw = caps.clone();
     raw.make_mut().set_features(0, None);
     let pipeline = gst::Pipeline::with_name("blank-frame");
@@ -1061,24 +1067,26 @@ fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, gst::Element, Vec<gst::
     Ok((source(&caps), balance, chain))
 }
 
-/// Whether `encoder` takes frames in D3D12 memory (probe P2: NVENC and `d3d12*` do, AMF not).
-fn takes_d3d12(encoder: &gst::Element) -> bool {
+/// Whether `encoder` takes frames in `memory` (probe P2: NVENC and `d3d12*` take D3D12's, AMF only
+/// D3D11's).
+fn takes(encoder: &gst::Element, memory: &str) -> bool {
     encoder.static_pad("sink").is_some_and(|pad| {
         pad.pad_template_caps()
             .iter_with_features()
-            .any(|(_, features)| features.contains("memory:D3D12Memory"))
+            .any(|(_, features)| features.contains(memory))
     })
 }
 
 /// A D3D12 input (research R7): NV12 in limited range, as a screen session gives; scaled with
-/// borders by `d3d12convert` when its size is not the output's (live research R10), then
-/// downloaded and converted only for an encoder that takes no D3D12 memory. Its `appsrc` and the
-/// elements up to the encoder (none when it takes the frames as they are).
+/// borders by `d3d12convert` when its size is not the output's (live research R10). An encoder that
+/// takes D3D11 memory and not D3D12 (AMD's) gets a copy made on the graphics card (compatibility
+/// FR-006); one that takes neither gets it downloaded and converted. Its `appsrc` and the elements
+/// up to the encoder (none when it takes the frames as they are).
 fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, Vec<gst::Element>), RecordError> {
     let colorimetry = |height| capture::frame::colorimetry(height, capture::Range::Limited).to_string();
     let caps = sized(
         gst::Caps::builder("video/x-raw")
-            .features(["memory:D3D12Memory"])
+            .features([D3D12_MEMORY])
             .field("format", "NV12"),
         plan,
     )
@@ -1090,7 +1098,7 @@ fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, 
         convert.set_property("add-borders", true);
         let scaled = output_sized(
             gst::Caps::builder("video/x-raw")
-                .features(["memory:D3D12Memory"])
+                .features([D3D12_MEMORY])
                 .field("format", "NV12"),
             plan,
         )
@@ -1100,8 +1108,21 @@ fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, 
         filter.set_property("caps", &scaled);
         chain.extend([convert, filter]);
     }
-    if !takes_d3d12(encoder) {
-        chain.push(make("d3d12download")?);
+    if takes(encoder, D3D12_MEMORY) {
+        return Ok((source(&caps), chain));
+    }
+    chain.push(make("d3d12download")?);
+    if takes(encoder, D3D11_MEMORY) {
+        let filter = make("capsfilter")?;
+        filter.set_property(
+            "caps",
+            gst::Caps::builder("video/x-raw")
+                .features([D3D11_MEMORY])
+                .field("format", "NV12")
+                .build(),
+        );
+        chain.push(filter);
+    } else {
         // Already at the output's size: only the format changes.
         let unscaled = Plan {
             input_size: None,
@@ -1748,6 +1769,37 @@ mod tests {
                 .allocator()
                 .is_some_and(|a| a.name().to_lowercase().contains("d3d12"))
         );
+    }
+
+    #[test]
+    fn amds_encoder_gets_a_screens_frames_on_the_graphics_card() {
+        // Compatibility FR-006; skipped without the encoder or the D3D12 elements.
+        gst::init().unwrap();
+        if ["amfh264enc", "d3d12upload"]
+            .iter()
+            .any(|element| gst::ElementFactory::find(element).is_none())
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut plan = small_plan(dir.path().join("a.mp4"), 30, Vec::new());
+        (plan.width, plan.height) = (640, 360);
+        plan.input_memory = InputMemory::D3d12;
+        plan.input_range = capture::Range::Limited;
+        plan.encoder = Encoder::new(Codec::H264, "amfh264enc", crate::encoders::Vendor::Amd);
+        let (sender, events) = std::sync::mpsc::channel();
+        let sender = Mutex::new(sender);
+        let recorder = Recorder::start(plan, move |event| {
+            let _ = sender.lock().unwrap().send(event);
+        })
+        .unwrap();
+        recorder.push_blank().unwrap();
+        // The feeder repeats the frame until the encoder gives its first one.
+        let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(matches!(event, RecordEvent::Started), "{event:?}");
+        let agreed = recorder.encoder.static_pad("sink").unwrap().current_caps().unwrap();
+        assert!(agreed.features(0).unwrap().contains(D3D11_MEMORY), "{agreed}");
+        recorder.stop();
     }
 
     #[test]

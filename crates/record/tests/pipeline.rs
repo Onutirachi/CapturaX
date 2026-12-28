@@ -1005,6 +1005,20 @@ fn d3d12_frames_are_downloaded_for_a_software_encoder() {
 }
 
 #[test]
+fn d3d12_frames_are_copied_to_d3d11_for_amds_encoder() {
+    // Compatibility FR-006; skipped where there is none.
+    let Some((pushed, end, levels)) = record_d3d12("amfh264enc", Vendor::Amd) else {
+        return;
+    };
+    assert_eq!(pushed, 90);
+    assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
+    // Limited range, not full (0 and 255). At this bitrate AMD's encoder makes 13 beside the bar's
+    // edge, the same from system memory.
+    let (low, high) = levels;
+    assert!((12..=18).contains(&low) && (233..=239).contains(&high), "{levels:?}");
+}
+
+#[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn d3d12_frames_go_straight_into_nvenc() {
     let Some((pushed, end, levels)) = record_d3d12("nvh264enc", Vendor::Nvidia) else {
@@ -1473,18 +1487,18 @@ fn a_still_of_a_live_has_the_lives_size() {
     assert!(near(pixel(&still, 320, 350), 255), "{:?}", pixel(&still, 320, 350));
 }
 
-#[test]
-#[ignore = "needs an NVIDIA GPU"]
-fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
+/// A still of white D3D12 frames recorded by `encoder` is white and whole; nothing without the
+/// encoder or the D3D12 elements.
+fn a_still_of_d3d12_frames_is_downloaded(encoder: &'static str, vendor: Vendor) {
     gst::init().unwrap();
-    if gst::ElementFactory::find("nvh264enc").is_none() || gst::ElementFactory::find("d3d12upload").is_none() {
+    if gst::ElementFactory::find(encoder).is_none() || gst::ElementFactory::find("d3d12upload").is_none() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.input_memory = InputMemory::D3d12;
     plan.input_range = capture::Range::Limited;
-    plan.encoder = Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia);
+    plan.encoder = Encoder::new(Codec::H264, encoder, vendor);
     let frames = Pulled::new(&format!(
         "videotestsrc pattern=white ! video/x-raw,format=BGRA,width=1280,height=720,framerate=30/1 ! \
          d3d12upload ! d3d12convert ! {}",
@@ -1493,6 +1507,17 @@ fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
     let still = still_of(plan, &|| frames.pull()).expect("a still");
     assert_eq!((still.width, still.height), (1280, 720));
     assert!(near(pixel(&still, 640, 360), 255), "{:?}", pixel(&still, 640, 360));
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
+    a_still_of_d3d12_frames_is_downloaded("nvh264enc", Vendor::Nvidia);
+}
+
+#[test]
+fn a_still_of_frames_copied_to_d3d11_for_amds_encoder_is_downloaded() {
+    a_still_of_d3d12_frames_is_downloaded("amfh264enc", Vendor::Amd);
 }
 
 /// The bytes a stream gave: each `on_bytes` call's arrival and bytes.
