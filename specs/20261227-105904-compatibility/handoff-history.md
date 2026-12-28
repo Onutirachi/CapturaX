@@ -88,3 +88,7 @@ Finished sessions, moved from [handoff.md](handoff.md).
   commit, LIV-2, LIV-4 and LIV-5 into the router choice's.
 - T043: `Keeping::follow` in `app/src/features/live/router.rs`, told by Access's 30 s gathering; research R11, "As built (T043)". The
   contract changed first: a new IPv4 searches again too. Simulated routers only. Whole checks: Windows 1782, Linux 1745.
+- T044: `look_up`, `network_changed` and `router_said` in `app/src/features/access/logic.rs`; research R11, "As built (T044)". Unit tests
+  only, no real lookup made. Whole checks: Windows 1788, Linux 1751. Found on the way: `the_connected_service_of_one_router_is_used`
+  failed by chance (2 of 12 runs), since the simulated router answered in order what the app asks side by side; answered by service
+  now, 200 of 200, folded into the router choice's commit.

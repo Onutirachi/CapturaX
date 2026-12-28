@@ -38,8 +38,12 @@ Address changes arrive with Access's 30 s gathering, so within 60 s.
 ## Lookup
 
 1. Made at today's moments, now also when the router gave an address; never with a Public address set.
-2. Once per showing and per live, not at each 30 s gathering.
-3. It fails: nothing changes.
+2. Once per showing and per live, after the router's answer, not at each 30 s gathering. A live's is made again at a
+   showing only when it gave nothing; not made when the router's own address is already a shared one.
+3. It fails: nothing changes, an address looked up before included.
+4. The PC's IPv4 or gateway changed: the router's answer and the address looked up are forgotten, and so is the answer of a
+   lookup under way. The router gives another internet address than before: only the address looked up. Looked up again
+   at once while the link shows, else at the next showing or Copy link (constitution V: no lookup outside its moments).
 
 ## Rules to test
 

@@ -1,7 +1,7 @@
 //! The public IPv4 through STUN (research R15, contracts/live.md "stun"): one Binding request
 //! (RFC 8489), 20 bytes without attributes, to a well-known server, and the mapped address read
-//! from its answer. Only when Access is shown or a live starts, and only when neither the settings
-//! nor the router gave the address (constitution V); the app decides that. Nothing else is sent.
+//! from its answer. Only when Access is shown or a live starts, and never when the settings give the
+//! address (constitution V); the app decides that. Nothing else is sent.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};

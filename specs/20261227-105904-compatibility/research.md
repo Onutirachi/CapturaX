@@ -418,6 +418,11 @@ them. Each opening keeps the router that made it. **Source**, opened 2026-12-28:
   built for IGD 1. There the port stays the old address's until its lease ends, an hour at most, and IPv4 shows **Port closed**
   meanwhile, asked again every 60 s. Nothing the PC sends from its new address changes that; another external port would (LIV-8), which has no place in the roadmap.
 
+**As built (T044)**. `look_up`, `network_changed` and `router_said` in `app/src/features/access/logic.rs`. The router's link never waits
+for the lookup. An address looked up counts only for the network, and the router's internet address, it was made with: compared
+with a newer one of the router's, T045 would show a false **CGNAT**. After a change of network the router's state is told again even
+when equal, since Access forgot it.
+
 **Assumed**: that a second try at each port request is enough for an old opening whose removal got no answer. False: it stays open until
 its lease ends, or, with no lease, until the next start's cleanup. Simulated routers only: no router answers UPnP on the maintainer's network.
 

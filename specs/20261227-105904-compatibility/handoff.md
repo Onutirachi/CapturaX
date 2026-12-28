@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T043, T041a, T051a and T051b are done.
+Implementation approved and started: T001 to T044, T041a, T051a and T051b are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T043, T041a, T051a and T051b are do
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,9 +23,10 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T043: the openings follow the PC's new IPv4, IPv6 or gateway (research R11, "As built (T043)"). Access tells the addresses at each
-30 s gathering; `Net` in `app/src/features/access/logic.rs` holds them as `router::Addresses`.
-`firewall_enabled()` and `links::is_public` are ready for T045.
+T044: the public address is looked up also when the router gives one, once per showing and per live, and forgotten when the
+network or the router's internet address changes (research R11, "As built (T044)"; contract "Lookup"). For T045: `found.stun` and
+the router's address in `app/src/features/access/logic.rs` are always of the same network, so they can be compared as they are;
+`firewall_enabled()` and `links::is_public` are ready.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -99,6 +100,13 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Taken by the agent in T043, open to correction (contract "Keeping"): a new IPv4 searches for the router again, as Tailscale does; a
   live started with no IPv4 is told as no router and opens its port when there is one; an old opening not closed is tried again.
 
+- Taken by the agent in T044, open to correction (contract "Lookup"): after a change of network during a live the lookup is made at
+  once only while Access shows, else at the next showing or Copy link (constitution V); a failed lookup keeps the address known
+  before; none is made when the router's own address is already a shared one.
+
+- Maintainer, 2026-12-28: no other external port when the router's is taken (LIV-8): rare, left out, also of roadmap #10f. A new
+  IPv4 on a router in secure mode may stay closed up to an hour (research R11, T043).
+
 - Maintainer, 2026-12-28: T051a, before T052: the techniques approved only on earlier notes are compared again, our code
   against the sources. A sample of 21 claims of the last specs was checked that day: 20 hold; how Tailscale prefers the
   default gateway was confirmed only in part (it was not disproved). It found T041a.
@@ -108,14 +116,12 @@ Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Open questions
 
-- Asked to the maintainer in T043: does another external port when the router's is taken (LIV-8) enter roadmap #10f? It would also
-  serve a new IPv4 on a router in secure mode, closed up to an hour today (research R11, T043). Recommended: leave it out, it is rare.
+None.
 
 ## Next step
 
-T044: the lookup also when the router gave an address: "Lookup" in [router](contracts/router.md), `look_up_unknown` and `gather` in
-`app/src/features/access/logic.rs`. Found in T043 and part of it: during a live the address looked up is never asked again, so after
-the PC changes network the link would show the old one. Phase 11 of [tasks.md](tasks.md).
+T045: the two new rows (amber **CGNAT** and **No UPnP**), in `crates/live/src/links.rs`, `app/src/features/access/logic.rs` and
+`app/ui/components/stream-panel.slint`: data-model.md's table and Phase 11 of [tasks.md](tasks.md).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.

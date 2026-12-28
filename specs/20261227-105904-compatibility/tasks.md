@@ -238,7 +238,7 @@ Never stage `scratch/`.
 - [x] T043 [US4] The openings follow a new IPv4, IPv6 or gateway within 60 s, in `app/src/features/live/router.rs` and `logic.rs`, from
   Access's 30 s gathering: only the kind that changed, the old one closed; nothing while there is no address. Tests: each change, an
   address gone and back, no opening left at the end
-- [ ] T044 [P] [US4] The lookup also when the router gave an address, once per showing and per live and never with a Public address
+- [x] T044 [P] [US4] The lookup also when the router gave an address, once per showing and per live and never with a Public address
   set, in `app/src/features/access/{logic,io}.rs`; a failure changes nothing (FR-021; constitution V). An address looked up
   before the PC's network changed (`router::Addresses`, T043) is forgotten: today it is kept for the whole live
 - [ ] T045 [US4] Two new rows in `crates/live/src/links.rs` and `app/src/features/access/logic.rs`: IPv4 with both addresses public and

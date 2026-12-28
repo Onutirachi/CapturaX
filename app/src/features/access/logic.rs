@@ -7,8 +7,9 @@
 //! The router is asked first (UPnP, T056): when Access shows before a live, by a check that opens
 //! nothing; during a live, by the thread that keeps its openings (the live's). The STUN lookup
 //! (constitution V) runs on a thread of its own, only when Access shows, the dock popover's Copy
-//! link needs the address (FR-002) or a live starts, and only when neither the settings nor the
-//! router give it.
+//! link needs the address (FR-002) or a live starts, once each time, and never when the settings give
+//! it. A router's public address does not spare it: another NAT may stand before the router
+//! (compatibility FR-021).
 //!
 //! What the logic reads of the system comes with each event ([`Input`]): whether Access shows,
 //! whether the live's server holds the port, and, when the event gathers ([`Access::wants_net`]),
@@ -18,7 +19,7 @@ use core::net::Ipv4Addr;
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
-use ::live::links::{Card, CardAction, Found, Mapping, Path, RouterFound, Tag, links};
+use ::live::links::{Card, CardAction, Found, Mapping, Path, RouterFound, Tag, is_public, links};
 use settings::{LiveLink, Settings};
 
 use crate::core::{Apply, Ctx, Logic, Note, Out};
@@ -177,6 +178,14 @@ pub struct Access {
     found: Found,
     /// A STUN lookup runs.
     looking: bool,
+    /// The lookup of this showing, or of this live, was made.
+    looked: bool,
+    /// The network changed while the lookup ran: its answer may be the old one's.
+    stale: bool,
+    /// The PC's IPv4 and gateway that what was found belongs to; the last ones known.
+    network: (Option<Ipv4Addr>, Option<Ipv4Addr>),
+    /// The internet address the router last gave on this network.
+    external: Option<Ipv4Addr>,
     /// The last lookup gave no address; before one is made the address is only not known yet.
     lookup_failed: bool,
     /// **Copy link** was asked before the address was known: copied when the check ends (FR-002).
@@ -215,6 +224,8 @@ impl Logic for Access {
         match event {
             Event::Shown => {
                 if shown {
+                    // A live's own lookup is made again only when it gave nothing.
+                    self.looked &= bound && self.found.stun.is_some();
                     self.gather(true, &mut s);
                 }
             }
@@ -285,6 +296,7 @@ impl Logic for Access {
             Event::LiveBound(true) => {
                 self.next = Some(ctx.now + REGATHER);
                 self.live_upnp = Some(s.settings.streaming.upnp);
+                self.looked = false;
                 self.gather(false, &mut s);
             }
             Event::LiveBound(false) => self.gather(false, &mut s),
@@ -292,17 +304,17 @@ impl Logic for Access {
                 self.live_waits = asked;
                 if !asked {
                     self.found.router = None;
-                    self.look_up_unknown(&mut s);
+                    self.look_up(&mut s);
                 }
                 self.show(&mut s);
             }
-            // Its first answer brings the lookup when it gives no address; the later ones do not
-            // (FR-013).
+            // Its first answer brings the lookup; the later ones do not (FR-013), unless Access shows
+            // and the internet address changed.
             Event::RouterFound(state) => {
-                self.found.router = state.router;
+                let changed = self.router_said(state.router);
                 self.found.pinhole = state.pinhole;
-                if std::mem::take(&mut self.live_waits) {
-                    self.look_up_unknown(&mut s);
+                if std::mem::take(&mut self.live_waits) || (changed && shown) {
+                    self.look_up(&mut s);
                 }
                 self.show(&mut s);
             }
@@ -323,25 +335,34 @@ impl Logic for Access {
             Event::RouterChecked { port, router } => self.router_checked(port, router, &mut s),
             Event::CheckFailed => {
                 self.checking = false;
-                self.look_up_ipv4(&mut s);
+                self.look_up(&mut s);
             }
             Event::Stun(address) => {
                 self.looking = false;
-                self.lookup_failed = address.is_none();
-                match address {
-                    Some(address) => log::info!("access: lookup gave {address}"),
-                    None => log::info!("access: lookup gave no address"),
+                if std::mem::take(&mut self.stale) {
+                    log::info!("access: lookup left out: the network changed meanwhile");
+                    if shown || self.copy_waits {
+                        self.look_up(&mut s);
+                    }
+                } else {
+                    self.lookup_failed = address.is_none();
+                    match address {
+                        Some(address) => log::info!("access: lookup gave {address}"),
+                        None => log::info!("access: lookup gave no address"),
+                    }
+                    // A failure leaves what was known (compatibility FR-021).
+                    self.found.stun = address.or(self.found.stun);
                 }
-                self.found.stun = address;
                 self.show(&mut s);
             }
             Event::LookupFailed => {
                 self.looking = false;
+                self.stale = false;
                 self.lookup_failed = true;
                 self.show(&mut s);
             }
-            // During a live, every 30 s: gathered again without the lookup (FR-013); its router's
-            // openings follow the addresses (compatibility FR-020).
+            // During a live, every 30 s: gathered again without the lookup (FR-013), unless Access
+            // shows and the network changed; its router's openings follow the addresses (compatibility FR-020).
             Event::Tick => {
                 if self.next.is_some_and(|at| ctx.now >= at) {
                     self.next = Some(ctx.now + REGATHER);
@@ -395,6 +416,8 @@ impl Access {
         let streaming = &s.settings.streaming;
         let public = streaming.public_address.trim().to_owned();
         let port = streaming.port;
+        let changed = self.network_changed(&net.pc);
+        let lookup = lookup || (changed && s.bound && s.shown);
         let found = &mut self.found;
         found.public_address = (!public.is_empty()).then_some(public);
         found.upnp_enabled = self.live_upnp.unwrap_or(streaming.upnp);
@@ -403,18 +426,13 @@ impl Access {
         found.local_ipv4 = net.pc.ipv4;
         found.global_ipv6 = net.pc.ipv6;
         let no_ipv6 = found.global_ipv6.is_none();
-        let looked_up = found.stun.is_some();
         let local = found.local_ipv4.filter(|_| found.upnp_enabled);
         if (lookup || self.copy_waits) && found.public_address.is_none() {
             match local {
-                // The live's own thread asks the router, and the lookup's answer is not asked again.
-                _ if s.bound => {
-                    if !looked_up {
-                        self.look_up_unknown(s);
-                    }
-                }
+                // The live's own thread asks the router.
+                _ if s.bound => self.look_up(s),
                 Some(pc) => self.check_router(port, pc, s),
-                None => self.look_up_ipv4(s),
+                None => self.look_up(s),
             }
         }
         // The choice disappears while chosen (FR-015).
@@ -430,8 +448,44 @@ impl Access {
         }
     }
 
-    /// Asks the router what a live on `port` would find; the lookup follows when it gives no
-    /// address.
+    /// Whether the PC is on another network than what was found belongs to: then that is forgotten.
+    /// An address gone for a moment changes nothing, as for the live's openings (`Keeping::follow`).
+    fn network_changed(&mut self, pc: &router::Addresses) -> bool {
+        let Some(ipv4) = pc.ipv4 else {
+            return false;
+        };
+        let new = (Some(ipv4), pc.gateway.or(self.network.1));
+        let old = std::mem::replace(&mut self.network, new);
+        let changed = old.0.is_some() && (old.0 != new.0 || (old.1.is_some() && old.1 != new.1));
+        if changed {
+            log::info!("access: the PC's network changed: addresses forgotten");
+            self.found.router = None;
+            self.external = None;
+            self.forget_lookup();
+        }
+        changed
+    }
+
+    /// Takes what the router says. True when its internet address is another one than before: it
+    /// connected again, and the address looked up before is forgotten.
+    fn router_said(&mut self, router: Option<RouterFound>) -> bool {
+        self.found.router = router;
+        let external = router.and_then(|r| r.external).filter(|a| !a.is_unspecified());
+        let changed = external.is_some_and(|new| self.external.replace(new).is_some_and(|old| old != new));
+        if changed {
+            self.forget_lookup();
+        }
+        changed
+    }
+
+    fn forget_lookup(&mut self) {
+        self.found.stun = None;
+        self.lookup_failed = false;
+        self.looked = false;
+        self.stale = self.looking;
+    }
+
+    /// Asks the router what a live on `port` would find; the lookup follows its answer.
     fn check_router(&mut self, port: u16, pc: Ipv4Addr, s: &mut Step) {
         if self.checking {
             return;
@@ -451,20 +505,28 @@ impl Access {
                 self.gather(true, s);
             }
         } else {
-            self.found.router = router;
-            self.look_up_unknown(s);
+            self.router_said(router);
+            self.look_up(s);
             self.show(s);
         }
     }
 
-    /// The lookup, unless the settings or the router already give the address.
-    fn look_up_unknown(&mut self, s: &mut Step) {
+    /// The STUN lookup, once per showing and per live, after the router's answer. Not with a Public
+    /// address set, nor when the router's own address already shows a shared one (CGNAT).
+    fn look_up(&mut self, s: &mut Step) {
         let found = &self.found;
-        let from_router = found.router.filter(|_| found.upnp_enabled).and_then(|r| r.external);
-        let known = found.public_address.is_some() || from_router.is_some_and(|a| !a.is_unspecified());
-        if !known && !self.live_waits {
-            self.look_up_ipv4(s);
+        let shared = found
+            .router
+            .filter(|_| found.upnp_enabled)
+            .and_then(|r| r.external)
+            .is_some_and(|a| !a.is_unspecified() && !is_public(a));
+        let set = !s.settings.streaming.public_address.trim().is_empty();
+        if set || shared || self.live_waits || self.looked || self.looking {
+            return;
         }
+        self.looked = true;
+        self.looking = true;
+        s.outs.push(Out::Do(Command::LookUp));
     }
 
     /// The port, the UPnP switch or the Public address changed: what Access shows follows, with the
@@ -474,18 +536,11 @@ impl Access {
             self.found.router = None;
         }
         self.lookup_failed = false;
+        // One that gave nothing is made again.
+        self.looked &= self.found.stun.is_some();
         if s.shown || self.next.is_some() {
             self.gather(s.shown, s);
         }
-    }
-
-    /// The STUN lookup, once at a time.
-    fn look_up_ipv4(&mut self, s: &mut Step) {
-        if self.looking {
-            return;
-        }
-        self.looking = true;
-        s.outs.push(Out::Do(Command::LookUp));
     }
 
     /// The **Link** row on the panel.
@@ -925,8 +980,8 @@ mod tests {
         assert!(matches!(&outs[1], Out::Tell(Note::PcAddresses(pc)) if *pc == run.net.pc));
         assert_eq!(run.read, [8787]);
         assert_eq!(run.access.next_wake(), Some(start + REGATHER * 2));
-        // A live without a router to ask looks up at once.
-        run.access.found.stun = None;
+        // Another live, without a router to ask, looks up at once.
+        run.send(Event::LiveBound(true));
         assert_eq!(names(&run.send(Event::RouterStarted(false))), ["lookup", "show"]);
         // The end: no more ticks, the port checked again.
         run.send(Event::Stun(Some("203.0.113.7".parse().unwrap())));
@@ -1046,5 +1101,172 @@ mod tests {
         // The address cleared: the router is asked again.
         let outs = run.send(Event::PublicAddress(String::new()));
         assert!(names(&outs).contains(&"check"));
+    }
+
+    fn v4(text: &str) -> Ipv4Addr {
+        text.parse().unwrap()
+    }
+
+    /// A router that gives `external` and can open the port.
+    fn routed(external: &str) -> Option<RouterFound> {
+        Some(RouterFound {
+            external: Some(v4(external)),
+            mapping: Mapping::Possible,
+        })
+    }
+
+    fn checked(external: &str) -> Event {
+        Event::RouterChecked {
+            port: 8787,
+            router: routed(external),
+        }
+    }
+
+    fn told(external: &str) -> Event {
+        Event::RouterFound(router::State {
+            router: routed(external),
+            pinhole: None,
+        })
+    }
+
+    /// A live whose router and lookup both gave `203.0.113.7`.
+    fn live(shown: bool) -> Run {
+        let mut run = Run::new();
+        run.shown = shown;
+        run.bound = true;
+        run.send(Event::LiveBound(true));
+        run.send(Event::RouterStarted(true));
+        assert_eq!(names(&run.send(told("203.0.113.7"))), ["lookup", "show"]);
+        run.send(Event::Stun(Some(v4("203.0.113.7"))));
+        run
+    }
+
+    fn tick(run: &mut Run) -> Outs {
+        run.now += REGATHER;
+        run.send(Event::Tick)
+    }
+
+    #[test]
+    fn the_lookup_is_made_once_per_showing_also_with_the_router_s_address() {
+        let mut run = Run::new();
+        run.send(Event::Shown);
+        let outs = run.send(checked("203.0.113.7"));
+        assert_eq!(names(&outs), ["lookup", "show"]);
+        // The router's link does not wait for it, and its failure changes nothing.
+        let row = shown_row(&outs);
+        assert!(row.copy);
+        assert_eq!(shown_row(&run.send(Event::Stun(None))), row);
+        run.send(Event::Shown);
+        assert_eq!(names(&run.send(checked("203.0.113.7"))), ["lookup", "show"]);
+        run.send(Event::Stun(Some(v4("203.0.113.7"))));
+        // Checked again in the same showing (another setting): not looked up again.
+        run.send(Event::Upnp(true));
+        assert_eq!(names(&run.send(checked("203.0.113.7"))), ["show"]);
+        // The next showing asks again; a failure then keeps the address.
+        run.send(Event::Shown);
+        assert_eq!(names(&run.send(checked("203.0.113.7"))), ["lookup", "show"]);
+        run.send(Event::Stun(None));
+        assert_eq!(run.access.found.stun, Some(v4("203.0.113.7")));
+    }
+
+    #[test]
+    fn no_lookup_with_a_public_address_or_a_shared_one_on_the_router() {
+        let mut run = Run::new();
+        run.send(Event::Shown);
+        assert_eq!(names(&run.send(checked("100.64.0.1"))), ["show"]);
+        // The Public address is set in the settings, Access hidden, while the router is asked.
+        for answer in [checked("203.0.113.7"), Event::CheckFailed] {
+            let mut run = Run::new();
+            run.send(Event::Shown);
+            run.shown = false;
+            run.send(Event::PublicAddress("me.example.org".into()));
+            assert!(!names(&run.send(answer)).contains(&"lookup"));
+        }
+        let mut run = Run::new();
+        run.settings.streaming.public_address = "me.example.org".into();
+        run.bound = true;
+        run.send(Event::LiveBound(true));
+        run.send(Event::RouterStarted(true));
+        assert_eq!(names(&run.send(told("203.0.113.7"))), ["show"]);
+    }
+
+    #[test]
+    fn a_live_looks_up_once() {
+        let mut run = live(true);
+        assert_eq!(names(&run.send(told("203.0.113.7"))), ["show"]);
+        assert_eq!(names(&run.send(Event::Shown)), ["show", "tell"]);
+        assert_eq!(names(&tick(&mut run)), ["show", "tell"]);
+    }
+
+    #[test]
+    fn a_network_changed_during_a_live_forgets_the_addresses() {
+        // Hidden: nothing is asked outside until the link shows or is copied.
+        let mut run = live(false);
+        run.net.pc.ipv4 = Some(v4("192.168.1.20"));
+        let outs = tick(&mut run);
+        assert_eq!(names(&outs), ["show", "tell"]);
+        assert!(shown_row(&outs).unknown);
+        assert_eq!(names(&run.send(Event::Copy)), ["lookup", "show", "tell"]);
+        let outs = run.send(Event::Stun(Some(v4("198.51.100.4"))));
+        assert_eq!(outs[1], Out::Do(Command::Copy("http://198.51.100.4:8787".into())));
+        // Shown: looked up at once, and the new router's address does not ask again.
+        let mut run = live(true);
+        run.net.pc.gateway = Some(v4("192.168.0.254"));
+        assert_eq!(names(&tick(&mut run)), ["lookup", "show", "tell"]);
+        run.send(Event::Stun(Some(v4("198.51.100.4"))));
+        assert_eq!(names(&run.send(told("198.51.100.4"))), ["show"]);
+        // A new IPv6, and an address gone for a moment, change nothing.
+        run.net.pc.ipv6 = Some("2001:db8::1".parse().unwrap());
+        assert_eq!(names(&tick(&mut run)), ["show", "tell"]);
+        let pc = run.net.pc;
+        for away in [
+            router::Addresses { ipv4: None, ..pc },
+            router::Addresses { gateway: None, ..pc },
+        ] {
+            run.net.pc = away;
+            assert_eq!(names(&tick(&mut run)), ["show", "tell"]);
+            run.net.pc = pc;
+            assert_eq!(names(&tick(&mut run)), ["show", "tell"]);
+        }
+        assert_eq!(run.access.found.stun, Some(v4("198.51.100.4")));
+    }
+
+    /// A VPN that comes and goes between two ticks, seen only by an opened popover.
+    #[test]
+    fn a_change_seen_outside_the_tick_reaches_the_openings_too() {
+        let mut run = live(false);
+        let home = run.net.pc;
+        run.net.pc.ipv4 = Some(v4("10.8.0.2"));
+        let outs = run.send(Event::Popover);
+        assert!(run.access.found.router.is_none());
+        assert!(outs.contains(&Out::Tell(Note::PcAddresses(run.net.pc))));
+        run.net.pc = home;
+        assert!(tick(&mut run).contains(&Out::Tell(Note::PcAddresses(home))));
+    }
+
+    #[test]
+    fn a_lookup_the_network_change_overtook_is_left_out() {
+        let mut run = Run::new();
+        run.bound = true;
+        run.send(Event::LiveBound(true));
+        assert_eq!(names(&run.send(Event::RouterStarted(false))), ["lookup", "show"]);
+        run.net.pc.ipv4 = Some(v4("192.168.1.20"));
+        assert!(!names(&tick(&mut run)).contains(&"lookup"));
+        assert_eq!(
+            names(&run.send(Event::Stun(Some(v4("203.0.113.7"))))),
+            ["lookup", "show"]
+        );
+        assert_eq!(run.access.found.stun, None);
+        let outs = run.send(Event::Stun(Some(v4("198.51.100.4"))));
+        assert_eq!(shown_row(&outs).url, "http://198.51.100.4:8787");
+    }
+
+    #[test]
+    fn a_router_that_connected_again_forgets_the_address_looked_up() {
+        let mut run = live(false);
+        assert_eq!(names(&run.send(told("198.51.100.4"))), ["show"]);
+        assert_eq!(run.access.found.stun, None);
+        let mut run = live(true);
+        assert_eq!(names(&run.send(told("198.51.100.4"))), ["lookup", "show"]);
     }
 }

@@ -369,6 +369,8 @@ where
             log::info!("router: the PC's network changed: searched again");
             self.router = None;
             self.state.router = None;
+            // Access forgot the old one's answer: the new one's is told even when equal.
+            self.told = None;
             self.search = Some(now);
             self.port = Wanted::default();
             self.read = None;
@@ -1149,8 +1151,10 @@ mod tests {
             (fake.times("pinhole 8787"), fake.times("close 1")),
             (vec![0], vec![600])
         );
-        // Nothing changed for the viewers.
-        assert_eq!(states(&events).len(), 2);
+        // Told again, though equal: Access forgot what the old network's router said.
+        let told = states(&events);
+        assert_eq!(told.len(), 3);
+        assert_eq!((told[1].1, told[1].2), (told[2].1, told[2].2));
         assert!(fake.is_closed() && list.is_empty());
 
         let fake = Fake::default();
