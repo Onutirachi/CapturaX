@@ -4,7 +4,8 @@
 
 ## State
 
-Implementation approved and started: T001 to T020 are done (phases 2 to 4 complete; phase 5 but for T021).
+Implementation approved and started: T001 to T021 are done (phases 2 to 5), with two faults found by T021 open
+(Open questions).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -50,6 +51,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
   simulated sessions only: this PC is not capped, so neither the card nor the notice was seen in the running app.
 - T020: `surface_format` in `app/src/render/gpu.rs`: the first of `Bgra8Unorm` and `Rgba8Unorm` in the surface's list;
   without one, the first that is not sRGB, as before. Tested on lists only; the window on an HDR screen: T021.
+- T021: results in `measurements.md` (the two graphics cards, HDR). The encoder's card is kept. HDR is right, on a virtual
+  screen, removed after. The notes "not seen" and "T021 must look" above are settled, but for T018's fallback and
+  T019a's card and notice.
 
 ## Decisions
 
@@ -75,12 +79,16 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Open questions
 
-None.
+For the maintainer, both found by T021:
+
+1. AMD's encoder sometimes loses 19 to 25 % of a 1080p60 recording (SC-002 not met), at other times none. Recommended:
+   `preset=balanced` for AMD's recordings (2.4 times faster), once its quality is measured on a hard picture.
+2. A window that leaves an HDR screen is recorded dark for about 0.4 s. Recommended: read the screen again as soon as the
+   window's monitor changes, not only every 250 ms.
 
 ## Next step
 
-T021 (foreground, Windows: say what it will do and wait for the maintainer's go), with everything above marked "T021".
-If the maintainer is not available, phase 6 (T022 on) does not wait for it.
+The answers above (each a small task after T021, before the checkpoint of US1), then phase 6 (T022 on).
 Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

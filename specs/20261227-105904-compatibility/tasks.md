@@ -116,8 +116,8 @@ Never stage `scratch/`.
   (`app/src/features/screen_source/logic.rs`), the card under FPS in both panels and the notice; tests of each
 - [x] T020 [P] [US1] The preview's surface picks `Bgra8Unorm` or `Rgba8Unorm` by name in `app/src/render/gpu.rs` instead of the
   first that is not sRGB; test with a list that starts with a 10-bit and an FP16 format
-- [ ] T021 [US1] **Foreground**, Windows, one session: quickstart §3, 3, with the capture on the encoder's card and on the
-  screen's, and 4 (HDR on for the ARZOPA; the maintainer looks); also the preview's window moved to the other card's screen.
+- [x] T021 [US1] **Foreground**, Windows, one session: quickstart §3, 3, with the capture on the encoder's card and on the
+  screen's, and 4 (HDR on for a virtual screen); also the preview's window moved to the other card's screen.
   Keep the encoder's card only if it is better; HDR off after. Results in `measurements.md`, the choice in research R3
 
 **Checkpoint**: US1 complete except its final checks.

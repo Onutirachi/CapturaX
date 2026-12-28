@@ -109,6 +109,11 @@ identifier changes when its driver restarts) gives the default one.
 card it works too, with the copy through the processor. A screenshot of the recording needs `d3d11download`:
 `d3d12download` links with Direct3D 11 memory and then refuses it (`not-negotiated`).
 
+**Measured (T021)**: the choice of card loses no frame either way with NVENC, so **the encoder's card is kept**: with it
+the other card does nothing. AMD's encoder lost frames in some runs and none in others, on either card: not the capture's
+card (measurements.md). OBS (`texture-amf.cpp`, `check_preset_compatibility`) lowers AMF's preset a step at a time
+(quality, balanced, speed) when the card's reported throughput is not enough; it checks once, at the start.
+
 **What others do**: Sunshine captures and encodes on the card whose screen passes a test
 (SUN `display_base.cpp`); OBS uses one configured card and changes to WGC on a laptop with two.
 
@@ -147,8 +152,8 @@ above 5 %. FR-008's 5 % over 10 s matches the red. The count is `appsrc`'s own `
 
 ## R6. HDR (FR-010)
 
-The **ARZOPA** monitor, on the AMD card, accepts HDR10 (EDID, HDR metadata block); the others do not. So this is
-tested on real hardware.
+No monitor of the maintainer does HDR. The ARZOPA's EDID has an HDR10 block, but Windows reports HDR as not supported
+on all five screens (`DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`). T021 used a virtual screen instead.
 
 | Project | HDR screen to standard range |
 |---|---|
@@ -172,6 +177,10 @@ elements and encoders share the device's context. If it cannot be made, the capt
 The tests run the shader itself on Windows' software renderer. **Not seen on a real HDR screen**: that Windows' half-float
 pictures can be bound to the shader, that a pool made again gives a picture of a still screen, and that the factory goes
 stale when HDR is switched. Before 24H2 nothing changed: `reinhard` was already set, for duplication only.
+
+**Seen (T021)**, on a virtual HDR screen: the three open points above hold (the shader takes Windows' pictures, a still
+screen follows every change, the factory goes stale). **Fault found**: a window that leaves an HDR screen is dark for up
+to about 0.4 s, because the white level is read only every 250 ms and the old one is used until then.
 
 **Preview**: the surface picks `Bgra8Unorm` or `Rgba8Unorm` by name instead of "the first that is not sRGB".
 Without either (T020), the first that is not sRGB is still taken.

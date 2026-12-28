@@ -44,7 +44,7 @@ the card, sound on `Voicemeeter VAIO3 Input`. Linux: a virtual camera and input.
 | 1 | Windows | **before the fix**, 50 recordings of a screen on a loaded PC, first frames read | how many are black: whether it reaches users | agent |
 | 2 | Windows | the same, after | 50 of 50 with the picture (SC-004) | agent |
 | 3 | Windows | 60 s of a 1080p60 screen of each card, with each card's encoder, 4 runs | 0 lost (SC-002) | agent |
-| 4 | Windows | HDR on for the ARZOPA: record and stream a page with grays, white and highlights; preview window on it | as FR-010 | agent; maintainer looks |
+| 4 | Windows | HDR on for a virtual screen (no monitor has HDR; measurements.md, T021): record a page with grays, white and highlights; preview window on it | as FR-010 | agent |
 | 5 | Windows | Camera (NVIDIA Broadcast) and a softcam: list, preview, record, live | SC-005 | agent |
 | 6 | Windows | Color standard on the card, each value, all four outputs | follow at once; kept after a restart | agent; maintainer looks |
 | 7 | Windows | a 1080p60 screen recorded while the encoder is overloaded | one notice | agent |
@@ -57,7 +57,7 @@ the card, sound on `Voicemeeter VAIO3 Input`. Linux: a virtual camera and input.
 | 14 | both | earlier specs' manual checks of the changed parts | the same (SC-011) | agent |
 
 **Not tried on real hardware**, to be listed in the measurements: Intel encoders, a laptop, a real ultrawide
-screen, another capture card, surround from a console, two routers, CGNAT, Windows before 24H2, GNOME, Sway,
+screen, a real HDR monitor, another capture card, surround from a console, two routers, CGNAT, Windows before 24H2, GNOME, Sway,
 Hyprland and X11 window managers, unless the maintainer allows installing one on the Linux PC.
 
 After a test: HDR off, softcam unregistered, `vivid` unloaded, PipeWire as before.

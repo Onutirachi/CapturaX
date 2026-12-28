@@ -75,3 +75,48 @@ copy. 180 of 180 on the maintainer's Windows PC (the table); 30 of 30 on the Lin
 | H.264 | `nvh264enc`, `amfh264enc`, `d3d12h264device1enc` | 4096 × 1152, 120 of 120 |
 | HEVC | `nvh265enc`, `amfh265enc` | as the source, 40 of 40 |
 | AV1 | `nvav1enc` | as the source, 20 of 20, after the tier's fix (research R2); before it, none from 3840 × 2160 up |
+
+## The two graphics cards (T021, SC-002)
+
+2026-12-27, Windows. A 1920 × 1080 page that moves at 144 Hz, full screen; recorded in H.264 at 60 fps for 60 s, no sound,
+the app in the tray. Each picture carries its time and number, read back from the file. The maintainer was using the PC
+on the other screens. Script: `scratch/t021/run.py`.
+
+| Screen | Encoder | Captured on | Lost at the encoder | Encoder's use |
+|---|---|---|---|---|
+| ARZOPA (AMD) | `nvh264enc` | NVIDIA (as built) | **0** of 3608 | 17 % |
+| ARZOPA | `nvh264enc` | AMD, the screen's | 0 of 3607 | 15 % |
+| AOC (NVIDIA) | `nvh264enc` | NVIDIA | **0** of 3609 | 16 % |
+| ARZOPA | `amfh264enc` | AMD | **908** of 3606 | 100 % |
+| AOC | `amfh264enc` | AMD (as built) | **669** of 3607 | 58 % |
+| AOC | `amfh264enc` | NVIDIA, the screen's | 898 of 3607 | 98 % |
+| ARZOPA, 20 min later | `amfh264enc` | AMD | **0** of 3607 | 43 % |
+
+- NVIDIA's encoder passes SC-002. The capture's card changes nothing in the frames: the encoder's is kept.
+- **AMD's encoder passes only sometimes; the cause is not proven.** In the bad runs it was nearly full and made about 45
+  frames a second; in the good one it made 60 at 43 %: about 3 times slower at the same work, as with a lower clock. It also
+  lost frames with a still page (82 of the first 600), and none in four later runs of 16 s, with T017's path, with the one
+  before it, with `ultra-low-latency` and with `preset=speed`: those four compare nothing, as the fault was away.
+- Outside the app, 480 pictures of that page as fast as it takes them: `quality` (ours) 120 fps, `balanced` 293, `speed` 306;
+  `ultra-low-latency` with `quality` 138. The same PSNR (48.7 dB), but on an easy picture (1.6 Mb/s).
+
+**The preview's window** moved between the AOC and the ARZOPA: 60 presented a second on both, about 2 ms, colors right.
+
+## HDR (T021, FR-010)
+
+No monitor of the maintainer does HDR, so a virtual screen was used (Virtual Display Driver 26.12.3, signed; Windows 11
+26H2, build 26300), removed after. A still page drawn in HDR; values read from the recordings, of 255.
+Scripts: `scratch/t021/hdrrun.py`, `hdrwin.py`, `windowhdr.py`.
+
+| | Grays to 224 | White | 1.5, 2, 3 times white |
+|---|---|---|---|
+| HDR off | within 1 | 255 | 255, 255, 255 |
+| HDR on, white at 300, 400 and 200 nits | the same | 239 | 248, 250, 251 |
+
+- HDR switched on and off and the white level moved during one recording of the still page: followed each time, with
+  `nvh264enc` and `amfh264enc`, each capturing on its card. With `amfh264enc`, where every frame was checked, none had
+  wrong grays.
+- A window recorded while it went from the HDR screen to the AOC and back: right on each. **On leaving the HDR screen, 23
+  frames (about 0.4 s) are dark**: research R6.
+- The preview's window on the HDR screen, off and on: 60 a second, the same colors in the interface.
+- **Not tried**: a real HDR monitor, a live (it takes the same capture), Windows before 24H2.

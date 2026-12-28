@@ -440,8 +440,8 @@ KDE and in the other desktops the plan can run there.
 
 - Hardware at hand: the Windows PC has NVIDIA and AMD graphics, each with a screen, which covers two
   graphics cards and AMD's encoder. There is no Intel graphics, laptop, ultrawide screen, second
-  capture card or second router: those are simulated and listed per FR-032. The ARZOPA monitor, on the
-  AMD card, does HDR.
+  capture card or second router: those are simulated and listed per FR-032. No monitor does HDR:
+  that is tested on a virtual screen.
 - The capture card stays on the Windows PC; the Linux PC uses the webcam and virtual devices.
 - Other desktops are tried on the Linux PC only if they can be added without changing its KDE, with the
   maintainer's go.
