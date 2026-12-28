@@ -927,9 +927,11 @@ pub enum Command {
         text: String,
         target: AppTarget,
     },
-    /// The range in use of the held device `id` reaches the live's pipeline that runs.
-    InputRange {
+    /// The matrix and range in use of the held device `id` reach the live's pipeline that runs
+    /// (compatibility FR-013).
+    InputColor {
         id: String,
+        matrix: capture::Matrix,
         range: capture::Range,
     },
     /// **Go live** reads "Starting…" (FR-004), and the port is locked (FR-030), or not.
@@ -1790,7 +1792,7 @@ impl Live {
 
     /// What changed for the held device: Go live or the Apply goes on once it plays, with the
     /// lower output when the live's Resolution or FPS asks for one (FR-010), or is refused; the
-    /// range in use goes to the pipeline; a missing or back device shows in **View in preview**.
+    /// color in use goes to the pipeline; a missing or back device shows in **View in preview**.
     fn held_device(&mut self, change: DeviceChange, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         match change {
             DeviceChange::Plays(playing) => {
@@ -1811,13 +1813,14 @@ impl Live {
                 self.video_ready(playing.video(), found, ctx)
             }
             DeviceChange::Failed => self.not_playing(ctx),
-            DeviceChange::Range(range) => ctx
+            DeviceChange::Color(matrix, range) => ctx
                 .facts
                 .device_source
                 .get(Consumer::Live)
                 .map(|held| {
-                    Out::Do(Command::InputRange {
+                    Out::Do(Command::InputColor {
                         id: held.id.clone(),
+                        matrix,
                         range,
                     })
                 })
@@ -4482,10 +4485,10 @@ mod tests {
             said(&on_found(&mut live, failed, None, &settings, &facts)),
             ["other", "refused"]
         );
-        let range = Event::HeldDevice(DeviceChange::Range(capture::Range::Full));
+        let range = Event::HeldDevice(DeviceChange::Color(capture::Matrix::Bt601, capture::Range::Full));
         assert!(matches!(
             on_found(&mut live, range, None, &settings, &facts).as_slice(),
-            [Out::Do(Command::InputRange { id, .. })] if id == "v4l2:card"
+            [Out::Do(Command::InputColor { id, matrix: capture::Matrix::Bt601, range: capture::Range::Full })] if id == "v4l2:card"
         ));
         let back = Event::HeldDevice(DeviceChange::Back);
         assert!(matches!(

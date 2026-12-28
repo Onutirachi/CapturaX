@@ -938,7 +938,7 @@ fn the_input_range_follows_the_source_while_recording() {
         capture::Range::Limited,
         (0, 255),
         |recorder| {
-            recorder.set_input_range(capture::Range::Full);
+            recorder.set_input_color(None, capture::Range::Full);
         },
     )
     .unwrap();
@@ -1462,6 +1462,13 @@ fn the_input_is_read_in_the_matrix_its_device_declares() {
 
 /// The Y, U and V in the middle of every decoded frame of `path`.
 fn middles(path: &Path) -> Vec<[u8; 3]> {
+    let (_, (width, height)) = video_frames(path);
+    let middle = (width as usize / 2, height as usize / 2);
+    colors_at(path, &[middle]).into_iter().map(|colors| colors[0]).collect()
+}
+
+/// The Y, U and V at each of `points` in every decoded frame of `path`.
+fn colors_at(path: &Path, points: &[(usize, usize)]) -> Vec<Vec<[u8; 3]>> {
     use gst_video::prelude::*;
     let pipeline = gst::parse::launch(&format!(
         "filesrc location=\"{}\" ! qtdemux name=d d.video_0 ! h264parse ! avdec_h264 ! \
@@ -1473,19 +1480,19 @@ fn middles(path: &Path) -> Vec<[u8; 3]> {
     .unwrap();
     let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
     pipeline.set_state(gst::State::Playing).unwrap();
-    let mut middles = Vec::new();
+    let mut colors = Vec::new();
     while let Ok(sample) = sink.pull_sample() {
         let info = gst_video::VideoInfo::from_caps(sample.caps().unwrap()).unwrap();
         let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(sample.buffer().unwrap(), &info).unwrap();
-        let at = |plane: u32, shrink: usize| {
+        let at = |plane: u32, x: usize, y: usize| {
             let stride = frame.plane_stride()[plane as usize] as usize;
-            let (x, y) = (info.width() as usize / 2 / shrink, info.height() as usize / 2 / shrink);
             frame.plane_data(plane).unwrap()[y * stride + x]
         };
-        middles.push([at(0, 1), at(1, 2), at(2, 2)]);
+        let color = |&(x, y): &(usize, usize)| [at(0, x, y), at(1, x / 2, y / 2), at(2, x / 2, y / 2)];
+        colors.push(points.iter().map(color).collect());
     }
     pipeline.set_state(gst::State::Null).unwrap();
-    middles
+    colors
 }
 
 /// What a recording of one flat picture holds: every frame's color, its time and whether it is a
@@ -1575,6 +1582,124 @@ fn the_matrix_changes_while_recording(encoder: Encoder) {
                 assert_eq!(got.frames, before.frames, "{case}: the encoder restarted");
             }
             assert_eq!(got.descriptions, 1, "{case}");
+        }
+    }
+}
+
+/// Color bars at 75 %, as RGB (as the capture crate's tests).
+const BARS: [[u8; 3]; 8] = [
+    [191, 191, 191],
+    [191, 191, 0],
+    [0, 191, 191],
+    [0, 191, 0],
+    [191, 0, 191],
+    [191, 0, 0],
+    [0, 0, 191],
+    [16, 16, 16],
+];
+
+/// The weights of red and blue in `matrix`'s luma, by the standards.
+fn weights(matrix: capture::Matrix) -> (f64, f64) {
+    match matrix {
+        capture::Matrix::Bt601 => (0.299, 0.114),
+        capture::Matrix::Bt709 => (0.2126, 0.0722),
+    }
+}
+
+/// `rgb` in `matrix`, limited range.
+fn to_yuv(rgb: [u8; 3], matrix: capture::Matrix) -> [u8; 3] {
+    let (kr, kb) = weights(matrix);
+    let [r, g, b] = rgb.map(|v| f64::from(v) / 255.0);
+    let y = kr * r + (1.0 - kr - kb) * g + kb * b;
+    let (u, v) = ((b - y) / (2.0 * (1.0 - kb)), (r - y) / (2.0 * (1.0 - kr)));
+    [16.0 + 219.0 * y, 128.0 + 224.0 * u, 128.0 + 224.0 * v].map(|v| v.round() as u8)
+}
+
+/// `yuv` of `matrix`, limited range, as RGB.
+fn to_rgb([y, u, v]: [u8; 3], matrix: capture::Matrix) -> [u8; 3] {
+    let (kr, kb) = weights(matrix);
+    let y = (f64::from(y) - 16.0) / 219.0;
+    let [u, v] = [u, v].map(|c| (f64::from(c) - 128.0) / 224.0);
+    let (r, b) = (y + 2.0 * (1.0 - kr) * v, y + 2.0 * (1.0 - kb) * u);
+    let g = (y - kr * r - kb * b) / (1.0 - kr - kb);
+    [r, g, b].map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+/// How far the furthest bar of frame `n` of the 720p H.264 in `path` is from its true color, read in
+/// BT.709, the matrix a 720p output is made in.
+fn bars_off_by(path: &Path, n: usize) -> u8 {
+    let points = BARS
+        .iter()
+        .enumerate()
+        .map(|(bar, _)| (160 * bar + 80, 360))
+        .collect::<Vec<_>>();
+    let frames = colors_at(path, &points);
+    let bars = frames[n].iter().map(|yuv| to_rgb(*yuv, capture::Matrix::Bt709));
+    bars.zip(BARS)
+        .flat_map(|(got, want)| {
+            got.into_iter()
+                .zip(want)
+                .map(|(a, b)| a.abs_diff(b))
+                .collect::<Vec<_>>()
+        })
+        .max()
+        .unwrap()
+}
+
+/// Compatibility SC-006, recording and live: a card whose declared standard is wrong gives the bars
+/// their true colors from the moment the right one is chosen, in a file and in a live's stream.
+#[test]
+fn the_right_standard_gives_the_bars_their_true_colors_in_a_file_and_a_live() {
+    use capture::{Matrix, Range};
+    gst::init().unwrap();
+    for (painted, declared) in [(Matrix::Bt601, Matrix::Bt709), (Matrix::Bt709, Matrix::Bt601)] {
+        let bars = BARS.map(|bar| to_yuv(bar, painted));
+        let mut picture = (0..1280).map(|x| bars[x / 160][0]).collect::<Vec<_>>().repeat(720);
+        picture.extend(
+            (0..1280)
+                .map(|x| bars[x / 160][1 + x % 2])
+                .collect::<Vec<_>>()
+                .repeat(360),
+        );
+        let picture = gst::Buffer::from_slice(picture);
+        let dir = tempfile::tempdir().unwrap();
+        for live in [false, true] {
+            let (mut plan, received) = if live {
+                let Some((plan, received)) = stream_plan(720, 30, &[]) else {
+                    continue;
+                };
+                (plan, Some(received))
+            } else {
+                (plan(dir.path(), 720, 30, &[]), None)
+            };
+            plan.input_range = Range::Limited;
+            plan.input_matrix = Some(declared);
+            let path = match &plan.output {
+                Output::File(path) => path.clone(),
+                Output::Stream { .. } => dir.path().join("live.mp4"),
+            };
+            let (recorder, events) = start_simulated(plan);
+            let input = recorder.video();
+            for n in 0..60u64 {
+                if n == 30 {
+                    recorder.set_input_color(Some(painted), Range::Limited);
+                }
+                input.push(
+                    picture.clone(),
+                    recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / 30),
+                );
+            }
+            recorder.stop();
+            finished(&events, LIMIT);
+            match &received {
+                Some(received) => std::fs::write(&path, joined(received)).unwrap(),
+                None => copy(&path).unwrap(),
+            }
+            drop(recorder);
+            let case = format!("{painted:?} declared {declared:?}, live: {live}");
+            let (before, after) = (bars_off_by(&path, 20), bars_off_by(&path, 50));
+            assert!(before > 15, "{case}: the matrices look the same, {before}");
+            assert!(after <= 3, "{case}: off by {after}");
         }
     }
 }

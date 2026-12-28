@@ -123,9 +123,9 @@ pub enum Change {
     /// The device it waited for failed to open, or did not play in time: Start or Go live is
     /// refused (an Apply ends the live).
     Failed,
-    /// The range in use, inferred when Auto, after `Playing` and on each change (recording
-    /// FR-027).
-    Range(Range),
+    /// The matrix and range in use, after `Playing` and on each change of either (recording FR-027,
+    /// compatibility FR-013).
+    Color(Matrix, Range),
     /// The session reported an error: since this moment, that of the failure and not of its
     /// report, the last frame holds.
     Missing(Instant),
@@ -320,7 +320,9 @@ impl DeviceSource {
         // The recording follows errors only while it records; the live always.
         let follows = consumer == Consumer::Live || recording;
         match event {
-            SessionEvent::Range(range) => Some(Change::Range(*range)),
+            SessionEvent::Range(_) | SessionEvent::Matrix(_) => {
+                playing.map(|playing| Change::Color(playing.matrix, playing.range))
+            }
             SessionEvent::Error(Failure { error, at, .. }) if follows && !hold.missing => {
                 log::warn!("{name}: {device} missing: {error:?}; the last frame holds");
                 hold.missing = true;

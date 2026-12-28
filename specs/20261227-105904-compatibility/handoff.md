@@ -4,13 +4,13 @@
 
 ## State
 
-Implementation approved and started: T001 to T028 are done.
+Implementation approved and started: T001 to T029 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
-After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694.
+After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -21,10 +21,11 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T028: `capture::ColorChoice { range, standard }` opens a session (`Session::open`) and changes it (`Session::set_color`, in place
-of `set_range`); `SessionEvent::Matrix` tells the matrix changed. In the app the source hub, the preview's `playing` and
-the stats follow that event, but the hub still takes a `RangeChoice` only: `range_only` in `app/src/services/sources.rs`
-gives the sessions **Auto** as the standard. The saved `color_standard` (T027) is not read by the app yet. Every finished task in [handoff-history.md](handoff-history.md).
+T029: a change of the matrix or range in use reaches a running recording and live as one (`Change::Color` in `device_source`,
+`Command::InputColor`, `Recorder::set_input_color`; `set_input_range` is gone), and is applied again when the pipeline is built, for
+a change during "Starting…" (this last step has no test of its own: it needs a real session). The hub still takes a
+`RangeChoice` only: `range_only` in `app/src/services/sources.rs` gives the sessions **Auto** as the standard, and the saved
+`color_standard` (T027) is not read by the app yet. Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -68,18 +69,16 @@ None.
 
 ## Next step
 
-T029. The recorder's half is done (`Recorder::set_input_color`, T026): what is left is the app calling `set_input_color` in
-place of `set_input_range` (`app/src/features/{recording,live}/io.rs`), on `SessionEvent::Matrix` too, which
-`app/src/features/device_source/logic.rs` ignores today (`Change` has only `Range`), and its tests.
-Then T030, which also makes the hub carry `ColorChoice` in place of `RangeChoice` and removes `range_only`.
+T030: the **Color standard** control, as in FR-013 and the decision above (2A); it also makes the hub carry `ColorChoice` in
+place of `RangeChoice` and removes `range_only`. Changing it in the real app, before, during "Starting…" and while recording,
+is a foreground check for after it.
 Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
 the build; not again in 13 runs. One of the two had not been changed. Cause not known.
 The preview's latency with the 4 threads (SC-003) is not measured yet: quickstart §2, with the final checks.
 The build folders in `target/` were deleted on 2026-12-28 (disk full); the app's settings and logs are in `target/kept/`.
 Disk D: is a hard disk that nearly stops after much writing (5 MB/s, a build held for 15 minutes on 2026-12-28): build on the SSD
 with `CARGO_TARGET_DIR=E:/capturax-target` (11 GB, already built; delete it when the spec is merged).
-`k-check2.sh` still sends clippy to `target/kc`, on D:.
 Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
-Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
+Checks: `scratch/k-check3.sh <name>` (Windows, whole, clippy on E: too), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

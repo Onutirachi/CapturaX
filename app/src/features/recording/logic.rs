@@ -1149,8 +1149,13 @@ pub enum Command {
     DialogClosed,
     /// Name a typed or picked executable, answered with [`Event::AppResolved`].
     ResolveApp { text: String, target: AppTarget },
-    /// The range in use of the held device `id` reaches the recorder that runs (FR-027).
-    InputRange { id: String, range: capture::Range },
+    /// The matrix and range in use of the held device `id` reach the recorder that runs (FR-027,
+    /// compatibility FR-013).
+    InputColor {
+        id: String,
+        matrix: capture::Matrix,
+        range: capture::Range,
+    },
     /// **Start** reads "Starting…", or not (FR-003).
     ShowStarting(bool),
     /// Run the app watcher, its lists answered with [`Event::Apps`] (FR-017).
@@ -1613,7 +1618,7 @@ impl Recording {
         self.machine_event(Event::Stop(StopFrom::Hotkey), ctx)
     }
 
-    /// What changed for the held device: Start goes on once it plays or is refused, the range in
+    /// What changed for the held device: Start goes on once it plays or is refused, the color in
     /// use goes to the recorder, and a missing or back device shows in the recording's state and
     /// **View in preview** (FR-013a).
     fn held_device(&mut self, change: DeviceChange, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
@@ -1629,13 +1634,14 @@ impl Recording {
                 outs.extend(self.machine_event(Event::Start(Err(Refusal::NoSource)), ctx));
                 outs
             }
-            DeviceChange::Range(range) => ctx
+            DeviceChange::Color(matrix, range) => ctx
                 .facts
                 .device_source
                 .get(Consumer::Recording)
                 .map(|held| {
-                    Out::Do(Command::InputRange {
+                    Out::Do(Command::InputColor {
                         id: held.id.clone(),
+                        matrix,
                         range,
                     })
                 })
@@ -4369,10 +4375,10 @@ mod tests {
                 Out::Tell(Note::RecordingReleasing)
             ]
         ));
-        let range = Event::HeldDevice(DeviceChange::Range(capture::Range::Full));
+        let range = Event::HeldDevice(DeviceChange::Color(capture::Matrix::Bt601, capture::Range::Full));
         assert!(matches!(
             on_found(&mut recording, range, None, &settings, &held).as_slice(),
-            [Out::Do(Command::InputRange { id, range: capture::Range::Full })] if id == "v4l2:1"
+            [Out::Do(Command::InputColor { id, matrix: capture::Matrix::Bt601, range: capture::Range::Full })] if id == "v4l2:1"
         ));
         assert!(matches!(
             on_found(

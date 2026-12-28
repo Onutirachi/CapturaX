@@ -160,7 +160,7 @@ Never stage `scratch/`.
 - [x] T028 [US2] The session's color choice carries range and standard (`crates/capture/src/session.rs`); the standard replaces
   the declared matrix in `matrix_for` (`crates/capture/src/frame.rs`), before any consumer reads it. Color bar tests with each
   standard through the preview and a still
-- [ ] T029 [US2] `set_input_color(matrix, range)` in `crates/record/src/pipeline.rs`, sent by
+- [x] T029 [US2] `set_input_color(matrix, range)` in `crates/record/src/pipeline.rs`, sent by
   `app/src/features/device_source/` to a running recording and live; color bar tests with each standard in a file and a
   live stream
 - [ ] T030 [US2] **Color standard**, as chosen in T003: `app/ui/components/toolbar.slint`,

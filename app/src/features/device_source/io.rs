@@ -28,9 +28,14 @@ impl Io {
             Command::Reopen(device) => return reopen(shared.sources, device).into_iter().collect(),
             Command::Release { consumer, id } => shared.sources.release(&id, hub_consumer(consumer)),
             Command::Tap { consumer, id } => {
-                let Some(video) = shared.pipelines.get(consumer).map(|running| running.recorder().video()) else {
+                let Some(running) = shared.pipelines.get(consumer) else {
                     return Vec::new();
                 };
+                // A change since the pipeline was asked for found none to reach.
+                if let Some(playing) = playing(shared.sources, &id) {
+                    running.recorder().set_input_color(Some(playing.matrix), playing.range);
+                }
+                let video = running.recorder().video();
                 let on_buffer: OnBuffer = std::sync::Arc::new(move |buffer, captured| video.push(buffer, captured));
                 if !tap(shared.sources, &id, consumer, on_buffer) {
                     log::warn!("{}: {id} not held; no video", consumer.name());

@@ -197,10 +197,10 @@ impl Io {
             }
             Command::DialogClosed => shared.apps.dialog_closed(),
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
-            Command::InputRange { id, range } => {
+            Command::InputColor { id, matrix, range } => {
                 if let Some(running) = shared.pipelines.get(Consumer::Live) {
-                    log::info!("live: {id} range in use {range:?}");
-                    running.recorder().set_input_range(range);
+                    log::info!("live: {id} color in use {matrix:?} {range:?}");
+                    running.recorder().set_input_color(Some(matrix), range);
                 }
             }
             Command::Stats(ask) => {

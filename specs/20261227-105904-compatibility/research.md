@@ -237,6 +237,9 @@ only for a change of matrix: YUY2 and BGRx took 7 and 10 ms on one.
   change after `Playing`. A card that sends RGB has no standard: our own conversion to NV12 writes the matrix, so the
   choice is ignored there. The same holds for a JPEG decoded in 4:4:4, which `videoconvert` turns into BGRx; no such
   device is known here. Bars at 75 % stay within 3 of 255 with the right standard, in both ranges.
+- **As built (T029)**: matrix and range go together to the recorder on a change of either, and once more when its pipeline
+  is built: a change between Start and then found no pipeline and was lost (the range's too, before). Bars at 75 % are
+  within 6 of 255 in a file and in a live's stream after the change.
 - **Auto range**: no project found with repeated evidence (FFmpeg's `colordetect` uses the same 0.1 %). Ours:
   0.1 % under 16 in **3 samplings in a row** (1.5 s) makes it Full; a new mode, or a signal that comes back,
   starts again.

@@ -3,6 +3,8 @@
 //!
 //! ```text
 //! appsrc(video) ! videoconvert ! limited-range caps ! encoder ! parser ───────────────┐
+//!   (YUV input: appsrc ! videoconvert ! 16-bit caps, any while its matrix is the       │
+//!    output's ! videoconvert ! …)                                                     │
 //!   (D3D12 input: appsrc ! encoder ! parser, with, before the encoder, for one that   │
 //!    takes D3D11 only: d3d12download ! D3D11 caps                                     │
 //!    takes neither:    d3d12download ! videoconvert ! caps)                           │
@@ -473,7 +475,10 @@ pub struct Recorder {
     /// Maps a full-range input to limited range (research R6); none for a D3D12 input, already
     /// limited.
     balance: Option<Balance>,
+    /// The filter with [`deep_caps`], for a system-memory YUV input.
+    deep: Option<gst::Element>,
     input_format: capture::PixelFormat,
+    output_height: u32,
     audio: Vec<AudioInput>,
     volumes: Vec<gst::Element>,
     quit: Arc<AtomicBool>,
@@ -596,7 +601,9 @@ impl Recorder {
             video_source: built.video_source,
             encoder: built.encoder,
             balance: built.balance,
+            deep: built.deep,
             input_format: plan.input_format,
+            output_height: plan.height,
             video: VideoInput {
                 feeder: Arc::new(feeder),
             },
@@ -676,19 +683,15 @@ impl Recorder {
         self.audio.get(source).cloned()
     }
 
-    /// The input's color range in use changed (FR-027): the next frames are mapped with it.
-    pub fn set_input_range(&self, range: capture::Range) {
-        if let Some(balance) = &self.balance {
-            balance.set_full(is_full(self.input_format, range));
-        }
-    }
-
-    /// The input's matrix (`None`: its height's) and range in use changed: the next frames are read
-    /// with them, and the encoder sees no change (compatibility FR-013, research R8). A D3D12 input
-    /// has one color only, and an RGB one no matrix: neither changes here.
+    /// The input's matrix (`None`: its height's) and range in use changed (recording FR-027): the next
+    /// frames are read with them, and the encoder sees no change (compatibility FR-013, research R8).
+    /// A D3D12 input has one color only, and an RGB one no matrix: neither changes here.
     pub fn set_input_color(&self, matrix: Option<capture::Matrix>, range: capture::Range) {
-        self.set_input_range(range);
-        if self.balance.is_none() || !is_yuv(self.input_format) {
+        let Some(balance) = &self.balance else {
+            return;
+        };
+        balance.set_full(is_full(self.input_format, range));
+        if !is_yuv(self.input_format) {
             return;
         }
         let Some(mut caps) = self.video_source.caps() else {
@@ -699,6 +702,9 @@ impl Recorder {
         // Limited: the balance makes it so, as in `system_input`.
         let colorimetry = capture::frame::colorimetry_in(matrix, capture::Range::Limited);
         caps.make_mut().set("colorimetry", colorimetry.to_string());
+        if let Some(deep) = &self.deep {
+            deep.set_property("caps", deep_caps(matrix, self.output_height));
+        }
         self.video_source.set_caps(Some(&caps));
     }
 
@@ -751,6 +757,7 @@ struct Built {
     encoder: gst::Element,
     video_source: gst_app::AppSrc,
     balance: Option<Balance>,
+    deep: Option<gst::Element>,
     audio: Vec<AudioInput>,
     volumes: Vec<gst::Element>,
 }
@@ -1050,9 +1057,34 @@ fn into_encoder_format(plan: &Plan) -> Result<Vec<gst::Element>, RecordError> {
     Ok(chain)
 }
 
+/// The caps between a YUV input's two conversions: 16 bits in the output's matrix when it is not the
+/// input's (compatibility SC-006), as `videoconvert` cuts the rest off in 8 bits (`mulhsw` in
+/// `video_orc_matrix8`): up to 4 of 255 darker. With the same matrix, any: nothing is converted there.
+fn deep_caps(input: capture::Matrix, output_height: u32) -> gst::Caps {
+    if input == capture::frame::matrix_for(None, output_height) {
+        return gst::Caps::new_any();
+    }
+    gst::Caps::builder("video/x-raw")
+        .field("format", "AYUV64")
+        .field(
+            "colorimetry",
+            capture::frame::colorimetry(output_height, capture::Range::Limited).to_string(),
+        )
+        .build()
+}
+
+/// A system-memory input: its elements up to the encoder.
+struct SystemInput {
+    source: gst_app::AppSrc,
+    balance: Balance,
+    /// The filter with [`deep_caps`]; None for RGB, which has no matrix.
+    deep: Option<gst::Element>,
+    chain: Vec<gst::Element>,
+}
+
 /// A system-memory input: its `appsrc`, the balance on it mapping it to limited range (research R6) and
 /// the elements up to the encoder. A YUV input is declared limited: the balance makes it so.
-fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, Balance, Vec<gst::Element>), RecordError> {
+fn system_input(plan: &Plan) -> Result<SystemInput, RecordError> {
     let declared = if is_yuv(plan.input_format) {
         capture::Range::Limited
     } else {
@@ -1073,7 +1105,23 @@ fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, Balance, Vec<gst::Eleme
     let info = gst_video::VideoInfo::from_caps(&caps).map_err(other)?;
     let balance = Balance::on(&pad, info).map_err(other)?;
     balance.set_full(is_full(plan.input_format, plan.input_range));
-    Ok((source, balance, into_encoder_format(plan)?))
+    let mut chain = into_encoder_format(plan)?;
+    let mut deep = None;
+    if is_yuv(plan.input_format) {
+        let convert = make("videoconvert")?;
+        // 0: one thread per core (compatibility FR-015).
+        convert.set_property("n-threads", 0u32);
+        let filter = make("capsfilter")?;
+        filter.set_property("caps", deep_caps(matrix, plan.height));
+        chain.splice(0..0, [convert, filter.clone()]);
+        deep = Some(filter);
+    }
+    Ok(SystemInput {
+        source,
+        balance,
+        deep,
+        chain,
+    })
 }
 
 /// Whether `encoder` takes frames in `memory` (probe P2: NVENC and `d3d12*` take D3D12's, AMF only
@@ -1229,14 +1277,14 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
         encoders::configure(&encoder, plan.bitrate_kbps, plan.fps);
     }
     let parse = make(parser(plan.encoder.codec))?;
-    let (video_source, balance, mut chain) = match plan.input_memory {
+    let (video_source, balance, deep, mut chain) = match plan.input_memory {
         InputMemory::System => {
-            let (source, balance, chain) = system_input(plan)?;
-            (source, Some(balance), chain)
+            let input = system_input(plan)?;
+            (input.source, Some(input.balance), input.deep, input.chain)
         }
         InputMemory::D3d12 => {
             let (source, chain) = d3d12_input(plan, &encoder)?;
-            (source, None, chain)
+            (source, None, None, chain)
         }
     };
     chain.extend([encoder.clone(), parse.clone()]);
@@ -1263,6 +1311,7 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
             encoder,
             video_source,
             balance,
+            deep,
             audio: Vec::new(),
             volumes: Vec::new(),
         });
@@ -1323,6 +1372,7 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
         encoder,
         video_source,
         balance,
+        deep,
         audio,
         volumes,
     })
@@ -1690,6 +1740,99 @@ mod tests {
             threads.map(|e| e.property::<u32>("n-threads")).collect::<Vec<_>>(),
             [0, 0]
         );
+    }
+
+    /// 16 bits only for another matrix than the output's (compatibility SC-006).
+    #[test]
+    fn only_another_matrix_goes_through_16_bits() {
+        use capture::Matrix::{Bt601, Bt709};
+        gst::init().unwrap();
+        assert!(deep_caps(Bt709, 1080).is_any());
+        assert!(deep_caps(Bt601, 480).is_any());
+        for (input, height, output) in [(Bt601, 1080, Bt709), (Bt709, 480, Bt601)] {
+            let caps = deep_caps(input, height);
+            let of = |field| caps.structure(0).unwrap().get::<String>(field).unwrap();
+            assert_eq!(of("format"), "AYUV64");
+            assert_eq!(
+                of("colorimetry"),
+                capture::frame::colorimetry_in(output, capture::Range::Limited).to_string()
+            );
+        }
+    }
+
+    /// Two changes in a row: the second comes when the first conversion has chosen the format for the first
+    /// one, before the filter sees it. The refused format is chosen again: no error, no frame lost.
+    #[test]
+    fn a_matrix_change_during_a_negotiation_ends_nothing() {
+        use capture::Matrix::{Bt601, Bt709};
+        gst::init().unwrap();
+        let mut plan = small_plan("race.mp4".into(), 30, Vec::new());
+        plan.input_size = Some((1280, 720));
+        (plan.width, plan.height) = (1280, 720);
+        plan.input_format = capture::PixelFormat::Nv12;
+        plan.input_range = capture::Range::Limited;
+        plan.input_matrix = Some(Bt601);
+        let input = system_input(&plan).unwrap();
+        let deep = input.deep.unwrap();
+        let sink = make("fakesink").unwrap();
+        sink.set_property("async", false);
+        let pipeline = gst::Pipeline::new();
+        let elements: Vec<_> = std::iter::once(input.source.clone().upcast())
+            .chain(input.chain.iter().cloned())
+            .chain([sink.clone()])
+            .collect();
+        pipeline.add_many(&elements).unwrap();
+        gst::Element::link_many(&elements).unwrap();
+        let arrived = Arc::new(AtomicU64::new(0));
+        let counted = arrived.clone();
+        sink.static_pad("sink")
+            .unwrap()
+            .add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                gst::PadProbeReturn::Ok
+            });
+        let filter = deep.clone();
+        let step = AtomicU64::new(0);
+        let kinds = gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM;
+        let pad = input.chain[0].static_pad("src").unwrap();
+        pad.add_probe(kinds, move |_, info| {
+            let caps = info.event().is_some_and(|event| event.type_() == gst::EventType::Caps);
+            let matrix = match step.load(Ordering::Relaxed) {
+                0 if info.buffer().is_some() => Some(Bt709),
+                1 if caps => Some(Bt601),
+                _ => None,
+            };
+            if let Some(matrix) = matrix {
+                step.fetch_add(1, Ordering::Relaxed);
+                filter.set_property("caps", deep_caps(matrix, 720));
+            }
+            gst::PadProbeReturn::Ok
+        });
+        pipeline.set_state(gst::State::Playing).unwrap();
+        for n in 0..5 {
+            let mut picture = gst::Buffer::from_slice(vec![128u8; 1280 * 720 * 3 / 2]);
+            picture
+                .get_mut()
+                .unwrap()
+                .set_pts(gst::ClockTime::from_mseconds(n * 33));
+            let _ = input.source.push_buffer(picture);
+        }
+        let _ = input.source.end_of_stream();
+        let end = pipeline
+            .bus()
+            .unwrap()
+            .timed_pop_filtered(
+                gst::ClockTime::from_seconds(30),
+                &[gst::MessageType::Eos, gst::MessageType::Error],
+            )
+            .expect("an end");
+        let format = deep.static_pad("sink").unwrap().current_caps();
+        pipeline.set_state(gst::State::Null).unwrap();
+        assert_eq!(end.type_(), gst::MessageType::Eos, "{end:?}");
+        assert_eq!(arrived.load(Ordering::Relaxed), 5, "a frame was lost");
+        // And the 16 bits are taken from then on.
+        let format = format.unwrap().structure(0).unwrap().get::<String>("format").unwrap();
+        assert_eq!(format, "AYUV64");
     }
 
     #[test]
