@@ -1589,7 +1589,7 @@ impl Graph {
             *pw::keys::NODE_NAME => name,
             *pw::keys::NODE_DESCRIPTION => "CapturaX recording",
             *pw::keys::MEDIA_CLASS => "Audio/Sink",
-            "audio.position" => "FL,FR",
+            "audio.position" => apps::SINK.join(","),
             "node.passive" => "true",
             "node.virtual" => "true",
             "node.dont-reconnect" => "true",
@@ -1670,7 +1670,7 @@ impl Graph {
         }
     }
 
-    /// The stream on the sink's monitor (F32, the sink's two channels, the graph's rate).
+    /// The stream on the sink's monitor (F32, the sink's channels, the graph's rate), handed over in stereo.
     fn stream(
         self: &Rc<Self>,
         state: &State,
@@ -1689,16 +1689,18 @@ impl Graph {
             *pw::keys::NODE_NAME => stream_name.as_str(),
             *pw::keys::TARGET_OBJECT => sink,
             "stream.capture.sink" => "true",
+            // Each channel as the sink has it: the mix is ours ([`apps::Mix`]).
+            "stream.dont-remix" => "true",
             "node.dont-reconnect" => "true",
         };
         let stream =
             pw::stream::StreamRc::new(state.core.clone(), "Recording system audio", properties).map_err(failed)?;
         let serial = self.next.replace(self.next.get() + 1);
-        let channels: u16 = 2;
-        let stride = usize::from(channels) * size_of::<f32>();
+        let stride = apps::SINK.len() * size_of::<f32>();
         let rate = Arc::new(AtomicU32::new(0));
         let started = Arc::new(AtomicBool::new(false));
-        let mut scratch: Vec<f32> = Vec::with_capacity(SCRATCH_FRAMES * usize::from(channels));
+        let mix = apps::Mix::new();
+        let mut scratch: Vec<f32> = Vec::with_capacity(SCRATCH_FRAMES * 2);
         let listener = stream
             .add_local_listener_with_user_data(())
             .state_changed(move |_, (), _, new| {
@@ -1742,9 +1744,14 @@ impl Graph {
                         return;
                     }
                     scratch.clear();
-                    let samples_le = bytes[..frames * stride].as_chunks::<4>().0;
-                    scratch.extend(samples_le.iter().map(|sample| f32::from_le_bytes(*sample)));
-                    let format = Format::standard(rate, channels, SampleFormat::F32);
+                    for bytes in bytes.chunks_exact(stride) {
+                        let mut frame = [0.0; apps::SINK.len()];
+                        for (sample, bytes) in frame.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                            *sample = f32::from_le_bytes(*bytes);
+                        }
+                        scratch.extend_from_slice(&mix.frame(&frame));
+                    }
+                    let format = Format::standard(rate, 2, SampleFormat::F32);
                     samples.on_samples(part, &scratch, format, captured(stream));
                     if !started.swap(true, Ordering::Relaxed) {
                         let _ = commands.send(Command::LoopRunning(serial));
@@ -1753,7 +1760,21 @@ impl Graph {
             })
             .register()
             .map_err(failed)?;
-        let pod = stream_format(channels, &[]).ok_or(AudioError::Format)?;
+        let positions = {
+            use spa::sys as s;
+            [
+                s::SPA_AUDIO_CHANNEL_FLW,
+                s::SPA_AUDIO_CHANNEL_FRW,
+                s::SPA_AUDIO_CHANNEL_FL,
+                s::SPA_AUDIO_CHANNEL_FR,
+                s::SPA_AUDIO_CHANNEL_FC,
+                s::SPA_AUDIO_CHANNEL_RL,
+                s::SPA_AUDIO_CHANNEL_RR,
+                s::SPA_AUDIO_CHANNEL_SL,
+                s::SPA_AUDIO_CHANNEL_SR,
+            ]
+        };
+        let pod = stream_format(positions.len() as u16, &positions).ok_or(AudioError::Format)?;
         let flags = StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS;
         let mut params = [Pod::from_bytes(&pod).ok_or(AudioError::Format)?];
         stream

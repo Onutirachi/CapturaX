@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ::audio::layout::{Layout, Matrix, Speaker};
+use ::audio::resample;
+
 use super::pipewire::{self, Command};
 use crate::apps::{App, AppState, OnApps};
 use crate::capture::Rgba;
@@ -180,10 +183,71 @@ pub(super) struct Port {
     pub channel: String,
 }
 
-/// The links a capture wants (research R11): each output port of every taken node to the sink's
-/// input port of the same channel; a mono port to both of the sink's; a channel the sink has not
-/// to its left or right by the port's place among the node's outputs. As `(output port, input
-/// port)` pairs.
+/// Where a channel goes in stereo.
+enum Side {
+    /// `FL` or `FR`.
+    Of(&'static str),
+    Middle,
+    /// The low-frequency channels: left out, as in our own mix (`capturax_audio::layout`).
+    Nowhere,
+    /// No place of its own (`AUX0`…).
+    Unknown,
+}
+
+/// The channels of a capture's sink. A link has no gain, and what several apps play is one sum there: a
+/// surround app has channels of its own, which [`Mix`] makes stereo at levels that do not distort, and the
+/// others go to the first two, unchanged (compatibility FR-023). Those have a place's name because
+/// PipeWire's `channelmix` loses the numbered channels (`AUX0`) when others have a place.
+pub(super) const SINK: [&str; 9] = ["FLW", "FRW", "FL", "FR", "FC", "RL", "RR", "SL", "SR"];
+/// Of [`SINK`], the ones that are stereo already.
+const STEREO: usize = 2;
+
+/// Makes the frames of a [`SINK`] stereo.
+pub(super) struct Mix(Matrix);
+
+impl Mix {
+    pub(super) fn new() -> Self {
+        use Speaker::*;
+        let surround = [
+            FrontLeft,
+            FrontRight,
+            FrontCenter,
+            BackLeft,
+            BackRight,
+            SideLeft,
+            SideRight,
+        ];
+        let input = resample::Format {
+            rate: 48_000,
+            channels: surround.len() as u16,
+            layout: Layout::new(surround.len() as u16, surround),
+        };
+        Self(Matrix::new(input, resample::Format::standard(48_000, 2)))
+    }
+
+    /// One frame of the sink in stereo. Allocates nothing.
+    pub(super) fn frame(&self, sink: &[f32]) -> [f32; 2] {
+        let mut mixed = [0.0; 2];
+        self.0.apply(&sink[STEREO..], &mut mixed);
+        [mixed[0] + sink[0], mixed[1] + sink[1]]
+    }
+}
+
+/// The side of PipeWire's channel `name` (`spa/param/audio/raw-types.h`), as its `channelmix` places it.
+fn side(name: &str) -> Side {
+    match name {
+        "FL" | "SL" | "RL" | "FLC" | "RLC" | "FLW" | "FLH" | "TFL" | "TRL" | "TSL" | "TFLC" | "BLC" => Side::Of("FL"),
+        "FR" | "SR" | "RR" | "FRC" | "RRC" | "FRW" | "FRH" | "TFR" | "TRR" | "TSR" | "TFRC" | "BRC" => Side::Of("FR"),
+        "MONO" | "FC" | "RC" | "TC" | "TFC" | "TRC" | "FCH" | "BC" => Side::Middle,
+        "LFE" | "LFE2" | "LLFE" | "RLFE" => Side::Nowhere,
+        _ => Side::Unknown,
+    }
+}
+
+/// The links a capture wants (research R11), as `(output port, input port)` pairs. A node with up to two
+/// placed channels goes to the [`SINK`]'s stereo pair: each to its side, one in the middle to both ([`side`]),
+/// one with no place by the port's place among the node's outputs. A surround node goes to the channels of
+/// the same names, one the sink has not to its side's front or the center.
 pub(super) fn wanted_links(taken: &[u32], ports: &BTreeMap<u32, Port>, sink: u32) -> Vec<(u32, u32)> {
     let inputs: Vec<(u32, &Port)> = ports
         .iter()
@@ -195,22 +259,27 @@ pub(super) fn wanted_links(taken: &[u32], ports: &BTreeMap<u32, Port>, sink: u32
     }
     let mut links = Vec::new();
     for &node in taken {
-        let outputs = ports
+        let outputs: Vec<(&u32, &Port)> = ports
             .iter()
-            .filter(|(_, port)| port.node == node && port.output && !port.monitor);
-        for (place, (id, port)) in outputs.enumerate() {
-            let same: Vec<u32> = inputs
-                .iter()
-                .filter(|(_, input)| input.channel == port.channel)
-                .map(|(input, _)| *input)
-                .collect();
-            if !same.is_empty() {
-                links.extend(same.into_iter().map(|input| (*id, input)));
-            } else if port.channel == "MONO" {
-                links.extend(inputs.iter().map(|(input, _)| (*id, *input)));
-            } else {
-                links.push((*id, inputs[place % inputs.len()].0));
-            }
+            .filter(|(_, port)| port.node == node && port.output && !port.monitor)
+            .collect();
+        let placed = |port: &Port| matches!(side(&port.channel), Side::Of(_) | Side::Middle);
+        let surround = outputs.iter().filter(|(_, port)| placed(port)).count() > STEREO;
+        for (place, (id, port)) in outputs.into_iter().enumerate() {
+            let channel = port.channel.as_str();
+            let to: &[&str] = match side(channel) {
+                Side::Nowhere => &[],
+                _ if surround && SINK[STEREO..].contains(&channel) => &[channel],
+                Side::Middle if surround => &["FC"],
+                Side::Of(front) if surround => &[front],
+                Side::Unknown if surround => &[],
+                Side::Middle => &SINK[..STEREO],
+                Side::Of("FL") => &SINK[..1],
+                Side::Of(_) => &SINK[1..STEREO],
+                Side::Unknown => &SINK[place % STEREO..][..1],
+            };
+            let into = inputs.iter().filter(|(_, input)| to.contains(&input.channel.as_str()));
+            links.extend(into.map(|(input, _)| (*id, *input)));
         }
     }
     links.sort_unstable();
@@ -465,30 +534,73 @@ mod tests {
     #[test]
     fn each_output_links_to_the_sinks_input_of_its_channel() {
         let mut ports = BTreeMap::new();
-        // The sink (node 9): FL, FR inputs and its monitors.
-        ports.insert(90, port(9, false, "FL"));
-        ports.insert(91, port(9, false, "FR"));
+        // The sink (node 9): its inputs, from 90 on, and a monitor.
+        for (id, channel) in (90..).zip(SINK) {
+            ports.insert(id, port(9, false, channel));
+        }
         ports.insert(
-            92,
+            99,
             Port {
                 monitor: true,
                 ..port(9, true, "FL")
             },
         );
-        // A stereo app (node 1), a mono app (node 2), a 5.1 app's first ports (node 3).
+        // A stereo app (node 1), a mono app (node 2), a surround app (node 3) with a top channel, channels
+        // with no place (node 5).
         ports.insert(10, port(1, true, "FL"));
         ports.insert(11, port(1, true, "FR"));
         ports.insert(20, port(2, true, "MONO"));
         ports.insert(30, port(3, true, "FC"));
         ports.insert(31, port(3, true, "LFE"));
+        ports.insert(32, port(3, true, "SL"));
+        ports.insert(33, port(3, true, "SR"));
+        ports.insert(34, port(3, true, "TFL"));
+        ports.insert(35, port(3, true, "FL"));
+        ports.insert(50, port(5, true, "AUX0"));
+        ports.insert(51, port(5, true, "AUX1"));
         // An app not taken (node 4).
         ports.insert(40, port(4, true, "FL"));
         assert_eq!(
-            wanted_links(&[1, 2, 3], &ports, 9),
-            vec![(10, 90), (11, 91), (20, 90), (20, 91), (30, 90), (31, 91)]
+            wanted_links(&[1, 2, 3, 5], &ports, 9),
+            vec![
+                (10, 90),
+                (11, 91),
+                (20, 90),
+                (20, 91),
+                (30, 94),
+                (32, 97),
+                (33, 98),
+                (34, 92),
+                (35, 92),
+                (50, 90),
+                (51, 91)
+            ]
         );
         // No sink ports yet: nothing.
         assert!(wanted_links(&[1], &ports, 8).is_empty());
+    }
+
+    #[test]
+    fn a_surround_app_at_full_level_stays_within_it_and_a_stereo_one_is_unchanged() {
+        let mix = Mix::new();
+        let mut surround = [1.0; SINK.len()];
+        surround[..STEREO].fill(0.0);
+        let [left, right] = mix.frame(&surround);
+        assert!(left == right && (0.999..=1.000_01).contains(&left), "{left}");
+        let mut stereo = [0.0; SINK.len()];
+        stereo[..STEREO].copy_from_slice(&[1.0, -0.5]);
+        assert_eq!(mix.frame(&stereo), [1.0, -0.5]);
+        // Each channel on its own side, the center on both.
+        for (channel, sides) in [
+            ("FL", (true, false)),
+            ("SR", (false, true)),
+            ("RL", (true, false)),
+            ("FC", (true, true)),
+        ] {
+            let alone = SINK.map(|name| if name == channel { 1.0 } else { 0.0 });
+            let [left, right] = mix.frame(&alone);
+            assert_eq!((left > 0.0, right > 0.0), sides, "{channel}");
+        }
     }
 
     #[test]
