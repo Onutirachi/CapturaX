@@ -7,9 +7,9 @@
 //! The clock part ([`Clock`]) keeps the read position of the next output frame on the input
 //! frame captured at that output frame's time: a slow PI loop over the error between the two,
 //! low-passed against the jitter of the capture times. The samples go through the bridge's
-//! interpolation and channel map (`resample.rs`).
+//! resampler and channel map (`resample.rs`).
 
-use crate::resample::{ChannelMap, Format, interpolate};
+use crate::resample::{ChannelMap, Format, Resampler};
 
 /// The output rate.
 pub const OUTPUT_RATE: u32 = 48_000;
@@ -26,9 +26,6 @@ const FILTER_SECONDS: f64 = 10.0;
 const LOOP_OMEGA: f64 = 0.015;
 const KP: f64 = 2.0 * LOOP_OMEGA;
 const KI: f64 = LOOP_OMEGA * LOOP_OMEGA;
-/// Frames the interpolation reads before the position and after it.
-const BEFORE: usize = 1;
-const AFTER: usize = 2;
 
 const NS: f64 = 1e9;
 
@@ -52,6 +49,8 @@ struct Packet {
 struct Clock {
     /// Nominal input rate.
     rate: f64,
+    /// Input frames the resampler reads after the position.
+    after: usize,
     /// The first input frame's capture time since the last restart; none before the first packet.
     start: Option<u64>,
     /// Input frames received since the start.
@@ -69,9 +68,10 @@ struct Clock {
 }
 
 impl Clock {
-    fn new(rate: u32) -> Self {
+    fn new(rate: u32, after: usize) -> Self {
         Self {
             rate: f64::from(rate.max(1)),
+            after,
             start: None,
             received: 0,
             position: 0.0,
@@ -108,14 +108,18 @@ impl Clock {
         let first_frame = self.received;
         self.received += frames as u64;
 
-        // Output frames whose interpolation has its frames: position < received − AFTER.
+        // Output frames the resampler has the frames for: position < received − after.
         let step = self.rate / f64::from(OUTPUT_RATE) * self.ratio;
-        let limit = self.received as f64 - AFTER as f64;
-        let count = if limit > self.position {
+        let limit = self.received as f64 - self.after as f64;
+        let mut count = if limit > self.position {
             ((limit - self.position) / step).ceil() as usize
         } else {
             0
         };
+        // Rounded, the last one may land on the limit itself.
+        while count > 0 && self.position + (count - 1) as f64 * step >= limit {
+            count -= 1;
+        }
         let packet = Packet {
             restart,
             count,
@@ -145,6 +149,7 @@ impl Clock {
 pub struct Follower {
     input: Format,
     map: ChannelMap,
+    resampler: Resampler,
     clock: Clock,
     /// Stereo input frames, interleaved; frame 0 is input frame `base` from the start.
     history: Vec<f32>,
@@ -158,10 +163,12 @@ impl Follower {
             rate: input.rate.max(1),
             channels: input.channels.max(1),
         };
+        let resampler = Resampler::new(input.rate, OUTPUT_RATE);
         Follower {
             input,
             map: ChannelMap::new(input.channels, OUTPUT_CHANNELS),
-            clock: Clock::new(input.rate),
+            clock: Clock::new(input.rate, resampler.after()),
+            resampler,
             history: Vec::new(),
             base: 0,
             stereo: [0.0; 2],
@@ -185,12 +192,15 @@ impl Follower {
             return None;
         }
         let packet = self.clock.packet(frames, captured_ns);
+        let before = self.resampler.before();
         if packet.restart {
-            // The frame before the first is the first again, for the interpolation.
+            // The frames before the first are the first again, for the resampler.
             self.history.clear();
             self.map.apply(&samples[..channels], &mut self.stereo);
-            self.history.extend_from_slice(&self.stereo);
-            self.base = -(BEFORE as i64);
+            for _ in 0..before {
+                self.history.extend_from_slice(&self.stereo);
+            }
+            self.base = -(before as i64);
         }
         for frame in samples.chunks_exact(channels) {
             self.map.apply(frame, &mut self.stereo);
@@ -200,11 +210,11 @@ impl Follower {
         let mut frame = [0.0f32; 2];
         for n in 0..packet.count {
             let position = packet.first + n as f64 * packet.step - self.base as f64;
-            interpolate(&self.history, 2, position, &mut frame);
+            self.resampler.read(&self.history, 2, position, &mut frame);
             out.extend_from_slice(&frame);
         }
-        // Keep from the frame before the next position.
-        let keep_from = (self.clock.position.floor() as i64 - BEFORE as i64 - self.base).max(0) as usize;
+        // Keep from the first frame the next position reads.
+        let keep_from = (self.clock.position.floor() as i64 - before as i64 - self.base).max(0) as usize;
         let keep_from = keep_from.min(self.history.len() / 2);
         self.history.drain(..keep_from * 2);
         self.base += keep_from as i64;
@@ -224,6 +234,8 @@ mod tests {
     const RATE: u32 = 48_000;
     /// 10 ms packets, as WASAPI's shared mode gives.
     const PACKET: usize = 480;
+    /// Input frames the resampler reads after the position at the same rate.
+    const AFTER: usize = 12;
 
     /// A uniform number in [−1, 1) from a fixed sequence.
     struct Noise(u64);
@@ -244,7 +256,7 @@ mod tests {
     /// output frame's time.
     fn simulate(seconds: f64, ppm: f64, jitter_ms: f64, mut each: impl FnMut(&Clock, f64)) {
         let real = f64::from(RATE) * (1.0 + ppm * 1e-6);
-        let mut clock = Clock::new(RATE);
+        let mut clock = Clock::new(RATE, AFTER);
         let mut noise = Noise(7);
         let packets = (seconds * f64::from(RATE) / PACKET as f64) as u64;
         for k in 0..packets {
@@ -299,6 +311,24 @@ mod tests {
             }
         });
         assert!(worst <= 5.0, "{worst:.2} ppm");
+    }
+
+    /// A rounding once put the last output frame of a packet on the first input frame the resampler has
+    /// not the frames for, about once in 30 hours: reading it went past the history's end.
+    #[test]
+    fn no_output_frame_reads_past_the_input_received() {
+        // 3 ms packets: the first such rounding comes at the 1 676 567th (83 minutes).
+        let packet = 144;
+        let mut noise = Noise(7);
+        let mut clock = Clock::new(RATE, AFTER);
+        let real = f64::from(RATE) * (1.0 + 20e-6);
+        for k in 0..1_700_000 {
+            let captured = 5.0 + (k * packet) as f64 / real + noise.next() * 0.0005;
+            let made = clock.packet(packet as usize, (captured * NS) as u64);
+            let last = made.first + made.count.saturating_sub(1) as f64 * made.step;
+            let limit = clock.received as f64 - AFTER as f64;
+            assert!(made.count == 0 || last < limit, "packet {k}: {last} of {limit}");
+        }
     }
 
     /// A packet of `frames` stereo frames whose left channel counts frames from `from`.
@@ -371,8 +401,8 @@ mod tests {
         for k in 0..100u64 {
             follower.push(&packet, k * 10_000_000, &mut out);
         }
-        // One second in, one second out, give or take the interpolation's frames.
+        // One second in, one second out, less the resampler's frames.
         let frames = out.len() / 2;
-        assert!((47_990..=48_000).contains(&frames), "{frames}");
+        assert!((47_985..=48_000).contains(&frames), "{frames}");
     }
 }

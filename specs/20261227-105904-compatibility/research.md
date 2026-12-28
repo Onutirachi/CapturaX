@@ -256,6 +256,11 @@ only for a change of matrix: YUY2 and BGRx took 7 and 10 ms on one.
 interpolation. Computed: 15 kHz within 0.01 dB, images and aliases under −66 dB, 0.27 ms of delay at most. The
 length must grow with the ratio: Chromium's fixed 64 taps give −38 dB at 192 → 48. **Alternative**: `rubato`
 (MIT, maintained) meets it with a hand-set length, but works in blocks and is one more dependency for 60 lines.
+**As built (T032)**: Kaiser 6.2 and a transition of 0.17 of the slower rate, ending at its half: 15 kHz within 0.04 dB,
+the rest under −64 dB, at most 0.29 ms of delay (0.21 ms more than the cubic at 48 kHz). The price of so few taps:
+18 kHz falls by about 5 dB between 44.1 and 48 kHz (about 1 dB from 96 to 48). At the same rate, the usual case, the cut is at half
+the rate: a whole position gives the sample itself, and the treble stays. The bridge's `wait_ms` leaves out the
+frames kept only for the filter.
 
 **Channels**: a matrix from the real positions (WASAPI `dwChannelMask`, PipeWire's list; the standard layout when
 there is none): center and surrounds at −3 dB (ITU-R BS.775), low frequency left out of stereo, then divided by

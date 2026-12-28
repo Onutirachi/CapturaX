@@ -224,3 +224,20 @@ Full to limited range, median (the table's 99 % in brackets). "Loaded" is the Li
   14.5, worse than `videobalance`. All planes in one wait: the table above.
 - Not optimized, the table took over 100 ms a frame, and 6 real-time tests of the recorder failed: the crate is now
   optimized in debug builds too (`Cargo.toml`).
+
+## The resampler's processor time (T032, FR-024)
+
+Windows PC, release build, median of 15: milliseconds of one core for a second of sound. "Cubic" is the one it replaced.
+
+| Conversion | Sinc | Cubic |
+|---|---|---|
+| 48 to 48 kHz, stereo | 2.9 | 0.4 |
+| 48 to 44.1 kHz, stereo | 3.0 | 0.3 |
+| 44.1 to 48 kHz, stereo | 2.9 | 0.6 |
+| 96 to 48 kHz, stereo | 5.5 | 0.4 |
+| 192 to 48 kHz, stereo | 10.9 | 0.7 |
+| 192 to 44.1 kHz, stereo | 11.2 | 0.3 |
+| 48 to 48 kHz, 8 channels | 2.9 | 0.7 |
+
+- The bridge's `pull` for a 2.67 ms packet: 8 µs from 48 kHz (99 %: 10), 29 µs from 192 kHz (99 %: 36).
+- The table is made once per stream, off the audio thread: 0.1 to 0.7 ms.

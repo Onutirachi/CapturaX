@@ -178,7 +178,7 @@ Never stage `scratch/`.
 **Goal**: surround and other rates sound right (FR-023, FR-024).
 **Independent test**: a tone per channel and per rate meets SC-009.
 
-- [ ] T032 [US5] `Resampler` in `crates/audio/src/resample.rs`: Kaiser sinc, 24 taps × max(1, input rate ÷ output rate), 256 phases
+- [X] T032 [US5] `Resampler` in `crates/audio/src/resample.rs`: Kaiser sinc, 24 taps × max(1, input rate ÷ output rate), 256 phases
   with linear interpolation. It replaces `interpolate` in `bridge.rs`, `follower.rs` and `sound.rs`; no memory taken on the
   audio thread. Tests between 44.1, 48, 96 and 192 kHz: 15 kHz varies by at most 0.5 dB, nothing not in the source above
   −60 dB, at most 0.3 ms of delay; `crates/audio/tests/drift.rs` still passes. Note its processor time in `measurements.md`

@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::resample::{ChannelMap, Format, interpolate};
+use crate::resample::{ChannelMap, Format, Resampler};
 
 /// The fixed level of every sound, about -6 dB; not the preview's volume nor its mute (FR-010).
 pub const GAIN: f32 = 0.5;
@@ -168,7 +168,7 @@ pub struct Prepared {
     pub samples: Arc<[f32]>,
 }
 
-/// Converts a sound to the output's rate (4-point cubic, as the bridge) and channels (the
+/// Converts a sound to the output's rate (the bridge's resampler) and channels (the
 /// bridge's channel map). Made off the audio thread, when the output's format becomes known.
 pub fn prepare(decoded: &Decoded, output: Format) -> Prepared {
     let input = decoded.format;
@@ -186,16 +186,18 @@ pub fn prepare(decoded: &Decoded, output: Format) -> Prepared {
             map.apply(from, to);
         }
     } else {
-        // One silent frame before and two after, so every position has its four neighbours.
-        let mut padded = vec![0.0; in_channels];
+        // Silence before and after, so every position has its neighbours.
+        let resampler = Resampler::new(input.rate, output.rate);
+        let mut padded = vec![0.0; resampler.before() * in_channels];
         padded.extend_from_slice(&decoded.samples[..frames * in_channels]);
-        padded.extend(std::iter::repeat_n(0.0, 2 * in_channels));
+        padded.extend(std::iter::repeat_n(0.0, resampler.after() * in_channels));
         let count = (frames as u64 * u64::from(output.rate)).div_ceil(u64::from(input.rate)) as usize;
         let step = f64::from(input.rate) / f64::from(output.rate);
         samples.resize(count * out_channels, 0.0);
         let mut frame = vec![0.0; in_channels];
         for (n, to) in samples.chunks_exact_mut(out_channels).enumerate() {
-            interpolate(&padded, in_channels, 1.0 + n as f64 * step, &mut frame);
+            let position = resampler.before() as f64 + n as f64 * step;
+            resampler.read(&padded, in_channels, position, &mut frame);
             map.apply(&frame, to);
         }
     }

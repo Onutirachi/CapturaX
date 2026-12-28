@@ -123,5 +123,9 @@ libc = "0.2"
 [profile.dev.package.capturax-record]
 opt-level = 2
 
+# The resampler reads 24 frames or more for each one it makes (compatibility FR-024).
+[profile.dev.package.capturax-audio]
+opt-level = 2
+
 [profile.release]
 debug = "line-tables-only"

@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::resample::{ChannelMap, Format, interpolate};
+use crate::resample::{ChannelMap, Format, Resampler};
 use crate::volume::Ramp;
 
 /// Spare audio held above what the output takes.
@@ -24,9 +24,6 @@ const RING_MS: f64 = 200.0;
 /// Waiting levels kept for the median between two `take_stats` (one per output event; at
 /// 2.67 ms per event, a second is 375).
 const WAITS: usize = 4096;
-/// Frames the interpolation reads before the position and after it.
-const BEFORE: usize = 1;
-const AFTER: usize = 2;
 
 fn frames(format: Format, ms: f64) -> usize {
     (f64::from(format.rate) * ms / 1000.0).round() as usize
@@ -95,9 +92,10 @@ struct Reader {
 }
 
 impl Reader {
-    fn prime(&mut self) {
+    /// Starts reading at input frame `first`.
+    fn prime(&mut self, first: usize) {
         self.primed = true;
-        self.position = BEFORE as f64;
+        self.position = first as f64;
         self.lowest = f64::MAX;
         self.since = 0;
     }
@@ -110,6 +108,7 @@ pub struct Bridge {
     input: Format,
     output: Format,
     map: ChannelMap,
+    resampler: Resampler,
     /// Input frames per output frame at the nominal rates.
     step: f64,
     /// In input frames.
@@ -138,6 +137,7 @@ impl Bridge {
         };
         let channels = usize::from(input.channels);
         let capacity = frames(input, RING_MS) * channels;
+        let resampler = Resampler::new(input.rate, output.rate);
         Self {
             input,
             output,
@@ -153,7 +153,7 @@ impl Bridge {
             }),
             reader: Mutex::new(Reader {
                 ratio: 1.0,
-                position: BEFORE as f64,
+                position: resampler.before() as f64,
                 primed: false,
                 lowest: f64::MAX,
                 since: 0,
@@ -165,6 +165,7 @@ impl Bridge {
                 pulls: 0,
                 gap: 0,
             }),
+            resampler,
             gain: AtomicU32::new(0.0f32.to_bits()),
             input_period: AtomicU32::new(0),
         }
@@ -210,10 +211,11 @@ impl Bridge {
 
     /// Output thread: fills `out` with interleaved output frames. Silence (counted as a gap)
     /// until enough audio waits, after which it plays with the follower's rate, the
-    /// interpolation, the channel map and the gain ramp.
+    /// resampler, the channel map and the gain ramp.
     pub fn pull(&self, out: &mut [f32]) {
         let in_channels = usize::from(self.input.channels);
         let out_channels = usize::from(self.output.channels);
+        let (before, after) = (self.resampler.before(), self.resampler.after());
         let count = out.len() / out_channels;
         let out = &mut out[..count * out_channels];
         if count == 0 {
@@ -229,8 +231,8 @@ impl Bridge {
         let step = reader.ratio * self.step;
         let mut ring = lock(&self.ring);
         let mut level = ring.samples.len() / in_channels;
-        // Input frames the `count` output frames read, with the interpolation's neighbours.
-        let needed = (reader.position + count as f64 * step).floor() as usize + AFTER + 1;
+        // Input frames the `count` output frames read, with the resampler's neighbours.
+        let needed = (reader.position + count as f64 * step).floor() as usize + after + 1;
         // What waits on top of the margin when a packet has just arrived.
         let start = needed + period + self.margin;
         if reader.primed && level > needed + self.cut_above {
@@ -243,21 +245,22 @@ impl Bridge {
             // What piled up while the output opened would only be played late.
             ring.drop_front((level - start) * in_channels, in_channels);
             level = start;
-            reader.prime();
+            reader.prime(before);
         }
         let played = reader.primed && level >= needed;
         if played {
             for frame in out.chunks_exact_mut(out_channels) {
-                interpolate(&ring.samples, in_channels, reader.position, &mut reader.frame);
+                self.resampler
+                    .read(&ring.samples, in_channels, reader.position, &mut reader.frame);
                 self.map.apply(&reader.frame, frame);
                 reader.position += step;
             }
-            let used = reader.position.floor() as usize - BEFORE;
+            let used = reader.position.floor() as usize - before;
             ring.samples.drain(..used * in_channels);
             reader.position -= used as f64;
         } else {
             reader.primed = false;
-            reader.position = BEFORE as f64;
+            reader.position = before as f64;
         }
         drop(ring);
 
@@ -273,7 +276,8 @@ impl Bridge {
             // The sound comes back from silence with the ramp too, so it does not click.
             reader.ramp = Ramp::new(0.0, self.output.rate);
         }
-        let wait = ms(self.input, level as f64);
+        // The frames before the position were played: the resampler only reads them again.
+        let wait = ms(self.input, level.saturating_sub(before) as f64);
         if reader.waits.len() < reader.waits.capacity() {
             reader.waits.push(wait);
         }
@@ -388,10 +392,11 @@ mod tests {
         }
         let mut out = vec![0.0; OUTPUT_PERIOD * 2];
         bridge.pull(&mut out);
-        // needed = 1 + 128 + 2 + 1 = 132; kept = 132 + 144 + 96 = 372 of 2304 frames.
+        // needed = 11 + 128 + 12 + 1 = 152; kept = 152 + 144 + 96 = 392 of 2304 frames, 11 of them
+        // before the first one played.
         let stats = bridge.take_stats();
-        assert!(close(stats.drop_ms, (2304.0 - 372.0) / 48.0, 1e-9), "{stats:?}");
-        assert!(close(stats.wait_ms_max, 372.0 / 48.0, 1e-9), "{stats:?}");
+        assert!(close(stats.drop_ms, (2304.0 - 392.0) / 48.0, 1e-9), "{stats:?}");
+        assert!(close(stats.wait_ms_max, 381.0 / 48.0, 1e-9), "{stats:?}");
         assert_eq!(stats.gap_ms, 0.0);
         assert!(out.iter().any(|&sample| sample > 0.0));
     }

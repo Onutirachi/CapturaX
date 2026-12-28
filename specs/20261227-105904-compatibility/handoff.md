@@ -4,14 +4,14 @@
 
 ## State
 
-Implementation approved and started: T001 to T031 are done.
+Implementation approved and started: T001 to T032 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
-After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702.
+After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -22,9 +22,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T031: Color range's **Auto** becomes Full after 3 samplings in a row with evidence (1 s at the earliest), not after one, and
-judges again on a new mode or signal (`RangeDetector` in `crates/capture/src/analysis.rs`; `session.rs` needed no change).
-US2 is complete except its final checks. Every finished task in
+T032: `Resampler` in `crates/audio/src/resample.rs` replaces the cubic in the bridge, the follower and the event sounds
+(FR-024 met by tests; research R9, "As built"). Every finished task in
 [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -66,6 +65,9 @@ US2 is complete except its final checks. Every finished task in
 - Taken by the agent in T030, open to correction: the Color range button names only the range, also with a standard chosen.
 - Maintainer, 2026-12-28 (FR-013): Record's Color standard row is locked while a live uses the device ("In use by the live"),
   since a change there would change the live unseen. Its Color range row stays free: it is the recording's own.
+- Taken by the agent in T032, open to correction: between two rates everything above half of the slower one is cut whole
+  (FR-024 as written), which dulls the last treble (18 kHz about 5 dB down between 44.1 and 48 kHz); a longer filter would
+  keep it, for more delay. At the same rate nothing is cut.
 
 ## Open questions
 
@@ -73,13 +75,14 @@ None.
 
 ## Next step
 
-T032: the new resampler (FR-024, research R9), in `crates/audio/src/resample.rs`; it replaces `interpolate` in `bridge.rs`,
-`follower.rs` and `sound.rs`.
+T033: channel positions in `Format` (`crates/audio/src/resample.rs`), from `dwChannelMask` and PipeWire's list; then T034, the matrix
+by position in the new `layout.rs`.
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.
 T030 was looked at only in images drawn off screen, before that lock. In the same session, T031 with the card in Auto: the
-range becomes Full about 1 s after the picture comes, with one change of the picture's contrast and no more.
+range becomes Full about 1 s after the picture comes, with one change of the picture's contrast and no more. And T032: the preview's sound and an event sound,
+listened to.
 Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
 the build; not again in 13 runs. One of the two had not been changed. Cause not known.
 The preview's latency with the 4 threads (SC-003) is not measured yet: quickstart §2, with the final checks.
