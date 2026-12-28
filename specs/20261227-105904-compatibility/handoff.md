@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T025 are done.
+Implementation approved and started: T001 to T026 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687.
+numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -20,10 +20,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T025: the processor's conversions on several threads (preview 4, the others all), and a table on several threads in place of
-`videobalance` (`crates/record/src/balance.rs`, same bytes, 0.3 to 0.5 ms for 5 to 10). `capturax-record` is now optimized in debug
-builds. The D3D12 recording tests run on simulated time. Results in `measurements.md`, last section; every finished task in
-[handoff-history.md](handoff-history.md).
+T026: the gate passed. New color caps on the running `appsrc` change the picture at the next frame and the encoder is not
+restarted (research R8), so FR-013 stays as written. `Recorder::set_input_color(matrix, range)` exists and is tested in
+`crates/record`; the app does not call it yet. Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -67,7 +66,8 @@ None.
 
 ## Next step
 
-T026 (gate: new color caps on the running `appsrc`).
+T027 (`color_standard` per device in the settings), then T028. In T029 the recorder's half is done: what is left is
+the app calling `set_input_color` in place of `set_input_range` (`app/src/features/{recording,live}/io.rs`), and its tests.
 Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
 the build; not again in 13 runs. One of the two had not been changed. Cause not known.
 The preview's latency with the 4 threads (SC-003) is not measured yet: quickstart §2, with the final checks.

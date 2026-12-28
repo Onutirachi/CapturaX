@@ -152,7 +152,7 @@ Never stage `scratch/`.
 **Goal**: a wrong declaration can be corrected, and Auto does not jump (FR-013, FR-014).
 **Independent test**: color bars within 3 of 255 in the preview, a screenshot, a recording and a live (SC-006).
 
-- [ ] T026 [US2] **Gate**: test in `crates/record/tests/pipeline.rs` that new color caps on the running `appsrc` change the
+- [x] T026 [US2] **Gate**: test in `crates/record/tests/pipeline.rs` that new color caps on the running `appsrc` change the
   picture from the next frame on and do not restart the encoder (research R8, not proven). If it fails, the change waits
   for the next recording or live, and FR-013 is updated before T029
 - [ ] T027 [US2] `color_standard` per device in `crates/settings/src/model.rs`: values `auto`, `bt601`, `bt709`; default `auto`; "an

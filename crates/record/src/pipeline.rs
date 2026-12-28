@@ -683,6 +683,25 @@ impl Recorder {
         }
     }
 
+    /// The input's matrix (`None`: its height's) and range in use changed: the next frames are read
+    /// with them, and the encoder sees no change (compatibility FR-013, research R8). A D3D12 input
+    /// has one color only, and an RGB one no matrix: neither changes here.
+    pub fn set_input_color(&self, matrix: Option<capture::Matrix>, range: capture::Range) {
+        self.set_input_range(range);
+        if self.balance.is_none() || !is_yuv(self.input_format) {
+            return;
+        }
+        let Some(mut caps) = self.video_source.caps() else {
+            return;
+        };
+        let height = caps.structure(0).and_then(|s| s.get::<i32>("height").ok()).unwrap_or(0);
+        let matrix = capture::frame::matrix_for(matrix, height.unsigned_abs());
+        // Limited: the balance makes it so, as in `system_input`.
+        let colorimetry = capture::frame::colorimetry_in(matrix, capture::Range::Limited);
+        caps.make_mut().set("colorimetry", colorimetry.to_string());
+        self.video_source.set_caps(Some(&caps));
+    }
+
     /// Source `source`'s volume, 0.0–1.0, from the next buffer on (FR-022).
     pub fn set_volume(&self, source: usize, volume: f32) {
         if let Some(element) = self.volumes.get(source) {
@@ -1702,6 +1721,59 @@ mod tests {
         let encoder = |element| Encoder::new(Codec::H264, element, crate::encoders::Vendor::Software);
         assert_eq!(encoder_format(&encoder("openh264enc")), "I420");
         assert_eq!(encoder_format(&encoder("x264enc")), "NV12");
+    }
+
+    #[test]
+    fn the_encoder_sees_no_new_caps_when_the_matrix_changes() {
+        gst::init().unwrap();
+        for (width, height) in [(1280, 720), (640, 360)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut plan = small_plan(dir.path().join("color.mp4"), 30, Vec::new());
+            plan.input_size = Some((1280, 720));
+            (plan.width, plan.height) = (width, height);
+            plan.input_format = capture::PixelFormat::Nv12;
+            plan.input_range = capture::Range::Limited;
+            plan.input_matrix = Some(capture::Matrix::Bt601);
+            let (sender, events) = std::sync::mpsc::channel();
+            let sender = Mutex::new(sender);
+            let recorder = Recorder::start_simulated(plan, Duration::from_millis(5), move |event| {
+                let _ = sender.lock().unwrap().send(event);
+            })
+            .unwrap();
+            let count = |pad: gst::Pad| {
+                let seen = Arc::new(AtomicU64::new(0));
+                let counted = seen.clone();
+                pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+                    if info.event().is_some_and(|event| event.type_() == gst::EventType::Caps) {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                    }
+                    gst::PadProbeReturn::Ok
+                });
+                seen
+            };
+            let given = count(recorder.video_source.static_pad("src").unwrap());
+            let seen = count(recorder.encoder.static_pad("sink").unwrap());
+            let mut picture = vec![173u8; 1280 * 720];
+            picture.extend([42, 26].repeat(1280 * 720 / 4));
+            let picture = gst::Buffer::from_slice(picture);
+            for n in 0..30u64 {
+                if n % 10 == 0 && n > 0 {
+                    let matrix = [capture::Matrix::Bt601, capture::Matrix::Bt709][(n / 10 % 2) as usize];
+                    recorder.set_input_color(Some(matrix), capture::Range::Limited);
+                }
+                recorder
+                    .video()
+                    .push(picture.clone(), recorder.zero() + Duration::from_millis(n * 1000 / 30));
+            }
+            recorder.stop();
+            while !matches!(
+                events.recv_timeout(Duration::from_secs(60)).expect("Finished"),
+                RecordEvent::Finished
+            ) {}
+            // The first caps may pass before the probes are on.
+            assert!(given.load(Ordering::Relaxed) >= 2, "the input's caps changed twice");
+            assert!(seen.load(Ordering::Relaxed) <= 1, "{height}p: the encoder got new caps");
+        }
     }
 
     #[test]

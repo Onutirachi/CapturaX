@@ -1460,6 +1460,147 @@ fn the_input_is_read_in_the_matrix_its_device_declares() {
     }
 }
 
+/// The Y, U and V in the middle of every decoded frame of `path`.
+fn middles(path: &Path) -> Vec<[u8; 3]> {
+    use gst_video::prelude::*;
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d d.video_0 ! h264parse ! avdec_h264 ! \
+         video/x-raw,format=I420 ! appsink name=out sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let mut middles = Vec::new();
+    while let Ok(sample) = sink.pull_sample() {
+        let info = gst_video::VideoInfo::from_caps(sample.caps().unwrap()).unwrap();
+        let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(sample.buffer().unwrap(), &info).unwrap();
+        let at = |plane: u32, shrink: usize| {
+            let stride = frame.plane_stride()[plane as usize] as usize;
+            let (x, y) = (info.width() as usize / 2 / shrink, info.height() as usize / 2 / shrink);
+            frame.plane_data(plane).unwrap()[y * stride + x]
+        };
+        middles.push([at(0, 1), at(1, 2), at(2, 2)]);
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+    middles
+}
+
+/// What a recording of one flat picture holds: every frame's color, its time and whether it is a
+/// key frame, and the video's sample descriptions.
+struct Flat {
+    middles: Vec<[u8; 3]>,
+    frames: Vec<(u64, bool)>,
+    descriptions: u32,
+}
+
+/// 90 frames of a flat NV12 1080p picture (BT.709's green), read in `first` and, from frame 45 on,
+/// in `then`; recorded by `encoder` at `height`, on simulated time.
+fn flat_read_in(
+    encoder: &Encoder,
+    height: u32,
+    range: capture::Range,
+    first: capture::Matrix,
+    then: Option<capture::Matrix>,
+) -> Flat {
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), height, 30, &[]);
+    plan.input_size = Some((1920, 1080));
+    plan.input_range = range;
+    plan.input_matrix = Some(first);
+    plan.encoder = encoder.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
+    let mut picture = vec![173; 1920 * 1080];
+    picture.extend([42, 26].repeat(1920 * 1080 / 4));
+    let picture = gst::Buffer::from_slice(picture);
+    let (recorder, events) = start_simulated(plan);
+    let input = recorder.video();
+    for n in 0..90u64 {
+        if let (45, Some(then)) = (n, then) {
+            recorder.set_input_color(Some(then), range);
+        }
+        input.push(
+            picture.clone(),
+            recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / 30),
+        );
+    }
+    recorder.stop();
+    finished(&events, LIMIT);
+    copy(&path).unwrap();
+    drop(recorder);
+    Flat {
+        middles: middles(&path),
+        frames: video_frames(&path).0,
+        descriptions: video_sample_descriptions(&path),
+    }
+}
+
+/// A matrix changed during a recording changes the picture from the next frame on, into what a
+/// recording made in it from the start holds, and leaves the encoder running: the frames, their
+/// times and the key frames are those of a recording with no change.
+fn the_matrix_changes_while_recording(encoder: Encoder) {
+    use capture::{Matrix, Range};
+    gst::init().unwrap();
+    if gst::ElementFactory::find(&encoder.element).is_none() {
+        return;
+    }
+    let same = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+    // The input's own size, and scaled down to a size whose matrix is the other one.
+    for (height, range) in [(1080, Range::Limited), (1080, Range::Full), (360, Range::Limited)] {
+        let whole = |matrix| flat_read_in(&encoder, height, range, matrix, None);
+        let (bt601, bt709) = (whole(Matrix::Bt601), whole(Matrix::Bt709));
+        assert!(
+            !same(bt601.middles[60], bt709.middles[60]),
+            "the matrices look the same"
+        );
+        for (first, then) in [(Matrix::Bt601, Matrix::Bt709), (Matrix::Bt709, Matrix::Bt601)] {
+            let (before, after) = match first {
+                Matrix::Bt601 => (&bt601, &bt709),
+                Matrix::Bt709 => (&bt709, &bt601),
+            };
+            let case = format!("{} {height}p {range:?} {first:?} to {then:?}", encoder.element);
+            let got = flat_read_in(&encoder, height, range, first, Some(then));
+            assert_eq!(got.middles.len(), 90, "{case}");
+            for (n, middle) in got.middles.iter().enumerate() {
+                let want = if n < 45 { before } else { after }.middles[n];
+                assert!(same(*middle, want), "{case}: frame {n} is {middle:?}, not {want:?}");
+            }
+            let times = |flat: &Flat| flat.frames.iter().map(|(time, _)| *time).collect::<Vec<_>>();
+            assert_eq!(times(&got), times(before), "{case}");
+            // x264 takes the new color for a new scene and may start it with a key frame: that its
+            // caps do not change is `the_encoder_sees_no_new_caps_when_the_matrix_changes`'s.
+            if encoder.element != "x264enc" {
+                assert_eq!(got.frames, before.frames, "{case}: the encoder restarted");
+            }
+            assert_eq!(got.descriptions, 1, "{case}");
+        }
+    }
+}
+
+#[test]
+fn the_matrix_changes_while_recording_with_x264() {
+    the_matrix_changes_while_recording(software("x264enc"));
+}
+
+#[test]
+fn the_matrix_changes_while_recording_with_openh264() {
+    the_matrix_changes_while_recording(software("openh264enc"));
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn the_matrix_changes_while_recording_with_nvenc() {
+    the_matrix_changes_while_recording(Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia));
+}
+
+#[test]
+#[ignore = "needs an AMD GPU"]
+fn the_matrix_changes_while_recording_with_amf() {
+    the_matrix_changes_while_recording(Encoder::new(Codec::H264, "amfh264enc", Vendor::Amd));
+}
+
 #[test]
 fn a_still_of_a_live_has_the_lives_size() {
     // Direct link FR-036: a 1080p source sent at 360p gives a 360p still.

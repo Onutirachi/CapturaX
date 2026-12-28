@@ -45,3 +45,4 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T024: `sizes` in `crates/capture/src/mode.rs`; `measurements.md`, "Size ranges". Whole checks: Windows 1720, Linux 1685.
 - T025: `measurements.md`, "Conversions on several threads". Whole checks: Linux 1687; Windows 1721 and one failed, the D3D12
   test in real time (86 of 90 frames, PC loaded); on simulated time since then, and its whole suite passed.
+- T026: the gate passed, FR-013 stays as written; research R8. `Recorder::set_input_color` made for it.

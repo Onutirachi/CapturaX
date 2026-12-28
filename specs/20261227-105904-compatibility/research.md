@@ -229,7 +229,10 @@ only for a change of matrix: YUY2 and BGRx took 7 and 10 ms on one.
 - **Decision**: one stored choice per device, shown wherever Color range is (preview and Record), as it describes
   the card and not its use. It replaces the declared matrix in `matrix_for`, before any consumer reads it. A
   change during a recording or live sets new caps on its `appsrc`; `videoconvert` follows and the encoder sees no
-  change (**not proven**, tested first).
+  change. **Proven** (T026, GStreamer 1.28.8): with x264, OpenH264, NVENC and AMF, at the input's size and scaled,
+  in both directions and both ranges, the picture changes at the very next frame into what a recording made in that
+  matrix holds, no frame is lost, and the encoder gets no new caps. x264 alone starts the new color with a key frame,
+  its scene detection by all signs, as its caps do not change.
 - **Auto range**: no project found with repeated evidence (FFmpeg's `colordetect` uses the same 0.1 %). Ours:
   0.1 % under 16 in **3 samplings in a row** (1.5 s) makes it Full; a new mode, or a signal that comes back,
   starts again.
