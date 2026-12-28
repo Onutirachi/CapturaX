@@ -18,9 +18,10 @@ const CONTROL_MS: f64 = 500.0;
 const CORRECTION_SECONDS: f64 = 2.0;
 /// …never beyond ±1000 ppm.
 const MAX_CORRECTION: f64 = 0.001;
-/// Above this much spare audio (a stall, not drift), the oldest is dropped.
+/// Above this much audio over what a packet just arrived leaves (a stall, not drift), the oldest is dropped.
 const CUT_ABOVE_MS: f64 = 40.0;
-/// The most input audio the ring keeps while the output does not take it (not open yet).
+/// The most input audio the ring keeps while the output does not take it (not open yet); more when the
+/// two streams' packets are so long that they need it.
 const RING_MS: f64 = 200.0;
 /// Waiting levels kept for the median between two `take_stats` (one per output event; at
 /// 2.67 ms per event, a second is 375).
@@ -115,6 +116,8 @@ pub struct Bridge {
     /// In input frames.
     margin: usize,
     cut_above: usize,
+    /// The ring's least capacity, in samples.
+    capacity: usize,
     /// In output frames.
     control: usize,
     ring: Mutex<Ring>,
@@ -139,6 +142,7 @@ impl Bridge {
             step: f64::from(input.rate) / f64::from(output.rate),
             margin: frames(input, MARGIN_MS),
             cut_above: frames(input, CUT_ABOVE_MS),
+            capacity,
             control: frames(output, CONTROL_MS),
             ring: Mutex::new(Ring {
                 samples: Vec::with_capacity(capacity),
@@ -229,7 +233,10 @@ impl Bridge {
         let needed = (reader.position + count as f64 * step).floor() as usize + after + 1;
         // What waits on top of the margin when a packet has just arrived.
         let start = needed + period + self.margin;
-        if reader.primed && level > needed + self.cut_above {
+        // Room for that, a stall and the next packet, however long the packets are: PipeWire's can be forced
+        // to 8192 frames (compatibility research R13, AUD-1).
+        ring.capacity = self.capacity.max((start + self.cut_above + period) * in_channels);
+        if reader.primed && level > start + self.cut_above {
             // A stall left far more than the follower handles: drop the oldest instead of
             // playing it late.
             ring.drop_front((level - start) * in_channels, in_channels);
@@ -423,6 +430,46 @@ mod tests {
         assert_eq!(stats.drop_ms, 0.0, "{stats:?}");
         assert!(stats.rate_ppm.abs() <= 1000.0, "{stats:?}");
         assert!(out.iter().all(|&sample| close(f64::from(sample), 0.5, 1e-6)));
+    }
+
+    #[test]
+    fn long_packets_play_without_gaps_or_drops() {
+        // PipeWire's quantum forced up to its limit, on the input alone and on both.
+        for (input, output) in [
+            (1920, 128),
+            (2048, 128),
+            (2048, 2048),
+            (4096, 4096),
+            (8192, 128),
+            (8192, 8192),
+        ] {
+            let bridge = Bridge::new(STEREO_48K, STEREO_48K);
+            bridge.set_input_period(input as u32);
+            bridge.set_gain(1.0);
+            let packet = vec![0.5; input * 2];
+            let mut out = vec![0.0; output * 2];
+            let (mut pushed, mut pulled) = (0, 0);
+            for second in 1..=20 {
+                while pulled < second * 48_000 {
+                    if pushed <= pulled {
+                        bridge.push(&packet);
+                        pushed += input;
+                    } else {
+                        bridge.pull(&mut out);
+                        pulled += output;
+                    }
+                }
+                let stats = bridge.take_stats();
+                if second > 2 {
+                    assert_eq!(
+                        (stats.gap_ms, stats.drop_ms),
+                        (0.0, 0.0),
+                        "{input}, {output}: {stats:?}"
+                    );
+                    assert!(out.iter().all(|&s| close(f64::from(s), 0.5, 1e-3)), "{input}, {output}");
+                }
+            }
+        }
     }
 
     #[test]
