@@ -141,3 +141,30 @@ Scripts: `scratch/t021/hdrrun.py`, `hdrwin.py`, `windowhdr.py`.
   (`nvh264enc` 639 frames, `amfh264enc` 641).
 - The preview's window on the HDR screen, off and on: 60 a second, the same colors in the interface.
 - **Not tried**: a real HDR monitor, a live (it takes the same capture), Windows before 24H2.
+
+## Cameras of the older Windows interface (T022, FR-011; open)
+
+GStreamer 1.28.8, no window, with the example `device_record`. In place of a softcam, OBS's virtual camera (32.2.2),
+already installed, fed through its shared memory with known colors at 1280 × 720, 60 a second. Scripts: `scratch/t022/`.
+
+| Check | OBS Virtual Camera | Camera (NVIDIA Broadcast), its program closed |
+|---|---|---|
+| Listed | once, but only while fed (below) | once, 12 modes |
+| Picture | 59.9 a second, colors right | none: **Failed**, 1.5 s after opening |
+| Recording and live, together | 60 a second, 0 lost at the encoder | not tried |
+| Two programs at once | both play, 60 a second | not tried |
+| Its source stops | goes on with OBS's own picture, no error | not tried |
+
+- **OBS's camera is not listed until OBS has started it once**: until then the filter offers no format, asked without
+  GStreamer too. Outside the project.
+- **NVIDIA's camera with its program closed**: the filter does not find its program's shared memory, then refuses the
+  formats it lists itself (`VFW_E_TYPE_NOT_ACCEPTED`), at 3840 × 2160 and 1280 × 720, also in `gst-launch`. **Not proven**
+  that it plays with the program open.
+- **Sound**: an entry named as the C920 gets the C920's microphone by name. NVIDIA's and OBS's have no input here: none.
+- **In use** is not expected for these devices: the app asks Windows' camera activity report, which knows Media
+  Foundation cameras (not tried: OBS's filter accepts two programs). NVIDIA's refusal was told as **Failed**.
+- **Disconnected** is not shown: an entry removed while it played went on playing and stayed listed.
+
+The path's four limits (research R7): no MJPEG or P010; no declared colors; no cards that are Plug and Play but missing
+from Media Foundation; and no arrival while the app runs (seen: an entry added was not reported in 11 s).
+The first three are read from GStreamer's source, not measured.

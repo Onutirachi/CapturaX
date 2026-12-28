@@ -47,11 +47,14 @@ to or from an HDR screen. Results in `measurements.md`; every finished task in [
 
 ## Open questions
 
-None.
+- T022, FR-011: NVIDIA's camera does not open with its program closed; with it open is not tried (its window opens and it
+  uses the C920: wait for the maintainer's go). In use and Disconnected do not show for these devices: accept as
+  limits of the path, or take FR-011's decision again.
 
 ## Next step
 
-Phase 6, from T022 on.
+T022 is half done (`measurements.md`, last section): run `device_record` on "Broadcast" with NVIDIA Broadcast open, then the
+decision above, then T023. Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
 Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.
