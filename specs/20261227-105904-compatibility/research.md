@@ -316,7 +316,7 @@ drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_proper
   version used (0.3.7) can miss one that comes in between; 0.4.0 watches first. **Decision**: update to 0.4.
 - **Screens on**: Firefox goes ScreenSaver, PowerManagement, portal, GNOME, X11, Wayland, moving on after a
   failure. The GTK portal may say yes and do nothing without a screen saver service, so Chromium always asks X11
-  too. **Decision**: ScreenSaver, else GNOME SessionManager, else the portal; and always
+  too. **Decision**: ScreenSaver, else GNOME SessionManager, else PowerManagement (added in T048), else the portal; and always
   `XScreenSaverSuspend` on X11 (it also stops the display's power timer) and today's Wayland inhibitor.
 - **Folder**: the portal exports `FileChooser` only with a backend, so reading its `version` tells. Then `zenity
   --file-selection --directory`, then `kdialog --getexistingdirectory`, else today's text. A cancel is a cancel.
@@ -355,6 +355,30 @@ drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_proper
 - Measured on the Linux PC, the app on buses of its own (`scratch/t047-app.sh`, `scratch/t047-shot.sh`): panel at about 4 s, no
   window; never, the window 10.0 s after the wait began, seen drawn on Plasma; at about 19 s, the window and then the icon; by
   hand, the window at once. No capture device was on that PC, so the device opening after the wait was not seen in the app.
+
+**As built (T048)**. Sources read on 2026-12-28; each commit is the file's last.
+
+- Firefox (`widget/gtk/WakeLockListener.cpp`, `0f01d6e9`): one way at a time, "Non-recoverable DBus error. Switch to another wake
+  lock type"; a reply of the wrong type counts as a failure. Chromium (`power_save_blocker_linux.cc`, `7cdbe99a`): GNOME, else
+  ScreenSaver, and X11 beside them always. SDL (`SDL_dbus.c`, `ca52bfc0`): ScreenSaver, else the portal.
+- **PowerManagement is in the chain**, which the plan left out. Xfce's own programs offer no ScreenSaver: its screen saver is
+  `org.xfce.ScreenSaver` (`gs-listener-dbus.c`, `f47ff3dd`). Its power manager takes PowerManagement (`xfpm-inhibit.c`,
+  `c9adad1e`), and with it stops the display timer, the screen saver and the sleep for inactivity (`xfpm-power.c`,
+  `inhibited_by_some_means_changed`; `xfpm-manager.c`, "power manager is currently inhibited, action ignored"). X11 alone
+  would not stop that sleep.
+- **The portal is last**, unlike Firefox's: it returns its handle also when the backend failed (`desktop-portal/inhibit.c`,
+  `a1eec24d`), and the GTK backend says yes before it asks anyone (`src/inhibit.c`, `db73db8e`). A way after it would never be
+  tried. Its later `Response` is not read: there is nothing left to move on to.
+- MATE and Cinnamon also own `org.gnome.SessionManager` (`mate-session/main.c`, `csm-manager.c`).
+- X11: the extension's 1.1 is asked for, as both browsers do. The server ends the suspension with the connection ("if the client
+  disconnects without reenabling it first", `Xext/saver.c`). GNOME and Xfce drop a hold whose program goes, too. Under Wayland
+  the X server is not asked.
+- As in the browsers, a service that restarts during a hold is not asked again.
+- Measured on the Linux PC (`crates/platform/tests/display_hold.rs`): each service missing or refusing, on a bus of its own with
+  stand-ins whose signatures come from the sources above (25 runs, none failed); on an Xvfb 21.1.26 with a 1 s screen saver, an
+  ignored test: it starts before the hold and after it, not during it. Four faults put in the code were caught.
+- **Assumed**: that a real Xfce, GNOME, MATE or Cinnamon keeps its screens on; only their sources were read. If false, the screens
+  turn off there during a preview, a recording or a live. Proof: each desktop with a 1 minute timer.
 
 ## R11. The live (FR-016 to FR-022)
 

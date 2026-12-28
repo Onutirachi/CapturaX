@@ -100,3 +100,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T047: `Event::AwaitTray` and `Event::TrayShown` in `app/src/features/window/logic.rs`, `facts.tray_waits` in
   `app/src/features/tray/logic.rs`, `start_window` in `app/src/app.rs`; research R10, "As built (T047)". Whole checks: Windows 1799,
   Linux 1766.
+- T048: `WAYS` and `suspend_x11` in `crates/platform/src/linux/power.rs`, `crates/platform/tests/display_hold.rs`; research R10, "As built
+  (T048)". Stand-in services and an Xvfb only. Whole checks: Windows 1799, Linux 1772.

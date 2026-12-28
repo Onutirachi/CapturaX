@@ -70,8 +70,9 @@ pipewire.workspace = true
 wayland-client.workspace = true
 wayland-backend.workspace = true
 wayland-protocols.workspace = true
-# XKB for detectable auto-repeat (screenshot research R9); already on through winit
-x11rb = { workspace = true, features = ["xkb"] }
+# XKB for detectable auto-repeat (screenshot research R9), already on through winit; the screen
+# saver to keep the screens on (spec 20261227-105904-compatibility, research R10)
+x11rb = { workspace = true, features = ["screensaver", "xkb"] }
 # `statvfs` for the free space of the recording folder (recording research R20)
 libc.workspace = true
 # The apps' icons from the icon theme (recording research R13): PNG and SVG

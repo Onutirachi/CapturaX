@@ -256,7 +256,7 @@ Never stage `scratch/`.
 - [X] T047 [US6] Started with the system, the app waits up to 10 s for the panel before it opens its window instead, in
   `app/src/features/tray/logic.rs` and `app/src/features/window/logic.rs`; tests: panel at 5 s (no window), never (window at
   10 s), at 20 s (window, then icon); a start by hand does not wait. Results: research R10, "As built (T047)"
-- [ ] T048 [P] [US6] `crates/platform/src/linux/power.rs`: ScreenSaver, else GNOME SessionManager, else the portal; and always
+- [X] T048 [P] [US6] `crates/platform/src/linux/power.rs`: ScreenSaver, else GNOME SessionManager, else PowerManagement, else the portal; and always
   `XScreenSaverSuspend` on X11 (`x11rb` feature `screensaver`) and today's Wayland inhibitor. A failure moves on to the next;
   the end releases all. Tests with each service missing
 - [ ] T049 [P] [US6] `pick_folder` in `crates/platform/src/linux/files.rs`: the portal when its `FileChooser` answers `version`, then

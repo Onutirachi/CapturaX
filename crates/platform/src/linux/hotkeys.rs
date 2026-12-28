@@ -18,7 +18,7 @@ fn var(name: &str) -> Option<String> {
 }
 
 /// An X11 session: `XDG_SESSION_TYPE=x11`, or an X display without a Wayland one.
-fn x11_session() -> bool {
+pub(super) fn x11_session() -> bool {
     match var("XDG_SESSION_TYPE").as_deref() {
         Some("x11") => true,
         Some("wayland") => false,
