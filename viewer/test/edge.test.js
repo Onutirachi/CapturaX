@@ -1,7 +1,21 @@
 // The live edge control (src/edge.ts), on the compiled module.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FAST_RATE, PERIOD_MS, SLOW_TICKS, fresh, steer } from "../dist/edge.js";
+import {
+  FAST_RATE,
+  FILL_RATE,
+  MAX_TARGET,
+  MIN_TARGET,
+  PERIOD_MS,
+  QUIET_MS,
+  SAME_STALL_MS,
+  SLOW_TICKS,
+  fresh,
+  reloaded,
+  resumed,
+  stalled,
+  steer,
+} from "../dist/edge.js";
 
 const sample = (over) => ({ now: 0, current: 5, buffered: [[0, 5.3]], rate: 1, paused: false, ...over });
 
@@ -85,4 +99,289 @@ test("a rate that takes effect, or a stall, never turns it on", () => {
 test("paused keeps the rate and jumps only far behind", () => {
   assert.equal(steer(fresh, sample({ paused: true, rate: FAST_RATE, buffered: [[0, 5.8]] })).action.rate, FAST_RATE);
   assert.equal(steer(fresh, sample({ paused: true, buffered: [[0, 7]] })).action.seek, 6.7);
+});
+
+// The delay's rules (the compatibility spec's contracts/viewer-delay.md).
+
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+/** `edge` after a stall from `from` to `to`, in ms. */
+const stall = (edge, from, to) => resumed(stalled(edge, from), to);
+/** One look with `ahead` seconds buffered from the playhead. */
+const look = (edge, now, ahead, over = {}) =>
+  steer(edge, sample({ now, current: 5, buffered: [[0, 5 + ahead]], ...over }));
+/** An edge at `target`, its buffer filled, its quiet time starting at 0. */
+const at = (target, over = {}) => ({ ...fresh, target, jumpTarget: target, quietSince: 0, ...over });
+
+test("a stall raises the target by half, or by its length when longer, up to 1.5 s", () => {
+  assert.equal(fresh.target, 0.3);
+  near(stall(fresh, 1000, 1050).target, 0.45);
+  near(stall(fresh, 1000, 1500).target, 0.8);
+  assert.equal(stall(fresh, 1000, 9000).target, MAX_TARGET);
+  assert.equal(stall(at(1.4), 1000, 1050).target, MAX_TARGET);
+});
+
+test("the end of a stall that did not begin changes nothing, nor does a second beginning", () => {
+  assert.equal(resumed(fresh, 1000), fresh);
+  const once = stalled(fresh, 1000);
+  assert.equal(stalled(once, 1400), once);
+});
+
+test("two stalls within 1 s are one, with their lengths together", () => {
+  const first = stall(fresh, 1000, 1100);
+  near(first.target, 0.45);
+  near(stall(first, 1100 + SAME_STALL_MS, 1150 + SAME_STALL_MS).target, 0.45);
+  near(stall(first, 1500, 1900).target, 0.8);
+  // Later than that, it is another.
+  near(stall(first, 1101 + SAME_STALL_MS, 1150 + SAME_STALL_MS).target, 0.675);
+});
+
+test("each 30 s without a stall lower the target a step, down to 0.3 s", () => {
+  let edge = at(0.675);
+  ({ edge } = look(edge, QUIET_MS - PERIOD_MS, 0.7));
+  near(edge.target, 0.675);
+  ({ edge } = look(edge, QUIET_MS, 0.7));
+  near(edge.target, 0.45);
+  ({ edge } = look(edge, 2 * QUIET_MS - PERIOD_MS, 0.46));
+  near(edge.target, 0.45);
+  ({ edge } = look(edge, 2 * QUIET_MS, 0.46));
+  near(edge.target, MIN_TARGET);
+  ({ edge } = look(edge, 2 * QUIET_MS + PERIOD_MS, 0.46));
+  ({ edge } = look(edge, 4 * QUIET_MS, 0.46));
+  assert.ok(edge.target >= MIN_TARGET);
+});
+
+test("a stall restarts the 30 s, and none pass during one", () => {
+  let edge = stall(at(0.45), 20_000, 20_050);
+  near(edge.target, 0.675);
+  ({ edge } = look(edge, 21_000, 0.7));
+  ({ edge } = look(edge, QUIET_MS + 1000, 0.7));
+  near(edge.target, 0.675);
+  ({ edge } = look(edge, QUIET_MS + 20_050, 0.7));
+  near(edge.target, 0.45);
+  near(look(stalled(at(0.675), 1000), 2 * QUIET_MS, 0).edge.target, 0.675);
+});
+
+test("the target stays when the data came too unevenly for a lower one", () => {
+  let edge = at(0.45);
+  // 0.29 s left once: with 0.15 s less it would have been 0.14 s.
+  ({ edge } = look(edge, 1000, 0.29));
+  ({ edge } = look(edge, QUIET_MS, 0.5));
+  near(edge.target, 0.45);
+  // The next 30 s are judged on their own.
+  ({ edge } = look(edge, QUIET_MS + 1000, 0.45));
+  ({ edge } = look(edge, 2 * QUIET_MS, 0.45));
+  assert.equal(edge.target, MIN_TARGET);
+});
+
+test("where the rate has no effect, the most seen ahead counts: a jump takes it all", () => {
+  let edge = at(0.45, { ineffective: true });
+  ({ edge } = look(edge, 1000, 0.65));
+  ({ edge } = look(edge, 2000, 0.4));
+  ({ edge } = look(edge, QUIET_MS, 0.5));
+  near(edge.target, 0.45);
+  ({ edge } = look(edge, QUIET_MS + 1000, 0.5));
+  ({ edge } = look(edge, QUIET_MS + 2000, 0.4));
+  ({ edge } = look(edge, 2 * QUIET_MS, 0.45));
+  assert.equal(edge.target, MIN_TARGET);
+});
+
+test("the thresholds follow the target", () => {
+  assert.equal(look(at(1), 200, 1.1).action.rate, 1);
+  assert.equal(look(at(1), 200, 1.2).action.rate, FAST_RATE);
+  assert.equal(look(at(1), 200, 1.65).action.seek, null);
+  near(look(at(1), 200, 1.75).action.seek, 5.75);
+  const slow = at(1, { ineffective: true });
+  assert.equal(look(slow, 200, 1.2).action.seek, null);
+  near(look(slow, 200, 1.3).action.seek, 5.3);
+});
+
+test("after a stall it plays at 0.92 until the target is buffered, then at 1", () => {
+  let { edge, action } = look(stalled(fresh, 0), 200, 0, { rate: FILL_RATE });
+  assert.equal(action.rate, 1);
+  edge = resumed(edge, 300);
+  ({ edge, action } = look(edge, 400, 0.1));
+  assert.equal(action.rate, FILL_RATE);
+  ({ edge, action } = look(edge, 600, 0.59, { rate: FILL_RATE }));
+  assert.equal(action.rate, FILL_RATE);
+  ({ edge, action } = look(edge, 800, 0.61, { rate: FILL_RATE }));
+  assert.equal(action.rate, 1);
+  // Filled: less than the target ahead does not slow it again.
+  ({ action } = look(edge, 1000, 0.4));
+  assert.equal(action.rate, 1);
+});
+
+test("a filling rate that advances at 1x: one jump back, 1 s after the stall", () => {
+  let edge = resumed(stalled(fresh, 0), 100);
+  let now = 200;
+  let current = 5;
+  let action;
+  const seeks = [];
+  for (let i = 0; i < 20; i += 1) {
+    ({ edge, action } = steer(edge, sample({ now, current, buffered: [[0, current + 0.1]] })));
+    if (action.seek !== null) {
+      seeks.push([now, current + 0.1 - action.seek]);
+    }
+    now += PERIOD_MS;
+    current += PERIOD_MS / 1000;
+  }
+  assert.equal(edge.ineffective, true);
+  assert.equal(action.rate, 1);
+  assert.equal(seeks.length, 1);
+  assert.ok(seeks[0][0] >= 100 + SAME_STALL_MS);
+  near(seeks[0][1], 0.45);
+});
+
+test("the jump back waits for what piled up, and never leaves the buffer", () => {
+  const edge = stall(at(0.45, { ineffective: true }), 0, 100);
+  assert.equal(look(edge, 1000, 0.1).action.seek, null);
+  assert.equal(look(edge, 1200, 0.6).action.seek, null);
+  near(look(edge, 1200, 0.1).action.seek, 4.425);
+  assert.equal(look(edge, 1200, 0.1, { buffered: [[4.9, 5.1]] }).action.seek, 4.9);
+});
+
+test("a lower target is reached by the faster rate, not by a jump", () => {
+  let edge = at(1.5);
+  let action;
+  ({ edge, action } = look(edge, QUIET_MS, 2));
+  near(edge.target, 1);
+  // 2 s is above the new target's jump, not above the earlier one's.
+  assert.equal(action.seek, null);
+  assert.equal(action.rate, FAST_RATE);
+  ({ edge, action } = look(edge, QUIET_MS + 200, 1.1, { rate: FAST_RATE }));
+  assert.equal(action.rate, FAST_RATE);
+  // Once there, the jump follows the new target.
+  near(look(edge, QUIET_MS + 400, 1.8).action.seek, 5.8);
+});
+
+test("a new load keeps the target and nothing else", () => {
+  const edge = reloaded({ ...stall(at(0.45, { ineffective: true }), 1000, 1050), slow: 3 });
+  assert.deepEqual(edge, { ...fresh, target: 0.675, jumpTarget: 0.675, quietSince: 1050 });
+  near(look(edge, 1200, 0.8).action.rate, 1);
+});
+
+/** Random numbers from 0 to 1, always the same for one seed. */
+function random(seed) {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/** The stops (two within 1 s are one) and the last delay of a live of `seconds` in pieces of 0.1 s, each coming `delay()` seconds late and after the one before
+    it; without `rateWorks` the playhead advances at 1x whatever the rate. `onLook` gets every look. */
+function play({ seconds, delay, rateWorks = true, onLook = () => {} }) {
+  const PIECE = 0.1;
+  const STEP_MS = 5;
+  let edge = fresh;
+  let end = 0;
+  let pieces = 0;
+  let next = PIECE + delay(0);
+  let current = 0;
+  let rate = 1;
+  let stopped = false;
+  const stops = [];
+  let behind = 0;
+  for (let now = 0; now < seconds * 1000; now += STEP_MS) {
+    while (next <= now / 1000) {
+      pieces += 1;
+      end = pieces * PIECE;
+      next = Math.max(next, end + PIECE + delay(now / 1000));
+    }
+    if (pieces === 0) {
+      continue;
+    }
+    if (stopped && end - current > 0.03) {
+      stopped = false;
+      edge = resumed(edge, now);
+    }
+    if (!stopped) {
+      current = Math.min(end, current + (STEP_MS / 1000) * (rateWorks ? rate : 1));
+      if (current === end) {
+        stopped = true;
+        edge = stalled(edge, now);
+        if (edge.lastStall === null || now - edge.lastStall.end > SAME_STALL_MS) {
+          stops.push(now / 1000);
+        }
+      }
+    }
+    if (now % PERIOD_MS === 0) {
+      const seen = { now, current, buffered: [[0, end]], rate, paused: false };
+      const result = steer(edge, seen);
+      onLook(seen, result.action);
+      edge = result.edge;
+      rate = result.action.rate;
+      current = result.action.seek ?? current;
+      behind = now / 1000 - current;
+    }
+  }
+  return { stops, behind, target: edge.target };
+}
+
+test("delays up to 0.5 s stop 3 minutes at most 3 times, never after the first (SC-007)", () => {
+  for (const rateWorks of [true, false]) {
+    for (let seed = 1; seed <= 10; seed += 1) {
+      const next = random(seed);
+      const { stops } = play({ seconds: 180, delay: () => 0.5 * next(), rateWorks });
+      const which = `seed ${seed}, rate ${rateWorks}: ${stops}`;
+      assert.ok(stops.length > 0 && stops.length <= 3, which);
+      assert.ok(stops.every((at) => at < 60), which);
+    }
+  }
+});
+
+test("a network steady again brings the delay back", () => {
+  for (const rateWorks of [true, false]) {
+    const next = random(1);
+    const { target, behind } = play({ seconds: 180, delay: (t) => (t < 20 ? 0.5 * next() : 0.01), rateWorks });
+    assert.equal(target, MIN_TARGET);
+    assert.ok(behind < 0.7, `${behind} s behind`);
+  }
+});
+
+/** The control before the target could move (spec 20261210-141616-direct-link), for one range. */
+function before(memory, { now, current, buffered, rate }) {
+  const end = buffered[0][1];
+  const ahead = end - current;
+  const last = memory.last;
+  if (last !== undefined && last.rate === 1.08) {
+    const moved = (current - last.current) / ((now - last.now) / 1000);
+    memory.slow = moved < 0.5 ? memory.slow : moved < 1.04 ? memory.slow + 1 : 0;
+  } else {
+    memory.slow = 0;
+  }
+  memory.ineffective ||= memory.slow >= 5;
+  let action = { seek: null, rate };
+  if (ahead > (memory.ineffective ? 0.55 : 1)) {
+    action = { seek: Math.max(0, end - 0.3), rate: 1 };
+    memory.slow = 0;
+  } else if (memory.ineffective || ahead <= 0.3) {
+    action = { seek: null, rate: 1 };
+  } else if (ahead > 0.45) {
+    action = { seek: null, rate: 1.08 };
+  }
+  memory.last = { now, current: action.seek ?? current, rate: action.rate };
+  return action;
+}
+
+test("on a steady network every look does what it did before the target could move", () => {
+  for (const rateWorks of [true, false]) {
+    const seen = new Set();
+    // The first second of the live comes at once, late: the faster rate, or the jump. Then up to 20 ms late.
+    for (const start of [0.2, 0.5, 0.7, 0.8, 1.5]) {
+      const next = random(1);
+      const memory = { slow: 0, ineffective: false };
+      const { stops } = play({
+        seconds: 60,
+        delay: (t) => (t === 0 ? start : 0.02 * next()),
+        rateWorks,
+        onLook: (look, { seek, rate }) => {
+          assert.deepEqual({ seek, rate }, before(memory, look), `at ${look.now} ms`);
+          seen.add(seek === null ? rate : "jump");
+        },
+      });
+      assert.deepEqual(stops, []);
+    }
+    assert.ok(seen.has("jump") && seen.has(1) && seen.has(FAST_RATE));
+  }
 });

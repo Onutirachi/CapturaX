@@ -65,3 +65,6 @@ Finished sessions, moved from [handoff.md](handoff.md).
   real app on the Linux PC, in Portuguese, with a PipeWire of the test's own without sound: the menu, both panels, and Record's
   list and the menu changing back when an output came. Not tried: the buttons' tooltips, a recording or a live there. Whole
   checks: Windows 1756, Linux 1719.
+- T037: `stalled`, `resumed`, `reloaded` and the moving target in `viewer/src/edge.ts`; research R11, "As built (T037)".
+  Simulated only, no real network or browser tried: the player tells no stall before T038. Viewer 88; `capturax-live` run on
+  Windows, no other crate changed.

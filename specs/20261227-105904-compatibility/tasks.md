@@ -211,9 +211,9 @@ Never stage `scratch/`.
 **Goal**: an uneven connection stops the page a few times at most, then plays (FR-016, FR-017).
 **Independent test**: 3 minutes of simulated uneven network: at most 3 stops, none after the first minute (SC-007).
 
-- [ ] T037 [US3] Delay in `viewer/src/edge.ts`, every rule of [viewer-delay](contracts/viewer-delay.md) "Delay": target 0.3 to
+- [x] T037 [US3] Delay in `viewer/src/edge.ts`, every rule of [viewer-delay](contracts/viewer-delay.md) "Delay": target 0.3 to
   1.5 s, `stalledAt`, `quietSince`, thresholds that move with the target; tests of each line in
-  `viewer/test/edge.test.js`, with the uneven 3 minutes and, on a steady network, the same actions as today's code look by look
+  `viewer/test/edge.test.js`, with the uneven 3 minutes and, on a steady network, the same actions as today's code look by look. Results: research R11, "As built (T037)"
 - [ ] T038 [US3] `viewer/src/player.ts` tells `edge.ts` what is a stall and what is not (first start, our seek, pause, hidden
   page, slow viewer's skip, new load) and keeps the target over a new load; the target shown in `viewer/src/debug.ts`
 - [ ] T039 [US3] Appending in `viewer/src/player.ts`, its decisions pure and tested: everything queued in one append up to 1 MB;

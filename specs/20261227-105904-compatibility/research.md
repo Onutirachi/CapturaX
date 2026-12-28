@@ -328,7 +328,29 @@ drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_proper
 half its delay is buffered; WebRTC sizes it by how late data comes. **Decision** (rules in
 [contracts/viewer-delay.md](contracts/viewer-delay.md)): grow by 1.5 times or by the stall's length, shrink by the
 same factor each 30 s, thresholds move with the target. On a full memory: free what was played, append again, and
-only then load again (hls.js). Queued pieces are joined up to 1 MB; no player was found doing it, and the
+only then load again (hls.js).
+
+**As built (T037)**. Simulated, the rules as first written did not stop the stops (up to 55 in 3 minutes): the target
+rose, but nothing made the page fall that far behind, and lowering it each 30 s whatever the network brought the stops
+back. The others do both: below its delay, dash.js (`CatchupController.js`), Shaka (`minPlaybackRate` 0.95) and ExoPlayer
+(0.97) play slower than 1x; ExoPlayer's `DefaultLivePlaybackSpeedControl` lowers its delay only to what the buffer seen
+allows. Ours: 0.92, the mirror of 1.08, so that a rate with no effect is told the same way, and only after a stall, so a
+steady network keeps today's actions (120,000 looks compared with the earlier code). iOS ignores the rate: one jump back.
+
+3 minutes, pieces of 0.1 s, 200 random runs each; runs with more than 3 stops or one after the first minute:
+
+| Delays up to 0.5 s | Rate works | Rate has no effect |
+|---|---|---|
+| any, evenly spread | 1 | 1 |
+| mostly short | 17 | 6 |
+| rising and falling slowly | 0 | 2 |
+| 3 % of the pieces 0.5 s late | 4 | 0 |
+| 0.5 % of the pieces 0.5 s late | 155 | 39 |
+
+The last row cannot be met: a first long delay after a quiet minute always stops a page 0.3 s behind. From 1.5 s, a
+steady network is back at 0.3 s within 4 minutes.
+
+**Appending**. Queued pieces are joined up to 1 MB; no player was found doing it, and the
 standard allows any split. Chrome holds 150 MB of video, 15 to 80 on small phones; what is kept behind goes from
 10 s to 3 s.
 

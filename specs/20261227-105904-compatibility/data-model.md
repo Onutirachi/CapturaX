@@ -74,4 +74,4 @@ The new IPv4 row comes after Port closed and before UPnP. No lookup answer: no n
 
 ## Playback delay (viewer)
 
-`target` (0.3 to 1.5 s), `stalledAt`, `quietSince`. Rules: [contracts/viewer-delay.md](contracts/viewer-delay.md).
+`target` (0.3 to 1.5 s), `stalledAt`, `quietSince`, `filling`, `least`, `most`. Rules: [contracts/viewer-delay.md](contracts/viewer-delay.md).
