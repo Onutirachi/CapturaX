@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T042 (and T041a) are done.
+Implementation approved and started: T001 to T042, T041a, T051a and T051b are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T042 (and T041a) are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,9 +23,10 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T042: the keeper is one loop, `Keeping` in `app/src/features/live/router.rs`: no router, a refusal and a conflict are asked again
-every 60 s, and a 718 is a conflict only when another has the port. Tried on simulated routers only (none answers UPnP on
-this network: list it per FR-032). `firewall_enabled()` and `links::is_public` are ready for T045.
+T051a and T051b: our code compared with established projects (research R13), and eleven findings fixed here. The rest is
+roadmap #10f. The rules on proof in `AGENTS.md` ("Solutions") changed with it: read them before T043.
+The keeper of T042 is one loop, `Keeping` in `app/src/features/live/router.rs`; its `clean` now keeps an earlier run's opening until
+the router closes it. `firewall_enabled()` and `links::is_public` are ready for T045.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -100,12 +101,12 @@ Every finished task in [handoff-history.md](handoff-history.md).
   against the sources. A sample of 21 claims of the last specs was checked that day: 20 hold; how Tailscale prefers the
   default gateway was confirmed only in part (it was not disproved). It found T041a.
 
+- Maintainer, 2026-12-28 (T051b): what the comparison found goes here when it belongs to this spec, folded into its commits; the
+  rest into a short spec right after this one (roadmap #10f).
+
 ## Open questions
 
-- T051a is done (research R13, [source-comparison.md](source-comparison.md)): 12 faults and 64 differences, none fixed. The maintainer
-  decides where they go. Recommended: in this spec REC-1, AUD-1, AUD-2, LIV-1, LIV-2, SCR-1, SCR-2, CAP-1, and LIV-4 and LIV-5 with
-  the router tasks; in a new spec CAP-2, LIV-3, PLA-1, PLA-2 and the differences worth it; the rare or cosmetic ones only in the file.
-  Evidence with every quote, the checking script and AUD-1's reproduction: `scratch/t051a/`.
+None.
 
 ## Next step
 

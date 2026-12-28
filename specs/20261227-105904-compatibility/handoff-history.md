@@ -84,3 +84,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T042: `Keeping` in `app/src/features/live/router.rs`, one step at a time with the caller's clock; research R11, "As built (T042)".
   Access needed no change: it already follows each state told. Simulated routers only. Whole checks: Windows 1768, Linux 1731.
 - T051a: our code against the sources, 201 techniques; research R13 and `source-comparison.md`. Documents only, no code changed.
+- T051b: eleven of its findings fixed (research R13). Those of `main` in a `fix:` commit each; SCR-2 folded into the 60 FPS notice's
+  commit, LIV-2, LIV-4 and LIV-5 into the router choice's.

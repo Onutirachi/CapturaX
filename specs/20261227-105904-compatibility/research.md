@@ -430,7 +430,14 @@ Not opened: the H.264 standard, iPhone's limits, how DeckLink and older Elgato o
 201 techniques in six areas, each with its source and place in [source-comparison.md](source-comparison.md): 12 faults, 64
 differences with no proven reason, 7 not verified, 25 of our own, 40 different for a reason, 53 the same. The faults and most of
 the differences were read a second time on both sides; so were 15 of the "same" and "different-ok", drawn at random, and none
-changed. Nothing was fixed: the maintainer decides where each goes.
+changed. The maintainer decided (2026-12-28): the ones below marked **fixed** in this spec (T051b), the rest in roadmap #10f.
+
+**Fixed** (T051b): REC-1 and REC-2 (High asked of every encoder that has it), AUD-1, AUD-2, CAP-1, SCR-1 (`videocrop` follows the
+mark), SCR-2, LIV-1, LIV-2, LIV-4 (the services of one router, by "Choice" rule 2) and LIV-5 (3 s for each request, as Tailscale's for
+the description; one asked for within the search's 2 s is waited for). Of ours, **assumed**: the cleanup's 5 tries, 60 s apart; the
+1 s a portal's first picture is waited for before its size is taken from the caps. Left out of LIV-2's table on purpose: the
+ranges for documentation and other services, which no router gets and our tests use. Not tried on the real thing: GNOME,
+AMD's profile, a Windows before 24H2, a router with two services, an app with 5.1 sound on Linux.
 
 | Fault | What is wrong | Proof |
 |---|---|---|

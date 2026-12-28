@@ -23,6 +23,7 @@ another spec), or blank (not started).
 | 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | done |
 | 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | done |
 | 10d | [Compatibility](#10d-compatibility) ([spec](../specs/20261227-105904-compatibility/spec.md)) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | in progress |
+| 10f | [Source fixes](#10f-source-fixes) | faults of earlier specs found against open source code (no new feature) | 10d | next after 10d |
 | 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
@@ -374,6 +375,34 @@ systems and networks, from the diagnosis of spec 20261221-204822-code-structure:
 encoder limits, Intel and second-GPU encoders, hybrid-GPU laptops, other capture cards and color,
 Linux portals and desktops, audio resampling and surround, the viewer page's buffering and the
 router. No new feature.
+```
+
+### 10f. Source fixes
+
+Decided by the maintainer (2026-12-28): short, right after #10d and before #10e. #10d compared our code with
+established open source projects (T051a) and fixed what belonged to it; this spec fixes the rest that is worth
+it. Each item, with its source and place in our code, is in #10d's
+[source-comparison.md](../specs/20261227-105904-compatibility/source-comparison.md), by ID.
+
+- Faults: a device that comes back after No signal and fails with another error is not tried again (CAP-2); the viewer
+  page stays loading after a 503 (LIV-3); on Windows a second app can open once the single instance listener ended
+  (PLA-1); a settings file that is only locked is taken as damaged, and defaults may be saved over it (PLA-2).
+- Small differences that fail or lose something. Capture: KDE's portal with several streams (SCR-4), an option Windows
+  refuses ends the capture (SCR-7), the pointer in a window before 24H2 (SCR-6), Lowest latency's frame taken before
+  the wait (CAP-3, measured first). Sound: wrong capture times (AUD-3), a Linux recording's sound after PipeWire
+  restarts (AUD-4), virtual sources (AUD-8), exclusive mode refused (AUD-9). Recording: up to 1 s of raw frames held
+  (REC-7), the copy left by a crash (REC-10), the automatic bitrate at 1440p and 4K (REC-13). Live: the search sent to
+  the gateway itself (LIV-6), a refused IPv6 renewal (LIV-7), a lost STUN packet (LIV-19), the page's refused event
+  stream (LIV-29) and a stall that does not end (LIV-35). System: a failed settings save (PLA-3), a second start while
+  the app is busy (PLA-7), the Linux clipboard at exit (PLA-8).
+- Left out, each its own outcome, with no place yet: HDR capture cards (CAP-10), interlaced modes (CAP-7), exact 59.94
+  rates (REC-6, CAP-8), NVENC lookahead and two passes (REC-3), a longer resampler for recordings (AUD-5), portal hotkeys
+  after a restart (PLA-4, PLA-5). The other differences are rare or cosmetic and stay only in the comparison.
+
+```text
+/speckit-specify Source fixes (see docs/roadmap.md #10f): the faults and small differences of earlier specs found
+by comparing our code with established open source projects, listed there by ID with their sources in
+specs/20261227-105904-compatibility/source-comparison.md. Short spec, no new feature.
 ```
 
 ### 10e. Design system

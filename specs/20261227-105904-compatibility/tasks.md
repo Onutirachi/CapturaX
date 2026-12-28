@@ -276,7 +276,10 @@ Never stage `scratch/`.
   documentation, compare it with **our code**, not with our notes, and check that the answers saved as test data are handled the way
   their source does. Written in `research.md` R13: source, what it does, ours, verdict. A difference goes to the maintainer,
   who decides where its fix belongs; nothing is fixed here without that
-- [ ] T052 Review of the whole diff against `main` for correctness and against FR-001 to FR-032; corrections folded into their
+- [X] T051b The findings the maintainer took into this spec (REC-1, REC-2, AUD-1, AUD-2, CAP-1, SCR-1, SCR-2, LIV-1, LIV-2, LIV-4, LIV-5), each with a
+  test; the rest is roadmap #10f. Results in `research.md` R13
+- [ ] T052 Review of the whole diff against `main` for correctness, against FR-001 to FR-032 and, for what was built after T051a,
+  against its sources (AGENTS.md, "Solutions"); corrections folded into their
   commits
 - [ ] T053 Linux half, by the agent over SSH: quickstart §1, §2 on a virtual camera and input, §3, 8 to 11, and Linux's part of 12 to
   14; cleanup as at the quickstart's end. Results in `measurements.md`
@@ -322,4 +325,4 @@ warning. Then US1's cards and HDR, US2, and the P2 and P3 stories in the plan's 
 | US4 Router and links | T040–T045 (7) |
 | US5 Sound | T032–T036 (5) |
 | US6 Linux desktops | T046–T051 (6) |
-| Setup and final checks | T001–T003, T051a–T058 (11) |
+| Setup and final checks | T001–T003, T051a–T058 (12) |
