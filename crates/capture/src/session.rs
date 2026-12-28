@@ -907,8 +907,9 @@ fn appsink(formats: &[&str], shared: &Arc<Shared>) -> gst_app::AppSink {
                     standard.in_use()
                 });
                 let matrix = matrix.unwrap_or_else(|| frame::matrix_for(declared, video.height()));
-                let range = shared.detector.lock().ok().map(|mut detector| {
-                    detector.reset(range_of(&video));
+                let range = range_of(caps.caps(), &video);
+                let in_use = shared.detector.lock().ok().map(|mut detector| {
+                    detector.reset(range);
                     detector.in_use()
                 });
                 log::info!(
@@ -918,11 +919,11 @@ fn appsink(formats: &[&str], shared: &Arc<Shared>) -> gst_app::AppSink {
                     video.height(),
                     format.name(),
                     matrix,
-                    range_of(&video)
+                    range
                 );
                 shared.event(SessionEvent::Playing { format, matrix });
                 // The range in use from the start; later changes follow.
-                if let Some(range) = range {
+                if let Some(range) = in_use {
                     shared.event(SessionEvent::Range(range));
                 }
             }
@@ -1115,8 +1116,16 @@ fn matrix_of(info: &gst_video::VideoInfo) -> Option<Matrix> {
     }
 }
 
-fn range_of(info: &gst_video::VideoInfo) -> Option<Range> {
-    match info.colorimetry().range() {
+/// The range that `caps` declare. Read from their own text first: for YUV with no matrix, as Media Foundation gives
+/// a device that declares only its range, `info` has the default of all three (compatibility research R13, CAP-1).
+fn range_of(caps: &gst::CapsRef, info: &gst_video::VideoInfo) -> Option<Range> {
+    let declared = caps
+        .structure(0)
+        .and_then(|s| s.get::<&str>("colorimetry").ok())
+        .and_then(|text| text.parse::<gst_video::VideoColorimetry>().ok())
+        .map(|colorimetry| colorimetry.range())
+        .filter(|range| *range != gst_video::VideoColorRange::Unknown);
+    match declared.unwrap_or_else(|| info.colorimetry().range()) {
         gst_video::VideoColorRange::Range0_255 => Some(Range::Full),
         gst_video::VideoColorRange::Range16_235 => Some(Range::Limited),
         _ => None,
@@ -1146,6 +1155,31 @@ mod tests {
         map_error(false, code, message, debug, listed, Access::Unknown, || {
             unreachable!("Linux says it in the error")
         })
+    }
+
+    #[test]
+    fn a_range_declared_without_a_matrix_is_kept() {
+        gst::init().unwrap();
+        let range = |colorimetry: &str| {
+            let caps = gst::Caps::builder("video/x-raw")
+                .field("format", "NV12")
+                .field("width", 1920i32)
+                .field("height", 1080i32)
+                .field("framerate", gst::Fraction::new(60, 1));
+            let caps = if colorimetry.is_empty() {
+                caps.build()
+            } else {
+                caps.field("colorimetry", colorimetry).build()
+            };
+            range_of(&caps, &gst_video::VideoInfo::from_caps(&caps).unwrap())
+        };
+        // Range, matrix, transfer, primaries; 0 is not declared.
+        assert_eq!(range("1:0:0:0"), Some(Range::Full));
+        assert_eq!(range("2:0:0:0"), Some(Range::Limited));
+        assert_eq!(range("1:3:5:1"), Some(Range::Full));
+        // Nothing declared: GStreamer's default, as before.
+        assert_eq!(range("0:3:5:1"), None);
+        assert_eq!(range(""), Some(Range::Limited));
     }
 
     #[test]
