@@ -316,7 +316,10 @@ struct Frames {
     shape: Mutex<Shape>,
     /// The HDR shader, made the first time a screen is in HDR; None when it cannot be.
     converter: OnceLock<Option<hdr::Converter>>,
-    /// The HDR screen's white level, an `f32`'s bits.
+    /// The capture's screen, and its HDR white level when last read. Locked before `shape`.
+    screen: Mutex<(hdr::Reader, Option<f32>)>,
+    /// What a half-float picture is divided by, an `f32`'s bits: the HDR screen's white level, 1 on
+    /// any other.
     white: AtomicU32,
     /// The window was minimized at the last picture: the first ones after its restore may still
     /// hold only its caption.
@@ -451,6 +454,7 @@ impl Capture {
                 format: DirectXPixelFormat::B8G8R8A8UIntNormalized,
             }),
             converter: OnceLock::new(),
+            screen: Mutex::new((screen, white)),
             white: AtomicU32::new(1f32.to_bits()),
             // SAFETY: any handle is accepted.
             restoring: AtomicBool::new(window.is_some_and(|(hwnd, _)| unsafe { IsIconic(hwnd) }.as_bool())),
@@ -505,8 +509,6 @@ impl Capture {
             Watched {
                 session: session.clone(),
                 pool: pool.clone(),
-                screen,
-                white,
             },
             window.map(|_| (process, cursor)),
             on_closed,
@@ -519,23 +521,15 @@ impl Capture {
 struct Watched {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
-    /// The capture's screen and its HDR white level when last read.
-    screen: hdr::Reader,
-    white: Option<f32>,
 }
 
 // SAFETY: the session and the pool are agile WinRT objects (free-threaded pool).
 unsafe impl Send for Watched {}
 
 /// Starts the capture's watcher: every [`WATCH_EVERY`] until the capture stops, a lost device
-/// ends it (`on_closed`), the pool follows the screen's HDR, and a window's pointer is captured only while its app (`process`) is in
-/// front (`cursor`: whether it is now).
-fn watch(
-    frames: Arc<Frames>,
-    mut watched: Watched,
-    window: Option<(u32, bool)>,
-    on_closed: Arc<dyn Fn() + Send + Sync>,
-) {
+/// ends it (`on_closed`), the pool follows the screen's HDR, and a window's pointer is captured
+/// only while its app (`process`) is in front (`cursor`: whether it is now).
+fn watch(frames: Arc<Frames>, watched: Watched, window: Option<(u32, bool)>, on_closed: Arc<dyn Fn() + Send + Sync>) {
     let spawned = std::thread::Builder::new().name("capture-watch".into()).spawn(move || {
         let mut cursor = window.map(|(_, on)| on);
         while !frames.stopped.load(Ordering::SeqCst) {
@@ -549,13 +543,7 @@ fn watch(
                 on_closed();
                 return;
             }
-            let white = watched.screen.white();
-            if white != watched.white {
-                watched.white = white;
-                if let Err(error) = frames.follow_hdr(&watched.pool, white) {
-                    log::warn!("capture: the pool cannot follow the screen's HDR: {error}");
-                }
-            }
+            frames.look_at_screen(&watched.pool, false);
             if let (Some((process, _)), Some(shown)) = (window, cursor.as_mut()) {
                 let front = in_front(process);
                 if front != *shown {
@@ -597,6 +585,8 @@ impl Frames {
     fn format_for(&self, white: Option<f32>) -> DirectXPixelFormat {
         let Some(white) = white else {
             log::info!("capture: the screen's HDR is off");
+            // The half-float pictures still to come from the pool are not drawn for an HDR screen.
+            self.white.store(1f32.to_bits(), Ordering::SeqCst);
             return DirectXPixelFormat::B8G8R8A8UIntNormalized;
         };
         let converter = self.converter.get_or_init(|| {
@@ -612,6 +602,22 @@ impl Frames {
         match converter {
             Some(_) => DirectXPixelFormat::R16G16B16A16Float,
             None => DirectXPixelFormat::B8G8R8A8UIntNormalized,
+        }
+    }
+
+    /// Reads the screen's HDR again and follows a change; with `if_moved` only when the window went
+    /// to another screen.
+    fn look_at_screen(&self, pool: &Direct3D11CaptureFramePool, if_moved: bool) {
+        let mut screen = self.screen.lock().unwrap_or_else(|e| e.into_inner());
+        if if_moved && !screen.0.moved() {
+            return;
+        }
+        let white = screen.0.white();
+        if white != screen.1 {
+            screen.1 = white;
+            if let Err(error) = self.follow_hdr(pool, white) {
+                log::warn!("capture: the pool cannot follow the screen's HDR: {error}");
+            }
         }
     }
 
@@ -644,6 +650,10 @@ impl Frames {
             let _ = frame.Close();
             return Ok(());
         }
+        // Before this picture is drawn: the watcher would leave a window dark until its next look.
+        if self.window.is_some() {
+            self.look_at_screen(pool, true);
+        }
         {
             let mut shape = self.shape.lock().unwrap_or_else(|e| e.into_inner());
             if content.Width > 0 && content.Height > 0 && content != shape.size {
@@ -658,6 +668,15 @@ impl Frames {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: the out pointer is to a local.
         unsafe { surface.GetDesc(&mut desc) };
+        // The picture's own format: one from before a change may still come.
+        let hdr = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+        // In 8 bits, drawn for an HDR screen just found: too bright and cut. The last picture stays
+        // until the pool made again gives one.
+        let format = self.shape.lock().unwrap_or_else(|e| e.into_inner()).format;
+        if !hdr && format == DirectXPixelFormat::R16G16B16A16Float {
+            let _ = frame.Close();
+            return Ok(());
+        }
         let width = u32::try_from(content.Width).unwrap_or(0).min(desc.Width);
         let height = u32::try_from(content.Height).unwrap_or(0).min(desc.Height);
         let crop = match self.window {
@@ -691,8 +710,6 @@ impl Frames {
         };
         let (out_width, out_height) = (crop.right - crop.left, crop.bottom - crop.top);
         let texture = self.spares.take(&self.device, out_width, out_height)?;
-        // The picture's own format: one from before a change may still come.
-        let hdr = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
         if let Some(converter) = self.converter.get().and_then(Option::as_ref).filter(|_| hdr) {
             let white = f32::from_bits(self.white.load(Ordering::SeqCst));
             self.wrapper

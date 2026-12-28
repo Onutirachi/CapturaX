@@ -65,15 +65,24 @@ impl Reader {
         }
     }
 
+    fn monitor(&self) -> HMONITOR {
+        match self.place {
+            Place::Monitor(monitor) => monitor,
+            // SAFETY: any handle is accepted; a monitor always comes back.
+            Place::Window(hwnd) => unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) },
+        }
+    }
+
+    /// Whether the capture is on another screen than when [`Reader::white`] last looked it up.
+    pub(super) fn moved(&self) -> bool {
+        self.known.is_none_or(|(known, _)| known != self.monitor())
+    }
+
     /// The normal white of the screen, 1.0 being [`REFERENCE_NITS`]; None when it is not in HDR.
     /// Cheap while nothing changes: a factory is made again only when Windows says it is stale (the
     /// displays or their color changed), as OBS does.
     pub(super) fn white(&mut self) -> Option<f32> {
-        let monitor = match self.place {
-            Place::Monitor(monitor) => monitor,
-            // SAFETY: any handle is accepted; a monitor always comes back.
-            Place::Window(hwnd) => unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) },
-        };
+        let monitor = self.monitor();
         // SAFETY: a plain query on a live factory.
         if !self
             .factory
@@ -451,6 +460,7 @@ mod tests {
             let first = first.elapsed();
             let again = std::time::Instant::now();
             assert_eq!(reader.white(), white);
+            assert!(!reader.moved(), "known, and a screen does not move");
             println!("{screen:#x}: {white:?}, first {first:?}, then {:?}", again.elapsed());
             assert!(white.is_none_or(|white| white >= 1.0));
         }
