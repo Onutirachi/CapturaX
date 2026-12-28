@@ -393,6 +393,11 @@ Each description is read on its own thread, so a device that hangs does not hide
 side, only when two or more answer without the gateway; one that does not tell its state counts as not connected, as in
 miniupnpc. `Up` counts as connected, also from there. `GetFirewallStatus` and `GetStatusInfo` are written from miniupnpd's source.
 
+**Lease refused with 402 (T041a)**. Tailscale asks again with no lease on 725 and on 402 (`net/portmapper/upnp.go`, opened
+2026-12-28; its issues 7377 and 15223, a TP-Link ER605 and an ARRIS NVG578LX). Ours did it only on 725 and showed
+**Port closed**, with those two answers already in its test data. On renewals: Tailscale at half the lease, libtorrent at
+three quarters (`src/upnp.cpp`), ours at a third.
+
 **As built (T042)**. `Keeping` in `app/src/features/live/router.rs`: one step at a time, each thing with its next time, the
 clock given by the caller, so the tests run hours of a live at once. A 718 for this PC's own mapping counts as made and is asked
 again every 60 s, not 20 minutes: the router did not renew it, and it could end between two renewals. The port and the

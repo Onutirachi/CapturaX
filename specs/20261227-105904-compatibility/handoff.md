@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T042 are done.
+Implementation approved and started: T001 to T042 (and T041a) are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T042 are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -95,6 +95,10 @@ Every finished task in [handoff-history.md](handoff-history.md).
 
 - Taken by the agent in T042, open to correction (contract "Keeping"): this PC's own mapping answered with 718 is asked again
   every 60 s; a router with no IPv6 firewall service is not asked again; a renewal with no answer changes nothing on screen.
+
+- Maintainer, 2026-12-28: T051a, before T052: the techniques approved only on earlier notes are compared again, our code
+  against the sources. A sample of 21 claims of the last specs was checked that day: 20 hold; how Tailscale prefers the
+  default gateway was confirmed only in part (it was not disproved). It found T041a.
 
 ## Open questions
 

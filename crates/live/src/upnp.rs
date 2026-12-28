@@ -30,6 +30,9 @@ pub const LEASE: u32 = 3600;
 pub const NO_SUCH_ENTRY: u16 = 714;
 /// `OnlyPermanentLeasesSupported`: the mapping is asked again with lease 0.
 pub const ONLY_PERMANENT_LEASES: u16 = 725;
+/// `InvalidArgs`: what some routers (TP-Link ER605, ARRIS NVG578LX) answer to a lease instead of 725;
+/// asked again the same way, as Tailscale does (its issues 7377 and 15223).
+const INVALID_ARGS: u16 = 402;
 /// `NoSuchEntry`: the router does not have the pinhole.
 pub const NO_SUCH_PINHOLE: u16 = 704;
 /// `ConflictInMappingEntry`: the port is mapped to another host.
@@ -328,7 +331,7 @@ impl Router {
     pub fn add_mapping(&self, port: u16, client: Ipv4Addr) -> Result<Opening, UpnpError> {
         let add = |lease| call(&self.0.connection, Action::AddPortMapping { port, client, lease });
         match add(LEASE) {
-            Err(UpnpError::Refused(ONLY_PERMANENT_LEASES)) => add(0),
+            Err(UpnpError::Refused(ONLY_PERMANENT_LEASES | INVALID_ARGS)) => add(0),
             result => result,
         }?;
         Ok(Opening::Port { port, client })

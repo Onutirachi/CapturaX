@@ -335,7 +335,8 @@ KDE and in the other desktops the plan can run there.
   then prefer one that says it is connected and has a public address.
 - **FR-019**: During a live, a router that did not answer, or an opening that was refused, MUST be tried
   again about every 60 s, and the link's tag follow the result. A conflict MUST count as a refusal only
-  when the opening belongs to another device.
+  when the opening belongs to another device. A router that takes only openings without an end, whichever
+  error it says so with (725 or 402), MUST get one.
 - **FR-020**: When the PC's local IPv4 or its IPv6 address changes during a live, the openings MUST
   follow within 60 s, the old ones removed where the router accepts it.
 - **FR-021**: The app MUST also make the public address lookup when the router gave a public address, to

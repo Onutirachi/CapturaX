@@ -251,16 +251,30 @@ fn a_mapping_is_made_renewed_and_removed() {
 
 #[test]
 fn a_router_without_leases_maps_until_removed() {
-    let fake = FakeRouter::new(
-        IGD1,
-        &[
-            ("AddPortMapping", 500, data!("fault-725-mikrotik-tcpdump.http")),
-            ("AddPortMapping", 200, data!("soap-AddPortMapping-mikrotik.xml")),
-        ],
-    );
-    assert_eq!(fake.discover().add_mapping(PORT, PC), Ok(MAPPED));
+    for refusal in [
+        data!("fault-725-mikrotik-tcpdump.http"),
+        data!("fault-402-tplink-er605.xml"),
+        data!("fault-402-arris.xml"),
+    ] {
+        let fake = FakeRouter::new(
+            IGD1,
+            &[
+                ("AddPortMapping", 500, refusal),
+                ("AddPortMapping", 200, data!("soap-AddPortMapping-mikrotik.xml")),
+            ],
+        );
+        assert_eq!(fake.discover().add_mapping(PORT, PC), Ok(MAPPED), "{refusal}");
+        assert_eq!(fake.actions().len(), 2);
+        assert!(fake.request(1).body.contains("<NewLeaseDuration>0</NewLeaseDuration>"));
+    }
+}
+
+#[test]
+fn a_mapping_refused_without_a_lease_too_is_asked_twice_only() {
+    let refusal = ("AddPortMapping", 500, data!("fault-402-arris.xml"));
+    let fake = FakeRouter::new(IGD1, &[refusal, refusal]);
+    assert_eq!(fake.discover().add_mapping(PORT, PC), Err(UpnpError::Refused(402)));
     assert_eq!(fake.actions().len(), 2);
-    assert!(fake.request(1).body.contains("<NewLeaseDuration>0</NewLeaseDuration>"));
 }
 
 #[test]

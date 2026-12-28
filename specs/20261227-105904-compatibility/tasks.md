@@ -230,6 +230,8 @@ Never stage `scratch/`.
 - [x] T041 [US4] Search and choice in `crates/live/src/upnp.rs`, contract "Choice": sent twice, 300 ms apart, every answer within 2 s;
   order by gateway, connected with a public address, connected, other. New questions: connection state, who has the port,
   the IPv6 firewall's state. Tests in `crates/live/tests/upnp.rs`, two routers with the wrong one first
+- [x] T041a [US4] A mapping refused with 402 is asked again without a lease, as with 725 (FR-019), in `crates/live/src/upnp.rs`;
+  found by comparing with Tailscale's code. Tests in `crates/live/tests/upnp.rs`, with the two routers' own answers
 - [x] T042 [US4] The keeper in `app/src/features/live/router.rs` as one loop, contract "Keeping" up to conflicts: search, ask and renew,
   each with its next time; a failure asked again every 60 s; 718 told apart as made, conflict or refused. Each opening
   recorded for the cleanup before its state is told. Tests in simulated time: third search, refused twice, 718 with each answer
@@ -268,6 +270,12 @@ Never stage `scratch/`.
 
 ## Phase 13: Final checks
 
+- [ ] T051a Techniques approved only on earlier notes: every row marked "correct" with [E] or [?] in the code structure's
+  [research.md](../20261221-204822-code-structure/research.md) R6 (capture, then audio, then recording, then the rest), and the
+  older specs with few sources (screenshot, preview extras). For each: open the other project's code or the system's
+  documentation, compare it with **our code**, not with our notes, and check that the answers saved as test data are handled the way
+  their source does. Written in `research.md` R13: source, what it does, ours, verdict. A difference goes to the maintainer,
+  who decides where its fix belongs; nothing is fixed here without that
 - [ ] T052 Review of the whole diff against `main` for correctness and against FR-001 to FR-032; corrections folded into their
   commits
 - [ ] T053 Linux half, by the agent over SSH: quickstart §1, §2 on a virtual camera and input, §3, 8 to 11, and Linux's part of 12 to
@@ -311,7 +319,7 @@ warning. Then US1's cards and HDR, US2, and the P2 and P3 stories in the plan's 
 | US1 Any screen and card | T004–T021b (20) |
 | US2 Other capture cards, color | T022–T031 (10) |
 | US3 Viewer page | T037–T039 (3) |
-| US4 Router and links | T040–T045 (6) |
+| US4 Router and links | T040–T045 (7) |
 | US5 Sound | T032–T036 (5) |
 | US6 Linux desktops | T046–T051 (6) |
-| Setup and final checks | T001–T003, T052–T058 (10) |
+| Setup and final checks | T001–T003, T051a–T058 (11) |
