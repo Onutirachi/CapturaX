@@ -126,7 +126,7 @@ pub(crate) fn window_state(handle: u64) -> Option<WindowState> {
 }
 
 /// The active paths and their modes; None when the query fails.
-fn display_config() -> Option<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>)> {
+pub(super) fn display_config() -> Option<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>)> {
     // The topology can change between the two calls: ask again while the buffers are too small.
     for _ in 0..4 {
         let (mut path_count, mut mode_count) = (0u32, 0u32);
@@ -188,7 +188,7 @@ fn target_name(path: &DISPLAYCONFIG_PATH_INFO) -> Option<(String, String)> {
 }
 
 /// The source's GDI device name (`\\.\DISPLAYn`).
-fn source_name(path: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+pub(super) fn source_name(path: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
     let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
         header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
             r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
@@ -484,7 +484,7 @@ fn draw_over(icon: HICON, background: u8) -> Option<Vec<u8>> {
 }
 
 /// A NUL-terminated (or full) UTF-16 buffer as a string.
-fn from_wide(buffer: &[u16]) -> String {
+pub(super) fn from_wide(buffer: &[u16]) -> String {
     let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
 }

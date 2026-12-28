@@ -164,6 +164,15 @@ grays up to 224 are exact. The pool is made again when HDR is switched. This is 
 (constitution III): no element does it. Before 24H2 screens keep duplication with GStreamer's `reinhard`, noted
 as less good.
 
+**As built (T019)**: HDR is read as OBS does (`IDXGIOutput6`, color space G2084; looked up again when the DXGI factory
+is stale), and the white level every 250 ms by the capture's watcher, for a window on the screen it is on. OBS ends the
+capture when HDR changes; ours makes the pool again, for a new white level too, so that a still screen should not keep a
+picture drawn for the old one. The shader runs with GStreamer's device lock and `ID3D11Multithread` held, because
+elements and encoders share the device's context. If it cannot be made, the capture stays in 8 bits, bright content cut.
+The tests run the shader itself on Windows' software renderer. **Not seen on a real HDR screen**: that Windows' half-float
+pictures can be bound to the shader, that a pool made again gives a picture of a still screen, and that the factory goes
+stale when HDR is switched. Before 24H2 nothing changed: `reinhard` was already set, for duplication only.
+
 **Preview**: the surface picks `Bgra8Unorm` or `Rgba8Unorm` by name instead of "the first that is not sRGB".
 
 ## R7. Capture cards (FR-011, FR-012, FR-015)

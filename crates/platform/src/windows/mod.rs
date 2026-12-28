@@ -30,6 +30,7 @@ pub(crate) use cards::cards;
 mod dpi_rect;
 pub(crate) mod files;
 pub(crate) mod gpu_capture;
+mod hdr;
 pub(crate) mod hotkeys;
 pub(crate) mod instance;
 pub(crate) mod net;

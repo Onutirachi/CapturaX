@@ -107,10 +107,11 @@ Never stage `scratch/`.
   skipped where there is none. Results: research R3, "As built (T017)"
 - [x] T018 [US1] Each way of capture falls back to the other, once, in `app/src/services/screens.rs` (FR-005): duplication
   to Windows Graphics Capture and back; the first's error in the log; tests in both directions and with both failing
-- [ ] T019 [US1] HDR in the new `crates/platform/src/windows/hdr.rs` and in `gpu_capture.rs` (research R6): on an HDR screen
+- [x] T019 [US1] HDR in the new `crates/platform/src/windows/hdr.rs` and in `gpu_capture.rs` (research R6): on an HDR screen
   only, FP16 frames and our shader to today's 8-bit picture: divide by the SDR white level, keep up to 75 % of white,
   compress the rest on the brightest channel; the pool is made again when HDR is switched. Before 24H2: duplication with
-  `reinhard`. Pure curve tested: grays to 224 exact, white 240, rising to the end, hues kept. Log: HDR on or off, white level
+  `reinhard`. Pure curve tested: grays to 224 exact, white 240, rising to the end, hues kept. Log: HDR on or off, white level.
+  Results: research R6, "As built (T019)"
 - [ ] T020 [P] [US1] The preview's surface picks `Bgra8Unorm` or `Rgba8Unorm` by name in `app/src/render/gpu.rs` instead of the
   first that is not sRGB; test with a list that starts with a 10-bit and an FP16 format
 - [ ] T021 [US1] **Foreground**, Windows, one session: quickstart §3, 3, with the capture on the encoder's card and on the

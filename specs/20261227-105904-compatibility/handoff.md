@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T018 are done (phases 2 to 4 complete, phase 5 started).
+Implementation approved and started: T001 to T019 are done (phases 2 to 4 complete, phase 5 started).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T018: Windows 1697, Linux 1669.
+numbers never drop. After T019: Windows 1702; Linux 1669 after T018 (T019 changes only Windows files).
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -40,6 +40,10 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 - T018: a screen whose capture fails to start opens the other way, once, in both directions (`other_way` in
   `app/src/features/screen_source/io/sessions.rs`; the hub's `lost`). Research R4, "As built": not seen with a real
   failure, and this PC (24H2 or later) cannot take the older Windows' path by itself.
+- T019: `crates/platform/src/windows/hdr.rs` (the screen's HDR state and the shader) and the pool's format in
+  `gpu_capture.rs`. Research R6, "As built": not seen on a real HDR screen. T021 must look, with HDR switched on **and**
+  off during a recording of a still screen, the white level moved, and a window taken from one screen to the other; the
+  log says `capture: the screen's HDR is on, SDR white at N nits`, and warns once if a picture cannot be converted.
 
 ## Decisions
 
@@ -69,7 +73,7 @@ None.
 
 ## Next step
 
-Phase 5: T019 (HDR: the new `crates/platform/src/windows/hdr.rs` and `gpu_capture.rs`, research R6), then T020 and T021.
+Phase 5: T020 (the preview surface's format, `app/src/render/gpu.rs`), then T021 (foreground: ask the maintainer first).
 Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.
