@@ -404,6 +404,23 @@ clock given by the caller, so the tests run hours of a live at once. A 718 for t
 again every 60 s, not 20 minutes: the router did not renew it, and it could end between two renewals. The port and the
 internet address are told together: a router told without its address would start the lookup outside. A failure that repeats is logged once.
 
+**As built (T043)**. Access's 30 s gathering tells the PC's IPv4, IPv6 and gateway (`Note::PcAddresses`), and `Keeping::follow` compares
+them. Each opening keeps the router that made it. **Source**, opened 2026-12-28:
+
+- Tailscale (`net/portmapper/portmapper.go:341`, main at b3c6c817): `if gw != c.lastGW || myIP != c.lastMyIP || !ok` it releases the
+  mapping and forgets the router. Ours too searches again on a new IPv4, not only on a new gateway: another network may give its
+  gateway the same address. Different: with no address for a moment (`!ok`) Tailscale lets the mapping go; ours does nothing (contract).
+- libtorrent (`src/session_impl.cpp:2194` and 2359, RC_2_0 at 719fd83b) closes the mapper of an address that went and starts one for
+  the new, on the system's notice. Sunshine (`src/upnp.cpp`, master at a8168c25) searches and maps again at each refresh, with no
+  removal of the old address's.
+- miniupnpd (master at 070420de): a port mapped to another address is refused (`upnpredirect.c:447`), so the old one goes first. In its
+  secure mode `DeletePortMapping` refuses a request from another address than the mapping's (`upnpsoap.c:1107`): 606, or 714 when
+  built for IGD 1. There the port stays the old address's until its lease ends, an hour at most, and IPv4 shows **Port closed**
+  meanwhile, asked again every 60 s. Nothing the PC sends from its new address changes that; another external port would (LIV-8), which has no place in the roadmap.
+
+**Assumed**: that a second try at each port request is enough for an old opening whose removal got no answer. False: it stays open until
+its lease ends, or, with no lease, until the next start's cleanup. Simulated routers only: no router answers UPnP on the maintainer's network.
+
 ## R12. The diagnosis's claims that were wrong
 
 | Claim | Fact |

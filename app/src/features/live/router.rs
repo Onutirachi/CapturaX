@@ -1,8 +1,9 @@
 //! The router openings of a live (direct link T055, FR-016, research R14), on a thread of their own
 //! so that a slow router never delays the live (FR-019): the port mapped and the IPv6 firewall
-//! opened at Go live, both renewed while it runs, asked again while they fail (compatibility FR-019)
-//! and closed at its end; and, at the app's start, the openings that a crash left. Each opening made
-//! or closed is an [`Event`]: the app keeps the settings' list with them.
+//! opened at Go live, both renewed while it runs, asked again while they fail (compatibility FR-019),
+//! made again when the PC's addresses change (FR-020) and closed at its end; and, at the app's start,
+//! the openings that a crash left. Each opening made or closed is an [`Event`]: the app keeps the
+//! settings' list with them.
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -47,34 +48,55 @@ pub struct State {
     pub pinhole: Option<Ipv6Addr>,
 }
 
-/// Where the openings lead.
-#[derive(Debug, Clone, Copy)]
-pub struct Pc {
-    pub port: u16,
-    pub ipv4: Ipv4Addr,
+/// The PC's side of its network, read again every 30 s during a live (Access's gathering). None: none now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Addresses {
+    pub ipv4: Option<Ipv4Addr>,
     pub ipv6: Option<Ipv6Addr>,
+    pub gateway: Option<Ipv4Addr>,
+}
+
+impl Addresses {
+    pub fn read() -> Self {
+        Self {
+            ipv4: platform::net::local_ipv4(),
+            ipv6: platform::net::global_ipv6(),
+            gateway: platform::net::default_gateway(),
+        }
+    }
 }
 
 /// The openings of one live, kept by a thread until stopped.
 pub struct Keeper {
-    /// Dropped to stop.
-    stop: Sender<()>,
+    /// The PC's addresses, for a live's keeper; dropped to stop.
+    inbox: Sender<Addresses>,
     thread: JoinHandle<()>,
 }
 
 impl Keeper {
-    /// Finds the router and makes the openings to `pc` once `after`, the thread that last talked to
-    /// the router, is done: it may be closing the same port. None when no thread starts.
-    pub fn start(pc: Pc, after: Option<JoinHandle<()>>, send: impl Fn(Event) + Send + 'static) -> Option<Self> {
-        let (stop, stopped) = channel();
+    /// Finds the router and makes the openings of `port` to `pc` once `after`, the thread that last
+    /// talked to the router, is done: it may be closing the same port. None when no thread starts.
+    pub fn start(
+        port: u16,
+        pc: Addresses,
+        after: Option<JoinHandle<()>>,
+        send: impl Fn(Event) + Send + 'static,
+    ) -> Option<Self> {
+        let (inbox, told) = channel();
         let thread = spawn(move || {
             // Told even by a panic: the live's end waits for it.
             let _ended = OnDrop(|| send(Event::Ended));
             join(after);
-            let find = || upnp::discover(pc.ipv4, platform::net::default_gateway(), SEARCH).ok();
-            keep(Keeping::new(find, pc, &send, Instant::now()), &stopped);
+            let find = |ipv4, gateway| upnp::discover(ipv4, gateway, SEARCH).ok();
+            keep(Keeping::new(find, port, pc, &send, Instant::now()), &told);
         })?;
-        Some(Self { stop, thread })
+        Some(Self { inbox, thread })
+    }
+
+    /// The PC's addresses now: the openings follow the ones that changed.
+    pub fn follow(&self, pc: Addresses) {
+        // An error is a thread that ended: its end was told.
+        let _ = self.inbox.send(pc);
     }
 
     /// Closes the openings; [`Event::Ended`] follows. The thread is for the next one's `after`.
@@ -84,8 +106,8 @@ impl Keeper {
 
     /// Closes the openings at a quit, waiting for it a short time. What is left stays recorded.
     pub fn quit(self) {
-        let Self { stop, thread } = self;
-        drop(stop);
+        let Self { inbox, thread } = self;
+        drop(inbox);
         let until = Instant::now() + QUIT_WAIT;
         while !thread.is_finished() && Instant::now() < until {
             thread::sleep(Duration::from_millis(10));
@@ -99,7 +121,7 @@ pub fn clean(mut left: Vec<Saved>, send: impl Fn(Event) + Send + 'static) -> Opt
         return None;
     }
     log::info!("router: {} opening(s) left by an earlier run", left.len());
-    let (stop, stopped) = channel();
+    let (inbox, stopped) = channel();
     let thread = spawn(move || {
         for _ in 0..CLEAN_TRIES {
             left = clean_up(left, |saved| upnp::router_at(&saved.service, &saved.router), &send);
@@ -108,7 +130,7 @@ pub fn clean(mut left: Vec<Saved>, send: impl Fn(Event) + Send + 'static) -> Opt
             }
         }
     })?;
-    Some(Keeper { stop, thread })
+    Some(Keeper { inbox, thread })
 }
 
 /// Asks the router, on a thread, what a live on `port` would find (Access shown before a live);
@@ -146,7 +168,7 @@ impl<F: Fn()> Drop for OnDrop<F> {
 }
 
 /// What is asked of a router; the tests have their own.
-trait Gateway: Sync {
+trait Gateway: Clone + Sync {
     fn external_ipv4(&self) -> Result<Ipv4Addr, UpnpError>;
     fn mapping(&self, port: u16) -> Result<Option<SocketAddrV4>, UpnpError>;
     fn add_mapping(&self, port: u16, client: Ipv4Addr) -> Result<Opening, UpnpError>;
@@ -183,28 +205,57 @@ impl Gateway for Router {
     }
 }
 
-/// Runs `keeping` until stopped, then closes its openings. The stop is looked at between two steps,
-/// so it waits for one exchange at most.
-fn keep<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)>(mut keeping: Keeping<G, F, S>, stopped: &Receiver<()>) {
+/// Runs `keeping`, following the addresses told, until stopped, then closes its openings. The inbox
+/// is looked at between two steps, so a stop waits for one exchange at most.
+fn keep<G, F, S>(mut keeping: Keeping<G, F, S>, told: &Receiver<Addresses>)
+where
+    G: Gateway,
+    F: Fn(Ipv4Addr, Option<Ipv4Addr>) -> Option<G>,
+    S: Fn(Event),
+{
     let mut next = Instant::now();
-    while stopped.recv_timeout(next.saturating_duration_since(Instant::now())) == Err(RecvTimeoutError::Timeout) {
-        next = keeping.step(Instant::now());
+    loop {
+        match told.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            Ok(pc) => {
+                keeping.follow(pc, Instant::now());
+                next = Instant::now();
+            }
+            Err(RecvTimeoutError::Timeout) => next = keeping.step(Instant::now()),
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
     }
     keeping.close();
 }
 
+/// An opening made, with the router that made it: only that one can close it.
+struct Made<G> {
+    router: G,
+    opening: Opening,
+    /// A try to close it failed: another PC may have its port by the next one.
+    left: bool,
+}
+
 /// An opening the live wants.
-#[derive(Default)]
-struct Wanted {
+struct Wanted<G> {
     /// Made: closed at the end.
-    held: Option<Opening>,
+    held: Option<Made<G>>,
     /// When it is asked for or renewed; None: not any more.
     next: Option<Instant>,
     /// The last failure, logged once while it repeats.
     failed: Option<UpnpError>,
 }
 
-impl Wanted {
+impl<G> Default for Wanted<G> {
+    fn default() -> Self {
+        Self {
+            held: None,
+            next: None,
+            failed: None,
+        }
+    }
+}
+
+impl<G> Wanted<G> {
     /// Logs what the router answered about `what`.
     fn heard(&mut self, what: &str, failed: Option<UpnpError>) {
         if let Some(e) = failed.as_ref().filter(|_| failed != self.failed) {
@@ -219,30 +270,41 @@ impl Wanted {
 struct Keeping<G, F, S> {
     find: F,
     send: S,
-    pc: Pc,
+    port_number: u16,
+    /// Where the openings lead.
+    pc: Addresses,
     router: Option<G>,
     /// The next search, while there is no router.
     search: Option<Instant>,
-    port: Wanted,
+    port: Wanted<G>,
     /// The next reading of the router's internet address.
     read: Option<Instant>,
-    pinhole: Wanted,
+    pinhole: Wanted<G>,
+    /// Openings to an earlier address that their router did not close: tried again.
+    left: Vec<Made<G>>,
     state: State,
     /// The state last told.
     told: Option<State>,
 }
 
-impl<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)> Keeping<G, F, S> {
-    fn new(find: F, pc: Pc, send: S, now: Instant) -> Self {
+impl<G, F, S> Keeping<G, F, S>
+where
+    G: Gateway,
+    F: Fn(Ipv4Addr, Option<Ipv4Addr>) -> Option<G>,
+    S: Fn(Event),
+{
+    fn new(find: F, port: u16, pc: Addresses, send: S, now: Instant) -> Self {
         Self {
             find,
             send,
+            port_number: port,
             pc,
             router: None,
             search: Some(now),
             port: Wanted::default(),
             read: None,
             pinhole: Wanted::default(),
+            left: Vec::new(),
             state: State {
                 router: None,
                 pinhole: None,
@@ -273,8 +335,55 @@ impl<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)> Keeping<G, F, S> {
         times.into_iter().flatten().min().unwrap_or(now + AGAIN)
     }
 
+    /// Closes the openings that lead to an address the PC no longer has, or were made by the router
+    /// of a network it left; the next steps make the new ones. An address gone for a moment changes
+    /// nothing.
+    fn follow(&mut self, new: Addresses, now: Instant) {
+        let changed = |new: Option<Ipv4Addr>, old| new.is_some() && new != old;
+        let ipv4 = changed(new.ipv4, self.pc.ipv4);
+        let gateway = new.ipv4.is_some() && changed(new.gateway, self.pc.gateway);
+        let ipv6 = new.ipv6.is_some() && new.ipv6 != self.pc.ipv6;
+        // Another network may give its gateway the same address: a new IPv4 searches again too, as
+        // Tailscale does (research R11).
+        let network = ipv4 || gateway;
+        if network {
+            self.pc.ipv4 = new.ipv4;
+            self.pc.gateway = new.gateway;
+        }
+        if ipv6 {
+            self.pc.ipv6 = new.ipv6;
+        }
+        let port = self.port.held.take_if(|_| network);
+        let pinhole = self.pinhole.held.take_if(|_| gateway || ipv6);
+        // At the same address may be another network's router, with another PC's port: asked first.
+        let old = [port, pinhole]
+            .into_iter()
+            .flatten()
+            .map(|made| Made { left: true, ..made });
+        let kept = close_all(old.collect(), &self.send);
+        if !kept.is_empty() {
+            log::warn!("router: {} old opening(s) not closed yet", kept.len());
+        }
+        self.left.extend(kept);
+        if network {
+            log::info!("router: the PC's network changed: searched again");
+            self.router = None;
+            self.state.router = None;
+            self.search = Some(now);
+            self.port = Wanted::default();
+            self.read = None;
+        }
+        if gateway || ipv6 {
+            log::info!("router: IPv6 inbound asked for again");
+            self.state.pinhole = None;
+            // A search asks for it by itself.
+            let asks = self.router.is_some() && self.pinhole.failed != Some(UpnpError::Unsupported);
+            self.pinhole.next = asks.then_some(now);
+        }
+    }
+
     fn search(&mut self, now: Instant) {
-        self.router = (self.find)();
+        self.router = self.pc.ipv4.and_then(|ipv4| (self.find)(ipv4, self.pc.gateway));
         if self.router.is_none() {
             self.search = Some(now + AGAIN);
             return;
@@ -282,7 +391,10 @@ impl<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)> Keeping<G, F, S> {
         self.search = None;
         self.port.next = Some(now);
         self.read = Some(now);
-        self.pinhole.next = self.pc.ipv6.map(|_| now);
+        // One already made goes on as it was.
+        if self.pinhole.held.is_none() {
+            self.pinhole.next = self.pc.ipv6.map(|_| now);
+        }
         // The port is asked for before this is told.
         self.state.router = Some(RouterFound {
             external: None,
@@ -293,10 +405,12 @@ impl<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)> Keeping<G, F, S> {
     /// Maps the port, or maps it again: this renews it, and brings it back on a router that
     /// restarted.
     fn ask_port(&mut self, now: Instant) {
-        let (Some(router), Some(found)) = (&self.router, &mut self.state.router) else {
+        // An earlier address's mapping holds the port.
+        self.left = close_all(std::mem::take(&mut self.left), &self.send);
+        let (Some(router), Some(found), Some(ipv4)) = (&self.router, &mut self.state.router, self.pc.ipv4) else {
             return;
         };
-        let Pc { port, ipv4, .. } = self.pc;
+        let port = self.port_number;
         let wanted = &mut self.port;
         wanted.next = Some(now + AGAIN);
         let result = router.add_mapping(port, ipv4);
@@ -315,7 +429,7 @@ impl<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)> Keeping<G, F, S> {
                     found.mapping = Mapping::Conflict;
                     // Another's now: it must not be closed.
                     if let Some(lost) = wanted.held.take() {
-                        (self.send)(Event::Closed(saved(router, &lost)));
+                        (self.send)(Event::Closed(saved(&lost.router, &lost.opening)));
                     }
                     None
                 }
@@ -333,9 +447,20 @@ impl<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)> Keeping<G, F, S> {
         };
         if let Some(opening) = made {
             found.mapping = Mapping::Made;
-            if wanted.held.replace(opening).is_none() {
+            let record = saved(router, &opening);
+            // The port is this opening's now: closing an earlier address's would close it.
+            self.left.retain(|left| {
+                let left = saved(&left.router, &left.opening);
+                (left.kind, &left.router) != (record.kind, &record.router)
+            });
+            let made = Made {
+                router: router.clone(),
+                opening,
+                left: false,
+            };
+            if wanted.held.replace(made).is_none() {
                 log::info!("router: IPv4 port open");
-                (self.send)(Event::Opened(saved(router, &opening)));
+                (self.send)(Event::Opened(record));
             }
         }
         wanted.heard("IPv4 port", result.err().filter(|_| made.is_none()));
@@ -356,23 +481,33 @@ impl<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)> Keeping<G, F, S> {
     fn ask_pinhole(&mut self, now: Instant) {
         let wanted = &mut self.pinhole;
         wanted.next = None;
-        let (Some(router), Some(client)) = (&self.router, self.pc.ipv6) else {
+        let Some(client) = self.pc.ipv6 else {
             return;
         };
-        let mut result = wanted.held.map(|held| router.renew(&held));
+        let mut result = wanted.held.as_ref().map(|held| held.router.renew(&held.opening));
         if result == Some(Err(UpnpError::Refused(upnp::NO_SUCH_PINHOLE)))
             && let Some(lost) = wanted.held.take()
         {
-            (self.send)(Event::Closed(saved(router, &lost)));
+            (self.send)(Event::Closed(saved(&lost.router, &lost.opening)));
             result = None;
         }
-        let result = result.unwrap_or_else(|| {
-            let opening = router.add_pinhole(client, self.pc.port)?;
-            log::info!("router: IPv6 inbound open");
-            (self.send)(Event::Opened(saved(router, &opening)));
-            wanted.held = Some(opening);
-            Ok(())
-        });
+        let result = match (result, &self.router) {
+            (Some(result), _) => result,
+            (None, Some(router)) => router.add_pinhole(client, self.port_number).map(|opening| {
+                log::info!("router: IPv6 inbound open");
+                (self.send)(Event::Opened(saved(router, &opening)));
+                wanted.held = Some(Made {
+                    router: router.clone(),
+                    opening,
+                    left: false,
+                });
+            }),
+            // Asked for once a router is found.
+            (None, None) => {
+                self.state.pinhole = None;
+                return;
+            }
+        };
         match &result {
             Ok(()) => {
                 wanted.next = Some(now + RENEW);
@@ -391,27 +526,60 @@ impl<G: Gateway, F: Fn() -> Option<G>, S: Fn(Event)> Keeping<G, F, S> {
         wanted.heard("IPv6 inbound", result.err());
     }
 
-    /// Closes everything made, side by side: each may take its 2 s.
+    /// Closes everything made. What is left stays recorded: the next start tries again.
     fn close(self) {
-        let Some(router) = &self.router else {
-            return;
-        };
-        let openings: Vec<_> = [self.port.held, self.pinhole.held].into_iter().flatten().collect();
-        let removed: Vec<_> = thread::scope(|scope| {
-            let removals: Vec<_> = openings
-                .iter()
-                .map(|opening| scope.spawn(move || router.remove(opening)))
-                .collect();
-            removals.into_iter().map(|removal| removal.join()).collect()
-        });
-        for (opening, removed) in openings.iter().zip(removed) {
-            match removed {
-                Ok(Ok(())) => (self.send)(Event::Closed(saved(router, opening))),
-                // It stays recorded: the next start tries again.
-                failed => log::warn!("router: {opening:?} not closed: {failed:?}"),
-            }
-        }
+        let held = [self.port.held, self.pinhole.held].into_iter().flatten();
+        close_all(held.chain(self.left).collect(), &self.send);
     }
+}
+
+/// Closes `openings`, each on the router that made it, side by side: one that does not answer takes
+/// its 3 s. Gives back those not closed.
+fn close_all<G: Gateway>(mut openings: Vec<Made<G>>, send: &impl Fn(Event)) -> Vec<Made<G>> {
+    let removed: Vec<_> = thread::scope(|scope| {
+        let removals: Vec<_> = openings
+            .iter()
+            .map(|Made { router, opening, left }| {
+                scope.spawn(move || {
+                    if *left {
+                        remove_ours(router, opening)
+                    } else {
+                        match router.remove(opening) {
+                            Err(UpnpError::Refused(upnp::NO_SUCH_ENTRY)) => Ok(()),
+                            result => result,
+                        }
+                    }
+                })
+            })
+            .collect();
+        removals.into_iter().map(|removal| removal.join()).collect()
+    });
+    let mut removed = removed.into_iter();
+    openings.retain_mut(|made| match removed.next() {
+        Some(Ok(Ok(()))) => {
+            send(Event::Closed(saved(&made.router, &made.opening)));
+            false
+        }
+        failed => {
+            // Told once while it repeats.
+            if !std::mem::replace(&mut made.left, true) {
+                log::warn!("router: {:?} not closed: {failed:?}", made.opening);
+            }
+            true
+        }
+    });
+    openings
+}
+
+/// Closes `opening`, a port only while it is still mapped to the PC it was made for: another may have
+/// taken it since. A router that then answers that there is none refuses this PC's new address.
+fn remove_ours(router: &impl Gateway, opening: &Opening) -> Result<(), UpnpError> {
+    if let Opening::Port { port, client: made_for } = opening
+        && router.mapping(*port)?.is_none_or(|client| client.ip() != made_for)
+    {
+        return Ok(());
+    }
+    router.remove(opening)
 }
 
 /// What the router says before a live, asking nothing of it: its internet address and whether the
@@ -428,9 +596,8 @@ fn look(router: &impl Gateway, port: u16, pc: Ipv4Addr) -> RouterFound {
     }
 }
 
-/// Closes each of `left` on its router and gives back those it could not. A port only while it is still mapped to
-/// the PC it was made for: another may have taken it since. Not closed, it stays recorded: on a router with no
-/// leases nothing else ever closes it (compatibility research R13, LIV-1).
+/// Closes each of `left` on its router and gives back those it could not. Not closed, it stays recorded: on a
+/// router with no leases nothing else ever closes it (compatibility research R13, LIV-1).
 fn clean_up<G: Gateway>(
     left: Vec<Saved>,
     router_of: impl Fn(&Saved) -> Option<G>,
@@ -439,22 +606,14 @@ fn clean_up<G: Gateway>(
     let mut kept = Vec::new();
     for saved in left {
         match (router_of(&saved), opening(&saved)) {
-            (Some(router), Some(opening)) => {
-                let ours = match opening {
-                    Opening::Port { port, client: made_for } => router
-                        .mapping(port)
-                        .map(|client| client.is_some_and(|client| *client.ip() == made_for)),
-                    Opening::Pinhole { .. } => Ok(true),
-                };
-                match ours.and_then(|ours| if ours { router.remove(&opening) } else { Ok(()) }) {
-                    Ok(()) => log::info!("router: cleaned {} {}", saved.kind.as_str(), saved.id),
-                    Err(e) => {
-                        log::warn!("router: {} {} not cleaned: {e:?}", saved.kind.as_str(), saved.id);
-                        kept.push(saved);
-                        continue;
-                    }
+            (Some(router), Some(opening)) => match remove_ours(&router, &opening) {
+                Ok(()) => log::info!("router: cleaned {} {}", saved.kind.as_str(), saved.id),
+                Err(e) => {
+                    log::warn!("router: {} {} not cleaned: {e:?}", saved.kind.as_str(), saved.id);
+                    kept.push(saved);
+                    continue;
                 }
-            }
+            },
             _ => log::warn!("router: an opening that cannot be read; forgotten"),
         }
         send(Event::Closed(saved));
@@ -512,11 +671,15 @@ mod tests {
     const PC4: Ipv4Addr = Ipv4Addr::new(192, 168, 0, 10);
     const OTHER: Ipv4Addr = Ipv4Addr::new(192, 168, 0, 20);
     const PC6: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x10);
-    const PC: Pc = Pc {
-        port: 8787,
-        ipv4: PC4,
+    const GATEWAY: Ipv4Addr = Ipv4Addr::new(192, 168, 0, 1);
+    const PC: Addresses = Addresses {
+        ipv4: Some(PC4),
         ipv6: Some(PC6),
+        gateway: Some(GATEWAY),
     };
+    /// The addresses after a change.
+    const NEW4: Ipv4Addr = Ipv4Addr::new(192, 168, 0, 11);
+    const NEW6: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 0, 0, 0, 0x10);
     const PORT: Opening = Opening::Port {
         port: 8787,
         client: PC4,
@@ -546,6 +709,10 @@ mod tests {
         restarts: Mutex<bool>,
         /// The pinholes open, and the last one's id.
         pinholes: Mutex<(Vec<u16>, u16)>,
+        /// The answers to the first removals, as `port`'s; a refused one changes nothing.
+        removal: Mutex<Vec<Result<(), UpnpError>>>,
+        /// Its control URLs' host; empty: the gateway's.
+        host: &'static str,
         /// How long a removal takes.
         slow: Duration,
         /// Its internet address after the first answer; None: the same.
@@ -591,8 +758,8 @@ mod tests {
         }
         /// Nothing of this PC's is left open.
         fn is_closed(&self) -> bool {
-            *self.mapped.lock().unwrap() != Some(SocketAddrV4::new(PC4, 8787))
-                && self.pinholes.lock().unwrap().0.is_empty()
+            let ours = [PC4, NEW4].map(|pc| Some(SocketAddrV4::new(pc, 8787)));
+            !ours.contains(&*self.mapped.lock().unwrap()) && self.pinholes.lock().unwrap().0.is_empty()
         }
     }
 
@@ -612,6 +779,11 @@ mod tests {
             self.note(format!("map {port}"));
             let answer = next(&self.port);
             let mut mapped = self.mapped.lock().unwrap();
+            // A mapping to this PC's other address refuses this one, as in miniupnpd's `upnp_redirect`.
+            let other = mapped.map(|other| *other.ip()).filter(|other| *other != client);
+            if answer.is_ok() && other.is_some_and(|other| [PC4, NEW4].contains(&other)) {
+                return Err(UpnpError::Conflict);
+            }
             match answer {
                 Ok(()) => *mapped = Some(SocketAddrV4::new(client, port)),
                 Err(UpnpError::Conflict) => *mapped = self.taken,
@@ -646,10 +818,12 @@ mod tests {
             match opening {
                 Opening::Port { port, .. } => {
                     self.note(format!("unmap {port}"));
+                    next(&self.removal)?;
                     *self.mapped.lock().unwrap() = None;
                 }
                 Opening::Pinhole { id, .. } => {
                     self.note(format!("close {id}"));
+                    next(&self.removal)?;
                     self.pinholes.lock().unwrap().0.retain(|open| open != id);
                 }
             }
@@ -660,7 +834,8 @@ mod tests {
                 Opening::Port { .. } => "ip",
                 Opening::Pinhole { .. } => "firewall",
             };
-            (kind.into(), format!("http://192.168.0.1/{kind}"))
+            let host = if self.host.is_empty() { "192.168.0.1" } else { self.host };
+            (kind.into(), format!("http://{host}/{kind}"))
         }
     }
 
@@ -669,14 +844,14 @@ mod tests {
     fn live_from(search: usize, fake: &Fake, seconds: u64) -> Vec<(u64, Event)> {
         let events = Mutex::new(Vec::new());
         let searches = Mutex::new(0);
-        let find = || {
+        let find = |_, _| {
             fake.note("search");
             *searches.lock().unwrap() += 1;
             (*searches.lock().unwrap() >= search).then_some(fake)
         };
         let send = |event| events.lock().unwrap().push((*fake.now.lock().unwrap(), event));
         let start = Instant::now();
-        let mut keeping = Keeping::new(find, PC, send, start);
+        let mut keeping = Keeping::new(find, 8787, PC, send, start);
         let mut now = start;
         while now <= start + Duration::from_secs(seconds) {
             *fake.now.lock().unwrap() = (now - start).as_secs();
@@ -900,6 +1075,214 @@ mod tests {
         assert_eq!(told.collect::<Vec<_>>(), [(0, ADDRESS), (0, ADDRESS), (60, moved)]);
     }
 
+    /// A live of 600 s whose PC says each of `moves` at its second. `routers`: each gateway's, the
+    /// first one the first's. Gives its events and the settings' list at its end.
+    fn moving(
+        routers: &[(Ipv4Addr, &Fake)],
+        pc: Addresses,
+        moves: &[(u64, Addresses)],
+    ) -> (Vec<(u64, Event)>, Vec<Saved>) {
+        let events = Mutex::new(Vec::new());
+        let clock = Mutex::new(0);
+        let find = |_, gateway: Option<Ipv4Addr>| {
+            let (_, fake) = routers.iter().find(|(at, _)| Some(*at) == gateway)?;
+            fake.note("search");
+            Some(*fake)
+        };
+        let send = |event| events.lock().unwrap().push((*clock.lock().unwrap(), event));
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut keeping = Keeping::new(find, 8787, pc, send, start);
+        let mut now = start;
+        let mut moves = moves.iter().peekable();
+        while now <= at(600) {
+            let told = moves.next_if(|(second, _)| at(*second) <= now);
+            let time = told.map_or(now, |(second, _)| at(*second));
+            *clock.lock().unwrap() = (time - start).as_secs();
+            for (_, fake) in routers {
+                *fake.now.lock().unwrap() = (time - start).as_secs();
+            }
+            if let Some((_, addresses)) = told {
+                keeping.follow(*addresses, time);
+                now = time;
+            } else {
+                now = keeping.step(now);
+                // The inbox wakes it before its next step.
+                if let Some((second, _)) = moves.peek() {
+                    now = now.min(at(*second));
+                }
+            }
+        }
+        *clock.lock().unwrap() = 600;
+        for (_, fake) in routers {
+            *fake.now.lock().unwrap() = 600;
+        }
+        keeping.close();
+        let events = events.into_inner().unwrap();
+        let list = after(events.iter().map(|(_, event)| event));
+        (events, list)
+    }
+
+    /// Where each opening made leads, with its second.
+    fn opened(events: &[(u64, Event)]) -> Vec<(u64, String)> {
+        let client = |(at, event): &(u64, Event)| match event {
+            Event::Opened(saved) => Some((*at, saved.client.clone())),
+            _ => None,
+        };
+        events.iter().filter_map(client).collect()
+    }
+
+    #[test]
+    fn only_the_opening_whose_address_changed_is_made_again() {
+        let new4 = Addresses { ipv4: Some(NEW4), ..PC };
+        let new6 = Addresses { ipv6: Some(NEW6), ..PC };
+        let first = [(0, PC4.to_string()), (0, PC6.to_string())];
+
+        let fake = Fake::default();
+        let (events, list) = moving(&[(GATEWAY, &fake)], PC, &[(30, new4)]);
+        assert_eq!(opened(&events), [&first[..], &[(30, NEW4.to_string())]].concat());
+        // Closed before the new one is asked for, by a search of its own; IPv6 is left alone.
+        assert_eq!(fake.times("search"), [0, 30]);
+        assert_eq!(fake.times("map 8787"), [0, 30]);
+        assert_eq!(fake.times("unmap 8787"), [30, 600]);
+        assert_eq!(
+            (fake.times("pinhole 8787"), fake.times("close 1")),
+            (vec![0], vec![600])
+        );
+        // Nothing changed for the viewers.
+        assert_eq!(states(&events).len(), 2);
+        assert!(fake.is_closed() && list.is_empty());
+
+        let fake = Fake::default();
+        let (events, list) = moving(&[(GATEWAY, &fake)], PC, &[(30, new6)]);
+        assert_eq!(opened(&events), [&first[..], &[(30, NEW6.to_string())]].concat());
+        assert_eq!((fake.times("search"), fake.times("map 8787")), (vec![0], vec![0]));
+        assert_eq!((fake.times("close 1"), fake.times("close 2")), (vec![30], vec![600]));
+        let last = events.iter().rev().find_map(|(_, event)| match event {
+            Event::Found(state) => state.pinhole,
+            _ => None,
+        });
+        assert_eq!(last, Some(NEW6));
+        assert!(fake.is_closed() && list.is_empty());
+    }
+
+    #[test]
+    fn a_new_gateway_is_asked_for_both_and_the_old_one_closes_its_own() {
+        let gateway = Ipv4Addr::new(192, 168, 0, 254);
+        let new = Addresses {
+            gateway: Some(gateway),
+            ..PC
+        };
+        let (old_router, new_router) = (
+            Fake::default(),
+            Fake {
+                host: "192.168.0.254",
+                ..Fake::default()
+            },
+        );
+        let (events, list) = moving(&[(GATEWAY, &old_router), (gateway, &new_router)], PC, &[(30, new)]);
+        assert_eq!(opened(&events).len(), 4);
+        assert_eq!(
+            (old_router.times("unmap 8787"), old_router.times("close 1")),
+            (vec![30], vec![30])
+        );
+        assert_eq!(
+            (new_router.times("map 8787"), new_router.times("pinhole 8787")),
+            (vec![30], vec![30])
+        );
+        assert!(old_router.is_closed() && new_router.is_closed() && list.is_empty());
+
+        // It does not answer UPnP: told, with nothing left open.
+        let fake = Fake::default();
+        let (events, list) = moving(&[(GATEWAY, &fake)], PC, &[(30, new)]);
+        assert_eq!(states(&events).last(), Some(&(30, None, false)));
+        assert!(fake.is_closed() && list.is_empty());
+    }
+
+    #[test]
+    fn an_address_gone_and_back_changes_nothing() {
+        let gone = Addresses {
+            ipv4: None,
+            ipv6: None,
+            gateway: None,
+        };
+        let no_gateway = Addresses { gateway: None, ..PC };
+        let fake = Fake::default();
+        let moves = [(30, PC), (60, gone), (90, no_gateway), (120, PC)];
+        let (events, list) = moving(&[(GATEWAY, &fake)], PC, &moves);
+        assert_eq!((opened(&events).len(), states(&events).len()), (2, 2));
+        assert_eq!((fake.times("search"), fake.times("unmap 8787")), (vec![0], vec![600]));
+        assert!(fake.is_closed() && list.is_empty());
+
+        // None at Go live: told at once, so that Access does not wait, then made when there is one.
+        let fake = Fake::default();
+        let (events, list) = moving(&[(GATEWAY, &fake)], gone, &[(30, PC)]);
+        assert_eq!(states(&events)[0], (0, None, false));
+        assert_eq!(opened(&events), [(30, PC4.to_string()), (30, PC6.to_string())]);
+        assert!(fake.is_closed() && list.is_empty());
+    }
+
+    #[test]
+    fn an_old_mapping_not_closed_is_tried_again_until_the_port_is_free() {
+        let new = Addresses { ipv4: Some(NEW4), ..PC };
+        // One answer lost: closed right after the search, before the new one is asked for.
+        let fake = Fake {
+            removal: Mutex::new(vec![Err(UpnpError::NoAnswer)]),
+            ..Fake::default()
+        };
+        let (events, list) = moving(&[(GATEWAY, &fake)], PC, &[(30, new)]);
+        assert_eq!(opened(&events)[2], (30, NEW4.to_string()));
+        assert_eq!(fake.times("unmap 8787"), [30, 30, 600]);
+        assert!(fake.is_closed() && list.is_empty());
+
+        // miniupnpd in its secure mode refuses the new address (606, `DeletePortMapping` in
+        // upnpsoap.c): the port is another's until the lease ends, here after two more tries.
+        let fake = Fake {
+            removal: Mutex::new(vec![Err(UpnpError::Refused(606)); 3]),
+            ..Fake::default()
+        };
+        let (events, list) = moving(&[(GATEWAY, &fake)], PC, &[(30, new)]);
+        assert_eq!(
+            states(&events)[2..],
+            [(30, Some(Mapping::Conflict), true), (150, Some(Mapping::Made), true)]
+        );
+        assert!(fake.is_closed() && list.is_empty());
+
+        // Without IGD v2 it says 714 instead, though the mapping is there.
+        let fake = Fake {
+            removal: Mutex::new(vec![Err(UpnpError::Refused(upnp::NO_SUCH_ENTRY)); 3]),
+            ..Fake::default()
+        };
+        let (events, list) = moving(&[(GATEWAY, &fake)], PC, &[(30, new)]);
+        assert_eq!(
+            states(&events)[2..],
+            [(30, Some(Mapping::Conflict), true), (150, Some(Mapping::Made), true)]
+        );
+        assert!(fake.is_closed() && list.is_empty());
+
+        // Never closed: still recorded for the next start, as the one it was made for.
+        let fake = Fake {
+            removal: Mutex::new(vec![Err(UpnpError::Refused(606)); 99]),
+            ..Fake::default()
+        };
+        let (_, list) = moving(&[(GATEWAY, &fake)], PC, &[(30, new)]);
+        let port = list.iter().find(|saved| saved.kind == OpeningKind::Port);
+        assert_eq!(port, Some(&saved(&&fake, &PORT)));
+    }
+
+    #[test]
+    fn a_change_back_keeps_the_mapping_that_was_not_closed() {
+        let new = Addresses { ipv4: Some(NEW4), ..PC };
+        let fake = Fake {
+            removal: Mutex::new(vec![Err(UpnpError::Refused(606)); 3]),
+            ..Fake::default()
+        };
+        let (events, list) = moving(&[(GATEWAY, &fake)], PC, &[(30, new), (60, PC)]);
+        // Two removals refused at 30, one at 60; then the mapping is this PC's again.
+        assert_eq!(states(&events).last(), Some(&(60, Some(Mapping::Made), true)));
+        assert!(fake.is_closed() && list.is_empty());
+    }
+
     #[test]
     fn before_a_live_only_another_pcs_mapping_is_a_conflict() {
         for (mapped, mapping) in [
@@ -920,9 +1303,9 @@ mod tests {
         let (stop, stopped) = channel();
         let (send, told) = channel();
         thread::scope(|scope| {
-            let find = || Some(&fake);
+            let find = |_, _| Some(&fake);
             let send = move |event| drop(send.send(event));
-            let keeping = Keeping::new(find, PC, send, Instant::now());
+            let keeping = Keeping::new(find, 8787, PC, send, Instant::now());
             scope.spawn(move || keep(keeping, &stopped));
             // Both told: the next step is a minute away.
             let both = |event: Event| matches!(event, Event::Found(state) if state.pinhole.is_some());
@@ -938,8 +1321,9 @@ mod tests {
         let fake = Fake::default();
         let (stop, stopped) = channel();
         drop(stop);
-        let find = || Some(&fake);
-        keep(Keeping::new(find, PC, |e| panic!("{e:?}"), Instant::now()), &stopped);
+        let find = |_, _| Some(&fake);
+        let keeping = Keeping::new(find, 8787, PC, |e| panic!("{e:?}"), Instant::now());
+        keep(keeping, &stopped);
         assert_eq!(fake.asked(), [""; 0]);
     }
 

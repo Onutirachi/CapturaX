@@ -381,6 +381,9 @@ pub enum Note {
     LiveRouterStarted(bool),
     /// What the live's router says now (live): Access shows it.
     LiveRouterFound(live::router::State),
+    /// The PC's addresses, read every 30 s during a live with UPnP on (access): the live's openings
+    /// follow them.
+    PcAddresses(live::router::Addresses),
     /// The live's server closed (live): Access shows the live ended.
     LiveServerClosed,
     /// The router openings' list was saved (live): written at once, for the cleanup after a crash.

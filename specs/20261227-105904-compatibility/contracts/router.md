@@ -23,9 +23,12 @@
 | a renewal with no answer | as it was, asked again every 60 s |
 | a renewal refused | told, asked again every 60 s; closed at the end too |
 | the router has no IPv6 firewall service | not asked again |
-| the PC's IPv4 or IPv6 differs from the openings' | close the old ones, make the new ones; only the kind that changed |
-| no address for a moment | nothing, until there is one |
-| the default gateway changed | search again |
+| the PC's IPv4 changed | close the port, search again (the same gateway address may be another network's), map it; IPv6's opening stays |
+| the PC's IPv6 changed | close the old opening, make the new one; the port stays |
+| the default gateway changed | close both, search again, make both |
+| no address or no gateway for a moment | nothing, until there is one; the same as before: nothing |
+| no IPv4 at Go live | told as no router; searched when there is one |
+| an old opening not closed (refused, no answer) | stays recorded; tried again each time the port is asked for and at the end, a port only while still mapped to the old address |
 | end of the live | close everything made |
 | an earlier run's opening, at the start | closed if still the PC's it was made for; no answer or refused: kept, tried 5 times 60 s apart and at the next start |
 

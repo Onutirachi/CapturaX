@@ -354,14 +354,16 @@ impl Router {
         }
     }
 
-    /// Closes `opening`; one that the router no longer has counts as closed.
+    /// Closes `opening`; a pinhole the router no longer has counts as closed. A port answered with
+    /// [`NO_SUCH_ENTRY`] is the caller's to judge: miniupnpd in secure mode says so too of one mapped to
+    /// another address than the asker's (`DeletePortMapping` in upnpsoap.c, without `IGD_V2`).
     pub fn remove(&self, opening: &Opening) -> Result<(), UpnpError> {
         let result = match *opening {
             Opening::Port { port, .. } => call(&self.0.connection, Action::DeletePortMapping { port }),
             Opening::Pinhole { id, .. } => call(&self.0.firewall, Action::DeletePinhole { id }),
         };
         match result {
-            Err(UpnpError::Refused(NO_SUCH_ENTRY | NO_SUCH_PINHOLE)) => Ok(()),
+            Err(UpnpError::Refused(NO_SUCH_PINHOLE)) => Ok(()),
             result => result.map(drop),
         }
     }

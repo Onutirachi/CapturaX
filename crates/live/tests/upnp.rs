@@ -298,7 +298,7 @@ fn refusals_give_their_error() {
 }
 
 #[test]
-fn an_opening_the_router_does_not_have_counts_as_removed() {
+fn a_pinhole_the_router_does_not_have_counts_as_removed_and_a_port_is_told() {
     // miniupnpd's codes for a missing mapping and a missing pinhole.
     const NO_MAPPING: &str = "<s:Fault><detail><UPnPError><errorCode>714</errorCode></UPnPError></detail></s:Fault>";
     const NO_PINHOLE: &str = "<s:Fault><detail><UPnPError><errorCode>704</errorCode></UPnPError></detail></s:Fault>";
@@ -313,7 +313,8 @@ fn an_opening_the_router_does_not_have_counts_as_removed() {
     );
     let router = fake.discover();
     assert_eq!(router.mapping(PORT), Ok(None));
-    assert_eq!(router.remove(&MAPPED), Ok(()));
+    // miniupnpd in secure mode says so too of a port mapped to another address: the caller judges.
+    assert_eq!(router.remove(&MAPPED), Err(UpnpError::Refused(upnp::NO_SUCH_ENTRY)));
     assert_eq!(router.remove(&PINHOLE), Ok(()));
     // A renewal must tell: viewers do not get in any more.
     assert_eq!(router.renew(&PINHOLE), Err(UpnpError::Refused(704)));

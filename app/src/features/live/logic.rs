@@ -246,8 +246,10 @@ pub enum Event {
     ServerStopped {
         thread: bool,
     },
-    /// The router openings are kept for this live (`true`), or not (UPnP off, no local IPv4).
+    /// The router openings are kept for this live (`true`), or not (UPnP off, no thread).
     RouterStarted(bool),
+    /// The PC's addresses, read every 30 s ([`Note::PcAddresses`]): the openings follow them (FR-020).
+    PcAddresses(router::Addresses),
     /// What the router keeper or the cleanup said.
     Router(router::Event),
     /// A volume reached the running mix (FR-009).
@@ -863,6 +865,8 @@ pub enum Command {
     OpenRouter {
         port: u16,
     },
+    /// The keeper moves the openings whose address changed.
+    FollowAddresses(router::Addresses),
     /// The keeper deletes the openings; [`router::Event::Ended`] follows.
     RemoveOpenings,
     /// Apply: `Server::restart` with the saved password and the look; the pages reconnect.
@@ -1414,6 +1418,8 @@ impl Live {
                 }
             }
             Event::RouterStarted(started) => self.router_started(started),
+            Event::PcAddresses(pc) if self.router => vec![Out::Do(Command::FollowAddresses(pc))],
+            Event::PcAddresses(_) => Vec::new(),
             Event::Router(event) => match event {
                 router::Event::Ended => {
                     log::info!("live: router openings closed");
@@ -3341,6 +3347,7 @@ mod tests {
                 Out::Do(Command::Build { .. }) => "build",
                 Out::Do(Command::Drop) => "drop",
                 Out::Do(Command::OpenRouter { .. }) => "open-router",
+                Out::Do(Command::FollowAddresses(_)) => "follow",
                 Out::Do(Command::RemoveOpenings) => "remove-openings",
                 Out::Do(Command::Restart { .. }) => "restart",
                 Out::Do(Command::StopServer) => "stop-server",
@@ -3642,8 +3649,15 @@ mod tests {
         assert_eq!(said(&outs), ["save-openings", "openings-saved"]);
         Edit::Openings(closed).apply(&mut settings);
         assert!(settings.live.openings.is_empty());
+        let pc = router::Addresses {
+            ipv4: None,
+            ipv6: None,
+            gateway: None,
+        };
+        assert_eq!(said(&on(&mut live, Event::PcAddresses(pc), at)), ["follow"]);
         // Once the openings are removed, what the router says is no longer the live's.
         on(&mut live, Event::Stop(StopFrom::Button), at);
+        assert!(on(&mut live, Event::PcAddresses(pc), at).is_empty());
         assert!(on(&mut live, Event::Router(router::Event::Found(found)), at).is_empty());
     }
 

@@ -17,8 +17,7 @@ use crate::ui::{Prefs, Stream};
 pub fn net(port: u16, bound: bool) -> Net {
     Net {
         port_held: !bound && !platform::net::port_free(port),
-        local_ipv4: platform::net::local_ipv4(),
-        global_ipv6: platform::net::global_ipv6(),
+        pc: router::Addresses::read(),
     }
 }
 

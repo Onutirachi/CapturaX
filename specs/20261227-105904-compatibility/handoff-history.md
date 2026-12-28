@@ -86,3 +86,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T051a: our code against the sources, 201 techniques; research R13 and `source-comparison.md`. Documents only, no code changed.
 - T051b: eleven of its findings fixed (research R13). Those of `main` in a `fix:` commit each; SCR-2 folded into the 60 FPS notice's
   commit, LIV-2, LIV-4 and LIV-5 into the router choice's.
+- T043: `Keeping::follow` in `app/src/features/live/router.rs`, told by Access's 30 s gathering; research R11, "As built (T043)". The
+  contract changed first: a new IPv4 searches again too. Simulated routers only. Whole checks: Windows 1782, Linux 1745.

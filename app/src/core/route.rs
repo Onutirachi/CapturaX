@@ -363,6 +363,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         ],
         Note::LiveRouterStarted(started) => vec![Msg::Access(access::Event::RouterStarted(started))],
         Note::LiveRouterFound(state) => vec![Msg::Access(access::Event::RouterFound(state))],
+        Note::PcAddresses(pc) => vec![Msg::Live(live::Event::PcAddresses(pc))],
         Note::LiveServerClosed => vec![Msg::Access(access::Event::ServerClosed)],
         Note::OpeningsSaved => vec![Msg::Shell(Shell::FlushSettings)],
         #[cfg(test)]
@@ -1256,6 +1257,15 @@ mod tests {
         assert!(matches!(
             route(Note::LiveRouterFound(state)).as_slice(),
             [Msg::Access(access::Event::RouterFound(_))]
+        ));
+        let pc = live::router::Addresses {
+            ipv4: None,
+            ipv6: None,
+            gateway: None,
+        };
+        assert!(matches!(
+            route(Note::PcAddresses(pc)).as_slice(),
+            [Msg::Live(live::Event::PcAddresses(_))]
         ));
         assert!(matches!(
             route(Note::LiveServerClosed).as_slice(),

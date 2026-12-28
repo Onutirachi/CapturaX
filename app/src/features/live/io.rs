@@ -134,6 +134,11 @@ impl Io {
             }
             Command::Drop => drop_pipeline(shared),
             Command::OpenRouter { port } => return vec![Event::RouterStarted(self.start_keeper(port, shared))],
+            Command::FollowAddresses(pc) => {
+                if let Some(keeper) = &self.router {
+                    keeper.follow(pc);
+                }
+            }
             Command::RemoveOpenings => {
                 if let Some(keeper) = self.router.take() {
                     self.router_before = Some(keeper.stop());
@@ -279,18 +284,10 @@ impl Io {
 
     /// The port and the IPv6 inbound opened on the router (FR-016); whether a keeper runs.
     fn start_keeper(&mut self, port: u16, shared: &Shared<'_>) -> bool {
-        let Some(ipv4) = platform::net::local_ipv4() else {
-            log::info!("live: no local IPv4: no router to open");
-            return false;
-        };
-        let pc = router::Pc {
-            port,
-            ipv4,
-            ipv6: platform::net::global_ipv6(),
-        };
+        let pc = router::Addresses::read();
         let proxy = shared.proxy.clone();
         let cleaning = self.cleaning.take().map(router::Keeper::stop);
-        self.router = router::Keeper::start(pc, self.router_before.take().or(cleaning), move |event| {
+        self.router = router::Keeper::start(port, pc, self.router_before.take().or(cleaning), move |event| {
             let _ = proxy.send_event(Msg::Live(Event::Router(event)));
         });
         self.router.is_some()

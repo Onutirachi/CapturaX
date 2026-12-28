@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T042, T041a, T051a and T051b are done.
+Implementation approved and started: T001 to T043, T041a, T051a and T051b are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T042, T041a, T051a and T051b are do
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,10 +23,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T051a and T051b: our code compared with established projects (research R13), and eleven findings fixed here. The rest is
-roadmap #10f. The rules on proof in `AGENTS.md` ("Solutions") changed with it: read them before T043.
-The keeper of T042 is one loop, `Keeping` in `app/src/features/live/router.rs`; its `clean` now keeps an earlier run's opening until
-the router closes it. `firewall_enabled()` and `links::is_public` are ready for T045.
+T043: the openings follow the PC's new IPv4, IPv6 or gateway (research R11, "As built (T043)"). Access tells the addresses at each
+30 s gathering; `Net` in `app/src/features/access/logic.rs` holds them as `router::Addresses`.
+`firewall_enabled()` and `links::is_public` are ready for T045.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -97,6 +96,9 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Taken by the agent in T042, open to correction (contract "Keeping"): this PC's own mapping answered with 718 is asked again
   every 60 s; a router with no IPv6 firewall service is not asked again; a renewal with no answer changes nothing on screen.
 
+- Taken by the agent in T043, open to correction (contract "Keeping"): a new IPv4 searches for the router again, as Tailscale does; a
+  live started with no IPv4 is told as no router and opens its port when there is one; an old opening not closed is tried again.
+
 - Maintainer, 2026-12-28: T051a, before T052: the techniques approved only on earlier notes are compared again, our code
   against the sources. A sample of 21 claims of the last specs was checked that day: 20 hold; how Tailscale prefers the
   default gateway was confirmed only in part (it was not disproved). It found T041a.
@@ -106,13 +108,14 @@ Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Open questions
 
-None.
+- Asked to the maintainer in T043: does another external port when the router's is taken (LIV-8) enter roadmap #10f? It would also
+  serve a new IPv4 on a router in secure mode, closed up to an hour today (research R11, T043). Recommended: leave it out, it is rare.
 
 ## Next step
 
-T043: the openings follow a new IPv4, IPv6 or gateway: the last lines of "Keeping" in [router](contracts/router.md). `Keeping`
-holds `pc` and each opening's next time; the new addresses must reach its thread (its channel carries only the stop today), and
-an old opening is closed on the router that made it. Phase 11 of [tasks.md](tasks.md).
+T044: the lookup also when the router gave an address: "Lookup" in [router](contracts/router.md), `look_up_unknown` and `gather` in
+`app/src/features/access/logic.rs`. Found in T043 and part of it: during a live the address looked up is never asked again, so after
+the PC changes network the link would show the old one. Phase 11 of [tasks.md](tasks.md).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.
@@ -129,7 +132,7 @@ Simulation of the delay: `node scratch/t037-sim.mjs`; against the earlier code: 
 The page in Chrome or Firefox with no window and late pieces: `bash scratch/t038n/run.sh <chrome|firefox> <steady|late|gap|short|reload> 22
 <dist> <log>`, both paths absolute (`D:/...`); many at once make Firefox stall at its start. The same with a full memory: `scratch/k39n/run.sh`, `<steady|late|full|twice|other>`.
 Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
-Checks: `scratch/k-check3.sh <name>` (Windows, whole, clippy on E: too), `scratch/k-linux.sh <log>` (Linux, committed code only); both can run side by side; one
+Checks: `scratch/k-check3.sh <name>` (Windows, whole, clippy on E: too; with `CARGO_TARGET_DIR` set, about 3 minutes), `scratch/k-linux.sh <log>` (Linux, committed code only); both can run side by side; one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`;
 the app on the Linux PC with no sound: `scratch/t036-app.sh "<steps>"`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

@@ -14,7 +14,7 @@
 //! whether the live's server holds the port, and, when the event gathers ([`Access::wants_net`]),
 //! the PC's addresses and whether another program holds the port.
 
-use core::net::{Ipv4Addr, Ipv6Addr};
+use core::net::Ipv4Addr;
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
@@ -99,13 +99,12 @@ pub struct Input {
 }
 
 /// What the PC says of its addresses and the port.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Net {
     /// Another program holds the port (never while the live's server holds it: its bind already
     /// said it is free).
     pub port_held: bool,
-    pub local_ipv4: Option<Ipv4Addr>,
-    pub global_ipv6: Option<Ipv6Addr>,
+    pub pc: router::Addresses,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -341,7 +340,8 @@ impl Logic for Access {
                 self.lookup_failed = true;
                 self.show(&mut s);
             }
-            // During a live, every 30 s: gathered again without the lookup (FR-013).
+            // During a live, every 30 s: gathered again without the lookup (FR-013); its router's
+            // openings follow the addresses (compatibility FR-020).
             Event::Tick => {
                 if self.next.is_some_and(|at| ctx.now >= at) {
                     self.next = Some(ctx.now + REGATHER);
@@ -400,8 +400,8 @@ impl Access {
         found.upnp_enabled = self.live_upnp.unwrap_or(streaming.upnp);
         found.port = port;
         found.port_held_elsewhere = net.port_held;
-        found.local_ipv4 = net.local_ipv4;
-        found.global_ipv6 = net.global_ipv6;
+        found.local_ipv4 = net.pc.ipv4;
+        found.global_ipv6 = net.pc.ipv6;
         let no_ipv6 = found.global_ipv6.is_none();
         let looked_up = found.stun.is_some();
         let local = found.local_ipv4.filter(|_| found.upnp_enabled);
@@ -423,6 +423,11 @@ impl Access {
             s.save(Edit::Link(LiveLink::Ipv4));
         }
         self.show(s);
+        // Every address this side saw, so that the openings' thread sees the same changes and tells the
+        // router's answer again after each (compatibility FR-019, FR-020).
+        if self.live_upnp == Some(true) {
+            s.outs.push(Out::Tell(Note::PcAddresses(net.pc)));
+        }
     }
 
     /// Asks the router what a live on `port` would find; the lookup follows when it gives no
@@ -742,8 +747,11 @@ mod tests {
                 bound: false,
                 net: Net {
                     port_held: false,
-                    local_ipv4: Some("192.168.0.10".parse().unwrap()),
-                    global_ipv6: None,
+                    pc: router::Addresses {
+                        ipv4: Some("192.168.0.10".parse().unwrap()),
+                        ipv6: None,
+                        gateway: Some("192.168.0.1".parse().unwrap()),
+                    },
                 },
                 now: Instant::now(),
                 read: Vec::new(),
@@ -897,7 +905,7 @@ mod tests {
         run.bound = true;
         let start = run.now;
         let outs = run.send(Event::LiveBound(true));
-        assert_eq!(names(&outs), ["show"]);
+        assert_eq!(names(&outs), ["show", "tell"]);
         assert_eq!(run.access.next_wake(), Some(start + REGATHER));
         // The live asks its router: the lookup waits for its first answer, then not again.
         assert_eq!(names(&run.send(Event::RouterStarted(true))), ["show"]);
@@ -912,7 +920,9 @@ mod tests {
         run.read.clear();
         assert!(run.send(Event::Tick).is_empty());
         run.now = start + REGATHER;
-        assert_eq!(names(&run.send(Event::Tick)), ["show"]);
+        let outs = run.send(Event::Tick);
+        assert_eq!(names(&outs), ["show", "tell"]);
+        assert!(matches!(&outs[1], Out::Tell(Note::PcAddresses(pc)) if *pc == run.net.pc));
         assert_eq!(run.read, [8787]);
         assert_eq!(run.access.next_wake(), Some(start + REGATHER * 2));
         // A live without a router to ask looks up at once.
@@ -946,7 +956,7 @@ mod tests {
     #[test]
     fn a_path_picked_is_saved_and_ipv6_gone_falls_back_to_ipv4() {
         let mut run = Run::new();
-        run.net.global_ipv6 = Some("2001:db8::1".parse().unwrap());
+        run.net.pc.ipv6 = Some("2001:db8::1".parse().unwrap());
         run.settings.streaming.public_address = "me.example.org".into();
         run.send(Event::Shown);
         let outs = run.send(Event::Path(1));
@@ -955,7 +965,7 @@ mod tests {
         // An index past the paths saves nothing.
         assert_eq!(names(&run.send(Event::Path(5))), ["show"]);
         // The address goes: IPv4 is saved and shown.
-        run.net.global_ipv6 = None;
+        run.net.pc.ipv6 = None;
         let outs = run.send(Event::Popover);
         assert_eq!(outs[0], Out::Save(Edit::Link(LiveLink::Ipv4)));
         assert_eq!(shown_row(&outs).current, 0);
