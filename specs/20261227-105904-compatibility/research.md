@@ -380,6 +380,29 @@ drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_proper
 - **Assumed**: that a real Xfce, GNOME, MATE or Cinnamon keeps its screens on; only their sources were read. If false, the screens
   turn off there during a preview, a recording or a live. Proof: each desktop with a 1 minute timer.
 
+**As built (T049)**. Sources read on 2026-12-28; each commit is the file's last.
+
+- SDL (`SDL_unixdialog.c`, `5f086e76`; `SDL_zenitydialog.c`, `5693b1c6`): portal, else zenity. rfd (`xdg_desktop_portal.rs`,
+  `8cf47a07`): the same. Chromium (`select_file_dialog_linux_portal.cc`, `06def975`): portal, else its own dialog, on KDE
+  `kdialog` (`select_file_dialog_linux_kde.cc`, read at 130.0.6723.58).
+- **The portal needs version 3**: `directory` "was added in version 3" (`org.freedesktop.portal.FileChooser.xml`, `9c77482c`); an
+  older one would pick a file. Chromium asks for 3 too (`kXdgPortalRequiredVersion`).
+- **Response 2 is a failure, not a cancel**: the portal answers it when its backend failed (`file-chooser.c`, `68809391`, "Backend
+  call failed"), and Chromium then opens its other dialog. Cancel and the window's close button are 1 in the GTK backend
+  (`filechooser.c`, `7fe3fd17`); KDE's cancel is 1 too (`src/dbushelpers.h`, "Cancelled = 1").
+- **`pick_folder` returns nothing** and answers later, "no picker" included (the plan had it return false): reading `version`
+  can make the bus start the portal, up to 5 s that would hold the window still.
+- zenity: a folder to start in ends with `/`, and "/" goes as "/./" (SDL; rfd's `zenity.rs`, `88b78d1a`); the user's environment
+  can change its exit codes (`util.c`), so they are set. A cancel is exit 1 in both programs (`util.c`; `kdialog.cpp`, `39f43824`).
+  On X11 both get the window's id; zenity 4 ignores it ("DEPRECATED; does nothing").
+- The programs start in the nearest folder that exists; the portal gets the folder as before.
+- Measured on the Linux PC: stand-ins on a bus of its own (`linux/files.rs`, 40 runs, none failed; four faults put in the code
+  were caught); the real zenity 4.2.2 and kdialog on a private X server (`scratch/t049/real.sh`): start folder with a space and
+  accents, choice and cancel, as read above. With no display kdialog aborts and zenity gives 1, a cancel; the app has one.
+- Not tried: the whole path in the app, from **Change** to the row's text (quickstart 10).
+- **Assumed**: zenity 3 (older distributions) behaves as 4 here; only 4 was run. If false, its dialog could start in another
+  folder or not be owned by the window. Proof: a run on a distribution that has it.
+
 ## R11. The live (FR-016 to FR-022)
 
 **Page**. hls.js grows its delay by stall and never shrinks it; dash.js holds the normal speed after a stall until

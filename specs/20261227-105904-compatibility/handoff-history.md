@@ -102,3 +102,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
   Linux 1766.
 - T048: `WAYS` and `suspend_x11` in `crates/platform/src/linux/power.rs`, `crates/platform/tests/display_hold.rs`; research R10, "As built
   (T048)". Stand-in services and an Xvfb only. Whole checks: Windows 1799, Linux 1772.
+- T049: `ask_folder` in `crates/platform/src/linux/files.rs`, `FolderAnswer` in `crates/platform/src/files.rs`, `ShowPickerMissing` in
+  `app/src/features/settings_panel/logic.rs`; research R10, "As built (T049)". Whole checks: Windows 1799, Linux 1776.

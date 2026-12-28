@@ -259,7 +259,7 @@ Never stage `scratch/`.
 - [X] T048 [P] [US6] `crates/platform/src/linux/power.rs`: ScreenSaver, else GNOME SessionManager, else PowerManagement, else the portal; and always
   `XScreenSaverSuspend` on X11 (`x11rb` feature `screensaver`) and today's Wayland inhibitor. A failure moves on to the next;
   the end releases all. Tests with each service missing
-- [ ] T049 [P] [US6] `pick_folder` in `crates/platform/src/linux/files.rs`: the portal when its `FileChooser` answers `version`, then
+- [X] T049 [P] [US6] `pick_folder` in `crates/platform/src/linux/files.rs`: the portal when its `FileChooser` answers `version`, then
   `zenity --file-selection --directory`, then `kdialog --getexistingdirectory`, else false ("No folder picker on this
   desktop"). A cancel opens no other picker; tests with stand-in programs
 - [ ] T050 [P] [US6] Hotkeys: `crates/platform/src/linux/hotkeys.rs` and `hotkeys/portal.rs` say whether the desktop has no

@@ -38,16 +38,19 @@ impl Io {
             Command::ShowNotificationPosition(position) => ui::show_notification_position(&shared.ui.app, position),
             Command::Present(presentation) => shared.inbox.set_presentation(presentation),
             Command::PickFolder { folder, current } => {
+                prefs.set_folder_picker_missing(false);
                 let Some(window) = shared.window else {
-                    return vec![Event::PickerShown(false)];
+                    return vec![Event::FolderPicked(folder, platform::FolderAnswer::Cancelled)];
                 };
                 let proxy: Proxy = shared.proxy.clone();
-                let shown = platform::pick_folder(window, &path(folder, &current), move |picked| {
+                platform::pick_folder(window, &path(folder, &current), move |picked| {
                     let _ = proxy.send_event(Event::FolderPicked(folder, picked));
                 });
+            }
+            Command::ShowPickerMissing(folder) => {
                 prefs.set_folder_picker_row(folder.row());
-                prefs.set_folder_picker_missing(!shown);
-                return vec![Event::PickerShown(shown)];
+                prefs.set_folder_picker_missing(true);
+                shared.request_redraw();
             }
             Command::OpenFolder { folder, current } => {
                 let current = path(folder, &current);

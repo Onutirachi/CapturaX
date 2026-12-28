@@ -18,7 +18,7 @@ stays pure (`app/tests/feature_boundary.rs`).
 | `platform` | audio formats | carry the channel positions |
 | `platform` | audio events | `NoSound(bool)`: connected with no input and no output (Linux) |
 | `platform` | hold on the screens | same calls; tries every way (research R10) |
-| `platform` | `pick_folder` | false only when no picker exists |
+| `platform` | `pick_folder` | returns at once; the answer is a folder, cancelled, or no picker on this desktop |
 | `platform` | tray on Linux | made with no panel; tells when one comes or goes |
 | `platform` | hotkeys | window-only state says whether the desktop is the reason |
 | `platform` | `default_gateway()` | IPv4 of the default route |

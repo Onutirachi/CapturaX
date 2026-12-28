@@ -64,6 +64,10 @@ const PLATFORM_DATA: &[(&str, &str)] = &[
         "what the audio monitor reports: an enum of endpoint lists and ids",
     ),
     (
+        "FolderAnswer",
+        "the folder dialog's answer: an enum of a path, cancelled, or no dialog",
+    ),
+    (
         "BlockedCamera",
         "a camera this user may not open: its node, id and name, read by the executor and handed in",
     ),
