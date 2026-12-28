@@ -395,6 +395,9 @@ it. Each item, with its source and place in our code, is in #10d's
   the gateway itself (LIV-6), a refused IPv6 renewal (LIV-7), a lost STUN packet (LIV-19), the page's refused event
   stream (LIV-29) and a stall that does not end (LIV-35). System: a failed settings save (PLA-3), a second start while
   the app is busy (PLA-7), the Linux clipboard at exit (PLA-8).
+- Choosing a program's file for its sound on Linux (maintainer, 2026-12-28; found in #10d's T049): `pick_executable` has only the
+  portal, so where the portal has no file dialog the button does nothing and says nothing. The folder's other pickers
+  (`ask_folder`) and its notice already exist.
 - Dependencies with known vulnerabilities (maintainer, 2026-12-28; found in #10d's T046 with `cargo deny check
   advisories`): `serde_json` to 1.0.157 or later (RUSTSEC-2026-0649, 0650, 0659), `url` to 2.5.9 or later (RUSTSEC-2026-0592)
   and `zbus` 5 to 5.19.1 or later (RUSTSEC-2026-0724; `zbus` 6 is already fixed). Then the CI checks advisories too: today it

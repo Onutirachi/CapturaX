@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T050, T041a, T051a and T051b are done.
+Implementation approved and started: T001 to T051b are done (T041a and T051a included).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T050, T041a, T051a and T051b are do
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763. After T047: Windows 1799, Linux 1766. After T048: Windows 1799, Linux 1772. After T049: Windows 1799, Linux 1776. After T050: Windows 1800, Linux 1778.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763. After T047: Windows 1799, Linux 1766. After T048: Windows 1799, Linux 1772. After T049: Windows 1799, Linux 1776. After T050: Windows 1800, Linux 1778. After T051: the same.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,8 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T050: the Hotkeys category says when the desktop has no global shortcuts; research R10, "As built (T050)". Tried in the real
-app against the real portal by its log; the text was not looked at in the window (add it to the foreground checks below).
+T051: the latency bubble's tooltip has one more line, **Estimate from a reference card and monitor**, wherever it shows the estimated
+part. Looked at in an image drawn off screen, in both languages. Phase 12 is finished: every requirement has its code.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -130,19 +130,25 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Maintainer, 2026-12-28 (T051b): what the comparison found goes here when it belongs to this spec, folded into its commits; the
   rest into a short spec right after this one (roadmap #10f).
 
+- Maintainer, 2026-12-28: picking a program's file for its sound where the Linux portal has no file dialog (found in T049) goes to
+  roadmap #10f.
+- Taken by the agent in T051, open to correction: the new line is added under the estimated one, which stays, and is left out of the
+  **Measured** display, which shows no estimate.
+
 ## Open questions
 
-- Found in T049, not decided: picking a program's file for its sound (`pick_executable`) has only the portal on Linux, so where the
-  portal has no file dialog the button does nothing and says nothing. FR-029 covers folders only. Recommended: roadmap #10f.
+None.
 
 ## Next step
 
-T051: the estimate's tooltip in the latency bubble (FR-031): Phase 12 of [tasks.md](tasks.md). Then Phase 13.
+T052: review of the whole diff against `main`, against FR-001 to FR-032 and the sources: Phase 13 of [tasks.md](tasks.md).
 The shortcuts there, with uncommitted code, faults put in and the app against the real portal: `scratch/t050/linux.sh`.
 The folder dialog there, with uncommitted code, repeated and with faults put in: `scratch/t049/linux.sh` (quick); the real programs: `scratch/t049/real.sh`.
 The display hold there, with uncommitted code, repeated and with faults put in: `scratch/t048/linux.sh`.
 The app on private buses there: `scratch/t047-app.sh` (four starts side by side, about 25 s; run it through `timeout`, output to
 a file). Each leaves an `xdg-desktop-portal-kde` behind, with a KDE shortcuts window: end those by their process id.
+Foreground check of T050 and T051, with the ones below: the Hotkeys text on a Linux desktop with no global shortcuts, and the latency
+bubble's tooltip over the video.
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.

@@ -1264,7 +1264,9 @@ export component InfoBubbles inherits Rectangle {
         choice: root.latency-display + 1;
         // What each part of the bubble is, with its value (FR-016a); Total also shows the parts.
         property <string> measured-line: @tr("{}: inside CapturaX (measured)", root.latency-measured);
-        property <string> estimated-line: @tr("{}: capture card and monitor (estimated)", root.latency-estimated);
+        // The estimate is not this PC's own, so its line says where it comes from (compatibility FR-031).
+        property <string> estimated-line: @tr("{}: capture card and monitor (estimated)", root.latency-estimated)
+            + "\n" + @tr("Estimate from a reference card and monitor");
         tip: root.latency-measured == "" ? ""
             : root.latency-display == 0 ? self.measured-line
             : root.latency-display == 1 ? self.measured-line + "\n" + self.estimated-line

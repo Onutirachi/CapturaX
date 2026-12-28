@@ -359,6 +359,9 @@ msgstr "{}: dentro do CapturaX (medido)"
 msgid "{}: capture card and monitor (estimated)"
 msgstr "{}: placa de captura e monitor (estimado)"
 
+msgid "Estimate from a reference card and monitor"
+msgstr "Estimativa de placa e monitor de referência"
+
 msgid "{} in total"
 msgstr "{} no total"
 

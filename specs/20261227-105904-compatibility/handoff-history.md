@@ -106,3 +106,4 @@ Finished sessions, moved from [handoff.md](handoff.md).
   `app/src/features/settings_panel/logic.rs`; research R10, "As built (T049)". Whole checks: Windows 1799, Linux 1776.
 - T050: `version` and `serve` in `crates/platform/src/linux/hotkeys/portal.rs`, `WindowOnly { unsupported }`, the tests' own bus in
   `crates/platform/src/linux/test_bus.rs`; research R10, "As built (T050)". Whole checks: Windows 1800, Linux 1778.
+- T051: `estimated-line` in `app/ui/components/info-bubbles.slint`. Whole checks: Windows 1800, Linux 1778.
