@@ -4,12 +4,12 @@
 
 ## State
 
-Implementation approved and started: T001 to T017 are done (phases 2 to 4 complete, phase 5 started).
+Implementation approved and started: T001 to T018 are done (phases 2 to 4 complete, phase 5 started).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
-numbers never drop. After T017: Windows 1695, Linux 1667.
+numbers never drop. After T018: Windows 1697, Linux 1669.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -37,6 +37,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 - T017: an encoder that takes Direct3D 11 and not 12 (AMD's) gets the screen's frames copied on the graphics card
   (`d3d12_input`), and the recording's screenshot reads them with `d3d11download`. Research R3, "As built (T017)". Its
   gain in a real recording was not measured: T021's session, with `CAPTURAX_ENCODER=amd`.
+- T018: a screen whose capture fails to start opens the other way, once, in both directions (`other_way` in
+  `app/src/features/screen_source/io/sessions.rs`; the hub's `lost`). Research R4, "As built": not seen with a real
+  failure, and this PC (24H2 or later) cannot take the older Windows' path by itself.
 
 ## Decisions
 
@@ -66,7 +69,7 @@ None.
 
 ## Next step
 
-Phase 5: T018 (each way of capture falls back to the other, once: `app/src/services/screens.rs`), then T019 on.
+Phase 5: T019 (HDR: the new `crates/platform/src/windows/hdr.rs` and `gpu_capture.rs`, research R6), then T020 and T021.
 Checks: `scratch/k-check.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.

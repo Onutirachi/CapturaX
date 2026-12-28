@@ -16,7 +16,7 @@
 //! Before 24H2 (no `MinUpdateInterval`: WGC would give about 60 a second), GStreamer's capture:
 //!
 //! ```text
-//! d3d12screencapturesrc capture-api=dxgi (a screen) | wgc (a window)
+//! d3d12screencapturesrc capture-api=dxgi (a screen) | wgc (a window, or a screen dxgi failed on)
 //!     show-border=false show-cursor=true tonemap=reinhard
 //!   ! video/x-raw(memory:D3D12Memory),framerate=<fps>
 //!   ! d3d12convert add-borders=true
@@ -53,10 +53,12 @@ use crate::tap::{Tap, Taps};
 /// `crates/platform`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenSource {
-    /// Windows: a screen by its current `HMONITOR`, through Windows Graphics Capture.
+    /// Windows: a screen by its current `HMONITOR`, through GStreamer's Windows Graphics Capture
+    /// (before Windows 11 24H2, when desktop duplication fails to start; about 60 a second).
     Monitor { handle: u64 },
     /// Windows: a screen by its current `HMONITOR`, through DXGI desktop duplication (before
-    /// Windows 11 24H2, where Windows Graphics Capture gives at most about 60 a second).
+    /// Windows 11 24H2, where Windows Graphics Capture gives at most about 60 a second; later, when
+    /// the full-rate capture fails to start).
     Duplication { handle: u64 },
     /// Windows: pictures pushed through a [`Feed`] (the platform's own Windows Graphics Capture,
     /// research R21). Elsewhere the session reports an error (no `d3d12upload`).

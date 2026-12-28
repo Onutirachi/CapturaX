@@ -11,7 +11,7 @@
 //! and its first frame is the screen back. A window whose session was lost while the window
 //! still exists (the graphics device was lost) is missing the same way and opens again every
 //! [`SCREEN_POLL`] (hardening FR-006); a screen whose session failed before its first frame opens
-//! again at once the backend's other way, desktop duplication (hardening FR-007).
+//! again at once the backend's other way, once (compatibility FR-005).
 //!
 //! The core is generic over [`Backend`], so it is tested without GStreamer or Windows; the app's
 //! backend opens [`capture::ScreenSession`]s. Linux portal casts are not shared (R12): they stay
@@ -140,7 +140,7 @@ pub trait Backend {
         let _ = source;
         false
     }
-    /// Opens `source` another way after the usual way failed to start, on the screen's own card;
+    /// Opens `source` another way after the usual way failed to start, on the card that way gives;
     /// `None` when there is no other way.
     fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<Self::Session> {
         let _ = (source, size, number);
@@ -227,7 +227,7 @@ struct Entry<B: Backend> {
     poll_at: Instant,
     /// When a missing window opens again.
     retry_at: Instant,
-    /// Opened the backend's other way (a screen's full-rate capture failed to start).
+    /// Opened the backend's other way (the usual one failed to start).
     fallback: bool,
     /// A session of the entry gave a frame once: a later failure is not a start failure.
     framed: bool,
@@ -570,9 +570,10 @@ impl<B: Backend> Hub<B> {
             && !entry.framed
             && self.backend.has_fallback(&entry.source)
         {
+            let failed = entry.number;
             let number = self.backend.number();
             if let Some(session) = self.backend.open_fallback(&entry.source, entry.size, number) {
-                log::warn!("screens: {key:?} did not start at full rate; desktop duplication as session {number}");
+                log::warn!("screens: {key:?} did not start as session {failed}; the other way as session {number}");
                 entry.fallback = true;
                 entry.install(&mut self.backend, session, number);
                 return Some(entry.change(What::Reopened { number }));
@@ -1117,6 +1118,31 @@ mod tests {
         assert!(matches!(
             take(&world)[..],
             [Call::Fallback { number: 3, .. }, Call::Tap(3, 1)]
+        ));
+    }
+
+    #[test]
+    fn a_screen_that_fails_both_ways_is_missing() {
+        let (mut hub, world) = hub();
+        world.borrow_mut().fallback = true;
+        let now = Instant::now();
+        hub.acquire(&screen(5), P1080, None, Recording, now);
+        assert_eq!(hub.lost(1, now).unwrap().what, What::Reopened { number: 2 });
+        take(&world);
+        // The other way fails too: closed and missing, no third try at once.
+        assert_eq!(hub.lost(2, now).unwrap().what, What::Missing);
+        assert_eq!(take(&world), [Call::Close(2)]);
+        assert_eq!(hub.wake(), Some(now + SCREEN_POLL));
+        // A late error of the first session changes nothing.
+        assert_eq!(hub.lost(1, now), None);
+        // A second later, one try; its failure is no change and not a switch back.
+        world.borrow_mut().monitors.insert("DISPLAY3".into(), 5);
+        let at = now + SCREEN_POLL;
+        assert_eq!(hub.tick(at)[0].what, What::Reopened { number: 3 });
+        assert_eq!(hub.lost(3, at), None);
+        assert!(matches!(
+            take(&world)[..],
+            [Call::Fallback { number: 3, .. }, Call::Close(3)]
         ));
     }
 

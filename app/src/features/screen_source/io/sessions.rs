@@ -6,8 +6,8 @@
 //! the screen's full rate (direct link FR-043, research R21); before, a screen goes through DXGI
 //! desktop duplication and a window through GStreamer's Windows Graphics Capture (about 60 a
 //! second). The full-rate capture works on the encoder's graphics card; the other two on the ones
-//! Windows and GStreamer give (compatibility FR-004, research R3). A screen whose full-rate capture fails to start opens through desktop duplication
-//! (hardening FR-007, research R5).
+//! Windows and GStreamer give (compatibility FR-004, research R3). A screen whose capture fails to
+//! start opens the other way, once ([`other_way`], compatibility FR-005, research R4).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +34,15 @@ pub struct Opened {
     number: u64,
     /// A feed tap saw a frame: the first sends [`Event::Frame`].
     framed: Arc<AtomicBool>,
+}
+
+/// The other way to capture the screen `handle` when the usual one fails to start: desktop
+/// duplication after the full-rate capture, Windows Graphics Capture after desktop duplication.
+fn other_way(full_rate: bool, handle: u64) -> ScreenSource {
+    match full_rate {
+        true => ScreenSource::Duplication { handle },
+        false => ScreenSource::Monitor { handle },
+    }
 }
 
 pub struct ScreenSessions {
@@ -97,21 +106,18 @@ impl Backend for ScreenSessions {
     }
 
     fn has_fallback(&self, source: &Source) -> bool {
-        matches!(source, Source::Monitor { .. }) && GpuCapture::full_rate()
+        matches!(source, Source::Monitor { .. })
     }
 
     fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<Opened> {
         let Source::Monitor { handle, .. } = *source else {
             return None;
         };
-        if !GpuCapture::full_rate() {
-            return None;
-        }
         let events = self.proxy.clone();
         let on_event = move |event: ScreenEvent| {
             let _ = events.send_event(Event::Screen { number, event });
         };
-        let source = ScreenSource::Duplication { handle };
+        let source = other_way(GpuCapture::full_rate(), handle);
         Some(Opened {
             session: ScreenSession::open(source, size.width, size.height, size.fps, number, on_event),
             number,
@@ -151,5 +157,16 @@ impl Backend for ScreenSessions {
             .into_iter()
             .find(|s| s.path == path)
             .map(|s| s.handle)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_way_to_capture_a_screen_has_the_other() {
+        assert_eq!(other_way(true, 5), ScreenSource::Duplication { handle: 5 });
+        assert_eq!(other_way(false, 5), ScreenSource::Monitor { handle: 5 });
     }
 }

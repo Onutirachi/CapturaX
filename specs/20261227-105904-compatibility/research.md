@@ -117,6 +117,11 @@ card it works too, with the copy through the processor. A screenshot of the reco
 Sunshine tries duplication, then WGC (SUN `display_base.cpp:1036`). Ours goes only from WGC to duplication.
 **Decision**: one try of the other way, whichever came first. Windows' error for the first goes to the log.
 
+**As built (T018)**: from 24H2 on, the full-rate capture and then duplication; before, duplication and then
+GStreamer's Windows Graphics Capture (about 60 a second). Only for a screen that never gave a frame; a window has one
+way. If both fail the screen is missing, and the later tries, one a second, stay on the second way. The choice and the
+hub are tested with simulated sessions; a real start failure, and the way before 24H2, were not seen on a PC.
+
 ## R5. Rate and overload (FR-007, FR-008)
 
 | Encoder | Peak | Buffer |
