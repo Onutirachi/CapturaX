@@ -132,12 +132,12 @@ Never stage `scratch/`.
 **Goal**: devices of the older interface and those that report ranges play (FR-011, FR-012, FR-015).
 **Independent test**: a virtual camera of the older interface and a virtual device with a size range show a picture.
 
-- [ ] T022 [US2] Prove GStreamer's path for the older interface on Windows with "Camera (NVIDIA Broadcast)" and a softcam:
+- [x] T022 [US2] Prove GStreamer's path for the older interface on Windows with "Camera (NVIDIA Broadcast)" and a softcam:
   listed once, picture, recording, live, sound pairing, In use and disconnected states. In the background, with no window,
   through the tests' and examples' tools of `crates/capture`; sound and window wait for T055. The four limits
   of research R7 go to `measurements.md`. If a check fails, stop and take FR-011's decision again with the maintainer
 - [ ] T023 [US2] One entry per device in `crates/capture/src/device.rs`: an older interface's entry is left out when a newer
-  one has the same name and vendor and product numbers; the saved device is found again by name when it moves from one
+  one has the same name and vendor and product numbers; its automatic modes open its current format (`GetFormat`, FR-011); the saved device is found again by name when it moves from one
   interface to the other; its sound pairs by name (`crates/audio/src/pairing.rs`). Tests: same card in both, two equal cards,
   the move with its saved settings
 - [ ] T024 [P] [US2] `modes_from_caps` in `crates/capture/src/mode.rs` expands a size range: research R7's fixed list inside the

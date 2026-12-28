@@ -142,7 +142,7 @@ Scripts: `scratch/t021/hdrrun.py`, `hdrwin.py`, `windowhdr.py`.
 - The preview's window on the HDR screen, off and on: 60 a second, the same colors in the interface.
 - **Not tried**: a real HDR monitor, a live (it takes the same capture), Windows before 24H2.
 
-## Cameras of the older Windows interface (T022, FR-011; open)
+## Cameras of the older Windows interface (T022, FR-011)
 
 GStreamer 1.28.8, no window, with the example `device_record`. In place of a softcam, OBS's virtual camera (32.2.2),
 already installed, fed through its shared memory with known colors at 1280 × 720, 60 a second. Scripts: `scratch/t022/`.

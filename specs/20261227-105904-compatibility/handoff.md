@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T021b are done (phases 2 to 5).
+Implementation approved and started: T001 to T022 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -45,15 +45,16 @@ to or from an HDR screen. Results in `measurements.md`; every finished task in [
   in the UI review (roadmap #17).
 - Taken by the agent in T016, open to correction: a live whose encoder changes at an **Apply** keeps its session's card.
 
+- Maintainer, 2026-12-28 (FR-011): older interface's cameras open at their current size by themselves (T023); no In use and
+  no Disconnected for them, accepted.
+
 ## Open questions
 
-- FR-011, from T022 (all checks run): NVIDIA's camera plays only at its current size and the app opens it at the largest,
-  so it fails. Recommended: for these devices the automatic mode is the filter's current format (`GetFormat`), in T023.
-- FR-011: In use and Disconnected do not show for these devices. Recommended: accept as limits, written in the spec.
+None.
 
 ## Next step
 
-T022's checks are done (`measurements.md`, last section): the maintainer's two decisions above, then T023. Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
+T023. T022 is done (`measurements.md`, last section). Tools: `scratch/t022/feed.py` (feeds OBS's camera), `alias.ps1` (a second entry, removable).
 Checks: `scratch/k-check2.sh <name>` (Windows, whole), `scratch/k-linux.sh <log>` (Linux, committed code only); one
 crate: `--target-dir target/k`; load runs: `scratch/k-load.sh`; real recordings under load: `scratch/t006/run.py`.
 Python: `C:/Users/clandini/AppData/Local/Python/bin/python`.
