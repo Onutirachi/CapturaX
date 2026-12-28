@@ -341,6 +341,21 @@ drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_proper
   sent over D-Bus and not with the mouse; on a bus of its own, the icon registers with a panel started 6 s later and again
   after it restarts.
 
+**As built (T047)**.
+
+- The other programs wait too (source, read 2026-12-28). KeePassXC (`src/gui/MainWindow.cpp`, `updateTrayIcon`, at `e3497815`): "Try to
+  show tray icon after 5 seconds, try 5 times. This can happen if KeePassXC starts before the system tray is available".
+  Nextcloud (`src/gui/main.cpp`, at `39c8fea7`): 1 s, or up to 31 s on Xfce, then its window (not when started in the background), and the icon tried again 10 s
+  later. Ours is told by the bus instead of asking again, so the icon comes at any time and the wait ends at once.
+- The 10 s are ours (**assumed**): no source gives a time that suits every desktop. Too short, the window opens at sign-in and the
+  icon still comes; too long, only a desktop with no panel waits more. Proof: a sign-in timed on each desktop.
+- Only a start with the system waits, with Keep in tray on and its icon made. A window asked for meanwhile (a second start) ends
+  the wait. A panel that comes and goes again within the 10 s also ended it.
+- After the wait the window opens as in a start by hand, Start in fullscreen included, and only then the device opens.
+- Measured on the Linux PC, the app on buses of its own (`scratch/t047-app.sh`, `scratch/t047-shot.sh`): panel at about 4 s, no
+  window; never, the window 10.0 s after the wait began, seen drawn on Plasma; at about 19 s, the window and then the icon; by
+  hand, the window at once. No capture device was on that PC, so the device opening after the wait was not seen in the app.
+
 ## R11. The live (FR-016 to FR-022)
 
 **Page**. hls.js grows its delay by stall and never shrinks it; dash.js holds the normal speed after a stall until

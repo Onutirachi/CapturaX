@@ -110,6 +110,9 @@ impl Logic for Tray {
                 if available {
                     // An icon that could not be made is tried again.
                     outs.extend(self.sync(ctx.settings.general.keep_in_tray));
+                    if self.made {
+                        outs.push(Out::Tell(Note::TrayShown));
+                    }
                 }
                 outs
             }
@@ -146,6 +149,7 @@ impl Logic for Tray {
 
     fn publish(&self, facts: &mut Facts) {
         facts.tray_shown = self.made && self.available;
+        facts.tray_waits = self.made && !self.available;
     }
 }
 
@@ -186,6 +190,12 @@ mod tests {
         facts.tray_shown
     }
 
+    fn waits(tray: &Tray) -> bool {
+        let mut facts = Facts::default();
+        tray.publish(&mut facts);
+        facts.tray_waits
+    }
+
     #[test]
     fn the_icon_shows_at_start_with_keep_in_tray() {
         let mut tray = Tray::new(true);
@@ -208,11 +218,13 @@ mod tests {
             [Out::Do(Command::Create(Activity::Idle))]
         );
         assert!(!shown(&tray));
+        assert!(waits(&tray));
         assert_eq!(
             handle(&mut tray, Event::Available(true), true),
-            [Out::Do(Command::Offer(true))]
+            [Out::Do(Command::Offer(true)), Out::Tell(Note::TrayShown)]
         );
         assert!(shown(&tray));
+        assert!(!waits(&tray));
         assert!(handle(&mut tray, Event::Available(true), true).is_empty());
         // The panel restarts: the same icon comes back.
         assert_eq!(
@@ -222,7 +234,7 @@ mod tests {
         assert!(!shown(&tray));
         assert_eq!(
             handle(&mut tray, Event::Available(true), true),
-            [Out::Do(Command::Offer(true))]
+            [Out::Do(Command::Offer(true)), Out::Tell(Note::TrayShown)]
         );
         assert!(shown(&tray));
     }
@@ -231,6 +243,8 @@ mod tests {
     fn a_panel_that_comes_later_only_offers_the_setting_with_keep_in_tray_off() {
         let mut tray = Tray::new(false);
         assert!(handle(&mut tray, Event::Started, false).is_empty());
+        // A start with the system does not wait for a panel: the window opens at once.
+        assert!(!waits(&tray));
         assert_eq!(
             handle(&mut tray, Event::Available(true), false),
             [Out::Do(Command::Offer(true))]
@@ -243,9 +257,14 @@ mod tests {
         let mut tray = Tray::new(false);
         handle(&mut tray, Event::Started, true);
         handle(&mut tray, Event::CreateFailed, true);
+        assert!(!waits(&tray));
         assert_eq!(
             handle(&mut tray, Event::Available(true), true),
-            [Out::Do(Command::Offer(true)), Out::Do(Command::Create(Activity::Idle))]
+            [
+                Out::Do(Command::Offer(true)),
+                Out::Do(Command::Create(Activity::Idle)),
+                Out::Tell(Note::TrayShown)
+            ]
         );
         assert!(shown(&tray));
     }

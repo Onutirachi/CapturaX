@@ -110,6 +110,9 @@ impl Os {
 pub struct Facts {
     /// The tray icon shows: closing the window hides it there (tray; read by the window).
     pub tray_shown: bool,
+    /// The tray icon is made and waits for the desktop's panel (tray; read by the router for a start
+    /// with the system).
+    pub tray_waits: bool,
     /// Which window key events the hotkeys take (hotkeys; read by the window's key handling).
     pub window_keys: hotkeys::WindowKeys,
     /// The window was destroyed to hide it in the tray (window; read by the router to make it again).
@@ -178,6 +181,10 @@ pub enum Note {
     /// The window was destroyed to hide it (window, research R11): its video thread stops and it
     /// goes; event notices go to the system.
     WindowGone,
+    /// The tray icon came with a panel started later (tray): a start that waits for it ends its wait.
+    TrayShown,
+    /// Started with the system, no panel came in time (window): the window opens instead.
+    TrayMissing,
     /// The app is asked to quit: the window closed with no tray (window), the tray's Quit (tray).
     QuitAsked,
     /// The tray's Record was picked (tray): stops a recording, else opens the Record panel.
@@ -444,6 +451,8 @@ pub enum Shell {
     /// The window is asked to show (another start, the tray, a system notice's button): made again
     /// when it was destroyed to hide it (research R11).
     ShowWindow,
+    /// The window opens as at a start by hand, after a start with the system waited for a panel.
+    StartWindow,
     /// The window was destroyed to hide it (window): its video thread stops, then it goes.
     WindowGone,
     /// The settings are written to disk now (the router openings' list, for the cleanup after a

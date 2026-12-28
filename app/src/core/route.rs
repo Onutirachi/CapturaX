@@ -147,6 +147,8 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Shell(Shell::WindowGone),
             Msg::Power(power::Event::Check),
         ],
+        Note::TrayShown => vec![Msg::Window(window::Event::TrayShown)],
+        Note::TrayMissing => vec![Msg::Shell(Shell::StartWindow)],
         Note::QuitAsked => vec![Msg::Quit],
         Note::TrayRecordPicked => vec![Msg::Recording(recording::Event::Stop(recording::logic::StopFrom::Tray))],
         Note::TrayLivePicked => vec![Msg::Live(live::Event::Stop(live::logic::StopFrom::Tray))],
@@ -561,6 +563,14 @@ mod tests {
             ]
         ));
         assert!(matches!(route(Note::QuitAsked).as_slice(), [Msg::Quit]));
+        assert!(matches!(
+            route(Note::TrayShown).as_slice(),
+            [Msg::Window(window::Event::TrayShown)]
+        ));
+        assert!(matches!(
+            route(Note::TrayMissing).as_slice(),
+            [Msg::Shell(Shell::StartWindow)]
+        ));
         assert!(matches!(
             route(Note::WindowAsked).as_slice(),
             [Msg::Shell(Shell::ShowWindow)]

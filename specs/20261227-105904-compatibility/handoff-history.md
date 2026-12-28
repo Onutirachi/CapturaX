@@ -97,3 +97,6 @@ Finished sessions, moved from [handoff.md](handoff.md).
   looked at off screen. Whole checks: Windows 1794, Linux 1757.
 - T046: `ksni` 0.4 and `tray::watch` in `crates/platform/src/linux/tray.rs`, `Event::Available` in `app/src/features/tray/logic.rs`;
   research R10, "As built (T046)". Whole checks: Windows 1796, Linux 1763.
+- T047: `Event::AwaitTray` and `Event::TrayShown` in `app/src/features/window/logic.rs`, `facts.tray_waits` in
+  `app/src/features/tray/logic.rs`, `start_window` in `app/src/app.rs`; research R10, "As built (T047)". Whole checks: Windows 1799,
+  Linux 1766.

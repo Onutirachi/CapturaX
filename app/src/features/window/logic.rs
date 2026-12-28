@@ -24,6 +24,10 @@ use crate::panels::Panel;
 /// The refresh interval before a monitor's is read.
 pub const DEFAULT_REFRESH: Duration = Duration::from_millis(16);
 
+/// How long a start with the system waits for the desktop's panel before the window opens instead
+/// (compatibility FR-029).
+pub const TRAY_WAIT: Duration = Duration::from_secs(10);
+
 /// What the title bar asks the window to do (FR-006), the close request included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -73,6 +77,26 @@ pub fn own_key(
     }
 }
 
+/// How the app starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    Window,
+    /// Only the tray icon.
+    Hidden,
+    /// Hidden until a panel shows the icon, for a while ([`Event::AwaitTray`]).
+    AwaitTray,
+}
+
+/// Started by the system (`autostart`), only the tray icon, whatever Start in fullscreen says (FR-014b);
+/// a panel that is not there yet is waited for (compatibility FR-029). Without an icon the window opens.
+pub fn start(autostart: bool, tray_shown: bool, tray_waits: bool) -> Start {
+    match (autostart, tray_shown, tray_waits) {
+        (true, _, true) => Start::AwaitTray,
+        (true, true, false) => Start::Hidden,
+        _ => Start::Window,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// The window was made, at start or again out of the tray.
@@ -90,6 +114,11 @@ pub enum Event {
     SheetEscaped(Panel),
     /// The window comes on screen.
     Show(Showing),
+    /// Started with the system, hidden, before the desktop's panel: the window opens if none comes
+    /// in time (compatibility FR-029).
+    AwaitTray,
+    /// The tray icon shows: a start that waited for it stays there.
+    TrayShown,
     Focused(bool),
     Resized,
     Moved,
@@ -216,6 +245,9 @@ pub struct Window {
     awaiting_size: bool,
     /// When to ask the system to leave fullscreen ([`Window::set_fullscreen`]).
     leave_at: Option<Instant>,
+    /// When a start that waits for the desktop's panel opens the window instead
+    /// ([`Event::AwaitTray`]).
+    tray_by: Option<Instant>,
     /// The edge or corner under the pointer, where a press resizes the window.
     edge: Option<Edge>,
     /// When the UI was last handed over and the monitor's refresh interval: animations redraw at
@@ -237,6 +269,7 @@ impl Window {
             placement_changed: false,
             awaiting_size: false,
             leave_at: None,
+            tray_by: None,
             edge: None,
             last_ui: now,
             refresh: DEFAULT_REFRESH,
@@ -318,6 +351,7 @@ impl Window {
 
     fn show(&mut self, showing: Showing, ctx: &Ctx) -> Outs {
         let now = ctx.now;
+        self.tray_by = None;
         let mut outs = Vec::new();
         match showing {
             Showing::Start => outs.push(self.draw(ctx)),
@@ -368,6 +402,16 @@ impl Logic for Window {
             Event::ClosePanels => vec![Out::Do(Command::ClosePanels)],
             Event::SheetEscaped(panel) => vec![Out::Tell(Note::SheetEscaped(panel))],
             Event::Show(showing) => self.show(showing, ctx),
+            Event::AwaitTray => {
+                self.tray_by = Some(now + TRAY_WAIT);
+                Vec::new()
+            }
+            Event::TrayShown => {
+                if self.tray_by.take().is_some() {
+                    log::info!("the panel came: the start stays in the tray");
+                }
+                Vec::new()
+            }
             Event::Focused(focused) => {
                 // Where event notices go (FR-027): the app's balloon while focused.
                 log::info!("window focus {focused}");
@@ -443,11 +487,16 @@ impl Logic for Window {
                 outs
             }
             Event::Tick => {
+                let mut outs = Vec::new();
                 if self.leave_at.is_some_and(|at| now >= at) {
-                    self.apply_fullscreen(false)
-                } else {
-                    Vec::new()
+                    outs.extend(self.apply_fullscreen(false));
                 }
+                if self.tray_by.is_some_and(|at| now >= at) {
+                    self.tray_by = None;
+                    log::info!("no panel in {} s: the window opens", TRAY_WAIT.as_secs());
+                    outs.push(Out::Tell(Note::TrayMissing));
+                }
+                outs
             }
             Event::Exiting => vec![Out::Do(Command::Detach)],
             Event::Drawn { sent, animating } => {
@@ -475,13 +524,11 @@ impl Logic for Window {
         }
     }
 
-    /// The fullscreen leave deadline, and the next refresh while the UI waits for it.
+    /// The fullscreen leave deadline, the wait for the panel, and the next refresh while the UI
+    /// waits for it.
     fn next_wake(&self) -> Option<Instant> {
         let ui = self.ui_waits.then(|| self.last_ui + self.refresh);
-        match (self.leave_at, ui) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [self.leave_at, self.tray_by, ui].into_iter().flatten().min()
     }
 
     fn publish(&self, facts: &mut Facts) {
