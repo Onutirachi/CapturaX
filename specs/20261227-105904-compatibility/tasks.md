@@ -270,7 +270,7 @@ Never stage `scratch/`.
 
 ## Phase 13: Final checks
 
-- [ ] T051a Techniques approved only on earlier notes: every row marked "correct" with [E] or [?] in the code structure's
+- [X] T051a Techniques approved only on earlier notes: every row marked "correct" with [E] or [?] in the code structure's
   [research.md](../20261221-204822-code-structure/research.md) R6 (capture, then audio, then recording, then the rest), and the
   older specs with few sources (screenshot, preview extras). For each: open the other project's code or the system's
   documentation, compare it with **our code**, not with our notes, and check that the answers saved as test data are handled the way

@@ -102,7 +102,10 @@ Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Open questions
 
-None.
+- T051a is done (research R13, [source-comparison.md](source-comparison.md)): 12 faults and 64 differences, none fixed. The maintainer
+  decides where they go. Recommended: in this spec REC-1, AUD-1, AUD-2, LIV-1, LIV-2, SCR-1, SCR-2, CAP-1, and LIV-4 and LIV-5 with
+  the router tasks; in a new spec CAP-2, LIV-3, PLA-1, PLA-2 and the differences worth it; the rare or cosmetic ones only in the file.
+  Evidence with every quote, the checking script and AUD-1's reproduction: `scratch/t051a/`.
 
 ## Next step
 

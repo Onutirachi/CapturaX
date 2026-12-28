@@ -240,7 +240,8 @@ only for a change of matrix: YUY2 and BGRx took 7 and 10 ms on one.
 - **As built (T029)**: matrix and range go together to the recorder on a change of either, and once more when its pipeline
   is built: a change between Start and then found no pipeline and was lost (the range's too, before). Bars at 75 % are
   within 6 of 255 in a file and in a live's stream after the change.
-- **Auto range**: no project found with repeated evidence (FFmpeg's `colordetect` uses the same 0.1 %). Ours:
+- **Auto range**: no project found with repeated evidence; the rule is our own (FFmpeg's `colordetect` has a 0.1 % that
+  means something else: how far a value may pass the limits, R13 CAP-4). Ours:
   0.1 % under 16 in **3 samplings in a row** (1.5 s) makes it Full; a new mode, or a signal that comes back,
   starts again.
 - **As built (T031)**: the first sampling is at the first frame, so Full comes 1 s after it at the earliest. A signal
@@ -423,3 +424,45 @@ internet address are told together: a router told without its address would star
 | libtorrent retries refused openings | only 725, 718 and 501 |
 
 Not opened: the H.264 standard, iPhone's limits, how DeckLink and older Elgato or AVerMedia drivers register.
+
+## R13. Our code against the sources (T051a)
+
+201 techniques in six areas, each with its source and place in [source-comparison.md](source-comparison.md): 12 faults, 64
+differences with no proven reason, 7 not verified, 25 of our own, 40 different for a reason, 53 the same. The faults and most of
+the differences were read a second time on both sides; so were 15 of the "same" and "different-ok", drawn at random, and none
+changed. Nothing was fixed: the maintainer decides where each goes.
+
+| Fault | What is wrong | Proof |
+|---|---|---|
+| REC-1 | NVIDIA's H.264 is Constrained Baseline: no profile is asked for, and `nvh264enc` takes the first by name | **reproduced** (GStreamer 1.28.8, our settings) and **measured**, below |
+| AUD-1 | The preview's sound: input packets of 40 ms or more panic in `Bridge::pull` (`level - start` under zero); of 8192 frames, never start | **reproduced** with our crate, debug and release |
+| LIV-1 | An opening with no lease is forgotten after a crash when its router does not answer yet: the port stays open | read |
+| SCR-1 | GNOME: a shared window's `VideoCrop` is ignored, so it is stretched to the monitor's shape | read; no GNOME here |
+| CAP-1 | Windows: a declared full range is lost when the device declares no matrix | read |
+| AUD-2 | Linux: an app's 5.1 sound has its center only on the left | read |
+| LIV-2 | 192.0.0.0/24 (DS-Lite), 198.18.0.0/15 and 240.0.0.0/4 count as public | read |
+| SCR-2 | Before Windows 11 24H2: GStreamer's own change to WGC is not seen, so no ~60 FPS notice | read |
+| CAP-2 | After No signal, a reopen that fails with another error is not tried again | read |
+| LIV-3 | The page stays loading after a 503 that comes without `restarting` | read |
+| PLA-1 | Windows: `ERROR_NO_DATA` ends the single instance listener, so a second app can open | read; the Windows error alone reproduced |
+| PLA-2 | A settings file only locked is taken as damaged; defaults may be saved over it with no copy | read |
+
+**REC-1 measured**: two game clips reduced to 720p60, about 10 s each, our recording settings, one frame in three compared.
+High is better at every rate, and at 5 Mb/s it equals Constrained Baseline at about 15 % more or higher bitrate (interpolated).
+
+| Clip, target | Constrained Baseline, PSNR / SSIM | High, PSNR / SSIM |
+|---|---|---|
+| gta, 3 Mb/s | 39.68 / 0.9586 | 40.56 / 0.9626 |
+| gta, 5 Mb/s | 42.19 / 0.9750 | 43.05 / 0.9783 |
+| gta, 8 Mb/s | 44.61 / 0.9849 | 45.40 / 0.9870 |
+| ref, 3 Mb/s | 39.50 / 0.9644 | 40.64 / 0.9713 |
+| ref, 5 Mb/s | 42.31 / 0.9795 | 43.35 / 0.9831 |
+| ref, 8 Mb/s | 45.01 / 0.9879 | 45.88 / 0.9896 |
+
+**Our notes that were wrong**: `colordetect`'s 0.1 % (R8, corrected); OBS's NVENC defaults in hardening R14 (it has lookahead, two
+passes and B-frames on, REC-3). The weak profile was already seen on 2026-12-03 and left for a later task that never took it.
+
+**With no outside proof**: the page's delay steps (tuned only in our simulation), the HDR curve, the Auto range rule, the preview
+bridge's and the feeder's constants, the latency estimate's (one card).
+
+**Not covered**: Intel encoders, GNOME, Windows 10 and hybrid laptops on real hardware; WirePlumber's and Firefox's capture code.

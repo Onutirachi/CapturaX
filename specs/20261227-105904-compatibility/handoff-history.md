@@ -83,3 +83,4 @@ Finished sessions, moved from [handoff.md](handoff.md).
   fault came with the direct link. Its test failed before the fix. Whole checks: Windows 1769, Linux 1732.
 - T042: `Keeping` in `app/src/features/live/router.rs`, one step at a time with the caller's clock; research R11, "As built (T042)".
   Access needed no change: it already follows each state told. Simulated routers only. Whole checks: Windows 1768, Linux 1731.
+- T051a: our code against the sources, 201 techniques; research R13 and `source-comparison.md`. Documents only, no code changed.
