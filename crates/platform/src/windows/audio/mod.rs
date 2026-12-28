@@ -17,7 +17,7 @@ mod stream;
 pub(crate) use container::video_link;
 pub(crate) use endpoints::Monitor;
 pub(crate) use endpoints::device_id;
-pub(crate) use loopback::Loopback;
+pub(crate) use loopback::{Loopback, app_sound};
 pub(crate) use stream::Session;
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};

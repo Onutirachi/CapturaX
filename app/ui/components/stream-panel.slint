@@ -105,6 +105,9 @@ export global Stream {
     in-out property <[AudioSheetRow]> input-rows;
     in-out property <[AudioSheetRow]> app-rows;
     in-out property <bool> no-inputs;
+    // False: this system cannot capture System and apps; they show the reason (compatibility
+    // FR-025).
+    in-out property <bool> app-sound: true;
     in-out property <bool> sources-full;
     // The sheet shown over the Audio category; closed when the panel closes and on Escape.
     in-out property <RecordSheet> sheet: RecordSheet.none;
@@ -531,6 +534,7 @@ export component StreamPanel inherits PanelShell {
                 sources: Stream.audio-sources;
                 sources-full: Stream.sources-full;
                 no-inputs: Stream.no-inputs;
+                app-sound: Stream.app-sound;
                 system-toggled(on) => { Stream.system-toggled(on); }
                 system-volume-changed(value) => { Stream.system-volume-changed(value); }
                 choose-apps => { Stream.sheet = RecordSheet.choose; }

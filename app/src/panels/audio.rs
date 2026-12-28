@@ -59,6 +59,17 @@ pub struct AudioRows {
     pub apps: Vec<AppRow>,
     /// 8 sources counting System: both buttons are disabled ("Up to 8 sources").
     pub full: bool,
+    /// Whether this system captures System and apps (`platform::audio::app_sound`); false: they
+    /// show as unavailable with the reason, the saved ones kept (compatibility FR-025).
+    pub app_sound: bool,
+}
+
+impl AudioRows {
+    /// The rows with what the system says of System and apps.
+    pub fn with_app_sound(mut self, app_sound: bool) -> Self {
+        self.app_sound = app_sound;
+        self
+    }
 }
 
 /// An input of the **Add device** sheet.
@@ -158,6 +169,7 @@ pub fn list_rows(inputs: &[InputChoice], known: &[KnownApp], r: &Recording) -> A
             })
             .collect(),
         full: r.sources.len() >= RECORD_SOURCES_LIMIT,
+        app_sound: true,
     }
 }
 

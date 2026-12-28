@@ -643,6 +643,8 @@ pub enum Event {
     KnownApps {
         known: Vec<KnownApp>,
         stale: bool,
+        /// Whether this system captures System and apps (`platform::audio::app_sound`).
+        app_sound: bool,
     },
     /// The app a typed or picked executable names (None: not an executable); `exclude`: Choose
     /// apps leaves it out of System, else Add app adds it.
@@ -1810,7 +1812,11 @@ impl Logic for Recording {
                 let table = self.encoders.table();
                 self.panel.screens(listed.as_ref(), ctx.settings, ctx.facts, &table)
             }
-            Event::KnownApps { known, stale } => self.panel.known_apps(&known, stale, ctx.settings, ctx.facts),
+            Event::KnownApps {
+                known,
+                stale,
+                app_sound,
+            } => self.panel.known_apps(&known, stale, app_sound, ctx.settings, ctx.facts),
             Event::AppResolved { app, exclude } => {
                 let idle = self.machine.is_idle();
                 self.panel
@@ -3903,6 +3909,7 @@ mod tests {
         let known = || Event::KnownApps {
             known: Vec::new(),
             stale: false,
+            app_sound: true,
         };
         let outs = on_panel(&mut recording, known(), &mut settings);
         assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if rows.system));
@@ -3910,8 +3917,17 @@ mod tests {
         let stale = Event::KnownApps {
             known: Vec::new(),
             stale: true,
+            app_sound: true,
         };
         assert_eq!(on_panel(&mut recording, stale, &mut settings).len(), 1);
+        // System and apps became unavailable: the rows say so, System still on as saved.
+        let refused = Event::KnownApps {
+            known: Vec::new(),
+            stale: false,
+            app_sound: false,
+        };
+        let outs = on_panel(&mut recording, refused, &mut settings);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if !rows.app_sound && rows.system));
         // A reset shows every part again even if unchanged.
         assert!(on_panel(&mut recording, Event::MenusReset, &mut settings).is_empty());
         assert_eq!(

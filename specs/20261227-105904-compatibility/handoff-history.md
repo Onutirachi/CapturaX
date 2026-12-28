@@ -59,3 +59,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
   Linux too. Research R9, "As built (T033)". Tests only, no surround device tried. Whole checks: Windows 1747, Linux 1712.
 - T034: `Matrix` in `crates/audio/src/layout.rs`, in place of `ChannelMap`; research R9, "As built (T034)". Tests only, no
   surround device tried. Whole checks: Windows 1753, Linux 1718.
+- T035: `app_sound` in `crates/platform/src/windows/audio/loopback.rs`, `AudioRows::app_sound`; research R9, "As built (T035)".
+  Looked at off screen, both panels, wide and compact, in English; no old Windows tried. Whole checks: Windows 1755, Linux 1718.

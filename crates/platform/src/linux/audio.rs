@@ -54,6 +54,11 @@ pub(crate) fn video_link(video_id: &str) -> Option<String> {
     (!bus_path.is_empty()).then(|| usb_key(bus_path).to_owned())
 }
 
+/// Every Linux with PipeWire captures the apps' sound.
+pub(crate) fn app_sound() -> bool {
+    true
+}
+
 /// A System or app capture (recording T050, research R11): the `pipewire` thread's own sink with
 /// the apps' ports linked to it, recorded as one stream. An app's capture is one part (the sink
 /// sums its nodes), as the recorder takes an app in parts on every system.

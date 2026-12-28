@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T034 are done.
+Implementation approved and started: T001 to T035 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T034 are done.
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,8 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T034: `Matrix` in `crates/audio/src/layout.rs`, by position, in place of `ChannelMap`, in the preview, the event sounds and the
-recordings and lives (research R9, "As built (T034)"). Every finished task in
+T035: `platform::audio::app_sound()`; on a Windows without per-app sound, System and apps are disabled in both panels with
+the reason, and a recording or live goes on with the others (research R9, "As built (T035)"). Every finished task in
 [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -73,6 +73,8 @@ recordings and lives (research R9, "As built (T034)"). Every finished task in
 - Taken by the agent in T033, open to correction: without positions, 3 and 5 channels are taken as having no low-frequency one.
 - Taken by the agent in T034, open to correction: a channel with no known place is left out when the layouts differ; mono in a
   surround output plays in the front pair only (it played in every speaker).
+- Taken by the agent in T035, open to correction: a saved System or app that is unavailable keeps its track, silent, and its
+  switch as saved; the volume and **Choose apps** leave the row, for the reason to fit.
 
 ## Open questions
 
@@ -80,8 +82,7 @@ None.
 
 ## Next step
 
-T035: `app_sound()` in `crates/platform/src/windows/audio/loopback.rs`, and System and apps disabled with the reason. T036 may go
-beside it.
+T036: `NoSound(bool)` on Linux, "Audio unavailable" / "PipeWire required" in the toolbar and panels (on the Linux PC, over SSH).
 Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
 screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
 Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.

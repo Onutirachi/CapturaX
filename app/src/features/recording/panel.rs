@@ -26,7 +26,11 @@ pub fn list_audio(r: &settings::Recording, shared: &mut Shared<'_>) -> Event {
     let scale = shared.ui.app.window().scale_factor();
     let known = shared.apps.known(Panel::Record, r, scale);
     let stale = shared.apps.take_stale(Panel::Record);
-    Event::KnownApps { known, stale }
+    Event::KnownApps {
+        known,
+        stale,
+        app_sound: platform::audio::app_sound(),
+    }
 }
 
 /// The Audio category's rows and sheets (FR-016, FR-017).
@@ -38,6 +42,7 @@ pub fn show_audio(rows: &AudioRows, shared: &Shared<'_>) {
     record.set_excluded(rows.excluded.as_str().into());
     record.set_sources_full(rows.full);
     record.set_no_inputs(rows.inputs.is_empty());
+    record.set_app_sound(rows.app_sound);
     crate::ui::sync_rows(
         &record.get_audio_sources(),
         rows.sources

@@ -112,6 +112,9 @@ export global Record {
     in-out property <[AudioSheetRow]> input-rows;
     in-out property <[AudioSheetRow]> app-rows;
     in-out property <bool> no-inputs;
+    // False: this system cannot capture System and apps; they show the reason (compatibility
+    // FR-025).
+    in-out property <bool> app-sound: true;
     in-out property <bool> sources-full;
     // The sheet shown over the Audio category; Rust closes it when the panel closes and on Escape.
     in-out property <RecordSheet> sheet: RecordSheet.none;
@@ -451,6 +454,7 @@ export component RecordPanel inherits PanelShell {
                 sources: Record.audio-sources;
                 sources-full: Record.sources-full;
                 no-inputs: Record.no-inputs;
+                app-sound: Record.app-sound;
                 system-toggled(on) => { Record.system-toggled(on); }
                 system-volume-changed(value) => { Record.system-volume-changed(value); }
                 choose-apps => { Record.sheet = RecordSheet.choose; }

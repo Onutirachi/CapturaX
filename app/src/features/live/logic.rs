@@ -299,6 +299,8 @@ pub enum Event {
     KnownApps {
         known: Vec<KnownApp>,
         stale: bool,
+        /// Whether this system captures System and apps (`platform::audio::app_sound`).
+        app_sound: bool,
     },
     /// A typed or picked executable named (None: not an executable), to exclude or to add.
     AppResolved {
@@ -1454,7 +1456,11 @@ impl Live {
             Event::CloseSheet => vec![Out::Do(Command::CloseSheet)],
             Event::SourceAsked => self.panel.source_asked(&mut ctx.settings.clone()),
             Event::Screens(listed) => self.panel.screens(listed.as_ref(), ctx.settings, ctx.facts),
-            Event::KnownApps { known, stale } => self.panel.known_apps(&known, stale, ctx.settings, ctx.facts),
+            Event::KnownApps {
+                known,
+                stale,
+                app_sound,
+            } => self.panel.known_apps(&known, stale, app_sound, ctx.settings, ctx.facts),
             // A choice: the pending changes follow (FR-006).
             Event::Device(_)
             | Event::Audio(_)
@@ -3851,6 +3857,7 @@ mod tests {
         let known = || Event::KnownApps {
             known: Vec::new(),
             stale: false,
+            app_sound: true,
         };
         assert!(matches!(
             on_panel(&mut live, known(), &mut settings).as_slice(),
@@ -3860,8 +3867,17 @@ mod tests {
         let stale = Event::KnownApps {
             known: Vec::new(),
             stale: true,
+            app_sound: true,
         };
         assert_eq!(on_panel(&mut live, stale, &mut settings).len(), 1);
+        // System and apps became unavailable: the rows say so.
+        let refused = Event::KnownApps {
+            known: Vec::new(),
+            stale: false,
+            app_sound: false,
+        };
+        let outs = on_panel(&mut live, refused, &mut settings);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if !rows.app_sound));
         // After a reset every part shows again.
         assert!(on_panel(&mut live, Event::MenusReset, &mut settings).is_empty());
         assert_eq!(

@@ -24,9 +24,11 @@ socket2.workspace = true
 # The PC's addresses and default route for the live's links, and its uptime (spec
 # 20261210-141616-direct-link, research R13, R16)
 windows-sys = { workspace = true, features = [
+    "Wdk_System_SystemServices",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
+    "Win32_System_SystemInformation",
     "Win32_System_WindowsProgramming",
 ] }
 # Screens and windows through Windows Graphics Capture, the display paths, and the process tree

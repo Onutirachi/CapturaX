@@ -280,6 +280,10 @@ Mono in a surround output now plays in the front pair only, not in every speaker
 
 **Old Windows** (FR-025): Microsoft documents build 20348; OBS uses 19041 because it works there. **Decision**:
 19041, read with `RtlGetVersion`, and an activation refused as not supported counts the same.
+**As built (T035)**: "not supported" is `E_NOTIMPL` or `ERROR_NOT_SUPPORTED`; any other error is a failure, tried again as before.
+A build under 19041 opens no capture; after a refusal the next capture still tries, and one that opens makes it available
+again. A saved System or app keeps its track, silent, so the track numbers stay those the panel shows. In the list the
+reason takes the room of the volume and of **Choose apps**; a saved app can still be moved and removed.
 
 **PipeWire without sound** (FR-026): Ubuntu 22.04 uses it only for screen sharing (its own test plan). The sign is
 no output and no input listed after the first full list. `org.pulseaudio.Server` tells nothing: PipeWire claims

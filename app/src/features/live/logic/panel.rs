@@ -147,13 +147,21 @@ impl Panel {
         vec![Out::Do(Command::ShowDevices(rows))]
     }
 
-    /// The executor listed the known apps of the live's list (`stale`: an icon changed): its rows,
+    /// The executor listed the known apps of the live's list (`stale`: an icon changed; `app_sound`:
+    /// this system captures System and apps): its rows,
     /// shown when they changed.
-    pub fn known_apps(&mut self, known: &[KnownApp], stale: bool, settings: &Settings, facts: &Facts) -> Outs {
+    pub fn known_apps(
+        &mut self,
+        known: &[KnownApp],
+        stale: bool,
+        app_sound: bool,
+        settings: &Settings,
+        facts: &Facts,
+    ) -> Outs {
         if stale {
             self.audio = None;
         }
-        let rows = audio_rows(&inputs(facts), known, settings, self.window_audio.as_ref());
+        let rows = audio_rows(&inputs(facts), known, settings, self.window_audio.as_ref()).with_app_sound(app_sound);
         if self.audio.as_ref() == Some(&rows) {
             return Vec::new();
         }

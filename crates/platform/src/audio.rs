@@ -353,6 +353,13 @@ impl Drop for Session {
 /// R10); Linux one stream from the app's own sink (R11). An app's capture always does.
 pub const SYSTEM_IN_PARTS: bool = cfg!(windows);
 
+/// Whether [`CaptureTarget::System`] and [`CaptureTarget::App`] can be captured here
+/// (compatibility FR-025): false on a Windows without process loopback, always true on Linux.
+/// Read again when shown: a refused capture can change it.
+pub fn app_sound() -> bool {
+    os::audio::app_sound()
+}
+
 /// What a capture records (recording contracts/platform.md "Audio capture").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureTarget {

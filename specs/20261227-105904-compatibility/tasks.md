@@ -195,7 +195,7 @@ Never stage `scratch/`.
 **Goal**: missing sound says why (FR-025, FR-026).
 **Independent test**: an old build number and a PipeWire with no sound, both simulated, show the state and its reason.
 
-- [ ] T035 [P] [US5] `app_sound()` in `crates/platform/src/windows/audio/loopback.rs`: false under build 19041 (`RtlGetVersion`) or after
+- [X] T035 [P] [US5] `app_sound()` in `crates/platform/src/windows/audio/loopback.rs`: false under build 19041 (`RtlGetVersion`) or after
   an activation refused as not supported; true on Linux. System and apps disabled with the reason in
   `app/src/panels/audio.rs` and `app/ui/components/audio-list.slint`; a recording or live with a saved one goes on with the others
 - [ ] T036 [P] [US5] `NoSound(bool)` in `crates/platform/src/audio.rs` and `crates/platform/src/linux/pipewire.rs`: connected, first full
