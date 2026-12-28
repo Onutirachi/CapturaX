@@ -674,7 +674,7 @@ fn encode_key_frame(
 }
 
 /// Variable bitrate with `bitrate_kbps` as the target and a 1.5× maximum, a key frame every `fps`
-/// frames (1 s), no B-frames, and each encoder's quality preset (research R4 "Common settings").
+/// frames (1 s), no B-frames, and each encoder's preset (research R4 "Common settings").
 /// NVENC also spends its bits where the eye sees them: spatial and temporal adaptive
 /// quantization, as OBS's default tuning (hardening FR-016, research R14; at 2160p60 still far
 /// above real time, the size within 4% of the target).
@@ -831,7 +831,9 @@ fn configure_with_gop(encoder: &gst::Element, bitrate_kbps: u32, maximum: u32, g
         if family == Some(Family::Nv) {
             set_option(encoder, "preset", "p5");
         } else if family == Some(Family::Amf) {
-            set_option(encoder, "preset", "quality");
+            // `quality` takes twice as long for the same picture, and the iGPU then loses frames at
+            // 1080p60 when it slows down (compatibility research R3).
+            set_option(encoder, "preset", "balanced");
         }
     }
 }
