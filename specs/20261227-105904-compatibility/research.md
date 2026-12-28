@@ -367,6 +367,13 @@ Safari was not tried.
 standard allows any split. Chrome holds 150 MB of video, 15 to 80 on small phones; what is kept behind goes from
 10 s to 3 s.
 
+**As built (T039)**. `takeJoined` and `freeBefore` in `viewer/src/append.ts`. A removal goes on to the next key frame, by the
+standard; the live has one each second, so what is removed up to 1 s behind ends at the playhead at most. With nothing that
+old, the live is loaded again at once: the same data would be refused again. Tried in Chrome and Firefox, no window, with a
+refusal made by the test page, not a memory really full (`scratch/k39n/run.sh`): one refusal, the same data goes in next and
+playback does not stop (the earlier code loaded again, stopped for 0.5 to 0.8 s at least); two in a row or another error, one new load. 0.7 s
+of late data went in one append of 27 KB. Safari was not tried.
+
 **Router** ([contracts/router.md](contracts/router.md)):
 
 - Several: Tailscale prefers the default gateway without discarding others; miniupnpc then asks for connected

@@ -60,9 +60,9 @@ test("outside the buffer it jumps to the last range's edge", () => {
   assert.equal(steer(fresh, sample({ current: 9, buffered: [[6, 6.1]] })).action.seek, 6);
 });
 
-test("more than 10 s behind is removed", () => {
-  assert.equal(steer(fresh, sample({ current: 15, buffered: [[0, 15.3]] })).action.removeBefore, 5);
-  assert.equal(steer(fresh, sample({ current: 9, buffered: [[0, 9.3]] })).action.removeBefore, null);
+test("more than 3 s behind is removed", () => {
+  assert.equal(steer(fresh, sample({ current: 15, buffered: [[0, 15.3]] })).action.removeBefore, 12);
+  assert.equal(steer(fresh, sample({ current: 3, buffered: [[0, 3.3]] })).action.removeBefore, null);
 });
 
 test("a fast rate that advances at 1x turns on the near jump", () => {

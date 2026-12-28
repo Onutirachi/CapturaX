@@ -5,6 +5,7 @@
 // SC-004). Else the page says the browser cannot play the live. A read with no byte for 3 s, or
 // one that ends, is fetched again.
 
+import { freeBefore, takeJoined } from "./append.js";
 import { PERIOD_MS, dropped, fresh, isStall, reloaded, resumed, stalled, steer, type Edge } from "./edge.js";
 
 /** What the player tells the page (screens.ts's inputs). */
@@ -257,6 +258,8 @@ export class Player {
     let lastByte = performance.now();
     let started = false;
     let removing: number | null = null;
+    // What a full buffer refused, to append again once freed.
+    let refused: Uint8Array<ArrayBuffer> | null = null;
 
     const pump = (): void => {
       if (buffer === null || buffer.updating || abort.signal.aborted) {
@@ -272,14 +275,31 @@ export class Player {
           // Nothing removable now; appends go on.
         }
       }
-      const next = queue.shift();
-      if (next === undefined) {
+      const next = refused ?? takeJoined(queue);
+      if (next === null) {
         return;
       }
       try {
         buffer.appendBuffer(next);
-      } catch {
-        // A full buffer or a closed source: read again from the next key chunk.
+        refused = null;
+      } catch (error) {
+        try {
+          const cut = freeBefore({
+            error,
+            again: refused !== null,
+            current: this.video.currentTime,
+            start: buffer.buffered.length > 0 ? buffer.buffered.start(0) : null,
+          });
+          if (cut !== null) {
+            refused = next;
+            // Its `updateend` pumps again.
+            buffer.remove(0, cut);
+            return;
+          }
+        } catch {
+          // The source is closed.
+        }
+        // Read again from the next key chunk.
         this.retry(abort);
         return;
       }

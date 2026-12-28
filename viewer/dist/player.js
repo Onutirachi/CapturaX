@@ -4,6 +4,7 @@
 // browser's own HLS on `/hls/live.m3u8`; `?hls` in the page's address forces it (quickstart
 // SC-004). Else the page says the browser cannot play the live. A read with no byte for 3 s, or
 // one that ends, is fetched again.
+import { freeBefore, takeJoined } from "./append.js";
 import { PERIOD_MS, dropped, fresh, isStall, reloaded, resumed, stalled, steer } from "./edge.js";
 /** No byte for this long restarts the read. */
 const STALL_MS = 3000;
@@ -220,6 +221,8 @@ export class Player {
         let lastByte = performance.now();
         let started = false;
         let removing = null;
+        // What a full buffer refused, to append again once freed.
+        let refused = null;
         const pump = () => {
             if (buffer === null || buffer.updating || abort.signal.aborted) {
                 return;
@@ -235,15 +238,33 @@ export class Player {
                     // Nothing removable now; appends go on.
                 }
             }
-            const next = queue.shift();
-            if (next === undefined) {
+            const next = refused ?? takeJoined(queue);
+            if (next === null) {
                 return;
             }
             try {
                 buffer.appendBuffer(next);
+                refused = null;
             }
-            catch {
-                // A full buffer or a closed source: read again from the next key chunk.
+            catch (error) {
+                try {
+                    const cut = freeBefore({
+                        error,
+                        again: refused !== null,
+                        current: this.video.currentTime,
+                        start: buffer.buffered.length > 0 ? buffer.buffered.start(0) : null,
+                    });
+                    if (cut !== null) {
+                        refused = next;
+                        // Its `updateend` pumps again.
+                        buffer.remove(0, cut);
+                        return;
+                    }
+                }
+                catch {
+                    // The source is closed.
+                }
+                // Read again from the next key chunk.
                 this.retry(abort);
                 return;
             }

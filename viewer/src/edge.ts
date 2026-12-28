@@ -2,7 +2,7 @@
 // contracts/viewer-delay.md, FR-016): pure. Every 200 ms the player asks what to do with the
 // playhead: keep the target's buffer ahead of it, play at 1.08 while more than 0.15 s above the
 // target is ahead, jump to the edge from 0.7 s above it, when the playhead is outside the buffer or at
-// the end of a piece with a later one after it (a slow viewer's skip), and drop what is more than 10 s
+// the end of a piece with a later one after it (a slow viewer's skip), and drop what is more than 3 s
 // behind. The target is 0.3 s; each stall the player tells raises it, up to 1.5 s, and the page plays
 // at 0.92 until that much is buffered. A raised target goes up another step when little is left ahead,
 // before a stall. Each 30 s without a stall, and with data enough ahead for it, lower it a step. A stall
@@ -52,7 +52,7 @@ export const NUDGE_LOOKS = 3;
     (`highBufferWatchdogPeriod`). */
 export const STUCK_LOOKS = 10;
 /** What is kept behind the playhead, in s. */
-export const KEEP_BEHIND = 10;
+export const KEEP_BEHIND = 3;
 /** Ticks at another rate than 1 whose advance stayed at 1x before the rate counts as ineffective. */
 export const SLOW_TICKS = 5;
 /** An advance under this, at the fast rate, counts as 1x. */

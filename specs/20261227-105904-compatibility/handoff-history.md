@@ -71,3 +71,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T038: `isStall` and `dropped` in `viewer/src/edge.ts`, told by `viewer/src/player.ts`; the page frozen by a slow viewer's skip
   fixed; research R11, "As built (T038)". Tried in Chrome and Firefox with no window, against a test server, not a real live.
   Viewer 95; `capturax-live` run on Windows, no other crate changed.
+- T039: `viewer/src/append.ts`, used by `viewer/src/player.ts`; 3 s kept behind; research R11, "As built (T039)". Tried in
+  Chrome and Firefox with a refusal made by the test page. Viewer 104; `capturax-live` run on Windows, no other crate changed.

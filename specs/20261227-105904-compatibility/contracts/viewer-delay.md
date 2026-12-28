@@ -1,6 +1,6 @@
 # Contract: Playback Delay of the Viewer Page
 
-Pure, in `viewer/src/edge.ts` (FR-016, FR-017). Times in seconds.
+Pure, in `viewer/src/edge.ts` (FR-016) and `viewer/src/append.ts` (FR-017). Times in seconds.
 
 ## Delay
 
@@ -37,7 +37,7 @@ Pure, in `viewer/src/edge.ts` (FR-016, FR-017). Times in seconds.
 1. When the player is free, everything queued goes in one append, up to 1 MB; one larger piece goes alone.
 2. `QuotaExceededError`, told by its name: remove what is more than 1 s behind the playhead, wait for its end,
    append the same data again.
-3. A second refusal in a row, or any other error: load again, as today.
+3. A second refusal in a row, nothing more than 1 s behind to remove, or any other error: load again, as today.
 4. What is kept behind is 3 s.
 
 ## Rules to test
