@@ -10,7 +10,7 @@ stays pure (`app/tests/feature_boundary.rs`).
 | `record` | statistics | frames pushed and lost at the encoder |
 | `record` | `set_input_color(matrix, range)` | from the next frame on; the encoder is not restarted |
 | `capture` | `open_fed` | what prepares the capture, on the session's worker, gives the Direct3D 11 context the pipeline gets before it plays |
-| `capture` | session color choice | range and standard; frames carry the result |
+| `capture` | `ColorChoice`, `Session::set_color` | range and standard; frames carry the result, `SessionEvent::Matrix` tells a change |
 | `capture` | `modes_from_caps` | expands size ranges |
 | `platform` | GPU capture | takes a card (LUID) or none for the default; gives its context; HDR handled inside, always 8-bit pictures out |
 | `platform` | `cards()` | Windows: LUID, maker, name, for the log and the choice |

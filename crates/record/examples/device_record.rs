@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use capturax_record::bitrate::{auto_bitrate_kbps, live_auto_kbps};
 use capturax_record::encoders::{Codec, Encoder, Vendor};
 use capturax_record::pipeline::{InputMemory, Output, Plan, RECORDING_AUDIO_KBPS, RecordEvent, Recorder, Tracks};
-use capture::{Access, ErrorContext, ModeChoice, Monitor, MonitorEvent, RangeChoice, Session, SessionEvent};
+use capture::{Access, ColorChoice, ErrorContext, ModeChoice, Monitor, MonitorEvent, Session, SessionEvent};
 
 struct Stderr;
 
@@ -102,7 +102,7 @@ fn main() {
     let session = Session::open(
         device,
         &mode,
-        RangeChoice::Auto,
+        ColorChoice::default(),
         1,
         context,
         {

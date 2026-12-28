@@ -157,7 +157,7 @@ Never stage `scratch/`.
   for the next recording or live, and FR-013 is updated before T029
 - [x] T027 [US2] `color_standard` per device in `crates/settings/src/model.rs`: values `auto`, `bt601`, `bt709`; default `auto`; "an
   unknown value reads as it"; a file without it is valid
-- [ ] T028 [US2] The session's color choice carries range and standard (`crates/capture/src/session.rs`); the standard replaces
+- [x] T028 [US2] The session's color choice carries range and standard (`crates/capture/src/session.rs`); the standard replaces
   the declared matrix in `matrix_for` (`crates/capture/src/frame.rs`), before any consumer reads it. Color bar tests with each
   standard through the preview and a still
 - [ ] T029 [US2] `set_input_color(matrix, range)` in `crates/record/src/pipeline.rs`, sent by

@@ -4,13 +4,13 @@
 
 ## State
 
-Implementation approved and started: T001 to T027 are done.
+Implementation approved and started: T001 to T028 are done.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
 `cargo test --workspace`: Windows 1659 passed, 11 ignored; Linux 1635 passed, 10 ignored; viewer 72; none failed. The
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
-After T027: Windows 1726, Linux 1691.
+After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -21,8 +21,10 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T027: `DeviceChoices::color_standard` (`settings::ColorStandard`: `Auto`, `Bt601`, `Bt709`) is read and saved in
-`crates/settings/src/model.rs`; nothing in the app uses it yet. Every finished task in [handoff-history.md](handoff-history.md).
+T028: `capture::ColorChoice { range, standard }` opens a session (`Session::open`) and changes it (`Session::set_color`, in place
+of `set_range`); `SessionEvent::Matrix` tells the matrix changed. In the app the source hub, the preview's `playing` and
+the stats follow that event, but the hub still takes a `RangeChoice` only: `range_only` in `app/src/services/sources.rs`
+gives the sessions **Auto** as the standard. The saved `color_standard` (T027) is not read by the app yet. Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -66,9 +68,10 @@ None.
 
 ## Next step
 
-T028 (the session's color choice carries range and standard; the standard replaces the declared matrix in `matrix_for`),
-then T029. In T029 the recorder's half is done (`Recorder::set_input_color`, T026): what is left is
-the app calling `set_input_color` in place of `set_input_range` (`app/src/features/{recording,live}/io.rs`), and its tests.
+T029. The recorder's half is done (`Recorder::set_input_color`, T026): what is left is the app calling `set_input_color` in
+place of `set_input_range` (`app/src/features/{recording,live}/io.rs`), on `SessionEvent::Matrix` too, which
+`app/src/features/device_source/logic.rs` ignores today (`Change` has only `Range`), and its tests.
+Then T030, which also makes the hub carry `ColorChoice` in place of `RangeChoice` and removes `range_only`.
 Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
 the build; not again in 13 runs. One of the two had not been changed. Cause not known.
 The preview's latency with the 4 threads (SC-003) is not measured yet: quickstart §2, with the final checks.

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use capture::{Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
+use capture::{ColorChoice, Device, Matrix, Mode, PixelFormat, Range, RangeChoice, SessionEvent};
 
 /// Who holds a device's session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -354,6 +354,11 @@ impl<B: Backend> Hub<B> {
             SessionEvent::Playing { format, matrix } => entry.seen.playing = Some((*format, *matrix)),
             SessionEvent::FirstFrame => entry.seen.first_frame = true,
             SessionEvent::Range(range) => entry.seen.range = Some(*range),
+            SessionEvent::Matrix(matrix) => {
+                if let Some((_, playing)) = &mut entry.seen.playing {
+                    *playing = *matrix;
+                }
+            }
             SessionEvent::Error(failure) => {
                 entry.lost = true;
                 entry.signal = failure.error == capture::DeviceError::NoSignal;
@@ -457,6 +462,15 @@ pub struct Sessions {
     pub on_event: Arc<dyn Fn(u64, SessionEvent) + Send + Sync>,
 }
 
+/// The color choice of a device with no standard chosen: the setting reaches the sessions with
+/// its control (compatibility T030).
+fn range_only(range: RangeChoice) -> ColorChoice {
+    ColorChoice {
+        range,
+        ..ColorChoice::default()
+    }
+}
+
 impl Backend for Sessions {
     type Session = capture::Session;
     type Tap = capture::Tap;
@@ -468,7 +482,7 @@ impl Backend for Sessions {
         capture::Session::open(
             device,
             mode,
-            range,
+            range_only(range),
             number,
             (self.context)(),
             move |frame| on_frame(frame),
@@ -485,7 +499,7 @@ impl Backend for Sessions {
     }
 
     fn set_range(&mut self, session: &capture::Session, range: RangeChoice) {
-        session.set_range(range);
+        session.set_color(range_only(range));
     }
 
     fn tap(&mut self, session: &capture::Session, depth: u32, on_buffer: OnBuffer) -> capture::Tap {
@@ -711,6 +725,24 @@ mod tests {
         hub.event(number, &playing);
         hub.event(number, &SessionEvent::Range(Range::Limited));
         assert_eq!(hub.playing("card").unwrap().2, Range::Limited);
+    }
+
+    #[test]
+    fn a_changed_matrix_is_what_a_joining_consumer_sees() {
+        let (mut hub, _log) = hub();
+        let number = hub.acquire(&card(), &mode(), RangeChoice::Auto, Preview).number();
+        hub.event(
+            number,
+            &SessionEvent::Playing {
+                format: PixelFormat::Nv12,
+                matrix: Matrix::Bt709,
+            },
+        );
+        hub.event(number, &SessionEvent::Matrix(Matrix::Bt601));
+        let Acquired::Joined { seen, .. } = hub.acquire(&card(), &mode(), RangeChoice::Auto, Recording) else {
+            panic!("the open session is joined");
+        };
+        assert_eq!(seen.playing, Some((PixelFormat::Nv12, Matrix::Bt601)));
     }
 
     #[test]

@@ -233,6 +233,10 @@ only for a change of matrix: YUY2 and BGRx took 7 and 10 ms on one.
   in both directions and both ranges, the picture changes at the very next frame into what a recording made in that
   matrix holds, no frame is lost, and the encoder gets no new caps. x264 alone starts the new color with a key frame,
   its scene detection by all signs, as its caps do not change.
+- **As built (T028)**: the choice reaches the session as `ColorChoice { range, standard }`; `SessionEvent::Matrix` tells a
+  change after `Playing`. A card that sends RGB has no standard: our own conversion to NV12 writes the matrix, so the
+  choice is ignored there. The same holds for a JPEG decoded in 4:4:4, which `videoconvert` turns into BGRx; no such
+  device is known here. Bars at 75 % stay within 3 of 255 with the right standard, in both ranges.
 - **Auto range**: no project found with repeated evidence (FFmpeg's `colordetect` uses the same 0.1 %). Ours:
   0.1 % under 16 in **3 samplings in a row** (1.5 s) makes it Full; a new mode, or a signal that comes back,
   starts again.

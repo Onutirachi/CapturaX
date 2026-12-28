@@ -1300,6 +1300,11 @@ impl Machine {
                 out.push(Command::ShowRange);
             }
             SessionEvent::Playing { format, matrix } => open.playing = Some((format, matrix)),
+            SessionEvent::Matrix(matrix) => {
+                if let Some((_, playing)) = &mut open.playing {
+                    *playing = matrix;
+                }
+            }
         }
     }
 }

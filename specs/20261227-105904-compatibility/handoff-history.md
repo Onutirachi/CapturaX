@@ -47,3 +47,4 @@ Finished sessions, moved from [handoff.md](handoff.md).
   test in real time (86 of 90 frames, PC loaded); on simulated time since then, and its whole suite passed.
 - T026: the gate passed, FR-013 stays as written; research R8. `Recorder::set_input_color` made for it.
 - T027: `color_standard` in `crates/settings/src/model.rs`. Whole checks: Windows 1726, Linux 1691.
+- T028: `ColorChoice` and `Session::set_color`; research R8, "As built". Whole checks: Windows 1729, Linux 1694.

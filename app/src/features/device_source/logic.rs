@@ -354,7 +354,7 @@ impl DeviceSource {
                     }
                 }
                 SessionEvent::Error(failure) => self.failed(device, failure, preview.is_some(), now),
-                SessionEvent::Playing { .. } | SessionEvent::Range(_) => {}
+                SessionEvent::Playing { .. } | SessionEvent::Range(_) | SessionEvent::Matrix(_) => {}
             }
             for consumer in CONSUMERS {
                 if let Some(change) = self.session_change(consumer, device, &event, playing, recording) {

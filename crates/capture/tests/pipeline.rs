@@ -6,7 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use capturax_capture::{DeviceError, Frame, PixelFormat, Range, RangeChoice, Session, SessionEvent};
+use capturax_capture::mode::Format;
+use capturax_capture::{
+    ColorChoice, DeviceError, Frame, Matrix, Mode, PixelFormat, Range, RangeChoice, Session, SessionEvent,
+    StandardChoice, conversion, still,
+};
 
 /// What the callbacks saw, in order.
 enum Seen {
@@ -90,7 +94,7 @@ fn nv12_frames_and_events_in_order() {
 }
 
 #[test]
-fn set_range_applies_to_the_next_frames_without_a_restart() {
+fn a_range_applies_to_the_next_frames_without_a_restart() {
     if !gstreamer_available() {
         return;
     }
@@ -103,7 +107,10 @@ fn set_range_applies_to_the_next_frames_without_a_restart() {
     };
     // The test video declares no range: Auto uses Limited (the ball's black is not below 16).
     assert_eq!(next_frame().range, Range::Limited);
-    session.set_range(RangeChoice::Full);
+    session.set_color(ColorChoice {
+        range: RangeChoice::Full,
+        ..ColorChoice::default()
+    });
     // A frame already copied may still carry the old range; the ones after carry the new one.
     let mut events = Vec::new();
     let mut full = false;
@@ -116,7 +123,7 @@ fn set_range_applies_to_the_next_frames_without_a_restart() {
         };
         full = frame.range == Range::Full;
     }
-    assert!(full, "frames after set_range(Full) are Full");
+    assert!(full, "frames after Full are Full");
     assert!(events.contains(&SessionEvent::Range(Range::Full)), "events: {events:?}");
     assert!(
         !events.iter().any(|e| matches!(e, SessionEvent::Playing { .. })),
@@ -339,4 +346,213 @@ fn frames_that_stop_are_no_signal_after_three_seconds() {
     assert!(waited < Duration::from_secs(5), "after {waited:?}");
     assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "one error only");
     session.close();
+}
+
+/// Color bars at 75 %, as RGB.
+const BARS: [[u8; 3]; 8] = [
+    [191, 191, 191],
+    [191, 191, 0],
+    [0, 191, 191],
+    [0, 191, 0],
+    [191, 0, 191],
+    [191, 0, 0],
+    [0, 0, 191],
+    [16, 16, 16],
+];
+const BAR: usize = 160;
+const BARS_SIZE: (usize, usize) = (BAR * BARS.len(), 720);
+
+/// `rgb` in `matrix` and `range`, by the standards' own formulas.
+fn yuv([r, g, b]: [u8; 3], matrix: Matrix, range: Range) -> [u8; 3] {
+    let (kr, kb) = match matrix {
+        Matrix::Bt601 => (0.299, 0.114),
+        Matrix::Bt709 => (0.2126, 0.0722),
+    };
+    let [r, g, b] = [r, g, b].map(|v| f64::from(v) / 255.0);
+    let y = kr * r + (1.0 - kr - kb) * g + kb * b;
+    let (u, v) = ((b - y) / (2.0 * (1.0 - kb)), (r - y) / (2.0 * (1.0 - kr)));
+    let (floor, luma, chroma) = match range {
+        Range::Full => (0.0, 255.0, 255.0),
+        Range::Limited => (16.0, 219.0, 224.0),
+    };
+    [floor + luma * y, 128.0 + chroma * u, 128.0 + chroma * v].map(|v| v.round().clamp(0.0, 255.0) as u8)
+}
+
+/// One frame of the bars: a card's NV12, painted in `matrix` and `range`.
+fn nv12_bars(matrix: Matrix, range: Range) -> Vec<u8> {
+    let (width, height) = BARS_SIZE;
+    let bars = BARS.map(|bar| yuv(bar, matrix, range));
+    let luma: Vec<u8> = (0..width).map(|x| bars[x / BAR][0]).collect();
+    let chroma: Vec<u8> = (0..width).map(|x| bars[x / BAR][1 + x % 2]).collect();
+    let mut picture = luma.repeat(height);
+    picture.extend(chroma.repeat(height / 2));
+    picture
+}
+
+/// A card that sends `picture` in `format` at 30 fps and declares `declared`.
+fn card(
+    format: Format,
+    picture: Vec<u8>,
+    declared: Option<&str>,
+    color: ColorChoice,
+) -> (Session, mpsc::Receiver<Seen>) {
+    let mode = Mode {
+        width: BARS_SIZE.0 as u32,
+        height: BARS_SIZE.1 as u32,
+        fps: (30, 1),
+        format,
+        manual_only: false,
+    };
+    let mut caps = mode.caps();
+    if let Some(declared) = declared {
+        caps.make_mut().set("colorimetry", declared);
+    }
+    let picture = gst::Buffer::from_slice(picture);
+    let source = gst_app::AppSrc::builder()
+        .caps(&caps)
+        .is_live(true)
+        .do_timestamp(true)
+        .format(gst::Format::Time)
+        .callbacks(
+            gst_app::AppSrcCallbacks::builder()
+                .need_data(move |source, _| {
+                    std::thread::sleep(Duration::from_millis(33));
+                    let _ = source.push_buffer(picture.copy());
+                })
+                .build(),
+        )
+        .build();
+    let (tx, rx) = mpsc::channel();
+    let (frames, events) = (Mutex::new(tx.clone()), Mutex::new(tx));
+    let session = Session::open_element(
+        source.into(),
+        &mode,
+        color,
+        1,
+        move |frame| {
+            let _ = frames.lock().unwrap().send(Seen::Frame(frame));
+        },
+        move |event| {
+            let _ = events.lock().unwrap().send(Seen::Event(event));
+        },
+    );
+    (session, rx)
+}
+
+/// The next frame `wanted` takes, and the events before it.
+fn frame_where(rx: &mpsc::Receiver<Seen>, wanted: impl Fn(&Frame) -> bool) -> (Frame, Vec<SessionEvent>) {
+    let mut events = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_secs(10)).expect("the card plays") {
+            Seen::Frame(frame) if wanted(&frame) => return (frame, events),
+            Seen::Frame(_) => {}
+            Seen::Event(event) => events.push(event),
+        }
+    }
+    panic!("no such frame; events: {events:?}");
+}
+
+/// How far the bars are from their true colors at most, of 255: as the preview's shader draws the
+/// frame (its rows on the bar's own values) and in a still of it.
+fn off_by(frame: &Frame) -> (f32, u8) {
+    let still = still(frame);
+    let rows = conversion(frame.matrix, frame.range);
+    let planes = frame.planes();
+    let (mut preview, mut picture) = (0.0f32, 0u8);
+    for (n, bar) in BARS.iter().enumerate() {
+        let (x, y) = (n * BAR + BAR / 2, BARS_SIZE.1 / 2);
+        let chroma = &planes[1].bytes.as_slice()[y / 2 * planes[1].stride + x..];
+        let luma = planes[0].bytes.as_slice()[y * planes[0].stride + x];
+        let value = [luma, chroma[0], chroma[1]].map(|v| f32::from(v) / 255.0);
+        let pixel = &still.rgb[(y * BARS_SIZE.0 + x) * 3..][..3];
+        for ((row, truth), shown) in rows.iter().zip(bar).zip(pixel) {
+            let drawn = row[0] * value[0] + row[1] * value[1] + row[2] * value[2] + row[3];
+            preview = preview.max((drawn.clamp(0.0, 1.0) * 255.0 - f32::from(*truth)).abs());
+            picture = picture.max(shown.abs_diff(*truth));
+        }
+    }
+    (preview, picture)
+}
+
+fn right((preview, still): (f32, u8)) -> bool {
+    preview <= 3.0 && still <= 3
+}
+
+/// Compatibility SC-006, preview and screenshot: a card that declares the wrong standard, or
+/// none, shows its true colors with the right one chosen, in both ranges.
+#[test]
+fn the_right_standard_gives_the_bars_their_true_colors() {
+    if !gstreamer_available() {
+        return;
+    }
+    let cases = [
+        (Matrix::Bt601, StandardChoice::Bt601, Some("bt709")),
+        // Nothing declared at 720p is read as BT.709.
+        (Matrix::Bt601, StandardChoice::Bt601, None),
+        (Matrix::Bt709, StandardChoice::Bt709, Some("bt601")),
+    ];
+    for (painted, standard, declared) in cases {
+        for (range, choice) in [(Range::Limited, RangeChoice::Limited), (Range::Full, RangeChoice::Full)] {
+            let case = format!("{painted:?} {range:?} declared {declared:?}");
+            let bars = || nv12_bars(painted, range);
+            let color = |standard| ColorChoice {
+                range: choice,
+                standard,
+            };
+            // From the first frame on.
+            let (session, rx) = card(Format::Nv12, bars(), declared, color(standard));
+            let (frame, events) = frame_where(&rx, |_| true);
+            assert!(right(off_by(&frame)), "{case}: {:?}", off_by(&frame));
+            assert!(
+                events.contains(&SessionEvent::Playing {
+                    format: PixelFormat::Nv12,
+                    matrix: painted
+                }),
+                "{case}: {events:?}"
+            );
+            session.close();
+            // Auto believes the card; the choice applies while it plays, and so does the way back.
+            let (session, rx) = card(Format::Nv12, bars(), declared, color(StandardChoice::Auto));
+            let (frame, _) = frame_where(&rx, |_| true);
+            let wrong = frame.matrix;
+            assert_ne!(wrong, painted, "{case}");
+            assert!(!right(off_by(&frame)), "{case}: the matrices look the same");
+            for (standard, matrix) in [(standard, painted), (StandardChoice::Auto, wrong)] {
+                session.set_color(color(standard));
+                let (frame, events) = frame_where(&rx, |frame| frame.matrix == matrix);
+                assert_eq!(right(off_by(&frame)), matrix == painted, "{case}: {:?}", off_by(&frame));
+                assert_eq!(frame.range, range, "{case}");
+                assert_eq!(events, [SessionEvent::Matrix(matrix)], "{case}: no restart");
+            }
+            session.close();
+        }
+    }
+}
+
+/// A card that sends RGB has no standard: a choice does not touch its colors, which the pipeline
+/// itself turned into NV12.
+#[test]
+fn a_standard_leaves_an_rgb_card_alone() {
+    if !gstreamer_available() {
+        return;
+    }
+    let row: Vec<u8> = (0..BARS_SIZE.0)
+        .flat_map(|x| {
+            let [r, g, b] = BARS[x / BAR];
+            [b, g, r]
+        })
+        .collect();
+    let picture = row.repeat(BARS_SIZE.1);
+    for standard in [StandardChoice::Auto, StandardChoice::Bt601, StandardChoice::Bt709] {
+        let color = ColorChoice {
+            standard,
+            ..ColorChoice::default()
+        };
+        let (session, rx) = card(Format::Other("BGR".into()), picture.clone(), None, color);
+        let (frame, _) = frame_where(&rx, |_| true);
+        assert_eq!(frame.format, PixelFormat::Nv12);
+        assert!(right(off_by(&frame)), "{standard:?}: {:?}", off_by(&frame));
+        session.close();
+    }
 }

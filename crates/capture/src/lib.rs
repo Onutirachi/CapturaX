@@ -18,7 +18,7 @@ pub mod tags;
 mod tap;
 pub mod test_source;
 
-pub use analysis::RangeChoice;
+pub use analysis::{ColorChoice, RangeChoice, StandardChoice};
 pub use device::Device;
 pub use frame::{Frame, Matrix, PixelFormat, Plane, Range};
 pub use mode::{Mode, ModeChoice};

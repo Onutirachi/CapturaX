@@ -2,7 +2,7 @@
 //! Pure; the session runs it on the streaming thread once every 500 ms, never on the video
 //! thread (FR-015).
 
-use crate::frame::{PixelFormat, Range};
+use crate::frame::{Matrix, PixelFormat, Range};
 
 /// What the user chose for a device's color range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -11,6 +11,34 @@ pub enum RangeChoice {
     Auto,
     Full,
     Limited,
+}
+
+/// What the user chose for a device's color standard (compatibility FR-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StandardChoice {
+    /// What the device declares, else by the height.
+    #[default]
+    Auto,
+    Bt601,
+    Bt709,
+}
+
+impl StandardChoice {
+    /// The matrix chosen; None for Auto.
+    pub fn matrix(self) -> Option<Matrix> {
+        match self {
+            Self::Auto => None,
+            Self::Bt601 => Some(Matrix::Bt601),
+            Self::Bt709 => Some(Matrix::Bt709),
+        }
+    }
+}
+
+/// How a device's colors are read: two independent choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ColorChoice {
+    pub range: RangeChoice,
+    pub standard: StandardChoice,
 }
 
 /// Samples taken on a grid of every 8th pixel of every 8th row.
