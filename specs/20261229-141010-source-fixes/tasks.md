@@ -64,7 +64,7 @@ First, so that everything after is tested on the new versions.
 
 - [x] T019 [US3] Limits of the raw pictures waiting in `crates/record/src/pipeline.rs`: 1 s and 200 MB in a recording, 0.25 s and 200 MB in a live, never 0 (= no limit); the first fill does not count as lost (FR-016; R17)
 - [x] T020 [US3] `clean_parts` in `crates/record/src/pipeline.rs` and `name.rs`, called at start and at each recording Start from `app/src/features/recording/io.rs` and `app/src/main.rs` (FR-017; R18)
-- [ ] T021 [P] [US3] The screenshots' cleanup takes only `.png.part`, by the file's own time, in `app/src/features/screenshot/io.rs`; an old `.mp4.part` in the same folder stays (FR-017; R18)
+- [x] T021 [P] [US3] The screenshots' cleanup takes only `.png.part`, by the file's own time, in `app/src/features/screenshot/io.rs`; an old `.mp4.part` in the same folder stays (FR-017; R18)
 - [ ] T022 [P] [US3] The automatic bitrate in `crates/record/src/bitrate.rs`, and the size estimate (FR-018; R23)
 - [ ] T023 [P] [US3] An input whose first usable time is over 200 ms old uses the arrival, in `crates/platform/src/windows/audio/packet.rs` (FR-012; R13)
 - [ ] T024 [P] [US3] Exclusive mode falls back for every error but a device that left, in `crates/platform/src/windows/audio/stream.rs` (FR-014; R15)
