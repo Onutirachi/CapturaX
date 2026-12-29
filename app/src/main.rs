@@ -64,6 +64,32 @@ fn run() -> i32 {
     }
     // Where changes are saved: nowhere once the file could not be read (source fixes FR-005).
     let mut save_to = location.file();
+    // One instance per settings location (FR-013), claimed before the settings are read (source fixes
+    // FR-005, FR-007): a later start hands over and exits before it writes anything. In memory the name
+    // comes from the app folder's file.
+    let instance_file = location
+        .file()
+        .unwrap_or_else(|| platform::app_folder().join(settings::FILE_NAME));
+    let instance = match platform::claim_or_show(&platform::instance_name(&instance_file), platform::ANSWER_WAIT) {
+        Ok(platform::Start::First(listener)) => Some(listener),
+        Ok(platform::Start::Shown(answer)) => {
+            handed_over(answer, || {
+                let table = location.load_path().map(|path| settings::file::peek(&path));
+                language(&options, &table.unwrap_or_default())
+            });
+            ::log::logger().flush();
+            return 0;
+        }
+        Ok(platform::Start::NoAnswer) => {
+            ::log::warn!("another start has the name and does not answer; not opening a second one");
+            ::log::logger().flush();
+            return 0;
+        }
+        Err(err) => {
+            ::log::warn!("single instance: cannot claim the channel, starting anyway: {err}");
+            None
+        }
+    };
     if let Some(path) = &location.read_from {
         ::log::info!("settings read from {}", path.display());
     }
@@ -81,31 +107,8 @@ fn run() -> i32 {
         }
         None => (Default::default(), false),
     };
-    // The language for this start (FR-022): `--lang` (never saved), else the saved one; automatic
-    // follows the system.
-    let saved = settings::Settings::read(&table, &i18n::codes()).general.language;
-    let language = i18n::resolve(
-        options.lang.as_deref().unwrap_or(i18n::setting(&saved)),
-        appearance::io::system_locale().as_deref(),
-    );
+    let language = language(&options, &table);
     ::log::info!("language {language}");
-    // One instance per settings location (FR-013): a later start hands over and exits before it
-    // writes anything. In memory the name comes from the app folder's file.
-    let instance_file = location
-        .file()
-        .unwrap_or_else(|| platform::app_folder().join(settings::FILE_NAME));
-    let instance = match platform::claim_instance(&platform::instance_name(&instance_file)) {
-        Ok(platform::Claim::First(listener)) => Some(listener),
-        Ok(platform::Claim::Running(client)) => {
-            hand_over(&client, language);
-            ::log::logger().flush();
-            return 0;
-        }
-        Err(err) => {
-            ::log::warn!("single instance: cannot claim the channel, starting anyway: {err}");
-            None
-        }
-    };
     // No other instance saves in this folder now: the temporary files of interrupted saves can go
     // (contracts/settings-file.md rule 6).
     if let Some(folder) = location.folder() {
@@ -144,6 +147,16 @@ fn run() -> i32 {
     render::flush_stats(Duration::from_secs(1));
     ::log::logger().flush();
     code
+}
+
+/// The language for this start (FR-022): `--lang` (never saved), else the one saved in `table`;
+/// automatic follows the system.
+fn language(options: &cli::StartupOptions, table: &settings::Table) -> &'static str {
+    let saved = settings::Settings::read(table, &i18n::codes()).general.language;
+    i18n::resolve(
+        options.lang.as_deref().unwrap_or(i18n::setting(&saved)),
+        appearance::io::system_locale().as_deref(),
+    )
 }
 
 /// Resolves the settings location (data-model.md "Settings location"): the per-user folder is
@@ -221,16 +234,14 @@ fn follow_autostart() {
     }
 }
 
-/// A second start: asks the running instance to show its window (contracts/single-instance.md).
-fn hand_over(client: &platform::Client, language: &str) {
-    match client.show() {
-        Some(platform::Answer::Raised) => ::log::info!("already running: its window was brought to the front"),
-        Some(platform::Answer::ShownNotRaised) => {
+/// A second start: the running instance showed its window (contracts/single-instance.md).
+fn handed_over(answer: platform::Answer, language: impl FnOnce() -> &'static str) {
+    match answer {
+        platform::Answer::Raised => ::log::info!("already running: its window was brought to the front"),
+        platform::Answer::ShownNotRaised => {
             ::log::info!("already running: its window was shown but could not come to the front");
-            show_already_open(language);
+            show_already_open(language());
         }
-        // `show` logged why.
-        None => {}
     }
 }
 

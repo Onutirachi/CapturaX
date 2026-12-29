@@ -321,7 +321,14 @@ impl App {
         while let Some(msg) = self.router.pop() {
             match msg {
                 Msg::Shell(shell) => self.shell(event_loop, shell),
-                msg => self.handle_with(msg, Some(event_loop)),
+                msg => {
+                    // A start from here on waits for the name, then opens (source fixes FR-007): the
+                    // recording and the live may take seconds to end.
+                    if let (Msg::Quit, Some(instance)) = (&msg, &self.instance) {
+                        instance.leave();
+                    }
+                    self.handle_with(msg, Some(event_loop));
+                }
             }
         }
     }
@@ -568,6 +575,10 @@ impl ApplicationHandler<Msg> for App {
         // R9); the video thread holds the surface, so it stops while the window still exists;
         // then the settings are flushed and the window destroyed. An audio thread still alive
         // ends with the process (`main` exits with `std::process::exit`).
+        // Also for an exit no Quit asked for.
+        if let Some(instance) = &self.instance {
+            instance.leave();
+        }
         self.dispatch(event_loop, features::power::Event::Exiting.into());
         // The preview's session closes and the device monitor stops.
         self.dispatch(event_loop, preview::Event::Exiting.into());

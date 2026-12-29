@@ -37,8 +37,8 @@ First, so that everything after is tested on the new versions.
 - [x] T006 [US2] `LoadOutcome::Unreadable` in `crates/settings/src/file.rs`, tried every 100 ms for 2 s; memory-only mode in `app/src/main.rs`; the notice and its texts in `app/src/features/notices/` and `app/ui/texts.slint` (FR-005; R6)
 - [x] T007 [US2] A refused save: 5 tries 100 ms apart on Windows in `crates/settings/src/file.rs`; the change stays marked and is tried every 5 s in `crates/settings/src/store.rs`; `flush` does not wait for that time (FR-006; R7)
 - [x] T008 [US2] The name is released only at quit, and a `show` whose sender left is still done, in `crates/platform/src/single_instance.rs`, `windows/instance.rs` and `linux/instance.rs` (FR-007; R8)
-- [ ] T009 [US2] In the same files and `app/src/main.rs`: the second start waits up to 20 s, opens itself when the first closes or dies, and the instance is claimed before the settings are read (FR-007; R6, R8)
-- [ ] T010 [US2] SC-002 and SC-003 as tests in `crates/settings/tests/` and `crates/platform/tests/single_instance.rs`: 20 starts, 10 saves, 20 rounds of several starts
+- [x] T009 [US2] In the same files and `app/src/main.rs`: the second start waits up to 20 s, opens itself when the first closes or dies, and the instance is claimed before the settings are read (FR-007; R6, R8)
+- [x] T010 [US2] SC-002 and SC-003 as tests in `crates/settings/tests/` and `crates/platform/tests/single_instance.rs`: 20 starts, 10 saves, 20 rounds of several starts
 
 ## Phase 5: User Story 1 - A passing problem does not end what the user was doing (P1)
 

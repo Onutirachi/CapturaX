@@ -20,6 +20,7 @@ pub use model::{
     WindowSettings, cut_password, is_public_address,
 };
 pub use store::Store;
+pub use toml::Table;
 
 /// The settings file's name.
 pub const FILE_NAME: &str = "capturax.toml";

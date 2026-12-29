@@ -93,7 +93,9 @@ pub mod tray;
 
 mod single_instance;
 mod sleep;
-pub use single_instance::{Answer, Claim, Client, Listener, Serving, claim_instance, instance_name};
+pub use single_instance::{
+    ANSWER_WAIT, Answer, Claim, Client, Listener, Reply, Serving, Start, claim_instance, claim_or_show, instance_name,
+};
 
 /// The folder the app's settings and log go to first (FR-026): the executable's folder, or on
 /// Linux the folder of the AppImage when running from one.
