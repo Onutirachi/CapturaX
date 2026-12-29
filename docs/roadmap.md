@@ -31,6 +31,7 @@ another spec), or blank (not started).
 | 14 | [Compact windows](#14-compact-windows) | F25 (compact windows), F48 (Settings in the tray) | 10 | |
 | 15 | [Accelerate GPU](#15-accelerate-gpu) | F55 | 10 | |
 | 16 | [Getting started guide](#16-getting-started-guide) | F54 | 15 | |
+| 22 | [Screen readers](#22-screen-readers) | the interface's controls seen by screen readers (no new feature) | 10e | before 17 |
 | 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10, 10e | |
 | 18 | [Viewer quality](#18-viewer-quality) | F60 | 10 | later, no date |
 | 19 | [Viewer page extras](#19-viewer-page-extras) | info bubbles and a screenshot on the viewer page | 10, 10e | later, no date |
@@ -529,6 +530,21 @@ measurements/latency.md). Reopened from the settings.
 Decide when it is first shown. Also tooltips on the more complex settings (Accelerate GPU, color
 range, presentation), a few words of detail each. Texts in both languages; screenshots per
 language and theme if needed.
+```
+
+### 22. Screen readers
+
+Decided by the maintainer (2026-12-29), found in #10d's T055: Windows' UI Automation sees the app's window and none of its
+controls, though the interface gives them names, so a screen reader finds nothing. Older than #10d; the cause is not known.
+After #10e, whose elements carry the names, and before #17.
+
+It delivers: the controls of the toolbar, the panels, the settings and the notices found, read and operated by a screen reader on
+Windows, in both languages. To check first: whether the fault is in how the app builds its window and draws the interface, or
+in Slint; and Linux (AT-SPI), not looked at yet.
+
+```text
+/speckit-specify Screen readers (see docs/roadmap.md #22): the app's controls seen, read and operated through Windows' UI
+Automation, which today finds only the window, and the same checked on Linux. No new feature, and no change in the look.
 ```
 
 ### 17. UI review

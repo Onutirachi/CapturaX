@@ -149,10 +149,8 @@ the measuring script, not from the app or the page; no code changed. [measuremen
 
 ## Open questions
 
-- Windows' UI Automation sees no control of the app (T055; older than this spec): where does it go? Recommended: its own roadmap entry, before
-  the UI review (#17).
-- The maintainer asked whether **Color standard** is worth offering (2026-12-29). Recommended: keep it as built, **Auto** the default, for devices
-  that declare the wrong standard or none. To be confirmed before T058.
+None. Decided by the maintainer on 2026-12-29: **Color standard** stays as built; the controls that screen readers do not see are
+roadmap #22.
 
 ## Next step
 
