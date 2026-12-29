@@ -288,7 +288,7 @@ Never stage `scratch/`.
 - [x] T053b SC-007: Chrome stops once or twice after the first minute: cause found and corrected here (maintainer). Results in `measurements.md`: "Corrected"
 - [x] T054 Windows half without the maintainer: quickstart §1, with SC-001's 5 tries per codec and SC-004's 50 runs. Results in
   `measurements.md`: "The Windows half without the maintainer"
-- [ ] T055 **Foreground**, Windows, one session, the scripts ready before asking: quickstart §2 with the card and the sound on
+- [X] T055 **Foreground**, Windows, one session, the scripts ready before asking: quickstart §2 with the card and the sound on
   `Voicemeeter VAIO3 Input`, then §3, 2, 5 to 7 and 12 to 14. The part that needs the maintainer (color, the phone) comes together,
   at the start or at the end. Cleanup as at the quickstart's end
 - [ ] T056 `specs/20261227-105904-compatibility/measurements.md`: "Every requirement", what covers each one, and what was

@@ -438,9 +438,29 @@ The script started the live before the encoders' check had ended, so it was made
 - **T031**: the card in Auto went from Limited to Full once, 1 s after the picture came.
 - **Overload is hard to bring about**: AMD's encoder beside 4 and 14 others at 2160p lost 0 and 18 frames, under the limit of the notice. It
   came with `x264enc`, a moving noise picture and the app held to one processor.
-- **The wide live starts less smoothly**: in its first 6 s Chrome stopped twice (0.58 and 0.45 s) and Firefox twice (under 1 ms), and in the
-  15 s watched the delay was 1.8 and 1.3 s, against 0.6 and 0.5 s at 1280 x 720. Browsers with no window; cause not looked into.
+- **The wide live's stops at the start came from the measuring**: Chrome had stopped twice in the first 6 s (0.58 and 0.45 s), and again in a
+  normal window (0.48 and 0.45 s, delay 1.7 s; none and 0.5 s at 1280 x 720 at 60). The script read the picture's clock 24 times
+  every 0.2 s, on the page's own thread. The same page fed a 4096 x 1152 at 30 file at a steady pace (`scratch/wide55/`), no window:
+
+  | 4096 x 1152 at 30 | Without the reading | With it |
+  |---|---|---|
+  | Chrome, 4 runs | **0 stops in each** | 1, 7, 4 and 2 stops |
+  | Firefox, 1 run | 1, of 0.03 s, at the start | 5, up to 0.24 s |
+
+  The app's part was steady in the live itself: 50 pieces each 5 s, none waiting, no frame lost. Not run: the app's own wide live watched
+  without the reading, so its true delay is not known.
 - **Found, older than this spec**: Windows' UI Automation sees the app's window and none of its controls, though the interface gives them
   names. Screen readers would find nothing.
 - **Not brought about**: **VPN/CGNAT** and **No UPnP** on Windows (the first seen on Linux), the 60 FPS limit (Windows 11 23H2 and earlier).
 - Left as found: the output's format, no test program running, recordings deleted.
+
+### The maintainer's part (2026-12-29): pass
+
+The card with a PS5 game, 1920 x 1080 at 60, sound on `Voicemeeter VAIO3 Input`, a live on the local network.
+
+| Check | Result |
+|---|---|
+| The phone (row 12) | plays, with sound |
+| Color standard on the card (row 6) | no difference seen in a scene of soft colors; a very slight one in the reds in a more colorful picture. As expected: of the first scene's screenshot, half the pixels would change by at most 1 of 255 and 0.2% by more than 10 (computed) |
+| The game's sound (T032, T034) | right |
+| The screenshot's sound | right |

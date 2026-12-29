@@ -4,8 +4,8 @@
 
 ## State
 
-Implementation approved and started: T001 to T054 are done (T041a, T051a and T051b included).
-T055: the agent's part is done, all passed; the maintainer's part is left.
+Implementation approved and started: T001 to T055 are done (T041a, T051a and T051b included).
+T056 to T058 are left.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -24,10 +24,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T055, the agent's part, with the maintainer away (their go for every foreground test, 2026-12-29): latency, 50 recordings under load, colors, cameras,
-overload, uneven network, wide source, texts, locks and the earlier checks; all passed, no code changed. [measurements.md](measurements.md), "The
-Windows half in the foreground".
-Every finished task in [handoff-history.md](handoff-history.md).
+T055, the maintainer's part: the phone, the color, the game's sound and an event sound, all right. The wide live's stops at the start came from
+the measuring script, not from the app or the page; no code changed. [measurements.md](measurements.md), "The maintainer's part" and
+"By hand". Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -152,13 +151,12 @@ Every finished task in [handoff-history.md](handoff-history.md).
 
 - Windows' UI Automation sees no control of the app (T055; older than this spec): where does it go? Recommended: its own roadmap entry, before
   the UI review (#17).
-- The wide live's rough start in the browsers with no window (T055): look at it with the maintainer's part, in a normal Chrome window, before deciding.
+- The maintainer asked whether **Color standard** is worth offering (2026-12-29). Recommended: keep it as built, **Auto** the default, for devices
+  that declare the wrong standard or none. To be confirmed before T058.
 
 ## Next step
 
-T055, the maintainer's part, about 5 minutes, the PS5 on and in a game: `python scratch/f55/voce.py` opens the app with the card and starts a live on
-the local network, and prints the phone's link. To look at: the phone plays, with sound; Color standard's three values on the card (**Auto** and **BT.709**
-should look the same); the preview's sound and an event sound (T032, T034). Closing the app ends it. Then T055 is marked and T056 follows.
+T056: "Every requirement" in measurements.md, then T057 (docs) and T058 (pull request, with the maintainer's go).
 The scripts of T055, each alone: `scratch/f55/` (`lat.py 60 3`, `color.py`, `netrun.py 180`, `wide.py <lang> <theme> [watch]`, `locks.py`, `load50.py 50`,
 `overload2.py 1`, `nvcam.py`, `ck14.py <live|rate|sound|tray>`, `auto.py`). They run the app from `target/sbs/`, which the firewall already allows.
 The release build of this code is `E:/capturax-target/release/capturax.exe`. The hardware tests again: `scratch/t054-hw.sh` (2 minutes; it names
