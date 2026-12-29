@@ -89,3 +89,44 @@ them, a cancel and none at all are tested against dialogs of the test's own. **B
 | `ready_ms` (frame ready to present returned) | **20.8 ms** | 20.2 to 21.4 ms |
 
 Inside the 17 to 25 ms that prove the fault (research R12): the frame is taken, then waits for the monitor. FR-011 is built (T034).
+
+## The preview against `main` on Windows (T035; FR-011, SC-006)
+
+2026-12-29, release builds, `--test-video 1920x1080@<fps> --windowed --stats --no-audio`, Lowest latency, the AOC, the first 5 s dropped, the two
+builds alternated. Median of the `ready_ms` medians:
+
+| Run | This | `main` |
+|---|---|---|
+| 120 FPS on 60 Hz, 36 s, first pair | **5.2 ms** | 18.7 ms |
+| 120 FPS on 60 Hz, 36 s, second pair | **2.5 ms** | 22.4 ms |
+| 60 FPS on 60 Hz, 62 s | 0.7 ms | 0.7 ms |
+| 60 FPS on 144 Hz, 28 s | 0.6 ms | 0.6 ms |
+| 60 FPS on 144 Hz while recording that screen, 25 s | 0.6 ms | 0.6 ms |
+
+`pres` is 60 in every run and `repl` 60 at 120 FPS on both builds: no more lost frames. The longest gap between frames is the same (17.3 and 19.2 ms
+against 17.1 and 19.2). The gain is over 1 ms, so FR-011 stays. Both recordings lost 0 of 3577 frames. A 60 FPS source on 60 Hz gains nothing here.
+
+## A covered window without the interval (T035; FR-010)
+
+`full_rate -- window <title> 144 <s> no-interval` on a window of another program, the mouse moving over it all the time. A still window gives a
+picture only when the pointer in it moves:
+
+| | Pictures a second |
+|---|---|
+| Still window, its program in front | 50 |
+| The same, another program's window covering it | **0**: the pointer is not captured |
+| Window that changes, covered | 48 |
+
+This Windows has the interval; leaving it out is the nearest to an older one.
+
+## The page when the live is full (T035; FR-003, FR-004)
+
+The real server fed the tests' stream, its times growing, behind a proxy that cuts the page's connections; then 128 connections with a valid key take
+every place for 13 s. Real Chrome and Firefox, headless, new profiles (`scratch/sf/full.mjs`, not in git).
+
+| | Refused (`503`): stream, updates | Playing again after the places were freed |
+|---|---|---|
+| Chrome | 4, 4 | 8.2 s, updates 5.8 s |
+| Firefox | 4, 4 | 7.7 s, updates 6.3 s |
+
+No reload; the video's time grows again in both. The waits grow from about 2 s, as the server asks.

@@ -259,7 +259,7 @@ Shared rule, one pure function `retryWait(refusals, retryAfterMs, random)` in a 
 - **Decision**: measure, then build only if SC-006 is met. The change: in Lowest latency, the locked block decides `present` without taking the frame; after the acquire, a second short lock takes it. Follow the monitor is untouched.
 - **Alternatives rejected**: checking for a newer frame after the acquire and uploading twice (double copy, at 4K the larger cost); OBS's skip (a skipped present here would lose the frame until the next one); acquiring right after each present (holds an image while idle, the trap above).
 - **Measurement** (`--stats`, no new code):
-  1. Windows, the AOC at 60 Hz, the setting Lowest latency (daily use is Follow the monitor: restore it after), a normal window fully on that monitor.
+  1. Windows, the AOC at 60 Hz, the setting Lowest latency (the daily use), a normal window fully on that monitor.
   2. `capturax --test-video 1920x1080@120 --windowed --stats`, 70 s, first 10 s dropped. Check `recv` about 120, `pres` about 60, `mode=mailbox` in `[present]`.
   3. Read per second **`ready_ms` median** (frame ready -> present returned, `stats.rs`): the age of the frame shown, without the capture's estimate. Also `pres`, `repl`, `gap_ms`. `repl` about 60 is normal here.
   4. First on today's build: a median near 17 to 25 ms proves the fault; near 1 ms means it does not exist, and FR-011 is dropped before any code.
