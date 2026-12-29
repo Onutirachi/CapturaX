@@ -293,7 +293,7 @@ Never stage `scratch/`.
   at the start or at the end. Cleanup as at the quickstart's end
 - [x] T056 `specs/20261227-105904-compatibility/measurements.md`: "Every requirement", what covers each one, and what was
   **not tried on real hardware** (FR-032, the quickstart's list)
-- [ ] T057 [P] Docs: `AGENTS.md` status, `docs/roadmap.md` #10d, `docs/product.md` (Color standard) and `README.md` where a changed limit is
+- [x] T057 [P] Docs: `AGENTS.md` status, `docs/roadmap.md` #10d, `docs/product.md` (Color standard) and `README.md` where a changed limit is
   described, and its table of link tags (amber **VPN/CGNAT**, **No UPnP** on the IPv6 link); T002's worktrees removed; `handoff.md` updated
 - [ ] T058 With the maintainer's go: push, pull request (surround is quieter in stereo: say so), CI green, and `main`'s own run followed
   after the merge

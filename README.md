@@ -51,7 +51,10 @@ cargo run -p capturax --release -- --test-video 1080p60 --stats
 
 At start the app opens the device you last used, or else the first capture card, or else the
 first webcam, in its native mode. Device, mode and color range are picked in the toolbar at
-the top of the video, and each device remembers its mode. Settings are kept in
+the top of the video, and each device remembers its mode. The color range menu also has the
+**Color standard** (**Auto**, **BT.601** or **BT.709**), for a device whose reds and greens look
+slightly wrong; it is kept per device and used by the preview, screenshots, recordings and lives.
+Settings are kept in
 `capturax.toml` and the log in `capturax.log`, both next to the executable.
 
 ### Preview audio
@@ -61,12 +64,14 @@ system allows. The **Audio** dropdown in the toolbar picks the input (**Auto** i
 the same physical device, remembered per video device; **No audio** turns it off) and, in its
 **Output** group, the output (**System default** follows the system's choice). The volume button
 in the left dock mutes with a click and shows the volume slider when the pointer rests on it;
-it changes only the preview's sound, never the system's volume.
+it changes only the preview's sound, never the system's volume. Surround played on a stereo output
+is mixed into its two channels, quieter so that it does not distort, without the low-frequency channel.
 
 On Windows the settings' **Audio** category has an **Exclusive** switch per input and output:
 an exclusive device skips the Windows mixer for the lowest delay, and no other app can use it
 while the preview does. On Linux the app plays through PipeWire with a 128-frame quantum
-(about 2.7 ms at 48 kHz) and has no exclusive mode.
+(about 2.7 ms at 48 kHz) and has no exclusive mode; where the system's sound does not go through
+PipeWire there is no audio, and the app says **PipeWire required**.
 
 ### Ambient light
 
@@ -119,7 +124,7 @@ shortcuts portal: the desktop asks once to confirm the key and owns it from then
 Hotkeys row shows the desktop's key and clicking it opens the desktop's shortcut settings. The
 portal needs a `capturax.desktop` entry; when no package installed one, CapturaX writes a
 hidden one in `~/.local/share/applications` (not shown in the menu). Without the portal the key
-works only while CapturaX's window has the focus. The
+works only while CapturaX's window has the focus, and the Hotkeys row says so. The
 copied image stays pasteable on Linux while CapturaX runs, and after it quits only with a
 clipboard manager.
 
@@ -135,9 +140,10 @@ without opening it). The panel has three categories:
   then the sources added with **Add device** (any audio input) or **Add app** (one app's sound).
   Each source has a volume and its own track in the file: track 1 is the mix, track 2 System,
   then the sources in the list's order (drag the grip, or Alt+Up/Down, to reorder). A window
-  chosen as the source records its own app's sound alone, without changing the saved list.
-- **Quality**: the device's **Mode** and **Color range** (locked to the preview's when the
-  preview shows that device), or a screen's **Resolution** and **FPS**; **Codec** (H.264, HEVC,
+  chosen as the source records its own app's sound alone, without changing the saved list. On
+  Windows, System and the apps need Windows 10 version 2004 or later.
+- **Quality**: the device's **Mode**, **Color range** (locked to the preview's when the
+  preview shows that device) and **Color standard**, or a screen's **Resolution** and **FPS**; **Codec** (H.264, HEVC,
   AV1, only those the computer encodes in hardware, each tagged with the encoder: NVIDIA, AMD,
   Intel, or Software for H.264 without one); **Bitrate**, **Automatic** or in Mbps, with the
   size per hour.
@@ -156,6 +162,17 @@ Files are named `CapturaX <YYYY-MM-DD HH-MM-SS>.mp4` in `Videos/CapturaX` by def
 **Folders** category changes it). While recording the file is a fragmented MP4 that stays
 playable up to about the last second after a crash; on Stop it is copied into a plain MP4 with
 the same tracks, and "Recording saved" offers **Show**. Start is refused below 1 GB free.
+
+Limits, each told by the app when it applies:
+
+- A picture larger than the codec takes is reduced to fit, in its proportions: hardware H.264 takes up to
+  4096 pixels on a side, HEVC and AV1 usually 8192. A live is never larger than 4096 × 2304.
+- Before Windows 11 24H2, a window is captured at about 60 frames a second at most, and so is a
+  screen when the usual way to capture it fails.
+- When the encoder loses more than 5 % of the frames, a notice says so once.
+
+HDR screens are recorded and streamed in standard range. Before Windows 11 24H2 their highlights are
+cut and windows come out too bright; the app does not warn of this one.
 
 If the hardware encoder fails or the files look wrong, set `CAPTURAX_ENCODER=software` before
 starting the app: it records and streams H.264 with x264 only. `nvidia`, `amd` and `intel` keep only
@@ -212,9 +229,11 @@ for the computer in the router (DHCP reservation), or the forwarding breaks when
 
 | What you see | What it means | What to do |
 |---|---|---|
-| **No UPnP**, amber | No router answered UPnP. The address was found, but the app cannot tell whether the port is open | Forward the port by hand (the link then works, the tag stays), or turn UPnP on in the router |
-| **No UPnP**, red | No router answered and the address was not found either | Set **Public address**, and forward the port by hand |
+| **No UPnP** on the IPv4 link, amber | No router answered UPnP. The address was found, but the app cannot tell whether the port is open | Forward the port by hand (the link then works, the tag stays), or turn UPnP on in the router |
+| **No UPnP** on the IPv4 link, red | No router answered and the address was not found either | Set **Public address**, and forward the port by hand |
 | **CGNAT**, red | The provider shares one internet address among customers, so nobody outside can reach yours by IPv4; forwarding does not help | Use the IPv6 link (viewers need IPv6 too), or ask the provider for a public IPv4 address |
+| **VPN/CGNAT**, amber | The address the internet sees is not the router's: the computer uses a VPN, or the provider shares the address in a way the router does not show | With a VPN the link may work: test it from outside. Otherwise treat it as **CGNAT** |
+| **No UPnP** on the IPv6 link, amber | The router did not confirm that it lets viewers in by IPv6 | Test the link from outside; if it fails, allow incoming TCP port 8787 to this computer in the router's IPv6 firewall |
 | **Port closed**, red | The router refused the port, or another program on the computer uses it | Choose another **Port** |
 | No warning, or only the amber one, and nobody can open the link | The computer's firewall blocks the port, or the router does not forward it; the app cannot see either | Try the **Local network** link from another device: if it fails too, it is the firewall (below) |
 

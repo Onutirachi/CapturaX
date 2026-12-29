@@ -22,8 +22,8 @@ another spec), or blank (not started).
 | 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | done |
 | 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | done |
 | 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | done |
-| 10d | [Compatibility](#10d-compatibility) ([spec](../specs/20261227-105904-compatibility/spec.md)) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | in progress |
-| 10f | [Source fixes](#10f-source-fixes) | faults of earlier specs found against open source code (no new feature) | 10d | next after 10d |
+| 10d | [Compatibility](#10d-compatibility) ([spec](../specs/20261227-105904-compatibility/spec.md)) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | done |
+| 10f | [Source fixes](#10f-source-fixes) | faults of earlier specs found against open source code (no new feature) | 10d | next |
 | 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
@@ -338,6 +338,12 @@ passing errors, the live server's per-/64 limits. No new feature.
 ```
 
 ### 10d. Compatibility
+
+Built and checked on both systems (2026-12-29): [spec](../specs/20261227-105904-compatibility/spec.md).
+The preview's latency did not change. What covers each requirement, and what was only simulated or not tried (Intel
+encoders, real routers, older Windows, Safari and others):
+[measurements.md](../specs/20261227-105904-compatibility/measurements.md), "Every requirement". The rest
+of what the source comparison found is #10f.
 
 Decided by the maintainer (2026-12-21), from the diagnosis of #10b: what breaks or degrades on
 PCs, systems and networks other than the maintainer's. Details and sources (some cited from

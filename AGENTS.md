@@ -40,7 +40,13 @@ and a reset Windows audio device reopen by themselves (**Reconnecting**), a file
 to 100 ms for a late frame, panics reach the log, an encoder is left out only for a failure that
 repeats, the live's server counts IPv6 clients by /64 and keeps places for valid keys, blocked
 cameras and a missing PipeWire are shown on Linux, the Windows tray has its own thread, only a real
-sleep counts as one, and the sync tests run on simulated time.
+sleep counts as one, and the sync tests run on simulated time. The compatibility fixes (spec
+`20261227-105904-compatibility`) are built and accepted: a size the encoder does not take is reduced
+and told, every hardware encoder and both graphics cards are used, HDR screens become standard range,
+cameras of the older Windows interface and devices with size ranges open, **Color standard** per
+device, surround placed by position and a windowed sinc resampler, the viewer page's delay follows the
+network, the router is chosen and its openings kept during a live, and the Linux tray, display hold,
+folder picker and hotkeys have fallbacks or say what is missing.
 Build and run instructions are in the [README](README.md). The previous version lives in the
 [CapturaX-old](https://github.com/Onutirachi/CapturaX-old) repository and is reference only.
 
