@@ -107,3 +107,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T050: `version` and `serve` in `crates/platform/src/linux/hotkeys/portal.rs`, `WindowOnly { unsupported }`, the tests' own bus in
   `crates/platform/src/linux/test_bus.rs`; research R10, "As built (T050)". Whole checks: Windows 1800, Linux 1778.
 - T051: `estimated-line` in `app/ui/components/info-bubbles.slint`. Whole checks: Windows 1800, Linux 1778.
+- T052: the whole diff reviewed; `review.md` has each fault, its commit and the maintainer's decisions. Whole checks: Windows 1812,
+  Linux 1792. Sixteen faults put in the code: all caught. Two tests of `app/src/core/route.rs` and three of Access changed with the corrected behavior.

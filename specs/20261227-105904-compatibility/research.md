@@ -128,13 +128,16 @@ GStreamer's Windows Graphics Capture (about 60 a second). Only for a screen that
 way. If both fail the screen is missing, and the later tries, one a second, stay on the second way. The choice and the
 hub are tested with simulated sessions; a real start failure, and the way before 24H2, were not seen on a PC.
 
+**Corrected by the review (T052)**: a capture that starts and gives no picture for 4 s counts as a failed start too; the hub's `SILENT`,
+under the 5 s after which the screen is told as failed, which start again for the second way. The 4 s are ours, from no source.
+
 ## R5. Rate and overload (FR-007, FR-008)
 
 | Encoder | Peak | Buffer |
 |---|---|---|
 | NVENC | `max-bitrate` | `vbv-buffer-size`, as today |
 | AMF | `lcvbr` with `max-bitrate` | none |
-| QSV | `vbr` with `max-bitrate`, `low-latency` | none |
+| QSV | `vbr` with `max-bitrate`, `low-latency`, `max-frame-size-i` and `-p` | none |
 | VA | `target-percentage` | `cpb-size`; under 0.5 s it is ignored and becomes 2 s (`gstvah264enc.c`) |
 | D3D12 | `max-bitrate` | none |
 | x264 | as today | as today |
@@ -147,6 +150,17 @@ uses `cbr`; NVIDIA's passes 3 times even so and is left out. In VA, `bitrate` is
 too big. A recording keeps 1.5 times as the peak. QSV and VA are not measured: no such hardware here. The test encodes
 noise after a still picture and measures every 1 s window ([measurements.md](measurements.md)). A VA encoder that offers neither VBR nor CBR (some low-power ones offer only constant quality) is left
 out: its bitrate cannot be kept.
+
+**Corrected by the review (T052)**. With no buffer set, Intel's runtime takes one of 2 s (reported by a reviewer from
+`mfx_h264_enc_common_hw.cpp`), so 1 s could pass the limit. A live now sets the most bytes a frame may have: a quarter of a second of the bitrate for a
+key frame, 1.25 times its even share for the others. **Source**: `mfxstructures.h`, `MaxFrameSizeI` and `MaxFrameSizeP`: in bytes, for VBR, with small
+overshoots possible; it recommends 2 to 4 times the share for the others, so ours is tighter. **Assumed**: that Intel's
+encoders keep to it and the picture does not suffer. If false, a live there passes the limit or looks worse in motion. Proof: the peak
+test on an Intel GPU.
+
+**OpenH264 does not hold the limit** (measured, T052: [measurements.md](measurements.md)): up to 2.12 times. Its frame skip loses about 20 % of the
+frames for no gain, and its buffer mode is far worse. It is used only where nothing else is, so it
+stays, as an exception in FR-003 and FR-007 (maintainer, 2026-12-28).
 
 **Overload**: OBS asks for more than 10 lost frames in a second and 0.1 % in total, and paints its statistics red
 above 5 %. FR-008's 5 % over 10 s matches the red. The count is `appsrc`'s own `in` and `dropped`.
@@ -203,7 +217,9 @@ live, sound), list the four limits, and write no DirectShow source of our own. I
 decision is taken again.
 
 A device is listed once: a DirectShow entry is left out when a Media Foundation device has the same name and
-vendor and product numbers (Chromium's rule). Its sound pairs by name, since a filter has no hardware path.
+vendor and product numbers (Chromium's rule). Its sound pairs by name when it is a program's filter (`@device:sw:`), which has no hardware
+path. A driver's (`@device:pnp:`) has one, after that prefix, and pairs by it like the others (T052). **Assumed**: that
+Windows takes that path as it takes Media Foundation's; if not, it pairs by name as before. Proof: such a card, which is not here.
 
 **Ranges**: OBS shows a fixed list with no filter. Ours: 640×480, 720×480, 720×576, 800×600, 1024×768, 1280×720,
 1280×960, 1280×1024, 1600×1200, 1920×1080, 1920×1200, 2560×1080, 2560×1440, 3440×1440, 3840×2160, 4096×2160,
@@ -261,7 +277,8 @@ length must grow with the ratio: Chromium's fixed 64 taps give −38 dB at 192 �
 the rest under −64 dB, at most 0.29 ms of delay (0.21 ms more than the cubic at 48 kHz). The price of so few taps:
 18 kHz falls by about 5 dB between 44.1 and 48 kHz (about 1 dB from 96 to 48). At the same rate, the usual case, the cut is at half
 the rate: a whole position gives the sample itself, and the treble stays. The bridge's `wait_ms` leaves out the
-frames kept only for the filter.
+frames kept only for the filter. **Corrected by the review (T052)**: a rounding made it read one frame past the received ones after about 83
+minutes of 3 ms packets, and that source's track stopped. The fault is older than this spec.
 
 **Channels**: a matrix from the real positions (WASAPI `dwChannelMask`, PipeWire's list; the standard layout when
 there is none): center and surrounds at −3 dB (ITU-R BS.775), low frequency left out of stereo, then divided by
@@ -278,6 +295,11 @@ the input has both. Front of center and top channels follow Chromium's −3 dB (
 no known place is left out, as FFmpeg does with an unused one: nobody knows its side. An output whose
 names leave out the front pair is taken as the standard one, so that no sound is lost. Stereo in mono is half of each side, as before.
 Mono in a surround output now plays in the front pair only, not in every speaker.
+
+**A Linux app's surround (T052)**: a link has no gain, so 5.1 linked into a stereo sink could distort. The capture's sink now has the seven surround
+places, mixed by the same `Matrix`, and a pair of its own (`FLW`, `FRW`) that a stereo or mono app is linked to, unchanged.
+Measured on the Linux PC: a 5.1 app with every channel at full level comes at -2.3 dBFS, a stereo one at -0.1, as before. With
+`AUX0` and `AUX1` as the pair the stereo app was silent.
 
 **Old Windows** (FR-025): Microsoft documents build 20348; OBS uses 19041 because it works there. **Decision**:
 19041, read with `RtlGetVersion`, and an activation refused as not supported counts the same.
@@ -379,6 +401,9 @@ drop FR-027, by its own rule. If a tester reports gaps, `pw_stream_update_proper
   ignored test: it starts before the hold and after it, not during it. Four faults put in the code were caught.
 - **Assumed**: that a real Xfce, GNOME, MATE or Cinnamon keeps its screens on; only their sources were read. If false, the screens
   turn off there during a preview, a recording or a live. Proof: each desktop with a 1 minute timer.
+
+**Corrected by the review (T052)**: Wayland's inhibitor is held during a recording or a live too, not only while a device plays in sight: on
+Sway nothing else holds the screens. It works only while the window is in sight, so there the screens may turn off with the app in the tray.
 
 **As built (T049)**. Sources read on 2026-12-28; each commit is the file's last.
 
@@ -504,7 +529,7 @@ clock given by the caller, so the tests run hours of a live at once. A 718 for t
 again every 60 s, not 20 minutes: the router did not renew it, and it could end between two renewals. The port and the
 internet address are told together: a router told without its address would start the lookup outside. A failure that repeats is logged once.
 
-**As built (T043)**. Access's 30 s gathering tells the PC's IPv4, IPv6 and gateway (`Note::PcAddresses`), and `Keeping::follow` compares
+**As built (T043)**. Each gathering of Access during a live, the 30 s one and the others (T052), tells the PC's IPv4, IPv6 and gateway (`Note::PcAddresses`), and `Keeping::follow` compares
 them. Each opening keeps the router that made it. **Source**, opened 2026-12-28:
 
 - Tailscale (`net/portmapper/portmapper.go:341`, main at b3c6c817): `if gw != c.lastGW || myIP != c.lastMyIP || !ok` it releases the
@@ -516,7 +541,7 @@ them. Each opening keeps the router that made it. **Source**, opened 2026-12-28:
 - miniupnpd (master at 070420de): a port mapped to another address is refused (`upnpredirect.c:447`), so the old one goes first. In its
   secure mode `DeletePortMapping` refuses a request from another address than the mapping's (`upnpsoap.c:1107`): 606, or 714 when
   built for IGD 1. There the port stays the old address's until its lease ends, an hour at most, and IPv4 shows **Port closed**
-  meanwhile, asked again every 60 s. Nothing the PC sends from its new address changes that; another external port would (LIV-8), which has no place in the roadmap.
+  meanwhile, asked again every 60 s. A 714 there is not taken as closed: it stays recorded (T052). Nothing the PC sends from its new address changes that; another external port would (LIV-8), which has no place in the roadmap.
 
 **As built (T044)**. `look_up`, `network_changed` and `router_said` in `app/src/features/access/logic.rs`. The router's link never waits
 for the lookup. An address looked up counts only for the network, and the router's internet address, it was made with: compared

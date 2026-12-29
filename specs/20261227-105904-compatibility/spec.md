@@ -275,7 +275,7 @@ KDE and in the other desktops the plan can run there.
   again**, the toolbar's **Go live**) MUST show a notice once it runs (FR-030).
 - **FR-003**: The app MUST consider every hardware encoder the system offers, Intel's low-power ones
   and those of a second graphics card included, each checked as today and tagged with its real maker.
-  One whose bitrate cannot be held (FR-007) is left out.
+  One whose bitrate cannot be held (FR-007) is left out, except OpenH264 (FR-007).
 - **FR-004**: On a PC with two graphics cards, the preview, the capture and the encoding MUST work with
   the screen on either one, with no frame lost for crossing between them. The plan chooses which card
   does what by measuring; on the maintainer's PC the preview and the default encoder stay on the one
@@ -291,13 +291,15 @@ KDE and in the other desktops the plan can run there.
 - **FR-006**: With AMD and Intel encoders on Windows, a screen's frames MUST reach the encoder without
   passing through the processor's memory where the system allows it.
 - **FR-007**: A live's bitrate peaks MUST be held to the same limit with every maker's encoder: at most
-  1.5 times the chosen bitrate over any 1 s.
+  1.5 times the chosen bitrate over any 1 s. OpenH264 is the exception: it passes the limit (2.12 times at
+  most, measured) and stays, since it is used only where there is no other encoder (maintainer, 2026-12-28).
 - **FR-008**: When more than 5 % of a recording's or a live's frames are lost at the encoder over 10 s,
   the app MUST show a notice (FR-030), once per recording or live, and write the count in the log.
 - **FR-009**: A recording's or a live's first frame MUST show the source's picture.
 - **FR-010**: An HDR screen MUST be recorded and streamed in standard range with normal content at its
-  usual brightness and bright content compressed, not cut. The preview's colors MUST be right when the
-  app's own window is on an HDR screen.
+  usual brightness and bright content compressed, not cut, from Windows 11 24H2 on; before it a screen's
+  highlights are cut and a window comes out too bright, which the measurements and the pull request MUST
+  tell (maintainer, 2026-12-28). The preview's colors MUST be right when the app's own window is on an HDR screen.
 
 **Capture cards and color (US2)**
 

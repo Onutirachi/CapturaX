@@ -30,12 +30,13 @@
 | the default gateway changed | close both, search again, make both |
 | no address or no gateway for a moment | nothing, until there is one; the same as before: nothing |
 | no IPv4 at Go live | told as no router; searched when there is one |
-| an old opening not closed (refused, no answer) | stays recorded; tried again each time the port is asked for and at the end, a port only while still mapped to the old address |
+| an old opening not closed (refused, 714 included, or no answer) | stays recorded; tried again each time the port is asked for and at the end, a port only while still mapped to the old address |
 | end of the live | close everything made |
 | an earlier run's opening, at the start | closed if still the PC's it was made for; no answer or refused: kept, tried 5 times 60 s apart and at the next start |
 
 Each change tells the state once. An opening is recorded for the cleanup before the state is told, as today.
-Address changes arrive with Access's 30 s gathering, so within 60 s.
+Address changes arrive with every gathering of Access, one each 30 s at least, so within 60 s. The PC an old opening belongs to is
+asked before each removal, the first included.
 
 ## Lookup
 

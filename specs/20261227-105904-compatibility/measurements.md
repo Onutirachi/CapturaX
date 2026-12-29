@@ -63,6 +63,16 @@ The noise is weak (contrast 0.25, made at a quarter of the size) on purpose: wit
 at the worst quality, is over the limit (`amfh264enc` at 1080p60: 11.2 Mb/s for a limit of 9), whatever its settings.
 Full noise at 1080p60 for 6 Mb/s: `lcvbr` 12.7 Mb/s, `vbr` and `cbr` 22.5.
 
+**OpenH264** (T052), the last resort where there is no other encoder, passes the limit:
+
+| Setting | 480p30 | 720p30 | 720p60 | 1080p60 |
+|---|---|---|---|---|
+| as used | 1.56 | 1.80 | 1.95 | **2.12** |
+
+With `enable-frame-skip` about 20 % of the frames are lost and the most is 2.15; with `rate-control=buffer`, 17 to 29.
+
+**Not tried**: Intel (QSV, with its limit for each frame) and VA. No such hardware here.
+
 ## The wide screens (T012, SC-001)
 
 `wide_screens_are_made_in_*`: 5120 × 1440 and 7680 × 2160, 15 frames, 5 times each from system and from D3D12
@@ -141,6 +151,7 @@ Scripts: `scratch/t021/hdrrun.py`, `hdrwin.py`, `windowhdr.py`.
   (`nvh264enc` 639 frames, `amfh264enc` 641).
 - The preview's window on the HDR screen, off and on: 60 a second, the same colors in the interface.
 - **Not tried**: a real HDR monitor, a live (it takes the same capture), Windows before 24H2.
+- **Limit before Windows 11 24H2** (FR-010, read in the sources, not seen): a screen's highlights are cut, and a window comes out too bright.
 
 ## Cameras of the older Windows interface (T022, FR-011)
 

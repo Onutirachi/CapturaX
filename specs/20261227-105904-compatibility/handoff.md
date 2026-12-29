@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T051b are done (T041a and T051a included).
+Implementation approved and started: T001 to T052 are done (T041a, T051a and T051b included).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T051b are done (T041a and T051a inc
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763. After T047: Windows 1799, Linux 1766. After T048: Windows 1799, Linux 1772. After T049: Windows 1799, Linux 1776. After T050: Windows 1800, Linux 1778. After T051: the same.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763. After T047: Windows 1799, Linux 1766. After T048: Windows 1799, Linux 1772. After T049: Windows 1799, Linux 1776. After T050: Windows 1800, Linux 1778. After T051: the same. After T052: Windows 1812, Linux 1792.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,8 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T051: the latency bubble's tooltip has one more line, **Estimate from a reference card and monitor**, wherever it shows the estimated
-part. Looked at in an image drawn off screen, in both languages. Phase 12 is finished: every requirement has its code.
+T052: the whole diff reviewed by six reviewers that did not write it. Twelve faults and three doubts, all in [review.md](review.md); eleven
+corrected and folded into the commits they correct, the doubts and OpenH264 decided by the maintainer.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -135,13 +135,23 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Taken by the agent in T051, open to correction: the new line is added under the estimated one, which stays, and is left out of the
   **Measured** display, which shows no estimate.
 
+- Maintainer, 2026-12-28 (T052): the resampler's fault is fixed here though older; FR-010 holds from Windows 11 24H2 on, the limit told in the
+  measurements and the pull request; Intel's live gets a limit for each frame, told as not tried.
+- Taken by the agent in T052, open to correction: a reduced size is told also after a start from the panel when it is not the one the
+  panel warned of; a screen that gives no picture for 4 s is opened the other way; the X11 hold's test runs in CI, which installs `xvfb`.
+- Maintainer, 2026-12-28: OpenH264 stays though it passes FR-007's limit, as an exception written in FR-003 and FR-007; the pull request
+  tells it.
+
 ## Open questions
 
 None.
 
 ## Next step
 
-T052: review of the whole diff against `main`, against FR-001 to FR-032 and the sources: Phase 13 of [tasks.md](tasks.md).
+T053: the Linux half of the final checks, over SSH: Phase 13 of [tasks.md](tasks.md).
+For T056's "not tried": Intel's limit for each frame, a card with a `@device:pnp:` path, HDR before 24H2, and Sway, where the screens stay on
+only with the window in sight.
+The whole working tree there, tests and clippy, with uncommitted code: `scratch/t052/linall.sh`; faults put in: `scratch/t052/mut.sh`.
 The shortcuts there, with uncommitted code, faults put in and the app against the real portal: `scratch/t050/linux.sh`.
 The folder dialog there, with uncommitted code, repeated and with faults put in: `scratch/t049/linux.sh` (quick); the real programs: `scratch/t049/real.sh`.
 The display hold there, with uncommitted code, repeated and with faults put in: `scratch/t048/linux.sh`.

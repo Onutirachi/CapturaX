@@ -279,9 +279,9 @@ Never stage `scratch/`.
   who decides where its fix belongs; nothing is fixed here without that
 - [X] T051b The findings the maintainer took into this spec (REC-1, REC-2, AUD-1, AUD-2, CAP-1, SCR-1, SCR-2, LIV-1, LIV-2, LIV-4, LIV-5), each with a
   test; the rest is roadmap #10f. Results in `research.md` R13
-- [ ] T052 Review of the whole diff against `main` for correctness, against FR-001 to FR-032 and, for what was built after T051a,
+- [X] T052 Review of the whole diff against `main` for correctness, against FR-001 to FR-032 and, for what was built after T051a,
   against its sources (AGENTS.md, "Solutions"); corrections folded into their
-  commits
+  commits. Results in `review.md`
 - [ ] T053 Linux half, by the agent over SSH: quickstart §1, §2 on a virtual camera and input, §3, 8 to 11, and Linux's part of 12 to
   14; cleanup as at the quickstart's end. Results in `measurements.md`
 - [ ] T054 Windows half without the maintainer: quickstart §1, with SC-001's 5 tries per codec and SC-004's 50 runs
