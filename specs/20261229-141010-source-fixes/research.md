@@ -278,7 +278,9 @@ Shared rule, one pure function `retryWait(refusals, retryAfterMs, random)` in a 
 - **Test that fails without the fix**: `packet.rs`: first packet 2 s old, unflagged → arrival, and so for later packets, even one 30 ms old; first packet 30 ms old → a later 2 s one keeps the device's time; a flagged first packet decides nothing. Invented times, no real device known.
 - **Files**: `crates/platform/src/windows/audio/packet.rs` only. `loopback.rs` uses the same type and gets it too, as in Chromium (one class for both).
 - **Marks**: 500 ms: source. The 200 ms cut: source (our code), not measured. That such devices exist: source only through Chromium's comment (crbug 1439283, not opened).
-- **Needs a choice**: with 500 ms, a device wrong by **200 to 500 ms stays silent**, because our track, unlike Chromium, cuts past 200 ms. Recommended: limit = 200 ms (ours, from `SILENCE_LAG`): beyond it the device's time can never be heard. Cost: a device that truly delivers >200 ms late would be recorded late by that much instead of not at all. FR-012 says 500 ms, so the spec changes first. Otherwise keep 500 and list the hole.
+- **Chosen** (maintainer, 2026-12-29): the limit is 200 ms, ours, from `SILENCE_LAG`. With Chromium's 500 ms a device wrong by 200 to 500 ms
+  would stay silent, because our track, unlike Chromium, cuts past 200 ms. Cost: a device that truly delivers over 200 ms late is recorded late by
+  that much instead of not at all.
 - **Risk**: a clock that goes wrong later in the stream is not caught (nor in Chromium). Linux: `captured()` in `pipewire.rs` (`now` minus the stream's delay) has no such check; no source reports the fault there.
 
 

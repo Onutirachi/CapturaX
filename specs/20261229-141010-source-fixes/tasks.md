@@ -14,8 +14,8 @@ Results go to `measurements.md`, not here.
 
 ## Phase 1: Setup
 
-- [ ] T001 Write the baseline in `specs/20261229-141010-source-fixes/measurements.md`: number of tests on Windows, on Linux and in `viewer/`; they never drop
-- [ ] T002 Build `main` at `57a14817` on both PCs, in a worktree outside the repository, and keep the binaries for T032, T035 and T036; check the free disk space first
+- [x] T001 Write the baseline in `specs/20261229-141010-source-fixes/measurements.md`: number of tests on Windows, on Linux and in `viewer/`; they never drop
+- [x] T002 Build `main` at `57a14817` on both PCs, in a worktree outside the repository, and keep the binaries for T032, T035 and T036; check the free disk space first
 
 ## Phase 2: Foundational
 
@@ -42,7 +42,7 @@ First, so that everything after is tested on the new versions.
 
 ## Phase 5: User Story 1 - A passing problem does not end what the user was doing (P1)
 
-**Independent test**: each failure simulated during a preview, a recording and a live, touching nothing.
+**Independent test**: each failure simulated during a preview, a recording and a live, touching nothing. The tests of T011, T013 and T014 repeat their failure 10 times (SC-001); T012's 10 are T031's.
 
 - [ ] T011 [P] [US1] A new record at the first other failure after No signal, in `app/src/features/device_source/{logic,io}.rs` and `preview/logic/machine.rs`, with the `Return` simulation in `app/src/core/route.rs` (FR-001; R1)
 - [ ] T012 [P] [US1] Lost System and app sound reopened on the same tap, with the existing steps (1 s, 2 s, then every 5 s), in `app/src/features/inputs/{logic,io}.rs` (FR-002; R2)
