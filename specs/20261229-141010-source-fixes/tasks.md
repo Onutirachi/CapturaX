@@ -53,7 +53,7 @@ First, so that everything after is tested on the new versions.
 
 **Independent test**: simulated routers and lookup servers that lose, refuse or answer only a direct question.
 
-- [ ] T015 [P] [US4] Each search round asks the gateway first, only at a local address, in `crates/live/src/upnp.rs`; tests in `crates/live/tests/upnp.rs` (FR-019; R19)
+- [x] T015 [P] [US4] Each search round asks the gateway first, only at a local address, in `crates/live/src/upnp.rs`; tests in `crates/live/tests/upnp.rs` (FR-019; R19)
 - [ ] T016 [US4] A refused renewal adds in the same step, in `app/src/features/live/router.rs`: the same id is never deleted, 704 and 606 are forgotten, others closed later (FR-020; R20)
 - [ ] T017 [US4] In the same file: a router that stops answering is searched again in the live, and a recorded pinhole answered with 606 or 704 is forgotten (FR-020; R20, "Both taken in")
 - [ ] T018 [P] [US4] Each lookup server is sent the same bytes at 0 and 0.5 s and ends at 1.5 s, in `crates/live/src/stun.rs` (FR-021; R21)
