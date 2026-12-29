@@ -9,7 +9,7 @@ pushed. The checks of phase 8 (T031 on) are open.
 
 ## Done in the last session
 
-- `/speckit-analyze`: nothing critical. T001 to T030, each with its tests; figures in [measurements.md](measurements.md).
+- `/speckit-analyze`: nothing critical. T001 to T032, each with its tests; figures in [measurements.md](measurements.md).
 
 ## Decisions
 
@@ -21,11 +21,10 @@ In the spec's Clarifications and the plan's "Design decisions". Taken while buil
 
 ## Open questions
 
-- T032: how many pictures a live loses while a hardware encoder starts (limit 0.25 s). Over about 0.75 s of start, the "encoder
-  overloaded" notice would come for nothing.
+None.
 
 ## Next step
 
-T031 (Linux, over SSH) and T032 (Windows, no window); then ask the maintainer for the foreground session of T033, before any code of FR-011.
+Ask the maintainer for the foreground session of T033 (60 Hz, before any code of FR-011), together with T035. T037 can go on meanwhile.
 Tools, in `scratch/sf/` (not in git): `win.sh <name>` and `lin.sh <name>` run every check on each system; `../CapturaX-main` on both PCs has
 `main`'s release build to compare with.

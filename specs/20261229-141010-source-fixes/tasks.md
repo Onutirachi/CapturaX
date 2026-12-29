@@ -77,8 +77,8 @@ First, so that everything after is tested on the new versions.
 
 ## Phase 8: Checks and close
 
-- [ ] T031 Linux checks of quickstart §2 over SSH: 10 PipeWire restarts, virtual and duplex inputs, **Browse…**, the clipboard on X11 and Wayland; clean up after (SC-001)
-- [ ] T032 Windows checks of quickstart §3 without the maintainer: 4K60 with a slow encoder, lost frames against T002's build, the first frame's delay, the size at 2160p60 (SC-004). Worse than `main`: the limit and the spec change
+- [x] T031 Linux checks of quickstart §2 over SSH: 10 PipeWire restarts, virtual and duplex inputs, **Browse…**, the clipboard on X11 and Wayland; clean up after (SC-001)
+- [x] T032 Windows checks of quickstart §3 without the maintainer: 4K60 with a slow encoder, lost frames against T002's build, the first frame's delay, the size at 2160p60 (SC-004). Worse than `main`: the limit and the spec change
 - [ ] T033 **Foreground**, may come at any time: the 60 Hz measurement of R12 on the build of `main`, before any code of FR-011; the figures go to `measurements.md`
 - [ ] T034 Only if T033 shows the fault: acquire before taking the frame in **Lowest latency**, in `app/src/render/{mod,gpu}.rs` (FR-011; R12). Otherwise mark FR-011 dropped in the spec
 - [ ] T035 **Foreground**, one session: preview medians against `main` on Windows, also while recording (SC-006); T034's gain; a covered window by our own capture; the page in Chrome and Firefox

@@ -30,3 +30,51 @@ worktree, removed after the merge).
 
 The rule on `main` requires `checks`, `build-test` and `release-build` of each system (read with `gh api`): `advisories` is not among them.
 The job itself first runs in the pull request.
+
+## Linux checks (T031; SC-001, FR-013, FR-015, FR-022)
+
+2026-12-29, CachyOS, PipeWire 1.6.12, Plasma 6.8.4 on Wayland, the release build of this branch.
+
+**PipeWire restarted 10 times in one recording** (`systemctl --user restart pipewire pipewire-pulse wireplumber`, every 5 s; a virtual camera,
+System with a 500 Hz tone, `paplay` as an app with 1000 Hz, the analog input). Silence in each track of the file, from the restart on:
+
+| Track | Back | Silence |
+|---|---|---|
+| Mix, System, app | 10 of 10 | 1.0 to 1.1 s |
+| input | 10 of 10 | 0.25 to 0.35 s |
+
+No video frame lost, all tracks as long as the video. A first run, 7 s apart, gave the same for the app and the input.
+
+**Inputs without a card** (null nodes made with `pactl`, a tone of 700 Hz into `Audio/Source/Virtual`, 1300 Hz into `Audio/Duplex`): each track has
+its own tone at −34.6 dB and the other's at −62 dB or less. The system had made the virtual one its default, so the duplex was
+recorded while another input was the default; the virtual one was not tried that way.
+
+**Clipboard after quitting**, read by another program:
+
+| | With the wait | Without it |
+|---|---|---|
+| Wayland, text | 6 of 6 | lost |
+| Wayland, image, KDE's "Save images" on | 3 of 3 | lost |
+| Wayland, image, "Save images" off (KDE's default) | not kept: KDE's choice | — |
+| X11 (Xwayland), a small manager by the freedesktop protocol, text and image | both handed over | never asked |
+
+A real X11 desktop with its own manager was not tried. The wait was 0.5 s.
+
+**File dialog**: the real `kdialog --getopenfilename .` and `zenity --file-selection` open with the app's arguments; the order between the portal and
+them, a cancel and none at all are tested against dialogs of the test's own. **Browse…** itself was not clicked.
+
+## The pictures waiting for the encoder (T032; FR-016, FR-018, SC-004)
+
+2026-12-29, Windows, 60 fps pushed in real time from system memory (`scratch/sf/sf_soak.rs`, not in git), against `main`.
+
+| Run | Build | Lost | Most waiting |
+|---|---|---|---|
+| file, 1080p60, NVENC, 60 s | this / `main` | 0 / 0 of 3599 | 15 MB / 15 MB |
+| file, 2160p60, NVENC, 60 s | this / `main` | 0 / 0 of 3599 | 74 MB / 74 MB |
+| file, 2160p60, x264 held to 2 processor threads, 14 s | this | 549 of 839 | **199 MB** |
+| the same | `main` | 392 of 839 | 746 MB |
+| live, the same | this | 380 of 839 | 186 MB |
+
+- **The encoder's start** loses nothing in a live: at most 6 pictures waited with NVENC and 2 with AMD's, at 1080p60 and 2160p60 (limit 15).
+- **Size** at 2160p60 with NVENC, 25 s: 60.2 Mbps, for a target of 60.
+- How late a device's first frame comes was not measured: the slots before it do not count as lost (T019), so it cannot give a false notice.
