@@ -62,19 +62,22 @@ fn run() -> i32 {
         settings::LocationKind::UserFolder(folder) => notices.push(notices::settings_fallback(folder)),
         settings::LocationKind::Memory => notices.push(notices::settings_not_kept()),
     }
-    let (table, write_now) = match location.load_path() {
-        Some(path) => {
-            if location.read_from.is_some() {
-                ::log::info!("settings read from {}", path.display());
-            }
-            match settings::file::load(&path) {
-                settings::LoadOutcome::Loaded(table) => (table, false),
-                settings::LoadOutcome::NoFile => (Default::default(), true),
-                settings::LoadOutcome::Damaged { kept_as } => {
-                    notices.push(notices::settings_damaged(kept_as.as_deref()));
-                    (Default::default(), true)
-                }
-            }
+    // Where changes are saved: nowhere once the file could not be read (source fixes FR-005).
+    let mut save_to = location.file();
+    if let Some(path) = &location.read_from {
+        ::log::info!("settings read from {}", path.display());
+    }
+    let (table, write_now) = match location.load() {
+        Some(settings::LoadOutcome::Loaded(table)) => (table, false),
+        Some(settings::LoadOutcome::NoFile) => (Default::default(), true),
+        Some(settings::LoadOutcome::Damaged { kept_as }) => {
+            notices.push(notices::settings_damaged(&kept_as));
+            (Default::default(), true)
+        }
+        Some(settings::LoadOutcome::Unreadable) => {
+            notices.push(notices::settings_held());
+            save_to = None;
+            (Default::default(), false)
         }
         None => (Default::default(), false),
     };
@@ -111,7 +114,7 @@ fn run() -> i32 {
             ::log::info!("removed {removed} temporary files of interrupted saves");
         }
     }
-    let store = settings::Store::new(table, location.file(), &i18n::codes());
+    let store = settings::Store::new(table, save_to, &i18n::codes());
     if write_now {
         store.save_soon();
     }
@@ -161,10 +164,12 @@ fn settings_location() -> settings::Location {
     settings::location::resolve(&app_folder, app_writable, user_folder.as_deref(), user_writable, times)
 }
 
-/// When the settings file in `folder` was last changed, if it exists and can be opened.
+/// When the settings file in `folder` was last changed, if it exists: also while another program
+/// holds it, when it cannot be opened.
 fn file_time(folder: &std::path::Path) -> Option<std::time::SystemTime> {
-    let file = std::fs::File::open(folder.join(settings::FILE_NAME)).ok()?;
-    file.metadata().and_then(|meta| meta.modified()).ok()
+    std::fs::metadata(folder.join(settings::FILE_NAME))
+        .and_then(|meta| meta.modified())
+        .ok()
 }
 
 /// Every graphics card in the log (compatibility FR-004), on a thread of its own: listing them

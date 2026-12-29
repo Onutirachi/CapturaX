@@ -11,7 +11,7 @@ use crate::ui::{AppWindow, NoticeKind, Texts};
 pub fn title(notice: &Notice, texts: &Texts<'_>) -> SharedString {
     match notice {
         Notice::Fallback(_) => texts.get_settings_fallback_title(),
-        Notice::NotKept => texts.get_settings_not_kept_title(),
+        Notice::NotKept | Notice::Held => texts.get_settings_not_kept_title(),
         Notice::Damaged(_) => texts.get_settings_damaged_title(),
     }
 }
@@ -21,8 +21,8 @@ pub fn text(notice: &Notice, texts: &Texts<'_>) -> SharedString {
     match notice {
         Notice::Fallback(folder) => texts.invoke_settings_fallback(folder.as_str().into()),
         Notice::NotKept => texts.invoke_settings_not_kept(),
-        Notice::Damaged(None) => texts.invoke_settings_unreadable(),
-        Notice::Damaged(Some(name)) => texts.invoke_settings_damaged(name.as_str().into()),
+        Notice::Held => texts.get_settings_held(),
+        Notice::Damaged(name) => texts.invoke_settings_damaged(name.as_str().into()),
     }
 }
 

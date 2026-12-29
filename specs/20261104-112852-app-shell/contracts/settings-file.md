@@ -33,9 +33,14 @@ monitor = "\\\\.\\DISPLAY1" # monitor name as the OS reports it; absent = primar
 3. **Lenient read**: a missing or invalid value takes its default; the rest of the file still
    applies. An unknown `language` or `theme` becomes `"auto"`.
 4. **Unknown keys and tables are kept** on every save (FR-030).
-5. **Damaged file** (not valid TOML, not UTF-8, or unreadable): renamed to
+5. **Damaged file** (not valid TOML or not UTF-8): renamed to
    `capturax.toml.damaged-<unix seconds>`, defaults are used and the notice `settings-damaged` is
    shown. The app always starts (US3 scenario 4).
+   **Unreadable file** (any read error but "not found", for 2 s, tried every 100 ms; or a damaged one
+   that cannot be renamed): defaults in memory, the notice `settings-held`, and the file is not
+   written, renamed or removed in that session (source fixes FR-005). A damaged file left in a
+   read-only application folder stays there, and the settings are saved to the per-user folder. The file is read only once
+   this instance holds the single-instance channel.
 6. **Atomic save**: written to a temporary file (`.capturax-*.tmp`) in the same folder, synced,
    then replacing `capturax.toml`; an interruption leaves either the old or the new file
    (FR-029). The temporary file of an interrupted save stays behind, so at start, once this

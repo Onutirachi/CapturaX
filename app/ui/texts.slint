@@ -29,9 +29,8 @@ export global Texts {
     public pure function settings-damaged(kept-as: string) -> string {
         @tr("The settings file was damaged. Default settings are in use; the old file was kept as {}.", kept-as)
     }
-    public pure function settings-unreadable() -> string {
-        @tr("The settings file could not be read. Default settings are in use.")
-    }
+    // The settings file cannot be read (source fixes FR-005).
+    out property <string> settings-held: @tr("Settings file in use by another program. Default settings in use; the file was not changed.");
     // The preview's state messages (FR-019, research R13): a title, then a one-line detail.
     out property <string> preview-no-devices: @tr("No devices");
     out property <string> preview-no-devices-detail: @tr("Connect a video device");
