@@ -79,7 +79,10 @@ impl Io {
     /// Does what the command asks; returns the events it produced at once.
     pub fn run(&mut self, command: Command, shared: &mut Shared<'_>) -> Vec<Event> {
         match command {
-            Command::Measure { setting } => return vec![Event::Measured(measure(&setting))],
+            Command::Measure { setting } => {
+                clean_parts(&setting);
+                return vec![Event::Measured(measure(&setting))];
+            }
             Command::Build { plan, kind } => {
                 self.serial += 1;
                 let serial = self.serial;
@@ -214,6 +217,18 @@ impl Io {
             }
         }
         Vec::new()
+    }
+}
+
+/// Deletes what a crash left of the copies into plain MP4s in the folder of `setting`, on a thread: a network
+/// folder may be slow (source fixes FR-017).
+pub fn clean_parts(setting: &str) {
+    let folder = folder(setting);
+    let cleaning = std::thread::Builder::new()
+        .name("record-parts".into())
+        .spawn(move || record::pipeline::clean_parts(&folder));
+    if let Err(e) = cleaning {
+        log::warn!("recording: no thread for the cleanup: {e}");
     }
 }
 

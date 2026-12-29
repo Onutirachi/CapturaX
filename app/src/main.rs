@@ -122,6 +122,8 @@ fn run() -> i32 {
         store.save_soon();
     }
     follow_autostart();
+    // After the instance claim: no other instance on these settings is copying there.
+    features::recording::io::clean_parts(&store.get().recording.folder);
     log_cards();
     // The PC's sleeps count from the first call.
     platform::suspended();

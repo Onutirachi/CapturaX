@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gst::prelude::*;
 use gst_audio::gst_base::prelude::AggregatorPadExt as _;
@@ -1573,6 +1573,42 @@ pub fn part_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.part"))
 }
 
+/// A copy's part file not written for this long was left by a crash (source fixes research R18): a copy under
+/// way, this app's or another's, writes all the time.
+const STALE_PART: Duration = Duration::from_secs(60);
+
+/// Deletes the part files that a crash left in `folder`, each only beside its recording: without it, the part may be
+/// the only copy.
+pub fn clean_parts(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let recording = name
+            .to_str()
+            .and_then(|name| name.strip_prefix('.')?.strip_suffix(".part"))
+            .filter(|name| crate::name::is_file_name(name));
+        let Some(recording) = recording else {
+            continue;
+        };
+        let part = entry.path();
+        // Asked of the file: on Windows the folder's entry keeps an old time while the file is written.
+        let is_stale = std::fs::symlink_metadata(&part).is_ok_and(|meta| {
+            let age = meta.modified().ok().and_then(|at| now.duration_since(at).ok());
+            meta.is_file() && age.is_some_and(|age| age > STALE_PART)
+        });
+        if !is_stale || !folder.join(recording).is_file() {
+            continue;
+        }
+        match std::fs::remove_file(&part) {
+            Ok(()) => log::info!("record: {} left by a crash, removed", part.display()),
+            Err(e) => log::warn!("record: {} left by a crash, not removed: {e}", part.display()),
+        }
+    }
+}
+
 /// The parser that turns a demuxed stream back into what `mp4mux` takes.
 fn copy_parser(caps: &gst::CapsRef) -> Option<(&'static str, &'static str)> {
     match caps.structure(0)?.name().as_str() {
@@ -1957,6 +1993,44 @@ mod tests {
             part_path(&path),
             Path::new("videos").join(".CapturaX 2026-12-01 15-33-08.mp4.part")
         );
+    }
+
+    #[test]
+    fn parts_left_by_a_crash_go_and_their_recordings_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = |n: u32| dir.path().join(format!("CapturaX 2026-12-01 15-33-08 ({n}).mp4"));
+        let long_ago = SystemTime::now() - Duration::from_secs(120);
+        let write = |path: &Path, old: bool| {
+            std::fs::write(path, b"bytes").unwrap();
+            if old {
+                let file = std::fs::File::options().write(true).open(path).unwrap();
+                file.set_modified(long_ago).unwrap();
+            }
+        };
+        let [stale, fresh, alone, folder] = [2, 3, 4, 5].map(recording);
+        for path in [&stale, &fresh, &folder] {
+            write(path, true);
+        }
+        write(&part_path(&stale), true);
+        write(&part_path(&fresh), false);
+        write(&part_path(&alone), true);
+        std::fs::create_dir(part_path(&folder)).unwrap();
+        let others = [
+            ".CapturaX 2026-12-01 15-33-08.png.part",
+            ".other.mp4.part",
+            "CapturaX 2026-12-01 15-33-08 (2).mp4.part",
+        ];
+        for other in others {
+            write(&dir.path().join(other), true);
+        }
+        clean_parts(dir.path());
+        assert!(!part_path(&stale).exists());
+        assert_eq!(std::fs::read(&stale).unwrap(), b"bytes");
+        for kept in [&fresh, &alone, &folder] {
+            assert!(part_path(kept).exists(), "{}", kept.display());
+        }
+        assert!(others.iter().all(|other| dir.path().join(other).exists()));
+        clean_parts(&dir.path().join("gone"));
     }
 
     #[test]

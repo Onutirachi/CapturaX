@@ -32,6 +32,27 @@ pub fn file_name(now: LocalTime, exists: impl Fn(&str) -> bool) -> String {
     name
 }
 
+/// Whether `name` is one [`file_name`] gives.
+pub fn is_file_name(name: &str) -> bool {
+    let Some((date, rest)) = name
+        .strip_prefix("CapturaX ")
+        .and_then(|rest| rest.strip_suffix(".mp4"))
+        .and_then(|rest| rest.split_at_checked("YYYY-MM-DD HH-MM-SS".len()))
+    else {
+        return false;
+    };
+    let dated = date.bytes().zip(*b"0000-00-00 00-00-00").all(|(got, form)| match form {
+        b'0' => got.is_ascii_digit(),
+        _ => got == form,
+    });
+    let number = rest.strip_prefix(" (").and_then(|rest| rest.strip_suffix(')'));
+    dated
+        && match number {
+            None => rest.is_empty(),
+            Some(n) => n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>().is_ok_and(|n| n >= 2),
+        }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +78,25 @@ mod tests {
             second: 5,
         };
         assert_eq!(file_name(early, |_| false), "CapturaX 2027-01-02 03-04-05.mp4");
+    }
+
+    #[test]
+    fn only_our_names_are_ours() {
+        let taken = "CapturaX 2026-12-01 15-33-08.mp4";
+        assert!(is_file_name(&file_name(NOW, |_| false)));
+        assert!(is_file_name(&file_name(NOW, |name| name == taken)));
+        for other in [
+            "CapturaX 2026-12-01 15-33-08.png",
+            "CapturaX 2026-12-01 15-33-08 (1).mp4",
+            "CapturaX 2026-12-01 15-33-08 (+2).mp4",
+            "CapturaX 2026-12-01 15-33-08 (2) edit.mp4",
+            "CapturaX 2026-12-01 15-33-08 edit.mp4",
+            "CapturaX 2026-12-01.mp4",
+            "CapturaX 2026-12-01 15-33-0é.mp4",
+            "Holiday.mp4",
+        ] {
+            assert!(!is_file_name(other), "{other}");
+        }
     }
 
     #[test]
