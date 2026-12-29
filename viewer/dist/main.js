@@ -12,6 +12,7 @@ import { askKey, needsPassword } from "./key.js";
 import { loadTexts, pickLanguage, text } from "./lang.js";
 import { fitBox, readLook } from "./look.js";
 import { Player } from "./player.js";
+import { Updates } from "./retry.js";
 import { leavesVideoFullscreen, screen, start, step, view, } from "./screens.js";
 import { keep, stored } from "./store.js";
 import { startTabs, yields } from "./tabs.js";
@@ -140,7 +141,7 @@ function serverState(state) {
     if (state === "password") {
         // The password changed and the key is gone: the status says whether there is still one to ask.
         disconnect();
-        void connect();
+        void connectOrEnd();
         return;
     }
     feed({ kind: "state", state });
@@ -190,8 +191,11 @@ function taken(theirs) {
 /** **Watch here**: this tab takes the live back. */
 async function watchHere() {
     feed({ kind: "here" });
+    await connectOrEnd();
+}
+/** `connect`, or the ended state when nobody answers: the live ended meanwhile. */
+async function connectOrEnd() {
     if (!(await connect())) {
-        // Nobody answers: the live ended while another tab had it.
         serverState("ended");
     }
 }
@@ -285,6 +289,16 @@ function shake(field) {
 function watch(key) {
     keep(VIEWER_KEY, key);
     const forceHls = new URLSearchParams(location.search).has("hls");
+    /** The key was revoked: a new key and a new stream. */
+    const refused = () => {
+        disconnect();
+        const mine = turn;
+        window.setTimeout(() => {
+            if (mine === turn) {
+                void connectOrEnd();
+            }
+        }, KEY_RETRY_MS);
+    };
     player = new Player(element("video"), key, forceHls, {
         opened: () => {
             // Only now does the tab that was playing let go: the count never drops between the two.
@@ -297,23 +311,22 @@ function watch(key) {
             playerRunning = false;
             feed({ kind: "unsupported" });
         },
-        refused: () => {
-            // The key was revoked: a new key and a new stream.
-            disconnect();
-            const mine = turn;
-            window.setTimeout(() => {
-                if (mine === turn) {
-                    void connect();
-                }
-            }, KEY_RETRY_MS);
-        },
+        refused,
     });
-    events = new EventSource(`/api/events?k=${encodeURIComponent(key)}`);
-    events.addEventListener("state", (event) => {
-        const state = event.data;
-        if (STATES.includes(state)) {
-            serverState(state);
-        }
+    events = new Updates(`/api/events?k=${encodeURIComponent(key)}`, {
+        clock: {
+            set: (run, ms) => window.setTimeout(run, ms),
+            clear: (id) => window.clearTimeout(id),
+        },
+        open: (url) => new EventSource(url),
+        ask: (url, init) => fetch(url, init),
+        random: () => Math.random(),
+        state: (state) => {
+            if (STATES.includes(state)) {
+                serverState(state);
+            }
+        },
+        refused,
     });
 }
 async function main() {

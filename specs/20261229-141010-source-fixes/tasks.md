@@ -47,7 +47,7 @@ First, so that everything after is tested on the new versions.
 - [ ] T011 [P] [US1] A new record at the first other failure after No signal, in `app/src/features/device_source/{logic,io}.rs` and `preview/logic/machine.rs`, with the `Return` simulation in `app/src/core/route.rs` (FR-001; R1)
 - [ ] T012 [P] [US1] Lost System and app sound reopened on the same tap, with the existing steps (1 s, 2 s, then every 5 s), in `app/src/features/inputs/{logic,io}.rs` (FR-002; R2)
 - [x] T013 [P] [US1] The growing wait in new `viewer/src/retry.ts` and its use for a refused stream in `viewer/src/player.ts`; `viewer/dist` rebuilt; `viewer/test/player.test.js` (FR-003; R3, R4)
-- [ ] T014 [US1] `Updates` in `viewer/src/retry.ts`, used by `viewer/src/main.ts`: refused updates open again after the status is asked; `viewer/dist` rebuilt; `viewer/test/retry.test.js` (FR-004; R3, R5)
+- [x] T014 [US1] `Updates` in `viewer/src/retry.ts`, used by `viewer/src/main.ts`: refused updates open again after the status is asked; `viewer/dist` rebuilt; `viewer/test/retry.test.js` (FR-004; R3, R5)
 
 ## Phase 6: User Story 4 - The live's link is found on more networks (P2)
 
