@@ -85,7 +85,7 @@ First, so that everything after is tested on the new versions.
 - [x] T036 The Linux half of SC-006, over SSH
 - [x] T037 An agent that did not write the code compares it with the sources, everything assumed first, and gets no conclusions; faults are folded into their commits
 - [x] T038 `README.md`, `AGENTS.md` Status and `docs/roadmap.md`; what was never tried on a real system listed in `measurements.md` (FR-026); whole quickstart §1 on both systems (SC-005, SC-008)
-- [ ] T039 Handoff, push and pull request, its text with what stays assumed; follow the CI. Merge only when the maintainer asks
+- [x] T039 Handoff, push and pull request, its text with what stays assumed; follow the CI. Merge only when the maintainer asks
 - [ ] T040 After the merge: `main`'s run to its end, then the build folders by the disk rule of `AGENTS.md`
 
 ## Dependencies

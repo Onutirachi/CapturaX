@@ -229,7 +229,8 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 **Dependencies**
 
 - **FR-023**: The dependencies with known vulnerabilities MUST be updated to fixed versions: `serde_json`
-  (RUSTSEC-2026-0649, 0650, 0659), `url` (RUSTSEC-2026-0592) and `zbus` 5 (RUSTSEC-2026-0724).
+  (RUSTSEC-2026-0649, 0650, 0659), `url` (RUSTSEC-2026-0592) and `zbus` 5 and 6
+  (RUSTSEC-2026-0724, 0740).
 - **FR-024**: Each unmaintained dependency with no safe upgrade (`pin-utils`, `proc-macro-error`, `ttf-parser`,
   `zbus_names`, `zvariant`, `zvariant_derive`) MUST be replaced where the app itself chose it, or listed as ignored with
   the reason and what would let it go.

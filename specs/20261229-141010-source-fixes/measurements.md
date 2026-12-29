@@ -20,6 +20,8 @@ worktree, removed after the merge).
 2026-12-29. `cargo update -p` of the vulnerable and withdrawn ones only: `serde_json` 1.0.157, `url` 2.5.9, `zbus` 5.19.1, `serde` 1.0.230,
 `pin-project-lite` 0.2.19, `field-offset` 0.3.8, `owned_ttf_parser` 0.25.3 and what they bring. Tests as in the baseline on both systems.
 
+- **RUSTSEC-2026-0740**, published the same day while the last checks ran, made the check fail: `zbus` 5.19.1 to 5.19.2 and 6.9.0 to 6.10.0, its fixed
+  versions, and what they bring. The check caught a new advisory by itself; the tests are the same on both systems.
 - **One more was needed**: `owned_ttf_parser` 0.25.3 made a field private that `ab_glyph` 0.2.32 reads, so the Linux build failed
   ("field `face` of struct `PreParsedSubtables` is private"). `ab_glyph` 0.2.33 asks for 0.25.3 and builds.
 
