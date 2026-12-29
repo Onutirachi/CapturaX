@@ -83,6 +83,30 @@ fn a_file_that_stays_held_is_the_same_after_the_session_10_of_10() {
 }
 
 #[test]
+fn a_change_refused_for_an_instant_is_in_the_file_10_of_10() {
+    ten(|n| {
+        let (dir, path) = folder(GOOD);
+        let LoadOutcome::Loaded(table) = file::load(&path) else {
+            panic!("round {n}: not loaded");
+        };
+        let store = Store::new(table, Some(path.clone()), LANGUAGES);
+        let held = hold(&path, SHARE_READ);
+        let freed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40 * n));
+            drop(held);
+        });
+        store.update(|s| s.general.keep_in_tray = true);
+        // As at quit.
+        store.flush();
+        let saved = file::peek(&path);
+        assert_eq!(saved["general"]["keep_in_tray"].as_bool(), Some(true), "round {n}");
+        assert_eq!(saved["general"]["theme"].as_str(), Some("dark"));
+        assert_eq!(names(&dir), [FILE_NAME]);
+        freed.join().unwrap();
+    });
+}
+
+#[test]
 fn a_damaged_file_that_cannot_be_renamed_is_left_as_it_is() {
     let (dir, path) = folder("not [toml");
     let held = hold(&path, SHARE_READ);

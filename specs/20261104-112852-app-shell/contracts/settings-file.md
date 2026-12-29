@@ -43,7 +43,9 @@ monitor = "\\\\.\\DISPLAY1" # monitor name as the OS reports it; absent = primar
    this instance holds the single-instance channel.
 6. **Atomic save**: written to a temporary file (`.capturax-*.tmp`) in the same folder, synced,
    then replacing `capturax.toml`; an interruption leaves either the old or the new file
-   (FR-029). The temporary file of an interrupted save stays behind, so at start, once this
+   (FR-029). A refused replacement is tried 5 more times, 100 ms apart; then the change stays marked
+   and is saved 5 s later, by the next change or at quit (source fixes FR-006). The temporary file of
+   an interrupted save stays behind, so at start, once this
    instance holds the single-instance channel (no other instance can be saving there), the app
    removes every `.capturax-*.tmp` in the settings folder (maintainer, 2026-11-06).
 7. Comments written by people are not kept when the app saves (the `toml` crate does not keep

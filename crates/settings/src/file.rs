@@ -140,6 +140,12 @@ pub fn remove_temps(folder: &Path) -> usize {
     removed
 }
 
+/// How many more times a refused replacement is tried, and how long after each. On Windows it fails
+/// while any program has the target open, even only to read it (Chromium: `kReplaceRetries`,
+/// `kReplacePauseInterval` of important_file_writer.cc).
+const REPLACE_RETRIES: u32 = 5;
+const REPLACE_PAUSE: Duration = Duration::from_millis(100);
+
 /// Saves `table` to `path` atomically: a temporary file in the same folder is written and synced,
 /// then replaces the target, so an interruption leaves either the old or the new file (FR-029).
 pub fn save(path: &Path, table: &Table) -> io::Result<()> {
@@ -154,7 +160,15 @@ pub fn save(path: &Path, table: &Table) -> io::Result<()> {
         .tempfile_in(folder)?;
     temp.write_all(text.as_bytes())?;
     temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|e| e.error)?;
+    let mut retries = 0;
+    while let Err(refused) = temp.persist(path) {
+        if retries == REPLACE_RETRIES {
+            return Err(refused.error);
+        }
+        retries += 1;
+        std::thread::sleep(REPLACE_PAUSE);
+        temp = refused.file;
+    }
     // Makes the rename itself durable where folders can be synced (Linux). Windows cannot open a
     // folder this way and needs no such step: the open fails and is ignored.
     if let Ok(dir) = File::open(folder) {
