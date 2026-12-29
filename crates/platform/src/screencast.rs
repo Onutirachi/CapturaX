@@ -159,6 +159,22 @@ pub(crate) fn selection(
     })
 }
 
+/// The stream of what the user picked. We ask for one and a right portal gives one; KDE's before Plasma 5.24.6 gave
+/// every running cast's, the newest last, as OBS's `screencast-portal.c` also handles.
+#[cfg_attr(
+    all(not(target_os = "linux"), not(test)),
+    expect(dead_code, reason = "used by the Linux portal")
+)]
+pub(crate) fn chosen<T>(mut streams: Vec<T>) -> Option<T> {
+    if streams.len() > 1 {
+        log::warn!(
+            "screencast: the portal gave {} streams; the last one is used",
+            streams.len()
+        );
+    }
+    streams.pop()
+}
+
 /// The kind of a stream from its `source_type` (a virtual screen counts as a screen; a portal
 /// that does not say is taken as a screen).
 #[cfg_attr(
@@ -223,6 +239,14 @@ mod tests {
     fn an_empty_token_is_no_token() {
         let picked = selection(4, MONITOR, 2, Some(String::new())).unwrap();
         assert_eq!(picked.persist, Some((PERSIST_UNTIL_REVOKED, None)));
+    }
+
+    #[test]
+    fn the_last_of_several_streams_is_the_one_picked() {
+        // The order is that of KDE's code at v5.24.5, not an answer recorded from it.
+        assert_eq!(chosen(vec!["the recording's", "the live's"]), Some("the live's"));
+        assert_eq!(chosen(vec!["the only one"]), Some("the only one"));
+        assert_eq!(chosen::<&str>(Vec::new()), None);
     }
 
     #[test]
