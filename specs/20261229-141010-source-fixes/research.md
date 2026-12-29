@@ -413,6 +413,8 @@ Shared rule, one pure function `retryWait(refusals, retryAfterMs, random)` in a 
   every call fails, for the port as well. (2) A recorded pinhole that the router answers with 606 is never forgotten: 5 tries at every start, though pinholes end by themselves within a day (`igd-ip6.txt:448-450`).
 - **Both taken in** (maintainer, 2026-12-29; FR-020):
   - (1) When two asks in a row, port or pinhole, end in `NoAnswer` or `Network`, the router is searched again, at most once each 60 s. Nothing found, or the same address: all stays as it is.
+    Another router found while the gateway is away (neither at the same IP nor the gateway) changes nothing either (added in the implementation: it would keep the live on the
+    wrong router after the gateway is back).
     Another address: `self.router` changes, the openings are asked for there in the same step, and the old ones go to `self.left`, so they stay recorded. Two asks: **[A]**, so that one lost answer does not search.
     What a real router does at such a restart: **[A]**, no router at hand; the test data is invented and says so.
   - (2) In `clean_up`, a **pinhole** answered with 606 or 704 is told `Closed`. A **port** answered with 606 stays: there the code only says that the action is not authorized.

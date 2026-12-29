@@ -471,7 +471,7 @@ fn left(deadline: Instant) -> Result<Duration, UpnpError> {
 }
 
 /// The local address that a request for `url` goes to.
-fn host(url: &str) -> Option<Ipv4Addr> {
+pub fn host(url: &str) -> Option<Ipv4Addr> {
     match target(url)?.0 {
         SocketAddr::V4(address) => Some(*address.ip()),
         SocketAddr::V6(_) => None,

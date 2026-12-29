@@ -19,6 +19,7 @@
 | no router answered | search again every 60 s |
 | an opening refused, or no answer | ask again every 60 s |
 | 718, at the start or at a renewal | ask who has the port: this PC with the same port, **made**; another, **conflict**; no entry or no answer, **refused** |
+| two asks in a row, of either opening, with no answer at the control address | searched again, at most once every 60 s; the same address, none, or a router that is neither at the same IP nor the gateway: as it was; another address: both openings are made there, the old ones stay recorded and are tried again |
 | conflict | asked again every 60 s too: the other may leave |
 | 718 for this PC's own mapping | **made**, asked again every 60 s: the router did not renew it, so it may end |
 | a renewal with no answer | as it was, asked again every 60 s |
@@ -34,7 +35,7 @@
 | no IPv4 at Go live | told as no router; searched when there is one |
 | an old opening not closed (refused, 714 included, or no answer) | stays recorded; tried again each time the port is asked for and at the end, a port only while still mapped to the old address |
 | end of the live | close everything made |
-| an earlier run's opening, at the start | closed if still the PC's it was made for; no answer or refused: kept, tried 5 times 60 s apart and at the next start |
+| an earlier run's opening, at the start | closed if still the PC's it was made for; no answer or refused: kept, tried 5 times 60 s apart and at the next start; an IPv6 one answered with 606 or 704 is forgotten |
 
 Each change tells the state once. An opening is recorded for the cleanup before the state is told, as today.
 Address changes arrive with every gathering of Access, one each 30 s at least, so within 60 s. The PC an old opening belongs to is
