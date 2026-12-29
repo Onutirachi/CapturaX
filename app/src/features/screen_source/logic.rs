@@ -717,7 +717,7 @@ impl ScreenSource {
                 }
                 ScreenEvent::Lost => self.gone(consumer),
                 // The hub's `capped`, which comes with the report.
-                ScreenEvent::TurnedToWgc => Vec::new(),
+                ScreenEvent::Limited => Vec::new(),
                 ScreenEvent::Error(text) => {
                     log::warn!("{}: session {number}: {text}", consumer.name());
                     self.gone(consumer)

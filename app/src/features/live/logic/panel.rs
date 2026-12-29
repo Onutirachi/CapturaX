@@ -59,6 +59,8 @@ pub struct Panel {
     devices: Option<Vec<DeviceRow>>,
     audio: Option<AudioRows>,
     quality: Option<QualityRows>,
+    /// Windows caps every window here, which Quality warns of ([`Listed::capped`], as last listed).
+    warns_windows: bool,
     /// The window picked for the live in this run, never saved (FR-007, recording FR-014).
     pub window: Option<u64>,
     /// The Audio list while that window is picked (FR-009, recording FR-018a): its app alone at
@@ -92,6 +94,11 @@ impl Panel {
     /// The smaller size Quality warns of; None also when it does not show.
     pub fn warned(&self) -> Option<Reduced> {
         self.quality.as_ref()?.reduced
+    }
+
+    /// Whether Quality warns of a window's about 60 frames a second.
+    pub fn warns_windows(&self) -> bool {
+        self.warns_windows
     }
 
     /// Quality warns of `reduced`, for the starts' tests.
@@ -178,6 +185,7 @@ impl Panel {
             self.quality = None;
             return Vec::new();
         };
+        self.warns_windows = listed.capped;
         let source = self.quality_source(listed, settings, facts);
         let reduced = facts.recording.live_encoder.as_ref().and_then(|encoder| {
             let chosen = self.output(&source, listed, settings, facts)?;

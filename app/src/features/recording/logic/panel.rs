@@ -60,6 +60,8 @@ pub struct Panel {
     devices: Option<Vec<DeviceRow>>,
     audio: Option<AudioRows>,
     quality: Option<QualityRows>,
+    /// Windows caps every window here, which Quality warns of ([`Listed::capped`], as last listed).
+    warns_windows: bool,
     /// The window picked on the Windows tab in this run (its handle); never saved (FR-014).
     pub window: Option<u64>,
     /// The Audio list while that window is chosen (FR-018a): its app alone at first; never saved.
@@ -99,6 +101,11 @@ impl Panel {
     /// The smaller size Quality warns of; None also when it does not show.
     pub fn warned(&self) -> Option<Reduced> {
         self.quality.as_ref()?.reduced
+    }
+
+    /// Whether Quality warns of a window's about 60 frames a second.
+    pub fn warns_windows(&self) -> bool {
+        self.warns_windows
     }
 
     /// Quality warns of `reduced`, for the starts' tests.
@@ -195,6 +202,7 @@ impl Panel {
             self.quality = None;
             return Vec::new();
         };
+        self.warns_windows = listed.capped;
         let rows = self.quality_rows(listed, &self.in_effect(settings), facts, table);
         if self.quality.as_ref() == Some(&rows) {
             return Vec::new();

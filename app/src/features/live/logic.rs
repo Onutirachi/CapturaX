@@ -1925,6 +1925,8 @@ impl Logic for Live {
         // Read as it runs: a screen may turn to its other way after the start.
         // Before the reduced size's notice, which takes its place when both come.
         let (fps, unseen) = self.runs;
+        // A window Windows limits by itself: the panel did not warn (source fixes FR-009).
+        let unseen = unseen || !self.panel.warns_windows();
         if self.machine.is_live() && !self.capped_told && source::tells_cap(ctx.facts, Consumer::Live, fps, unseen) {
             self.capped_told = true;
             outs.push(Out::Tell(Note::ShowNotice(EventNotice::LiveCapped)));
@@ -4346,17 +4348,23 @@ mod tests {
                 .any(|out| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::LiveCapped))))
         };
         let settings = screen_settings(None);
-        for (from, a_window, fps, want) in [
-            (GoFrom::Panel, false, 144, true),
-            (GoFrom::Hotkey, false, 60, false),
-            (GoFrom::Panel, true, 144, false),
-            (GoFrom::Hotkey, true, 144, true),
+        for (from, a_window, warned, fps, want) in [
+            (GoFrom::Panel, false, true, 144, true),
+            (GoFrom::Hotkey, false, true, 60, false),
+            (GoFrom::Panel, true, true, 144, false),
+            (GoFrom::Panel, true, false, 144, true),
+            (GoFrom::Hotkey, true, true, 144, true),
         ] {
-            let case = format!("{from:?} window {a_window} {fps}");
+            let case = format!("{from:?} window {a_window} warned {warned} {fps}");
             let mut facts = two_encoders();
             let hold = facts.screen_source.live.as_mut().unwrap();
             (hold.fps, hold.capped) = (fps, true);
             let mut live = Live::default();
+            let listed = Listed {
+                capped: warned,
+                ..Listed::default()
+            };
+            on_facts(&mut live, Event::Screens(Some(listed)), None, &settings, &facts);
             asked_and_built(&mut live, Event::GoAsked(from), &facts);
             if a_window {
                 facts.screen_source.live.as_mut().unwrap().target =

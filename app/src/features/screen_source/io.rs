@@ -300,7 +300,7 @@ impl Io {
                     };
                     hub.playing(*number, size);
                 }
-                ScreenEvent::TurnedToWgc => hub.turned_to_wgc(*number),
+                ScreenEvent::Limited => hub.limited(*number),
                 ScreenEvent::Lost | ScreenEvent::Error(_) => {
                     if let ScreenEvent::Error(text) = screen {
                         log::warn!("screens: session {number}: {text}");

@@ -546,10 +546,11 @@ impl<B: Backend> Hub<B> {
         Some(key)
     }
 
-    /// The session went to the backend's other way by itself (`ScreenEvent::TurnedToWgc`), with its limit.
-    pub fn turned_to_wgc(&mut self, number: u64) {
+    /// The session gives about 60 frames a second at most (`ScreenEvent::Limited`), also where the
+    /// backend's ways usually do not (source fixes FR-009).
+    pub fn limited(&mut self, number: u64) {
         if let Some(entry) = self.open.values_mut().find(|e| e.number == number) {
-            entry.seen.capped = self.backend.capped(&entry.source, true);
+            entry.seen.capped = true;
         }
     }
 
@@ -721,6 +722,8 @@ mod tests {
         monitors: HashMap<String, u64>,
         /// The backend has another way to open a screen.
         fallback: bool,
+        /// Windows 11 24H2 or later: no way is known as capped.
+        full_rate: bool,
         /// The card each session was opened on, in the order of the log's.
         cards: Vec<Option<i64>>,
     }
@@ -781,9 +784,9 @@ mod tests {
         fn monitor(&self, path: &str) -> Option<u64> {
             self.0.borrow().monitors.get(path).copied()
         }
-        /// As before Windows 11 24H2.
+        /// As before Windows 11 24H2, unless `full_rate`.
         fn capped(&self, source: &Source, fallback: bool) -> bool {
-            fallback || matches!(source, Source::Window { .. })
+            !self.0.borrow().full_rate && (fallback || matches!(source, Source::Window { .. }))
         }
         fn has_fallback(&self, source: &Source) -> bool {
             self.0.borrow().fallback && matches!(source, Source::Monitor { .. })
@@ -1130,12 +1133,15 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_that_turned_to_the_other_way_by_itself_is_capped() {
-        let (mut hub, _world) = hub();
-        hub.acquire(&screen(5), P1080, None, Recording, Instant::now());
-        assert!(!hub.seen(&screen_key()).unwrap().capped);
-        hub.turned_to_wgc(1);
-        assert!(hub.seen(&screen_key()).unwrap().capped);
+    fn a_session_that_says_it_is_limited_is_capped_on_every_windows() {
+        for full_rate in [false, true] {
+            let (mut hub, world) = hub();
+            world.borrow_mut().full_rate = full_rate;
+            hub.acquire(&screen(5), P1080, None, Recording, Instant::now());
+            assert!(!hub.seen(&screen_key()).unwrap().capped);
+            hub.limited(1);
+            assert!(hub.seen(&screen_key()).unwrap().capped, "full rate {full_rate}");
+        }
     }
 
     #[test]

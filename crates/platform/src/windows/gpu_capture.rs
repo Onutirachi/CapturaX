@@ -388,6 +388,24 @@ pub(crate) struct Capture {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
     frames: Arc<Frames>,
+    limited: bool,
+}
+
+/// Whether Windows took the `option` of a capture; one it refuses is told in the log, and the capture goes on
+/// without it (source fixes FR-009; WebRTC `wgc_capture_session.cc`, OBS `winrt-capture.cpp` for the interval).
+fn taken(option: &str, set: windows::core::Result<()>) -> bool {
+    set.inspect_err(|error| log::warn!("capture: Windows refused {option}: {error}"))
+        .is_ok()
+}
+
+/// Whether the capture is limited to about 60 pictures a second, by what Windows answered to its
+/// `MinUpdateInterval`. Refused, a window goes on limited; a screen's capture ends, as desktop duplication
+/// gives its full rate (source fixes FR-009, research R10).
+fn limited(window: bool, set: windows::core::Result<()>) -> windows::core::Result<bool> {
+    match window {
+        true => Ok(!taken("the full rate", set)),
+        false => set.map(|()| false),
+    }
 }
 
 // SAFETY: the session and the pool are agile WinRT objects (free-threaded pool).
@@ -494,10 +512,13 @@ impl Capture {
         // A window's pointer follows its app being in front (the watcher); a screen keeps it.
         let process = window.map_or(0, |(hwnd, _)| process_of(hwnd));
         let cursor = window.is_none() || in_front(process);
-        session.SetIsCursorCaptureEnabled(cursor)?;
+        // Refused, the pointer shows: the watcher tries again at the next change.
+        let cursor = !taken("to set the pointer", session.SetIsCursorCaptureEnabled(cursor)) || cursor;
+        let mut held = false;
         if full_rate() {
             let interval = min_update_interval_100ns(fps);
-            session.SetMinUpdateInterval(TimeSpan { Duration: interval })?;
+            let set = session.SetMinUpdateInterval(TimeSpan { Duration: interval });
+            held = limited(window.is_some(), set)?;
             log::info!(
                 "capture: {target:?} at {fps} fps, MinUpdateInterval {} us",
                 interval / 10
@@ -513,7 +534,17 @@ impl Capture {
             window.map(|_| (process, cursor)),
             on_closed,
         );
-        Ok(Capture { session, pool, frames })
+        Ok(Capture {
+            session,
+            pool,
+            frames,
+            limited: held,
+        })
+    }
+
+    /// Windows refused the full rate: about 60 pictures a second at most.
+    pub(crate) fn limited(&self) -> bool {
+        self.limited
     }
 }
 
@@ -790,6 +821,19 @@ mod tests {
     use gst::prelude::ObjectExt as _;
 
     use super::*;
+
+    /// The error is invented: no report of a refusal was found.
+    #[test]
+    fn a_refused_option_does_not_end_a_windows_capture() {
+        let refused = || Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL));
+        assert!(taken("an option", Ok(())));
+        assert!(!taken("an option", refused()));
+        assert_eq!(limited(true, Ok(())), Ok(false));
+        assert_eq!(limited(true, refused()), Ok(true));
+        // A screen has desktop duplication, at its full rate.
+        assert_eq!(limited(false, Ok(())), Ok(false));
+        assert!(limited(false, refused()).is_err());
+    }
 
     /// The pipeline must work on the capture's own device (compatibility FR-009).
     #[test]

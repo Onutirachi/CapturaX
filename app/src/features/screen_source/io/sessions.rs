@@ -90,7 +90,7 @@ impl Backend for ScreenSessions {
                 let device = GpuDevice::new(card)?;
                 log::info!("screens: session {number} captures on card {:#x}", device.card());
                 Ok(FedSource::new(device.context(), move |feed| {
-                    let ended = feed.clone();
+                    let (ended, told) = (feed.clone(), feed.clone());
                     let capture = GpuCapture::start(
                         device,
                         target,
@@ -98,6 +98,9 @@ impl Backend for ScreenSessions {
                         move |buffer, size, arrived| feed.push(buffer, size, arrived),
                         move || ended.end(),
                     )?;
+                    if capture.limited() {
+                        told.limited();
+                    }
                     Ok(Box::new(capture) as Box<dyn Send>)
                 }))
             })

@@ -1854,9 +1854,11 @@ impl Logic for Recording {
             .screen_source
             .get(Consumer::Recording)
             .map_or(0, |held| held.video().fps);
+        // A window Windows limits by itself: the panel did not warn (source fixes FR-009).
+        let unseen = self.unseen || !self.panel.warns_windows();
         if self.machine.is_recording()
             && !self.capped_told
-            && source::tells_cap(ctx.facts, Consumer::Recording, fps, self.unseen)
+            && source::tells_cap(ctx.facts, Consumer::Recording, fps, unseen)
         {
             self.capped_told = true;
             outs.push(Out::Tell(Note::ShowNotice(EventNotice::RecordingCapped)));
@@ -3551,16 +3553,22 @@ mod tests {
             title_bar: false,
         });
         // The window's warning was seen in the panel; a screen's could not be.
-        for (ask, a_window, fps, want) in [
-            (Event::StartAsked, false, 144, true),
-            (Event::KeyPressed, false, 144, true),
-            (Event::KeyPressed, false, 60, false),
-            (Event::StartAsked, true, 144, false),
-            (Event::KeyPressed, true, 144, true),
+        for (ask, a_window, warned, fps, want) in [
+            (Event::StartAsked, false, true, 144, true),
+            (Event::KeyPressed, false, true, 144, true),
+            (Event::KeyPressed, false, true, 60, false),
+            (Event::StartAsked, true, true, 144, false),
+            (Event::StartAsked, true, false, 144, true),
+            (Event::KeyPressed, true, true, 144, true),
         ] {
-            let case = format!("{ask:?} window {a_window} {fps}");
+            let case = format!("{ask:?} window {a_window} warned {warned} {fps}");
             let mut held = screen_held(&fast, Stage::Ready);
             let mut recording = Recording::default();
+            let listed = Listed {
+                capped: warned,
+                ..Listed::default()
+            };
+            on(&mut recording, Event::Screens(Some(listed)), at);
             on(&mut recording, Event::Encoders(table()), at);
             on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());
             let ready = Event::HeldScreen(ScreenChange::Ready);
