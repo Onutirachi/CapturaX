@@ -183,7 +183,7 @@ impl GpuCapture {
     }
 
     /// Starts capturing `target` on `device` for a `fps` output: at most two pictures a frame period
-    /// come. `on_picture` runs on a system thread for each new picture (none while nothing changes or a
+    /// come. None leaves Windows its own pace, about 60 a second, as before Windows 11 24H2. `on_picture` runs on a system thread for each new picture (none while nothing changes or a
     /// window is minimized): a buffer of one `D3D11Memory` (B8G8R8A8, shareable with Direct3D 12
     /// on the GPU; its texture is reused once the buffer is freed), its size and when Windows
     /// composed it. `on_closed` runs once when the window closes, the screen leaves or the
@@ -191,7 +191,7 @@ impl GpuCapture {
     pub fn start(
         device: GpuDevice,
         target: GpuTarget,
-        fps: u32,
+        fps: Option<u32>,
         on_picture: impl Fn(gst::Buffer, (u32, u32), std::time::Instant) + Send + Sync + 'static,
         on_closed: impl Fn() + Send + Sync + 'static,
     ) -> Result<GpuCapture, String> {

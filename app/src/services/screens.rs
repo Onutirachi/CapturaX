@@ -568,13 +568,24 @@ impl<B: Backend> Hub<B> {
         Some(entry.change(What::Back))
     }
 
-    /// The session was lost or failed (`ScreenEvent::Lost`, `Error`). A window that no longer
+    /// The session failed (`ScreenEvent::Error`, or silence). A window that no longer
     /// exists is gone; one that still does (the graphics device was lost) is missing, its session
-    /// closed and opened again every [`SCREEN_POLL`]. A screen whose session failed before its
-    /// first frame opens again the backend's other way, once; else it is missing, its session
+    /// closed and opened again every [`SCREEN_POLL`]. A source whose session failed before its
+    /// first frame opens again the backend's other way, once; else a screen is missing, its session
     /// closed and the screen list read every [`SCREEN_POLL`]. A source already missing whose
     /// reopen failed (listed before it can be captured) tries again later, with no change.
     pub fn lost(&mut self, number: u64, now: Instant) -> Option<Change> {
+        self.close_lost(number, true, now)
+    }
+
+    /// The session's pictures ended (`ScreenEvent::Lost`): as [`Hub::lost`], but a window's capture had
+    /// started, so it opens again the same way (source fixes FR-010). A window that gave nothing yet is
+    /// minimized or still, not failed.
+    pub fn ended(&mut self, number: u64, now: Instant) -> Option<Change> {
+        self.close_lost(number, false, now)
+    }
+
+    fn close_lost(&mut self, number: u64, failed: bool, now: Instant) -> Option<Change> {
         let (key, entry) = self.open.iter().find(|(_, e)| e.number == number)?;
         let key = key.clone();
         let exists = match entry.source {
@@ -594,11 +605,8 @@ impl<B: Backend> Hub<B> {
         }
         entry.close_session(&mut self.backend);
         entry.silent_at = None;
-        if matches!(entry.source, Source::Monitor { .. })
-            && !entry.fallback
-            && !entry.framed
-            && self.backend.has_fallback(&entry.source)
-        {
+        let started = !failed && matches!(entry.source, Source::Window { .. });
+        if !entry.fallback && !entry.framed && !started && self.backend.has_fallback(&entry.source) {
             let failed = entry.number;
             let number = self.backend.number();
             if let Some(session) = self.backend.open_fallback(&entry.source, entry.size, number) {
@@ -720,7 +728,7 @@ mod tests {
         numbers: u64,
         windows: HashMap<u64, platform::capture::WindowState>,
         monitors: HashMap<String, u64>,
-        /// The backend has another way to open a screen.
+        /// The backend has another way to open a source.
         fallback: bool,
         /// Windows 11 24H2 or later: no way is known as capped.
         full_rate: bool,
@@ -788,8 +796,8 @@ mod tests {
         fn capped(&self, source: &Source, fallback: bool) -> bool {
             !self.0.borrow().full_rate && (fallback || matches!(source, Source::Window { .. }))
         }
-        fn has_fallback(&self, source: &Source) -> bool {
-            self.0.borrow().fallback && matches!(source, Source::Monitor { .. })
+        fn has_fallback(&self, _source: &Source) -> bool {
+            self.0.borrow().fallback
         }
         fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<u64> {
             self.0.borrow_mut().log.push(Call::Fallback {
@@ -1203,6 +1211,55 @@ mod tests {
             take(&world)[..],
             [Call::Fallback { number: 3, .. }, Call::Tap(3, 1)]
         ));
+    }
+
+    #[test]
+    fn a_window_whose_capture_ends_before_a_picture_opens_the_same_way() {
+        let (mut hub, world) = hub();
+        world.borrow_mut().fallback = true;
+        set_window(&world, Some(Os::Minimized));
+        let now = Instant::now();
+        hub.acquire(&window(true), P1080, None, Recording, now);
+        take(&world);
+        // The graphics driver restarted.
+        assert_eq!(hub.ended(1, now).unwrap().what, What::Missing);
+        hub.tick(now + SCREEN_POLL);
+        assert!(!take(&world).iter().any(|call| matches!(call, Call::Fallback { .. })));
+    }
+
+    #[test]
+    fn a_window_whose_capture_does_not_start_opens_the_other_way_once() {
+        let (mut hub, world) = hub();
+        world.borrow_mut().fallback = true;
+        set_window(&world, Some(Os::Normal));
+        let now = Instant::now();
+        hub.acquire(&window(true), P1080, None, Recording, now);
+        // Its silence is no failure: a still or minimized window gives nothing.
+        assert!(
+            hub.tick(now + SILENT)
+                .iter()
+                .all(|c| !matches!(c.what, What::Reopened { .. }))
+        );
+        take(&world);
+        assert_eq!(hub.lost(1, now).unwrap().what, What::Reopened { number: 2 });
+        assert!(matches!(
+            take(&world)[..],
+            [Call::Close(1), Call::Fallback { number: 2, .. }]
+        ));
+        assert_eq!(hub.lost(2, now).unwrap().what, What::Missing, "once");
+        // One that played is only missing, and one that closed is gone.
+        let (mut hub, world) = self::hub();
+        world.borrow_mut().fallback = true;
+        set_window(&world, Some(Os::Normal));
+        hub.acquire(&window(true), P1080, None, Recording, now);
+        hub.first_frame(1);
+        assert_eq!(hub.lost(1, now).unwrap().what, What::Missing);
+        let (mut hub, world) = self::hub();
+        world.borrow_mut().fallback = true;
+        set_window(&world, Some(Os::Normal));
+        hub.acquire(&window(true), P1080, None, Recording, now);
+        set_window(&world, None);
+        assert_eq!(hub.lost(1, now).unwrap().what, What::Gone);
     }
 
     #[test]

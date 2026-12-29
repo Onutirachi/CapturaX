@@ -413,13 +413,13 @@ unsafe impl Send for Capture {}
 unsafe impl Sync for Capture {}
 
 impl Capture {
-    /// Starts capturing `target` on `device` for a `fps` output. `on_picture` runs on a system
+    /// Starts capturing `target` on `device` for a `fps` output (None: at Windows' own pace). `on_picture` runs on a system
     /// thread for each new picture (its buffer, size and composition time); `on_closed` once when the window
     /// closes or the screen leaves.
     pub(crate) fn start(
         device: Device,
         target: GpuTarget,
-        fps: u32,
+        fps: Option<u32>,
         on_picture: impl Fn(gst::Buffer, (u32, u32), Instant) + Send + Sync + 'static,
         on_closed: impl Fn() + Send + Sync + 'static,
     ) -> windows::core::Result<Capture> {
@@ -515,7 +515,7 @@ impl Capture {
         // Refused, the pointer shows: the watcher tries again at the next change.
         let cursor = !taken("to set the pointer", session.SetIsCursorCaptureEnabled(cursor)) || cursor;
         let mut held = false;
-        if full_rate() {
+        if let Some(fps) = fps.filter(|_| full_rate()) {
             let interval = min_update_interval_100ns(fps);
             let set = session.SetMinUpdateInterval(TimeSpan { Duration: interval });
             held = limited(window.is_some(), set)?;

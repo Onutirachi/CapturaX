@@ -171,8 +171,11 @@ Limits, each told by the app when it applies:
   screen when the usual way to capture it fails.
 - When the encoder loses more than 5 % of the frames, a notice says so once.
 
-HDR screens are recorded and streamed in standard range. Before Windows 11 24H2 their highlights are
-cut and windows come out too bright; the app does not warn of this one.
+HDR screens are recorded and streamed in standard range. Before Windows 11 24H2 the highlights of a
+whole screen are cut; the app does not warn of this one.
+
+In a window's capture the mouse pointer shows only while its app is in front, from Windows 10 2004 on;
+before, it always shows.
 
 If the hardware encoder fails or the files look wrong, set `CAPTURAX_ENCODER=software` before
 starting the app: it records and streams H.264 with x264 only. `nvidia`, `amd` and `intel` keep only

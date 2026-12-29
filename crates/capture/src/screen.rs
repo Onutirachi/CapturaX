@@ -1,7 +1,7 @@
 //! A screen or window capture for the recording (recording spec, research R7, R9,
-//! contracts/record.md `ScreenSession`). On Windows 11 24H2 and later the app's own Windows
-//! Graphics Capture (`crates/platform`, direct link FR-043, research R21) pushes each new picture
-//! as it is composed, on the GPU ([`ScreenSession::feed`]):
+//! contracts/record.md `ScreenSession`). For a window, and for a screen on Windows 11 24H2 and later,
+//! the app's own Windows Graphics Capture (`crates/platform`, direct link FR-043, research R21; source
+//! fixes FR-010) pushes each new picture as it is composed, on the GPU ([`ScreenSession::feed`]):
 //!
 //! ```text
 //! appsrc (memory:D3D11Memory, BGRA, no fixed rate) ! d3d12upload
@@ -13,7 +13,8 @@
 //! its own, `d3d12upload` copies a picture the capture's device may still be writing, and gives a
 //! black or an older one (compatibility FR-009, research R1).
 //!
-//! Before 24H2 (no `MinUpdateInterval`: WGC would give about 60 a second), GStreamer's capture:
+//! For a screen before 24H2 (no `MinUpdateInterval`: WGC would give about 60 a second), and for what the
+//! app's own capture does not start on, GStreamer's capture:
 //!
 //! ```text
 //! d3d12screencapturesrc capture-api=dxgi (a screen) | wgc (a window, or a screen dxgi failed on)

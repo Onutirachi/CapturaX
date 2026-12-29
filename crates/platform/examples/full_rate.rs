@@ -5,11 +5,13 @@
 //! cargo run -p capturax-platform --example full_rate -- screen 27G2G4 144 10
 //! cargo run -p capturax-platform --example full_rate -- window "TestUFO" 144 10
 //! cargo run -p capturax-platform --example full_rate -- window "TestUFO" 144 10 title-bar
+//! cargo run -p capturax-platform --example full_rate -- window "TestUFO" 144 10 no-interval
 //! ```
 //!
 //! Captures the screen with that model (or the window whose title holds the text) for a `fps`
 //! output for the given seconds, and prints the pictures each second (Windows sends one only when
 //! the picture changed: on a 144 Hz screen with the UFOs moving, about 144) and their sizes.
+//! `no-interval` leaves `MinUpdateInterval` out, as before Windows 11 24H2 (source fixes FR-010).
 
 fn main() {
     #[cfg(windows)]
@@ -36,7 +38,9 @@ fn run() {
     );
     let fps: u32 = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(144);
     let seconds: u64 = args.get(3).and_then(|a| a.parse().ok()).unwrap_or(10);
-    let title_bar = args.get(4).is_some_and(|a| a == "title-bar");
+    let has = |option: &str| args.iter().skip(4).any(|a| a == option);
+    let title_bar = has("title-bar");
+    let interval = !has("no-interval");
     let target = if kind == "window" {
         let window = capture::windows()
             .into_iter()
@@ -74,7 +78,7 @@ fn run() {
     let capture = GpuCapture::start(
         GpuDevice::new(None).expect("no device"),
         target,
-        fps,
+        interval.then_some(fps),
         move |_buffer, size, arrived| {
             let mut seen = sink.lock().unwrap();
             seen.count += 1;
