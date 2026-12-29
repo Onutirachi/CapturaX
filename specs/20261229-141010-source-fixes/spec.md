@@ -30,6 +30,13 @@ stays as it is, the preview's latency first (constitution I).
 - Q: The recording's automatic bitrate at 1440p and 4K? → A: 24 Mbps at 1440p60, 40 at 2160p30 and 60 at 2160p60, in
   H.264; the larger files are accepted (FR-018).
 - Q: Does a new advisory block a merge? → A: No. A check of its own, red and visible, not required (FR-025).
+- Q: From how much is an input's time wrong? → A: 200 ms, where our tracks begin to cut the sound; Chromium's 500 ms would leave
+  200 to 500 ms silent (FR-012).
+- Q: Windows before 11 24H2 use our own window capture, never tried there. With a way back? → A: Yes, the capture of today when
+  ours does not start (FR-010).
+- Q: The first app closes or dies while a second start waits? → A: The second opens (FR-007).
+- Q: The screenshots' cleanup may delete a recording's copy in one shared folder. Here? → A: Yes; each cleans only its own (FR-017).
+- Q: A router back with another control address, and an old opening it calls another's. Here? → A: Yes, both (FR-020).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -164,7 +171,8 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 - **FR-006** (PLA-3): A failed settings save MUST be tried again after a short wait, and a change not yet saved MUST stay
   marked as such, so that the next save and the one at quit include it.
 - **FR-007** (PLA-1, PLA-7): Only one CapturaX MUST run per settings file, whatever a second start does while the first
-  is loading, and later starts MUST still raise its window. A second start MUST wait up to 20 s for a busy app.
+  is loading, and later starts MUST still raise its window. A second start MUST wait up to 20 s for a busy app,
+  and opens itself when the first one closes or dies meanwhile.
 
 **Screen, window and device capture**
 
@@ -174,13 +182,14 @@ The maintainer sees in the project's checks when a library the app uses has a pu
   goes on by that one at the full rate.
 - **FR-010** (SCR-6): In a window capture, the pointer MUST appear only while that window is in front, from Windows 10
   2004 on, before 11 24H2 too. Older ones cannot hide it.
+  Where this way of capture does not start, the window MUST still be captured as today.
 - **FR-011** (CAP-3): In **Lowest latency**, when the source is as fast as the monitor or faster, the frame shown SHOULD
   be the newest at the moment the monitor can take one. It is measured first and built only if SC-006 is met; if not,
   the figures are written down and today's order stays.
 
 **Sound**
 
-- **FR-012** (AUD-3): An input whose times are wrong by more than 500 ms, without saying so, MUST be recorded and streamed
+- **FR-012** (AUD-3): An input whose times are wrong by more than 200 ms, without saying so, MUST be recorded and streamed
   in time, by the moment its sound arrives.
 - **FR-013** (AUD-8): Virtual and duplex PipeWire inputs MUST be listed and work as any other input. Monitors of outputs
   stay out, as today.
@@ -195,6 +204,7 @@ The maintainer sees in the project's checks when a library the app uses has a pu
   run more than 0.25 s behind because of them.
 - **FR-017** (REC-10): A partial copy left by a crash MUST be removed later by the app, only when it is the app's own, its
   recording exists and no copy is being made. The recording is never touched.
+  The screenshots' cleanup MUST remove only the screenshots' own partial files, also when both use one folder.
 - **FR-018** (REC-13): The recording's automatic bitrate at 1440p and 4K MUST follow the published recommendation, in
   H.264: 24 Mbps at 1440p60, 40 at 2160p30 and 60 at 2160p60 (today 20, 25 and 35), and 16 at 1440p30 (today 14). Up to 1080p,
   the live's bitrate and one set by hand stay as they are; the size estimate follows.
@@ -203,7 +213,9 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 
 - **FR-019** (LIV-6): The router search MUST also ask the PC's gateway directly.
 - **FR-020** (LIV-7): When the router refuses to renew an IPv6 opening, for any reason, the app MUST make a new one during
-  the same live, and still close at the end what it opened.
+  the same live, and still close at the end what it opened. A router that
+  stops answering at its control address MUST be searched again during the live. A recorded opening that the router says is
+  another's MUST be forgotten, not asked for at every start.
 - **FR-021** (LIV-19): A lost message MUST NOT leave the public address unknown when the other server gives none: the lookup repeats its
   question to each server, and ends within 3 s. When
   it is sent and what it sends do not change (constitution V).
@@ -267,7 +279,7 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 - **Ours, no source yet**: 200 MB and 0.25 s (FR-016), 1 s at quit (FR-022), and the times of SC-001. The cost of FR-016:
   an encoder that stops for longer than 0.27 s at 4K60, or 0.6 s at 1440p60, loses frames that today would wait up to 1 s; 1080p60
   from a screen keeps its 1 s.
-- 500 ms (FR-012) and 20 s (FR-007) are Chromium's values, from the comparison; the plan opens them again.
+- 20 s (FR-007) is Chromium's value; 200 ms (FR-012) is ours, from the tracks' limit (research R13).
 - The recommendation of FR-018 is YouTube's: 24 Mbps at 1440p60, 35 to 45 at 2160p30, 53 to 68 at 2160p60. Above 60 frames a
   second there is no source: today's proportion is kept (31 and 77); HEVC and AV1 keep today's proportion to H.264.
 - The update may also replace six versions their authors withdrew (`serde`, `serde_core`, `serde_derive`,

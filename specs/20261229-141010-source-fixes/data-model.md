@@ -15,6 +15,7 @@ No new setting and no change to the settings file. What is new lives in memory. 
 | Raw pictures waiting, recording | 1 s and 200 MB, whichever comes first | 200 MB assumed (= OBS's 16 pictures at 4K) | FR-016 |
 | Raw pictures waiting, live | 0.25 s and 200 MB | assumed (15 pictures at 60 FPS, inside OBS's 6 to 16) | FR-016 |
 | A left partial copy | not written for 60 s | the screenshots' rule | FR-017 |
+| An input's time is wrong | over 200 ms old | ours: the silence limit of our tracks | FR-012 |
 | Address lookup, each server | sent at 0 and 0.5 s, ends at 1.5 s | 0.5 s RFC 8489; the rest assumed | FR-021 |
 | Clipboard at quit | at most 1 s; on Wayland alive 0.5 s after the last copy | assumed | FR-022 |
 

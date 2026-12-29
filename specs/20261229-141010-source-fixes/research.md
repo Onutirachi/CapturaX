@@ -407,6 +407,12 @@ Shared rule, one pure function `retryWait(refusals, retryAfterMs, random)` in a 
 - **Risk:** a router that gives a new id without checking owners could have given our old id to another PC; closing it would close theirs. Needs a restart and an answer that is neither 704 nor 606: **[A]** rare.
 - **Seen beside it, not in the spec:** (1) a router that restarts with another control address (some TP-Link paths look random: `/ipc1677027382214178` in our test data) is never searched again in that live: `router` stays set and
   every call fails, for the port as well. (2) A recorded pinhole that the router answers with 606 is never forgotten: 5 tries at every start, though pinholes end by themselves within a day (`igd-ip6.txt:448-450`).
+- **Both taken in** (maintainer, 2026-12-29; FR-020):
+  - (1) When two asks in a row, port or pinhole, end in `NoAnswer` or `Network`, the router is searched again, at most once each 60 s. Nothing found, or the same address: all stays as it is.
+    Another address: `self.router` changes, the openings are asked for there in the same step, and the old ones go to `self.left`, so they stay recorded. Two asks: **[A]**, so that one lost answer does not search.
+    What a real router does at such a restart: **[A]**, no router at hand; the test data is invented and says so.
+  - (2) In `clean_up`, a **pinhole** answered with 606 or 704 is told `Closed`. A **port** answered with 606 stays: there the code only says that the action is not authorized.
+  - **Tests:** `router.rs`: a `Fake` that stops answering while `find` gives another address: found, both opened again; one lost answer: no search; the same address: nothing changes. A saved pinhole with 606: one try, `Closed`; a port with 606: kept.
 
 
 ## R21. LIV-19: STUN request and retransmission

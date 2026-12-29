@@ -4,7 +4,7 @@
 
 ## State
 
-The spec is approved (maintainer, 2026-12-29). The plan is written and waits for approval and five answers. No code. Nothing is pushed.
+The spec is approved (maintainer, 2026-12-29). The plan is approved, its five answers in the spec. The tasks are written, 40. No code. Nothing is pushed.
 
 ## Done in the last session
 
@@ -17,9 +17,9 @@ In the spec's Clarifications and the plan's "Design decisions". Assumed values: 
 
 ## Open questions
 
-The five of [plan.md](plan.md), "Questions for the maintainer".
+None.
 
 ## Next step
 
-Write the answers into the spec (1: FR-012; 2: FR-010; 3: FR-007; 4: FR-017; 5: FR-020) and the plan, then `/speckit-tasks`.
+`/speckit-analyze`, then T001 of [tasks.md](tasks.md) (`/speckit-implement`) once the maintainer says go.
 Tools: `scratch/sf-repro.patch` (tests that show four faults), `scratch/sf-player-503.mjs` (the page after a 503).

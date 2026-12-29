@@ -1,6 +1,6 @@
 # Implementation Plan: Source Fixes
 
-**Branch**: `feat/20261229-141010-source-fixes` | **Date**: 2026-12-29 | **Spec**: [spec.md](spec.md) | **Status**: Waiting for approval
+**Branch**: `feat/20261229-141010-source-fixes` | **Date**: 2026-12-29 | **Spec**: [spec.md](spec.md) | **Status**: Approved (maintainer, 2026-12-29)
 
 **Input**: Feature specification from `specs/20261229-141010-source-fixes/spec.md`
 
@@ -13,7 +13,9 @@ values: [data-model.md](data-model.md); changed rules: [contracts/rules.md](cont
 
 ## Questions for the maintainer
 
-| # | Question | Recommended |
+Answered on 2026-12-29, all as recommended; written into the spec.
+
+| # | Question | Answer |
 |---|---|---|
 | 1 | FR-012: from how much is an input's time wrong? Our tracks cut sound over 200 ms late, so with Chromium's 500 ms a device wrong by 200 to 500 ms stays silent | 200 ms |
 | 2 | FR-010: windows before 11 24H2 change to our own capture, never tried there. With GStreamer's as the way back when ours does not start? | yes, with the way back |

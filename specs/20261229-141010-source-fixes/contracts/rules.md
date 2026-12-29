@@ -35,3 +35,10 @@ Each changes a contract of an earlier spec, which the implementation updates in 
 1. Each search round asks the gateway first, when its address is a local one, then the multicast address. The reply may come from any address; today's checks of it stay.
 2. A renewal refused for any reason but no answer: `AddPinhole` in the same step. Same id: kept, never deleted. New id: the old one is forgotten after 704 or 606,
    else closed with the openings left.
+3. After calls that get no answer at the control address, the router is searched again in the same live; what was opened is asked for again there.
+4. A recorded opening answered with 606 or 704 is forgotten, without more tries.
+
+## Partial files (screenshot, recording; FR-017)
+
+The screenshots' cleanup removes only `.CapturaX *.png.part`; the recording's only its own `.mp4.part` beside its recording. Both read the
+file's own time, and only files not written for 60 s go.
