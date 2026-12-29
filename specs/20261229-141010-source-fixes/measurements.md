@@ -106,6 +106,19 @@ builds alternated. Median of the `ready_ms` medians:
 `pres` is 60 in every run and `repl` 60 at 120 FPS on both builds: no more lost frames. The longest gap between frames is the same (17.3 and 19.2 ms
 against 17.1 and 19.2). The gain is over 1 ms, so FR-011 stays. Both recordings lost 0 of 3577 frames. A 60 FPS source on 60 Hz gains nothing here.
 
+**The card at 1080p60 with its sound** (muted, the default output, Voicemeeter's), 22 s, twice each, alternated:
+
+| | This | `main` |
+|---|---|---|
+| `ready_ms` | 0.7 / 0.7 ms | 0.7 / 0.7 ms |
+| Sound's `wait_ms` | 11.0 / 10.6 ms | 10.9 / 10.4 ms |
+
+One run of this build had one gap of 92 ms: 5 frames did not arrive (`recv` 55) and the card's sound had a gap of 80 ms in the same moment, so it came
+before the preview; the other 15 seconds of that run and the other run had none.
+
+**4K at 144 FPS** could not be tried: the test source gives 45 a second at that size. There `ready_ms`, copy and drawing included, is 1.2 to 1.3 ms on both
+builds, of the 6.9 ms between two refreshes at 144 Hz; that the copy after the wait fits at such a rate is reasoned, not measured.
+
 ## A covered window without the interval (T035; FR-010)
 
 `full_rate -- window <title> 144 <s> no-interval` on a window of another program, the mouse moving over it all the time. A still window gives a
