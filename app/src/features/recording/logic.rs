@@ -2087,14 +2087,14 @@ mod tests {
         // The bitrate is the size made's: 1152 lines, not 2160.
         assert_eq!(
             made(5120, 1440, RecordCodec::H264),
-            ((4096, 1152), Some((5120, 1440)), 20_000)
+            ((4096, 1152), Some((5120, 1440)), 24_000)
         );
         assert_eq!(
             made(7680, 2160, RecordCodec::H264),
-            ((4096, 1152), Some((7680, 2160)), 20_000)
+            ((4096, 1152), Some((7680, 2160)), 24_000)
         );
-        assert_eq!(made(7680, 2160, RecordCodec::Hevc), ((7680, 2160), None, 24_500));
-        assert_eq!(made(3840, 2160, RecordCodec::H264), ((3840, 2160), None, 35_000));
+        assert_eq!(made(7680, 2160, RecordCodec::Hevc), ((7680, 2160), None, 42_000));
+        assert_eq!(made(3840, 2160, RecordCodec::H264), ((3840, 2160), None, 60_000));
     }
 
     #[test]
