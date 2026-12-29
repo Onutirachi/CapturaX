@@ -149,10 +149,10 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 
 - **FR-001** (CAP-2): After No signal, a reopening that fails with any passing error MUST be tried again, as for a device
   lost in any other way, for the preview, a recording and a live.
-- **FR-002** (AUD-4): On Linux, a recording's or live's System, app or input sound MUST return by itself when PipeWire
-  restarts or its stream fails. The gap is silence and the sound stays in time with the picture.
+- **FR-002** (AUD-4): On Linux, a recording's or live's System and app sound MUST return by itself when PipeWire
+  restarts or its stream fails, as an input's already does. The gap is silence and the sound stays in time with the picture.
 - **FR-003** (LIV-3): The viewer page MUST try again, with growing waits, when the stream is refused for a passing reason
-  (full or restarting), without a reload.
+  (the server full or restarting), without a reload. **Live full**, the viewer limit, stays asked every 5 s (direct-link FR-017).
 - **FR-004** (LIV-29): The viewer page MUST open its updates again, with growing waits, when the server refuses them for
   a passing reason. A refusal for access leads to the password or ended state, as it does for the stream.
 
@@ -169,10 +169,11 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 **Screen, window and device capture**
 
 - **FR-008** (SCR-4): When the Linux portal answers with several streams, the capture MUST use the one the user chose.
-- **FR-009** (SCR-7): A capture option that Windows refuses MUST NOT end the capture; it goes on without it. Where the
-  frame rate is lost by it, the existing notice of about 60 FPS appears.
-- **FR-010** (SCR-6): In a window capture, the pointer MUST appear only while that window is in front, on every
-  supported Windows, before 11 24H2 too.
+- **FR-009** (SCR-7): A capture option that Windows refuses MUST NOT end the capture; it goes on without it.
+  Where the frame rate is lost by it, the existing notice of about 60 FPS appears; a screen, which has another way of capture,
+  goes on by that one at the full rate.
+- **FR-010** (SCR-6): In a window capture, the pointer MUST appear only while that window is in front, from Windows 10
+  2004 on, before 11 24H2 too. Older ones cannot hide it.
 - **FR-011** (CAP-3): In **Lowest latency**, when the source is as fast as the monitor or faster, the frame shown SHOULD
   be the newest at the moment the monitor can take one. It is measured first and built only if SC-006 is met; if not,
   the figures are written down and today's order stays.
@@ -195,7 +196,7 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 - **FR-017** (REC-10): A partial copy left by a crash MUST be removed later by the app, only when it is the app's own, its
   recording exists and no copy is being made. The recording is never touched.
 - **FR-018** (REC-13): The recording's automatic bitrate at 1440p and 4K MUST follow the published recommendation, in
-  H.264: 24 Mbps at 1440p60, 40 at 2160p30 and 60 at 2160p60 (today 20, 25 and 35). Up to 1080p,
+  H.264: 24 Mbps at 1440p60, 40 at 2160p30 and 60 at 2160p60 (today 20, 25 and 35), and 16 at 1440p30 (today 14). Up to 1080p,
   the live's bitrate and one set by hand stay as they are; the size estimate follows.
 
 **Live**
@@ -203,13 +204,15 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 - **FR-019** (LIV-6): The router search MUST also ask the PC's gateway directly.
 - **FR-020** (LIV-7): When the router refuses to renew an IPv6 opening, for any reason, the app MUST make a new one during
   the same live, and still close at the end what it opened.
-- **FR-021** (LIV-19): One lost message MUST NOT leave the public address unknown: the lookup repeats its question. When
+- **FR-021** (LIV-19): A lost message MUST NOT leave the public address unknown when the other server gives none: the lookup repeats its
+  question to each server, and ends within 3 s. When
   it is sent and what it sends do not change (constitution V).
 
 **At exit**
 
 - **FR-022** (PLA-8): On Linux, what the app copied just before quitting MUST be handed to the desktop's clipboard
-  manager, where there is one. Quitting waits at most 1 s for it.
+  manager, where there is one; on Wayland, which has no such hand-over, the app stays long enough to be read. Quitting
+  waits at most 1 s for it.
 
 **Dependencies**
 
@@ -259,13 +262,14 @@ The maintainer sees in the project's checks when a library the app uses has a pu
 
 ## Assumptions
 
-- **Read, not seen**: except for one Windows error of PLA-1, no fault here was reproduced yet; how often each happens is
-  unknown. If one is false, its requirement goes.
+- **Seen and read**: the faults of FR-001, FR-003, FR-005, FR-006 and FR-007 were reproduced on 2026-12-29; the others were read in
+  the code (research R0). How often each happens is unknown.
 - **Ours, no source yet**: 200 MB and 0.25 s (FR-016), 1 s at quit (FR-022), and the times of SC-001. The cost of FR-016:
-  at 4K, an encoder that stops for longer than about a quarter of a second loses frames that today would wait.
+  an encoder that stops for longer than 0.27 s at 4K60, or 0.6 s at 1440p60, loses frames that today would wait up to 1 s; 1080p60
+  from a screen keeps its 1 s.
 - 500 ms (FR-012) and 20 s (FR-007) are Chromium's values, from the comparison; the plan opens them again.
-- The recommendation of FR-018 is YouTube's: 24 Mbps at 1440p60, 35 to 45 at 2160p30, 53 to 68 at 2160p60. The other
-  frame rates of those rows have no source yet; HEVC and AV1 keep today's proportion to H.264.
+- The recommendation of FR-018 is YouTube's: 24 Mbps at 1440p60, 35 to 45 at 2160p30, 53 to 68 at 2160p60. Above 60 frames a
+  second there is no source: today's proportion is kept (31 and 77); HEVC and AV1 keep today's proportion to H.264.
 - The update may also replace six versions their authors withdrew (`serde`, `serde_core`, `serde_derive`,
   `pin-project-lite`, `field-offset`, `owned_ttf_parser`), where a newer one exists; they are not vulnerabilities and do
   not hold the spec.
