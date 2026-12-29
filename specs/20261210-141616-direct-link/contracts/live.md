@@ -198,7 +198,7 @@ descriptions in `tests/data/`.
 
 ```rust
 pub const SERVERS: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];
-/// One Binding request to each server in turn, 1 s each; the mapped IPv4 address.
+/// Each server in turn: one Binding request, the same bytes again after 0.5 s, 1.5 s in all; the mapped IPv4 address.
 pub fn public_ipv4() -> Option<Ipv4Addr>;
 pub fn request(transaction: [u8; 12]) -> [u8; 20];                       // pure
 pub fn mapped_address(answer: &[u8], transaction: [u8; 12]) -> Option<SocketAddr>; // pure

@@ -1,16 +1,20 @@
 //! The public IPv4 through STUN (research R15, contracts/live.md "stun"): one Binding request
-//! (RFC 8489), 20 bytes without attributes, to a well-known server, and the mapped address read
-//! from its answer. Only when Access is shown or a live starts, and never when the settings give the
+//! (RFC 8489), 20 bytes without attributes, to a well-known server, sent once more while it does not
+//! answer, and the mapped address read from its answer. Only when Access is shown or a live starts, and never when the settings give the
 //! address (constitution V); the app decides that. Nothing else is sent.
 
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 /// Asked in turn; the second only when the first gives nothing in [`WAIT`].
 pub const SERVERS: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];
 
-/// How long each server has to answer.
-pub const WAIT: Duration = Duration::from_secs(1);
+/// How long each server has to answer: a second after the last send. The RFC's whole schedule, 7 sends in
+/// 39.5 s, is too long for a link being shown.
+pub const WAIT: Duration = Duration::from_millis(1500);
+/// When a request without an answer is sent again (RFC 8489 §6.2.1: 500 ms recommended).
+const RTO: Duration = Duration::from_millis(500);
 
 const MAGIC_COOKIE: u32 = 0x2112_a442;
 const BINDING_REQUEST: u16 = 0x0001;
@@ -19,7 +23,7 @@ const MAPPED_ADDRESS: u16 = 0x0001;
 const XOR_MAPPED_ADDRESS: u16 = 0x0020;
 const HEADER: usize = 20;
 
-/// The public IPv4 address as the servers see it: one request to each server in turn, [`WAIT`]
+/// The public IPv4 address as the servers see it: each server asked in turn, [`WAIT`]
 /// each; None when none answers with an IPv4 address.
 pub fn public_ipv4() -> Option<Ipv4Addr> {
     SERVERS.iter().find_map(|server| {
@@ -35,23 +39,38 @@ pub fn public_ipv4() -> Option<Ipv4Addr> {
     })
 }
 
-/// One Binding request to `server` from an ephemeral IPv4 port; the mapped address of the first
-/// answer that matches the request, within `wait`. Other datagrams are ignored.
+/// One Binding request to `server` from an ephemeral IPv4 port, the same bytes again after [`RTO`]; the
+/// mapped address of the first answer that matches the request, to either send, within `wait`. Other
+/// datagrams are ignored.
 fn ask(server: SocketAddr, wait: Duration) -> Option<SocketAddr> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     let mut transaction = [0u8; 12];
     getrandom::fill(&mut transaction).expect("the OS random source must answer");
-    if let Err(e) = socket.send_to(&request(transaction), server) {
+    let request = request(transaction);
+    if let Err(e) = socket.send_to(&request, server) {
         log::debug!("stun: {server}: {e}");
         return None;
     }
-    let deadline = Instant::now() + wait;
+    let start = Instant::now();
+    let deadline = start + wait;
+    let mut again = Some(start + RTO);
     let mut answer = [0u8; 576];
     loop {
-        let left = deadline.checked_duration_since(Instant::now())?;
-        if left.is_zero() {
+        let now = Instant::now();
+        if now >= deadline {
+            log::debug!("stun: {server}: no answer");
             return None;
         }
+        if again.is_some_and(|at| now >= at) {
+            again = None;
+            // The first one went out: its answer still counts.
+            if let Err(e) = socket.send_to(&request, server) {
+                log::debug!("stun: {server}: second send: {e}");
+            }
+        }
+        let until = again.map_or(deadline, |at| at.min(deadline));
+        // Never zero, which is not a time to wait.
+        let left = until.saturating_duration_since(now).max(Duration::from_millis(1));
         socket.set_read_timeout(Some(left)).ok()?;
         match socket.recv_from(&mut answer) {
             Ok((length, from)) if from == server => {
@@ -60,6 +79,13 @@ fn ask(server: SocketAddr, wait: Duration) -> Option<SocketAddr> {
                 }
             }
             Ok(_) => {}
+            // A socket's timeout is WouldBlock on Linux.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
+                ) => {}
+            // Windows' ConnectionReset too: no one listens there.
             Err(e) => {
                 log::debug!("stun: {server}: {e}");
                 return None;
@@ -260,12 +286,23 @@ mod tests {
     /// A STUN server on loopback that answers each request with `mapped`, after `junk` (a datagram
     /// that is not an answer) when given.
     fn fake_server(mapped: SocketAddr, junk: bool) -> SocketAddr {
+        slow_server(mapped, junk, 0, Duration::ZERO)
+    }
+
+    /// The same, `lost` requests dropped first, all with the same bytes, and the answer `late`.
+    fn slow_server(mapped: SocketAddr, junk: bool, lost: usize, late: Duration) -> SocketAddr {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let address = socket.local_addr().unwrap();
         std::thread::spawn(move || {
             let mut buffer = [0u8; 64];
             let (length, from) = socket.recv_from(&mut buffer).unwrap();
             assert_eq!(length, 20);
+            for _ in 0..lost {
+                let first = buffer;
+                assert_eq!(socket.recv_from(&mut buffer).unwrap(), (20, from));
+                assert_eq!(buffer, first);
+            }
+            std::thread::sleep(late);
             let transaction: [u8; 12] = buffer[8..20].try_into().unwrap();
             if junk {
                 socket.send_to(b"not stun", from).unwrap();
@@ -294,6 +331,30 @@ mod tests {
     }
 
     #[test]
+    fn one_lost_message_does_not_lose_the_address() {
+        let mapped: SocketAddr = "198.51.100.20:40000".parse().unwrap();
+        let started = Instant::now();
+        assert_eq!(ask(slow_server(mapped, false, 1, Duration::ZERO), WAIT), Some(mapped));
+        assert!(started.elapsed() >= RTO);
+        // An answer to the first send that comes after the second.
+        let late = Duration::from_millis(700);
+        assert_eq!(ask(slow_server(mapped, false, 0, late), WAIT), Some(mapped));
+    }
+
+    #[test]
+    fn a_silent_server_is_sent_two_requests() {
+        let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let started = Instant::now();
+        assert_eq!(ask(silent.local_addr().unwrap(), WAIT), None);
+        let took = started.elapsed();
+        assert!(took >= WAIT && took < WAIT + Duration::from_millis(400), "{took:?}");
+        silent.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let mut buffer = [0u8; 64];
+        assert!((0..2).all(|_| silent.recv_from(&mut buffer).is_ok()));
+        assert!(silent.recv_from(&mut buffer).is_err(), "a third request");
+    }
+
+    #[test]
     fn a_silent_server_gives_nothing_after_the_wait() {
         let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
         let started = Instant::now();
@@ -305,7 +366,7 @@ mod tests {
         );
     }
 
-    /// The real servers (sends one request to each, on the network): run by hand with
+    /// The real servers (sends a request to each, on the network): run by hand with
     /// `--ignored`. Each must answer with an IPv4 address within the wait.
     #[test]
     #[ignore = "asks the public STUN servers"]
