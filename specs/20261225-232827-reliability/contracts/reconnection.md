@@ -29,7 +29,10 @@ Step 3 after step 2 is what guarantees a single reopening (FR-007).
 
 ## Rules to test
 
-1. An error from a session with no first frame starts nothing.
+1. An error from a session with no first frame starts nothing, unless the device was already lost without
+   a record: after No signal (the preview still shows it, or a recording or a live misses the device) or
+   after it left and was listed again. The first such error starts a **new** record, with its own 60 s for
+   the preview, which shows **Reconnecting** (source fixes FR-001). No signal itself keeps its own loop.
 2. Tries at 1, 3, 8, 13 s… after the failure (steps of 1, 2, 5, 5), when each try fails at once.
 3. The preview gives up at 60 s; with a recording the tries go on, and a later success returns to both.
 4. `Removed` ends the record at any moment, before or after 1 s.
@@ -43,3 +46,6 @@ Step 3 after step 2 is what guarantees a single reopening (FR-007).
 
 The same backoff per side, inside `preview_audio`, with `ReopenInput` and `ReopenOutput`. Inputs held by
 a recording or a live use it in `inputs`, with no limit. Input and output never wait for each other.
+
+On both systems a System or app capture that fails is opened again on the same tap at the same steps,
+without limit, by `inputs` (source fixes FR-002); silence fills the gap. `Unsupported` is never tried again.

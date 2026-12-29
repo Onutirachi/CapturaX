@@ -1734,7 +1734,10 @@ mod tests {
                 event,
                 playing: Some(playing_1080p60()),
                 recording: true,
-                preview: Some(7),
+                preview: Some(device_source::logic::Previewed {
+                    session: 7,
+                    after_signal: false,
+                }),
             })
         };
 
@@ -1898,7 +1901,10 @@ mod tests {
                         }),
                         playing: None,
                         recording: true,
-                        preview: Some(1),
+                        preview: Some(device_source::logic::Previewed {
+                            session: 1,
+                            after_signal: false,
+                        }),
                     }),
                 ] {
                     router.queue(msg);
@@ -1934,6 +1940,8 @@ mod tests {
         /// How long after a failure its session reports it (on Windows up to 1 s, the wait for the
         /// device's removal).
         report: Duration,
+        /// The session that played reports No signal (source fixes FR-001).
+        signal: bool,
     }
 
     /// How long the simulated device takes from its opening to its first frame.
@@ -2012,15 +2020,17 @@ mod tests {
                 plays: false,
             });
             let now = sim.now;
-            let failure = |at, played| {
+            let failure = |at, played, signal: bool| {
+                let failed = capture::DeviceError::Failed("simulated".into());
                 capture::SessionEvent::Error(capture::Failure {
-                    error: capture::DeviceError::Failed("simulated".into()),
+                    error: if signal { capture::DeviceError::NoSignal } else { failed },
                     at,
                     played,
                 })
             };
             if let Some(outage) = sim.outage() {
-                sim.reports.push((now + outage.report, number, failure(now, false)));
+                sim.reports
+                    .push((now + outage.report, number, failure(now, false, false)));
                 return number;
             }
             let plays = now + OPENS_IN;
@@ -2035,7 +2045,7 @@ mod tests {
             ]);
             if let Some(next) = sim.outages.iter().find(|outage| outage.from > now).copied() {
                 sim.reports
-                    .push((next.from + next.report, number, failure(next.from, true)));
+                    .push((next.from + next.report, number, failure(next.from, true, next.signal)));
             }
             number
         }
@@ -2136,6 +2146,10 @@ mod tests {
                 color,
             } => vec![device_source::io::hold(hub, &device, &mode, color, consumer)],
             Command::Reopen(device) => device_source::io::reopen(hub, device).into_iter().collect(),
+            Command::RetrySignal(device) => {
+                hub.retry_signal(&device);
+                Vec::new()
+            }
             Command::Tap { consumer, id } => {
                 assert!(device_source::io::tap(hub, &id, consumer, consumer));
                 Vec::new()
@@ -2388,6 +2402,7 @@ mod tests {
                         from,
                         to: from + ms(lasts),
                         report: ms(report),
+                        signal: false,
                     }
                 })
                 .collect();
@@ -2407,6 +2422,42 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_fails_after_no_signal_is_back_everywhere_10_times_of_10() {
+        // Source fixes SC-001: No signal, then its reopening fails with another error for 10 s.
+        for (preview, recording, live) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let users = Users {
+                preview,
+                recording,
+                live,
+            };
+            let at = Instant::now();
+            let outages: Vec<Outage> = (1..=10)
+                .map(|round| {
+                    let from = at + Duration::from_secs(30) * round;
+                    Outage {
+                        from,
+                        to: from + Duration::from_secs(10),
+                        report: Duration::from_millis(100 * u64::from(round)),
+                        signal: true,
+                    }
+                })
+                .collect();
+            let mut run = Return::new(at, users, outages.clone());
+            for (outage, round) in outages.into_iter().zip(1..) {
+                assert!(!run.until(outage.to, |_| false));
+                assert!(!run.all_play(), "{users:?}, round {round}: the device did not fail");
+                let back = run.until(outage.to + BACK_WITHIN, Return::all_play);
+                assert!(back, "{users:?}, round {round}: {:?}", run.states_since(outage.from));
+            }
+        }
+    }
+
+    #[test]
     fn a_lost_device_prepared_again_is_missing_for_the_recording_and_the_live() {
         // Reliability FR-024: the mark is the hub's state, whatever the consumer remembered.
         for consumer in [Consumer::Recording, Consumer::Live] {
@@ -2421,6 +2472,7 @@ mod tests {
                 from,
                 to: from + Duration::from_secs(3),
                 report: Duration::from_millis(1),
+                signal: false,
             };
             let mut run = Return::new(at, users, vec![outage]);
             let missing = |run: &Return| run.router.facts().device_source.get(consumer).map(|held| held.missing);
@@ -2454,6 +2506,7 @@ mod tests {
                     from,
                     to: from + Duration::from_millis(lasts),
                     report: Duration::from_millis(400),
+                    signal: false,
                 };
                 let users = Users {
                     preview: true,
