@@ -6,18 +6,20 @@
 //! and go when it lets its sources go ([`Event::Unfeed`]), the pipeline's inputs read from the
 //! pipelines service by the executor.
 //!
-//! System's and the apps' captures are the executor's alone (research R10, R11): the logic only
-//! logs their events and hands their `Closed` back.
+//! System's and the apps' captures are the executor's (research R10, R11), but the logic says when
+//! a failed one opens again, on the same tap (source fixes FR-002), and hands their `Closed` back.
 
 pub mod hub;
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
-use platform::{audio::AudioEvent, audio::CaptureEvent};
+use platform::{audio::AudioError, audio::AudioEvent, audio::CaptureEvent};
 
 use hub::InputHub;
 pub use hub::{Route, TapId};
 
+use crate::core::backoff::Backoff;
 use crate::core::{Ctx, Logic, NoEdit, Note, Out};
 use crate::features::recording::logic::Recorded;
 use crate::services::screens::Consumer;
@@ -90,13 +92,13 @@ pub enum Event {
     Unfeed(Consumer),
     /// The executor started tap `tap` on input `endpoint` for a pipeline.
     TapAdded { tap: TapId, endpoint: String },
-    /// The recording or the live stopped reading tap `tap` (one on an input).
+    /// The recording or the live stopped reading tap `tap`.
     TapRemoved(TapId),
     /// An event of capture stream `number`.
     Capture { number: u64, event: CaptureEvent },
     /// An event of the System or app capture of tap `tap` (its parts go to the tap directly).
     AppsCapture { tap: TapId, event: CaptureEvent },
-    /// A capture stream's retry or a release wait is due.
+    /// A capture's retry or a release wait is due.
     Tick,
     /// The app quits: every capture is asked to close (the preview audio's quit then waits for
     /// them, at most `CLOSE_WAIT`).
@@ -111,7 +113,7 @@ pub enum Command {
         consumer: Consumer,
         audio: Vec<(usize, Tapped)>,
     },
-    /// Lets `consumer`'s taps go; one on an input is told back as [`Event::TapRemoved`].
+    /// Lets `consumer`'s taps go, each told back as [`Event::TapRemoved`].
     Untap(Consumer),
     /// Opens a capture-only stream on `endpoint`; its events carry `number`.
     Open { endpoint: String, number: u64 },
@@ -123,6 +125,9 @@ pub enum Command {
     Released(u64),
     /// The System or app capture of tap `tap` released its device.
     AppsReleased(TapId),
+    /// Opens the failed System or app capture of tap `tap` again, on the same tap: silence fills
+    /// the gap.
+    ReopenApps(TapId),
     /// Every System and app capture is asked to close, and every tap let go.
     Quit,
 }
@@ -132,6 +137,9 @@ type Outs = Vec<Out<Command, NoEdit>>;
 #[derive(Debug, Default)]
 pub struct Inputs {
     hub: InputHub,
+    /// The System and app captures that failed, by their tap (source fixes FR-002): tried with the
+    /// inputs' steps, without a limit.
+    apps_lost: BTreeMap<TapId, Backoff>,
 }
 
 impl Inputs {
@@ -153,17 +161,38 @@ impl Inputs {
         }
     }
 
-    /// A System or app capture's event: logged; its `Closed` is handed back to the executor.
-    fn apps_capture(tap: TapId, event: CaptureEvent) -> Outs {
+    /// A System or app capture's event: one that failed is tried again; its `Closed` is handed back
+    /// to the executor, which may be an earlier capture's of the same tap.
+    fn apps_capture(&mut self, tap: TapId, event: CaptureEvent, now: Instant) -> Outs {
         match event {
-            CaptureEvent::Opened { format } => log::info!("record tap {tap}: capture opened in {format}"),
+            CaptureEvent::Opened { format } => {
+                log::info!("record tap {tap}: capture opened in {format}");
+                self.apps_lost.remove(&tap);
+            }
+            CaptureEvent::Error(AudioError::Unsupported) => {
+                log::warn!("record tap {tap}: capture not supported here; its track stays silent");
+            }
             CaptureEvent::Error(error) => {
-                log::warn!("record tap {tap}: capture failed ({error:?}); its track stays silent");
+                log::warn!("record tap {tap}: capture failed ({error:?}); silence until it is back");
+                self.apps_lost
+                    .entry(tap)
+                    .or_insert_with(|| Backoff::new(now, None))
+                    .try_failed();
             }
             CaptureEvent::Closed => return vec![Out::Do(Command::AppsReleased(tap))],
             CaptureEvent::PartAdded(_) | CaptureEvent::PartRemoved(_) => {}
         }
         Vec::new()
+    }
+}
+
+impl Inputs {
+    /// The tries due now of the captures that failed.
+    fn try_apps(&mut self, now: Instant) -> Outs {
+        self.apps_lost
+            .iter_mut()
+            .filter_map(|(tap, backoff)| backoff.start_due(now).then_some(Out::Do(Command::ReopenApps(*tap))))
+            .collect()
     }
 }
 
@@ -193,17 +222,23 @@ impl Logic for Inputs {
             ],
             Event::Unfeed(consumer) => vec![Out::Do(Command::Untap(consumer))],
             Event::TapAdded { tap, endpoint } => done(hub.add_tap(tap, &endpoint, now)),
-            Event::TapRemoved(tap) => done(hub.remove_tap(tap, now)),
+            Event::TapRemoved(tap) => {
+                self.apps_lost.remove(&tap);
+                done(hub.remove_tap(tap, now))
+            }
             Event::Capture { number, event } => self.capture(number, event, now),
-            Event::AppsCapture { tap, event } => Self::apps_capture(tap, event),
+            Event::AppsCapture { tap, event } => self.apps_capture(tap, event, now),
             Event::Tick => {
-                if hub.next_wake().is_some_and(|at| now >= at) {
+                let mut outs = if hub.next_wake().is_some_and(|at| now >= at) {
                     done(hub.tick(now))
                 } else {
                     Vec::new()
-                }
+                };
+                outs.extend(self.try_apps(now));
+                outs
             }
             Event::Exiting => {
+                self.apps_lost.clear();
                 let mut outs = done(hub.close_all());
                 outs.push(Out::Do(Command::Quit));
                 outs
@@ -212,7 +247,11 @@ impl Logic for Inputs {
     }
 
     fn next_wake(&self) -> Option<Instant> {
-        self.hub.next_wake()
+        self.hub
+            .next_wake()
+            .into_iter()
+            .chain(self.apps_lost.values().filter_map(Backoff::next_try))
+            .min()
     }
 }
 
@@ -465,13 +504,60 @@ mod tests {
     }
 
     #[test]
-    fn an_apps_capture_s_close_is_handed_back_and_its_failure_only_logged() {
-        let mut run = Run::new();
-        let failed = Event::AppsCapture {
-            tap: 3,
-            event: CaptureEvent::Error(AudioError::Gone),
+    fn a_failed_apps_capture_opens_again_on_its_ticks_until_it_opens() {
+        // Source fixes FR-002.
+        let apps = |event| Event::AppsCapture { tap: 3, event };
+        let failed = || apps(CaptureEvent::Error(AudioError::Failed("connection lost".into())));
+        let opened = || {
+            apps(CaptureEvent::Opened {
+                format: Format::standard(48000, 2, SampleFormat::F32),
+            })
         };
-        assert!(run.send(failed).is_empty());
+        let mut run = Run::new();
+        let reopen = [Out::Do(Command::ReopenApps(3))];
+        run.send(opened());
+        assert_eq!(run.inputs.next_wake(), None);
+        assert!(run.send(failed()).is_empty());
+        assert!(run.send(Event::Tick).is_empty(), "not due yet");
+        for wait in [1, 2, 5, 5] {
+            assert_eq!(run.inputs.next_wake(), Some(run.now + Duration::from_secs(wait)));
+            run.now += Duration::from_secs(wait);
+            assert_eq!(run.send(Event::Tick), reopen);
+            assert_eq!(run.inputs.next_wake(), None, "one try at a time");
+            // The capture before it closes now; the try goes on.
+            assert_eq!(
+                run.send(apps(CaptureEvent::Closed)),
+                [Out::Do(Command::AppsReleased(3))]
+            );
+            run.send(failed());
+        }
+        // Back; the next failure starts at the first step.
+        run.send(opened());
+        assert_eq!(run.inputs.next_wake(), None);
+        run.send(failed());
+        assert_eq!(run.inputs.next_wake(), Some(run.now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_failed_apps_capture_is_left_when_its_tap_goes_at_quit_or_when_unsupported() {
+        let failed = |error| Event::AppsCapture {
+            tap: 3,
+            event: CaptureEvent::Error(error),
+        };
+        let mut run = Run::new();
+        run.send(failed(AudioError::Unsupported));
+        assert_eq!(run.inputs.next_wake(), None);
+        run.send(failed(AudioError::Gone));
+        assert!(run.send(Event::TapRemoved(3)).is_empty());
+        assert_eq!(run.inputs.next_wake(), None);
+        run.send(failed(AudioError::Gone));
+        assert_eq!(run.send(Event::Exiting), [Out::Do(Command::Quit)]);
+        assert_eq!(run.inputs.next_wake(), None);
+    }
+
+    #[test]
+    fn an_apps_capture_s_close_is_handed_back() {
+        let mut run = Run::new();
         let part = Event::AppsCapture {
             tap: 3,
             event: CaptureEvent::PartAdded(1),
@@ -491,6 +577,24 @@ mod tests {
         run.send(tap(1, MIC));
         run.send(tap(2, CARD));
         assert_eq!(run.send(Event::Exiting), [close(1), close(2), Out::Do(Command::Quit)]);
+    }
+
+    #[test]
+    fn an_input_lost_with_the_sound_service_is_back_once_it_is_listed() {
+        // PipeWire restarts: the list goes, the stream fails, the list comes (source fixes FR-002).
+        let mut run = Run::new();
+        run.send(listed());
+        run.send(tap(1, MIC));
+        run.send(Event::Monitor(AudioEvent::Removed(MIC.into())));
+        run.send(Event::Capture {
+            number: 1,
+            event: CaptureEvent::Error(AudioError::Failed("connection lost".into())),
+        });
+        run.now += Duration::from_millis(1500);
+        assert_eq!(
+            run.send(Event::Monitor(AudioEvent::Added(endpoint(MIC)))),
+            [open(MIC, 2), route(1, Route::Capture(2))]
+        );
     }
 
     #[test]
