@@ -379,3 +379,68 @@ more on 1 in 100 (`harsh`, invented, for TCP's own waits); `scratch/t053b/bench/
 
 - Left for T055: SC-004's 50 real recordings on a loaded PC, since they capture the screen; the live of a wide screen in the browsers.
 - Ignored tests not run: the public STUN servers', the app capture's (plays a tone), the time of a 2160p frame, and the one that writes test data.
+
+## The Windows half in the foreground (T055)
+
+2026-12-29, the same PC and code as T054, the maintainer away. The card with a PS5's still menu; sound on `Voicemeeter VAIO3 Input`.
+Scripts: `scratch/f55/`. Not done yet, for the maintainer: the phone, the colors on the card by eye, the sound by ear.
+
+### Latency (SC-003): pass
+
+60 s, three runs of each build in turn, medians in ms (`lat.py`).
+
+| Number | Scenario | `main` | Branch |
+|---|---|---|---|
+| Frame ready to presented (`ready_ms`) | alone | 0.7, 0.7, 0.7 | 0.7, 0.7, 0.7 |
+| | recording | 0.8, 0.8, 0.8 | 0.9, 0.9, 0.9 |
+| The sound's waiting time (`wait_ms`) | alone | 9.3, 10.1, 9.6 | 9.55, 10.05, 10.3 |
+| | recording | 10.1, 8.95, 10.1 | 10.3, 9.5, 10.3 |
+
+One frame of 36,720 not presented, on `main`; no sound gap. The console was silent: the sound's path ran, with nothing to hear.
+
+### Color (SC-006): pass
+
+Bars of known colors through OBS's camera (1280 x 720 NV12, limited), the app started on the wrong standard and changed in the
+menu (`color.py`). The worst difference, of 255; the limit is 3.
+
+| Bars | Wrong standard | Preview | Screenshot | Recording | Live | Preview after a restart |
+|---|---|---|---|---|---|---|
+| BT.601 | 30 | 1 | 1 | 1.2 | 1.2 | 1 |
+| BT.709 | 32 | 1 | 1 | 1 | 1 | 1 |
+
+### A live through an uneven network (SC-007): pass
+
+One live, 1280 x 720 at 60 with sound, 3 minutes, six browsers with no window side by side, each behind a line of its own on this
+PC whose delay is drawn again between 0 and 500 ms every 0.1 s (`netrun.py`, `proxy.mjs`).
+
+| Browser | Stops, after 1 min | Delay |
+|---|---|---|
+| Chrome, two | 1 (0.10 s), **0**; 1 (0.19 s), **0** | 1009 and 1126 ms |
+| Firefox, two | 1 (2 ms), **0**; 1 (60 ms), **0** | 1011 and 1032 ms |
+| Steady line, 45 s, Chrome and Firefox | 0 and 0 | 597 and 500 ms |
+
+The script started the live before the encoders' check had ended, so it was made with `x264enc`. `main` was not run here (Linux half).
+
+### By hand
+
+| Row | Check | Result |
+|---|---|---|
+| 2 | 50 recordings of a screen, 32 busy processes (SC-004) | **50 of 50** with the picture in the first frame; no start given up |
+| 5 | OBS's camera; Camera (NVIDIA Broadcast), its program closed | both open by themselves, record and go live; NVIDIA's at 640 x 360, its size then |
+| 6 | Color standard | above; kept after a restart. On the card by eye: the maintainer |
+| 7 | overload | one notice at 10 s ("Encoder overloaded: frames lost"), 224 of 1459 lost told in the log |
+| 12 | wide source (5120 x 1440 at 30, OBS's camera) | recorded and streamed at 4096 x 1152; plays in Chrome and Firefox |
+| 13 | new texts | the reduced size in both panels and both notices, Portuguese dark and English light (Stream's panel in English only); in Portuguese only: Color standard, its locks, the overload, the estimate's line |
+| 14 | earlier checks | password, second tab and back; four changes of the output's rate, back in about 1 s each; System's sound right with all three H.264 makers (440 Hz tone); tray, second start, preview hidden and shown |
+
+- **T030's locks**: Record's Color standard on a second device is free, locked during its live ("In use by the live") and free again
+  with the panel open; the toolbar's Color range is locked while the device records.
+- **T031**: the card in Auto went from Limited to Full once, 1 s after the picture came.
+- **Overload is hard to bring about**: AMD's encoder beside 4 and 14 others at 2160p lost 0 and 18 frames, under the limit of the notice. It
+  came with `x264enc`, a moving noise picture and the app held to one processor.
+- **The wide live starts less smoothly**: in its first 6 s Chrome stopped twice (0.58 and 0.45 s) and Firefox twice (under 1 ms), and in the
+  15 s watched the delay was 1.8 and 1.3 s, against 0.6 and 0.5 s at 1280 x 720. Browsers with no window; cause not looked into.
+- **Found, older than this spec**: Windows' UI Automation sees the app's window and none of its controls, though the interface gives them
+  names. Screen readers would find nothing.
+- **Not brought about**: **VPN/CGNAT** and **No UPnP** on Windows (the first seen on Linux), the 60 FPS limit (Windows 11 23H2 and earlier).
+- Left as found: the output's format, no test program running, recordings deleted.

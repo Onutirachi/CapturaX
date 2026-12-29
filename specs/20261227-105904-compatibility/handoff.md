@@ -5,6 +5,7 @@
 ## State
 
 Implementation approved and started: T001 to T054 are done (T041a, T051a and T051b included).
+T055: the agent's part is done, all passed; the maintainer's part is left.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -23,8 +24,9 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T054: the Windows checks that need no window, sound or screen; all passed, no code changed.
-[measurements.md](measurements.md), "The Windows half without the maintainer".
+T055, the agent's part, with the maintainer away (their go for every foreground test, 2026-12-29): latency, 50 recordings under load, colors, cameras,
+overload, uneven network, wide source, texts, locks and the earlier checks; all passed, no code changed. [measurements.md](measurements.md), "The
+Windows half in the foreground".
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -148,12 +150,17 @@ Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Open questions
 
-None.
+- Windows' UI Automation sees no control of the app (T055; older than this spec): where does it go? Recommended: its own roadmap entry, before
+  the UI review (#17).
+- The wide live's rough start in the browsers with no window (T055): look at it with the maintainer's part, in a normal Chrome window, before deciding.
 
 ## Next step
 
-T055 (**foreground**, Windows): write its scripts first, then tell the maintainer what will happen and wait for the go. It includes SC-004's 50
-real recordings on a loaded PC (`scratch/t006/run.py`), a wide screen's live in the browsers, and the foreground checks listed below.
+T055, the maintainer's part, about 5 minutes, the PS5 on and in a game: `python scratch/f55/voce.py` opens the app with the card and starts a live on
+the local network, and prints the phone's link. To look at: the phone plays, with sound; Color standard's three values on the card (**Auto** and **BT.709**
+should look the same); the preview's sound and an event sound (T032, T034). Closing the app ends it. Then T055 is marked and T056 follows.
+The scripts of T055, each alone: `scratch/f55/` (`lat.py 60 3`, `color.py`, `netrun.py 180`, `wide.py <lang> <theme> [watch]`, `locks.py`, `load50.py 50`,
+`overload2.py 1`, `nvcam.py`, `ck14.py <live|rate|sound|tray>`, `auto.py`). They run the app from `target/sbs/`, which the firewall already allows.
 The release build of this code is `E:/capturax-target/release/capturax.exe`. The hardware tests again: `scratch/t054-hw.sh` (2 minutes; it names
 the capture tests' program, whose hash changes with the code).
 The page in real browsers with no window and drawn delays, side by side: `bash scratch/t053b/bench/many.sh <name> <dist folder in scratch/t053b>
@@ -169,17 +176,8 @@ The folder dialog there, with uncommitted code, repeated and with faults put in:
 The display hold there, with uncommitted code, repeated and with faults put in: `scratch/t048/linux.sh`.
 The app on private buses there: `scratch/t047-app.sh` (four starts side by side, about 25 s; run it through `timeout`, output to
 a file). Each leaves an `xdg-desktop-portal-kde` behind, with a KDE shortcuts window: end those by their process id.
-Foreground check of T050 and T051, with the ones below: the Hotkeys text on a Linux desktop with no global shortcuts, and the latency
-bubble's tooltip over the video.
-Foreground check of T030, still to do in the real app (group it with the next ones): each standard in the preview and a
-screenshot; kept after a restart; the same value in the toolbar and in Record; both locked while the device records;
-Record's Color standard locked while a live uses the device, and free again when it ends with the panel open.
-T030 was looked at only in images drawn off screen, before that lock. In the same session, T031 with the card in Auto: the
-range becomes Full about 1 s after the picture comes, with one change of the picture's contrast and no more. And T032 and T034: the preview's sound and an event sound,
-listened to.
 Watch: with all 32 threads kept busy, two NVENC tests (ignored ones, GPU) once had no `Finished` in 10 s, in the first run after
 the build; not again in 13 runs. One of the two had not been changed. Cause not known.
-The preview's latency with the 4 threads (SC-003) is not measured yet: quickstart §2, with the final checks.
 The build folders in `target/` were deleted on 2026-12-28 (disk full); the app's settings and logs are in `target/kept/`.
 Disk D: is a hard disk that nearly stops after much writing (5 MB/s, a build held for 15 minutes on 2026-12-28): build on the SSD
 with `CARGO_TARGET_DIR=E:/capturax-target` (11 GB, already built; delete it when the spec is merged).
