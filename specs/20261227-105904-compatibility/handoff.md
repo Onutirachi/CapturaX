@@ -4,8 +4,8 @@
 
 ## State
 
-Implementation approved and started: T001 to T055 are done (T041a, T051a and T051b included).
-T056 to T058 are left.
+Implementation approved and started: T001 to T056 are done (T041a, T051a and T051b included).
+T057 and T058 are left.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -24,9 +24,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T055, the maintainer's part: the phone, the color, the game's sound and an event sound, all right. The wide live's stops at the start came from
-the measuring script, not from the app or the page; no code changed. [measurements.md](measurements.md), "The maintainer's part" and
-"By hand". Every finished task in [handoff-history.md](handoff-history.md).
+T056: [measurements.md](measurements.md), "Every requirement", with what was not tried. Each fix without a record had its fault put back: two
+tests of the channels' positions let one through and are stricter now; the app did not change. Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
 
@@ -149,12 +148,12 @@ the measuring script, not from the app or the page; no code changed. [measuremen
 
 ## Open questions
 
-None. Decided by the maintainer on 2026-12-29: **Color standard** stays as built; the controls that screen readers do not see are
+None. Decided by the maintainer on 2026-12-29: Safari (SC-001) is not tried, and the pull request tells it; **Color standard** stays as built; the controls that screen readers do not see are
 roadmap #22.
 
 ## Next step
 
-T056: "Every requirement" in measurements.md, then T057 (docs) and T058 (pull request, with the maintainer's go).
+T057 (docs) and T058 (pull request, with the maintainer's go).
 The scripts of T055, each alone: `scratch/f55/` (`lat.py 60 3`, `color.py`, `netrun.py 180`, `wide.py <lang> <theme> [watch]`, `locks.py`, `load50.py 50`,
 `overload2.py 1`, `nvcam.py`, `ck14.py <live|rate|sound|tray>`, `auto.py`). They run the app from `target/sbs/`, which the firewall already allows.
 The release build of this code is `E:/capturax-target/release/capturax.exe`. The hardware tests again: `scratch/t054-hw.sh` (2 minutes; it names
@@ -164,8 +163,7 @@ The page in real browsers with no window and drawn delays, side by side: `bash s
 The Linux checks are repeated with `bash scratch/l53/go.sh <script>` (`LG=en TH=light` for the other look): `color`, `conv`, `net
 branch-both-vary-180`, `texts`, `lock`, `picker`, `cgnat`, `nosound`, `vivid`, `panel2`, `kde`; `net` and `lat` first need the builds in
 `/tmp/cx-l53/main` and `/tmp/cx-l53/branch` there.
-For T056's "not tried": Intel's limit for each frame, a card with a `@device:pnp:` path, HDR before 24H2, and Sway, where the screens stay on
-only with the window in sight.
+The faults put back, one at a time: `scratch/t056-mut.py [name]`, in a git worktree at `E:/capturax-mut` (make it again; removed after T056).
 The whole working tree there, tests and clippy, with uncommitted code: `scratch/t052/linall.sh`; faults put in: `scratch/t052/mut.sh`.
 The shortcuts there, with uncommitted code, faults put in and the app against the real portal: `scratch/t050/linux.sh`.
 The folder dialog there, with uncommitted code, repeated and with faults put in: `scratch/t049/linux.sh` (quick); the real programs: `scratch/t049/real.sh`.

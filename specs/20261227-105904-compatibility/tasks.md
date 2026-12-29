@@ -291,7 +291,7 @@ Never stage `scratch/`.
 - [X] T055 **Foreground**, Windows, one session, the scripts ready before asking: quickstart §2 with the card and the sound on
   `Voicemeeter VAIO3 Input`, then §3, 2, 5 to 7 and 12 to 14. The part that needs the maintainer (color, the phone) comes together,
   at the start or at the end. Cleanup as at the quickstart's end
-- [ ] T056 `specs/20261227-105904-compatibility/measurements.md`: "Every requirement", what covers each one, and what was
+- [x] T056 `specs/20261227-105904-compatibility/measurements.md`: "Every requirement", what covers each one, and what was
   **not tried on real hardware** (FR-032, the quickstart's list)
 - [ ] T057 [P] Docs: `AGENTS.md` status, `docs/roadmap.md` #10d, `docs/product.md` (Color standard) and `README.md` where a changed limit is
   described, and its table of link tags (amber **VPN/CGNAT**, **No UPnP** on the IPv6 link); T002's worktrees removed; `handoff.md` updated

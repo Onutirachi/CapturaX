@@ -126,7 +126,7 @@ only. `scratch/t021/hard.py`.
 
 `balanced` is taken for all: twice as fast in H.264, at most 0.03 dB and 0.0012 of SSIM lost. The live's peaks with it: at
 most 1.04 times the bitrate. In the app, 60 s of the ARZOPA with it: 0 of 3607 lost,
-the encoder at 54 %. **Not proven**: that it ends the losses above, which cannot be brought about at will; AV1 and
+the encoder at 54 %. The AOC with it (T056, 2026-12-29, the same page and script): 0 of 3607, the encoder at 54 %. **Not proven**: that it ends the losses above, which cannot be brought about at will; AV1 and
 AMD's own cards were not tried.
 
 **The preview's window** moved between the AOC and the ARZOPA: 60 presented a second on both, about 2 ms, colors right.
@@ -364,7 +364,7 @@ more on 1 in 100 (`harsh`, invented, for TCP's own waits); `scratch/t053b/bench/
 
 ## The Windows half without the maintainer (T054)
 
-2026-12-29, Windows 11 (build 26300), RTX 5070 Ti and the AMD card, GStreamer 1.28.8, code of `014e6672`. Scripts:
+2026-12-29, Windows 11 (build 26300), RTX 5070 Ti and the AMD card, GStreamer 1.28.8, code of `635de1a3`. Scripts:
 `scratch/k-check3.sh`, `scratch/t054-hw.sh`; logs `scratch/t054-*.log`.
 
 | Check | Result |
@@ -464,3 +464,106 @@ The card with a PS5 game, 1920 x 1080 at 60, sound on `Voicemeeter VAIO3 Input`,
 | Color standard on the card (row 6) | no difference seen in a scene of soft colors; a very slight one in the reds in a more colorful picture. As expected: of the first scene's screenshot, half the pixels would change by at most 1 of 255 and 0.2% by more than 10 (computed) |
 | The game's sound (T032, T034) | right |
 | The screenshot's sound | right |
+
+## After the last independent reading (T058, 2026-12-29)
+
+What was built after T052's review (T053a, T053b) was compared with its sources again; findings and corrections: research R11, "After an
+independent reading". The page's player in browsers with no window, 3 minutes each, side by side, pieces as in "Corrected" above:
+
+| Browser, network | Runs with a stop after 1 min |
+|---|---|
+| Chrome, `vary` | 0 of 4 |
+| Chrome, `harsh` | 0 of 6 |
+| Firefox, `vary` | 0 of 2 |
+
+At most 2 stops a run. The way out of a stall that outlives its seek did not come in any of them: tested in simulation only.
+Tests: Windows 1814, Linux 1794, viewer 111, none failed. The real app and the latency were not measured again: only the page changed.
+
+## Every requirement (T056, 2026-12-29)
+
+Tests are named by their file. "Hand" is a row of quickstart part 3, above. "Here only": on the maintainer's two PCs, not on the
+hardware or system the requirement is about; those are under "Not tried on real hardware".
+
+| Requirement | Covered by |
+|---|---|
+| FR-001, FR-002 | `record/src/{encoders,fit}.rs`, `record/tests/pipeline.rs`; "The wide screens"; hand 12 |
+| FR-002a | `recording/logic.rs`, `live/logic.rs`, both `logic/panel.rs`; hand 13 |
+| FR-003 | `record/src/encoders.rs`, `linux/cards.rs`; "Encoders of the maintainer's PC". Intel: simulated names only |
+| FR-004 | `windows/{cards,gpu_capture}.rs`, `services/screens.rs`, `render/gpu.rs`; "The two graphics cards"; SC-002 |
+| FR-005 | `services/screens.rs`, `screen_source/io/sessions.rs`: simulated sessions only |
+| FR-005a | `services/screens.rs`, `screen_source/{logic/tests,io/sessions}.rs`, `recording/logic.rs`, `live/logic.rs`: simulated only; the card and the notice were never seen in the app |
+| FR-006 | `record/src/pipeline.rs`, `record/tests/pipeline.rs`. AMD here only; Intel not tried |
+| FR-007 | `record/src/encoders.rs`; "A live's peaks", T053 and T054. OpenH264 passes the limit, an accepted exception. Intel and VA not tried |
+| FR-008 | `record/src/{overload,pipeline}.rs`, `recording/logic.rs`, `live/logic.rs`; hand 7 |
+| FR-009 | `capture/src/screen.rs`; SC-004 |
+| FR-010 | `windows/hdr.rs`, `render/gpu.rs`; "HDR", on a virtual screen, in recordings. **Not met before Windows 11 24H2**, accepted |
+| FR-011 | `capture/src/{device,monitor}.rs`, `windows/filter.rs`, `preview/logic/machine.rs`, `live/logic.rs`; "Cameras of the older Windows interface"; hand 5. Programs' cameras only, no card |
+| FR-012 | `capture/src/mode.rs`; hand 8 |
+| FR-013 | `settings/src/model.rs`, `capture/tests/pipeline.rs`, `record/tests/pipeline.rs`, `recording/logic/panel.rs`; SC-006; hand 6 |
+| FR-014 | `capture/src/analysis.rs`, `capture/tests/pipeline.rs`; T055 (the card in Auto) |
+| FR-015 | `capture/src/{session,screen}.rs`, `record/src/{pipeline,balance}.rs`; "Conversions on several threads"; SC-003 |
+| FR-016, FR-017 | `viewer/test/{edge,append}.test.js`; SC-007. A full memory: made by a test page in Chrome and Firefox, not by a real device |
+| FR-018 to FR-020 | `live/tests/upnp.rs`, `live/router.rs`, `platform/src/net.rs`, `access/logic.rs`: simulated routers only |
+| FR-021 | `access/logic.rs`, `live/src/links.rs`; hand 13 (Linux, a simulated router and a real lookup) |
+| FR-022 | `live/src/links.rs`, `live/router.rs`, `access/logic.rs`: simulated only; the tag was looked at off screen |
+| FR-023 | `audio/src/{layout,bridge,follower}.rs`, `windows/audio/format.rs`, `linux/{pipewire,apps}.rs`. A 5.1 program on Linux; no device with surround |
+| FR-024 | `audio/src/resample.rs`, `audio/tests/drift.rs`; "The resampler's processor time"; by ear, T055 |
+| FR-025 | `windows/audio/loopback.rs`, both `logic/panel.rs`: simulated only. That a recording goes on with the others was read in the code |
+| FR-026 | `preview_audio/logic/controller.rs`, both `logic/panel.rs`; hand 11. A recording or a live there was not made |
+| FR-027, FR-028 | dropped |
+| FR-029 | `platform/tests/{tray,display_hold}.rs`, `linux/files.rs`, `window/logic/tests.rs`, `tray/logic.rs`; hand 9 and 10. KDE here only |
+| FR-030 | `app/tests/i18n.rs`; hand 13. Never seen in the running app: the ~60 FPS texts, **No UPnP** on IPv6, the old Windows text, the tags' tooltips |
+| FR-031 | hand 13; a fixed text, with no test of its own |
+| FR-032 | "Tests without their fix" and "Not tried on real hardware", below |
+
+| Criterion | Result |
+|---|---|
+| SC-001 | pass for the sizes: 180 of 180 on Windows, 30 of 30 on Linux. **Safari not tried**, to be told in the pull request (maintainer, 2026-12-29); the wide live played in Chrome and Firefox only |
+| SC-002 | pass: 0 lost with each encoder on each screen, AMD's after T021a (T056 for NVIDIA's screen), one run of 60 s each. AMD's losses before it came and went and their cause is not proven, so they may come back; the app then tells of them (FR-008) |
+| SC-003 | pass on both systems: the medians differ by at most 0.5 ms (T053, T055). Linux with a virtual camera and input |
+| SC-004 | pass: 50 of 50 recordings (T055), 50 of 50 runs of the test (T054) |
+| SC-005 | pass: OBS's and NVIDIA's cameras, and `vivid` |
+| SC-006 | pass on both systems, after T053a |
+| SC-007 | pass on both systems, after T053b, on simulated delays |
+| SC-008 | pass, simulated routers |
+| SC-009 | pass, in tests |
+| SC-010 | pass, simulated services; hand 9 to 11 on the Linux PC |
+| SC-011 | pass: Windows 1814 tests, Linux 1794, viewer 111, none failed; hand 14 on both systems |
+
+### Tests without their fix
+
+Most tasks had no such run written down. In a copy of the code, one fault at a time was put in, 56 on Windows and one on Linux
+(the tray), over FR-001 to FR-026, FR-029, FR-030 and T051b's fixes, each followed by the tests that should catch it:
+`scratch/t056-mut.py`, `scratch/t056-lin.sh`. The faults put in earlier are in research R10 and in the history of T031, T041 and T052.
+
+- **One was not caught**: a recording that ignores the positions a device gives for its channels. The preview's test had the same hole. Both
+  (`surround_is_recorded_on_its_side`, `surround_plays_on_its_side`) now use channels out of their usual order too, and fail with the
+  fault. Tests only, the app was right; folded into T034's commit.
+- The test of the levels takes the −3 dB from the code itself, so a wrong value there would pass. The value is the standard's (research R9).
+- **With no test that fails**: T021b's look at a window's screen with each picture (seen on a virtual HDR screen) and FR-031's text.
+
+### Not tried on real hardware
+
+Simulated, or only read in the sources; none of it is reported as working.
+
+| What | Requirement | If it is wrong |
+|---|---|---|
+| Intel encoders: low-power, D3D12 frames, and the limit on each frame of a live | FR-003, FR-006, FR-007 | the encoder is left out, or a live passes its bitrate or looks worse in motion |
+| VA encoders (AMD and Intel on Linux) | FR-003, FR-007 | the same |
+| AMD's own cards: only the graphics inside the processor were tried; its AV1 | FR-003, FR-007 | frames lost, or the encoder is left out |
+| A laptop with two graphics cards | FR-004, FR-005 | a screen captured slowly or not at all |
+| A real start failure of a screen capture | FR-005 | the screen is told as missing |
+| A real ultrawide screen | FR-002 | the sizes were made from simulated pictures and a virtual camera |
+| A real HDR monitor; a live of an HDR screen | FR-010 | wrong brightness |
+| Windows before 11 24H2: the ~60 FPS limit and its texts, HDR, the other way to capture | FR-005, FR-005a, FR-010 | known: HDR highlights cut and windows too bright; the rest not seen |
+| Windows before 10 version 2004, and the error codes it answers | FR-025 | silent sound with no reason shown |
+| Another capture card; one of the older interface with a driver of its own (`@device:pnp:`); a device in both interfaces | FR-011, FR-013 | listed twice, or paired with its sound only by name |
+| A console or card that sends surround | FR-023 | a channel on the wrong side |
+| Any real router: none answers UPnP on the maintainer's network. Two routers, 718 and 402 answers, a PC that changes address | FR-018 to FR-020 | **Port closed** on a link that could work, or an opening left until its lease ends |
+| A real CGNAT, a VPN, a network with IPv6 | FR-021, FR-022 | a tag missing or shown for nothing |
+| Safari, and a device whose video memory fills up | FR-016, FR-017 | stops, or the stream loaded again |
+| A friend's real uneven network: the delays were simulated, the phone was on the local network | FR-016 | more stops |
+| GNOME, Xfce, MATE, Cinnamon, Sway, Hyprland and X11 window managers; zenity 3 | FR-029, FR-030 | the screens turn off, no icon, or a reason missing |
+
+Known limits, not faults of a test: on Sway nothing keeps the screens on while the app is in the tray (T052); in Plasma the 10 s wait for a
+panel never runs out (T053).

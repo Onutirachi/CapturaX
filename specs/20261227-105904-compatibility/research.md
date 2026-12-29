@@ -513,6 +513,16 @@ before and 0 now for delays up to 0.5 s; 31 and 3 with 0.2 s more on 1 piece in 
 met. The delay is 0.07 s more in Chrome and 0.25 s more in Firefox on such a network. The looks out of phase showed a fault of the first
 version: with a fixed margin of 0.25 s, 40 of 60 never came back to 0.3 s on a network steady again; now all do, within 138 s.
 
+**After an independent reading of the sources (T058)**, three corrections. (1) A stall that outlived its one seek had no way out while
+data came (`main` jumped from 1 s ahead): now a jump each 2 s, as long as hls.js waits before it acts on a stall with data
+(**source**: v1.6.13, `src/config.ts:383`, `highBufferWatchdogPeriod: 2`; it nudges up to 3 times, `nudgeMaxRetry: 3`, then gives an error).
+Repeating the jump with no end is ours. No browser was seen staying stopped after the seek (**assumed**: that the jump helps one that
+does). (2) A pause counted as quiet time and lost the raised target. (3) The little ahead just after a stall held the first step down for 60 s; now 30.
+Simulated, 150 runs of 6 minutes each: delays up to 0.5 s, no stop after the first minute, before and after; with 0.2 s more on 1 piece in 100
+(invented), Chrome's runs with a late stop go from 16 to 25, and from 38 to 35 where the rate has no effect: the price of (3).
+A fourth, two changes of the matrix in a row during a negotiation (SC-006), is no fault: GStreamer chooses the format again, no
+frame lost (**measured**: `a_matrix_change_during_a_negotiation_ends_nothing`).
+
 Where the rate has no effect (iOS) only rule 12 is new; its simulated stops are as before (9 of 60 bad with looks out of phase). Not tried on Safari.
 
 **Appending**. Queued pieces are joined up to 1 MB; no player was found doing it, and the

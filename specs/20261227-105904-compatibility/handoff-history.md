@@ -114,4 +114,5 @@ Finished sessions, moved from [handoff.md](handoff.md).
   `viewer/src/edge.ts`; research R11, "As built (T053b)", contract rules 4, 11 and 12. Both tried in the real app on the Linux PC. Whole checks:
   Windows 1813, Linux 1792 without Xvfb (1791 before), viewer 109.
 - T054: the Windows checks without the maintainer; `measurements.md`, "The Windows half without the maintainer". No code changed.
+- T056: `measurements.md`, "Every requirement". The tests of the channels' positions were made stricter (in T034's commit); no change to the app.
 - T055, the agent's part: `measurements.md`, "The Windows half in the foreground". No code changed. The maintainer's part: the same file, all right; the wide live's stops came from the measuring script.
