@@ -4,7 +4,7 @@
 
 ## State
 
-The code of every requirement is written, one commit per task, except FR-011 (T034), which waits for T033's measurement. Nothing is
+The code of every requirement is written, one commit per task; FR-011 (T034) stays only if T035 shows its gain. Nothing is
 pushed. The checks of phase 8 (T031 on) are open.
 
 ## Done in the last session
@@ -25,6 +25,6 @@ None.
 
 ## Next step
 
-Ask the maintainer for the foreground session of T033 (60 Hz, before any code of FR-011), together with T035. T037 can go on meanwhile.
+Ask the maintainer for the foreground session of T035 (T034 against `main` at 60 Hz, kept only if the median falls by 1 ms; the controls of research R12).
 Tools, in `scratch/sf/` (not in git): `win.sh <name>` and `lin.sh <name>` run every check on each system; `../CapturaX-main` on both PCs has
 `main`'s release build to compare with.

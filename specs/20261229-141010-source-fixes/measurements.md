@@ -78,3 +78,14 @@ them, a cancel and none at all are tested against dialogs of the test's own. **B
 - **The encoder's start** loses nothing in a live: at most 6 pictures waited with NVENC and 2 with AMD's, at 1080p60 and 2160p60 (limit 15).
 - **Size** at 2160p60 with NVENC, 25 s: 60.2 Mbps, for a target of 60.
 - How late a device's first frame comes was not measured: the slots before it do not count as lost (T019), so it cannot give a false notice.
+
+## The frame shown at 60 Hz in Lowest latency (T033; FR-011, SC-006)
+
+2026-12-29, Windows, the AOC set to 60 Hz (temporarily), `main`'s build with settings of its own, `--test-video 1920x1080@120 --windowed --stats
+--no-audio`, 70 s, the first 10 s dropped. `recv` 120, `pres` 60, `mode=mailbox`.
+
+| | Median of the medians | Lowest and highest median |
+|---|---|---|
+| `ready_ms` (frame ready to present returned) | **20.8 ms** | 20.2 to 21.4 ms |
+
+Inside the 17 to 25 ms that prove the fault (research R12): the frame is taken, then waits for the monitor. FR-011 is built (T034).
