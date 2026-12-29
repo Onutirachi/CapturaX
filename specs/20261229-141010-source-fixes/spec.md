@@ -217,7 +217,7 @@ The maintainer sees in the project's checks when a library the app uses has a pu
   stops answering at its control address MUST be searched again during the live. A recorded opening that the router says is
   another's MUST be forgotten, not asked for at every start.
 - **FR-021** (LIV-19): A lost message MUST NOT leave the public address unknown when the other server gives none: the lookup repeats its
-  question to each server, and ends within 3 s. When
+  question to each server, and ends within 3 s, the system's name lookup apart. When
   it is sent and what it sends do not change (constitution V).
 
 **At exit**

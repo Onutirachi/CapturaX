@@ -82,8 +82,8 @@ First, so that everything after is tested on the new versions.
 - [x] T033 **Foreground**, may come at any time: the 60 Hz measurement of R12 on the build of `main`, before any code of FR-011; the figures go to `measurements.md`
 - [x] T034 Only if T033 shows the fault: acquire before taking the frame in **Lowest latency**, in `app/src/render/{mod,gpu}.rs` (FR-011; R12). Otherwise mark FR-011 dropped in the spec
 - [ ] T035 **Foreground**, one session: preview medians against `main` on Windows, also while recording (SC-006); T034's gain; a covered window by our own capture; the page in Chrome and Firefox
-- [ ] T036 The Linux half of SC-006, over SSH
-- [ ] T037 An agent that did not write the code compares it with the sources, everything assumed first, and gets no conclusions; faults are folded into their commits
+- [x] T036 The Linux half of SC-006, over SSH
+- [x] T037 An agent that did not write the code compares it with the sources, everything assumed first, and gets no conclusions; faults are folded into their commits
 - [ ] T038 `README.md`, `AGENTS.md` Status and `docs/roadmap.md`; what was never tried on a real system listed in `measurements.md` (FR-026); whole quickstart §1 on both systems (SC-005, SC-008)
 - [ ] T039 Handoff, push and pull request, its text with what stays assumed; follow the CI. Merge only when the maintainer asks
 - [ ] T040 After the merge: `main`'s run to its end, then the build folders by the disk rule of `AGENTS.md`

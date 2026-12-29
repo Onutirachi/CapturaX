@@ -46,7 +46,13 @@ and told, every hardware encoder and both graphics cards are used, HDR screens b
 cameras of the older Windows interface and devices with size ranges open, **Color standard** per
 device, surround placed by position and a windowed sinc resampler, the viewer page's delay follows the
 network, the router is chosen and its openings kept during a live, and the Linux tray, display hold,
-folder picker and hotkeys have fallbacks or say what is missing.
+folder picker and hotkeys have fallbacks or say what is missing. The source fixes (spec
+`20261229-141010-source-fixes`) are built: the viewer page asks again when refused for a passing reason, a
+settings file in use is left as it is and saved again later, one CapturaX per settings file whatever the second
+start does, System and app sound back after PipeWire restarts, a capture option Windows refuses told and not fatal,
+windows always through our own capture, the newest frame taken in **Lowest latency**, raw pictures waiting for the
+encoder limited, higher automatic bitrates at 1440p and 4K, partial copies of a crash removed, and the CI checking
+published advisories.
 Build and run instructions are in the [README](README.md). The previous version lives in the
 [CapturaX-old](https://github.com/Onutirachi/CapturaX-old) repository and is reference only.
 

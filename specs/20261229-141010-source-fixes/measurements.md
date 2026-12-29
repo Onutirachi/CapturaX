@@ -130,3 +130,52 @@ every place for 13 s. Real Chrome and Firefox, headless, new profiles (`scratch/
 | Firefox | 4, 4 | 7.7 s, updates 6.3 s |
 
 No reload; the video's time grows again in both. The waits grow from about 2 s, as the server asks.
+
+## Never tried on a real system or device (FR-026)
+
+Tested only by simulation or read from the sources:
+
+- Windows before 11 24H2: our own capture of a window there, and its pointer (FR-010). Only the capture without the interval was tried.
+- A capture option that Windows refuses (FR-009).
+- A Linux portal that answers with several streams (FR-008).
+- A sound device with a wrong clock (FR-012), and one that refuses exclusive mode (FR-014).
+- A router that answers only when asked directly, one that refuses a renewal, and one that changes its address during a live (FR-019, FR-020).
+- A capture device that fails with another error after No signal (FR-001).
+- A real X11 desktop with its own clipboard manager (FR-022); Xwayland with a small manager was.
+- **Browse…** clicked on Linux without the portal's dialog (FR-015); the programs' dialogs were opened with the app's arguments.
+
+## The preview against `main` on Linux (T036; SC-006)
+
+2026-12-29, the Linux PC (RTX 3050, Vulkan, `mailbox`, KDE Wayland), release builds, `--test-video 1920x1080@<fps> --windowed --stats --no-audio`,
+the first 5 s dropped, the builds alternated, the monitor back at 120 Hz after.
+
+| Run | `ready_ms` this / `main` | Longest gap this / `main` | `repl` |
+|---|---|---|---|
+| 120 FPS on 60 Hz, 24 s, twice | 0.7 / 0.8 ms | 8.6 / 8.8 ms | 0 / 0 |
+| 60 FPS on 60 Hz, 24 s | 0.8 / 0.8 ms | 17.1 / 17.0 ms | 0 / 0 |
+| 60 FPS on 120 Hz, 20 s | 0.8 / 0.8 ms | 17.9 / 17.3 ms | 0 / 0 |
+
+Mailbox does not wait there (120 presents a second on 60 Hz), so FR-011 has nothing to gain: research R12's assumption holds on this card. The
+Linux preview's sound code is the same as `main`'s; its waiting time was not measured again.
+
+## The comparison with the sources (T037)
+
+Two agents that did not write the code read it against the sources, with no conclusions given. Corrected, each in its own commit, with a test
+unless said:
+
+- FR-005: a settings file left in a read-only application folder that cannot be read (root's, say) kept the user's own from loading and saving.
+- FR-007: a start while a quit waits for the recording or the live (up to 5 s) was told that the window was shown. No test: it is in the app's loop.
+- FR-007: a running instance that may not be asked (run as administrator) was tried again for 20 s; now once.
+- FR-010: a window whose capture ended before its first picture went to GStreamer's capture for the rest of the recording; now only one that
+  does not start.
+- FR-020: an opening left to close was still closed when the router gave its number again to the PC's new address.
+
+Looked at and left:
+
+- FR-013, a duplex node that cannot be linked recording the default microphone: not so. A duplex made without the adapter gives our own format
+  error. `node.dont-fallback`, tried for it, broke a virtual input that works ("defined target not found"), so it is not used.
+- FR-012: a sound input always a little under 200 ms late counts as good and has no margin before silence fills it. As FR-012 asks; no such device seen.
+- FR-016: the 200 MB are counted on the picture's size without the graphics card's row padding, about 0.2 MB at 1080p.
+
+Now known from the sources: KDE's portal with the fault of FR-008 is still in Ubuntu 22.04's release; an image acquired and not presented makes the
+next one wait up to 1 s on DX12, and no path does so.
