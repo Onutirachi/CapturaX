@@ -673,6 +673,22 @@ fn cut_off(state: Option<DEVICE_STATE>) -> AudioError {
     }
 }
 
+/// What `exclusive` starts, else what `shared` does: drivers refuse exclusive mode with many codes, so any will do,
+/// as in GStreamer's `wasapi2`. Not for a device that left: it is opened again as it was (reliability research R3).
+fn exclusive_or_shared<T>(
+    side: Side,
+    exclusive: impl FnOnce() -> Result<T, AudioError>,
+    shared: impl FnOnce() -> Result<T, AudioError>,
+) -> Result<T, AudioError> {
+    match exclusive() {
+        Err(refused) if refused != AudioError::Gone => {
+            log::info!("audio {side:?}: exclusive refused ({refused}); shared");
+            shared()
+        }
+        started => started,
+    }
+}
+
 /// A started side. Fields drop in order: the service, the client, then the event it signals.
 struct Stream {
     /// What it opened, for its own reopen (FR-003a).
@@ -696,25 +712,39 @@ impl Stream {
     }
 
     fn start(side: Side, open: &Open, shared: &Shared, device: IMMDevice) -> Result<Self, AudioError> {
+        let start = |mode| Self::start_as(mode, side, open, shared, device.clone());
+        if open.exclusive {
+            exclusive_or_shared(
+                side,
+                || start(StreamMode::Exclusive),
+                || start(StreamMode::SharedAfterInUse),
+            )
+        } else {
+            start(StreamMode::Shared)
+        }
+    }
+
+    /// Opened and running in `mode`; whatever fails, the device is let go of.
+    fn start_as(
+        mode: StreamMode,
+        side: Side,
+        open: &Open,
+        shared: &Shared,
+        device: IMMDevice,
+    ) -> Result<Self, AudioError> {
         let event = Event::new()?;
-        let (opened, mode) = if open.exclusive {
+        let exclusive = mode == StreamMode::Exclusive;
+        let opened = if exclusive {
             let other = shared.rate(match side {
                 Side::Input => Side::Output,
                 Side::Output => Side::Input,
             });
             let other_rate = Some(other.load(Ordering::Acquire)).filter(|&r| r != 0);
-            match open_exclusive(side, &device, &event, other_rate) {
-                Ok(opened) => (opened, StreamMode::Exclusive),
-                Err(refused @ (AudioError::InUse | AudioError::Format)) => {
-                    log::info!("audio {side:?}: exclusive refused ({refused}); shared");
-                    (open_shared(side, &device, &event)?, StreamMode::SharedAfterInUse)
-                }
-                Err(other) => return Err(other),
-            }
+            open_exclusive(side, &device, &event, other_rate)?
         } else {
-            (open_shared(side, &device, &event)?, StreamMode::Shared)
+            open_shared(side, &device, &event)?
         };
-        let failed = |e: windows::core::Error| error(side, false, &e);
+        let failed = |e: windows::core::Error| error(side, exclusive, &e);
         // SAFETY: COM calls on this side's thread on the client just initialized.
         let io = unsafe {
             match side {
@@ -722,9 +752,7 @@ impl Stream {
                 Side::Output => Io::Render(opened.client.GetService().map_err(failed)?),
             }
         };
-        if mode == StreamMode::Exclusive
-            && let Io::Render(render) = &io
-        {
+        if exclusive && let Io::Render(render) = &io {
             // The first period, silent: the device's first request comes after it (Microsoft's
             // exclusive sample fills it before the start too).
             // SAFETY: as above; the whole buffer is taken and released, and none of it is written.
@@ -911,6 +939,7 @@ impl Drop for Stream {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Media::Audio::AUDCLNT_E_INVALID_DEVICE_PERIOD;
     use windows::Win32::Media::Audio::{DEVICE_STATE_DISABLED, DEVICE_STATE_NOTPRESENT, DEVICE_STATE_UNPLUGGED};
 
     use super::*;
@@ -922,6 +951,40 @@ mod tests {
         AUDCLNT_E_RESOURCES_INVALIDATED,
     ];
     const LEFT: [DEVICE_STATE; 3] = [DEVICE_STATE_DISABLED, DEVICE_STATE_NOTPRESENT, DEVICE_STATE_UNPLUGGED];
+
+    #[test]
+    fn exclusive_mode_refused_for_any_reason_plays_shared() {
+        const INVALID_ARGUMENT: HRESULT = HRESULT(0x8007_0057_u32 as i32);
+        let e = |code| error(Side::Output, true, &windows::core::Error::from(code));
+        let refusals = [
+            e(AUDCLNT_E_INVALID_DEVICE_PERIOD),
+            e(AUDCLNT_E_ENDPOINT_CREATE_FAILED),
+            e(INVALID_ARGUMENT),
+            AudioError::InUse,
+            AudioError::Format,
+            AudioError::Blocked,
+        ];
+        for refused in refusals {
+            let started = exclusive_or_shared(Side::Output, || Err(refused.clone()), || Ok("shared"));
+            assert_eq!(started, Ok("shared"), "{refused:?}");
+            // Shared refused too: its own error is the one told.
+            let failed = || Err(AudioError::Failed("shared".into()));
+            let started = exclusive_or_shared::<()>(Side::Output, || Err(refused), failed);
+            assert_eq!(started, Err(AudioError::Failed("shared".into())));
+        }
+        fn unasked<T>() -> Result<T, AudioError> {
+            panic!("shared was asked")
+        }
+        assert_eq!(
+            exclusive_or_shared(Side::Output, || Ok("exclusive"), unasked),
+            Ok("exclusive")
+        );
+        let gone = e(AUDCLNT_E_DEVICE_INVALIDATED);
+        assert_eq!(
+            exclusive_or_shared::<()>(Side::Output, || Err(gone), unasked),
+            Err(AudioError::Gone)
+        );
+    }
 
     #[test]
     fn a_running_stream_cut_off_is_reset_while_its_device_stays() {

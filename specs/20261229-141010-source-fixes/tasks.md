@@ -67,7 +67,7 @@ First, so that everything after is tested on the new versions.
 - [x] T021 [P] [US3] The screenshots' cleanup takes only `.png.part`, by the file's own time, in `app/src/features/screenshot/io.rs`; an old `.mp4.part` in the same folder stays (FR-017; R18)
 - [x] T022 [P] [US3] The automatic bitrate in `crates/record/src/bitrate.rs`, and the size estimate (FR-018; R23)
 - [x] T023 [P] [US3] An input whose first usable time is over 200 ms old uses the arrival, in `crates/platform/src/windows/audio/packet.rs` (FR-012; R13)
-- [ ] T024 [P] [US3] Exclusive mode falls back for every error but a device that left, in `crates/platform/src/windows/audio/stream.rs` (FR-014; R15)
+- [x] T024 [P] [US3] Exclusive mode falls back for every error but a device that left, in `crates/platform/src/windows/audio/stream.rs` (FR-014; R15)
 - [ ] T025 [P] [US3] `Audio/Source/Virtual` and `Audio/Duplex` as inputs, a duplex linked by its serial, in `crates/platform/src/linux/pipewire.rs` and `crates/platform/tests/pipewire_connection.rs` (FR-013; R14)
 - [ ] T026 [US3] One `ask` for folder and file in `crates/platform/src/linux/files.rs`, and "No file picker on this desktop" in the app sound sheets; files as listed in R16 (FR-015)
 - [ ] T027 [P] [US3] The last of several portal streams, with a warning in the log, in `crates/platform/src/screencast.rs` and `linux/screencast.rs` (FR-008; R9)
