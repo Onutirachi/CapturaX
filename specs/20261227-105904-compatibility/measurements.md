@@ -272,7 +272,7 @@ settings: at most 1.50 (`nvh264enc`) and 1.48 (`x264enc`).
 | | recording | 1.2, 1.3, 1.2 | 1.3, 1.25, 1.3 |
 | The sound's waiting time (`wait_ms`) | both | 4.8 in all six | 4.9 in all six |
 
-### Color (SC-006): **missed by 1 level for BT.601 in files and lives**
+### Color (SC-006): missed by 1 level for BT.601 in files and lives, **corrected by T053a**
 
 Eight bars of known colors, limited range, the app started on the wrong standard and changed in the menu. The worst
 difference, of 255; the limit is 3.
@@ -287,7 +287,7 @@ difference, of 255; the limit is 3.
   0.89 s, the program's start included: about 1 ms more a frame. BT.709 input is not converted.
 - The automated test allows 6 (`the_right_standard_gives_the_bars_their_true_colors_in_a_file_and_a_live`), so it did not tell.
 
-### A live through an uneven network (SC-007): **the "none after the first minute" part is missed in Chrome**
+### A live through an uneven network (SC-007): the "none after the first minute" part missed in Chrome, **corrected by T053b**
 
 The real app at 1280 x 720, 60 fps, with sound; Chrome and Firefox with no window in a network namespace, whose delay changes at
 random between 0 and 500 ms every 0.1 s (`netem`; `ping`: 6 to 505 ms, once 619; mean 305). 3 minutes. A stop is a `waiting` event of the video;
@@ -305,6 +305,46 @@ the delay is read from the camera's clock in the picture.
   1.9 s were buffered. Why it waits that long is not proven. The simulation (research R11) counts playback as going on with any
   data at all, so it did not show this.
 - Harsher than the simulation in one way: TCP's own waits come on top of the delay.
+
+### Corrected: color (T053a) and stops in Chrome (T053b)
+
+2026-12-29. The same PC and scripts, the branch with both corrections.
+
+**Color**: a YUV input in another matrix than the file's goes through 16 bits. BT.601 is now **1 of 255** off in a recording and
+in a live, as BT.709; the other columns as before. The test's limit is 3 now and it fails without the correction (4).
+
+| Windows PC, all threads, ms a frame | 8 bits | Through `AYUV64` |
+|---|---|---|
+| YUY2, 1080p | 0.3 | 2.0 |
+| NV12, 1080p | 0.6 | 1.6 |
+| YUY2, 2160p | 2.3 | 6.0 |
+| NV12, 2160p | 1.6 | 5.9 |
+
+By run time (170 frames less 20) with other work going on: an order of size. Only frames whose matrix changes pay it.
+
+**Stops**, the real app through the same uneven network, 3 minutes:
+
+| Run | Chrome: stops, after 1 min | Firefox: stops, after 1 min | Delay, Chrome and Firefox |
+|---|---|---|---|
+| 1 | 1 (0.5 s), **0** | 1 (3 ms), 0 | 1113 and 984 ms |
+| 2 | 1 (0.2 s), **0** | 1 (3 ms), 0 | 975 and 996 ms |
+| 3 | 1 (0.3 s), **0** | 1 (20 ms), 0 | 1153 and 1034 ms |
+
+Steady network, 45 s: no stop; delay 567 ms in Chrome and 469 in Firefox (560 and 459 before).
+
+The page's player alone in Chrome and Firefox with no window, on Windows, pieces late by a drawn 0 to 0.5 s (`vary`), or with 0.2 s
+more on 1 in 100 (`harsh`, invented, for TCP's own waits); `scratch/t053b/bench/many.sh`:
+
+| Browser, network | Earlier: runs with a stop after 1 min | Now |
+|---|---|---|
+| Chrome, `vary` | 0 of 6 | 0 of 6 |
+| Chrome, `harsh` | 4 of 6 | **0 of 6** |
+| Firefox, `harsh` | not run | 0 of 3 |
+
+- Earlier, `harsh`, the stops of one run lasted 0.06, 0.43 and 1.24 s and ended with 0.4, 0.9 and 1.6 s ahead: Chrome asks for
+  twice as much each time. Cause and correction: research R11, "As built (T053b)".
+- The seek in place did not come in any run above. Brought about with a delay that grows in steps: the third stop went from 2.1 to 1.4 s, playing
+  10 ms after the seek.
 
 ### By hand
 

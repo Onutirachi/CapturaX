@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T053 are done (T041a, T051a and T051b included). T053a and T053b wait for the maintainer.
+Implementation approved and started: T001 to T053b are done (T041a, T051a and T051b included).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -12,7 +12,7 @@ Implementation approved and started: T001 to T053 are done (T041a, T051a and T05
 numbers never drop. After T020: Windows 1709, Linux 1676. After T024: Windows 1720, Linux 1685. After T025: Windows 1722, Linux 1687. After T026: Windows 1725, Linux 1690.
 After T027: Windows 1726, Linux 1691. After T028: Windows 1729, Linux 1694. After T029: Windows 1730, Linux 1695.
 After T030: Windows 1734, Linux 1699. After T031: Windows 1737, Linux 1702. After T032: Windows 1740, Linux 1705. After T033: Windows 1747, Linux 1712.
-After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763. After T047: Windows 1799, Linux 1766. After T048: Windows 1799, Linux 1772. After T049: Windows 1799, Linux 1776. After T050: Windows 1800, Linux 1778. After T051: the same. After T052: Windows 1812, Linux 1792.
+After T034: Windows 1753, Linux 1718. After T035: Windows 1755, Linux 1718. After T036: Windows 1756, Linux 1719. After T037: viewer 88. After T038: viewer 95. After T039: viewer 104. After T040: Windows 1757, Linux 1720. After T041: Windows 1764, Linux 1727. After T042: Windows 1768, Linux 1731. After T041a: Windows 1769, Linux 1732. After T051b: Windows 1777, Linux 1740. After T043: Windows 1782, Linux 1745. After T044: Windows 1788, Linux 1751. After T045: Windows 1794, Linux 1757. After T046: Windows 1796, Linux 1763. After T047: Windows 1799, Linux 1766. After T048: Windows 1799, Linux 1772. After T049: Windows 1799, Linux 1776. After T050: Windows 1800, Linux 1778. After T051: the same. After T052: Windows 1812, Linux 1792. After T053b: Windows 1813, Linux 1793 (1792 without Xvfb, as on that PC), viewer 109.
 
 Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
@@ -23,10 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T053: the Linux half of the final checks, in [measurements.md](measurements.md). All passed but two points, below.
-
-T052: the whole diff reviewed by six reviewers that did not write it. Twelve faults and three doubts, all in [review.md](review.md); eleven
-corrected and folded into the commits they correct, the doubts and OpenH264 decided by the maintainer.
+T053a and T053b: the two points T053 missed (color in files and lives, Chrome's stops), corrected and met in the real app on the Linux PC;
+[measurements.md](measurements.md), "Corrected". Both folded into the commits they correct.
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -144,18 +142,19 @@ Every finished task in [handoff-history.md](handoff-history.md).
 - Maintainer, 2026-12-28: OpenH264 stays though it passes FR-007's limit, as an exception written in FR-003 and FR-007; the pull request
   tells it.
 
+- Maintainer, 2026-12-29: T053a through 16 bits, with the test's limit at 3; T053b's cause found and corrected in this spec.
+- Taken by the agent in T053b, open to correction (contract rules 4, 11 and 12): a raised delay goes up another step when little is left ahead,
+  before a stop; on an uneven network the page is a little further behind than before (Firefox about 0.25 s, simulated).
+
 ## Open questions
 
-Both found by T053, for the maintainer; no code changed yet:
-
-- **T053a, SC-006**: BT.601 is 4 of 255 off in files and lives, the limit is 3: `videoconvert` rounds down in 8 bits. Recommended: convert
-  through 16 bits (1.2 of 255, about 1 ms more a frame at 1080p on the Linux PC) and lower the test's limit from 6 to 3.
-- **T053b, SC-007**: at most 3 stops as asked (29 and 44 on `main`), but Chrome has one or two after the first minute, in 3 of 3 runs, up to
-  1.4 s, with data already buffered. Recommended: find the cause here, first in Chromium's own source.
+None.
 
 ## Next step
 
-The maintainer's answers to the open questions, then T053a and T053b, then T054 (Windows, without the maintainer).
+T054 (Windows, without the maintainer).
+The page in real browsers with no window and drawn delays, side by side: `bash scratch/t053b/bench/many.sh <name> <dist folder in scratch/t053b>
+<chrome|firefox> <vary|harsh|steps> <seconds> <seed>...`; simulated as Chrome behaves: `node scratch/t053b/sim2.mjs`.
 The Linux checks are repeated with `bash scratch/l53/go.sh <script>` (`LG=en TH=light` for the other look): `color`, `conv`, `net
 branch-both-vary-180`, `texts`, `lock`, `picker`, `cgnat`, `nosound`, `vivid`, `panel2`, `kde`; `net` and `lat` first need the builds in
 `/tmp/cx-l53/main` and `/tmp/cx-l53/branch` there.

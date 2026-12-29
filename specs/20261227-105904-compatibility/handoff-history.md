@@ -110,3 +110,6 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T052: the whole diff reviewed; `review.md` has each fault, its commit and the maintainer's decisions. Whole checks: Windows 1812,
   Linux 1792. Sixteen faults put in the code: all caught. Two tests of `app/src/core/route.rs` and three of Access changed with the corrected behavior.
 - T053: the Linux half of the final checks; `measurements.md`, "The Linux half of the final checks". No code changed. Found T053a and T053b.
+- T053a: `deep_caps` in `crates/record/src/pipeline.rs`; research R8, "As built (T053a)". T053b: `spareAt`, `thinner` and the seek in place in
+  `viewer/src/edge.ts`; research R11, "As built (T053b)", contract rules 4, 11 and 12. Both tried in the real app on the Linux PC. Whole checks:
+  Windows 1813, Linux 1792 without Xvfb (1791 before), viewer 109.

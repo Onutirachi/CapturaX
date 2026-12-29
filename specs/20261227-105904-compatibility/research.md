@@ -256,6 +256,10 @@ only for a change of matrix: YUY2 and BGRx took 7 and 10 ms on one.
 - **As built (T029)**: matrix and range go together to the recorder on a change of either, and once more when its pipeline
   is built: a change between Start and then found no pipeline and was lost (the range's too, before). Bars at 75 % are
   within 6 of 255 in a file and in a live's stream after the change.
+- **As built (T053a)**: those 6 passed SC-006's limit. In 8 bits `videoconvert` cuts the rest of each product off (**source**:
+  GStreamer 1.28.8, `video-orc.orc`, `video_orc_matrix8`: `mulhsw`; `video-converter.c:1167`: `>> SCALE`), up to 4 of 255
+  (**measured**). A YUV input in another matrix than the output's now goes through `AYUV64`, where the same cut is of 1 in 65536: 1 of
+  255. `Y444_16LE` in between gives the same values and is slower on NV12 and YUY2.
 - **Auto range**: no project found with repeated evidence; the rule is our own (FFmpeg's `colordetect` has a 0.1 % that
   means something else: how far a value may pass the limits, R13 CAP-4). Ours:
   0.1 % under 16 in **3 samplings in a row** (1.5 s) makes it Full; a new mode, or a signal that comes back,
@@ -488,6 +492,28 @@ and Firefox, no window, against a server that delays or leaves out pieces (`scra
   kept. Steady: 0.3 s throughout.
 
 Safari was not tried.
+
+**As built (T053b)**. In the real app Chrome stopped after the first minute, for longer each time, with data ahead. Three causes:
+
+- Chrome stops with about 0.1 s still ahead (**measured**: 0.10, 0.09 and 0.10 s): the sound it already took is not all heard.
+- After each stop it asks for twice as much before going on, from 0.2 s up to 3 s, until a seek (**source**: Chromium 159.0.8154.112,
+  `media/filters/audio_renderer_algorithm.cc:478`: `playback_threshold_ = capacity_ = std::min(2 * capacity_, max_capacity_)`, called at an
+  underflow by `media/renderers/audio_renderer_impl.cc:1560`; line 404, at a flush: "so growth triggered by underflows doesn't
+  penalize seek time"). `latencyHint` would fix it, but it is an experimental feature (`html_media_element.idl:78`).
+- Ours: a step down could leave 0.15 s ahead, almost nothing there, and a raised target with little ahead waited for the next stop.
+
+Now a margin that must stay ahead, `min(0.25, target − 0.15)`, for a step down and, when a raised target has less, for a step up before the
+stop (contract rules 4 and 11); and a stop that goes on with 0.35 s ahead for 3 looks gets a seek in place (rule 12). Shaka does as much
+by default: after 1 s stalled it seeks 0.1 s on (**source**: v5.4.0, `lib/media/gap_jumping_controller.js:411`, `stallThreshold: 1`,
+`stallSkip: 0.1`); hls.js 1.7.5 also seeks 0.1 s on, only near a hole (`gap-controller.ts:697`). Ours skips nothing, as what Chrome
+needs is the flush, and comes sooner, as 0.35 s ahead is already more than a fresh start needs. This also covers LIV-35.
+
+Simulated as Chrome behaves, looks out of phase with the pieces, 60 runs of 3 minutes: with more than 3 stops or one after the first minute, 12
+before and 0 now for delays up to 0.5 s; 31 and 3 with 0.2 s more on 1 piece in 100; 39 and 24 for a rare single delay, which cannot be
+met. The delay is 0.07 s more in Chrome and 0.25 s more in Firefox on such a network. The looks out of phase showed a fault of the first
+version: with a fixed margin of 0.25 s, 40 of 60 never came back to 0.3 s on a network steady again; now all do, within 138 s.
+
+Where the rate has no effect (iOS) only rule 12 is new; its simulated stops are as before (9 of 60 bad with looks out of phase). Not tried on Safari.
 
 **Appending**. Queued pieces are joined up to 1 MB; no player was found doing it, and the
 standard allows any split. Chrome holds 150 MB of video, 15 to 80 on small phones; what is kept behind goes from

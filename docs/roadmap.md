@@ -392,8 +392,8 @@ it. Each item, with its source and place in our code, is in #10d's
   the wait (CAP-3, measured first). Sound: wrong capture times (AUD-3), a Linux recording's sound after PipeWire
   restarts (AUD-4), virtual sources (AUD-8), exclusive mode refused (AUD-9). Recording: up to 1 s of raw frames held
   (REC-7), the copy left by a crash (REC-10), the automatic bitrate at 1440p and 4K (REC-13). Live: the search sent to
-  the gateway itself (LIV-6), a refused IPv6 renewal (LIV-7), a lost STUN packet (LIV-19), the page's refused event
-  stream (LIV-29) and a stall that does not end (LIV-35). System: a failed settings save (PLA-3), a second start while
+  the gateway itself (LIV-6), a refused IPv6 renewal (LIV-7), a lost STUN packet (LIV-19), and the page's refused event
+  stream (LIV-29). System: a failed settings save (PLA-3), a second start while
   the app is busy (PLA-7), the Linux clipboard at exit (PLA-8).
 - Choosing a program's file for its sound on Linux (maintainer, 2026-12-28; found in #10d's T049): `pick_executable` has only the
   portal, so where the portal has no file dialog the button does nothing and says nothing. The folder's other pickers
