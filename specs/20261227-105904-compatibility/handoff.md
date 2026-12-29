@@ -4,7 +4,7 @@
 
 ## State
 
-Implementation approved and started: T001 to T053b are done (T041a, T051a and T051b included).
+Implementation approved and started: T001 to T054 are done (T041a, T051a and T051b included).
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -23,8 +23,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 
 ## Done in the last session
 
-T053a and T053b: the two points T053 missed (color in files and lives, Chrome's stops), corrected and met in the real app on the Linux PC;
-[measurements.md](measurements.md), "Corrected". Both folded into the commits they correct.
+T054: the Windows checks that need no window, sound or screen; all passed, no code changed.
+[measurements.md](measurements.md), "The Windows half without the maintainer".
 Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Decisions
@@ -152,7 +152,10 @@ None.
 
 ## Next step
 
-T054 (Windows, without the maintainer).
+T055 (**foreground**, Windows): write its scripts first, then tell the maintainer what will happen and wait for the go. It includes SC-004's 50
+real recordings on a loaded PC (`scratch/t006/run.py`), a wide screen's live in the browsers, and the foreground checks listed below.
+The release build of this code is `E:/capturax-target/release/capturax.exe`. The hardware tests again: `scratch/t054-hw.sh` (2 minutes; it names
+the capture tests' program, whose hash changes with the code).
 The page in real browsers with no window and drawn delays, side by side: `bash scratch/t053b/bench/many.sh <name> <dist folder in scratch/t053b>
 <chrome|firefox> <vary|harsh|steps> <seconds> <seed>...`; simulated as Chrome behaves: `node scratch/t053b/sim2.mjs`.
 The Linux checks are repeated with `bash scratch/l53/go.sh <script>` (`LG=en TH=light` for the other look): `color`, `conv`, `net

@@ -286,7 +286,8 @@ Never stage `scratch/`.
   14; cleanup as at the quickstart's end. Results in `measurements.md`: "The Linux half of the final checks"
 - [x] T053a SC-006: BT.601 is 4 of 255 off in files and lives (limit 3): converted through 16 bits (maintainer). Results in `measurements.md`: "Corrected"
 - [x] T053b SC-007: Chrome stops once or twice after the first minute: cause found and corrected here (maintainer). Results in `measurements.md`: "Corrected"
-- [ ] T054 Windows half without the maintainer: quickstart §1, with SC-001's 5 tries per codec and SC-004's 50 runs
+- [x] T054 Windows half without the maintainer: quickstart §1, with SC-001's 5 tries per codec and SC-004's 50 runs. Results in
+  `measurements.md`: "The Windows half without the maintainer"
 - [ ] T055 **Foreground**, Windows, one session, the scripts ready before asking: quickstart §2 with the card and the sound on
   `Voicemeeter VAIO3 Input`, then §3, 2, 5 to 7 and 12 to 14. The part that needs the maintainer (color, the phone) comes together,
   at the start or at the end. Cleanup as at the quickstart's end

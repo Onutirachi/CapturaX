@@ -113,3 +113,4 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T053a: `deep_caps` in `crates/record/src/pipeline.rs`; research R8, "As built (T053a)". T053b: `spareAt`, `thinner` and the seek in place in
   `viewer/src/edge.ts`; research R11, "As built (T053b)", contract rules 4, 11 and 12. Both tried in the real app on the Linux PC. Whole checks:
   Windows 1813, Linux 1792 without Xvfb (1791 before), viewer 109.
+- T054: the Windows checks without the maintainer; `measurements.md`, "The Windows half without the maintainer". No code changed.

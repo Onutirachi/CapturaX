@@ -361,3 +361,21 @@ more on 1 in 100 (`harsh`, invented, for TCP's own waits); `scratch/t053b/bench/
 - In Plasma `kded6` answers for the tray also with no panel, so there the 10 s wait never runs out: a session with no panel at all keeps the
   app hidden until it is started again.
 - The Linux PC was left as found: modules unloaded, services running, test files removed.
+
+## The Windows half without the maintainer (T054)
+
+2026-12-29, Windows 11 (build 26300), RTX 5070 Ti and the AMD card, GStreamer 1.28.8, code of `014e6672`. Scripts:
+`scratch/k-check3.sh`, `scratch/t054-hw.sh`; logs `scratch/t054-*.log`.
+
+| Check | Result |
+|---|---|
+| Format, clippy, release build | clean |
+| `cargo test --workspace` | 1813 passed, none failed, 18 ignored |
+| Viewer | 109 passed; `dist` is what the source compiles to |
+| SC-001, 5 of 5 tries from each size, encoder, memory and use | 180 of 180: H.264 120, HEVC 40, AV1 20 |
+| SC-004, the roadmap's test, 8 at once | 50 of 50 |
+| FR-007, the most in any 1 s at the 15 settings (limit 1.5) | `nvh264enc` 1.49, `x264enc` 1.47, `d3d12h264device1enc` 1.10, `amfh264enc` 1.04 |
+| The other tests that need a GPU or the system's cameras | 10 of 10 |
+
+- Left for T055: SC-004's 50 real recordings on a loaded PC, since they capture the screen; the live of a wide screen in the browsers.
+- Ignored tests not run: the public STUN servers', the app capture's (plays a tone), the time of a 2160p frame, and the one that writes test data.
