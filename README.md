@@ -300,7 +300,7 @@ nvidia-smi --query-gpu=pstate,clocks.gr,clocks.mem,power.draw --format=csv -lms 
 `nvidia-settings` shows only its own request, not CapturaX's.
 
 Checks (as CI runs them): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-`cargo test`, `cargo deny check licenses bans`.
+`cargo test`, `cargo deny check`.
 
 ## Contributing
 
