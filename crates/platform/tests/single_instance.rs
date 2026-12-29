@@ -25,6 +25,24 @@ fn running(name: &str) -> capturax_platform::Client {
     }
 }
 
+/// A start that asks for the window and leaves without its answer.
+fn leave_a_show(name: &str) {
+    use std::io::Write;
+    #[cfg(windows)]
+    let mut conn = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!(r"\\.\pipe\{name}"))
+        .unwrap();
+    #[cfg(target_os = "linux")]
+    let mut conn = {
+        use std::os::linux::net::SocketAddrExt;
+        let address = std::os::unix::net::SocketAddr::from_abstract_name(name).unwrap();
+        std::os::unix::net::UnixStream::connect_addr(&address).unwrap()
+    };
+    conn.write_all(b"show\n").unwrap();
+}
+
 #[test]
 fn second_claim_asks_the_first_to_show() {
     let name = unique("show");
@@ -40,6 +58,24 @@ fn second_claim_asks_the_first_to_show() {
     let client = running(&name);
     assert_eq!(client.show(), Some(Answer::Raised));
     // The listener goes on serving later starts.
+    assert_eq!(running(&name).show(), Some(Answer::Raised));
+    assert_eq!(shows.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_start_that_left_before_the_answer_is_still_carried_out() {
+    // Source fixes FR-007: the first is slow to listen, the second gives up; the name stays taken.
+    let name = unique("left");
+    let listener = first(&name);
+    leave_a_show(&name);
+    let shows = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&shows);
+    let _serving = listener
+        .serve(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            true
+        })
+        .unwrap();
     assert_eq!(running(&name).show(), Some(Answer::Raised));
     assert_eq!(shows.load(Ordering::SeqCst), 2);
 }

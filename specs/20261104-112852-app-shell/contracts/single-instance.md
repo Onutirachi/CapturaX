@@ -36,7 +36,9 @@ other input (constitution V: no remote control, and this channel is local only).
 
 ## Lifetime
 
-The name is held from the claim, before the listener starts. Stopping the listener (quit
+The name is held from the claim, before the listener starts, until the app quits: no error of a
+connection releases it (an accept that fails is tried again after 1 s), and a `show` whose sender
+already left is still carried out (source fixes FR-007). Stopping the listener (quit
 sequence) wakes it with a connection of its own, waits up to 1 s for its thread and releases the
 name; a thread stuck on a client that never writes (Windows pipe reads have no timeout) is left
 to the process exit. On Linux a connected client has 1 s to send its line.

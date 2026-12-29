@@ -9,7 +9,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
+    ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
@@ -64,15 +64,19 @@ pub(crate) fn bind(name: &str) -> io::Result<Option<Listener>> {
 }
 
 impl Listener {
-    /// Waits for a client. The connection disconnects it when dropped.
+    /// Waits for a client. The connection disconnects it when dropped. A client that asked and left
+    /// before this call is a connection too: its request is still in the pipe.
     pub(crate) fn accept(&self) -> io::Result<Connection<'_>> {
         // SAFETY: the pipe handle lives as long as `self`; synchronous call, no OVERLAPPED.
         let connected = unsafe { ConnectNamedPipe(self.0.as_raw_handle(), std::ptr::null_mut()) } != 0;
         if !connected {
             let error = io::Error::last_os_error();
-            // A client that connected between two calls is connected all the same.
-            if error.raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32) {
-                return Err(error);
+            // Connected between two calls; or connected and gone since ("ERROR_NO_DATA if the previous
+            // client has closed its handle", ConnectNamedPipe's documentation). The pipe takes no
+            // other client until this one is disconnected.
+            match error.raw_os_error().map(|code| code as u32) {
+                Some(ERROR_PIPE_CONNECTED | ERROR_NO_DATA) => {}
+                _ => return Err(error),
             }
         }
         Ok(Connection(&self.0))

@@ -11,13 +11,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::os::instance as os;
 
 /// How long a second start waits for the running instance's answer, and how long the running
 /// instance waits for a request line once connected (where the OS allows it).
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How long the listener waits after a failed accept before it listens again.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
 /// The only request the listener accepts.
 const SHOW: &[u8] = b"show";
@@ -124,20 +127,7 @@ impl Listener {
         let listener = self.os;
         let thread_stop = Arc::clone(&stop);
         thread::Builder::new().name("single-instance".into()).spawn(move || {
-            while !thread_stop.load(Ordering::Acquire) {
-                match listener.accept() {
-                    Ok(_) if thread_stop.load(Ordering::Acquire) => break,
-                    Ok(mut conn) => {
-                        if let Err(e) = serve_one(&mut conn, &on_show) {
-                            log::debug!("single instance: connection dropped: {e}");
-                        }
-                    }
-                    Err(e) => {
-                        log::warn!("single instance: stopped listening: {e}");
-                        break;
-                    }
-                }
-            }
+            serve(|| listener.accept(), &on_show, &thread_stop, ACCEPT_PAUSE);
             drop(listener);
             let _ = done_tx.send(());
         })?;
@@ -146,6 +136,39 @@ impl Listener {
             stop,
             done,
         })
+    }
+}
+
+/// Serves the connections `accept` gives until `stop`. Only that ends it, and so releases the name:
+/// after an error it listens again (source fixes FR-007).
+fn serve<C: Read + Write>(
+    accept: impl Fn() -> io::Result<C>,
+    on_show: &dyn Fn() -> bool,
+    stop: &AtomicBool,
+    pause: Duration,
+) {
+    let mut failing = false;
+    while !stop.load(Ordering::Acquire) {
+        match accept() {
+            Ok(_) if stop.load(Ordering::Acquire) => break,
+            Ok(mut conn) => {
+                failing = false;
+                if let Err(e) = serve_one(&mut conn, on_show) {
+                    log::debug!("single instance: connection dropped: {e}");
+                }
+            }
+            Err(e) => {
+                if !failing {
+                    log::warn!("single instance: cannot listen, trying again: {e}");
+                }
+                failing = true;
+                // In steps: a stop meanwhile does not wait for the whole pause.
+                let until = Instant::now() + pause;
+                while !stop.load(Ordering::Acquire) && Instant::now() < until {
+                    thread::sleep(Duration::from_millis(20).min(pause));
+                }
+            }
+        }
     }
 }
 
@@ -338,6 +361,31 @@ mod tests {
     fn show_is_answered_from_the_callback() {
         assert_eq!(answer_to(b"show\n", true), (b"raised\n".to_vec(), true));
         assert_eq!(answer_to(b"show\n", false), (b"shown-not-raised\n".to_vec(), true));
+    }
+
+    #[test]
+    fn an_accept_error_does_not_end_the_listening() {
+        // Three errors, a `show`, an error, a `show`; then the stop.
+        let stop = AtomicBool::new(false);
+        let turn = std::cell::Cell::new(0);
+        let shows = std::cell::Cell::new(0);
+        let accept = || {
+            turn.set(turn.get() + 1);
+            match turn.get() {
+                4 | 6 => Ok(Fake::new(b"show\n")),
+                7 => {
+                    stop.store(true, Ordering::Release);
+                    Ok(Fake::new(b"show\n"))
+                }
+                _ => Err(io::Error::other("invented")),
+            }
+        };
+        let on_show = || {
+            shows.set(shows.get() + 1);
+            true
+        };
+        serve(accept, &on_show, &stop, Duration::from_millis(1));
+        assert_eq!((turn.get(), shows.get()), (7, 2));
     }
 
     #[test]
