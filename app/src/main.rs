@@ -146,6 +146,8 @@ fn run() -> i32 {
             1
         }
     };
+    // Both clipboards were dropped with the app: what they hold is handed over (source fixes FR-022).
+    platform::finish_clipboards(Duration::from_secs(1));
     render::flush_stats(Duration::from_secs(1));
     ::log::logger().flush();
     code

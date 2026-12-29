@@ -73,7 +73,7 @@ First, so that everything after is tested on the new versions.
 - [ ] T027 [P] [US3] The last of several portal streams, with a warning in the log, in `crates/platform/src/screencast.rs` and `linux/screencast.rs` (FR-008; R9)
 - [ ] T028 [US3] A capture option Windows refuses does not end the capture, in `crates/platform/src/windows/gpu_capture.rs`; a screen turns to duplication, and a window shows the 60 FPS notice; files as listed in R10 (FR-009)
 - [ ] T029 [US3] Windows use our own capture before 11 24H2 too, in `app/src/features/screen_source/io/sessions.rs`; when it does not start, GStreamer's opens the same window; tests for the choice and for the way back (FR-010; R11)
-- [ ] T030 [P] [US3] Quitting waits at most 1 s for the clipboard, in `crates/platform/src/clipboard.rs` and `app/src/main.rs` (FR-022; R22)
+- [x] T030 [P] [US3] Quitting waits at most 1 s for the clipboard, in `crates/platform/src/clipboard.rs` and `app/src/main.rs` (FR-022; R22)
 
 ## Phase 8: Checks and close
 

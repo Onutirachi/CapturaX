@@ -36,7 +36,7 @@ mod camera;
 pub use camera::{BlockedCamera, CameraFormat, blocked_cameras, camera_current_format, camera_used_by_others};
 
 mod clipboard;
-pub use clipboard::Clipboard;
+pub use clipboard::{Clipboard, finish as finish_clipboards};
 
 mod files;
 pub use files::{
