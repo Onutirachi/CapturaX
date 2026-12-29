@@ -3,10 +3,12 @@
 // `/live.mp4` read as a stream into one SourceBuffer, the live edge kept by edge.ts. Else the
 // browser's own HLS on `/hls/live.m3u8`; `?hls` in the page's address forces it (quickstart
 // SC-004). Else the page says the browser cannot play the live. A read with no byte for 3 s, or
-// one that ends, is fetched again.
+// one that ends, is fetched again. A stream refused for a passing reason (the server full or
+// restarting) is asked for again after growing waits (retry.ts).
 
 import { freeBefore, takeJoined } from "./append.js";
 import { PERIOD_MS, dropped, fresh, isStall, reloaded, resumed, stalled, steer, type Edge } from "./edge.js";
+import { retryAfter, retryWait } from "./retry.js";
 
 /** What the player tells the page (screens.ts's inputs). */
 export interface PlayerEvents {
@@ -26,7 +28,7 @@ export interface PlayerEvents {
 
 /** No byte for this long restarts the read. */
 const STALL_MS = 3000;
-/** A failed fetch is tried again after this long. */
+/** A fetch nobody answered, or a read that ended, is tried again after this long. */
 const RETRY_MS = 1000;
 /** A full live is asked for a place again after this long (FR-017). */
 const FULL_RETRY_MS = 5000;
@@ -65,6 +67,8 @@ export class Player {
   /** Where the load, or the last seek, put the playhead, in s. */
   private from = 0;
   private url: string | null = null;
+  /** Refusals in a row that waiting can help; kept across `start`, which each new try calls. */
+  private refusals = 0;
 
   constructor(video: HTMLVideoElement, key: string, forceHls: boolean, events: PlayerEvents) {
     this.video = video;
@@ -163,9 +167,15 @@ export class Player {
         await this.refused(response, abort);
         return;
       }
-      if (response.ok && !abort.signal.aborted) {
-        this.events.opened();
+      if (abort.signal.aborted) {
+        return;
       }
+      if (!response.ok) {
+        this.wait(response);
+        return;
+      }
+      this.refusals = 0;
+      this.events.opened();
     } catch {
       // Nobody answered: the video's own error tries again.
     }
@@ -197,6 +207,14 @@ export class Player {
     }
   }
 
+  /** Refused for a reason that passes: asked again after a growing wait. A `live` that comes after
+      a `restarting` starts at once. */
+  private wait(response: Response): void {
+    this.events.stalled();
+    this.later(() => this.start(), retryWait(this.refusals, retryAfter(response), Math.random()));
+    this.refusals += 1;
+  }
+
   /** The continuous path: the fetch, then the MediaSource fed from it. */
   private async startMse(): Promise<void> {
     const abort = new AbortController();
@@ -215,12 +233,12 @@ export class Player {
       await this.refused(response, abort);
       return;
     }
-    if (response.status === 503) {
-      // Restarting: the page starts again at `live`.
-      this.running = false;
+    if (!response.ok) {
+      this.wait(response);
       return;
     }
-    if (!response.ok || response.body === null) {
+    this.refusals = 0;
+    if (response.body === null) {
       this.retry(abort);
       return;
     }

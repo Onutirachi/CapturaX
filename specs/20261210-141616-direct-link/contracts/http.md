@@ -83,7 +83,7 @@ the run ends). Body: the init segment, the chunks since the last key chunk, then
 |---|---|
 | `403` | no valid key |
 | `403 {"full":true}` | the key is not counted and the live is at its viewer limit (FR-017) |
-| `503` | restarting (between an Apply's runs); the page waits for `live` |
+| `503` | restarting (between an Apply's runs); the page starts at `live`, or asks again after growing waits (source fixes FR-003) |
 
 A viewer that falls 2 s behind skips to the next key chunk (R6); the connection stays.
 
