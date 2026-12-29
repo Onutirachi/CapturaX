@@ -35,35 +35,31 @@ pub fn free_space(folder: &Path) -> Option<u64> {
     free
 }
 
-/// The folder dialog's answer.
+/// The answer of the folder's or the file's dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FolderAnswer {
-    Folder(PathBuf),
+pub enum PathAnswer {
+    Path(PathBuf),
     /// Cancelled, or the dialog failed where there is no other.
     Cancelled,
-    /// The desktop has no folder dialog that works (Linux; compatibility FR-029).
+    /// The desktop has no such dialog that works (Linux; compatibility FR-029, source fixes FR-015).
     NoPicker,
 }
 
-/// Where [`pick_folder`] hands its answer.
-pub(crate) type FolderPicked = Box<dyn FnOnce(FolderAnswer) + Send + 'static>;
-
-/// Where [`pick_executable`] hands its answer: the file chosen, None when cancelled or failed.
-pub(crate) type FilePicked = Box<dyn FnOnce(Option<PathBuf>) + Send + 'static>;
+/// Where a dialog hands its answer.
+pub(crate) type PathPicked = Box<dyn FnOnce(PathAnswer) + Send + 'static>;
 
 /// Opens the system's folder dialog over `owner`, starting at `start` (FR-020): Windows
 /// `IFileOpenDialog`, Linux the desktop portal's `FileChooser`, else `zenity`, else `kdialog`.
 /// Returns at once; the answer comes through `done` on another thread, once.
-pub fn pick_folder(owner: &Window, start: &Path, done: impl FnOnce(FolderAnswer) + Send + 'static) {
+pub fn pick_folder(owner: &Window, start: &Path, done: impl FnOnce(PathAnswer) + Send + 'static) {
     crate::os::files::pick_folder(owner, start, Box::new(done));
 }
 
 /// Opens the system's file dialog over `owner` to pick an executable (recording FR-017, FR-020):
-/// Windows `IFileOpenDialog` on `.exe` files, Linux the desktop portal's `FileChooser` (any file).
-/// Returns at once; the answer comes through `done` on another thread, once. False, and `done`
-/// dropped unused, when the system has no file dialog (Linux without the portal).
-pub fn pick_executable(owner: &Window, done: impl FnOnce(Option<PathBuf>) + Send + 'static) -> bool {
-    crate::os::files::pick_executable(owner, Box::new(done))
+/// Windows `IFileOpenDialog` on `.exe` files, Linux as [`pick_folder`], for any file. Returns at once;
+/// the answer comes through `done` on another thread, once.
+pub fn pick_executable(owner: &Window, done: impl FnOnce(PathAnswer) + Send + 'static) {
+    crate::os::files::pick_executable(owner, Box::new(done));
 }
 
 /// The name shown for an executable picked by path (recording FR-017): Windows its version

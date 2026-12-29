@@ -69,7 +69,7 @@ First, so that everything after is tested on the new versions.
 - [x] T023 [P] [US3] An input whose first usable time is over 200 ms old uses the arrival, in `crates/platform/src/windows/audio/packet.rs` (FR-012; R13)
 - [x] T024 [P] [US3] Exclusive mode falls back for every error but a device that left, in `crates/platform/src/windows/audio/stream.rs` (FR-014; R15)
 - [x] T025 [P] [US3] `Audio/Source/Virtual` and `Audio/Duplex` as inputs, a duplex linked by its serial, in `crates/platform/src/linux/pipewire.rs` and `crates/platform/tests/pipewire_connection.rs` (FR-013; R14)
-- [ ] T026 [US3] One `ask` for folder and file in `crates/platform/src/linux/files.rs`, and "No file picker on this desktop" in the app sound sheets; files as listed in R16 (FR-015)
+- [x] T026 [US3] One `ask` for folder and file in `crates/platform/src/linux/files.rs`, and "No file picker on this desktop" in the app sound sheets; files as listed in R16 (FR-015)
 - [x] T027 [P] [US3] The last of several portal streams, with a warning in the log, in `crates/platform/src/screencast.rs` and `linux/screencast.rs` (FR-008; R9)
 - [ ] T028 [US3] A capture option Windows refuses does not end the capture, in `crates/platform/src/windows/gpu_capture.rs`; a screen turns to duplication, and a window shows the 60 FPS notice; files as listed in R10 (FR-009)
 - [ ] T029 [US3] Windows use our own capture before 11 24H2 too, in `app/src/features/screen_source/io/sessions.rs`; when it does not start, GStreamer's opens the same window; tests for the choice and for the way back (FR-010; R11)

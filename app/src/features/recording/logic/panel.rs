@@ -5,6 +5,7 @@
 //! recording but the volumes (FR-004). What both panels share is in app/src/panels/.
 
 use capture::Device;
+use platform::PathAnswer;
 use platform::apps::App;
 use settings::{AudioSourceKind, Recording, Settings};
 
@@ -481,11 +482,13 @@ impl Panel {
             // The executable the dialog picked: named by the executor, then added or excluded.
             AudioUi::Picked(picked) => {
                 outs.push(Out::Do(Command::DialogClosed));
-                if let Some(path) = picked {
-                    outs.push(Out::Do(Command::ResolveApp {
+                match picked {
+                    PathAnswer::Path(path) => outs.push(Out::Do(Command::ResolveApp {
                         text: path.to_string_lossy().into_owned(),
                         target: AppTarget::Sheet,
-                    }));
+                    })),
+                    PathAnswer::NoPicker => outs.push(Out::Do(Command::ShowPickerMissing)),
+                    PathAnswer::Cancelled => {}
                 }
             }
             // Locked while recording (FR-004).

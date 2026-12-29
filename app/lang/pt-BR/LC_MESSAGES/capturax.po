@@ -581,6 +581,9 @@ msgstr "Alterar"
 msgid "No folder picker on this desktop"
 msgstr "Sem seletor de pastas neste ambiente"
 
+msgid "No file picker on this desktop"
+msgstr "Sem seletor de arquivos neste ambiente"
+
 msgid "Record"
 msgstr "Gravar"
 

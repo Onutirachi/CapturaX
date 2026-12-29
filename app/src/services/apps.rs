@@ -4,9 +4,9 @@
 //! to the executors through [`crate::features::Shared`].
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
+use platform::PathAnswer;
 use platform::apps::{App as RunningApp, AppWatcher};
 use platform::capture::Rgba;
 use winit::window::Window;
@@ -143,16 +143,17 @@ impl Apps {
         self.icons.get(key).map(|(_, image)| image.clone()).unwrap_or_default()
     }
 
-    /// Opens the system's dialog for an executable (FR-017); `answer` gets the file picked, None
-    /// when cancelled. One at a time: nothing opens while one is open.
-    pub fn browse(&mut self, window: Option<&Arc<Window>>, answer: impl FnOnce(Option<PathBuf>) + Send + 'static) {
+    /// Opens the system's dialog for an executable (FR-017); `answer` gets the file picked, or why
+    /// there is none. One at a time: nothing opens while one is open.
+    pub fn browse(&mut self, window: Option<&Arc<Window>>, answer: impl FnOnce(PathAnswer) + Send + 'static) {
         if self.browsing {
             return;
         }
         let Some(window) = window else {
             return;
         };
-        self.browsing = platform::pick_executable(window, answer);
+        self.browsing = true;
+        platform::pick_executable(window, answer);
     }
 
     /// The executable dialog answered.

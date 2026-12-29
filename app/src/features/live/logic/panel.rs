@@ -6,6 +6,7 @@
 //! that runs; a volume reaches it at once. What both panels share is in app/src/panels/.
 
 use capture::Device;
+use platform::PathAnswer;
 use settings::{AudioSourceKind, Live, Recording, Settings};
 
 use super::{Command, Edit, Mixed};
@@ -460,11 +461,13 @@ impl Panel {
             // The executable the dialog picked: named by the executor, then added or excluded.
             AudioUi::Picked(picked) => {
                 outs.push(Out::Do(Command::DialogClosed));
-                if let Some(path) = picked {
-                    outs.push(Out::Do(Command::ResolveApp {
+                match picked {
+                    PathAnswer::Path(path) => outs.push(Out::Do(Command::ResolveApp {
                         text: path.to_string_lossy().into_owned(),
                         target: AppTarget::Sheet,
-                    }));
+                    })),
+                    PathAnswer::NoPicker => outs.push(Out::Do(Command::ShowPickerMissing)),
+                    PathAnswer::Cancelled => {}
                 }
             }
         }

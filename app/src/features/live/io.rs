@@ -196,12 +196,17 @@ impl Io {
                 }
             }
             Command::Browse => {
+                Stream::get(&shared.ui.app).set_picker_missing(false);
                 let proxy = shared.proxy.clone();
                 shared.apps.browse(shared.window, move |picked| {
                     let _ = proxy.send_event(Msg::Live(Event::Audio(AudioUi::Picked(picked))));
                 });
             }
             Command::DialogClosed => shared.apps.dialog_closed(),
+            Command::ShowPickerMissing => {
+                Stream::get(&shared.ui.app).set_picker_missing(true);
+                shared.request_redraw();
+            }
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
             Command::InputColor { id, matrix, range } => {
                 if let Some(running) = shared.pipelines.get(Consumer::Live) {

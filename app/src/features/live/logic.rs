@@ -928,6 +928,8 @@ pub enum Command {
     Browse,
     /// The dialog closed.
     DialogClosed,
+    /// The sheet says that the desktop has no file dialog (source fixes FR-015).
+    ShowPickerMissing,
     /// Name a typed or picked executable, answered with [`Event::AppResolved`].
     ResolveApp {
         text: String,
@@ -4026,7 +4028,7 @@ mod tests {
                 .iter()
                 .any(|out| matches!(out, Out::Do(Command::Browse)))
         );
-        let picked = Event::Audio(AudioUi::Picked(Some("C:/Apps/obs64.exe".into())));
+        let picked = Event::Audio(AudioUi::Picked(platform::PathAnswer::Path("C:/Apps/obs64.exe".into())));
         let outs = on_panel(&mut live, picked, &mut settings);
         assert!(matches!(outs[0], Out::Do(Command::DialogClosed)));
         assert!(matches!(
@@ -4036,6 +4038,18 @@ mod tests {
                 ..
             })
         ));
+        // No dialog on this desktop: said; a cancel is not.
+        for (answer, missing) in [
+            (platform::PathAnswer::NoPicker, true),
+            (platform::PathAnswer::Cancelled, false),
+        ] {
+            let outs = on_panel(&mut live, Event::Audio(AudioUi::Picked(answer)), &mut settings);
+            assert!(matches!(outs[0], Out::Do(Command::DialogClosed)));
+            let said = outs
+                .iter()
+                .any(|out| matches!(out, Out::Do(Command::ShowPickerMissing)));
+            assert_eq!(said, missing);
+        }
         let resolved = Event::AppResolved {
             app: Some(app_choice("obs", "OBS")),
             exclude: false,

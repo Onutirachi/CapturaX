@@ -40,7 +40,7 @@ pub use clipboard::{Clipboard, finish as finish_clipboards};
 
 mod files;
 pub use files::{
-    FolderAnswer, default_screenshots_folder, executable_name, free_space, open_folder, pick_executable, pick_folder,
+    PathAnswer, default_screenshots_folder, executable_name, free_space, open_folder, pick_executable, pick_folder,
     show_file, videos_folder,
 };
 

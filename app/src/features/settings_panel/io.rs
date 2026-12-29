@@ -40,7 +40,7 @@ impl Io {
             Command::PickFolder { folder, current } => {
                 prefs.set_folder_picker_missing(false);
                 let Some(window) = shared.window else {
-                    return vec![Event::FolderPicked(folder, platform::FolderAnswer::Cancelled)];
+                    return vec![Event::FolderPicked(folder, platform::PathAnswer::Cancelled)];
                 };
                 let proxy: Proxy = shared.proxy.clone();
                 platform::pick_folder(window, &path(folder, &current), move |picked| {

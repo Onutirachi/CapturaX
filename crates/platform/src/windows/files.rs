@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::{HRESULT, PCWSTR, w};
 use winit::window::Window;
 
-use crate::files::{FilePicked, FolderAnswer, FolderPicked};
+use crate::files::{PathAnswer, PathPicked};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -96,15 +96,13 @@ pub(crate) fn open_folder(folder: &Path) {
 
 /// The dialog runs on its own STA thread, modal to the main window (which it disables while
 /// open); the event loop keeps running.
-pub(crate) fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) {
-    let answer = move |picked: Option<PathBuf>| done(picked.map_or(FolderAnswer::Cancelled, FolderAnswer::Folder));
-    open_dialog(owner, Pick::Folder(start.to_path_buf()), Box::new(answer));
+pub(crate) fn pick_folder(owner: &Window, start: &Path, done: PathPicked) {
+    open_dialog(owner, Pick::Folder(start.to_path_buf()), done);
 }
 
-/// As [`pick_folder`], for an `.exe` file. Always true: Windows always has the dialog.
-pub(crate) fn pick_executable(owner: &Window, done: FilePicked) -> bool {
+/// As [`pick_folder`], for an `.exe` file.
+pub(crate) fn pick_executable(owner: &Window, done: PathPicked) {
     open_dialog(owner, Pick::Executable, done);
-    true
 }
 
 /// What the open dialog picks.
@@ -115,7 +113,7 @@ enum Pick {
     Executable,
 }
 
-fn open_dialog(owner: &Window, pick: Pick, done: FilePicked) {
+fn open_dialog(owner: &Window, pick: Pick, done: PathPicked) {
     // A window handle is a plain value; it crosses threads as an integer.
     let owner = super::hwnd(owner).map_or(0, |hwnd| hwnd as isize);
     let spawned = std::thread::Builder::new().name("file dialog".into()).spawn(move || {
@@ -126,7 +124,8 @@ fn open_dialog(owner: &Window, pick: Pick, done: FilePicked) {
                 None
             }
         };
-        done(picked);
+        // Never without a picker: Windows always has the dialog.
+        done(picked.map_or(PathAnswer::Cancelled, PathAnswer::Path));
     });
     if let Err(err) = spawned {
         log::warn!("files: cannot start the file dialog thread: {err}");
