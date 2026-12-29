@@ -282,8 +282,10 @@ Never stage `scratch/`.
 - [X] T052 Review of the whole diff against `main` for correctness, against FR-001 to FR-032 and, for what was built after T051a,
   against its sources (AGENTS.md, "Solutions"); corrections folded into their
   commits. Results in `review.md`
-- [ ] T053 Linux half, by the agent over SSH: quickstart §1, §2 on a virtual camera and input, §3, 8 to 11, and Linux's part of 12 to
-  14; cleanup as at the quickstart's end. Results in `measurements.md`
+- [x] T053 Linux half, by the agent over SSH: quickstart §1, §2 on a virtual camera and input, §3, 8 to 11, and Linux's part of 12 to
+  14; cleanup as at the quickstart's end. Results in `measurements.md`: "The Linux half of the final checks"
+- [ ] T053a SC-006: BT.601 is 4 of 255 off in files and lives (limit 3); the maintainer decides: the conversion through 16 bits, or the limit
+- [ ] T053b SC-007: Chrome stops once or twice after the first minute; the maintainer decides: find the cause here, a later spec, or the limit
 - [ ] T054 Windows half without the maintainer: quickstart §1, with SC-001's 5 tries per codec and SC-004's 50 runs
 - [ ] T055 **Foreground**, Windows, one session, the scripts ready before asking: quickstart §2 with the card and the sound on
   `Voicemeeter VAIO3 Input`, then §3, 2, 5 to 7 and 12 to 14. The part that needs the maintainer (color, the phone) comes together,

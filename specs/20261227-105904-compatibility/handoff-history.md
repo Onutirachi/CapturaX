@@ -109,3 +109,4 @@ Finished sessions, moved from [handoff.md](handoff.md).
 - T051: `estimated-line` in `app/ui/components/info-bubbles.slint`. Whole checks: Windows 1800, Linux 1778.
 - T052: the whole diff reviewed; `review.md` has each fault, its commit and the maintainer's decisions. Whole checks: Windows 1812,
   Linux 1792. Sixteen faults put in the code: all caught. Two tests of `app/src/core/route.rs` and three of Access changed with the corrected behavior.
+- T053: the Linux half of the final checks; `measurements.md`, "The Linux half of the final checks". No code changed. Found T053a and T053b.

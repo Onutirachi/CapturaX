@@ -252,3 +252,72 @@ Windows PC, release build, median of 15: milliseconds of one core for a second o
 
 - The bridge's `pull` for a 2.67 ms packet: 8 µs from 48 kHz (99 %: 10), 29 µs from 192 kHz (99 %: 36).
 - The table is made once per stream, off the audio thread: 0.1 to 0.7 ms.
+
+## The Linux half of the final checks (T053)
+
+2026-12-28, CachyOS, KDE Plasma 6.8, RTX 3050, i3-10105, GStreamer 1.28.9, release builds of `a1adcada` and of `main`
+(`f1b4f1d`). Virtual cameras (`v4l2loopback`, `vivid`) and PipeWire inputs. Scripts: `scratch/l53/`.
+
+**Automated**: 1792 tests passed, none failed (1791 without Xvfb: the X11 test runs itself again inside it); clippy and format
+clean; viewer 104. Wide screens: H.264 and HEVC 5 of 5 each from both sizes; no AV1 on this card. A live's peaks at the 15
+settings: at most 1.50 (`nvh264enc`) and 1.48 (`x264enc`).
+
+### Latency (SC-003): pass
+
+1920 x 1080 at 60, 60 s, three runs of each build in turn, medians in ms. No frame lost, no sound gap.
+
+| Number | Scenario | `main` | Branch |
+|---|---|---|---|
+| Frame ready to presented (`ready_ms`) | alone | 1.0, 1.0, 1.0 | 1.0, 1.0, 1.0 |
+| | recording | 1.2, 1.3, 1.2 | 1.3, 1.25, 1.3 |
+| The sound's waiting time (`wait_ms`) | both | 4.8 in all six | 4.9 in all six |
+
+### Color (SC-006): **missed by 1 level for BT.601 in files and lives**
+
+Eight bars of known colors, limited range, the app started on the wrong standard and changed in the menu. The worst
+difference, of 255; the limit is 3.
+
+| Bars | Wrong standard | Preview | Screenshot | Recording | Live | Preview after a restart |
+|---|---|---|---|---|---|---|
+| BT.601 | 30 | 1 | 1 | **4** | **4** | 1 |
+| BT.709 | 32 | 1 | 1 | 1 | 1 | 1 |
+
+- **Cause, measured without the app** (`conv.sh`): `videoconvert`, turning BT.601 into the file's BT.709 in 8 bits, always
+  rounds down (50 for 50.9): 3.9 of 255. Through 16 bits (`AYUV64` in between): 1.2. 300 frames of 1080p in 0.60 s against
+  0.89 s, the program's start included: about 1 ms more a frame. BT.709 input is not converted.
+- The automated test allows 6 (`the_right_standard_gives_the_bars_their_true_colors_in_a_file_and_a_live`), so it did not tell.
+
+### A live through an uneven network (SC-007): **the "none after the first minute" part is missed in Chrome**
+
+The real app at 1280 x 720, 60 fps, with sound; Chrome and Firefox with no window in a network namespace, whose delay changes at
+random between 0 and 500 ms every 0.1 s (`netem`; `ping`: 6 to 505 ms, once 619; mean 305). 3 minutes. A stop is a `waiting` event of the video;
+the delay is read from the camera's clock in the picture.
+
+| Build, run | Chrome: stops, after 1 min | Firefox: stops, after 1 min |
+|---|---|---|
+| `main` | **29**, 18 | **44**, 31 |
+| branch 1 | 3, **2** (0.5 and 1.4 s) | 3, 1 (1 ms, not visible) |
+| branch 2 and 3 | 3, **1** (1.3 s) and 2, **1** (0.7 s) | 2, 0 and 2, 0 |
+
+- At most 3 stops: met in all 6. Steady network, 45 s, one run each: no stop; delay 548 ms on `main` and 560 on the branch in Chrome, 488
+  and 459 in Firefox.
+- In Chrome's two late stops of run 1 data was there: the least ahead before them was about 0.1 to 0.25 s, and it stayed stopped while 0.5 to
+  1.9 s were buffered. Why it waits that long is not proven. The simulation (research R11) counts playback as going on with any
+  data at all, so it did not show this.
+- Harsher than the simulation in one way: TCP's own waits come on top of the delay.
+
+### By hand
+
+| Row | Check | Result |
+|---|---|---|
+| 8 | `vivid` with an HDMI input | listed, 17 sizes, opens by itself at 1920 x 1080; 60 a second; recorded, 0 of 318 lost |
+| 9 | started with the system and no panel | real Plasma, its panel stopped: no window in 13 s, the icon comes with the panel and after its restart. On buses of its own: panel at 4 s, no window; none, window at 10 s; at 20 s, window, then the icon |
+| 10 | no portal | `zenity`; without it `kdialog`; without both, the text. With the real portal, KDE's dialog, and its cancel |
+| 11 | PipeWire with no sound | **PipeWire required** in the menu and Record; the text goes when an output comes. Stream's panel was not seen this time (T036 saw it) |
+| 12 | the live through a slowed network | above; the phone is the maintainer's |
+| 13 | new texts | seen in the app, Portuguese dark and English light: the reduced size (panels, both notices), **VPN/CGNAT** (a simulated router), PipeWire, the estimate's line. In Portuguese only: Color standard's menu and its lock by a live, no global shortcuts, no folder picker. Not brought about: the overload notice, **No UPnP** on IPv6 (this PC has none), the tags' tooltips |
+| 14 | earlier checks | as before: camera blocked and allowed, PipeWire stopped and restarted 3 times with no silent block after, input and output gone and back, no pair, Reconnecting, tray, second start, both encoders with sound, live with password and tab handover. KDE lists the display hold only while the app runs |
+
+- In Plasma `kded6` answers for the tray also with no panel, so there the 10 s wait never runs out: a session with no panel at all keeps the
+  app hidden until it is started again.
+- The Linux PC was left as found: modules unloaded, services running, test files removed.

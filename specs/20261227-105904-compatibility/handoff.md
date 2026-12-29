@@ -1,10 +1,10 @@
 # Handoff: Compatibility
 
-**Updated**: 2026-12-28 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261227-105904-compatibility`
+**Updated**: 2026-12-29 | **Spec**: [spec.md](spec.md) | **Branch**: `feat/20261227-105904-compatibility`
 
 ## State
 
-Implementation approved and started: T001 to T052 are done (T041a, T051a and T051b included).
+Implementation approved and started: T001 to T053 are done (T041a, T051a and T051b included). T053a and T053b wait for the maintainer.
 
 ## Baseline (T001, code of `f1b4f1d`)
 
@@ -22,6 +22,8 @@ Binaries of `main` at `f1b4f1d` (T002), for T006 and the latency comparison:
 - T005's Windows release, for T006: `scratch/bin/capturax-t005.exe`.
 
 ## Done in the last session
+
+T053: the Linux half of the final checks, in [measurements.md](measurements.md). All passed but two points, below.
 
 T052: the whole diff reviewed by six reviewers that did not write it. Twelve faults and three doubts, all in [review.md](review.md); eleven
 corrected and folded into the commits they correct, the doubts and OpenH264 decided by the maintainer.
@@ -144,11 +146,19 @@ Every finished task in [handoff-history.md](handoff-history.md).
 
 ## Open questions
 
-None.
+Both found by T053, for the maintainer; no code changed yet:
+
+- **T053a, SC-006**: BT.601 is 4 of 255 off in files and lives, the limit is 3: `videoconvert` rounds down in 8 bits. Recommended: convert
+  through 16 bits (1.2 of 255, about 1 ms more a frame at 1080p on the Linux PC) and lower the test's limit from 6 to 3.
+- **T053b, SC-007**: at most 3 stops as asked (29 and 44 on `main`), but Chrome has one or two after the first minute, in 3 of 3 runs, up to
+  1.4 s, with data already buffered. Recommended: find the cause here, first in Chromium's own source.
 
 ## Next step
 
-T053: the Linux half of the final checks, over SSH: Phase 13 of [tasks.md](tasks.md).
+The maintainer's answers to the open questions, then T053a and T053b, then T054 (Windows, without the maintainer).
+The Linux checks are repeated with `bash scratch/l53/go.sh <script>` (`LG=en TH=light` for the other look): `color`, `conv`, `net
+branch-both-vary-180`, `texts`, `lock`, `picker`, `cgnat`, `nosound`, `vivid`, `panel2`, `kde`; `net` and `lat` first need the builds in
+`/tmp/cx-l53/main` and `/tmp/cx-l53/branch` there.
 For T056's "not tried": Intel's limit for each frame, a card with a `@device:pnp:` path, HDR before 24H2, and Sway, where the screens stay on
 only with the window in sight.
 The whole working tree there, tests and clippy, with uncommitted code: `scratch/t052/linall.sh`; faults put in: `scratch/t052/mut.sh`.
