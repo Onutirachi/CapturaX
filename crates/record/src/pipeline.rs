@@ -40,7 +40,7 @@ use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
 use crate::balance::Balance;
 use crate::encoders::{self, Codec, Encoder, Failure};
-use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Time};
+use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Queue, Time};
 use crate::overload::{Frames, Overload};
 
 /// The mix track's title, first after the video (FR-021).
@@ -468,7 +468,7 @@ pub struct Recorder {
     path: Option<PathBuf>,
     /// The bytes given to `on_bytes` (a stream).
     sent: Arc<AtomicU64>,
-    video_source: gst_app::AppSrc,
+    queue: Queue,
     video: VideoInput,
     /// The video encoder: [`Recorder::still`] takes the frame going into it.
     encoder: gst::Element,
@@ -563,6 +563,7 @@ impl Recorder {
             },
         );
 
+        let queue = Queue::new(built.video_source.clone());
         let quit = Arc::new(AtomicBool::new(false));
         let watcher = {
             let (pipeline, quit) = (pipeline.clone(), quit.clone());
@@ -570,7 +571,7 @@ impl Recorder {
                 file: plan.output.file().map(Path::to_path_buf),
                 label,
                 encoder: built.encoder.clone(),
-                video_source: built.video_source.clone(),
+                queue: queue.clone(),
                 zero,
             };
             std::thread::Builder::new()
@@ -586,19 +587,13 @@ impl Recorder {
             }
         };
 
-        let feeder = Feeder::new(
-            built.video_source.clone(),
-            plan.fps,
-            plan.output.tolerance(),
-            zero,
-            time,
-        );
+        let feeder = Feeder::new(queue.clone(), plan.fps, plan.output.tolerance(), zero, time);
         Ok(Recorder {
             pipeline,
             zero,
             path: plan.output.file().map(Path::to_path_buf),
             sent,
-            video_source: built.video_source,
+            queue,
             encoder: built.encoder,
             balance: built.balance,
             deep: built.deep,
@@ -628,7 +623,8 @@ impl Recorder {
     /// frames come.
     pub fn push_blank(&self) -> Result<(), RecordError> {
         let caps = self
-            .video_source
+            .queue
+            .source()
             .caps()
             .ok_or_else(|| RecordError::Other("the video input has no caps".into()))?;
         let buffer = blank_frame(&caps)?;
@@ -694,7 +690,7 @@ impl Recorder {
         if !is_yuv(self.input_format) {
             return;
         }
-        let Some(mut caps) = self.video_source.caps() else {
+        let Some(mut caps) = self.queue.source().caps() else {
             return;
         };
         let height = caps.structure(0).and_then(|s| s.get::<i32>("height").ok()).unwrap_or(0);
@@ -705,7 +701,7 @@ impl Recorder {
         if let Some(deep) = &self.deep {
             deep.set_property("caps", deep_caps(matrix, self.output_height));
         }
-        self.video_source.set_caps(Some(&caps));
+        self.queue.source().set_caps(Some(&caps));
     }
 
     /// Source `source`'s volume, 0.0–1.0, from the next buffer on (FR-022).
@@ -729,8 +725,8 @@ impl Recorder {
     pub fn stats(&self) -> RecordStats {
         RecordStats {
             video: self.video.feeder.counts(),
-            queue: self.video_source.property::<u64>("current-level-buffers"),
-            encoder: frames(&self.video_source),
+            queue: self.queue.waiting(),
+            encoder: self.queue.frames(),
             size: match &self.path {
                 Some(path) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
                 None => self.sent.load(Ordering::Relaxed),
@@ -1445,15 +1441,6 @@ fn map_error(error: &gst::message::Error, encoder: Option<&gst::Element>) -> Rec
     }
 }
 
-/// What the video input's `appsrc` counted: a frame leaves its queue unused only when the encoder
-/// is too slow.
-fn frames(source: &gst_app::AppSrc) -> Frames {
-    Frames {
-        pushed: source.property("in"),
-        lost: source.property("dropped"),
-    }
-}
-
 /// What the bus thread looks at beside the bus.
 struct Watched {
     /// The file; none for a stream.
@@ -1461,14 +1448,14 @@ struct Watched {
     /// What the log calls the output.
     label: String,
     encoder: gst::Element,
-    video_source: gst_app::AppSrc,
+    queue: Queue,
     zero: Instant,
 }
 
 impl Watched {
     /// The log's line at the end, before the pipeline stops (compatibility FR-008).
     fn log_lost(&self) {
-        let Frames { pushed, lost } = frames(&self.video_source);
+        let Frames { pushed, lost } = self.queue.frames();
         log::info!("record: {} lost {lost} of {pushed} frames at the encoder", self.label);
     }
 }
@@ -1510,7 +1497,7 @@ fn watch(
             if let Some(path) = &watched.file {
                 on_event(RecordEvent::Size(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)));
             }
-            let counted = frames(&watched.video_source);
+            let counted = watched.queue.frames();
             if overload.sample(watched.zero.elapsed(), counted) {
                 let Frames { pushed, lost } = counted;
                 log::warn!(
@@ -1896,7 +1883,7 @@ mod tests {
                 });
                 seen
             };
-            let given = count(recorder.video_source.static_pad("src").unwrap());
+            let given = count(recorder.queue.source().static_pad("src").unwrap());
             let seen = count(recorder.encoder.static_pad("sink").unwrap());
             let mut picture = vec![173u8; 1280 * 720];
             picture.extend([42, 26].repeat(1280 * 720 / 4));

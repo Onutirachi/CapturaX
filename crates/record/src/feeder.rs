@@ -8,10 +8,15 @@
 //! sent the last frame goes out again; a frame that comes after its slot was repeated is held for
 //! the next slot. The first frame also fills every slot from zero (recording research R4).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use gst::prelude::*;
+
+use crate::overload::Frames;
 
 /// What the feeder did, for the SC-002 log: new frames sent, repeats of the last one, and
 /// frames dropped.
@@ -311,20 +316,20 @@ impl State {
     }
 
     /// Ends the stream if the recording was stopped and has nothing left to wait for at `now`.
-    fn end_if_due(&mut self, source: &gst_app::AppSrc, now: u64) {
+    fn end_if_due(&mut self, queue: &Queue, now: u64) {
         if self.halted || !self.pacer.ended(now) {
             return;
         }
         let sends = self.pacer.finish();
-        self.send_all(source, &sends, None);
+        self.send_all(queue, &sends, None);
         self.halt();
-        if let Err(e) = source.end_of_stream() {
+        if let Err(e) = queue.source.end_of_stream() {
             log::debug!("feeder: end of stream refused: {e:?}");
         }
     }
 
-    /// Sends `sends` into `source`; `current` is the frame that just arrived, if any.
-    fn send_all(&mut self, source: &gst_app::AppSrc, sends: &[(u64, Pick)], current: Option<&gst::Buffer>) {
+    /// Sends `sends` into `queue`; `current` is the frame that just arrived, if any.
+    fn send_all(&mut self, queue: &Queue, sends: &[(u64, Pick)], current: Option<&gst::Buffer>) {
         for &(slot, pick) in sends {
             let buffer = match pick {
                 Pick::Current => current.cloned(),
@@ -337,7 +342,71 @@ impl State {
             if pick != Pick::Last {
                 self.last = Some(buffer.clone());
             }
-            send(source, buffer, self.pacer.time_of(slot), self.pacer.duration_of(slot));
+            queue.send(buffer, self.pacer.time_of(slot), self.pacer.duration_of(slot));
+        }
+    }
+}
+
+/// The video input's `appsrc`, with a count of its own of the frames that went in and out: `appsrc`
+/// has its own only since GStreamer 1.28 (`in`, `dropped`), and asking an older one for it panics.
+#[derive(Debug, Clone)]
+pub struct Queue {
+    source: gst_app::AppSrc,
+    pushed: Arc<AtomicU64>,
+    left: Arc<AtomicU64>,
+}
+
+impl Queue {
+    pub fn new(source: gst_app::AppSrc) -> Queue {
+        let left = Arc::new(AtomicU64::new(0));
+        let counted = left.clone();
+        let pad = source.static_pad("src").expect("an appsrc has a src pad");
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            gst::PadProbeReturn::Ok
+        });
+        Queue {
+            source,
+            pushed: Arc::default(),
+            left,
+        }
+    }
+
+    pub fn source(&self) -> &gst_app::AppSrc {
+        &self.source
+    }
+
+    /// The frames waiting.
+    pub fn waiting(&self) -> u64 {
+        self.source.property("current-level-buffers")
+    }
+
+    /// The frames given so far, and the lost ones: neither out nor waiting. A frame leaves the queue
+    /// unused only when the encoder is too slow. One on its way out may count as lost for a moment.
+    pub fn frames(&self) -> Frames {
+        // In this order, a frame that moves meanwhile is not taken for a lost one.
+        let pushed = self.pushed.load(Ordering::SeqCst);
+        let waiting = self.waiting();
+        let left = self.left.load(Ordering::SeqCst);
+        Frames {
+            pushed,
+            lost: pushed.saturating_sub(waiting + left),
+        }
+    }
+
+    /// Pushes `buffer` stamped `pts` (a shallow copy when it is shared: the memory is not copied).
+    fn send(&self, mut buffer: gst::Buffer, pts: u64, duration: u64) {
+        {
+            let buffer = buffer.make_mut();
+            buffer.set_pts(gst::ClockTime::from_nseconds(pts));
+            buffer.set_dts(gst::ClockTime::NONE);
+            buffer.set_duration(gst::ClockTime::from_nseconds(duration));
+        }
+        match self.source.push_buffer(buffer) {
+            Ok(_) => {
+                self.pushed.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(e) => log::debug!("feeder: push refused: {e:?}"),
         }
     }
 }
@@ -358,7 +427,7 @@ pub enum Time {
 /// deadline and sends the repeats. Stops when dropped.
 pub struct Feeder {
     state: Arc<Mutex<State>>,
-    source: gst_app::AppSrc,
+    queue: Queue,
     start: Instant,
     time: Time,
     /// Wakes the timer when the end is marked; closed, it ends the thread.
@@ -367,9 +436,9 @@ pub struct Feeder {
 }
 
 impl Feeder {
-    /// A feeder at `fps` into `source`; `tolerance` as in [`Pacer::new`]; `start` is the
+    /// A feeder at `fps` into `queue`; `tolerance` as in [`Pacer::new`]; `start` is the
     /// recording's time zero.
-    pub fn new(source: gst_app::AppSrc, fps: u32, tolerance: Duration, start: Instant, time: Time) -> Feeder {
+    pub fn new(queue: Queue, fps: u32, tolerance: Duration, start: Instant, time: Time) -> Feeder {
         let state = Arc::new(Mutex::new(State {
             pacer: Pacer::new(fps, tolerance),
             last: None,
@@ -379,14 +448,14 @@ impl Feeder {
         let (wake, timer) = match time {
             Time::Real => {
                 let (wake, woken) = mpsc::channel::<()>();
-                (Some(wake), Self::timer(&state, &source, fps, start, woken))
+                (Some(wake), Self::timer(&state, &queue, fps, start, woken))
             }
             #[cfg(feature = "test-support")]
             Time::Simulated { .. } => (None, None),
         };
         Feeder {
             state,
-            source,
+            queue,
             start,
             time,
             wake,
@@ -398,12 +467,12 @@ impl Feeder {
     /// waited enough, until `woken` closes.
     fn timer(
         state: &Arc<Mutex<State>>,
-        source: &gst_app::AppSrc,
+        queue: &Queue,
         fps: u32,
         start: Instant,
         woken: mpsc::Receiver<()>,
     ) -> Option<JoinHandle<()>> {
-        let (state, source) = (state.clone(), source.clone());
+        let (state, queue) = (state.clone(), queue.clone());
         let period = Duration::from_nanos(1_000_000_000 / u64::from(fps.max(1)));
         std::thread::Builder::new()
             .name("record-feeder".into())
@@ -413,12 +482,12 @@ impl Feeder {
                     let now = elapsed_ns(start, Instant::now());
                     let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
                     // Before the repeats: a late wake must not repeat past the end.
-                    state.end_if_due(&source, now);
+                    state.end_if_due(&queue, now);
                     if state.halted {
                         break;
                     }
                     let sends = state.pacer.tick(now);
-                    state.send_all(&source, &sends, None);
+                    state.send_all(&queue, &sends, None);
                     // Sleep to the next deadline; at most one interval, as the deadline
                     // moves with the source's phase and delay.
                     wait = state
@@ -465,15 +534,15 @@ impl Feeder {
         #[cfg(feature = "test-support")]
         if let Time::Simulated { .. } = self.time {
             let repeats = state.pacer.tick(now);
-            state.send_all(&self.source, &repeats, None);
+            state.send_all(&self.queue, &repeats, None);
         }
         let (sends, fate) = state.pacer.frame(pts, now);
         // Pushed under the lock so the timer's repeats keep their order.
-        state.send_all(&self.source, &sends, Some(&buffer));
+        state.send_all(&self.queue, &sends, Some(&buffer));
         if fate == Fate::Held {
             state.held = Some(buffer);
         }
-        state.end_if_due(&self.source, now);
+        state.end_if_due(&self.queue, now);
     }
 
     /// Ends the recording now: the frames captured by this moment that are still on their way are
@@ -490,7 +559,7 @@ impl Feeder {
         state.pacer.stop(now);
         // Without a timer nothing would end the wait.
         let at = if self.timer.is_some() { now } else { u64::MAX };
-        state.end_if_due(&self.source, at);
+        state.end_if_due(&self.queue, at);
         drop(state);
         if let Some(wake) = &self.wake {
             // Closed when the thread already ended.
@@ -521,23 +590,9 @@ fn elapsed_ns(start: Instant, at: Instant) -> u64 {
     at.saturating_duration_since(start).as_nanos() as u64
 }
 
-/// Pushes `buffer` stamped `pts` (a shallow copy when it is shared: the memory is not copied).
-fn send(source: &gst_app::AppSrc, mut buffer: gst::Buffer, pts: u64, duration: u64) {
-    {
-        let buffer = buffer.make_mut();
-        buffer.set_pts(gst::ClockTime::from_nseconds(pts));
-        buffer.set_dts(gst::ClockTime::NONE);
-        buffer.set_duration(gst::ClockTime::from_nseconds(duration));
-    }
-    if let Err(e) = source.push_buffer(buffer) {
-        log::debug!("feeder: push refused: {e:?}");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gst::prelude::*;
 
     const MS: u64 = 1_000_000;
     const S: u64 = 1_000_000_000;
@@ -1018,7 +1073,7 @@ mod tests {
         let time = Time::Simulated {
             delay: Duration::from_millis(5),
         };
-        let feeder = Feeder::new(source, 100, Duration::ZERO, start, time);
+        let feeder = Feeder::new(Queue::new(source), 100, Duration::ZERO, start, time);
         let push = |ms| feeder.push(gst::Buffer::with_size(4).unwrap(), start + Duration::from_millis(ms));
         for ms in (0..100).chain(150..200).step_by(10) {
             push(ms);
@@ -1043,7 +1098,7 @@ mod tests {
         pipeline.set_state(gst::State::Playing).unwrap();
         // 55 ms of recording: slots 0 to 5 are due.
         let start = Instant::now() - Duration::from_millis(55);
-        let feeder = Feeder::new(source, 100, tolerance, start, Time::Real);
+        let feeder = Feeder::new(Queue::new(source), 100, tolerance, start, Time::Real);
         feeder.push(gst::Buffer::with_size(4).unwrap(), start);
         feeder.stop();
         late(&feeder, start);
@@ -1104,7 +1159,7 @@ mod tests {
         pipeline.set_state(gst::State::Playing).unwrap();
 
         let start = Instant::now();
-        let feeder = Feeder::new(source, 100, Duration::ZERO, start, Time::Real);
+        let feeder = Feeder::new(Queue::new(source), 100, Duration::ZERO, start, Time::Real);
         // Captured 30 ms after zero: it fills the three slots before its own.
         feeder.push(gst::Buffer::with_size(4).unwrap(), start + Duration::from_millis(30));
         // Wait for the repeats rather than a fixed time: under the whole workspace's tests the

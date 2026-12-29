@@ -479,6 +479,16 @@ independent reading". The page's player in browsers with no window, 3 minutes ea
 At most 2 stops a run. The way out of a stall that outlives its seek did not come in any of them: tested in simulation only.
 Tests: Windows 1814, Linux 1794, viewer 111, none failed. The real app and the latency were not measured again: only the page changed.
 
+### GStreamer older than 1.28, found by the pull request's checks
+
+The checks' Ubuntu 24.04 has GStreamer 1.24.2. There every recording's and live's bus thread panicked at its end, or after 1 s, and `Finished`
+never came: FR-008's count read `appsrc`'s `in` and `dropped`, which exist since 1.28 (**source**: 1.28.0, `gstappsrc.c:612` and `633`). The PCs
+used until then have 1.28. Now the app counts by itself (`Queue` in `crates/record/src/feeder.rs`), the same with every version.
+
+**Measured** in an Ubuntu 24.04 under WSL with the checks' packages: 26 tests failed before (some from that system's limit of open files),
+none of 1794 now. Also there: a file by `openh264enc` has all 90 frames (`ffprobe`) and a duration one frame short, so players may leave the last
+one out; `x264enc`'s is right, and so is `openh264enc`'s with GStreamer 1.28.
+
 ## Every requirement (T056, 2026-12-29)
 
 Tests are named by their file. "Hand" is a row of quickstart part 3, above. "Here only": on the maintainer's two PCs, not on the

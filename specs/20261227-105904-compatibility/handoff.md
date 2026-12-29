@@ -26,7 +26,7 @@ None.
 
 ## Next step
 
-T058, with the maintainer's go for the push (not given yet): push, open the pull request, CI green, squash merge when asked, then `main`'s own run followed to its end.
+T058, with the maintainer's go for the push (given 2026-12-29, pull request #20 open): push, open the pull request, CI green, squash merge when asked, then `main`'s own run followed to its end.
 The pull request's text tells:
 
 - surround is quieter in stereo than before, instead of distorting (FR-023);
