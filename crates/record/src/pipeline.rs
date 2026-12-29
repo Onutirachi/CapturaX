@@ -66,6 +66,11 @@ const MIX_LATENCY: Duration = Duration::from_millis(200);
 /// What a source's `appsrc` holds before it drops its oldest buffers (the encoder is too slow, or
 /// the pipeline stalled): a tap's thread is never blocked.
 const SOURCE_QUEUE: Duration = Duration::from_secs(1);
+/// The same for the pictures of a live, where one that waited longer is late for every viewer: 15 at 60 fps,
+/// within what OBS holds (6 by default, 16 at most).
+const LIVE_VIDEO_QUEUE: Duration = Duration::from_millis(250);
+/// The most the raw pictures waiting may take in memory, whatever the time: OBS's most at 4K, 16 pictures.
+const VIDEO_QUEUE_BYTES: u64 = 200_000_000;
 /// The most latency the sources declare they can absorb (x264 alone can hold a second or two).
 const MAX_LATENCY: Duration = Duration::from_secs(10);
 /// What each stream of a copy may hold: a few fragments.
@@ -768,6 +773,38 @@ fn other(e: impl std::fmt::Display) -> RecordError {
     RecordError::Other(e.to_string())
 }
 
+/// What the raw pictures may hold before the encoder: the `appsrc`'s `max-bytes` and `max-time` (ns).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Limits {
+    bytes: u64,
+    time: u64,
+}
+
+impl Limits {
+    /// For pictures of `picture` bytes at `fps`. `appsrc` looks whether it is full before it takes one more, so
+    /// that one is left out of the limits; zero would be no limit.
+    fn new(output: &Output, picture: u64, fps: u32) -> Self {
+        let time = match output {
+            Output::File(_) => SOURCE_QUEUE,
+            Output::Stream { .. } => LIVE_VIDEO_QUEUE.saturating_sub(Duration::from_secs(1) / fps.max(1)),
+        };
+        Self {
+            bytes: VIDEO_QUEUE_BYTES.saturating_sub(picture).max(1),
+            time: (time.as_nanos() as u64).max(1),
+        }
+    }
+}
+
+/// The pictures' [`source`], with their own [`Limits`].
+fn video_source(caps: &gst::Caps, plan: &Plan) -> Result<gst_app::AppSrc, RecordError> {
+    let info = gst_video::VideoInfo::from_caps(caps).map_err(other)?;
+    let limits = Limits::new(&plan.output, info.size() as u64, plan.fps);
+    let source = source(caps);
+    source.set_property("max-bytes", limits.bytes);
+    source.set_property("max-time", limits.time);
+    Ok(source)
+}
+
 /// A live `appsrc` in time format that drops its oldest buffers past [`SOURCE_QUEUE`].
 fn source(caps: &gst::Caps) -> gst_app::AppSrc {
     let source = gst_app::AppSrc::builder()
@@ -793,6 +830,7 @@ fn wait_when_full(built: &Built) {
     let wait = |source: &gst_app::AppSrc, holds: Duration| {
         source.set_property("is-live", false);
         capture::set_option(source, "leaky-type", "none");
+        source.set_property("max-bytes", 0u64);
         source.set_property("max-time", holds.as_nanos() as u64);
         source.set_property("block", true);
     };
@@ -1096,7 +1134,7 @@ fn system_input(plan: &Plan) -> Result<SystemInput, RecordError> {
         capture::frame::colorimetry_in(matrix, declared).to_string(),
     )
     .build();
-    let source = source(&caps);
+    let source = video_source(&caps, plan)?;
     let pad = source.static_pad("src").expect("an appsrc has a src pad");
     let info = gst_video::VideoInfo::from_caps(&caps).map_err(other)?;
     let balance = Balance::on(&pad, info).map_err(other)?;
@@ -1162,7 +1200,7 @@ fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, 
         chain.extend([convert, filter]);
     }
     if takes(encoder, D3D12_MEMORY) {
-        return Ok((source(&caps), chain));
+        return Ok((video_source(&caps, plan)?, chain));
     }
     chain.push(make("d3d12download")?);
     if takes(encoder, D3D11_MEMORY) {
@@ -1183,7 +1221,7 @@ fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, 
         };
         chain.extend(into_encoder_format(&unscaled)?);
     }
-    Ok((source(&caps), chain))
+    Ok((video_source(&caps, plan)?, chain))
 }
 
 /// The muxer: `mp4mux` for a file, `isofmp4mux` for a stream.
@@ -1837,6 +1875,79 @@ mod tests {
     fn titles_are_escaped_for_taginject() {
         assert_eq!(title_tags("Mix"), "title=\"Mix\"");
         assert_eq!(title_tags("A \"b\" \\c"), "title=\"A \\\"b\\\" \\\\c\"");
+    }
+
+    fn stream() -> Output {
+        Output::Stream {
+            on_bytes: Arc::new(|_| {}),
+        }
+    }
+
+    #[test]
+    fn the_pictures_waiting_have_limits_in_time_and_memory() {
+        const NV12_4K: u64 = 3840 * 2160 * 3 / 2;
+        let file = Output::File("a.mp4".into());
+        let live = stream();
+        let limits = |output, picture, fps| Limits::new(output, picture, fps);
+        assert_eq!(limits(&file, NV12_4K, 60).time, 1_000_000_000);
+        assert_eq!(limits(&file, NV12_4K, 60).bytes, 200_000_000 - NV12_4K);
+        assert_eq!(limits(&live, NV12_4K, 60).time, 250_000_000 - 16_666_666);
+        assert_eq!(limits(&live, NV12_4K, 60).bytes, 200_000_000 - NV12_4K);
+        // Never zero, which is no limit.
+        assert_eq!(limits(&live, 300_000_000, 1), Limits { bytes: 1, time: 1 });
+        assert_eq!(limits(&live, 0, 0).time, 1);
+    }
+
+    /// 4K pictures into the input of a pipeline whose next element takes 100 ms for each.
+    #[test]
+    fn a_slow_encoder_holds_no_more_than_the_limits() {
+        gst::init().unwrap();
+        for (output, most) in [(Output::File("a.mp4".into()), 1_000), (stream(), 250)] {
+            let plan = Plan {
+                output,
+                width: 3840,
+                height: 2160,
+                ..small_plan("a.mp4".into(), 60, Vec::new())
+            };
+            let caps = sized(gst::Caps::builder("video/x-raw").field("format", "NV12"), &plan).build();
+            let source = video_source(&caps, &plan).unwrap();
+            let pipeline = gst::Pipeline::new();
+            let slow = make("identity").unwrap();
+            slow.set_property("sleep-time", 100_000u32);
+            let sink = make("fakesink").unwrap();
+            let chain = [source.upcast_ref(), &slow, &sink];
+            pipeline.add_many(chain).unwrap();
+            gst::Element::link_many(chain).unwrap();
+            pipeline.set_state(gst::State::Playing).unwrap();
+            let queue = Queue::new(source.clone());
+            let feeder = Feeder::new(
+                queue.clone(),
+                60,
+                Duration::ZERO,
+                Instant::now(),
+                Time::Simulated { delay: Duration::ZERO },
+            );
+            let start = Instant::now();
+            // One memory, counted for each picture, as the repeats are.
+            let picture = gst::Buffer::with_size(3840 * 2160 * 3 / 2).unwrap();
+            let mut fullest = 0;
+            for n in 0..120u64 {
+                feeder.push(picture.clone(), start + Duration::from_nanos(n * 1_000_000_000 / 60));
+                let bytes: u64 = source.property("current-level-bytes");
+                let time: u64 = source.property("current-level-time");
+                assert!(bytes <= VIDEO_QUEUE_BYTES, "{bytes} bytes");
+                assert!(time <= most * 1_000_000, "{time} ns");
+                fullest = fullest.max(bytes);
+                // appsrc counts the first picture out only after it lets its lock go to send the segment: the levels
+                // are wrong until then (gstappsrc.c 1.28, gst_app_src_create).
+                while n == 0 && queue.waiting() > 0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            assert!(fullest > VIDEO_QUEUE_BYTES * 3 / 4, "{fullest} bytes at most");
+            assert!(queue.frames().lost > 60);
+            pipeline.set_state(gst::State::Null).unwrap();
+        }
     }
 
     #[test]

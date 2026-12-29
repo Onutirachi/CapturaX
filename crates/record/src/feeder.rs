@@ -354,14 +354,31 @@ pub struct Queue {
     source: gst_app::AppSrc,
     pushed: Arc<AtomicU64>,
     left: Arc<AtomicU64>,
+    filled: Arc<Filled>,
+}
+
+/// The slots before the first frame's own, sent with it (recording research R4). The ones dropped for want
+/// of room only make the video start later: no sign of a slow encoder.
+#[derive(Debug, Default)]
+struct Filled {
+    count: AtomicU64,
+    /// The time of the first frame's own slot.
+    end: AtomicU64,
+    /// How many of them went out.
+    left: AtomicU64,
 }
 
 impl Queue {
     pub fn new(source: gst_app::AppSrc) -> Queue {
         let left = Arc::new(AtomicU64::new(0));
-        let counted = left.clone();
+        let filled = Arc::new(Filled::default());
+        let (counted, counted_filled) = (left.clone(), filled.clone());
         let pad = source.static_pad("src").expect("an appsrc has a src pad");
-        pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            let pts = info.buffer().and_then(|buffer| buffer.pts());
+            if pts.is_some_and(|pts| pts.nseconds() < counted_filled.end.load(Ordering::SeqCst)) {
+                counted_filled.left.fetch_add(1, Ordering::SeqCst);
+            }
             counted.fetch_add(1, Ordering::SeqCst);
             gst::PadProbeReturn::Ok
         });
@@ -369,6 +386,7 @@ impl Queue {
             source,
             pushed: Arc::default(),
             left,
+            filled,
         }
     }
 
@@ -382,16 +400,25 @@ impl Queue {
     }
 
     /// The frames given so far, and the lost ones: neither out nor waiting. A frame leaves the queue
-    /// unused only when the encoder is too slow. One on its way out may count as lost for a moment.
+    /// unused only when the encoder is too slow, or when it filled a slot before the first frame, which does
+    /// not count as lost. One on its way out may count as lost for a moment.
     pub fn frames(&self) -> Frames {
         // In this order, a frame that moves meanwhile is not taken for a lost one.
         let pushed = self.pushed.load(Ordering::SeqCst);
         let waiting = self.waiting();
         let left = self.left.load(Ordering::SeqCst);
+        // Neither out: dropped, as the oldest are, or waiting still.
+        let filled = self.filled.count.load(Ordering::SeqCst) - self.filled.left.load(Ordering::SeqCst);
         Frames {
             pushed,
-            lost: pushed.saturating_sub(waiting + left),
+            lost: pushed.saturating_sub(waiting + left + filled),
         }
+    }
+
+    /// The next `count` frames, up to `end`, fill the slots before the first one's own.
+    fn fill(&self, count: u64, end: u64) {
+        self.filled.count.store(count, Ordering::SeqCst);
+        self.filled.end.store(end, Ordering::SeqCst);
     }
 
     /// Pushes `buffer` stamped `pts` (a shallow copy when it is shared: the memory is not copied).
@@ -536,7 +563,11 @@ impl Feeder {
             let repeats = state.pacer.tick(now);
             state.send_all(&self.queue, &repeats, None);
         }
+        let is_first = state.pacer.next.is_none();
         let (sends, fate) = state.pacer.frame(pts, now);
+        if let Some(&(own, _)) = sends.last().filter(|_| is_first) {
+            self.queue.fill(own, state.pacer.time_of(own));
+        }
         // Pushed under the lock so the timer's repeats keep their order.
         state.send_all(&self.queue, &sends, Some(&buffer));
         if fate == Fate::Held {
@@ -1052,6 +1083,65 @@ mod tests {
         assert!(!empty.ended(114 * MS));
         assert!(empty.ended(115 * MS));
         assert_eq!(empty.finish(), vec![]);
+    }
+
+    #[test]
+    fn a_late_first_frame_is_no_sign_of_a_slow_encoder() {
+        if gst::init().is_err() {
+            return;
+        }
+        let source = gst_app::AppSrc::builder()
+            .format(gst::Format::Time)
+            .caps(&gst::Caps::new_empty_simple("application/x-test"))
+            .build();
+        source.set_property("max-bytes", 0u64);
+        source.set_property("max-time", 230 * MS);
+        capture::set_option(&source, "leaky-type", "downstream");
+        // 2 ms for each frame.
+        let slow = gst::ElementFactory::make("identity")
+            .property("sleep-time", 2_000u32)
+            .build()
+            .unwrap();
+        let sink = gst::ElementFactory::make("fakesink").build().unwrap();
+        let pipeline = gst::Pipeline::new();
+        let chain = [source.upcast_ref::<gst::Element>(), &slow, &sink];
+        pipeline.add_many(chain).unwrap();
+        gst::Element::link_many(chain).unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let queue = Queue::new(source);
+        let start = Instant::now();
+        let time = Time::Simulated { delay: Duration::ZERO };
+        let feeder = Feeder::new(queue.clone(), 100, Duration::ZERO, start, time);
+        let push = |ms| feeder.push(gst::Buffer::with_size(4).unwrap(), start + Duration::from_millis(ms));
+        // The count once no frame is on its way out, where it is neither waiting nor out: a lost one stays lost.
+        let settled = || {
+            let since = Instant::now();
+            loop {
+                let frames = queue.frames();
+                if frames.lost == 0 || since.elapsed() > Duration::from_secs(2) {
+                    return frames;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        // 80 slots before its own, and room for 23.
+        push(800);
+        assert_eq!(settled(), Frames { pushed: 81, lost: 0 });
+        let waited = Instant::now();
+        while queue.waiting() > 0 && waited.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for ms in (810..900).step_by(10) {
+            push(ms);
+        }
+        assert_eq!(settled(), Frames { pushed: 90, lost: 0 });
+        assert!(queue.left.load(Ordering::SeqCst) < 60, "some of the first were dropped");
+        // Past the first frame, a dropped one is a lost one.
+        for ms in (900..2_000).step_by(10) {
+            push(ms);
+        }
+        assert!(queue.frames().lost > 40, "{:?}", queue.frames());
+        pipeline.set_state(gst::State::Null).unwrap();
     }
 
     #[test]
