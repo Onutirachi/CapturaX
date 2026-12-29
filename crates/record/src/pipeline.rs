@@ -3,7 +3,11 @@
 //!
 //! ```text
 //! appsrc(video) ! videoconvert ! limited-range caps ! encoder ! parser ───────────────┐
-//!   (D3D12 input: appsrc ! [d3d12download ! videoconvert ! caps] ! encoder ! parser)  │
+//!   (YUV input: appsrc ! videoconvert ! 16-bit caps, any while its matrix is the       │
+//!    output's ! videoconvert ! …)                                                     │
+//!   (D3D12 input: appsrc ! encoder ! parser, with, before the encoder, for one that   │
+//!    takes D3D11 only: d3d12download ! D3D11 caps                                     │
+//!    takes neither:    d3d12download ! videoconvert ! caps)                           │
 //! appsrc(source) ! volume ! tee ─┬─ queue ! audioconvert ! avenc_aac ! taginject ────┤
 //!                                └─ queue ─┐                                          │
 //! … one appsrc ! volume ! tee per source … ├ audiomixer ! avenc_aac ! taginject(Mix) ─┤
@@ -34,8 +38,10 @@ use std::time::{Duration, Instant};
 use gst::prelude::*;
 use gst_audio::gst_base::prelude::AggregatorPadExt as _;
 
+use crate::balance::Balance;
 use crate::encoders::{self, Codec, Encoder, Failure};
-use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Time};
+use crate::feeder::{Counts, FILE_TOLERANCE, Feeder, Queue, Time};
+use crate::overload::{Frames, Overload};
 
 /// The mix track's title, first after the video (FR-021).
 pub const MIX_TITLE: &str = "Mix";
@@ -66,7 +72,7 @@ const MAX_LATENCY: Duration = Duration::from_secs(10);
 const COPY_QUEUE: Duration = Duration::from_secs(3);
 /// How often the bus thread looks at its flag and the file's size.
 const POLL: Duration = Duration::from_millis(100);
-/// The `Size` event's period.
+/// The period of the `Size` event and of the look at the frames lost.
 const SIZE_PERIOD: Duration = Duration::from_secs(1);
 
 /// One audio source: its track's title (FR-021) and volume (FR-022).
@@ -86,7 +92,8 @@ pub enum InputMemory {
     /// System memory: a device's tap, in its own format and range (mapped to limited range here).
     System,
     /// NV12 in D3D12 memory, already in the plan's size and limited range: a screen session's
-    /// tap (Windows, research R7). Downloaded only for an encoder that takes no D3D12 memory.
+    /// tap (Windows, research R7). Copied on the graphics card for an encoder that takes D3D11
+    /// memory only, downloaded for one that takes neither.
     D3d12,
 }
 
@@ -213,6 +220,9 @@ pub enum RecordEvent {
     Started,
     /// The file's current size, every second (not sent for a stream).
     Size(u64),
+    /// The encoder does not keep up: over 5 % of the last 10 s of frames were lost before it
+    /// (compatibility FR-008). Once per pipeline, which goes on.
+    Overloaded,
     /// The pipeline stopped on an error; the file keeps what was written (a fragmented MP4) and
     /// no `Finished` follows.
     Failed(RecordError),
@@ -227,6 +237,8 @@ pub struct RecordStats {
     pub video: Counts,
     /// Buffers waiting before the encoder.
     pub queue: u64,
+    /// Frames given to the encoder's queue and lost there; zero once the pipeline ended.
+    pub encoder: Frames,
     /// The file's size; for a stream, the bytes given to `on_bytes`.
     pub size: u64,
 }
@@ -456,14 +468,17 @@ pub struct Recorder {
     path: Option<PathBuf>,
     /// The bytes given to `on_bytes` (a stream).
     sent: Arc<AtomicU64>,
-    video_source: gst_app::AppSrc,
+    queue: Queue,
     video: VideoInput,
     /// The video encoder: [`Recorder::still`] takes the frame going into it.
     encoder: gst::Element,
     /// Maps a full-range input to limited range (research R6); none for a D3D12 input, already
     /// limited.
-    balance: Option<gst::Element>,
+    balance: Option<Balance>,
+    /// The filter with [`deep_caps`], for a system-memory YUV input.
+    deep: Option<gst::Element>,
     input_format: capture::PixelFormat,
+    output_height: u32,
     audio: Vec<AudioInput>,
     volumes: Vec<gst::Element>,
     quit: Arc<AtomicBool>,
@@ -548,13 +563,20 @@ impl Recorder {
             },
         );
 
+        let queue = Queue::new(built.video_source.clone());
         let quit = Arc::new(AtomicBool::new(false));
         let watcher = {
-            let (pipeline, quit, encoder) = (pipeline.clone(), quit.clone(), built.encoder.clone());
-            let file = plan.output.file().map(Path::to_path_buf);
+            let (pipeline, quit) = (pipeline.clone(), quit.clone());
+            let watched = Watched {
+                file: plan.output.file().map(Path::to_path_buf),
+                label,
+                encoder: built.encoder.clone(),
+                queue: queue.clone(),
+                zero,
+            };
             std::thread::Builder::new()
                 .name("record-bus".into())
-                .spawn(move || watch(&pipeline, &bus, &quit, file.as_deref(), &label, &encoder, &*on_event))
+                .spawn(move || watch(&pipeline, &bus, &quit, &watched, &*on_event))
                 .map_err(|e| RecordError::Other(e.to_string()))
         };
         let watcher = match watcher {
@@ -565,22 +587,18 @@ impl Recorder {
             }
         };
 
-        let feeder = Feeder::new(
-            built.video_source.clone(),
-            plan.fps,
-            plan.output.tolerance(),
-            zero,
-            time,
-        );
+        let feeder = Feeder::new(queue.clone(), plan.fps, plan.output.tolerance(), zero, time);
         Ok(Recorder {
             pipeline,
             zero,
             path: plan.output.file().map(Path::to_path_buf),
             sent,
-            video_source: built.video_source,
+            queue,
             encoder: built.encoder,
             balance: built.balance,
+            deep: built.deep,
             input_format: plan.input_format,
+            output_height: plan.height,
             video: VideoInput {
                 feeder: Arc::new(feeder),
             },
@@ -605,7 +623,8 @@ impl Recorder {
     /// frames come.
     pub fn push_blank(&self) -> Result<(), RecordError> {
         let caps = self
-            .video_source
+            .queue
+            .source()
             .caps()
             .ok_or_else(|| RecordError::Other("the video input has no caps".into()))?;
         let buffer = blank_frame(&caps)?;
@@ -615,7 +634,7 @@ impl Recorder {
 
     /// The next frame going into the encoder, at the recording's size and after its range mapping,
     /// as sRGB (FR-036, research R18): a one-shot probe on the encoder's input hands the buffer to
-    /// a short conversion on its own thread (`d3d12download` for D3D12 memory, then `videoconvert`).
+    /// a short conversion on its own thread (downloaded from the graphics card, then `videoconvert`).
     /// `on_still` gets None when no frame comes within [`STILL_WAIT`] (the recording ended) or the
     /// frame cannot be converted. The feeder repeats frames, so one comes at the recording's rate.
     pub fn still(&self, on_still: impl FnOnce(Option<capture::Still>) + Send + 'static) {
@@ -660,11 +679,29 @@ impl Recorder {
         self.audio.get(source).cloned()
     }
 
-    /// The input's color range in use changed (FR-027): the next frames are mapped with it.
-    pub fn set_input_range(&self, range: capture::Range) {
-        if let Some(balance) = &self.balance {
-            set_balance(balance, self.input_format, range);
+    /// The input's matrix (`None`: its height's) and range in use changed (recording FR-027): the next
+    /// frames are read with them, and the encoder sees no change (compatibility FR-013, research R8).
+    /// A D3D12 input has one color only, and an RGB one no matrix: neither changes here.
+    pub fn set_input_color(&self, matrix: Option<capture::Matrix>, range: capture::Range) {
+        let Some(balance) = &self.balance else {
+            return;
+        };
+        balance.set_full(is_full(self.input_format, range));
+        if !is_yuv(self.input_format) {
+            return;
         }
+        let Some(mut caps) = self.queue.source().caps() else {
+            return;
+        };
+        let height = caps.structure(0).and_then(|s| s.get::<i32>("height").ok()).unwrap_or(0);
+        let matrix = capture::frame::matrix_for(matrix, height.unsigned_abs());
+        // Limited: the balance makes it so, as in `system_input`.
+        let colorimetry = capture::frame::colorimetry_in(matrix, capture::Range::Limited);
+        caps.make_mut().set("colorimetry", colorimetry.to_string());
+        if let Some(deep) = &self.deep {
+            deep.set_property("caps", deep_caps(matrix, self.output_height));
+        }
+        self.queue.source().set_caps(Some(&caps));
     }
 
     /// Source `source`'s volume, 0.0–1.0, from the next buffer on (FR-022).
@@ -688,7 +725,8 @@ impl Recorder {
     pub fn stats(&self) -> RecordStats {
         RecordStats {
             video: self.video.feeder.counts(),
-            queue: self.video_source.property::<u64>("current-level-buffers"),
+            queue: self.queue.waiting(),
+            encoder: self.queue.frames(),
             size: match &self.path {
                 Some(path) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
                 None => self.sent.load(Ordering::Relaxed),
@@ -714,7 +752,8 @@ struct Built {
     pipeline: gst::Pipeline,
     encoder: gst::Element,
     video_source: gst_app::AppSrc,
-    balance: Option<gst::Element>,
+    balance: Option<Balance>,
+    deep: Option<gst::Element>,
     audio: Vec<AudioInput>,
     volumes: Vec<gst::Element>,
 }
@@ -774,20 +813,10 @@ fn is_yuv(format: capture::PixelFormat) -> bool {
     }
 }
 
-/// The `videobalance` that maps a full-range YUV input to limited range (research R6): Y 0–255 to
-/// 16–235 and chroma 0–255 to 16–240; neutral (passthrough) for limited range and RGB.
-/// `videoconvert` does not convert the range between YUV formats of one matrix.
-fn set_balance(balance: &gst::Element, format: capture::PixelFormat, range: capture::Range) {
-    let (contrast, brightness, saturation) = if is_yuv(format) && range == capture::Range::Full {
-        let contrast = 219.0 / 255.0;
-        // videobalance: y' = 16 + (y − 16)·contrast + brightness·256.
-        (contrast, 16.0 * contrast / 256.0, 224.0 / 255.0)
-    } else {
-        (1.0, 0.0, 1.0)
-    };
-    balance.set_property("contrast", contrast);
-    balance.set_property("brightness", brightness);
-    balance.set_property("saturation", saturation);
+/// Whether the frames need [`Balance`]: full-range YUV (research R6). `videoconvert` does not
+/// convert the range between YUV formats of one matrix; it does for RGB.
+fn is_full(format: capture::PixelFormat, range: capture::Range) -> bool {
+    is_yuv(format) && range == capture::Range::Full
 }
 
 /// The raw format the encoder takes: NV12, except `openh264enc`, which takes only I420.
@@ -881,24 +910,29 @@ fn audio_caps() -> gst::Caps {
         .build()
 }
 
+/// The caps features of frames on the graphics card (Windows).
+const D3D12_MEMORY: &str = "memory:D3D12Memory";
+const D3D11_MEMORY: &str = "memory:D3D11Memory";
+
 /// How long [`Recorder::still`] waits for a frame.
 pub const STILL_WAIT: Duration = Duration::from_secs(1);
 
-/// A frame of `caps` (system or D3D12 memory, any raw format the encoder takes) as an sRGB still,
-/// converted by `videoconvert` with the caps' colorimetry; None when the conversion gives nothing
-/// within 2 s.
+/// A frame of `caps` (system, D3D12 or D3D11 memory, any raw format the encoder takes) as an sRGB
+/// still, converted by `videoconvert` with the caps' colorimetry; None when the conversion gives
+/// nothing within 2 s.
 fn convert_still(buffer: &gst::Buffer, caps: &gst::Caps) -> Option<capture::Still> {
     use gst_video::prelude::*;
-    let d3d12 = caps
-        .features(0)
-        .is_some_and(|features| features.contains("memory:D3D12Memory"));
+    let is_in = |memory| caps.features(0).is_some_and(|features| features.contains(memory));
     let pipeline = gst::Pipeline::with_name("recording-still");
     let source = gst_app::AppSrc::builder().caps(caps).format(gst::Format::Time).build();
     let rgb = gst::Caps::builder("video/x-raw").field("format", "RGB").build();
     let sink = gst_app::AppSink::builder().caps(&rgb).sync(false).build();
     let mut chain: Vec<gst::Element> = vec![source.clone().upcast()];
-    if d3d12 {
+    if is_in(D3D12_MEMORY) {
         chain.push(make("d3d12download").ok()?);
+    } else if is_in(D3D11_MEMORY) {
+        // `d3d12download` links with D3D11 memory but does not download it.
+        chain.push(make("d3d11download").ok()?);
     }
     chain.push(make("videoconvert").ok()?);
     chain.push(sink.clone().upcast());
@@ -933,9 +967,7 @@ fn convert_still(buffer: &gst::Buffer, caps: &gst::Caps) -> Option<capture::Stil
 /// The input caps' frame size and rate, progressive (`d3d12h264enc` takes only caps that say so).
 /// One black frame in `caps` (system or D3D12 memory), from `videotestsrc`, uploaded for D3D12.
 fn blank_frame(caps: &gst::Caps) -> Result<gst::Buffer, RecordError> {
-    let d3d12 = caps
-        .features(0)
-        .is_some_and(|features| features.contains("memory:D3D12Memory"));
+    let d3d12 = caps.features(0).is_some_and(|features| features.contains(D3D12_MEMORY));
     let mut raw = caps.clone();
     raw.make_mut().set_features(0, None);
     let pipeline = gst::Pipeline::with_name("blank-frame");
@@ -998,10 +1030,8 @@ fn output_sized<T>(caps: gst::caps::Builder<T>, plan: &Plan) -> gst::caps::Build
 /// the output's size.
 fn into_encoder_format(plan: &Plan) -> Result<Vec<gst::Element>, RecordError> {
     let convert = make("videoconvert")?;
-    if is_yuv(plan.input_format) && input_matrix(plan) != capture::frame::matrix_for(None, plan.height) {
-        // 0: one thread per core; a change of matrix computes every pixel (research R6).
-        convert.set_property("n-threads", 0u32);
-    }
+    // 0: one thread per core (compatibility FR-015).
+    convert.set_property("n-threads", 0u32);
     let mut chain = vec![convert];
     let mut limited = gst::Caps::builder("video/x-raw")
         .field("format", encoder_format(&plan.encoder))
@@ -1023,9 +1053,34 @@ fn into_encoder_format(plan: &Plan) -> Result<Vec<gst::Element>, RecordError> {
     Ok(chain)
 }
 
-/// A system-memory input: its `appsrc`, the balance mapping it to limited range (research R6) and
+/// The caps between a YUV input's two conversions: 16 bits in the output's matrix when it is not the
+/// input's (compatibility SC-006), as `videoconvert` cuts the rest off in 8 bits (`mulhsw` in
+/// `video_orc_matrix8`): up to 4 of 255 darker. With the same matrix, any: nothing is converted there.
+fn deep_caps(input: capture::Matrix, output_height: u32) -> gst::Caps {
+    if input == capture::frame::matrix_for(None, output_height) {
+        return gst::Caps::new_any();
+    }
+    gst::Caps::builder("video/x-raw")
+        .field("format", "AYUV64")
+        .field(
+            "colorimetry",
+            capture::frame::colorimetry(output_height, capture::Range::Limited).to_string(),
+        )
+        .build()
+}
+
+/// A system-memory input: its elements up to the encoder.
+struct SystemInput {
+    source: gst_app::AppSrc,
+    balance: Balance,
+    /// The filter with [`deep_caps`]; None for RGB, which has no matrix.
+    deep: Option<gst::Element>,
+    chain: Vec<gst::Element>,
+}
+
+/// A system-memory input: its `appsrc`, the balance on it mapping it to limited range (research R6) and
 /// the elements up to the encoder. A YUV input is declared limited: the balance makes it so.
-fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, gst::Element, Vec<gst::Element>), RecordError> {
+fn system_input(plan: &Plan) -> Result<SystemInput, RecordError> {
     let declared = if is_yuv(plan.input_format) {
         capture::Range::Limited
     } else {
@@ -1041,31 +1096,50 @@ fn system_input(plan: &Plan) -> Result<(gst_app::AppSrc, gst::Element, Vec<gst::
         capture::frame::colorimetry_in(matrix, declared).to_string(),
     )
     .build();
-    let balance = make("videobalance")?;
-    set_balance(&balance, plan.input_format, plan.input_range);
-    let mut chain = vec![balance.clone()];
-    chain.extend(into_encoder_format(plan)?);
-    Ok((source(&caps), balance, chain))
+    let source = source(&caps);
+    let pad = source.static_pad("src").expect("an appsrc has a src pad");
+    let info = gst_video::VideoInfo::from_caps(&caps).map_err(other)?;
+    let balance = Balance::on(&pad, info).map_err(other)?;
+    balance.set_full(is_full(plan.input_format, plan.input_range));
+    let mut chain = into_encoder_format(plan)?;
+    let mut deep = None;
+    if is_yuv(plan.input_format) {
+        let convert = make("videoconvert")?;
+        // 0: one thread per core (compatibility FR-015).
+        convert.set_property("n-threads", 0u32);
+        let filter = make("capsfilter")?;
+        filter.set_property("caps", deep_caps(matrix, plan.height));
+        chain.splice(0..0, [convert, filter.clone()]);
+        deep = Some(filter);
+    }
+    Ok(SystemInput {
+        source,
+        balance,
+        deep,
+        chain,
+    })
 }
 
-/// Whether `encoder` takes frames in D3D12 memory (probe P2: NVENC and `d3d12*` do, AMF not).
-fn takes_d3d12(encoder: &gst::Element) -> bool {
+/// Whether `encoder` takes frames in `memory` (probe P2: NVENC and `d3d12*` take D3D12's, AMF only
+/// D3D11's).
+fn takes(encoder: &gst::Element, memory: &str) -> bool {
     encoder.static_pad("sink").is_some_and(|pad| {
         pad.pad_template_caps()
             .iter_with_features()
-            .any(|(_, features)| features.contains("memory:D3D12Memory"))
+            .any(|(_, features)| features.contains(memory))
     })
 }
 
 /// A D3D12 input (research R7): NV12 in limited range, as a screen session gives; scaled with
-/// borders by `d3d12convert` when its size is not the output's (live research R10), then
-/// downloaded and converted only for an encoder that takes no D3D12 memory. Its `appsrc` and the
-/// elements up to the encoder (none when it takes the frames as they are).
+/// borders by `d3d12convert` when its size is not the output's (live research R10). An encoder that
+/// takes D3D11 memory and not D3D12 (AMD's) gets a copy made on the graphics card (compatibility
+/// FR-006); one that takes neither gets it downloaded and converted. Its `appsrc` and the elements
+/// up to the encoder (none when it takes the frames as they are).
 fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, Vec<gst::Element>), RecordError> {
     let colorimetry = |height| capture::frame::colorimetry(height, capture::Range::Limited).to_string();
     let caps = sized(
         gst::Caps::builder("video/x-raw")
-            .features(["memory:D3D12Memory"])
+            .features([D3D12_MEMORY])
             .field("format", "NV12"),
         plan,
     )
@@ -1077,7 +1151,7 @@ fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, 
         convert.set_property("add-borders", true);
         let scaled = output_sized(
             gst::Caps::builder("video/x-raw")
-                .features(["memory:D3D12Memory"])
+                .features([D3D12_MEMORY])
                 .field("format", "NV12"),
             plan,
         )
@@ -1087,8 +1161,21 @@ fn d3d12_input(plan: &Plan, encoder: &gst::Element) -> Result<(gst_app::AppSrc, 
         filter.set_property("caps", &scaled);
         chain.extend([convert, filter]);
     }
-    if !takes_d3d12(encoder) {
-        chain.push(make("d3d12download")?);
+    if takes(encoder, D3D12_MEMORY) {
+        return Ok((source(&caps), chain));
+    }
+    chain.push(make("d3d12download")?);
+    if takes(encoder, D3D11_MEMORY) {
+        let filter = make("capsfilter")?;
+        filter.set_property(
+            "caps",
+            gst::Caps::builder("video/x-raw")
+                .features([D3D11_MEMORY])
+                .field("format", "NV12")
+                .build(),
+        );
+        chain.push(filter);
+    } else {
         // Already at the output's size: only the format changes.
         let unscaled = Plan {
             input_size: None,
@@ -1177,32 +1264,37 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
     let mux = output(&pipeline, plan, &on_event, sent)?;
 
     // Video, first in the file.
-    let encoder = gst::ElementFactory::make(plan.encoder.element)
+    let encoder = gst::ElementFactory::make(&plan.encoder.element)
         .build()
-        .map_err(|e| encoder_failed(plan.encoder.element, Failure::Repeats, &e.to_string()))?;
+        .map_err(|e| encoder_failed(&plan.encoder.element, Failure::Repeats, &e.to_string()))?;
     if plan.live {
         encoders::configure_live(&encoder, plan.bitrate_kbps, plan.fps);
     } else {
         encoders::configure(&encoder, plan.bitrate_kbps, plan.fps);
     }
     let parse = make(parser(plan.encoder.codec))?;
-    let (video_source, balance, mut chain) = match plan.input_memory {
+    let (video_source, balance, deep, mut chain) = match plan.input_memory {
         InputMemory::System => {
-            let (source, balance, chain) = system_input(plan)?;
-            (source, Some(balance), chain)
+            let input = system_input(plan)?;
+            (input.source, Some(input.balance), input.deep, input.chain)
         }
         InputMemory::D3d12 => {
             let (source, chain) = d3d12_input(plan, &encoder)?;
-            (source, None, chain)
+            (source, None, None, chain)
         }
     };
-    chain.extend([encoder.clone(), parse.clone()]);
+    chain.push(encoder.clone());
+    chain.extend(encoders::high_profile(&encoder).map_err(other)?);
+    chain.push(parse.clone());
     pipeline.add(&video_source).map_err(other)?;
     pipeline.add_many(&chain).map_err(other)?;
     video_source.link(&chain[0]).map_err(other)?;
     gst::Element::link_many(&chain).map_err(other)?;
     let video_pad = mux.pad(false)?;
     let parsed = parse.static_pad("src").expect("a parser has a src pad");
+    if plan.encoder.codec == Codec::Av1 {
+        no_guessed_tier(&parsed);
+    }
     parsed.link(&video_pad).map_err(other)?;
     if !mux.stream {
         parsed.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
@@ -1217,6 +1309,7 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
             encoder,
             video_source,
             balance,
+            deep,
             audio: Vec::new(),
             volumes: Vec::new(),
         });
@@ -1277,6 +1370,7 @@ fn build(plan: &Plan, on_event: OnEvent, sent: Arc<AtomicU64>) -> Result<Built, 
         encoder,
         video_source,
         balance,
+        deep,
         audio,
         volumes,
     })
@@ -1347,29 +1441,49 @@ fn map_error(error: &gst::message::Error, encoder: Option<&gst::Element>) -> Rec
     }
 }
 
+/// What the bus thread looks at beside the bus.
+struct Watched {
+    /// The file; none for a stream.
+    file: Option<PathBuf>,
+    /// What the log calls the output.
+    label: String,
+    encoder: gst::Element,
+    queue: Queue,
+    zero: Instant,
+}
+
+impl Watched {
+    /// The log's line at the end, before the pipeline stops (compatibility FR-008).
+    fn log_lost(&self) {
+        let Frames { pushed, lost } = self.queue.frames();
+        log::info!("record: {} lost {lost} of {pushed} frames at the encoder", self.label);
+    }
+}
+
 /// The bus thread: `Finished` at the end of stream, `Failed` on an error, `Size` every second
-/// for a file, until `quit`.
+/// for a file, `Overloaded` once when the encoder does not keep up, until `quit`.
 fn watch(
     pipeline: &gst::Pipeline,
     bus: &gst::Bus,
     quit: &AtomicBool,
-    file: Option<&Path>,
-    label: &str,
-    encoder: &gst::Element,
+    watched: &Watched,
     on_event: &(dyn Fn(RecordEvent) + Send + Sync),
 ) {
-    let mut sized = Instant::now();
+    let mut looked = Instant::now();
+    let mut overload = Overload::default();
     while !quit.load(Ordering::Relaxed) {
         if let Some(message) = bus.timed_pop(gst::ClockTime::from_nseconds(POLL.as_nanos() as u64)) {
             match message.view() {
                 gst::MessageView::Eos(_) => {
+                    watched.log_lost();
                     let _ = pipeline.set_state(gst::State::Null);
-                    log::info!("record: {label} finished");
+                    log::info!("record: {} finished", watched.label);
                     on_event(RecordEvent::Finished);
                     return;
                 }
                 gst::MessageView::Error(e) => {
-                    let error = map_error(e, Some(encoder));
+                    let error = map_error(e, Some(&watched.encoder));
+                    watched.log_lost();
                     let _ = pipeline.set_state(gst::State::Null);
                     on_event(RecordEvent::Failed(error));
                     return;
@@ -1378,13 +1492,23 @@ fn watch(
                 _ => {}
             }
         }
-        if let Some(path) = file
-            && sized.elapsed() >= SIZE_PERIOD
-        {
-            sized = Instant::now();
-            on_event(RecordEvent::Size(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)));
+        if looked.elapsed() >= SIZE_PERIOD {
+            looked = Instant::now();
+            if let Some(path) = &watched.file {
+                on_event(RecordEvent::Size(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)));
+            }
+            let counted = watched.queue.frames();
+            if overload.sample(watched.zero.elapsed(), counted) {
+                let Frames { pushed, lost } = counted;
+                log::warn!(
+                    "record: {}: the encoder is overloaded, {lost} of {pushed} frames lost so far",
+                    watched.label
+                );
+                on_event(RecordEvent::Overloaded);
+            }
         }
     }
+    watched.log_lost();
 }
 
 /// A running copy (FR-028); dropping it cancels the copy and deletes its part file.
@@ -1434,6 +1558,29 @@ fn one_frame_rate(pad: &gst::Pad) {
         {
             let mut caps = caps.caps_owned();
             caps.make_mut().set("framerate", gst::Fraction::new(0, 1));
+            *event = gst::event::Caps::new(&caps);
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
+
+/// Drops the `tier` `av1parse` guesses (`main`) in the caps it gives before it reads the stream,
+/// which have no `level`. NVENC writes `high` from 3840 × 2160 up, and `mp4mux` refuses a tier that
+/// changes, so nothing was recorded; one that appears is taken. GStreamer's development branch takes
+/// both (`gstqtmux.c`, `check_field`), 1.28.8 does not.
+fn no_guessed_tier(pad: &gst::Pad) {
+    pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |_, info| {
+        if let Some(gst::PadProbeData::Event(event)) = &mut info.data
+            && let gst::EventView::Caps(caps) = event.view()
+            && caps
+                .caps()
+                .structure(0)
+                .is_some_and(|s| s.has_field("tier") && !s.has_field("level"))
+        {
+            let mut caps = caps.caps_owned();
+            if let Some(structure) = caps.make_mut().structure_mut(0) {
+                structure.remove_field("tier");
+            }
             *event = gst::event::Caps::new(&caps);
         }
         gst::PadProbeReturn::Ok
@@ -1493,11 +1640,11 @@ pub fn copy_to_plain(
                 pad.link(&queue.static_pad("sink").ok_or("no sink pad")?)
                     .map_err(|e| e.to_string())?;
                 let target = mux.request_pad_simple(template).ok_or("mp4mux gave no pad")?;
-                parse
-                    .static_pad("src")
-                    .ok_or("no src pad")?
-                    .link(&target)
-                    .map_err(|e| e.to_string())?;
+                let parsed = parse.static_pad("src").ok_or("no src pad")?;
+                if parser == "av1parse" {
+                    no_guessed_tier(&parsed);
+                }
+                parsed.link(&target).map_err(|e| e.to_string())?;
                 parse.sync_state_with_parent().map_err(|e| e.to_string())?;
                 queue.sync_state_with_parent().map_err(|e| e.to_string())?;
                 Ok(())
@@ -1568,6 +1715,115 @@ pub fn copy_to_plain(
 mod tests {
     use super::*;
 
+    /// One thread per core, not GStreamer's one (compatibility FR-015).
+    #[test]
+    fn the_processor_s_conversions_use_every_core() {
+        gst::init().unwrap();
+        let plan = Plan {
+            input_size: Some((640, 480)),
+            ..small_plan("threads.mp4".into(), 30, Vec::new())
+        };
+        let chain = into_encoder_format(&plan).unwrap();
+        let threads = chain.iter().filter(|e| e.has_property("n-threads"));
+        assert_eq!(
+            threads.map(|e| e.property::<u32>("n-threads")).collect::<Vec<_>>(),
+            [0, 0]
+        );
+    }
+
+    /// 16 bits only for another matrix than the output's (compatibility SC-006).
+    #[test]
+    fn only_another_matrix_goes_through_16_bits() {
+        use capture::Matrix::{Bt601, Bt709};
+        gst::init().unwrap();
+        assert!(deep_caps(Bt709, 1080).is_any());
+        assert!(deep_caps(Bt601, 480).is_any());
+        for (input, height, output) in [(Bt601, 1080, Bt709), (Bt709, 480, Bt601)] {
+            let caps = deep_caps(input, height);
+            let of = |field| caps.structure(0).unwrap().get::<String>(field).unwrap();
+            assert_eq!(of("format"), "AYUV64");
+            assert_eq!(
+                of("colorimetry"),
+                capture::frame::colorimetry_in(output, capture::Range::Limited).to_string()
+            );
+        }
+    }
+
+    /// Two changes in a row: the second comes when the first conversion has chosen the format for the first
+    /// one, before the filter sees it. The refused format is chosen again: no error, no frame lost.
+    #[test]
+    fn a_matrix_change_during_a_negotiation_ends_nothing() {
+        use capture::Matrix::{Bt601, Bt709};
+        gst::init().unwrap();
+        let mut plan = small_plan("race.mp4".into(), 30, Vec::new());
+        plan.input_size = Some((1280, 720));
+        (plan.width, plan.height) = (1280, 720);
+        plan.input_format = capture::PixelFormat::Nv12;
+        plan.input_range = capture::Range::Limited;
+        plan.input_matrix = Some(Bt601);
+        let input = system_input(&plan).unwrap();
+        let deep = input.deep.unwrap();
+        let sink = make("fakesink").unwrap();
+        sink.set_property("async", false);
+        let pipeline = gst::Pipeline::new();
+        let elements: Vec<_> = std::iter::once(input.source.clone().upcast())
+            .chain(input.chain.iter().cloned())
+            .chain([sink.clone()])
+            .collect();
+        pipeline.add_many(&elements).unwrap();
+        gst::Element::link_many(&elements).unwrap();
+        let arrived = Arc::new(AtomicU64::new(0));
+        let counted = arrived.clone();
+        sink.static_pad("sink")
+            .unwrap()
+            .add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                gst::PadProbeReturn::Ok
+            });
+        let filter = deep.clone();
+        let step = AtomicU64::new(0);
+        let kinds = gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM;
+        let pad = input.chain[0].static_pad("src").unwrap();
+        pad.add_probe(kinds, move |_, info| {
+            let caps = info.event().is_some_and(|event| event.type_() == gst::EventType::Caps);
+            let matrix = match step.load(Ordering::Relaxed) {
+                0 if info.buffer().is_some() => Some(Bt709),
+                1 if caps => Some(Bt601),
+                _ => None,
+            };
+            if let Some(matrix) = matrix {
+                step.fetch_add(1, Ordering::Relaxed);
+                filter.set_property("caps", deep_caps(matrix, 720));
+            }
+            gst::PadProbeReturn::Ok
+        });
+        pipeline.set_state(gst::State::Playing).unwrap();
+        for n in 0..5 {
+            let mut picture = gst::Buffer::from_slice(vec![128u8; 1280 * 720 * 3 / 2]);
+            picture
+                .get_mut()
+                .unwrap()
+                .set_pts(gst::ClockTime::from_mseconds(n * 33));
+            let _ = input.source.push_buffer(picture);
+        }
+        let _ = input.source.end_of_stream();
+        let end = pipeline
+            .bus()
+            .unwrap()
+            .timed_pop_filtered(
+                gst::ClockTime::from_seconds(30),
+                &[gst::MessageType::Eos, gst::MessageType::Error],
+            )
+            .expect("an end");
+        let format = deep.static_pad("sink").unwrap().current_caps();
+        pipeline.set_state(gst::State::Null).unwrap();
+        assert_eq!(end.type_(), gst::MessageType::Eos, "{end:?}");
+        assert_eq!(arrived.load(Ordering::Relaxed), 5, "a frame was lost");
+        // And the 16 bits are taken from then on.
+        let format = format.unwrap().structure(0).unwrap().get::<String>("format").unwrap();
+        assert_eq!(format, "AYUV64");
+    }
+
     #[test]
     fn only_a_file_waits_for_a_late_frame() {
         assert_eq!(Output::File("a.mp4".into()).tolerance(), Duration::from_millis(100));
@@ -1594,13 +1850,62 @@ mod tests {
 
     #[test]
     fn openh264_takes_i420() {
-        let encoder = |element| Encoder {
-            codec: Codec::H264,
-            element,
-            vendor: crate::encoders::Vendor::Software,
-        };
+        let encoder = |element| Encoder::new(Codec::H264, element, crate::encoders::Vendor::Software);
         assert_eq!(encoder_format(&encoder("openh264enc")), "I420");
         assert_eq!(encoder_format(&encoder("x264enc")), "NV12");
+    }
+
+    #[test]
+    fn the_encoder_sees_no_new_caps_when_the_matrix_changes() {
+        gst::init().unwrap();
+        for (width, height) in [(1280, 720), (640, 360)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut plan = small_plan(dir.path().join("color.mp4"), 30, Vec::new());
+            plan.input_size = Some((1280, 720));
+            (plan.width, plan.height) = (width, height);
+            plan.input_format = capture::PixelFormat::Nv12;
+            plan.input_range = capture::Range::Limited;
+            plan.input_matrix = Some(capture::Matrix::Bt601);
+            let (sender, events) = std::sync::mpsc::channel();
+            let sender = Mutex::new(sender);
+            let recorder = Recorder::start_simulated(plan, Duration::from_millis(5), move |event| {
+                let _ = sender.lock().unwrap().send(event);
+            })
+            .unwrap();
+            let count = |pad: gst::Pad| {
+                let seen = Arc::new(AtomicU64::new(0));
+                let counted = seen.clone();
+                pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+                    if info.event().is_some_and(|event| event.type_() == gst::EventType::Caps) {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                    }
+                    gst::PadProbeReturn::Ok
+                });
+                seen
+            };
+            let given = count(recorder.queue.source().static_pad("src").unwrap());
+            let seen = count(recorder.encoder.static_pad("sink").unwrap());
+            let mut picture = vec![173u8; 1280 * 720];
+            picture.extend([42, 26].repeat(1280 * 720 / 4));
+            let picture = gst::Buffer::from_slice(picture);
+            for n in 0..30u64 {
+                if n % 10 == 0 && n > 0 {
+                    let matrix = [capture::Matrix::Bt601, capture::Matrix::Bt709][(n / 10 % 2) as usize];
+                    recorder.set_input_color(Some(matrix), capture::Range::Limited);
+                }
+                recorder
+                    .video()
+                    .push(picture.clone(), recorder.zero() + Duration::from_millis(n * 1000 / 30));
+            }
+            recorder.stop();
+            while !matches!(
+                events.recv_timeout(Duration::from_secs(60)).expect("Finished"),
+                RecordEvent::Finished
+            ) {}
+            // The first caps may pass before the probes are on.
+            assert!(given.load(Ordering::Relaxed) >= 2, "the input's caps changed twice");
+            assert!(seen.load(Ordering::Relaxed) <= 1, "{height}p: the encoder got new caps");
+        }
     }
 
     #[test]
@@ -1677,6 +1982,37 @@ mod tests {
     }
 
     #[test]
+    fn amds_encoder_gets_a_screens_frames_on_the_graphics_card() {
+        // Compatibility FR-006; skipped without the encoder or the D3D12 elements.
+        gst::init().unwrap();
+        if ["amfh264enc", "d3d12upload"]
+            .iter()
+            .any(|element| gst::ElementFactory::find(element).is_none())
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut plan = small_plan(dir.path().join("a.mp4"), 30, Vec::new());
+        (plan.width, plan.height) = (640, 360);
+        plan.input_memory = InputMemory::D3d12;
+        plan.input_range = capture::Range::Limited;
+        plan.encoder = Encoder::new(Codec::H264, "amfh264enc", crate::encoders::Vendor::Amd);
+        let (sender, events) = std::sync::mpsc::channel();
+        let sender = Mutex::new(sender);
+        let recorder = Recorder::start(plan, move |event| {
+            let _ = sender.lock().unwrap().send(event);
+        })
+        .unwrap();
+        recorder.push_blank().unwrap();
+        // The feeder repeats the frame until the encoder gives its first one.
+        let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(matches!(event, RecordEvent::Started), "{event:?}");
+        let agreed = recorder.encoder.static_pad("sink").unwrap().current_caps().unwrap();
+        assert!(agreed.features(0).unwrap().contains(D3D11_MEMORY), "{agreed}");
+        recorder.stop();
+    }
+
+    #[test]
     fn parts_go_on_after_a_panic_with_their_lock_held() {
         gst::init().unwrap();
         let (_output, parts) = parts_mixer(&gst::Pipeline::new()).unwrap();
@@ -1698,6 +2034,44 @@ mod tests {
         let _ = parts.pipeline.set_state(gst::State::Null);
     }
 
+    /// A small recording into `path` by the software encoder.
+    fn small_plan(path: PathBuf, fps: u32, sources: Vec<Track>) -> Plan {
+        Plan {
+            output: Output::File(path),
+            tracks: Tracks::Separate,
+            audio_kbps: RECORDING_AUDIO_KBPS,
+            input_size: None,
+            // An encoder that holds no frames, so none of its latency hides a wait.
+            live: true,
+            width: 320,
+            height: 180,
+            fps,
+            input_format: capture::PixelFormat::Nv12,
+            input_memory: InputMemory::System,
+            input_range: capture::Range::Limited,
+            input_matrix: None,
+            encoder: Encoder::new(Codec::H264, "x264enc", crate::encoders::Vendor::Software),
+            bitrate_kbps: 1000,
+            sources,
+        }
+    }
+
+    /// The video frames `path` holds.
+    fn video_packets(path: &Path) -> u64 {
+        let reader = gst::parse::launch(&format!(
+            "filesrc location=\"{}\" ! qtdemux ! h264parse ! fakesink name=out sync=false",
+            path.to_string_lossy().replace('\\', "/")
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let packets = collect(&reader.by_name("out").unwrap().static_pad("sink").unwrap());
+        reader.set_state(gst::State::Playing).unwrap();
+        play_out(&reader);
+        let count = packets.lock().unwrap().len();
+        count as u64
+    }
+
     /// A packet's time (ns) and bytes.
     type Packets = Vec<(u64, Vec<u8>)>;
 
@@ -1711,32 +2085,12 @@ mod tests {
         gst::init().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("late.mp4");
-        let plan = Plan {
-            output: Output::File(path.clone()),
-            tracks: Tracks::Separate,
-            audio_kbps: RECORDING_AUDIO_KBPS,
-            input_size: None,
-            // An encoder that holds no frames, so none of its latency hides the wait.
-            live: true,
-            width: 320,
-            height: 180,
-            fps: FPS as u32,
-            input_format: capture::PixelFormat::Nv12,
-            input_memory: InputMemory::System,
-            input_range: capture::Range::Limited,
-            input_matrix: None,
-            encoder: Encoder {
-                codec: Codec::H264,
-                element: "x264enc",
-                vendor: crate::encoders::Vendor::Software,
-            },
-            bitrate_kbps: 1000,
-            sources: vec![Track {
-                title: "System".into(),
-                volume: 1.0,
-                parts: false,
-            }],
+        let system = Track {
+            title: "System".into(),
+            volume: 1.0,
+            parts: false,
         };
+        let plan = small_plan(path.clone(), FPS as u32, vec![system]);
         let built = build(&plan, Arc::new(|_| {}), Arc::default()).unwrap();
         let mux = built
             .pipeline
@@ -1833,6 +2187,70 @@ mod tests {
         pipeline.set_state(gst::State::Null).unwrap();
         let message = message.expect("the stream ends");
         assert!(matches!(message.view(), gst::MessageView::Eos(_)), "{message:?}");
+    }
+
+    /// An encoder that takes 50 ms a frame, a third of 60 fps, loses the rest: told once after 10 s,
+    /// and the file goes on to its end.
+    #[test]
+    fn a_lasting_overload_is_told_once_and_the_recording_goes_on() {
+        const FPS: u64 = 60;
+        const SECONDS: u64 = 14;
+        gst::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slow.mp4");
+        let (sender, events) = std::sync::mpsc::channel();
+        let recorder = Recorder::start(small_plan(path.clone(), FPS as u32, Vec::new()), move |event| {
+            let _ = sender.send((Instant::now(), event));
+        })
+        .unwrap();
+        let slow = Arc::new(AtomicBool::new(true));
+        let probed = slow.clone();
+        recorder
+            .encoder
+            .static_pad("sink")
+            .unwrap()
+            .add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                if probed.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                gst::PadProbeReturn::Ok
+            });
+        let zero = recorder.zero();
+        for frame in 0..SECONDS * FPS {
+            let at = zero + Duration::from_nanos(frame * 1_000_000_000 / FPS);
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            recorder
+                .video()
+                .push(gst::Buffer::from_slice(vec![128u8; 320 * 180 * 3 / 2]), at);
+        }
+        // The queue empties before Stop: nothing more is lost, and the counts are read while they
+        // are there (the pipeline's end clears them).
+        slow.store(false, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(500));
+        let running = recorder.stats();
+        recorder.stop();
+        let mut told = Vec::new();
+        loop {
+            match events
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the recording ends")
+            {
+                (at, RecordEvent::Overloaded) => told.push(at - zero),
+                (_, RecordEvent::Finished) => break,
+                (_, RecordEvent::Failed(e)) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        let given = |video: Counts| video.pushed + video.repeated;
+        let all = given(recorder.stats().video);
+        println!("told at {told:?}; {running:?}; {all} given");
+        assert_eq!(told.len(), 1);
+        assert!(told[0] >= Duration::from_secs(10), "{told:?}");
+        // Every frame given counts, the lost ones too, and the others are all in the file.
+        let Frames { pushed, lost } = running.encoder;
+        assert!(pushed >= given(running.video), "{running:?}");
+        assert!(lost * 2 > pushed, "{lost} of {pushed} lost");
+        assert_eq!(video_packets(&path), all - lost);
     }
 
     /// The gate of the late-frame tolerance (reliability research R4): `mp4mux` waits for the late

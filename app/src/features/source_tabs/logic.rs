@@ -617,6 +617,7 @@ impl SourceTabs {
                     outs.push(Out::Tell(Note::PanelCastChanged(panel)));
                 }
             }
+            ScreenEvent::TurnedToWgc => {}
             ScreenEvent::Lost | ScreenEvent::Error(_) => {
                 log::warn!("{}: the card's image was not taken: {event:?}", who(panel));
                 outs.push(Out::Do(Command::CloseShot(panel)));

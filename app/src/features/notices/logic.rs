@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use record::pipeline::RecordError;
 
 use crate::core::{Ctx, Logic, NoEdit, Note, Out};
+use crate::panels::quality::Reduced;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -261,6 +262,16 @@ pub enum EventNotice {
     RecordingRefused(crate::features::recording::logic::Refusal),
     /// The recording's pipeline did not start (FR-025 edge case).
     RecordingNotStarted(record::pipeline::RecordError),
+    /// A recording or a live not started from its panel makes a smaller video than chosen
+    /// (compatibility FR-002a).
+    RecordingReduced(Reduced),
+    LiveReduced(Reduced),
+    /// A recording or a live asks for more frames than its capture gives (compatibility FR-005a).
+    RecordingCapped,
+    LiveCapped,
+    /// A recording or a live loses frames: its encoder does not keep up (compatibility FR-008).
+    RecordingOverloaded,
+    LiveOverloaded,
     /// The recording screenshot's key while nothing records (FR-036).
     NotRecording,
     /// The live screenshot's key while no live runs (direct link FR-036).
@@ -322,11 +333,13 @@ impl EventNotice {
             Self::CopiedNotSaved(_) => "copied-not-saved",
             Self::Failed(_) => "failed",
             Self::RecordingSaved(saved) if saved.reason.is_none() && saved.missing.is_zero() => "recording-saved",
-            Self::RecordingSaved(_) => "recording-ended",
+            Self::RecordingSaved(_) | Self::RecordingReduced(_) | Self::RecordingCapped | Self::RecordingOverloaded => {
+                "recording-ended"
+            }
             Self::RecordingRefused(_) | Self::RecordingNotStarted(_) => "recording-failed",
             Self::NotRecording | Self::NotLive => "failed",
             Self::LiveRefused { .. } => "live-failed",
-            Self::LiveEnded(_) => "live-ended",
+            Self::LiveEnded(_) | Self::LiveReduced(_) | Self::LiveCapped | Self::LiveOverloaded => "live-ended",
         }
     }
 
@@ -359,7 +372,13 @@ impl EventNotice {
                 crate::features::live::logic::Action::ChooseSource => NoticeAction::LiveSource,
                 crate::features::live::logic::Action::TryAgain => NoticeAction::RetryLive,
             }),
-            Self::LiveEnded(_) => None,
+            Self::LiveEnded(_)
+            | Self::RecordingReduced(_)
+            | Self::LiveReduced(_)
+            | Self::RecordingCapped
+            | Self::LiveCapped
+            | Self::RecordingOverloaded
+            | Self::LiveOverloaded => None,
         }
     }
 }
@@ -457,6 +476,10 @@ mod tests {
         assert_eq!(device(NoticeKind::Disconnected, false).action(), None);
         let file = PathBuf::from("C:/Pictures/CapturaX/CapturaX 2026-11-22 10-00-00.png");
         let show = Some(NoticeAction::Show(file.clone()));
+        let reduced = Reduced {
+            size: (4096, 1152),
+            codec: record::encoders::Codec::H264,
+        };
         let cases = [
             (EventNotice::Saved(file.clone()), "saved", show.clone()),
             (EventNotice::SavedNotCopied(file), "saved-not-copied", show),
@@ -468,6 +491,12 @@ mod tests {
             (EventNotice::Failed(Reason::ImageError), "failed", None),
             (EventNotice::NotRecording, "failed", None),
             (EventNotice::NotLive, "failed", None),
+            (EventNotice::RecordingReduced(reduced), "recording-ended", None),
+            (EventNotice::LiveReduced(reduced), "live-ended", None),
+            (EventNotice::RecordingCapped, "recording-ended", None),
+            (EventNotice::LiveCapped, "live-ended", None),
+            (EventNotice::RecordingOverloaded, "recording-ended", None),
+            (EventNotice::LiveOverloaded, "live-ended", None),
         ];
         for (notice, kind, action) in cases {
             assert_eq!(notice.kind(), kind);

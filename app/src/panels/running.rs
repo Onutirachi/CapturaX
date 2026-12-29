@@ -221,7 +221,7 @@ mod tests {
     fn plan(tracks: usize) -> PipelinePlan {
         PipelinePlan {
             src: "device",
-            enc: "nvh264enc",
+            enc: "nvh264enc".into(),
             width: 1920,
             height: 1080,
             fps: 60,

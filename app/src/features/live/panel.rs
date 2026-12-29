@@ -28,7 +28,11 @@ pub fn list_audio(r: &settings::Recording, shared: &mut Shared<'_>) -> Event {
     let scale = shared.ui.app.window().scale_factor();
     let known = shared.apps.known(Panel::Stream, r, scale);
     let stale = shared.apps.take_stale(Panel::Stream);
-    Event::KnownApps { known, stale }
+    Event::KnownApps {
+        known,
+        stale,
+        app_sound: platform::audio::app_sound(),
+    }
 }
 
 /// The Audio category's rows and sheets (FR-009).
@@ -39,6 +43,7 @@ pub fn show_audio(rows: &AudioRows, shared: &Shared<'_>) {
     stream.set_excluded(rows.excluded.as_str().into());
     stream.set_sources_full(rows.full);
     stream.set_no_inputs(rows.inputs.is_empty());
+    stream.set_app_sound(rows.app_sound);
     crate::ui::sync_rows(
         &stream.get_audio_sources(),
         rows.sources
@@ -91,6 +96,7 @@ pub fn list_screens(windows: bool, portal: bool, device: Option<&str>, shared: &
             Vec::new()
         },
         portal: portal && platform::screencast::ScreenCast::available(),
+        capped: platform::capture::rate_capped(),
         device,
     }))
 }
@@ -169,6 +175,12 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
     stream.set_quality_preview(preview);
     stream.set_quality_resolutions(slint::ModelRc::new(slint::VecModel::from(resolutions)));
     stream.set_quality_resolution(index(rows.resolution));
+    stream.set_quality_warning(
+        rows.reduced
+            .map(|reduced| panels::ui::reduced_text(&texts, &reduced))
+            .unwrap_or_default(),
+    );
+    stream.set_quality_rate_warning(panels::ui::capped_text(&texts, rows.capped));
     stream.set_quality_rates(slint::ModelRc::new(slint::VecModel::from(rates)));
     stream.set_quality_rate(index(rows.rate));
     stream.set_quality_auto(rows.auto);

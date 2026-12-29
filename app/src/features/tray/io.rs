@@ -22,6 +22,7 @@ impl std::fmt::Debug for Io {
 impl Io {
     pub fn run(&mut self, command: Command, shared: &mut Shared) -> Vec<Event> {
         match command {
+            Command::Offer(available) => ui::offer(&shared.ui.app, available),
             Command::Create(activity) => {
                 let icons = Activity::ALL.map(icon::tray_icons);
                 let proxy = shared.proxy.clone();

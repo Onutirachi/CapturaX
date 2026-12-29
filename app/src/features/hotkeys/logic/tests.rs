@@ -458,9 +458,25 @@ fn the_desktop_s_keys_are_shown_where_it_owns_them() {
     assert_eq!(outs[0], Out::Do(Command::Configure));
     assert!(!facts(&hotkeys).recording);
     // The portal failed: the window's keys, the app's own again.
-    let outs = handle(&mut hotkeys, Event::System(HotkeyEvent::WindowOnly));
+    let outs = handle(
+        &mut hotkeys,
+        Event::System(HotkeyEvent::WindowOnly { unsupported: false }),
+    );
     let shown = view(&outs);
-    assert!(shown.window_only && !shown.by_desktop);
+    assert!(shown.window_only && !shown.by_desktop && !shown.unsupported);
+}
+
+#[test]
+fn a_desktop_without_global_shortcuts_is_told_as_the_reason() {
+    let mut hotkeys = started();
+    let outs = handle(
+        &mut hotkeys,
+        Event::System(HotkeyEvent::WindowOnly { unsupported: true }),
+    );
+    assert!(view(&outs).window_only && view(&outs).unsupported);
+    // It stays with the rows' next change.
+    let outs = handle(&mut hotkeys, Event::Clear(Screenshot));
+    assert!(view(&outs).window_only && view(&outs).unsupported);
 }
 
 #[test]
@@ -580,7 +596,10 @@ fn window_keys_run_actions_only_without_global_keys() {
     // Global keys work: the system reports the press.
     assert!(!facts(&hotkeys).takes(f8));
     assert!(handle(&mut hotkeys, Event::WindowKey(f8)).is_empty());
-    handle(&mut hotkeys, Event::System(HotkeyEvent::WindowOnly));
+    handle(
+        &mut hotkeys,
+        Event::System(HotkeyEvent::WindowOnly { unsupported: false }),
+    );
     assert!(facts(&hotkeys).takes(f8));
     assert_eq!(
         handle(&mut hotkeys, Event::WindowKey(f8)),

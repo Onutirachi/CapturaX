@@ -27,11 +27,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 const AAC_PACKET_SECONDS: f64 = 1024.0 / AUDIO_RATE as f64;
 
 fn software(element: &'static str) -> Encoder {
-    Encoder {
-        codec: Codec::H264,
-        element,
-        vendor: Vendor::Software,
-    }
+    Encoder::new(Codec::H264, element, Vendor::Software)
 }
 
 fn plan(dir: &Path, height: u32, fps: u32, sources: &[(&str, f32)]) -> Plan {
@@ -147,7 +143,8 @@ fn start_simulated(plan: Plan) -> (Recorder, mpsc::Receiver<RecordEvent>) {
 /// A `videotestsrc` in the plan's size and rate, and one `audiotestsrc` per source.
 fn sources(plan: &Plan) -> (Pulled, Vec<Pulled>) {
     gst::init().unwrap();
-    let (width, height, fps) = (plan.width, plan.height, plan.fps);
+    let (width, height) = plan.input_size.unwrap_or((plan.width, plan.height));
+    let fps = plan.fps;
     let video = Pulled::new(&format!(
         "videotestsrc pattern=ball ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1"
     ));
@@ -888,11 +885,7 @@ fn levels(
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.input_range = range;
-    plan.encoder = Encoder {
-        codec: Codec::H264,
-        element: encoder,
-        vendor,
-    };
+    plan.encoder = Encoder::new(Codec::H264, encoder, vendor);
     let path = plan.output.file().unwrap().to_path_buf();
     let (width, height) = (plan.width as usize, plan.height as usize);
     let mut frame = vec![low; width * height * 3 / 2];
@@ -945,7 +938,7 @@ fn the_input_range_follows_the_source_while_recording() {
         capture::Range::Limited,
         (0, 255),
         |recorder| {
-            recorder.set_input_range(capture::Range::Full);
+            recorder.set_input_color(None, capture::Range::Full);
         },
     )
     .unwrap();
@@ -963,7 +956,7 @@ fn a_full_range_input_is_recorded_in_limited_range_by_nvenc() {
 
 /// Records 3 s of a white bar on black, 1280 × 720 at 30 fps, pushed as NV12 in D3D12 memory in
 /// limited range as a screen session gives (task T036: `d3d12convert` in another pipeline), through
-/// `encoder`; the frames pushed, the video's end in seconds and the first frame's lowest and
+/// `encoder`, on simulated time; the frames pushed, the video's end in seconds and the first frame's lowest and
 /// highest luma. None without the encoder or the D3D12 elements (Windows).
 fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8, u8))> {
     gst::init().unwrap();
@@ -973,28 +966,16 @@ fn record_d3d12(encoder: &'static str, vendor: Vendor) -> Option<(u64, f64, (u8,
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.input_memory = InputMemory::D3d12;
     plan.input_range = capture::Range::Limited;
-    plan.encoder = Encoder {
-        codec: Codec::H264,
-        element: encoder,
-        vendor,
-    };
+    plan.encoder = Encoder::new(Codec::H264, encoder, vendor);
     let path = plan.output.file().unwrap().to_path_buf();
     let frames = Pulled::new(&format!(
         "videotestsrc pattern=bar ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 !          d3d12upload ! d3d12convert add-borders=true ! {}",
         capture::screen::output_caps(1280, 720)
     ));
-    let (sender, events) = mpsc::channel();
-    let sender = Mutex::new(sender);
-    let recorder = Recorder::start(plan, move |event| {
-        let _ = sender.lock().unwrap().send(event);
-    })
-    .unwrap();
+    let (recorder, events) = start_simulated(plan);
     let input = recorder.video();
     for n in 0..90u64 {
         let at = recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / 30);
-        if let Some(wait) = at.checked_duration_since(Instant::now()) {
-            std::thread::sleep(wait);
-        }
         input.push(frames.pull(), at);
     }
     recorder.stop();
@@ -1013,6 +994,20 @@ fn d3d12_frames_are_downloaded_for_a_software_encoder() {
     assert_eq!(pushed, 90);
     assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
     assert!(limited(levels), "{levels:?}");
+}
+
+#[test]
+fn d3d12_frames_are_copied_to_d3d11_for_amds_encoder() {
+    // Compatibility FR-006; skipped where there is none.
+    let Some((pushed, end, levels)) = record_d3d12("amfh264enc", Vendor::Amd) else {
+        return;
+    };
+    assert_eq!(pushed, 90);
+    assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
+    // Limited range, not full (0 and 255). At this bitrate AMD's encoder makes 13 beside the bar's
+    // edge, the same from system memory.
+    let (low, high) = levels;
+    assert!((12..=18).contains(&low) && (233..=239).contains(&high), "{levels:?}");
 }
 
 #[test]
@@ -1035,6 +1030,153 @@ fn d3d12_frames_go_straight_into_the_d3d12_encoder() {
     assert_eq!(pushed, 90);
     assert!((end - 3.0).abs() < 0.1, "ends at {end} s");
     assert!(limited(levels), "{levels:?}");
+}
+
+/// The wide screens of compatibility SC-001.
+const WIDE: [(u32, u32); 2] = [(5120, 1440), (7680, 2160)];
+/// Frames of each of their recordings.
+const WIDE_FRAMES: u64 = 15;
+
+/// `plan` for a picture of `size` as the app makes it: the size `fit` gives, scaled in the
+/// pipeline when it is another.
+fn fitted(mut plan: Plan, size: (u32, u32), encoder: &Encoder) -> Plan {
+    (plan.width, plan.height) = capturax_record::fit::fit(size, encoder.limit, plan.live);
+    plan.input_size = ((plan.width, plan.height) != size).then_some(size);
+    plan.encoder = encoder.clone();
+    plan.bitrate_kbps = 20_000;
+    plan
+}
+
+/// The video's size and number of frames in the file at `path`, any format.
+fn size_and_frames(path: &Path) -> ((i32, i32), u64) {
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d d.video_0 ! appsink name=out sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let (mut size, mut frames) = ((0, 0), 0);
+    while let Ok(sample) = sink.pull_sample() {
+        let structure = sample.caps().unwrap().structure(0).unwrap();
+        size = (structure.get("width").unwrap(), structure.get("height").unwrap());
+        frames += 1;
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+    (size, frames)
+}
+
+/// Records [`WIDE_FRAMES`] of `plan` on simulated time, from D3D12 memory when it says so; the
+/// size and the frames made.
+fn wide_made(plan: Plan) -> ((i32, i32), u64) {
+    let (width, height) = plan.input_size.unwrap_or((plan.width, plan.height));
+    let path = plan.output.file().unwrap().to_path_buf();
+    let fps = u64::from(plan.fps);
+    let frames = if plan.input_memory == InputMemory::D3d12 {
+        Pulled::new(&format!(
+            "videotestsrc pattern=ball ! video/x-raw,format=BGRA,width=640,height=480,framerate=30/1 ! \
+             d3d12upload ! d3d12convert add-borders=true ! {}",
+            capture::screen::output_caps(width, height)
+        ))
+    } else {
+        Pulled::new(&format!(
+            "videotestsrc pattern=ball ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1"
+        ))
+    };
+    let (recorder, events) = start_simulated(plan);
+    let frame_time = |frame| frame * 1_000_000_000 / fps;
+    let seconds = WIDE_FRAMES as f64 / fps as f64;
+    push(&recorder, &frames, &[], fps as u32, seconds, &frame_time, false);
+    recorder.stop();
+    finished(&events, LIMIT);
+    drop(recorder);
+    let recorded = size_and_frames(&path);
+    copy(&path).unwrap();
+    assert_eq!(size_and_frames(&path), recorded, "the plain copy");
+    recorded
+}
+
+#[test]
+fn a_wide_picture_is_recorded_at_the_size_its_encoder_takes() {
+    gst::init().unwrap();
+    // A software encoder with the hardware ones' limit.
+    let mut encoder = software("x264enc");
+    encoder.limit = (4096, 4096);
+    let dir = tempfile::tempdir().unwrap();
+    let plan = fitted(plan(dir.path(), 720, 30, &[]), WIDE[0], &encoder);
+    let (size, frames) = wide_made(plan);
+    assert_eq!(size, (4096, 1152));
+    assert_eq!(frames, WIDE_FRAMES);
+}
+
+#[test]
+#[ignore = "needs hardware encoders"]
+fn wide_screens_are_made_in_h264_five_times() {
+    wide_screens_five_times(Codec::H264);
+}
+
+#[test]
+#[ignore = "needs hardware encoders"]
+fn wide_screens_are_made_in_hevc_five_times() {
+    wide_screens_five_times(Codec::Hevc);
+}
+
+#[test]
+#[ignore = "needs a hardware AV1 encoder"]
+fn wide_screens_are_made_in_av1_five_times() {
+    wide_screens_five_times(Codec::Av1);
+}
+
+/// SC-001: 5 recordings of each wide screen with every hardware encoder of `codec` this computer
+/// has, and with the live's settings in H.264.
+fn wide_screens_five_times(codec: Codec) {
+    gst::init().unwrap();
+    let (sender, ready) = mpsc::channel();
+    capturax_record::encoders::probe_encoders(
+        None,
+        |_| None,
+        move |found| {
+            let _ = sender.send(found);
+        },
+    );
+    let encoders = ready.recv_timeout(LIMIT).unwrap();
+    let memories: &[InputMemory] = if cfg!(windows) {
+        &[InputMemory::System, InputMemory::D3d12]
+    } else {
+        &[InputMemory::System]
+    };
+    let mut made = 0;
+    for encoder in encoders
+        .iter()
+        .filter(|e| e.codec == codec && e.vendor != Vendor::Software)
+    {
+        for size in WIDE {
+            for &memory in memories {
+                for live in [false, true] {
+                    if live && codec != Codec::H264 {
+                        continue;
+                    }
+                    for _ in 0..5 {
+                        let dir = tempfile::tempdir().unwrap();
+                        let mut plan = plan(dir.path(), 720, 30, &[]);
+                        plan.live = live;
+                        plan.input_memory = memory;
+                        plan.input_range = capture::Range::Limited;
+                        let plan = fitted(plan, size, encoder);
+                        let want = (plan.width as i32, plan.height as i32);
+                        let case = format!("{} from {size:?} {memory:?}, live {live}", encoder.element);
+                        assert_eq!(wide_made(plan), (want, WIDE_FRAMES), "{case}");
+                        made += 1;
+                    }
+                }
+            }
+            println!("{} from {size:?}: made", encoder.element);
+        }
+    }
+    println!("{made} recordings");
+    assert!(made > 0, "no hardware encoder");
 }
 
 /// One flash and one beep a second, both at half past: the first 21 ms of a recording's sound
@@ -1215,11 +1357,7 @@ fn a_flash_and_a_beep_pushed_together_stay_together() {
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn a_flash_and_a_beep_pushed_together_stay_together_with_nvenc() {
-    flash_and_beep_in_step(Encoder {
-        codec: Codec::H264,
-        element: "nvh264enc",
-        vendor: Vendor::Nvidia,
-    });
+    flash_and_beep_in_step(Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia));
 }
 
 /// Starts a recording of `plan`, pushes `frame()` for 10 frames, asks a still, pushes 10 more and
@@ -1322,6 +1460,275 @@ fn the_input_is_read_in_the_matrix_its_device_declares() {
     }
 }
 
+/// The Y, U and V in the middle of every decoded frame of `path`.
+fn middles(path: &Path) -> Vec<[u8; 3]> {
+    let (_, (width, height)) = video_frames(path);
+    let middle = (width as usize / 2, height as usize / 2);
+    colors_at(path, &[middle]).into_iter().map(|colors| colors[0]).collect()
+}
+
+/// The Y, U and V at each of `points` in every decoded frame of `path`.
+fn colors_at(path: &Path, points: &[(usize, usize)]) -> Vec<Vec<[u8; 3]>> {
+    use gst_video::prelude::*;
+    let pipeline = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! qtdemux name=d d.video_0 ! h264parse ! avdec_h264 ! \
+         video/x-raw,format=I420 ! appsink name=out sync=false",
+        path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = pipeline.by_name("out").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let mut colors = Vec::new();
+    while let Ok(sample) = sink.pull_sample() {
+        let info = gst_video::VideoInfo::from_caps(sample.caps().unwrap()).unwrap();
+        let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(sample.buffer().unwrap(), &info).unwrap();
+        let at = |plane: u32, x: usize, y: usize| {
+            let stride = frame.plane_stride()[plane as usize] as usize;
+            frame.plane_data(plane).unwrap()[y * stride + x]
+        };
+        let color = |&(x, y): &(usize, usize)| [at(0, x, y), at(1, x / 2, y / 2), at(2, x / 2, y / 2)];
+        colors.push(points.iter().map(color).collect());
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+    colors
+}
+
+/// What a recording of one flat picture holds: every frame's color, its time and whether it is a
+/// key frame, and the video's sample descriptions.
+struct Flat {
+    middles: Vec<[u8; 3]>,
+    frames: Vec<(u64, bool)>,
+    descriptions: u32,
+}
+
+/// 90 frames of a flat NV12 1080p picture (BT.709's green), read in `first` and, from frame 45 on,
+/// in `then`; recorded by `encoder` at `height`, on simulated time.
+fn flat_read_in(
+    encoder: &Encoder,
+    height: u32,
+    range: capture::Range,
+    first: capture::Matrix,
+    then: Option<capture::Matrix>,
+) -> Flat {
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path(), height, 30, &[]);
+    plan.input_size = Some((1920, 1080));
+    plan.input_range = range;
+    plan.input_matrix = Some(first);
+    plan.encoder = encoder.clone();
+    let path = plan.output.file().unwrap().to_path_buf();
+    let mut picture = vec![173; 1920 * 1080];
+    picture.extend([42, 26].repeat(1920 * 1080 / 4));
+    let picture = gst::Buffer::from_slice(picture);
+    let (recorder, events) = start_simulated(plan);
+    let input = recorder.video();
+    for n in 0..90u64 {
+        if let (45, Some(then)) = (n, then) {
+            recorder.set_input_color(Some(then), range);
+        }
+        input.push(
+            picture.clone(),
+            recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / 30),
+        );
+    }
+    recorder.stop();
+    finished(&events, LIMIT);
+    copy(&path).unwrap();
+    drop(recorder);
+    Flat {
+        middles: middles(&path),
+        frames: video_frames(&path).0,
+        descriptions: video_sample_descriptions(&path),
+    }
+}
+
+/// A matrix changed during a recording changes the picture from the next frame on, into what a
+/// recording made in it from the start holds, and leaves the encoder running: the frames, their
+/// times and the key frames are those of a recording with no change.
+fn the_matrix_changes_while_recording(encoder: Encoder) {
+    use capture::{Matrix, Range};
+    gst::init().unwrap();
+    if gst::ElementFactory::find(&encoder.element).is_none() {
+        return;
+    }
+    let same = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+    // The input's own size, and scaled down to a size whose matrix is the other one.
+    for (height, range) in [(1080, Range::Limited), (1080, Range::Full), (360, Range::Limited)] {
+        let whole = |matrix| flat_read_in(&encoder, height, range, matrix, None);
+        let (bt601, bt709) = (whole(Matrix::Bt601), whole(Matrix::Bt709));
+        assert!(
+            !same(bt601.middles[60], bt709.middles[60]),
+            "the matrices look the same"
+        );
+        for (first, then) in [(Matrix::Bt601, Matrix::Bt709), (Matrix::Bt709, Matrix::Bt601)] {
+            let (before, after) = match first {
+                Matrix::Bt601 => (&bt601, &bt709),
+                Matrix::Bt709 => (&bt709, &bt601),
+            };
+            let case = format!("{} {height}p {range:?} {first:?} to {then:?}", encoder.element);
+            let got = flat_read_in(&encoder, height, range, first, Some(then));
+            // GStreamer 1.24 (Ubuntu 24.04) writes `openh264enc`'s file with all 90 frames and a duration one
+            // frame short, so its reader leaves the last one out, with a change or without.
+            assert_eq!(got.middles.len(), before.middles.len(), "{case}");
+            assert!(got.middles.len() >= 89, "{case}: {} frames", got.middles.len());
+            for (n, middle) in got.middles.iter().enumerate() {
+                let want = if n < 45 { before } else { after }.middles[n];
+                assert!(same(*middle, want), "{case}: frame {n} is {middle:?}, not {want:?}");
+            }
+            let times = |flat: &Flat| flat.frames.iter().map(|(time, _)| *time).collect::<Vec<_>>();
+            assert_eq!(times(&got), times(before), "{case}");
+            // x264 takes the new color for a new scene and may start it with a key frame: that its
+            // caps do not change is `the_encoder_sees_no_new_caps_when_the_matrix_changes`'s.
+            if encoder.element != "x264enc" {
+                assert_eq!(got.frames, before.frames, "{case}: the encoder restarted");
+            }
+            assert_eq!(got.descriptions, 1, "{case}");
+        }
+    }
+}
+
+/// Color bars at 75 %, as RGB (as the capture crate's tests).
+const BARS: [[u8; 3]; 8] = [
+    [191, 191, 191],
+    [191, 191, 0],
+    [0, 191, 191],
+    [0, 191, 0],
+    [191, 0, 191],
+    [191, 0, 0],
+    [0, 0, 191],
+    [16, 16, 16],
+];
+
+/// The weights of red and blue in `matrix`'s luma, by the standards.
+fn weights(matrix: capture::Matrix) -> (f64, f64) {
+    match matrix {
+        capture::Matrix::Bt601 => (0.299, 0.114),
+        capture::Matrix::Bt709 => (0.2126, 0.0722),
+    }
+}
+
+/// `rgb` in `matrix`, limited range.
+fn to_yuv(rgb: [u8; 3], matrix: capture::Matrix) -> [u8; 3] {
+    let (kr, kb) = weights(matrix);
+    let [r, g, b] = rgb.map(|v| f64::from(v) / 255.0);
+    let y = kr * r + (1.0 - kr - kb) * g + kb * b;
+    let (u, v) = ((b - y) / (2.0 * (1.0 - kb)), (r - y) / (2.0 * (1.0 - kr)));
+    [16.0 + 219.0 * y, 128.0 + 224.0 * u, 128.0 + 224.0 * v].map(|v| v.round() as u8)
+}
+
+/// `yuv` of `matrix`, limited range, as RGB.
+fn to_rgb([y, u, v]: [u8; 3], matrix: capture::Matrix) -> [u8; 3] {
+    let (kr, kb) = weights(matrix);
+    let y = (f64::from(y) - 16.0) / 219.0;
+    let [u, v] = [u, v].map(|c| (f64::from(c) - 128.0) / 224.0);
+    let (r, b) = (y + 2.0 * (1.0 - kr) * v, y + 2.0 * (1.0 - kb) * u);
+    let g = (y - kr * r - kb * b) / (1.0 - kr - kb);
+    [r, g, b].map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+/// How far the furthest bar of frame `n` of the 720p H.264 in `path` is from its true color, read in
+/// BT.709, the matrix a 720p output is made in.
+fn bars_off_by(path: &Path, n: usize) -> u8 {
+    let points = BARS
+        .iter()
+        .enumerate()
+        .map(|(bar, _)| (160 * bar + 80, 360))
+        .collect::<Vec<_>>();
+    let frames = colors_at(path, &points);
+    let bars = frames[n].iter().map(|yuv| to_rgb(*yuv, capture::Matrix::Bt709));
+    bars.zip(BARS)
+        .flat_map(|(got, want)| {
+            got.into_iter()
+                .zip(want)
+                .map(|(a, b)| a.abs_diff(b))
+                .collect::<Vec<_>>()
+        })
+        .max()
+        .unwrap()
+}
+
+/// Compatibility SC-006, recording and live: a card whose declared standard is wrong gives the bars
+/// their true colors from the moment the right one is chosen, in a file and in a live's stream.
+#[test]
+fn the_right_standard_gives_the_bars_their_true_colors_in_a_file_and_a_live() {
+    use capture::{Matrix, Range};
+    gst::init().unwrap();
+    for (painted, declared) in [(Matrix::Bt601, Matrix::Bt709), (Matrix::Bt709, Matrix::Bt601)] {
+        let bars = BARS.map(|bar| to_yuv(bar, painted));
+        let mut picture = (0..1280).map(|x| bars[x / 160][0]).collect::<Vec<_>>().repeat(720);
+        picture.extend(
+            (0..1280)
+                .map(|x| bars[x / 160][1 + x % 2])
+                .collect::<Vec<_>>()
+                .repeat(360),
+        );
+        let picture = gst::Buffer::from_slice(picture);
+        let dir = tempfile::tempdir().unwrap();
+        for live in [false, true] {
+            let (mut plan, received) = if live {
+                let Some((plan, received)) = stream_plan(720, 30, &[]) else {
+                    continue;
+                };
+                (plan, Some(received))
+            } else {
+                (plan(dir.path(), 720, 30, &[]), None)
+            };
+            plan.input_range = Range::Limited;
+            plan.input_matrix = Some(declared);
+            let path = match &plan.output {
+                Output::File(path) => path.clone(),
+                Output::Stream { .. } => dir.path().join("live.mp4"),
+            };
+            let (recorder, events) = start_simulated(plan);
+            let input = recorder.video();
+            for n in 0..60u64 {
+                if n == 30 {
+                    recorder.set_input_color(Some(painted), Range::Limited);
+                }
+                input.push(
+                    picture.clone(),
+                    recorder.zero() + Duration::from_nanos(n * 1_000_000_000 / 30),
+                );
+            }
+            recorder.stop();
+            finished(&events, LIMIT);
+            match &received {
+                Some(received) => std::fs::write(&path, joined(received)).unwrap(),
+                None => copy(&path).unwrap(),
+            }
+            drop(recorder);
+            let case = format!("{painted:?} declared {declared:?}, live: {live}");
+            let (before, after) = (bars_off_by(&path, 20), bars_off_by(&path, 50));
+            assert!(before > 15, "{case}: the matrices look the same, {before}");
+            assert!(after <= 3, "{case}: off by {after}");
+        }
+    }
+}
+
+#[test]
+fn the_matrix_changes_while_recording_with_x264() {
+    the_matrix_changes_while_recording(software("x264enc"));
+}
+
+#[test]
+fn the_matrix_changes_while_recording_with_openh264() {
+    the_matrix_changes_while_recording(software("openh264enc"));
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn the_matrix_changes_while_recording_with_nvenc() {
+    the_matrix_changes_while_recording(Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia));
+}
+
+#[test]
+#[ignore = "needs an AMD GPU"]
+fn the_matrix_changes_while_recording_with_amf() {
+    the_matrix_changes_while_recording(Encoder::new(Codec::H264, "amfh264enc", Vendor::Amd));
+}
+
 #[test]
 fn a_still_of_a_live_has_the_lives_size() {
     // Direct link FR-036: a 1080p source sent at 360p gives a 360p still.
@@ -1341,22 +1748,18 @@ fn a_still_of_a_live_has_the_lives_size() {
     assert!(near(pixel(&still, 320, 350), 255), "{:?}", pixel(&still, 320, 350));
 }
 
-#[test]
-#[ignore = "needs an NVIDIA GPU"]
-fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
+/// A still of white D3D12 frames recorded by `encoder` is white and whole; nothing without the
+/// encoder or the D3D12 elements.
+fn a_still_of_d3d12_frames_is_downloaded(encoder: &'static str, vendor: Vendor) {
     gst::init().unwrap();
-    if gst::ElementFactory::find("nvh264enc").is_none() || gst::ElementFactory::find("d3d12upload").is_none() {
+    if gst::ElementFactory::find(encoder).is_none() || gst::ElementFactory::find("d3d12upload").is_none() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan(dir.path(), 720, 30, &[]);
     plan.input_memory = InputMemory::D3d12;
     plan.input_range = capture::Range::Limited;
-    plan.encoder = Encoder {
-        codec: Codec::H264,
-        element: "nvh264enc",
-        vendor: Vendor::Nvidia,
-    };
+    plan.encoder = Encoder::new(Codec::H264, encoder, vendor);
     let frames = Pulled::new(&format!(
         "videotestsrc pattern=white ! video/x-raw,format=BGRA,width=1280,height=720,framerate=30/1 ! \
          d3d12upload ! d3d12convert ! {}",
@@ -1365,6 +1768,17 @@ fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
     let still = still_of(plan, &|| frames.pull()).expect("a still");
     assert_eq!((still.width, still.height), (1280, 720));
     assert!(near(pixel(&still, 640, 360), 255), "{:?}", pixel(&still, 640, 360));
+}
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn a_still_of_d3d12_frames_going_straight_into_nvenc_is_downloaded() {
+    a_still_of_d3d12_frames_is_downloaded("nvh264enc", Vendor::Nvidia);
+}
+
+#[test]
+fn a_still_of_frames_copied_to_d3d11_for_amds_encoder_is_downloaded() {
+    a_still_of_d3d12_frames_is_downloaded("amfh264enc", Vendor::Amd);
 }
 
 /// The bytes a stream gave: each `on_bytes` call's arrival and bytes.

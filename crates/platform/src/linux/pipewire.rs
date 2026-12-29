@@ -14,7 +14,9 @@
 //! `Removed` and the thread connects again, trying once a second; the endpoints of the new
 //! connection are then reported `Added`. The watchers stay through it. A first connection that
 //! fails is tried again the same way. `Connected` says each change: false when there is no
-//! connection, true when the server of a new one has answered.
+//! connection, true when the server of a new one has answered. `NoSound` says when that server has
+//! no input and no output (compatibility research R9): a system that uses PipeWire for screen
+//! sharing alone. One with no sound card still has WirePlumber's dummy output.
 //!
 //! The session's side lives here too: each side is a stream in the node group
 //! `capturax.preview`, so PipeWire runs the capture and the playback in one cycle (research R3).
@@ -43,6 +45,7 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use ::audio::layout::{Layout, Speaker};
 use ::pipewire as pw;
 use pw::properties::properties;
 use pw::spa;
@@ -371,6 +374,8 @@ struct Reports {
     connected: Cell<bool>,
     /// The first list was sent.
     listed: Cell<bool>,
+    /// The `NoSound` last said.
+    no_sound: Cell<bool>,
     /// The endpoints reported present, by global id.
     present: RefCell<BTreeMap<u32, Endpoint>>,
     /// Ids of reported endpoints whose node left, to report at the next flush.
@@ -384,6 +389,7 @@ impl Reports {
         Self {
             connected: Cell::new(true),
             listed: Cell::default(),
+            no_sound: Cell::default(),
             present: RefCell::default(),
             gone: RefCell::default(),
             default_output: RefCell::default(),
@@ -401,12 +407,23 @@ impl Reports {
         }
     }
 
+    /// Says whether the server has neither input nor output, when that changed.
+    fn set_no_sound(&self, no_sound: bool) {
+        if self.no_sound.replace(no_sound) != no_sound {
+            log::info!("pipewire: no input and no output: {no_sound}");
+            self.emit(&AudioEvent::NoSound(no_sound));
+        }
+    }
+
     fn watch(&self, number: u64, on_event: OnAudioEvent) {
         if !self.connected.get() {
             on_event(AudioEvent::Connected(false));
         }
         if self.listed.get() {
             on_event(self.list());
+        }
+        if self.no_sound.get() {
+            on_event(AudioEvent::NoSound(true));
         }
         self.watchers.borrow_mut().push((number, on_event));
     }
@@ -441,6 +458,7 @@ impl Reports {
     /// The connection closed: everything reported is gone.
     fn lost(&self) {
         self.set_connected(false);
+        self.set_no_sound(false);
         let present = self.present.take();
         let ids = self.gone.take().into_iter().chain(present.into_values().map(|e| e.id));
         for id in ids {
@@ -776,6 +794,7 @@ impl State {
             *reports.present.borrow_mut() = current.into_iter().collect();
             *reports.default_output.borrow_mut() = default;
             reports.emit(&reports.list());
+            reports.set_no_sound(reports.present.borrow().is_empty());
             return;
         }
         for id in reports.gone.take() {
@@ -791,6 +810,7 @@ impl State {
             reports.default_output.borrow_mut().clone_from(&default);
             reports.emit(&AudioEvent::DefaultOutput(default));
         }
+        reports.set_no_sound(reports.present.borrow().is_empty());
     }
 }
 
@@ -1065,7 +1085,7 @@ impl Sessions {
         };
         // The format comes from the node the stream goes to: the one named or the default
         // output. A named node that is not there is gone; PipeWire would pick another.
-        let (device, channels, pod) = {
+        let (device, channels, layout, pod) = {
             let default = state.default_sink.borrow();
             let nodes = state.nodes.borrow();
             let node = target
@@ -1076,9 +1096,10 @@ impl Sessions {
             }
             let device = node.and_then(|node| node.format);
             let channels = device.map_or(2, |format| format.channels);
+            let layout = device.map_or(Layout::standard(channels), |format| format.layout);
             let positions = node.map_or(&[][..], |node| &node.positions);
             let pod = stream_format(channels, positions).ok_or(AudioError::Format)?;
-            (device, channels, pod)
+            (device, channels, layout, pod)
         };
 
         let mut properties = properties! {
@@ -1105,6 +1126,7 @@ impl Sessions {
         let format = move |rate| Format {
             rate,
             channels,
+            layout,
             sample: SampleFormat::F32,
         };
         let mut scratch: Vec<f32> = Vec::with_capacity(SCRATCH_FRAMES * usize::from(channels));
@@ -1257,11 +1279,9 @@ impl Sessions {
                 number,
                 side,
                 mode: StreamMode::Shared,
-                format: stream.device.unwrap_or(Format {
-                    rate,
-                    channels: stream.channels,
-                    sample: SampleFormat::F32,
-                }),
+                format: stream
+                    .device
+                    .unwrap_or(Format::standard(rate, stream.channels, SampleFormat::F32)),
                 period_ms: f64::from(period) * 1000.0 / f64::from(rate),
                 reported_latency_ms: latency,
             };
@@ -1569,7 +1589,7 @@ impl Graph {
             *pw::keys::NODE_NAME => name,
             *pw::keys::NODE_DESCRIPTION => "CapturaX recording",
             *pw::keys::MEDIA_CLASS => "Audio/Sink",
-            "audio.position" => "FL,FR",
+            "audio.position" => apps::SINK.join(","),
             "node.passive" => "true",
             "node.virtual" => "true",
             "node.dont-reconnect" => "true",
@@ -1650,7 +1670,7 @@ impl Graph {
         }
     }
 
-    /// The stream on the sink's monitor (F32, the sink's two channels, the graph's rate).
+    /// The stream on the sink's monitor (F32, the sink's channels, the graph's rate), handed over in stereo.
     fn stream(
         self: &Rc<Self>,
         state: &State,
@@ -1669,16 +1689,18 @@ impl Graph {
             *pw::keys::NODE_NAME => stream_name.as_str(),
             *pw::keys::TARGET_OBJECT => sink,
             "stream.capture.sink" => "true",
+            // Each channel as the sink has it: the mix is ours ([`apps::Mix`]).
+            "stream.dont-remix" => "true",
             "node.dont-reconnect" => "true",
         };
         let stream =
             pw::stream::StreamRc::new(state.core.clone(), "Recording system audio", properties).map_err(failed)?;
         let serial = self.next.replace(self.next.get() + 1);
-        let channels: u16 = 2;
-        let stride = usize::from(channels) * size_of::<f32>();
+        let stride = apps::SINK.len() * size_of::<f32>();
         let rate = Arc::new(AtomicU32::new(0));
         let started = Arc::new(AtomicBool::new(false));
-        let mut scratch: Vec<f32> = Vec::with_capacity(SCRATCH_FRAMES * usize::from(channels));
+        let mix = apps::Mix::new();
+        let mut scratch: Vec<f32> = Vec::with_capacity(SCRATCH_FRAMES * 2);
         let listener = stream
             .add_local_listener_with_user_data(())
             .state_changed(move |_, (), _, new| {
@@ -1722,13 +1744,14 @@ impl Graph {
                         return;
                     }
                     scratch.clear();
-                    let samples_le = bytes[..frames * stride].as_chunks::<4>().0;
-                    scratch.extend(samples_le.iter().map(|sample| f32::from_le_bytes(*sample)));
-                    let format = Format {
-                        rate,
-                        channels,
-                        sample: SampleFormat::F32,
-                    };
+                    for bytes in bytes.chunks_exact(stride) {
+                        let mut frame = [0.0; apps::SINK.len()];
+                        for (sample, bytes) in frame.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                            *sample = f32::from_le_bytes(*bytes);
+                        }
+                        scratch.extend_from_slice(&mix.frame(&frame));
+                    }
+                    let format = Format::standard(rate, 2, SampleFormat::F32);
                     samples.on_samples(part, &scratch, format, captured(stream));
                     if !started.swap(true, Ordering::Relaxed) {
                         let _ = commands.send(Command::LoopRunning(serial));
@@ -1737,7 +1760,21 @@ impl Graph {
             })
             .register()
             .map_err(failed)?;
-        let pod = stream_format(channels, &[]).ok_or(AudioError::Format)?;
+        let positions = {
+            use spa::sys as s;
+            [
+                s::SPA_AUDIO_CHANNEL_FLW,
+                s::SPA_AUDIO_CHANNEL_FRW,
+                s::SPA_AUDIO_CHANNEL_FL,
+                s::SPA_AUDIO_CHANNEL_FR,
+                s::SPA_AUDIO_CHANNEL_FC,
+                s::SPA_AUDIO_CHANNEL_RL,
+                s::SPA_AUDIO_CHANNEL_RR,
+                s::SPA_AUDIO_CHANNEL_SL,
+                s::SPA_AUDIO_CHANNEL_SR,
+            ]
+        };
+        let pod = stream_format(positions.len() as u16, &positions).ok_or(AudioError::Format)?;
         let flags = StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS;
         let mut params = [Pod::from_bytes(&pod).ok_or(AudioError::Format)?];
         stream
@@ -1769,11 +1806,7 @@ impl Graph {
         };
         let (on_event, rate, part) = event;
         on_event(CaptureEvent::Opened {
-            format: Format {
-                rate,
-                channels: 2,
-                sample: SampleFormat::F32,
-            },
+            format: Format::standard(rate, 2, SampleFormat::F32),
         });
         if part != 0 {
             on_event(CaptureEvent::PartAdded(part));
@@ -1865,16 +1898,60 @@ fn raw_format(pod: &Pod) -> Option<(Format, Vec<u32>)> {
     ]
     .into_iter()
     .find(|(format, _)| format.as_raw() == sample)?;
-    let format = Format {
-        rate: u32::try_from(int_of(property(spa::sys::SPA_FORMAT_AUDIO_rate)?)?).ok()?,
-        channels: u16::try_from(int_of(property(spa::sys::SPA_FORMAT_AUDIO_channels)?)?).ok()?,
-        sample,
-    };
+    let channels = u16::try_from(int_of(property(spa::sys::SPA_FORMAT_AUDIO_channels)?)?).ok()?;
     let positions = match property(spa::sys::SPA_FORMAT_AUDIO_position) {
         Some(Value::ValueArray(ValueArray::Id(ids))) => ids.iter().map(|id| id.0).collect(),
         _ => Vec::new(),
     };
+    let format = Format {
+        rate: u32::try_from(int_of(property(spa::sys::SPA_FORMAT_AUDIO_rate)?)?).ok()?,
+        channels,
+        layout: layout_of(channels, &positions),
+        sample,
+    };
     Some((format, positions))
+}
+
+/// The layout of a node's channels; the standard one without one position per channel, when the
+/// stream asks for none either ([`stream_format`]).
+fn layout_of(channels: u16, positions: &[u32]) -> Layout {
+    if positions.len() == usize::from(channels) {
+        Layout::new(channels, positions.iter().map(|&position| speaker(position)))
+    } else {
+        Layout::standard(channels)
+    }
+}
+
+/// The speaker of a position (`SPA_AUDIO_CHANNEL_*`). The places Windows has no name for go to
+/// the nearest one on their side; the numbered channels of a device's Pro Audio profile (`AUX`)
+/// have none.
+fn speaker(position: u32) -> Speaker {
+    use spa::sys as s;
+    match position {
+        s::SPA_AUDIO_CHANNEL_MONO => Speaker::Mono,
+        s::SPA_AUDIO_CHANNEL_FL => Speaker::FrontLeft,
+        s::SPA_AUDIO_CHANNEL_FR => Speaker::FrontRight,
+        s::SPA_AUDIO_CHANNEL_FC | s::SPA_AUDIO_CHANNEL_BC => Speaker::FrontCenter,
+        s::SPA_AUDIO_CHANNEL_LFE
+        | s::SPA_AUDIO_CHANNEL_LFE2
+        | s::SPA_AUDIO_CHANNEL_LLFE
+        | s::SPA_AUDIO_CHANNEL_RLFE => Speaker::LowFrequency,
+        s::SPA_AUDIO_CHANNEL_RL | s::SPA_AUDIO_CHANNEL_RLC => Speaker::BackLeft,
+        s::SPA_AUDIO_CHANNEL_RR | s::SPA_AUDIO_CHANNEL_RRC => Speaker::BackRight,
+        s::SPA_AUDIO_CHANNEL_FLC | s::SPA_AUDIO_CHANNEL_BLC => Speaker::FrontLeftOfCenter,
+        s::SPA_AUDIO_CHANNEL_FRC | s::SPA_AUDIO_CHANNEL_BRC => Speaker::FrontRightOfCenter,
+        s::SPA_AUDIO_CHANNEL_RC => Speaker::BackCenter,
+        s::SPA_AUDIO_CHANNEL_SL | s::SPA_AUDIO_CHANNEL_FLW | s::SPA_AUDIO_CHANNEL_TSL => Speaker::SideLeft,
+        s::SPA_AUDIO_CHANNEL_SR | s::SPA_AUDIO_CHANNEL_FRW | s::SPA_AUDIO_CHANNEL_TSR => Speaker::SideRight,
+        s::SPA_AUDIO_CHANNEL_TC => Speaker::TopCenter,
+        s::SPA_AUDIO_CHANNEL_TFL | s::SPA_AUDIO_CHANNEL_FLH | s::SPA_AUDIO_CHANNEL_TFLC => Speaker::TopFrontLeft,
+        s::SPA_AUDIO_CHANNEL_TFC | s::SPA_AUDIO_CHANNEL_FCH => Speaker::TopFrontCenter,
+        s::SPA_AUDIO_CHANNEL_TFR | s::SPA_AUDIO_CHANNEL_FRH | s::SPA_AUDIO_CHANNEL_TFRC => Speaker::TopFrontRight,
+        s::SPA_AUDIO_CHANNEL_TRL => Speaker::TopBackLeft,
+        s::SPA_AUDIO_CHANNEL_TRC => Speaker::TopBackCenter,
+        s::SPA_AUDIO_CHANNEL_TRR => Speaker::TopBackRight,
+        _ => Speaker::Unknown,
+    }
 }
 
 /// The `EnumFormat` a stream offers: F32 interleaved in these channels and nothing else, the
@@ -2030,6 +2107,25 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_follows_the_nodes_order() {
+        let named = |names: &[u32]| layout_of(names.len() as u16, names);
+        let (fl, fr) = (spa::sys::SPA_AUDIO_CHANNEL_FL, spa::sys::SPA_AUDIO_CHANNEL_FR);
+        let (rl, rr) = (spa::sys::SPA_AUDIO_CHANNEL_RL, spa::sys::SPA_AUDIO_CHANNEL_RR);
+        let (fc, lfe) = (spa::sys::SPA_AUDIO_CHANNEL_FC, spa::sys::SPA_AUDIO_CHANNEL_LFE);
+        // ALSA's 5.1 has the center after the rears.
+        let alsa = named(&[fl, fr, rl, rr, fc, lfe]);
+        assert_eq!(alsa.speaker(2), Speaker::BackLeft);
+        assert_eq!(alsa.speaker(4), Speaker::FrontCenter);
+        assert_eq!(alsa.speaker(5), Speaker::LowFrequency);
+        assert_eq!(named(&[fl, fr, fc, lfe, rl, rr]), Layout::standard(6));
+        // No positions, numbered ones, and fewer than the channels: the standard layout.
+        assert_eq!(layout_of(6, &[]), Layout::standard(6));
+        let aux = spa::sys::SPA_AUDIO_CHANNEL_AUX0;
+        assert_eq!(named(&[aux, aux + 1]), Layout::standard(2));
+        assert_eq!(layout_of(6, &[fl, fr]), Layout::standard(6));
+    }
+
+    #[test]
     fn a_formats_positions_are_read() {
         let (fl, fr) = (spa::sys::SPA_AUDIO_CHANNEL_FL, spa::sys::SPA_AUDIO_CHANNEL_FR);
         let pod = format_pod(
@@ -2044,8 +2140,9 @@ mod tests {
                 ),
             ],
         );
-        let (_, positions) = raw_format(Pod::from_bytes(&pod).unwrap()).unwrap();
+        let (format, positions) = raw_format(Pod::from_bytes(&pod).unwrap()).unwrap();
         assert_eq!(positions, [fl, fr]);
+        assert_eq!(format.layout, Layout::standard(2));
     }
 
     #[test]

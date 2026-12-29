@@ -17,8 +17,9 @@ pub enum HotkeyEvent {
     /// desktop's own description). None: the system bound no key for it (none set, or refused).
     Bound { action: String, shown: Option<String> },
     /// Global keys cannot work here (Wayland without the portal): the app matches key events in
-    /// its window (research R8).
-    WindowOnly,
+    /// its window (research R8). `unsupported`: the desktop has no global shortcuts; false for any
+    /// other cause (compatibility R10).
+    WindowOnly { unsupported: bool },
     /// The desktop owns the keys (Wayland portal session): they are changed in its settings, not
     /// in the app, and it reports each action's press itself. A later `WindowOnly` ends it.
     DesktopOwned,
@@ -38,7 +39,7 @@ pub struct Hotkeys {
 
 impl Hotkeys {
     /// Starts the thread with no key; events come through `on_event` from that thread (on Linux
-    /// without global keys, [`HotkeyEvent::WindowOnly`] comes from this call).
+    /// without global keys, [`HotkeyEvent::WindowOnly`] may come from this call).
     pub fn start(on_event: impl Fn(HotkeyEvent) + Send + Sync + 'static) -> Hotkeys {
         Hotkeys {
             os: os::hotkeys::Hotkeys::start(Arc::new(on_event)),

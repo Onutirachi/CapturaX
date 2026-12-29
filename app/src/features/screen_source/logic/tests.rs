@@ -164,6 +164,7 @@ fn a_hold_is_the_executor_s_and_a_session_that_gives_frames_is_ready_at_once() {
             first_frame: true,
             window: WindowState::Normal,
             missing: false,
+            capped: false,
         };
         assert!(joined.acquired(Acquired::Joined { number: 4, size, seen }, run.now));
         assert_eq!(
@@ -253,6 +254,25 @@ fn a_session_that_does_not_play_in_time_refuses_the_start_once() {
             })
             .is_empty()
         );
+    }
+}
+
+#[test]
+fn a_session_opened_the_other_way_has_its_own_time_to_play() {
+    for consumer in CONSUMERS {
+        let mut run = Run::new();
+        run.hold(consumer, screen(), 3);
+        run.now += screens::SILENT;
+        let key = screen().key().expect("a screen's key");
+        run.report.changes = vec![hub_change(vec![consumer], key, What::Reopened { number: 4 })];
+        assert_eq!(run.handle(Event::Tick), [changed(consumer, Change::Reopened)]);
+        run.report.changes.clear();
+        assert_eq!(run.stage(consumer), Stage::Opening(run.now + OPEN_WAIT));
+        // The first way's limit passes.
+        run.now += OPEN_WAIT - screens::SILENT;
+        assert!(run.handle(Event::Tick).is_empty());
+        run.now += screens::SILENT;
+        assert_eq!(run.handle(Event::Tick), [changed(consumer, Change::Failed)]);
     }
 }
 
@@ -371,6 +391,7 @@ fn a_joined_session_gives_its_size_and_is_ready_once_it_gave_a_frame() {
         first_frame,
         window: WindowState::Normal,
         missing: false,
+        capped: true,
     };
     let joined = |seen| Acquired::Joined { number: 9, size, seen };
     let new = || {
@@ -388,6 +409,7 @@ fn a_joined_session_gives_its_size_and_is_ready_once_it_gave_a_frame() {
         (hold.number, hold.width, hold.fps, hold.choices, hold.joined, hold.stage),
         (9, 2560, 144, (None, None), true, Stage::Ready)
     );
+    assert!(hold.capped, "as the session joined");
     let mut hold = new();
     assert!(!hold.acquired(joined(seen(true, false)), now));
     assert_eq!(hold.stage, Stage::Framing(now + FRAME_WAIT));
@@ -396,12 +418,12 @@ fn a_joined_session_gives_its_size_and_is_ready_once_it_gave_a_frame() {
     assert_eq!(hold.stage, Stage::Opening(now + OPEN_WAIT));
     // It plays: never opened again, its rate kept.
     let mut run = Run::new();
-    assert!(
+    assert_eq!(
         run.handle(Event::Held {
             consumer: Consumer::Live,
             hold: Box::new(hold)
-        })
-        .is_empty()
+        }),
+        [Out::Tell(Note::CaptureCapped)]
     );
     assert!(run.playing(9, (1280, 720)).is_empty());
     assert_eq!(run.held(Consumer::Live).expect("held").width, 2560);
@@ -694,7 +716,7 @@ fn a_built_pipeline_is_fed_by_the_source_held_and_the_live_s_pages_hear_a_minimi
     run.report.live = Probe {
         minimized: true,
         alone: true,
-        framed: false,
+        ..Probe::default()
     };
     assert_eq!(
         run.handle(Event::Feed(Consumer::Live)),
@@ -775,4 +797,19 @@ fn the_live_s_source_opens_again_through_the_executor_and_waits_for_it() {
     );
     let held = run.held(Consumer::Live).expect("held");
     assert_eq!((held.number, held.video().height, held.waiting()), (4, 720, true));
+}
+
+#[test]
+fn a_capture_held_at_about_60_is_told_when_it_begins_and_when_it_is_let_go() {
+    let told = |outs: &Outs| outs.contains(&Out::Tell(Note::CaptureCapped));
+    let mut run = Run::new();
+    run.hold(Consumer::Recording, screen(), 3);
+    assert!(!told(&run.playing(3, (1920, 1080))));
+    // It opened the other way: the hub says so from here on.
+    run.report.recording.capped = true;
+    assert!(told(&run.handle(Event::Frame { number: 4 })));
+    assert!(run.held(Consumer::Recording).expect("held").capped);
+    run.report.recording.capped = true;
+    assert!(!told(&run.handle(Event::Tick)), "told once");
+    assert!(told(&run.handle(Event::Release(Consumer::Recording))));
 }

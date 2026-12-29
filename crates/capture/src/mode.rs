@@ -76,6 +76,8 @@ pub struct Mode {
     /// Frame rate as a fraction (numerator, denominator); 59.94 is 60000/1001.
     pub fps: (i32, i32),
     pub format: Format,
+    /// The largest of a range and above [`AUTO_LIMIT`]: listed, but not for the automatic modes.
+    pub manual_only: bool,
 }
 
 impl Mode {
@@ -154,6 +156,30 @@ pub struct Signal {
 /// Frame rates tried inside a range a driver reports (for example 5–30).
 const RANGE_STEPS: [i32; 9] = [24, 25, 30, 50, 60, 90, 100, 120, 144];
 
+/// Sizes offered inside a range a driver reports (research R7).
+const RANGE_SIZES: [(i32, i32); 16] = [
+    (640, 480),
+    (720, 480),
+    (720, 576),
+    (800, 600),
+    (1024, 768),
+    (1280, 720),
+    (1280, 960),
+    (1280, 1024),
+    (1600, 1200),
+    (1920, 1080),
+    (1920, 1200),
+    (2560, 1080),
+    (2560, 1440),
+    (3440, 1440),
+    (3840, 2160),
+    (4096, 2160),
+];
+
+/// The automatic modes take no range's largest above this: a driver may report one that cannot be
+/// used (`vivid`: 16384 × 8640). A size the device names has no limit.
+const AUTO_LIMIT: (i32, i32) = (4096, 2160);
+
 /// Whether the caps declare NV12 in full range (colorimetry range 1, `0_255`). With
 /// `device.api = mediafoundation` this marks the Camera Frame Server decoding MJPG (research R3);
 /// the caller combines both and passes the result to [`modes_from_caps`].
@@ -167,8 +193,9 @@ pub fn nv12_declared_full(caps: &gst::CapsRef) -> bool {
 }
 
 /// The modes of a device's caps: one per resolution × frame rate, in the best format, sorted by
-/// resolution then frame rate, largest first (research R3). Ranges give their ends plus the
-/// common steps inside. Caps with features other than system memory (DMA-BUF) are skipped.
+/// resolution then frame rate, largest first (research R3). Ranges of rates give their ends plus
+/// the common steps inside; ranges of sizes, the common sizes inside plus the largest (research
+/// R7). Caps with features other than system memory (DMA-BUF) are skipped.
 ///
 /// `declared_full_nv12`: the Windows exception. When true and the device offers MJPG and NV12 at
 /// exactly the same sizes, NV12 is the Frame Server decoding MJPG, so YUY2 goes before NV12 at
@@ -184,12 +211,7 @@ pub fn modes_from_caps(caps: &gst::CapsRef, declared_full_nv12: bool) -> Vec<Mod
             "image/jpeg" => vec![Format::Mjpg],
             _ => continue,
         };
-        let (Ok(width), Ok(height)) = (s.get::<i32>("width"), s.get::<i32>("height")) else {
-            continue;
-        };
-        let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
-            continue;
-        };
+        let sizes = sizes(s);
         let Ok(value) = s.value("framerate") else {
             continue;
         };
@@ -197,13 +219,16 @@ pub fn modes_from_caps(caps: &gst::CapsRef, declared_full_nv12: bool) -> Vec<Mod
             if fps.0 <= 0 {
                 continue;
             }
-            for format in &names {
-                all.push(Mode {
-                    width,
-                    height,
-                    fps,
-                    format: format.clone(),
-                });
+            for &(width, height, manual_only) in &sizes {
+                for format in &names {
+                    all.push(Mode {
+                        width,
+                        height,
+                        fps,
+                        format: format.clone(),
+                        manual_only,
+                    });
+                }
             }
         }
     }
@@ -270,6 +295,79 @@ fn formats(s: &gst::StructureRef) -> Vec<String> {
             .collect();
     }
     Vec::new()
+}
+
+/// The sizes of a structure: those it names, and, when it has a range, the common ones inside and
+/// the largest; with each, [`Mode::manual_only`]. V4L2 names the input's own size beside the range: `{ 1280, [ 16, 16384 ] }`.
+fn sizes(s: &gst::StructureRef) -> Vec<(u32, u32, bool)> {
+    let (widths, heights) = (spans(s, "width"), spans(s, "height"));
+    let named = |spans: &[Span]| -> Vec<i32> { spans.iter().filter(|s| s.min == s.max).map(|s| s.max).collect() };
+    let (named_widths, named_heights) = (named(&widths), named(&heights));
+    let mut sizes: Vec<(i32, i32, bool)> = named_widths
+        .iter()
+        .flat_map(|w| named_heights.iter().map(move |h| (*w, *h, false)))
+        .collect();
+    if named_widths.len() < widths.len() || named_heights.len() < heights.len() {
+        let has = |spans: &[Span], value: i32| spans.iter().any(|s| s.has(value));
+        let largest = |spans: &[Span]| spans.iter().map(|s| s.max).max();
+        sizes.extend(
+            RANGE_SIZES
+                .iter()
+                .filter(|(w, h)| has(&widths, *w) && has(&heights, *h))
+                .map(|(w, h)| (*w, *h, false)),
+        );
+        sizes.extend(
+            largest(&widths)
+                .zip(largest(&heights))
+                .map(|(w, h)| (w, h, w > AUTO_LIMIT.0 || h > AUTO_LIMIT.1)),
+        );
+    }
+    // Of a size found twice `best_per_size_and_rate` keeps the first: the named one.
+    sizes
+        .into_iter()
+        .filter_map(|(w, h, manual_only)| Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?, manual_only)))
+        .collect()
+}
+
+/// Widths or heights a structure allows: a range, or one value (`min` equal to `max`).
+struct Span {
+    min: i32,
+    max: i32,
+    step: i32,
+}
+
+impl Span {
+    /// GStreamer's ranges hold the multiples of their step, not the steps from their smallest.
+    fn has(&self, value: i32) -> bool {
+        (self.min..=self.max).contains(&value) && (self.min == self.max || value.checked_rem(self.step) == Some(0))
+    }
+}
+
+/// A field's value, range, or each of a list of both; empty when it has none.
+fn spans(s: &gst::StructureRef, name: &str) -> Vec<Span> {
+    let Ok(value) = s.value(name) else {
+        return Vec::new();
+    };
+    match value.get::<gst::List>() {
+        Ok(list) => list.iter().filter_map(span).collect(),
+        Err(_) => span(value).into_iter().collect(),
+    }
+}
+
+fn span(value: &gst::glib::SendValue) -> Option<Span> {
+    if let Ok(value) = value.get::<i32>() {
+        return Some(Span {
+            min: value,
+            max: value,
+            step: 1,
+        });
+    }
+    let range = value.get::<gst::IntRange<i32>>().ok()?;
+    Some(Span {
+        min: range.min(),
+        max: range.max(),
+        step: range.step(),
+    })
 }
 
 fn frame_rates(value: &gst::glib::SendValue) -> Vec<(i32, i32)> {
@@ -381,11 +479,21 @@ pub fn resolve(choice: &ModeChoice, modes: &[Mode], signal: Option<Signal>) -> O
             let s = signal?;
             find(modes, s.width, s.height, fraction(s.fps))
         }
-        ModeChoice::AutoMaxResolution => max_resolution(modes),
-        ModeChoice::AutoMaxFps => max_fps(modes),
+        ModeChoice::AutoMaxResolution => max_resolution(&for_automatic(modes)),
+        ModeChoice::AutoMaxFps => max_fps(&for_automatic(modes)),
         ModeChoice::Manual { width, height, fps } => find(modes, *width, *height, fraction(*fps)),
     };
     found.cloned()
+}
+
+/// The modes the automatic ones choose from: without the manual only, unless there is no other.
+pub fn for_automatic(modes: &[Mode]) -> Vec<&Mode> {
+    let usable: Vec<&Mode> = modes.iter().filter(|m| !m.manual_only).collect();
+    if usable.is_empty() {
+        modes.iter().collect()
+    } else {
+        usable
+    }
 }
 
 fn find(modes: &[Mode], width: u32, height: u32, fps: f64) -> Option<&Mode> {
@@ -394,7 +502,7 @@ fn find(modes: &[Mode], width: u32, height: u32, fps: f64) -> Option<&Mode> {
 
 /// Largest resolution at 58–62 fps, at its highest such rate; none there → the largest
 /// resolution at the device's highest rate (C920: 1080p30, not 2304 × 1536 at 2 fps).
-fn max_resolution(modes: &[Mode]) -> Option<&Mode> {
+fn max_resolution<'a>(modes: &[&'a Mode]) -> Option<&'a Mode> {
     let near_60 = |m: &&Mode| (58.0..=62.0).contains(&m.fps_f64());
     fn largest(pool: Vec<&Mode>) -> Option<&Mode> {
         pool.into_iter().max_by(|a, b| {
@@ -404,29 +512,35 @@ fn max_resolution(modes: &[Mode]) -> Option<&Mode> {
                 .then(a.fps_f64().total_cmp(&b.fps_f64()))
         })
     }
-    let pool: Vec<&Mode> = modes.iter().filter(near_60).collect();
+    let pool: Vec<&Mode> = modes.iter().copied().filter(near_60).collect();
     if !pool.is_empty() {
         return largest(pool);
     }
-    let top = modes.iter().map(Mode::fps_f64).fold(0.0, f64::max);
-    largest(modes.iter().filter(|m| (m.fps_f64() - top).abs() < SAME_RATE).collect())
+    let top = modes.iter().map(|m| m.fps_f64()).fold(0.0, f64::max);
+    largest(
+        modes
+            .iter()
+            .copied()
+            .filter(|m| (m.fps_f64() - top).abs() < SAME_RATE)
+            .collect(),
+    )
 }
 
 /// Highest rate at 1080p; else at the largest resolution below 1080p; else at the smallest
 /// above.
-fn max_fps(modes: &[Mode]) -> Option<&Mode> {
+fn max_fps<'a>(modes: &[&'a Mode]) -> Option<&'a Mode> {
     fn fastest(pool: Vec<&Mode>) -> Option<&Mode> {
         pool.into_iter()
             .max_by(|a, b| a.fps_f64().total_cmp(&b.fps_f64()).then(a.area().cmp(&b.area())))
     }
-    let at_1080: Vec<&Mode> = modes.iter().filter(|m| m.height == 1080).collect();
+    let at_1080: Vec<&Mode> = modes.iter().copied().filter(|m| m.height == 1080).collect();
     if !at_1080.is_empty() {
         return fastest(at_1080);
     }
     let size = |m: &Mode| (m.area(), m.width);
-    let below = modes.iter().filter(|m| m.height < 1080).map(size).max();
-    let chosen = below.or_else(|| modes.iter().filter(|m| m.height > 1080).map(size).min())?;
-    fastest(modes.iter().filter(|m| size(m) == chosen).collect())
+    let below = modes.iter().copied().filter(|m| m.height < 1080).map(size).max();
+    let chosen = below.or_else(|| modes.iter().copied().filter(|m| m.height > 1080).map(size).min())?;
+    fastest(modes.iter().copied().filter(|m| size(m) == chosen).collect())
 }
 
 /// The automatic entries to list, in the order Auto source (only with a signal), Auto max
@@ -473,6 +587,7 @@ mod tests {
             height,
             fps: (fps, 1),
             format,
+            manual_only: false,
         }
     }
 
@@ -550,6 +665,7 @@ mod tests {
                     height: 1080,
                     fps: (60000, 1001),
                     format: Format::Yuy2,
+                    manual_only: false,
                 },
                 mode(1920, 1080, 60, Format::Nv12),
             ],
@@ -619,6 +735,119 @@ mod tests {
         );
     }
 
+    /// The sizes listed for caps, largest first.
+    fn listed(text: &str) -> Vec<String> {
+        modes_from_caps(&caps(text), false).iter().map(Mode::text).collect()
+    }
+
+    #[test]
+    fn a_size_range_offers_the_common_sizes_inside_and_the_largest() {
+        // 1080 is not a multiple of 16, nor is 600; 1920 × 1200 and the sizes above are too large.
+        assert_eq!(
+            listed(
+                "video/x-raw, format=YUY2, width=(int)[ 640, 1920, 16 ], height=(int)[ 480, 1088, 16 ], framerate=60/1"
+            ),
+            [
+                "1920x1088@60",
+                "1280x1024@60",
+                "1280x960@60",
+                "1280x720@60",
+                "1024x768@60",
+                "720x576@60",
+                "720x480@60",
+                "640x480@60"
+            ]
+        );
+        // The largest is a common size: listed once.
+        assert_eq!(
+            listed("video/x-raw, format=YUY2, width=(int)[ 1280, 1920 ], height=(int)[ 720, 1080 ], framerate=60/1"),
+            ["1920x1080@60", "1280x1024@60", "1280x960@60", "1280x720@60"]
+        );
+        // One side fixed, and a range of rates with it.
+        assert_eq!(
+            listed("image/jpeg, width=1920, height=(int)[ 1000, 1100 ], framerate=[ 30/1, 60/1 ]"),
+            [
+                "1920x1100@60",
+                "1920x1100@50",
+                "1920x1100@30",
+                "1920x1080@60",
+                "1920x1080@50",
+                "1920x1080@30"
+            ]
+        );
+    }
+
+    /// As `vivid` with an HDMI input reports it, with a computer's size in place of 1280 × 720.
+    #[test]
+    fn a_size_named_beside_a_range_is_offered_too() {
+        assert_eq!(
+            listed(
+                "video/x-raw, format=YUY2, width=(int){ 1400, [ 16, 1920 ] }, height=(int){ 1050, [ 16, 1080 ] }, framerate=60/1"
+            ),
+            [
+                "1920x1080@60",
+                "1400x1050@60",
+                "1280x1024@60",
+                "1280x960@60",
+                "1280x720@60",
+                "1024x768@60",
+                "800x600@60",
+                "720x576@60",
+                "720x480@60",
+                "640x480@60"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_automatic_modes_skip_a_ranges_largest_above_the_limit() {
+        let auto = |text: &str| -> Vec<String> {
+            let modes = modes_from_caps(&caps(text), false);
+            [ModeChoice::AutoMaxResolution, ModeChoice::AutoMaxFps]
+                .iter()
+                .map(|choice| resolve(choice, &modes, None).unwrap().text())
+                .collect()
+        };
+        // As `vivid`: listed, and opened by hand, but not by itself.
+        let vivid = "video/x-raw, format=NV12, width=(int){ 1280, [ 16, 16384 ] }, height=(int){ 720, [ 16, 8640 ] }, framerate=30/1";
+        assert_eq!(auto(vivid), ["4096x2160@30", "2560x1080@30"]);
+        assert_eq!(listed(vivid)[0], "16384x8640@30");
+        let by_hand = ModeChoice::parse("16384x8640@30").unwrap();
+        assert!(resolve(&by_hand, &modes_from_caps(&caps(vivid), false), None).is_some());
+        // Too wide at 1080 lines.
+        assert_eq!(
+            auto("video/x-raw, format=NV12, width=(int)[ 16, 16384 ], height=1080, framerate=30/1"),
+            ["2560x1080@30", "2560x1080@30"]
+        );
+        // A size the device names has no limit, in a list or beside a range that ends on it.
+        for (named, max_fps) in [
+            (
+                "video/x-raw, format=NV12, width=7680, height=4320, framerate=30/1; \
+             video/x-raw, format=NV12, width=1920, height=1080, framerate=30/1",
+                "1920x1080@30",
+            ),
+            (
+                "video/x-raw, format=NV12, width=(int){ 7680, [ 16, 7680 ] }, height=(int){ 4320, [ 16, 4320 ] }, framerate=30/1",
+                "2560x1080@30",
+            ),
+        ] {
+            assert_eq!(auto(named), ["7680x4320@30", max_fps]);
+        }
+        // Nothing else to open.
+        assert_eq!(
+            auto("video/x-raw, format=NV12, width=(int)[ 8000, 8192 ], height=(int)[ 4400, 4608 ], framerate=30/1"),
+            ["8192x4608@30", "8192x4608@30"]
+        );
+    }
+
+    #[test]
+    fn a_size_range_with_no_common_size_offers_its_largest() {
+        assert_eq!(
+            listed("video/x-raw, format=NV12, width=(int)[ 16, 320, 16 ], height=(int)[ 16, 240, 16 ], framerate=30/1"),
+            ["320x240@30"]
+        );
+    }
+
     #[test]
     fn nv12_full_range_declared() {
         let full = caps("video/x-raw, format=NV12, width=640, height=480, framerate=30/1, colorimetry=1:4:0:1");
@@ -639,6 +868,7 @@ mod tests {
             height: 1080,
             fps: (60000, 1001),
             format: Format::Nv12,
+            manual_only: false,
         };
         assert_eq!(ntsc.text(), "1920x1080@59.94");
         let quarter = Mode {
@@ -677,6 +907,7 @@ mod tests {
             height: 1080,
             fps: (60000, 1001),
             format: Format::Nv12,
+            manual_only: false,
         };
         assert_eq!(ModeChoice::manual(&ntsc).to_string(), "1920x1080@59.94");
     }
@@ -688,6 +919,7 @@ mod tests {
             height: 1080,
             fps: (60000, 1001),
             format: Format::Nv12,
+            manual_only: false,
         }];
         let choice = ModeChoice::parse("1920x1080@60").unwrap();
         assert_eq!(resolve(&choice, &modes, None), Some(modes[0].clone()));

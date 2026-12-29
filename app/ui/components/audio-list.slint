@@ -42,6 +42,12 @@ export global AudioRow {
     out property <length> lead-gap: 6px;
     // A source row's height: the same for every row, so a dragged row's place is its index.
     out property <length> source-height: 62px;
+    // Set by Rust (`platform::IS_WINDOWS`): what sound needs differs.
+    in property <bool> windows: true;
+    // Why System and apps are unavailable (compatibility FR-025, FR-026, FR-030).
+    out property <string> app-sound-needs: root.windows
+        ? @tr("Windows 10 version 2004 or later required")
+        : @tr("PipeWire required");
 }
 
 // The Track column's cell (FR-016): a grip's room (the grip itself in the source rows), then the
@@ -189,6 +195,9 @@ component SystemRow inherits Row {
     in property <int> volume;
     in property <string> excluded;
     in property <bool> locked;
+    // False: unavailable on this system: the reason takes the room of the apps button and the
+    // volume; its switch stays as saved, disabled.
+    in property <bool> available: true;
     callback toggled(bool);
     callback volume-changed(int);
     callback choose-apps();
@@ -218,6 +227,7 @@ component SystemRow inherits Row {
                 height: AudioRow.icon;
                 source: @image-url("../assets/icons/squares.svg");
                 colorize: Theme.c.text-muted;
+                opacity: root.available ? 1 : 0.45;
                 accessible-role: none;
             }
         }
@@ -231,9 +241,17 @@ component SystemRow inherits Row {
                 text: @tr("System");
                 color: Theme.c.text;
                 font-size: Rows.text;
+                opacity: root.available ? 1 : 0.45;
             }
 
-            if !root.on || root.excluded != "": Text {
+            if !root.available: Text {
+                text: AudioRow.app-sound-needs;
+                color: Theme.c.text-muted;
+                font-size: Theme.text-m;
+                wrap: word-wrap;
+            }
+
+            if root.available && (!root.on || root.excluded != ""): Text {
                 text: root.on ? @tr("Except {}", root.excluded) : @tr("Off");
                 color: Theme.c.text-muted;
                 font-size: Theme.text-m;
@@ -241,7 +259,7 @@ component SystemRow inherits Row {
             }
         }
 
-        VerticalLayout {
+        if root.available: VerticalLayout {
             alignment: center;
 
             IconButton {
@@ -254,7 +272,7 @@ component SystemRow inherits Row {
             }
         }
 
-        VolumeControl {
+        if root.available: VolumeControl {
             slider: root.slider;
             value: root.volume;
             enabled: root.on;
@@ -272,7 +290,7 @@ component SystemRow inherits Row {
                 Toggle {
                     held: true;
                     checked: root.on;
-                    enabled: !root.locked;
+                    enabled: !root.locked && root.available;
                     label: @tr("System");
                     toggled(on) => { root.toggled(on); }
                 }
@@ -438,6 +456,9 @@ component SourceRow inherits Row {
     in property <bool> tracks: true;
     in property <bool> locked;
     in property <bool> lifted;
+    // False: an app on a system that cannot capture apps: the reason takes the volume's room; it
+    // can still be moved and removed.
+    in property <bool> available: true;
     // Set to move the keyboard focus to the grip (after an Alt+arrow move).
     in property <bool> grip-focus;
     callback volume-changed(int);
@@ -489,6 +510,7 @@ component SourceRow inherits Row {
                 input: !root.source.app;
                 icon: root.source.icon;
                 letter: root.source.letter;
+                opacity: root.available ? 1 : 0.45;
             }
         }
 
@@ -502,16 +524,19 @@ component SourceRow inherits Row {
                 color: Theme.c.text;
                 font-size: Rows.text;
                 overflow: elide;
+                opacity: root.available ? 1 : 0.45;
             }
 
             Text {
-                text: root.source.app ? @tr("App") : @tr("Input");
+                text: !root.available ? AudioRow.app-sound-needs : root.source.app ? @tr("App") : @tr("Input");
                 color: Theme.c.text-muted;
                 font-size: Theme.text-m;
+                wrap: root.available ? no-wrap : word-wrap;
+                overflow: elide;
             }
         }
 
-        VolumeControl {
+        if root.available: VolumeControl {
             slider: root.slider;
             value: root.source.volume;
             name: root.source.name;
@@ -548,6 +573,7 @@ component SourceList inherits Rectangle {
     in property <[RecordAudioSource]> sources;
     in property <bool> tracks: true;
     in property <bool> locked;
+    in property <bool> app-sound: true;
     callback volume-changed(int, int);
     callback removed(int);
     callback moved(int, int);
@@ -579,6 +605,7 @@ component SourceList inherits Rectangle {
         tracks: root.tracks;
         locked: root.locked;
         lifted: index == root.from;
+        available: root.app-sound || !source.app;
         // A lifted row leaves its hairline behind (none while it moves).
         last: index == root.from || (index == root.count - 1 && root.from < 0);
         grip-focus: index == root.focus-row;
@@ -734,6 +761,7 @@ component AddRow inherits HorizontalLayout {
     in property <bool> locked;
     in property <bool> full;
     in property <bool> no-inputs;
+    in property <bool> app-sound: true;
     callback add-device();
     callback add-app();
 
@@ -749,7 +777,10 @@ component AddRow inherits HorizontalLayout {
             text: @tr("Add device");
             enabled: !root.locked && !root.full && !root.no-inputs;
             tip-wanted: !root.locked && (root.full || root.no-inputs);
-            tip-text: root.full ? @tr("Up to 8 sources") : @tr("No inputs");
+            // Linux without sound has no inputs for the same reason as no apps.
+            tip-text: root.full ? @tr("Up to 8 sources")
+                : !AudioRow.windows && !root.app-sound ? AudioRow.app-sound-needs
+                : @tr("No inputs");
             clicked => { root.add-device(); }
         }
     }
@@ -759,9 +790,9 @@ component AddRow inherits HorizontalLayout {
 
         AddButton {
             text: @tr("Add app");
-            enabled: !root.locked && !root.full;
-            tip-wanted: !root.locked && root.full;
-            tip-text: @tr("Up to 8 sources");
+            enabled: !root.locked && !root.full && root.app-sound;
+            tip-wanted: !root.locked && (root.full || !root.app-sound);
+            tip-text: root.app-sound ? @tr("Up to 8 sources") : AudioRow.app-sound-needs;
             clicked => { root.add-app(); }
         }
     }
@@ -787,6 +818,8 @@ export component AudioList inherits VerticalLayout {
     in property <[RecordAudioSource]> sources;
     in property <bool> sources-full;
     in property <bool> no-inputs;
+    // False: System and apps are unavailable on this system (compatibility FR-025).
+    in property <bool> app-sound: true;
     callback system-toggled(bool);
     callback system-volume-changed(int);
     callback choose-apps();
@@ -814,6 +847,7 @@ export component AudioList inherits VerticalLayout {
         volume: root.system-volume;
         excluded: root.excluded;
         locked: root.locked;
+        available: root.app-sound;
         toggled(on) => { root.system-toggled(on); }
         volume-changed(value) => { root.system-volume-changed(value); }
         choose-apps => { root.choose-apps(); }
@@ -824,6 +858,7 @@ export component AudioList inherits VerticalLayout {
         sources: root.sources;
         tracks: root.tracks;
         locked: root.locked;
+        app-sound: root.app-sound;
         volume-changed(index, value) => { root.source-volume-changed(index, value); }
         removed(index) => { root.source-removed(index); }
         moved(from, to) => { root.source-moved(from, to); }
@@ -833,6 +868,7 @@ export component AudioList inherits VerticalLayout {
         locked: root.locked;
         full: root.sources-full;
         no-inputs: root.no-inputs;
+        app-sound: root.app-sound;
         add-device => { root.add-device(); }
         add-app => { root.add-app(); }
     }

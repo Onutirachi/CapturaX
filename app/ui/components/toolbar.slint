@@ -43,10 +43,14 @@ export component Toolbar inherits Raised {
     // Color range chosen: 0 Auto, 1 Full, 2 Limited; with Auto, `range-full` says which range is
     // in use, shown in the button as "Auto (Full)" or "Auto (Limited)" (data-model.md), only with
     // `range-known` (video shows); else "Auto" alone (preview extras FR-010b).
-    in-out property <int> color-range;
+    in property <int> color-range;
     in property <bool> range-full;
     in property <bool> range-known;
     callback color-range-changed(int);
+    // Color standard chosen, the second group of the Color range menu: 0 Auto, 1 BT.601, 2 BT.709
+    // (compatibility FR-013).
+    in property <int> color-standard;
+    callback color-standard-changed(int);
     // The Audio menu (app/src/ui.rs builds it from app/src/audio.rs): the Input group while a
     // device is open, then the Output group, the choices in use checked; `audio-current` is the
     // input's row (or the output's), where the keyboard starts. The value is the input choice;
@@ -126,10 +130,36 @@ export component Toolbar inherits Raised {
             enabled: root.device-open && !root.viewing;
             locked-tip: !root.locked ? "" : root.locked-by-live ? @tr("In use by the live") : @tr("In use by the recording");
             focusable: root.focusable;
-            items: [{ text: @tr("Auto") }, { text: @tr("Full") }, { text: @tr("Limited") }];
-            current <=> root.color-range;
+            grouped: true;
+            // The icon look's menu starts with the select's title: the first group needs no header.
+            property <int> first: self.icon-only ? 0 : 1;
+            items: self.icon-only ? [
+                { text: @tr("Auto") },
+                { text: @tr("Full") },
+                { text: @tr("Limited") },
+                { text: @tr("Color standard"), kind: "header" },
+                { text: @tr("Auto"), checked: root.color-standard == 0 },
+                { text: @tr("BT.601"), checked: root.color-standard == 1 },
+                { text: @tr("BT.709"), checked: root.color-standard == 2 },
+            ] : [
+                { text: self.title, kind: "header" },
+                { text: @tr("Auto") },
+                { text: @tr("Full") },
+                { text: @tr("Limited") },
+                { text: @tr("Color standard"), kind: "header" },
+                { text: @tr("Auto"), checked: root.color-standard == 0 },
+                { text: @tr("BT.601"), checked: root.color-standard == 1 },
+                { text: @tr("BT.709"), checked: root.color-standard == 2 },
+            ];
+            current: root.color-range + self.first;
             shown: root.color-range != 0 || !root.range-known ? "" : root.range-full ? @tr("Auto (Full)") : @tr("Auto (Limited)");
-            selected(index) => { root.color-range-changed(index); }
+            selected(index) => {
+                if (index - self.first < 3) {
+                    root.color-range-changed(index - self.first);
+                } else {
+                    root.color-standard-changed(index - self.first - 4);
+                }
+            }
         }
 
         audio-select := Select {

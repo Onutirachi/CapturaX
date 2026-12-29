@@ -53,12 +53,16 @@ struct FakeRouter {
 
 impl FakeRouter {
     fn new(description: &'static str, replies: &[Reply]) -> Self {
-        let listener = TcpListener::bind((LOCAL, 0)).unwrap();
+        Self::at(LOCAL, description, replies)
+    }
+
+    /// At another loopback address: a second router.
+    fn at(ip: Ipv4Addr, description: &'static str, replies: &[Reply]) -> Self {
+        let listener = TcpListener::bind((ip, 0)).unwrap();
         let http = listener.local_addr().unwrap();
-        let ssdp = answer_searches(&[&format!("http://{http}/rootDesc.xml")]);
+        let ssdp = answer_searches(&[&description_at(http)]);
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let (log, replies) = (requests.clone(), replies.to_vec());
-        let mut replies = replies.into_iter();
+        let (log, mut replies) = (requests.clone(), replies.to_vec());
         // The thread ends with the tests' process.
         thread::spawn(move || {
             for stream in listener.incoming() {
@@ -68,12 +72,17 @@ impl FakeRouter {
                     assert_eq!(request.path, "/rootDesc.xml");
                     chunked(description)
                 } else {
-                    let name = request.action.split_once('#').unwrap().1.to_owned();
+                    let asked = request.action.clone();
+                    let name = asked.split_once('#').unwrap().1;
                     log.lock().unwrap().push(request);
+                    // In order; one that names its service (`service#action`) waits for that one, since
+                    // services are asked side by side.
                     let (_, status, body) = replies
-                        .next()
-                        .filter(|(action, ..)| *action == name)
-                        .unwrap_or_else(|| panic!("{name} was not expected"));
+                        .iter()
+                        .position(|(action, ..)| !action.contains('#') || asked.ends_with(action))
+                        .map(|at| replies.remove(at))
+                        .filter(|(action, ..)| action.contains('#') || *action == name)
+                        .unwrap_or_else(|| panic!("{asked} was not expected"));
                     sized(status, body)
                 };
                 stream.write_all(answer.as_bytes()).unwrap();
@@ -83,7 +92,8 @@ impl FakeRouter {
     }
 
     fn discover(&self) -> Router {
-        upnp::discover_at(self.ssdp, LOCAL, WAIT).unwrap()
+        // As the default gateway: found at once.
+        upnp::discover_at(self.ssdp, LOCAL, Some(LOCAL), WAIT).unwrap()
     }
 
     /// The actions asked so far, as `service#action`.
@@ -94,6 +104,10 @@ impl FakeRouter {
     fn request(&self, index: usize) -> Request {
         self.requests.lock().unwrap()[index].clone()
     }
+}
+
+fn description_at(http: SocketAddr) -> String {
+    format!("http://{http}/rootDesc.xml")
 }
 
 /// An HTTP answer in two chunks, as some routers send their description.
@@ -215,7 +229,7 @@ fn a_mapping_is_made_renewed_and_removed() {
     );
     let router = fake.discover();
     assert_eq!(router.add_mapping(PORT, PC), Ok(MAPPED));
-    assert_eq!(router.mapping(PORT), Ok(Some(PC)));
+    assert_eq!(router.mapping(PORT), Ok(Some(SocketAddrV4::new(PC, 40000))));
     assert_eq!(router.renew(&MAPPED), Ok(()));
     assert_eq!(router.remove(&MAPPED), Ok(()));
     let asked = [
@@ -237,16 +251,30 @@ fn a_mapping_is_made_renewed_and_removed() {
 
 #[test]
 fn a_router_without_leases_maps_until_removed() {
-    let fake = FakeRouter::new(
-        IGD1,
-        &[
-            ("AddPortMapping", 500, data!("fault-725-mikrotik-tcpdump.http")),
-            ("AddPortMapping", 200, data!("soap-AddPortMapping-mikrotik.xml")),
-        ],
-    );
-    assert_eq!(fake.discover().add_mapping(PORT, PC), Ok(MAPPED));
+    for refusal in [
+        data!("fault-725-mikrotik-tcpdump.http"),
+        data!("fault-402-tplink-er605.xml"),
+        data!("fault-402-arris.xml"),
+    ] {
+        let fake = FakeRouter::new(
+            IGD1,
+            &[
+                ("AddPortMapping", 500, refusal),
+                ("AddPortMapping", 200, data!("soap-AddPortMapping-mikrotik.xml")),
+            ],
+        );
+        assert_eq!(fake.discover().add_mapping(PORT, PC), Ok(MAPPED), "{refusal}");
+        assert_eq!(fake.actions().len(), 2);
+        assert!(fake.request(1).body.contains("<NewLeaseDuration>0</NewLeaseDuration>"));
+    }
+}
+
+#[test]
+fn a_mapping_refused_without_a_lease_too_is_asked_twice_only() {
+    let refusal = ("AddPortMapping", 500, data!("fault-402-arris.xml"));
+    let fake = FakeRouter::new(IGD1, &[refusal, refusal]);
+    assert_eq!(fake.discover().add_mapping(PORT, PC), Err(UpnpError::Refused(402)));
     assert_eq!(fake.actions().len(), 2);
-    assert!(fake.request(1).body.contains("<NewLeaseDuration>0</NewLeaseDuration>"));
 }
 
 #[test]
@@ -270,7 +298,7 @@ fn refusals_give_their_error() {
 }
 
 #[test]
-fn an_opening_the_router_does_not_have_counts_as_removed() {
+fn a_pinhole_the_router_does_not_have_counts_as_removed_and_a_port_is_told() {
     // miniupnpd's codes for a missing mapping and a missing pinhole.
     const NO_MAPPING: &str = "<s:Fault><detail><UPnPError><errorCode>714</errorCode></UPnPError></detail></s:Fault>";
     const NO_PINHOLE: &str = "<s:Fault><detail><UPnPError><errorCode>704</errorCode></UPnPError></detail></s:Fault>";
@@ -285,7 +313,8 @@ fn an_opening_the_router_does_not_have_counts_as_removed() {
     );
     let router = fake.discover();
     assert_eq!(router.mapping(PORT), Ok(None));
-    assert_eq!(router.remove(&MAPPED), Ok(()));
+    // miniupnpd in secure mode says so too of a port mapped to another address: the caller judges.
+    assert_eq!(router.remove(&MAPPED), Err(UpnpError::Refused(upnp::NO_SUCH_ENTRY)));
     assert_eq!(router.remove(&PINHOLE), Ok(()));
     // A renewal must tell: viewers do not get in any more.
     assert_eq!(router.renew(&PINHOLE), Err(UpnpError::Refused(704)));
@@ -339,10 +368,10 @@ fn no_router_gives_no_answer_in_time() {
     let wait = Duration::from_millis(300);
     let (silent, address) = udp();
     let start = Instant::now();
-    assert_eq!(upnp::discover_at(address, LOCAL, wait), Err(UpnpError::NoAnswer));
+    assert_eq!(upnp::discover_at(address, LOCAL, None, wait), Err(UpnpError::NoAnswer));
     // No one at the address at all.
     drop(silent);
-    assert_eq!(upnp::discover_at(address, LOCAL, wait), Err(UpnpError::NoAnswer));
+    assert_eq!(upnp::discover_at(address, LOCAL, None, wait), Err(UpnpError::NoAnswer));
     let took = start.elapsed();
     assert!(took >= wait * 2 && took < Duration::from_secs(2), "{took:?}");
 }
@@ -358,12 +387,140 @@ fn another_device_does_not_hide_the_router() {
         &format!("http://{}/rootDesc.xml", fake.http),
     ]);
     // Windows tries a closed port for about 2 s.
-    let router = upnp::discover_at(ssdp, LOCAL, Duration::from_secs(6));
+    let start = Instant::now();
+    let router = upnp::discover_at(ssdp, LOCAL, Some(LOCAL), Duration::from_secs(6));
     assert_eq!(router, Ok(fake.discover()));
+    // The others are not waited for.
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+}
+
+const OTHER: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+const CONNECTED: Reply = ("GetStatusInfo", 200, data!("soap-GetStatusInfo-miniupnpd-src.xml"));
+const DISCONNECTED: Reply = (
+    "GetStatusInfo",
+    200,
+    "<NewConnectionStatus>Disconnected</NewConnectionStatus>",
+);
+const PUBLIC: Reply = (
+    "GetExternalIPAddress",
+    200,
+    data!("soap-GetExternalIPAddress-miniupnpd-src.xml"),
+);
+const PRIVATE: Reply = (
+    "GetExternalIPAddress",
+    200,
+    "<NewExternalIPAddress>192.168.0.2</NewExternalIPAddress>",
+);
+
+/// The router chosen when `first` and then `second` answer.
+fn choose(first: &FakeRouter, second: &FakeRouter, gateway: Option<Ipv4Addr>) -> Router {
+    let ssdp = answer_searches(&[&description_at(first.http), &description_at(second.http)]);
+    upnp::discover_at(ssdp, LOCAL, gateway, Duration::from_millis(600)).unwrap()
+}
+
+fn is_at(router: &Router, fake: &FakeRouter) -> bool {
+    let service = router.service(&MAPPED).unwrap();
+    service.control_url == format!("http://{}/ctl/IPConn", fake.http)
 }
 
 #[test]
-fn a_router_that_stops_answering_is_given_up_after_two_seconds() {
+fn the_default_gateway_wins_and_nothing_more_is_asked() {
+    let wrong = FakeRouter::new(IGD1, &[]);
+    let gateway = FakeRouter::at(OTHER, IGD1, &[]);
+    let start = Instant::now();
+    assert!(is_at(&choose(&wrong, &gateway, Some(OTHER)), &gateway));
+    assert!(start.elapsed() < Duration::from_millis(600), "{:?}", start.elapsed());
+    assert!(wrong.actions().is_empty() && gateway.actions().is_empty());
+}
+
+#[test]
+fn without_the_gateway_the_best_connected_router_wins() {
+    let cases: [(&[Reply], &[Reply]); 3] = [
+        (&[CONNECTED, PRIVATE], &[CONNECTED, PUBLIC]),
+        (&[DISCONNECTED], &[CONNECTED, PRIVATE]),
+        (&[("GetStatusInfo", 500, data!("fault-501.xml"))], &[CONNECTED, PUBLIC]),
+    ];
+    for (wrong, right) in cases {
+        let (wrong, right) = (FakeRouter::new(IGD1, wrong), FakeRouter::at(OTHER, IGD1, right));
+        // The gateway did not answer.
+        let silent = Some(Ipv4Addr::new(127, 0, 0, 3));
+        assert!(is_at(&choose(&wrong, &right, silent), &right));
+    }
+}
+
+#[test]
+fn a_router_that_is_not_the_gateway_is_used_when_alone() {
+    let fake = FakeRouter::new(IGD1, &[]);
+    let found = upnp::discover_at(fake.ssdp, LOCAL, Some(OTHER), Duration::from_millis(600)).unwrap();
+    assert!(is_at(&found, &fake));
+    // Nothing to choose from.
+    assert!(fake.actions().is_empty());
+}
+
+#[test]
+fn a_description_that_comes_after_the_search_s_time_still_counts() {
+    // The NETGEAR RS700 answers after more than a second (Tailscale's `getUPnPRootDevice`).
+    let listener = TcpListener::bind((LOCAL, 0)).unwrap();
+    let ssdp = answer_searches(&[&description_at(listener.local_addr().unwrap())]);
+    thread::spawn(move || {
+        let mut stream = listener.accept().unwrap().0;
+        read_request(&mut stream);
+        thread::sleep(Duration::from_millis(1300));
+        stream.write_all(chunked(IGD1).as_bytes()).unwrap();
+    });
+    assert!(upnp::discover_at(ssdp, LOCAL, Some(LOCAL), Duration::from_millis(400)).is_ok());
+}
+
+#[test]
+fn the_connected_service_of_one_router_is_used() {
+    // The ARRIS lists WANIPConnection and WANPPPConnection; its PPP one is the one connected.
+    let arris = data!("desc-arris-nvg578lx.xml");
+    let relative: &'static str = Box::leak(
+        arris
+            .replace("<URLBase>", "<X>")
+            .replace("</URLBase>", "</X>")
+            .into_boxed_str(),
+    );
+    let replies = [
+        ("WANIPConnection:1#GetStatusInfo", 200, DISCONNECTED.2),
+        ("WANPPPConnection:1#GetStatusInfo", 200, CONNECTED.2),
+        ("WANPPPConnection:1#GetExternalIPAddress", 200, PUBLIC.2),
+    ];
+    let fake = FakeRouter::new(relative, &replies);
+    let router = upnp::discover_at(fake.ssdp, LOCAL, Some(LOCAL), WAIT).unwrap();
+    assert!(router.service(&MAPPED).unwrap().kind.contains("WANPPPConnection"));
+}
+
+#[test]
+fn the_search_goes_out_twice() {
+    let (socket, address) = udp();
+    let search = thread::spawn(move || upnp::discover_at(address, LOCAL, None, Duration::from_millis(600)));
+    let mut datagram = [0; 2048];
+    let mut times = Vec::new();
+    socket.set_read_timeout(Some(WAIT)).unwrap();
+    for _ in 0..4 {
+        socket.recv_from(&mut datagram).unwrap();
+        times.push(Instant::now());
+    }
+    let apart = times[2] - times[1];
+    assert!(apart >= Duration::from_millis(200), "{apart:?}");
+    assert_eq!(search.join().unwrap(), Err(UpnpError::NoAnswer));
+    socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    assert!(socket.recv_from(&mut datagram).is_err(), "a third search");
+}
+
+#[test]
+fn the_firewall_s_state_is_asked() {
+    let off = data!("soap-GetFirewallStatus-miniupnpd-src.xml");
+    let fake = FakeRouter::new(IGD2, &[("GetFirewallStatus", 200, off)]);
+    assert_eq!(fake.discover().firewall_enabled(), Ok(false));
+    assert_eq!(fake.actions(), [format!("{FIREWALL}#GetFirewallStatus")]);
+    let without = FakeRouter::new(IGD1, &[]);
+    assert_eq!(without.discover().firewall_enabled(), Err(UpnpError::Unsupported));
+}
+
+#[test]
+fn a_router_that_stops_answering_is_given_up_after_three_seconds() {
     // Connections wait in the backlog; no one reads them.
     let listener = TcpListener::bind((LOCAL, 0)).unwrap();
     let url = format!("http://{}/ctl", listener.local_addr().unwrap());
@@ -371,7 +528,7 @@ fn a_router_that_stops_answering_is_given_up_after_two_seconds() {
     let address = upnp::router_at(IP1, &url).unwrap().external_ipv4();
     assert_eq!(address, Err(UpnpError::NoAnswer));
     let took = start.elapsed();
-    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert!(took < Duration::from_secs(4), "{took:?}");
 }
 
 #[test]

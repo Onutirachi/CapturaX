@@ -58,6 +58,7 @@ impl Viewed {
             height: self.height,
             fps: (i32::try_from(self.fps.max(1)).unwrap_or(i32::MAX), 1),
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         })
     }
 

@@ -2,7 +2,7 @@
 //! release are the logic's commands, the hold answered with what the hub has of the session; the
 //! held device taps into a pipeline just built, from the pipelines service.
 
-use capture::{Device, Mode, RangeChoice};
+use capture::{ColorChoice, Device, Mode};
 
 use super::logic::{Command, Event, Playing};
 use crate::core::Facts;
@@ -20,17 +20,22 @@ impl Io {
                 consumer,
                 device,
                 mode,
-                range,
-            } => return vec![hold(shared.sources, &device, &mode, range, consumer)],
+                color,
+            } => return vec![hold(shared.sources, &device, &mode, color, consumer)],
             Command::RetrySignal(device) => {
                 shared.sources.retry_signal(&device);
             }
             Command::Reopen(device) => return reopen(shared.sources, device).into_iter().collect(),
             Command::Release { consumer, id } => shared.sources.release(&id, hub_consumer(consumer)),
             Command::Tap { consumer, id } => {
-                let Some(video) = shared.pipelines.get(consumer).map(|running| running.recorder().video()) else {
+                let Some(running) = shared.pipelines.get(consumer) else {
                     return Vec::new();
                 };
+                // A change since the pipeline was asked for found none to reach.
+                if let Some(playing) = playing(shared.sources, &id) {
+                    running.recorder().set_input_color(Some(playing.matrix), playing.range);
+                }
+                let video = running.recorder().video();
                 let on_buffer: OnBuffer = std::sync::Arc::new(move |buffer, captured| video.push(buffer, captured));
                 if !tap(shared.sources, &id, consumer, on_buffer) {
                     log::warn!("{}: {id} not held; no video", consumer.name());
@@ -50,18 +55,18 @@ fn hub_consumer(consumer: Consumer) -> sources::Consumer {
     }
 }
 
-/// Holds `device` for `consumer` (opened in `mode` and `range` when the hub has no session for
+/// Holds `device` for `consumer` (opened in `mode` and `color` when the hub has no session for
 /// it). The answer has its session's video when it already plays, and whether that session is lost.
 pub fn hold<B: Backend>(
     hub: &mut Hub<B>,
     device: &Device,
     mode: &Mode,
-    range: RangeChoice,
+    color: ColorChoice,
     consumer: Consumer,
 ) -> Event {
     let holder = hub_consumer(consumer);
     if !hub.holds(&device.id, holder) {
-        hub.acquire(device, mode, range, holder);
+        hub.acquire(device, mode, color, holder);
     }
     Event::Held {
         consumer,

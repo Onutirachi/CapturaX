@@ -4,7 +4,8 @@
 // browser's own HLS on `/hls/live.m3u8`; `?hls` in the page's address forces it (quickstart
 // SC-004). Else the page says the browser cannot play the live. A read with no byte for 3 s, or
 // one that ends, is fetched again.
-import { PERIOD_MS, fresh, steer } from "./edge.js";
+import { freeBefore, takeJoined } from "./append.js";
+import { PERIOD_MS, dropped, fresh, isStall, reloaded, resumed, stalled, steer } from "./edge.js";
 /** No byte for this long restarts the read. */
 const STALL_MS = 3000;
 /** A failed fetch is tried again after this long. */
@@ -35,6 +36,8 @@ export class Player {
         this.running = false;
         this.hls = false;
         this.edge = fresh;
+        /** Where the load, or the last seek, put the playhead, in s. */
+        this.from = 0;
         this.url = null;
         this.video = video;
         this.key = key;
@@ -42,17 +45,43 @@ export class Player {
         this.events = events;
         video.addEventListener("playing", () => {
             if (this.running) {
+                this.edge = resumed(this.edge, performance.now());
                 this.events.playing();
             }
         });
         video.addEventListener("waiting", () => {
             if (this.running) {
+                const wait = {
+                    current: video.currentTime,
+                    from: this.from,
+                    seeking: video.seeking,
+                    paused: video.paused,
+                    hidden: document.hidden,
+                };
+                if (isStall(wait)) {
+                    this.edge = stalled(this.edge, performance.now());
+                }
                 this.events.stalled();
+            }
+        });
+        video.addEventListener("seeking", () => {
+            this.from = video.currentTime;
+        });
+        video.addEventListener("pause", () => {
+            this.edge = dropped(this.edge);
+        });
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                this.edge = dropped(this.edge);
             }
         });
         if (forceHls || mediaSourceClass() === null) {
             this.hls = true;
         }
+    }
+    /** The delay kept behind the live's edge now, in s; null with the browser's own HLS, which keeps its own. */
+    get target() {
+        return this.hls ? null : this.edge.target;
     }
     /** Starts playing (again): a new read, the last frame left on the video until it plays. */
     start() {
@@ -185,12 +214,15 @@ export class Player {
         }
         this.url = URL.createObjectURL(source);
         this.video.src = this.url;
-        this.edge = fresh;
+        this.edge = reloaded(this.edge);
+        this.from = 0;
         const queue = [];
         let buffer = null;
         let lastByte = performance.now();
         let started = false;
         let removing = null;
+        // What a full buffer refused, to append again once freed.
+        let refused = null;
         const pump = () => {
             if (buffer === null || buffer.updating || abort.signal.aborted) {
                 return;
@@ -206,15 +238,33 @@ export class Player {
                     // Nothing removable now; appends go on.
                 }
             }
-            const next = queue.shift();
-            if (next === undefined) {
+            const next = refused ?? takeJoined(queue);
+            if (next === null) {
                 return;
             }
             try {
                 buffer.appendBuffer(next);
+                refused = null;
             }
-            catch {
-                // A full buffer or a closed source: read again from the next key chunk.
+            catch (error) {
+                try {
+                    const cut = freeBefore({
+                        error,
+                        again: refused !== null,
+                        current: this.video.currentTime,
+                        start: buffer.buffered.length > 0 ? buffer.buffered.start(0) : null,
+                    });
+                    if (cut !== null) {
+                        refused = next;
+                        // Its `updateend` pumps again.
+                        buffer.remove(0, cut);
+                        return;
+                    }
+                }
+                catch {
+                    // The source is closed.
+                }
+                // Read again from the next key chunk.
                 this.retry(abort);
                 return;
             }

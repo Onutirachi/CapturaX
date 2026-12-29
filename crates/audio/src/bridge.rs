@@ -6,7 +6,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::resample::{ChannelMap, Format, interpolate};
+use crate::layout::Matrix;
+use crate::resample::{Format, Resampler};
 use crate::volume::Ramp;
 
 /// Spare audio held above what the output takes.
@@ -17,16 +18,14 @@ const CONTROL_MS: f64 = 500.0;
 const CORRECTION_SECONDS: f64 = 2.0;
 /// …never beyond ±1000 ppm.
 const MAX_CORRECTION: f64 = 0.001;
-/// Above this much spare audio (a stall, not drift), the oldest is dropped.
+/// Above this much audio over what a packet just arrived leaves (a stall, not drift), the oldest is dropped.
 const CUT_ABOVE_MS: f64 = 40.0;
-/// The most input audio the ring keeps while the output does not take it (not open yet).
+/// The most input audio the ring keeps while the output does not take it (not open yet); more when the
+/// two streams' packets are so long that they need it.
 const RING_MS: f64 = 200.0;
 /// Waiting levels kept for the median between two `take_stats` (one per output event; at
 /// 2.67 ms per event, a second is 375).
 const WAITS: usize = 4096;
-/// Frames the interpolation reads before the position and after it.
-const BEFORE: usize = 1;
-const AFTER: usize = 2;
 
 fn frames(format: Format, ms: f64) -> usize {
     (f64::from(format.rate) * ms / 1000.0).round() as usize
@@ -95,9 +94,10 @@ struct Reader {
 }
 
 impl Reader {
-    fn prime(&mut self) {
+    /// Starts reading at input frame `first`.
+    fn prime(&mut self, first: usize) {
         self.primed = true;
-        self.position = BEFORE as f64;
+        self.position = first as f64;
         self.lowest = f64::MAX;
         self.since = 0;
     }
@@ -109,12 +109,15 @@ impl Reader {
 pub struct Bridge {
     input: Format,
     output: Format,
-    map: ChannelMap,
+    matrix: Matrix,
+    resampler: Resampler,
     /// Input frames per output frame at the nominal rates.
     step: f64,
     /// In input frames.
     margin: usize,
     cut_above: usize,
+    /// The ring's least capacity, in samples.
+    capacity: usize,
     /// In output frames.
     control: usize,
     ring: Mutex<Ring>,
@@ -128,23 +131,18 @@ pub struct Bridge {
 impl Bridge {
     /// An empty, unprimed bridge; its gain starts at 0 and ramps to the first `set_gain`.
     pub fn new(input: Format, output: Format) -> Self {
-        let input = Format {
-            rate: input.rate.max(1),
-            channels: input.channels.max(1),
-        };
-        let output = Format {
-            rate: output.rate.max(1),
-            channels: output.channels.max(1),
-        };
+        let (input, output) = (input.or_least(), output.or_least());
         let channels = usize::from(input.channels);
         let capacity = frames(input, RING_MS) * channels;
+        let resampler = Resampler::new(input.rate, output.rate);
         Self {
             input,
             output,
-            map: ChannelMap::new(input.channels, output.channels),
+            matrix: Matrix::new(input, output),
             step: f64::from(input.rate) / f64::from(output.rate),
             margin: frames(input, MARGIN_MS),
             cut_above: frames(input, CUT_ABOVE_MS),
+            capacity,
             control: frames(output, CONTROL_MS),
             ring: Mutex::new(Ring {
                 samples: Vec::with_capacity(capacity),
@@ -153,7 +151,7 @@ impl Bridge {
             }),
             reader: Mutex::new(Reader {
                 ratio: 1.0,
-                position: BEFORE as f64,
+                position: resampler.before() as f64,
                 primed: false,
                 lowest: f64::MAX,
                 since: 0,
@@ -165,6 +163,7 @@ impl Bridge {
                 pulls: 0,
                 gap: 0,
             }),
+            resampler,
             gain: AtomicU32::new(0.0f32.to_bits()),
             input_period: AtomicU32::new(0),
         }
@@ -210,10 +209,11 @@ impl Bridge {
 
     /// Output thread: fills `out` with interleaved output frames. Silence (counted as a gap)
     /// until enough audio waits, after which it plays with the follower's rate, the
-    /// interpolation, the channel map and the gain ramp.
+    /// resampler, the channel matrix and the gain ramp.
     pub fn pull(&self, out: &mut [f32]) {
         let in_channels = usize::from(self.input.channels);
         let out_channels = usize::from(self.output.channels);
+        let (before, after) = (self.resampler.before(), self.resampler.after());
         let count = out.len() / out_channels;
         let out = &mut out[..count * out_channels];
         if count == 0 {
@@ -229,11 +229,14 @@ impl Bridge {
         let step = reader.ratio * self.step;
         let mut ring = lock(&self.ring);
         let mut level = ring.samples.len() / in_channels;
-        // Input frames the `count` output frames read, with the interpolation's neighbours.
-        let needed = (reader.position + count as f64 * step).floor() as usize + AFTER + 1;
+        // Input frames the `count` output frames read, with the resampler's neighbours.
+        let needed = (reader.position + count as f64 * step).floor() as usize + after + 1;
         // What waits on top of the margin when a packet has just arrived.
         let start = needed + period + self.margin;
-        if reader.primed && level > needed + self.cut_above {
+        // Room for that, a stall and the next packet, however long the packets are: PipeWire's can be forced
+        // to 8192 frames (compatibility research R13, AUD-1).
+        ring.capacity = self.capacity.max((start + self.cut_above + period) * in_channels);
+        if reader.primed && level > start + self.cut_above {
             // A stall left far more than the follower handles: drop the oldest instead of
             // playing it late.
             ring.drop_front((level - start) * in_channels, in_channels);
@@ -243,21 +246,22 @@ impl Bridge {
             // What piled up while the output opened would only be played late.
             ring.drop_front((level - start) * in_channels, in_channels);
             level = start;
-            reader.prime();
+            reader.prime(before);
         }
         let played = reader.primed && level >= needed;
         if played {
             for frame in out.chunks_exact_mut(out_channels) {
-                interpolate(&ring.samples, in_channels, reader.position, &mut reader.frame);
-                self.map.apply(&reader.frame, frame);
+                self.resampler
+                    .read(&ring.samples, in_channels, reader.position, &mut reader.frame);
+                self.matrix.apply(&reader.frame, frame);
                 reader.position += step;
             }
-            let used = reader.position.floor() as usize - BEFORE;
+            let used = reader.position.floor() as usize - before;
             ring.samples.drain(..used * in_channels);
             reader.position -= used as f64;
         } else {
             reader.primed = false;
-            reader.position = BEFORE as f64;
+            reader.position = before as f64;
         }
         drop(ring);
 
@@ -273,7 +277,8 @@ impl Bridge {
             // The sound comes back from silence with the ramp too, so it does not click.
             reader.ramp = Ramp::new(0.0, self.output.rate);
         }
-        let wait = ms(self.input, level as f64);
+        // The frames before the position were played: the resampler only reads them again.
+        let wait = ms(self.input, level.saturating_sub(before) as f64);
         if reader.waits.len() < reader.waits.capacity() {
             reader.waits.push(wait);
         }
@@ -334,11 +339,10 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Layout;
+    use crate::layout::Speaker::{BackLeft, BackRight, FrontLeft, FrontRight};
 
-    const STEREO_48K: Format = Format {
-        rate: 48_000,
-        channels: 2,
-    };
+    const STEREO_48K: Format = Format::standard(48_000, 2);
     /// 3 ms input packets and 2.67 ms output packets at 48 kHz.
     const INPUT_PERIOD: usize = 144;
     const OUTPUT_PERIOD: usize = 128;
@@ -388,10 +392,11 @@ mod tests {
         }
         let mut out = vec![0.0; OUTPUT_PERIOD * 2];
         bridge.pull(&mut out);
-        // needed = 1 + 128 + 2 + 1 = 132; kept = 132 + 144 + 96 = 372 of 2304 frames.
+        // needed = 11 + 128 + 12 + 1 = 152; kept = 152 + 144 + 96 = 392 of 2304 frames, 11 of them
+        // before the first one played.
         let stats = bridge.take_stats();
-        assert!(close(stats.drop_ms, (2304.0 - 372.0) / 48.0, 1e-9), "{stats:?}");
-        assert!(close(stats.wait_ms_max, 372.0 / 48.0, 1e-9), "{stats:?}");
+        assert!(close(stats.drop_ms, (2304.0 - 392.0) / 48.0, 1e-9), "{stats:?}");
+        assert!(close(stats.wait_ms_max, 381.0 / 48.0, 1e-9), "{stats:?}");
         assert_eq!(stats.gap_ms, 0.0);
         assert!(out.iter().any(|&sample| sample > 0.0));
     }
@@ -425,6 +430,46 @@ mod tests {
         assert_eq!(stats.drop_ms, 0.0, "{stats:?}");
         assert!(stats.rate_ppm.abs() <= 1000.0, "{stats:?}");
         assert!(out.iter().all(|&sample| close(f64::from(sample), 0.5, 1e-6)));
+    }
+
+    #[test]
+    fn long_packets_play_without_gaps_or_drops() {
+        // PipeWire's quantum forced up to its limit, on the input alone and on both.
+        for (input, output) in [
+            (1920, 128),
+            (2048, 128),
+            (2048, 2048),
+            (4096, 4096),
+            (8192, 128),
+            (8192, 8192),
+        ] {
+            let bridge = Bridge::new(STEREO_48K, STEREO_48K);
+            bridge.set_input_period(input as u32);
+            bridge.set_gain(1.0);
+            let packet = vec![0.5; input * 2];
+            let mut out = vec![0.0; output * 2];
+            let (mut pushed, mut pulled) = (0, 0);
+            for second in 1..=20 {
+                while pulled < second * 48_000 {
+                    if pushed <= pulled {
+                        bridge.push(&packet);
+                        pushed += input;
+                    } else {
+                        bridge.pull(&mut out);
+                        pulled += output;
+                    }
+                }
+                let stats = bridge.take_stats();
+                if second > 2 {
+                    assert_eq!(
+                        (stats.gap_ms, stats.drop_ms),
+                        (0.0, 0.0),
+                        "{input}, {output}: {stats:?}"
+                    );
+                    assert!(out.iter().all(|&s| close(f64::from(s), 0.5, 1e-3)), "{input}, {output}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -495,14 +540,8 @@ mod tests {
 
     #[test]
     fn rate_and_channels_are_converted() {
-        let input = Format {
-            rate: 48_000,
-            channels: 1,
-        };
-        let output = Format {
-            rate: 44_100,
-            channels: 2,
-        };
+        let input = Format::standard(48_000, 1);
+        let output = Format::standard(44_100, 2);
         let bridge = Bridge::new(input, output);
         bridge.set_input_period(144);
         bridge.set_gain(1.0);
@@ -543,5 +582,21 @@ mod tests {
         let stats = bridge.take_stats();
         assert!(close(stats.drop_ms, 100.0, 1e-9), "{stats:?}");
         assert!(bridge.ring.lock().unwrap().samples.capacity() == 9600 * 2);
+    }
+
+    #[test]
+    fn surround_plays_on_its_side() {
+        // Four channels with sound only in the third: the back left one, or the front right by its position.
+        let standard = Format::standard(48_000, 4);
+        let layout = Layout::new(4, [BackLeft, BackRight, FrontRight, FrontLeft]);
+        for (input, heard, silent) in [(standard, 0, 1), (Format { layout, ..standard }, 1, 0)] {
+            let bridge = Bridge::new(input, STEREO_48K);
+            bridge.set_input_period(INPUT_PERIOD as u32);
+            bridge.set_gain(1.0);
+            let packet = [0.0, 0.0, 1.0, 0.0].repeat(INPUT_PERIOD);
+            let out = run(&bridge, &packet, 48_000);
+            let (frames, _) = out.as_chunks::<2>();
+            assert!(frames.iter().all(|f| f[heard] > 0.4 && f[silent] == 0.0), "{out:?}");
+        }
     }
 }

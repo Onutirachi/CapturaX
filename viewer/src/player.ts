@@ -5,7 +5,8 @@
 // SC-004). Else the page says the browser cannot play the live. A read with no byte for 3 s, or
 // one that ends, is fetched again.
 
-import { PERIOD_MS, fresh, steer, type Edge } from "./edge.js";
+import { freeBefore, takeJoined } from "./append.js";
+import { PERIOD_MS, dropped, fresh, isStall, reloaded, resumed, stalled, steer, type Edge } from "./edge.js";
 
 /** What the player tells the page (screens.ts's inputs). */
 export interface PlayerEvents {
@@ -61,6 +62,8 @@ export class Player {
   private running = false;
   private hls = false;
   private edge: Edge = fresh;
+  /** Where the load, or the last seek, put the playhead, in s. */
+  private from = 0;
   private url: string | null = null;
 
   constructor(video: HTMLVideoElement, key: string, forceHls: boolean, events: PlayerEvents) {
@@ -70,17 +73,44 @@ export class Player {
     this.events = events;
     video.addEventListener("playing", () => {
       if (this.running) {
+        this.edge = resumed(this.edge, performance.now());
         this.events.playing();
       }
     });
     video.addEventListener("waiting", () => {
       if (this.running) {
+        const wait = {
+          current: video.currentTime,
+          from: this.from,
+          seeking: video.seeking,
+          paused: video.paused,
+          hidden: document.hidden,
+        };
+        if (isStall(wait)) {
+          this.edge = stalled(this.edge, performance.now());
+        }
         this.events.stalled();
+      }
+    });
+    video.addEventListener("seeking", () => {
+      this.from = video.currentTime;
+    });
+    video.addEventListener("pause", () => {
+      this.edge = dropped(this.edge);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        this.edge = dropped(this.edge);
       }
     });
     if (forceHls || mediaSourceClass() === null) {
       this.hls = true;
     }
+  }
+
+  /** The delay kept behind the live's edge now, in s; null with the browser's own HLS, which keeps its own. */
+  get target(): number | null {
+    return this.hls ? null : this.edge.target;
   }
 
   /** Starts playing (again): a new read, the last frame left on the video until it plays. */
@@ -221,12 +251,15 @@ export class Player {
     }
     this.url = URL.createObjectURL(source);
     this.video.src = this.url;
-    this.edge = fresh;
+    this.edge = reloaded(this.edge);
+    this.from = 0;
     const queue: Uint8Array<ArrayBuffer>[] = [];
     let buffer: SourceBuffer | null = null;
     let lastByte = performance.now();
     let started = false;
     let removing: number | null = null;
+    // What a full buffer refused, to append again once freed.
+    let refused: Uint8Array<ArrayBuffer> | null = null;
 
     const pump = (): void => {
       if (buffer === null || buffer.updating || abort.signal.aborted) {
@@ -242,14 +275,31 @@ export class Player {
           // Nothing removable now; appends go on.
         }
       }
-      const next = queue.shift();
-      if (next === undefined) {
+      const next = refused ?? takeJoined(queue);
+      if (next === null) {
         return;
       }
       try {
         buffer.appendBuffer(next);
-      } catch {
-        // A full buffer or a closed source: read again from the next key chunk.
+        refused = null;
+      } catch (error) {
+        try {
+          const cut = freeBefore({
+            error,
+            again: refused !== null,
+            current: this.video.currentTime,
+            start: buffer.buffered.length > 0 ? buffer.buffered.start(0) : null,
+          });
+          if (cut !== null) {
+            refused = next;
+            // Its `updateend` pumps again.
+            buffer.remove(0, cut);
+            return;
+          }
+        } catch {
+          // The source is closed.
+        }
+        // Read again from the next key chunk.
         this.retry(abort);
         return;
       }

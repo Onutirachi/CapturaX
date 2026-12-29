@@ -116,6 +116,7 @@ fn run() -> i32 {
         store.save_soon();
     }
     follow_autostart();
+    log_cards();
     // The PC's sleeps count from the first call.
     platform::suspended();
     // After the instance claim: a second start must not empty the running one's log.
@@ -164,6 +165,31 @@ fn settings_location() -> settings::Location {
 fn file_time(folder: &std::path::Path) -> Option<std::time::SystemTime> {
     let file = std::fs::File::open(folder.join(settings::FILE_NAME)).ok()?;
     file.metadata().and_then(|meta| meta.modified()).ok()
+}
+
+/// Every graphics card in the log (compatibility FR-004), on a thread of its own: listing them
+/// asks the drivers, and the window does not wait for that.
+fn log_cards() {
+    if !platform::IS_WINDOWS {
+        return;
+    }
+    let listing = std::thread::Builder::new().name("cards".into()).spawn(|| {
+        let cards = platform::cards();
+        if cards.is_empty() {
+            ::log::info!("graphics cards: none");
+        }
+        for card in cards {
+            ::log::info!(
+                "graphics card {:#x}: {} (maker {:#06x})",
+                card.luid,
+                card.name,
+                card.vendor
+            );
+        }
+    });
+    if let Err(err) = listing {
+        ::log::warn!("graphics cards: cannot be listed: {err}");
+    }
 }
 
 /// With Start with the system on, points the entry to this executable when it starts another one,
@@ -283,7 +309,7 @@ fn start(
 fn list_devices() -> i32 {
     let (sender, receiver) = std::sync::mpsc::channel();
     let sender = std::sync::Mutex::new(sender);
-    let monitor = capture::Monitor::start(move |event| {
+    let monitor = capture::Monitor::start(features::preview::io::current_format, move |event| {
         if let capture::MonitorEvent::Listed(devices) = event
             && let Ok(sender) = sender.lock()
         {

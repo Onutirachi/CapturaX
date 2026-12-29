@@ -1,7 +1,7 @@
 // The delay measurement aid (research R18, quickstart SC-004): with `?debug` in the page's address
 // and only when the app runs with `CAPTURAX_LIVE_DEBUG=1` (`/api/time` answers), an overlay shows
 // the PC's time synced over `/api/time` (the best of 5 round trips), the buffer ahead of the
-// playhead, the rate and the frame counts. Photographed beside the PC's clock page captured as the
+// playhead and its target, the rate and the frame counts. Photographed beside the PC's clock page captured as the
 // live's source, the two times give the delay. A measuring aid, not the page's UI: its labels are
 // not translated.
 
@@ -40,8 +40,15 @@ const TRIPS = 5;
 /** The syncing waits this long after the page loads, so its requests do not join the load's. */
 const SYNC_AFTER_MS = 1500;
 
-/** Starts the overlay when the page asks for it and the server has `/api/time`. */
-export async function startDebug(video: HTMLVideoElement): Promise<void> {
+/** The overlay's line on the delay; `target` is null when the browser keeps its own. */
+export function delayText(ahead: number, target: number | null, rate: number): string {
+  const goal = target === null ? "" : `  target ${target.toFixed(2)} s`;
+  return `ahead ${ahead.toFixed(2)} s${goal}  rate ${rate.toFixed(2)}`;
+}
+
+/** Starts the overlay when the page asks for it and the server has `/api/time`; `target` tells the delay
+    the player keeps. */
+export async function startDebug(video: HTMLVideoElement, target: () => number | null): Promise<void> {
   if (!new URLSearchParams(location.search).has("debug")) {
     return;
   }
@@ -78,7 +85,7 @@ export async function startDebug(video: HTMLVideoElement): Promise<void> {
     const quality = video.getVideoPlaybackQuality?.();
     overlay.textContent = [
       `PC ${clockText(Date.now() + offset)}`,
-      `ahead ${(end - video.currentTime).toFixed(2)} s  rate ${video.playbackRate.toFixed(2)}`,
+      delayText(end - video.currentTime, target(), video.playbackRate),
       quality === undefined
         ? ""
         : `frames ${quality.totalVideoFrames}  dropped ${quality.droppedVideoFrames}`,

@@ -157,6 +157,8 @@ Examples of foundational tasks (adjust based on your project):
 - [ ] TXXX [P] Additional unit tests (if requested) in tests/unit/
 - [ ] TXXX Security hardening
 - [ ] TXXX Run quickstart.md validation
+- [ ] TXXX Proof: compare the finished code with its sources again, everything **assumed** first; each row of the plan's
+  Proof table is updated, and what stays assumed goes into the pull request's text
 
 ---
 

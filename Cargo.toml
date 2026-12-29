@@ -47,6 +47,10 @@ httparse = "1"
 socket2 = "0.6"
 getrandom = "0.3"
 
+# A frame split over threads in crates/record (spec 20261227-105904-compatibility, research R7):
+# already compiled through Slint's compiler.
+rayon = "1"
+
 # OS crates: only crates/platform may depend on these (constitution IV, research R2, R13)
 windows-sys = { version = "0.61", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
@@ -97,7 +101,9 @@ windows-core = "0.62"
 # 0.3.49 for `target.object` and a playback buffer's requested size
 pipewire = { version = "0.10", features = ["v0_3_49"] }
 zbus = "5"
-ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+# 0.4 watches for the panel before it registers, so one that starts at that moment is not missed
+# (spec 20261227-105904-compatibility, research R10)
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
 # NVIDIA driver library on Linux (spec 20261106-170507-device-preview, research R14)
 libloading = "0.8"
 # Raise the window with an XDG activation token on Wayland (spec 20261106-170507-device-preview,
@@ -113,6 +119,15 @@ x11rb = "0.13"
 # `statvfs` for the recording folder's free space on Linux (spec 20261126-171330-recording,
 # research R20); already in the lock file
 libc = "0.2"
+
+# Every byte of a frame goes through its range table: not optimized, it is too slow for the tests in
+# real time and for a debug build of the app (compatibility FR-015).
+[profile.dev.package.capturax-record]
+opt-level = 2
+
+# The resampler reads 24 frames or more for each one it makes (compatibility FR-024).
+[profile.dev.package.capturax-audio]
+opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"

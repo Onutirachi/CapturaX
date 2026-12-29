@@ -36,6 +36,17 @@
 
 **Scale/Scope**: [domain-specific, e.g., 10k users, 1M LOC, 50 screens or NEEDS CLARIFICATION]
 
+## Proof
+
+*GATE: filled before the plan is presented; what is assumed is listed in the summary for approval.*
+
+Every technique, constant, limit, error code and claim about other software that this plan rests on.
+Proof is a source opened during this work (file, line, version, short quote), a measurement, or
+**assumed**. Notes, memory and earlier specs are not proof.
+
+| What | Ours | Proof | If it is false |
+|---|---|---|---|
+
 ## Constitution Check
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*

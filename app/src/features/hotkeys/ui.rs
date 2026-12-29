@@ -61,6 +61,7 @@ pub fn show(app: &AppWindow, view: &View) {
     let prefs = app.global::<Prefs>();
     prefs.set_hotkeys(slint::ModelRc::new(slint::VecModel::from(rows)));
     prefs.set_hotkeys_window_only(view.window_only);
+    prefs.set_hotkeys_unsupported(view.unsupported);
     prefs.set_hotkeys_by_desktop(view.by_desktop);
     let tooltip = |action: Action| {
         view.rows

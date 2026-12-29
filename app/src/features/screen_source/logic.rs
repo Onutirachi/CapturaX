@@ -109,8 +109,13 @@ pub struct Hold {
     /// The Resolution and FPS choices at Start (FR-023): the session's output and the plan are the
     /// source's own narrowed by them (`recording::narrowed`).
     pub choices: (Option<u32>, Option<u32>),
+    /// Windows: the graphics card its session is asked to capture on, the encoder's; none for the
+    /// default one. A session the other consumer opened keeps its own (compatibility FR-004).
+    pub card: Option<i64>,
     /// The session already opened again at the size `Playing` gave.
     pub resized: bool,
+    /// Its session gives about 60 frames a second at most (compatibility FR-005a).
+    pub capped: bool,
     /// The session is the other consumer's: its size is this source's, never reopened.
     pub joined: bool,
     /// The open session's number: its events and frames carry it.
@@ -141,7 +146,9 @@ impl Hold {
             memory,
             token: String::new(),
             choices,
+            card: None,
             resized: false,
+            capped: false,
             joined: false,
             number: 0,
             cast_serial: None,
@@ -197,6 +204,7 @@ impl Hold {
                 self.number = number;
                 (self.width, self.height, self.fps) = (size.width, size.height, size.fps);
                 (self.choices, self.resized, self.joined) = ((None, None), true, true);
+                self.capped = seen.capped;
                 if seen.first_frame {
                     self.stage = Stage::Ready;
                     true
@@ -382,6 +390,8 @@ pub struct Probe {
     pub alone: bool,
     /// The session gave a frame.
     pub framed: bool,
+    /// The session gives about 60 frames a second at most.
+    pub capped: bool,
 }
 
 /// What the screen hub did with an event and what it reports, read by the executor as the event is
@@ -585,7 +595,7 @@ impl ScreenSource {
     }
 
     /// A change of a hub session, for each consumer that holds it.
-    fn hub_changed(&mut self, change: &screens::Change) -> Outs {
+    fn hub_changed(&mut self, change: &screens::Change, now: Instant) -> Outs {
         let mut outs = Vec::new();
         for &consumer in &change.consumers {
             let Some(hold) = self
@@ -610,6 +620,10 @@ impl ScreenSource {
                 What::Reopened { number } => {
                     if let Some(hold) = self.holds.slot(consumer).as_mut() {
                         hold.number = number;
+                        // Another way to capture it: its own time to play.
+                        if let Stage::Opening(at) = &mut hold.stage {
+                            *at = now + OPEN_WAIT;
+                        }
                     }
                     vec![changed(consumer, Change::Reopened)]
                 }
@@ -622,8 +636,11 @@ impl ScreenSource {
         outs
     }
 
-    fn hub_changes(&mut self, changes: &[screens::Change]) -> Outs {
-        changes.iter().flat_map(|change| self.hub_changed(change)).collect()
+    fn hub_changes(&mut self, changes: &[screens::Change], now: Instant) -> Outs {
+        changes
+            .iter()
+            .flat_map(|change| self.hub_changed(change, now))
+            .collect()
     }
 
     /// The session `consumer` holds plays at the source's own size: Start or Go live goes on once
@@ -682,7 +699,7 @@ impl ScreenSource {
     /// An event of screen session `number`, for each consumer that holds it.
     fn screen(&mut self, number: u64, event: &ScreenEvent, report: &Report, now: Instant) -> Outs {
         if report.took {
-            return self.hub_changes(&report.changes);
+            return self.hub_changes(&report.changes, now);
         }
         let holders: Vec<Consumer> = CONSUMERS
             .into_iter()
@@ -699,6 +716,8 @@ impl ScreenSource {
                     self.playing(consumer, (*width, *height, *fps), report.probe(consumer), now)
                 }
                 ScreenEvent::Lost => self.gone(consumer),
+                // The hub's `capped`, which comes with the report.
+                ScreenEvent::TurnedToWgc => Vec::new(),
                 ScreenEvent::Error(text) => {
                     log::warn!("{}: session {number}: {text}", consumer.name());
                     self.gone(consumer)
@@ -710,7 +729,7 @@ impl ScreenSource {
 
     /// The first frame of screen session `number`: Start or Go live goes on, then a missing screen
     /// is back.
-    fn frame(&mut self, number: u64, changes: &[screens::Change]) -> Outs {
+    fn frame(&mut self, number: u64, changes: &[screens::Change], now: Instant) -> Outs {
         let mut outs = Vec::new();
         for consumer in CONSUMERS {
             if self
@@ -721,7 +740,7 @@ impl ScreenSource {
                 outs.extend(self.ready(consumer));
             }
         }
-        outs.extend(self.hub_changes(changes));
+        outs.extend(self.hub_changes(changes, now));
         outs
     }
 
@@ -778,7 +797,7 @@ impl ScreenSource {
 
     /// The hub's window checks and missing screens, then Start's and Go live's limits.
     fn tick(&mut self, report: &Report, now: Instant) -> Outs {
-        let mut outs = self.hub_changes(&report.changes);
+        let mut outs = self.hub_changes(&report.changes, now);
         for consumer in CONSUMERS {
             let Some(hold) = self.holds.get(consumer) else {
                 continue;
@@ -807,6 +826,14 @@ impl ScreenSource {
 }
 
 impl ScreenSource {
+    /// The consumers whose session gives about 60 frames a second at most.
+    fn capped(&self) -> Vec<Consumer> {
+        CONSUMERS
+            .into_iter()
+            .filter(|consumer| self.holds.get(*consumer).is_some_and(|hold| hold.capped))
+            .collect()
+    }
+
     /// The consumers whose start waits for their screen, window or cast to give frames.
     fn waits(&self) -> Vec<Consumer> {
         CONSUMERS
@@ -825,6 +852,8 @@ impl Logic for ScreenSource {
         let Input { event, report } = input;
         self.hub_wake = report.wake;
         let before = self.waits();
+        let capped = self.capped();
+        let probes = [report.recording.capped, report.live.capped];
         let mut outs = match event {
             Event::Hold { consumer, hold } => vec![Out::Do(Command::Hold { consumer, hold })],
             Event::Reopen { consumer, hold } => vec![Out::Do(Command::Reopen { consumer, hold })],
@@ -850,7 +879,7 @@ impl Logic for ScreenSource {
                 None => Vec::new(),
             },
             Event::Screen { number, event } => self.screen(number, &event, &report, ctx.now),
-            Event::Frame { number } => self.frame(number, &report.changes),
+            Event::Frame { number } => self.frame(number, &report.changes, ctx.now),
             Event::Cast { serial, news } => self.cast(serial, news, ctx.now),
             Event::Opened { consumer, number } => {
                 if let Some(hold) = self.holds.slot(consumer).as_mut() {
@@ -873,6 +902,16 @@ impl Logic for ScreenSource {
             },
             Event::Tick => self.tick(&report, ctx.now),
         };
+        // The hub's word on the session held; never taken back while it is held (the probe of a source
+        // just held is not read yet).
+        for (consumer, probed) in CONSUMERS.into_iter().zip(probes) {
+            if let Some(hold) = self.holds.slot(consumer).as_mut() {
+                hold.capped |= probed;
+            }
+        }
+        if capped != self.capped() {
+            outs.push(Out::Tell(Note::CaptureCapped));
+        }
         // "Starting…" follows a consumer's wait for its screen, window or cast.
         for consumer in CONSUMERS {
             if before.contains(&consumer) != self.waits().contains(&consumer) {

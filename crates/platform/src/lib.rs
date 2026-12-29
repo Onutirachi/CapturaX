@@ -33,14 +33,14 @@ pub mod net;
 pub use hotkeys::{Binding, Hotkey, HotkeyEvent, Hotkeys, Key, Modifier, Modifiers};
 
 mod camera;
-pub use camera::{BlockedCamera, blocked_cameras, camera_used_by_others};
+pub use camera::{BlockedCamera, CameraFormat, blocked_cameras, camera_current_format, camera_used_by_others};
 
 mod clipboard;
 pub use clipboard::Clipboard;
 
 mod files;
 pub use files::{
-    FolderPicked, default_screenshots_folder, executable_name, free_space, open_folder, pick_executable, pick_folder,
+    FolderAnswer, default_screenshots_folder, executable_name, free_space, open_folder, pick_executable, pick_folder,
     show_file, videos_folder,
 };
 
@@ -55,7 +55,30 @@ mod activation;
 pub use activation::raise_window;
 
 mod gpu;
+
+/// The PCI vendor id of a render node's graphics card (`/dev/dri/renderD128`); none on Windows,
+/// where the encoders tell their card's maker themselves.
+pub fn card_vendor(node: &Path) -> Option<u32> {
+    os::card_vendor(node)
+}
 pub use gpu::{PerformanceGuard, gpu_performance};
+
+/// A graphics card of the PC (compatibility FR-004).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicsCard {
+    /// Windows' identifier of the card until the next start, as `adapter-luid` gives it.
+    pub luid: i64,
+    /// The maker's PCI vendor id.
+    pub vendor: u32,
+    pub name: String,
+}
+
+/// The PC's graphics cards, the default one first, without Windows' software renderer. Windows
+/// only: empty on Linux, where an encoder tells its render node. It asks the drivers, so not on
+/// the main loop.
+pub fn cards() -> Vec<GraphicsCard> {
+    os::cards()
+}
 
 mod notify;
 pub use notify::{Notice, NoticeIcon, init_notifications, notify};

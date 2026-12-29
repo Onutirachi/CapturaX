@@ -6,7 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::resample::{ChannelMap, Format, interpolate};
+use crate::layout::Matrix;
+use crate::resample::{Format, Resampler};
 
 /// The fixed level of every sound, about -6 dB; not the preview's volume nor its mute (FR-010).
 pub const GAIN: f32 = 0.5;
@@ -139,7 +140,7 @@ fn read_format(chunk: &[u8]) -> Result<(Format, Encoding), WavError> {
             "{channels} channels, {rate} Hz, block {block_align}"
         )));
     }
-    Ok((Format { rate, channels }, encoding))
+    Ok((Format::standard(rate, channels), encoding))
 }
 
 fn read_samples(data: &[u8], channels: u16, encoding: Encoding) -> Vec<f32> {
@@ -168,13 +169,13 @@ pub struct Prepared {
     pub samples: Arc<[f32]>,
 }
 
-/// Converts a sound to the output's rate (4-point cubic, as the bridge) and channels (the
-/// bridge's channel map). Made off the audio thread, when the output's format becomes known.
+/// Converts a sound to the output's rate (the bridge's resampler) and channels (the
+/// bridge's channel matrix). Made off the audio thread, when the output's format becomes known.
 pub fn prepare(decoded: &Decoded, output: Format) -> Prepared {
     let input = decoded.format;
     let (in_channels, out_channels) = (usize::from(input.channels), usize::from(output.channels));
     let frames = decoded.samples.len() / in_channels;
-    let map = ChannelMap::new(input.channels, output.channels);
+    let matrix = Matrix::new(input, output);
     let mut samples = Vec::new();
     if input.rate == output.rate {
         samples.resize(frames * out_channels, 0.0);
@@ -183,20 +184,22 @@ pub fn prepare(decoded: &Decoded, output: Format) -> Prepared {
             .chunks_exact(in_channels)
             .zip(samples.chunks_exact_mut(out_channels))
         {
-            map.apply(from, to);
+            matrix.apply(from, to);
         }
     } else {
-        // One silent frame before and two after, so every position has its four neighbours.
-        let mut padded = vec![0.0; in_channels];
+        // Silence before and after, so every position has its neighbours.
+        let resampler = Resampler::new(input.rate, output.rate);
+        let mut padded = vec![0.0; resampler.before() * in_channels];
         padded.extend_from_slice(&decoded.samples[..frames * in_channels]);
-        padded.extend(std::iter::repeat_n(0.0, 2 * in_channels));
+        padded.extend(std::iter::repeat_n(0.0, resampler.after() * in_channels));
         let count = (frames as u64 * u64::from(output.rate)).div_ceil(u64::from(input.rate)) as usize;
         let step = f64::from(input.rate) / f64::from(output.rate);
         samples.resize(count * out_channels, 0.0);
         let mut frame = vec![0.0; in_channels];
         for (n, to) in samples.chunks_exact_mut(out_channels).enumerate() {
-            interpolate(&padded, in_channels, 1.0 + n as f64 * step, &mut frame);
-            map.apply(&frame, to);
+            let position = resampler.before() as f64 + n as f64 * step;
+            resampler.read(&padded, in_channels, position, &mut frame);
+            matrix.apply(&frame, to);
         }
     }
     Prepared {
@@ -270,14 +273,8 @@ impl Voice {
 mod tests {
     use super::*;
 
-    const MONO_48K: Format = Format {
-        rate: 48_000,
-        channels: 1,
-    };
-    const STEREO_48K: Format = Format {
-        rate: 48_000,
-        channels: 2,
-    };
+    const MONO_48K: Format = Format::standard(48_000, 1);
+    const STEREO_48K: Format = Format::standard(48_000, 2);
 
     /// A WAV file: `fmt ` (plain, or extensible when `extensible`), a `LIST` chunk of odd length
     /// to skip, then `data`.
@@ -343,13 +340,7 @@ mod tests {
                 (WAVE_FORMAT_IEEE_FLOAT, 32, &f32s),
             ] {
                 let decoded = decode(&wav(tag, 2, 44_100, bits, data, extensible)).unwrap();
-                assert_eq!(
-                    decoded.format,
-                    Format {
-                        rate: 44_100,
-                        channels: 2
-                    }
-                );
+                assert_eq!(decoded.format, Format::standard(44_100, 2));
                 assert_close(&decoded.samples, &want);
             }
         }
@@ -394,10 +385,7 @@ mod tests {
     #[test]
     fn resampling_keeps_the_length_in_time() {
         let decoded = Decoded {
-            format: Format {
-                rate: 44_100,
-                channels: 1,
-            },
+            format: Format::standard(44_100, 1),
             samples: (0..4410).map(|n| (n as f32 * 0.01).sin() * 0.5).collect(),
         };
         let prepared = prepare(&decoded, MONO_48K);

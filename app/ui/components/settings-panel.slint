@@ -101,11 +101,13 @@ export global Prefs {
     // An endpoint's switch asked to change (by id); Rust saves it and sets the row.
     callback exclusive-changed(string, bool);
     // The Hotkeys category (screenshot FR-016): each action's row, and whether keys work only
-    // while the window has the focus (FR-012). A click on a key starts recording it (again:
+    // while the window has the focus (FR-012), `unsupported` when the desktop has no global
+    // shortcuts (compatibility FR-030). A click on a key starts recording it (again:
     // stops); Rust reads the keys pressed before Slint sees them, so Esc cancels without closing
     // the panel. A category change or the panel's closing cancels too.
     in property <[HotkeyRowData]> hotkeys;
     in property <bool> hotkeys-window-only;
+    in property <bool> hotkeys-unsupported;
     // Under Wayland with the portal the desktop owns the keys (screenshot Edge Cases): the rows
     // show its keys, have no Clear or Reset, and a click on a key opens the desktop's shortcut
     // settings; when it cannot, the category says where to change them until another category.
@@ -1004,7 +1006,9 @@ export component SettingsPanel inherits PanelShell {
                 padding-bottom: Theme.gap-s;
 
                 Text {
-                    text: @tr("Works only while CapturaX is focused");
+                    text: Prefs.hotkeys-unsupported
+                        ? @tr("Works only while CapturaX is focused: no global shortcuts on this desktop")
+                        : @tr("Works only while CapturaX is focused");
                     color: Theme.c.text-muted;
                     font-size: Theme.text-m;
                     wrap: word-wrap;

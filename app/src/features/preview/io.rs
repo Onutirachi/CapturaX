@@ -18,6 +18,15 @@ pub fn camera_access() -> Access {
     }
 }
 
+/// The format a camera of the older Windows interface has now, as the capture crate takes it.
+pub fn current_format(device_id: &str) -> Option<capture::mode::Signal> {
+    platform::camera_current_format(device_id).map(|format| capture::mode::Signal {
+        width: format.width,
+        height: format.height,
+        fps: (10_000_000, format.interval_100ns),
+    })
+}
+
 #[derive(Default)]
 pub struct Io {
     /// The device monitor, unless the test video plays or GStreamer cannot start.
@@ -62,14 +71,14 @@ impl Io {
             Command::Open {
                 device,
                 mode,
-                range,
+                color,
                 session,
             } => {
                 // The session closes unless the recording or the live keeps it (recording research R1).
                 if let Some(previous) = self.held.take() {
                     shared.sources.release(&previous, Consumer::Preview);
                 }
-                let acquired = shared.sources.acquire(&device, &mode, range, Consumer::Preview);
+                let acquired = shared.sources.acquire(&device, &mode, color, Consumer::Preview);
                 self.held = Some(device.id);
                 let joined = match acquired {
                     Acquired::Joined { seen, .. } => Some(seen),
@@ -86,13 +95,13 @@ impl Io {
                     shared.sources.release(&previous, Consumer::Preview);
                 }
             }
-            Command::SetRange(range) => {
+            Command::SetColor(color) => {
                 if let Some(held) = &self.held {
-                    shared.sources.set_range(held, range);
+                    shared.sources.set_color(held, color);
                 }
             }
-            Command::ShowRange { choice, in_use } => {
-                ui::show_range(&shared.ui.app, choice, in_use);
+            Command::ShowColor { choice, in_use } => {
+                ui::show_color(&shared.ui.app, choice, in_use);
                 shared.request_redraw();
             }
             Command::ShowButton(button) => ui::show_button(&shared.ui.app, button),
@@ -118,7 +127,7 @@ impl Io {
     /// the shell's No source.
     fn start(&mut self, shared: &mut Shared) -> Vec<Event> {
         let proxy = shared.proxy.clone();
-        match capture::Monitor::start(move |event| {
+        match capture::Monitor::start(current_format, move |event| {
             let _ = proxy.send_event(Event::Monitor(event));
         }) {
             Ok(monitor) => {

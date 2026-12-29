@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::{HRESULT, PCWSTR, w};
 use winit::window::Window;
 
-use crate::files::FolderPicked;
+use crate::files::{FilePicked, FolderAnswer, FolderPicked};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -95,14 +95,16 @@ pub(crate) fn open_folder(folder: &Path) {
 }
 
 /// The dialog runs on its own STA thread, modal to the main window (which it disables while
-/// open); the event loop keeps running. Always true: Windows always has the dialog.
-pub(crate) fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) -> bool {
-    open_dialog(owner, Pick::Folder(start.to_path_buf()), done)
+/// open); the event loop keeps running.
+pub(crate) fn pick_folder(owner: &Window, start: &Path, done: FolderPicked) {
+    let answer = move |picked: Option<PathBuf>| done(picked.map_or(FolderAnswer::Cancelled, FolderAnswer::Folder));
+    open_dialog(owner, Pick::Folder(start.to_path_buf()), Box::new(answer));
 }
 
-/// As [`pick_folder`], for an `.exe` file.
-pub(crate) fn pick_executable(owner: &Window, done: FolderPicked) -> bool {
-    open_dialog(owner, Pick::Executable, done)
+/// As [`pick_folder`], for an `.exe` file. Always true: Windows always has the dialog.
+pub(crate) fn pick_executable(owner: &Window, done: FilePicked) -> bool {
+    open_dialog(owner, Pick::Executable, done);
+    true
 }
 
 /// What the open dialog picks.
@@ -113,7 +115,7 @@ enum Pick {
     Executable,
 }
 
-fn open_dialog(owner: &Window, pick: Pick, done: FolderPicked) -> bool {
+fn open_dialog(owner: &Window, pick: Pick, done: FilePicked) {
     // A window handle is a plain value; it crosses threads as an integer.
     let owner = super::hwnd(owner).map_or(0, |hwnd| hwnd as isize);
     let spawned = std::thread::Builder::new().name("file dialog".into()).spawn(move || {
@@ -129,7 +131,6 @@ fn open_dialog(owner: &Window, pick: Pick, done: FolderPicked) -> bool {
     if let Err(err) = spawned {
         log::warn!("files: cannot start the file dialog thread: {err}");
     }
-    true
 }
 
 /// The folder or file chosen, None when cancelled.

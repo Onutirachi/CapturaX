@@ -1,7 +1,8 @@
 //! The screens kept on (device preview FR-035; hardening FR-011; code structure research R9): one
 //! rule, the union of the two the app had. The screens stay on, and the system does not sleep,
 //! while a recording or a live runs or a device plays in a window in sight; while the preview
-//! plays in sight the window's own surface holds them on too (Wayland's idle inhibitor).
+//! plays, or a recording or a live runs, with the window in sight, its own surface holds them on too
+//! (Wayland's idle inhibitor: the only way some desktops offer, compatibility FR-029).
 
 use std::time::{Duration, Instant};
 
@@ -36,7 +37,7 @@ pub struct Want {
 
 /// The rule: a recording or a live runs, or a device plays in a window in sight.
 pub fn want(seen: Seen) -> Option<Want> {
-    let surface = seen.window_shown && seen.shown_plays;
+    let surface = seen.window_shown && (seen.shown_plays || seen.recording || seen.live);
     let reason = if seen.recording {
         "recording"
     } else if seen.live {
@@ -290,6 +291,24 @@ mod tests {
                 surface: true
             })
         );
+        // A recording or a live of a screen, no device playing: Sway offers no other way (compatibility FR-029).
+        for runs in [
+            Seen {
+                recording: true,
+                ..SHOWN
+            },
+            Seen { live: true, ..SHOWN },
+        ] {
+            assert!(want(runs).unwrap().surface);
+            assert!(
+                !want(Seen {
+                    window_shown: false,
+                    ..runs
+                })
+                .unwrap()
+                .surface
+            );
+        }
         // The preview playing but its area showing a viewed source that does not play.
         assert_eq!(
             want(Seen {
@@ -366,7 +385,10 @@ mod tests {
             handle(&mut power, Event::Check, false, &recording()),
             [Out::Do(Command::Hold("recording"))]
         );
-        assert!(handle(&mut power, Event::Check, true, &recording()).is_empty());
+        assert_eq!(
+            handle(&mut power, Event::Check, true, &recording()),
+            [Out::Do(Command::Surface(true))]
+        );
         assert_eq!(
             handle(&mut power, Event::Check, true, &Facts::default()),
             [Out::Do(Command::Release)]
@@ -380,7 +402,7 @@ mod tests {
         assert_eq!(power.next_wake(), Some(start));
         assert_eq!(
             handle_at(&mut power, Event::Tick, true, &recording(), start),
-            [Out::Do(Command::Hold("recording"))]
+            [Out::Do(Command::Hold("recording")), Out::Do(Command::Surface(true))]
         );
         assert_eq!(power.next_wake(), Some(start + CHECK));
         // A check between ticks keeps the next one.

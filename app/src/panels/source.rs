@@ -4,7 +4,8 @@
 //! opens and in which mode, and the hold of a screen, window or portal cast with what goes before
 //! it. The consumer's logic chooses and tells the notes; the source features hold.
 
-use capture::{Device, Mode, RangeChoice};
+use capture::{ColorChoice, Device, Mode};
+use record::encoders::{Card, Encoder};
 use record::pipeline::InputMemory;
 
 use crate::core::{Ctx, Facts, Note};
@@ -14,6 +15,7 @@ use crate::features::recording::logic::{self as recording, ShownName, SourceVide
 use crate::features::screen_source::ScreenHub;
 use crate::features::screen_source::logic::{Hold, OPEN_WAIT, PORTAL_SIZE, Stage, Target};
 use crate::panels::Panel;
+use crate::panels::quality::CAPPED_FPS;
 use crate::services::screens::{self, Consumer};
 use crate::services::sources::{self, Hub, Sessions};
 
@@ -22,7 +24,7 @@ use crate::services::sources::{self, Hub, Sessions};
 pub struct Session {
     pub id: String,
     pub mode: Mode,
-    pub range: RangeChoice,
+    pub color: ColorChoice,
     /// The live alone holds it.
     pub live_alone: bool,
 }
@@ -43,8 +45,8 @@ pub struct Found {
 }
 
 impl Found {
-    /// The mode and range device `id`'s session runs in.
-    pub fn opened_in(&self, id: &str) -> Option<(Mode, RangeChoice)> {
+    /// The mode and colors device `id`'s session runs in.
+    pub fn opened_in(&self, id: &str) -> Option<(Mode, ColorChoice)> {
         sessions_opened_in(&self.sessions, id)
     }
 
@@ -54,12 +56,12 @@ impl Found {
     }
 }
 
-/// The mode and range device `id`'s session runs in, among `sessions`.
-fn sessions_opened_in(sessions: &[Session], id: &str) -> Option<(Mode, RangeChoice)> {
+/// The mode and colors device `id`'s session runs in, among `sessions`.
+fn sessions_opened_in(sessions: &[Session], id: &str) -> Option<(Mode, ColorChoice)> {
     sessions
         .iter()
         .find(|session| session.id == id)
-        .map(|session| (session.mode.clone(), session.range))
+        .map(|session| (session.mode.clone(), session.color))
 }
 
 /// Whether the live alone holds device `id`'s session.
@@ -83,11 +85,11 @@ pub fn sessions(facts: &Facts, hub: &Hub<Sessions>) -> Vec<Session> {
         if found.iter().any(|session| session.id == id) {
             continue;
         }
-        if let Some((mode, range)) = hub.opened_in(id) {
+        if let Some((mode, color)) = hub.opened_in(id) {
             found.push(Session {
                 id: id.to_owned(),
                 mode,
-                range,
+                color,
                 live_alone: hub.alone(id, sources::Consumer::Live),
             });
         }
@@ -149,13 +151,13 @@ pub fn waiting(facts: &Facts, consumer: Consumer) -> bool {
         || facts.screen_source.get(consumer).is_some_and(Hold::waiting)
 }
 
-/// The device to record, with the mode and range it opens in when the hub has no session for
+/// The device to record, with the mode and colors it opens in when the hub has no session for
 /// it: the preview's device (`recording.device` empty) or the chosen one, when listed. The
-/// preview's device records in the preview's mode and range (FR-024): the open ones, or while it
+/// preview's device records in the preview's mode and colors (FR-024): the open ones, or while it
 /// is closed the stored ones it would open in; another device in its `record_mode` and
-/// `record_range` (`recording::device_open_choice`). The source kind is chosen before
-/// (`recording::video_choice`).
-pub fn record_device(settings: &settings::Settings, facts: &Facts) -> Option<(Device, Mode, RangeChoice)> {
+/// `record_range` (`recording::device_open_choice`), the color standard being the device's own
+/// (compatibility FR-013). The source kind is chosen before (`recording::video_choice`).
+pub fn record_device(settings: &settings::Settings, facts: &Facts) -> Option<(Device, Mode, ColorChoice)> {
     let preview = &facts.preview;
     let previews = preview.device().or_else(|| preview.resting_device());
     let device = if settings.recording.device.is_empty() {
@@ -166,21 +168,23 @@ pub fn record_device(settings: &settings::Settings, facts: &Facts) -> Option<(De
     if preview.previewed().is_some_and(|(held, _)| held == device.id)
         && let Some(source) = preview.source().filter(|source| source.id == device.id)
     {
-        return Some((device, source.mode, preview.range().0));
+        return Some((device, source.mode, preview.color()));
     }
     let preview_s = previews.is_some_and(|p| p.id == device.id);
-    let (stored, range) = recording::device_open_choice(settings.device(&device.id), preview_s);
+    let stored_choices = settings.device(&device.id);
+    let (stored, range) = recording::device_open_choice(stored_choices, preview_s);
     let mode = preview::mode_to_open(&device, stored)?;
-    Some((device, mode, preview::range_choice(range)))
+    let color = preview::color_choice(stored_choices, range);
+    Some((device, mode, color))
 }
 
-/// The device to stream, with the mode and range it opens in when the hub has no session for
+/// The device to stream, with the mode and colors it opens in when the hub has no session for
 /// it: the preview's device (`live.device` empty, FR-007) or the chosen one, when listed. A
 /// session the hub has open is joined as it runs (FR-008); otherwise the preview's device opens
-/// in the mode and range the preview would open it in, another device in the smallest of its
+/// in the mode and colors the preview would open it in, another device in the smallest of its
 /// modes that gives the live's Resolution and FPS (FR-010), also while only the live holds it: an
 /// Apply may open it in another mode (FR-006).
-pub fn live_device(settings: &settings::Settings, facts: &Facts, found: &Found) -> Option<(Device, Mode, RangeChoice)> {
+pub fn live_device(settings: &settings::Settings, facts: &Facts, found: &Found) -> Option<(Device, Mode, ColorChoice)> {
     let preview = &facts.preview;
     let device = if settings.live.device.is_empty() {
         preview.device().or_else(|| preview.resting_device()).cloned()?
@@ -188,19 +192,19 @@ pub fn live_device(settings: &settings::Settings, facts: &Facts, found: &Found) 
         capture::device::find(&settings.live.device, preview.devices())?.clone()
     };
     let previews = settings.live.device.is_empty() || preview.previews_device() == Some(device.id.as_str());
-    if let Some((mode, range)) = found.opened_in(&device.id)
+    if let Some((mode, color)) = found.opened_in(&device.id)
         && (previews || !found.live_alone(&device.id))
     {
-        return Some((device, mode, range));
+        return Some((device, mode, color));
     }
     let stored = settings.device(&device.id);
     let mode = if previews {
         preview::mode_to_open(&device, stored.map(|c| c.mode.as_str()))?
     } else {
-        crate::features::live::logic::open_mode(&device.modes, settings.live.resolution, settings.live.fps)?
+        crate::features::live::logic::open_mode(&device, settings.live.resolution, settings.live.fps)?
     };
-    let range = preview::range_choice(stored.map(|c| c.color_range).unwrap_or_default());
-    Some((device, mode, range))
+    let color = preview::color_choice(stored, stored.map(|c| c.color_range).unwrap_or_default());
+    Some((device, mode, color))
 }
 
 /// What Resolution and FPS start from for the device the live holds (FR-010): the mode it runs
@@ -213,8 +217,8 @@ pub fn live_device_native(facts: &Facts, sessions: &[Session]) -> Option<Native>
     if previews || !live_alone(sessions, &held.id) {
         return Some(held.native);
     }
-    let largest = capture::device::find(&held.id, preview.devices())
-        .and_then(|device| crate::features::live::logic::panel::largest_mode(&device.modes));
+    let largest =
+        capture::device::find(&held.id, preview.devices()).and_then(crate::features::live::logic::panel::largest_mode);
     Some(largest.map_or(held.native, |mode| Native {
         height: mode.height,
         fps: crate::features::live::logic::panel::whole_fps(mode),
@@ -246,7 +250,7 @@ pub fn release_screen(facts: &Facts, consumer: Consumer, notes: &mut Vec<Note>) 
 pub fn hold_device(
     facts: &Facts,
     consumer: Consumer,
-    (device, mode, range): (Device, Mode, RangeChoice),
+    (device, mode, color): (Device, Mode, ColorChoice),
     released: bool,
     notes: &mut Vec<Note>,
 ) -> Prepared {
@@ -262,7 +266,7 @@ pub fn hold_device(
         consumer,
         device: Box::new(device),
         mode,
-        range,
+        color,
     });
     Prepared::Waiting
 }
@@ -310,6 +314,64 @@ fn asked(
     Some((Hold::new(target, name, own, memory, choices), own))
 }
 
+/// The size of the session the other consumer opened for `choice`, which `consumer` would join
+/// as it is (research R12); none when it would open its own.
+pub fn shared_size(
+    consumer: Consumer,
+    choice: &VideoChoice,
+    screens: &[platform::capture::Screen],
+    title_bar: bool,
+    facts: &Facts,
+) -> Option<(u32, u32)> {
+    let other = match consumer {
+        Consumer::Recording => Consumer::Live,
+        Consumer::Live => Consumer::Recording,
+    };
+    let (hold, _) = asked(choice, screens, title_bar, (None, None))?;
+    let held = facts.screen_source.get(other)?;
+    // Each has its own portal session.
+    (hold.target != Target::Portal && held.target.same(&hold.target)).then(|| {
+        let video = held.video();
+        (video.width, video.height)
+    })
+}
+
+/// Whether the capture of `choice` gives about 60 frames a second at most (compatibility FR-005a): a
+/// window where Windows caps it (`windows_capped`), a screen while the recording or the live holds it
+/// that way.
+pub fn capped(choice: &VideoChoice, windows_capped: bool, facts: &Facts) -> bool {
+    match choice {
+        VideoChoice::Window(_) => windows_capped,
+        VideoChoice::Screen(screen) => {
+            let key = screens::Key::Monitor(screen.path.clone());
+            [Consumer::Recording, Consumer::Live]
+                .into_iter()
+                .filter_map(|consumer| facts.screen_source.get(consumer))
+                .any(|held| held.capped && held.target.key().as_ref() == Some(&key))
+        }
+        VideoChoice::Device | VideoChoice::Portal => false,
+    }
+}
+
+/// Whether a notice tells `consumer`, running at `fps`, of its capped capture: a window's only when its
+/// panel's warning was not seen (`unseen`), a screen's always, as nothing said it before.
+pub fn tells_cap(facts: &Facts, consumer: Consumer, fps: u32, unseen: bool) -> bool {
+    facts.screen_source.get(consumer).is_some_and(|held| {
+        let window = matches!(held.target, Target::Screen(screens::Source::Window { .. }));
+        held.capped && fps > CAPPED_FPS && (unseen || !window)
+    })
+}
+
+/// The graphics card a screen or window is captured on: the encoder's, so that the frames are not
+/// copied between two cards (compatibility FR-004, research R3); none for the default one (an
+/// encoder in software, or one that does not say its card). The one place that chooses it.
+fn capture_card(encoder: Option<&Encoder>) -> Option<i64> {
+    match encoder?.card {
+        Some(Card::Luid(luid)) => Some(luid),
+        Some(Card::Node(_)) | None => None,
+    }
+}
+
 /// What a portal choice does with no token to restore and no stream in the panel's tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoToken {
@@ -327,12 +389,13 @@ pub enum NoToken {
 /// (research R12); with neither, `no_token` says what happens. The live's source held at another
 /// Resolution or FPS (an Apply, FR-006) opens again at its own size narrowed by the new ones when
 /// the live alone holds it; a session the recording shares keeps its size and the live's pipeline
-/// scales it down (research R12).
+/// scales it down (research R12). `encoder` is the one that will take its frames.
 pub fn prepare_screen(
     consumer: Consumer,
     choice: &VideoChoice,
     found: &Found,
     no_token: NoToken,
+    encoder: Option<&Encoder>,
     ctx: &Ctx,
     notes: &mut Vec<Note>,
 ) -> Prepared {
@@ -376,6 +439,7 @@ pub fn prepare_screen(
     }
     let who = consumer.name();
     hold.token.clone_from(&token);
+    hold.card = capture_card(encoder);
     let out = hold.video();
     log::info!(
         "{who}: opening {:?} ({}x{}@{}) at {}x{}@{}",

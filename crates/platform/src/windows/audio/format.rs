@@ -1,6 +1,7 @@
 //! The system's wave formats (`WAVEFORMATEX`, `WAVEFORMATEXTENSIBLE`) in the platform's terms,
 //! and the streams' sample conversions (the spike's `Sample`, any rate and channel count).
 
+use ::audio::layout::Layout;
 use windows::Win32::Media::Audio::{WAVE_FORMAT_PCM, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0};
 use windows::Win32::Media::KernelStreaming::{KSDATAFORMAT_SUBTYPE_PCM, WAVE_FORMAT_EXTENSIBLE};
 use windows::Win32::Media::Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT};
@@ -65,6 +66,8 @@ pub(super) unsafe fn format_of(wave: *const WAVEFORMATEX) -> Option<Format> {
     Some(Format {
         rate: head.nSamplesPerSec,
         channels: head.nChannels,
+        // SAFETY: the caller's guarantee.
+        layout: Layout::from_mask(head.nChannels, unsafe { mask_of(wave) }),
         sample: sample_format(coding, bits, valid_bits)?,
     })
 }
@@ -235,11 +238,7 @@ mod tests {
     #[test]
     fn built_formats_read_back() {
         for sample in EXCLUSIVE_SAMPLES {
-            let format = Format {
-                rate: 44100,
-                channels: 6,
-                sample,
-            };
+            let format = Format::standard(44100, 6, sample);
             let wave = wave_format(format, standard_mask(6));
             // SAFETY: a whole extensible format, its cbSize set.
             let (back, mask) = unsafe { (format_of((&raw const wave).cast()), mask_of((&raw const wave).cast())) };
@@ -292,6 +291,25 @@ mod tests {
         assert_eq!(read_wave(&i24).as_deref(), Some("44100/2/i24"));
         let i32 = extensible(2, 48000, 32, 0, KSDATAFORMAT_SUBTYPE_PCM);
         assert_eq!(read_wave(&i32).as_deref(), Some("48000/2/i32"));
+    }
+
+    #[test]
+    fn reads_the_channels_positions() {
+        let format = |mask| {
+            let mut wave = extensible(6, 48000, 32, 32, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+            wave.dwChannelMask = mask;
+            // SAFETY: a whole extensible format, its cbSize set.
+            unsafe { format_of((&raw const wave).cast()) }.unwrap().layout
+        };
+        assert_eq!(format(0x3f), Layout::standard(6));
+        assert_eq!(format(0x60f), Layout::from_mask(6, 0x60f));
+        assert_ne!(format(0x60f), format(0x3f));
+        // No mask, and a format that cannot carry one.
+        assert_eq!(format(0), Layout::standard(6));
+        let plain = wave(WAVE_FORMAT_PCM, 6, 48000, 16);
+        // SAFETY: a plain format with cbSize 0.
+        let plain = unsafe { format_of(&raw const plain) }.unwrap();
+        assert_eq!(plain.layout, Layout::standard(6));
     }
 
     #[test]

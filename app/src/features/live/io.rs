@@ -26,9 +26,10 @@ pub struct Io {
     server: Option<(u64, Server)>,
     /// The live's router openings, from Go live to its end (FR-016).
     router: Option<router::Keeper>,
-    /// The thread that last talked to the router (an earlier run's openings, or the live before):
-    /// the next live's openings wait for it.
+    /// The live before's thread: the next one's openings wait for it.
     router_before: Option<JoinHandle<()>>,
+    /// Closes an earlier run's openings; stopped by a live, whose openings wait for it too.
+    cleaning: Option<router::Keeper>,
     /// The last number given to a server or a pipeline.
     serial: u64,
 }
@@ -119,7 +120,7 @@ impl Io {
                     video.height,
                     plan.bitrate_kbps,
                     plan.sources.len(),
-                    encoder.element
+                    plan.encoder.element
                 );
                 self.serial += 1;
                 let serial = self.serial;
@@ -133,6 +134,11 @@ impl Io {
             }
             Command::Drop => drop_pipeline(shared),
             Command::OpenRouter { port } => return vec![Event::RouterStarted(self.start_keeper(port, shared))],
+            Command::FollowAddresses(pc) => {
+                if let Some(keeper) = &self.router {
+                    keeper.follow(pc);
+                }
+            }
             Command::RemoveOpenings => {
                 if let Some(keeper) = self.router.take() {
                     self.router_before = Some(keeper.stop());
@@ -168,7 +174,7 @@ impl Io {
             }
             Command::Clean { openings } => {
                 let proxy = shared.proxy.clone();
-                self.router_before = router::clean(openings, platform::net::local_ipv4(), move |event| {
+                self.cleaning = router::clean(openings, move |event| {
                     let _ = proxy.send_event(Msg::Live(Event::Router(event)));
                 });
             }
@@ -197,10 +203,10 @@ impl Io {
             }
             Command::DialogClosed => shared.apps.dialog_closed(),
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
-            Command::InputRange { id, range } => {
+            Command::InputColor { id, matrix, range } => {
                 if let Some(running) = shared.pipelines.get(Consumer::Live) {
-                    log::info!("live: {id} range in use {range:?}");
-                    running.recorder().set_input_range(range);
+                    log::info!("live: {id} color in use {matrix:?} {range:?}");
+                    running.recorder().set_input_color(Some(matrix), range);
                 }
             }
             Command::Stats(ask) => {
@@ -278,17 +284,10 @@ impl Io {
 
     /// The port and the IPv6 inbound opened on the router (FR-016); whether a keeper runs.
     fn start_keeper(&mut self, port: u16, shared: &Shared<'_>) -> bool {
-        let Some(ipv4) = platform::net::local_ipv4() else {
-            log::info!("live: no local IPv4: no router to open");
-            return false;
-        };
-        let pc = router::Pc {
-            port,
-            ipv4,
-            ipv6: platform::net::global_ipv6(),
-        };
+        let pc = router::Addresses::read();
         let proxy = shared.proxy.clone();
-        self.router = router::Keeper::start(pc, self.router_before.take(), move |event| {
+        let cleaning = self.cleaning.take().map(router::Keeper::stop);
+        self.router = router::Keeper::start(port, pc, self.router_before.take().or(cleaning), move |event| {
             let _ = proxy.send_event(Msg::Live(Event::Router(event)));
         });
         self.router.is_some()

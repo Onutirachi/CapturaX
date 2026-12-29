@@ -290,7 +290,7 @@ pub struct PipelinePlan {
     /// `device`, `screen`, `window` or `portal`.
     pub src: &'static str,
     /// The encoder element.
-    pub enc: &'static str,
+    pub enc: String,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -304,7 +304,7 @@ impl PipelinePlan {
     pub fn new(src: &'static str, plan: &record::pipeline::Plan) -> Self {
         Self {
             src,
-            enc: plan.encoder.element,
+            enc: plan.encoder.element.clone(),
             width: plan.width,
             height: plan.height,
             fps: plan.fps,
@@ -480,6 +480,7 @@ mod tests {
                 height: 1080,
                 fps: (60, 1),
                 format: capture::mode::Format::Nv12,
+                manual_only: false,
             },
             playing: None,
         };
@@ -606,22 +607,14 @@ mod tests {
         let input = AudioSide {
             name: "Digital Audio Interface (ezcap Live Gamer Ultra)".into(),
             mode: StreamMode::Exclusive,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::I32,
-            },
+            format: Format::standard(48000, 2, SampleFormat::I32),
             period_ms: 3.0,
             latency_ms: Some(4.0),
         };
         let mut output = AudioSide {
             name: "Speakers (Logitech G533)".into(),
             mode: StreamMode::Shared,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::F32,
-            },
+            format: Format::standard(48000, 2, SampleFormat::F32),
             period_ms: 2.6667,
             latency_ms: Some(8.12),
         };
@@ -665,7 +658,7 @@ mod tests {
     fn record_plan(tracks: &[&str]) -> PipelinePlan {
         PipelinePlan {
             src: "device",
-            enc: "nvh264enc",
+            enc: "nvh264enc".into(),
             width: 1920,
             height: 1080,
             fps: 60,
@@ -684,6 +677,7 @@ mod tests {
                     dropped: 0,
                 },
                 queue: 1,
+                encoder: Default::default(),
                 size,
             },
             tapdrop,
@@ -755,6 +749,7 @@ mod tests {
                     dropped: 0,
                 },
                 queue: 1,
+                encoder: Default::default(),
                 size: 0,
             },
             tapdrop: 0,

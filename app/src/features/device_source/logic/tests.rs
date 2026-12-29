@@ -93,6 +93,7 @@ fn full_hd() -> Box<Playing> {
             height: 1080,
             fps: (60, 1),
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         },
         format: PixelFormat::Nv12,
         matrix: Matrix::Bt709,
@@ -112,7 +113,7 @@ fn a_hold_is_the_executor_s() {
         consumer,
         device: device.clone(),
         mode: full_hd().mode,
-        range: RangeChoice::Auto,
+        color: ColorChoice::default(),
     };
     for consumer in CONSUMERS {
         assert_eq!(
@@ -121,7 +122,7 @@ fn a_hold_is_the_executor_s() {
                 consumer,
                 device: device.clone(),
                 mode: full_hd().mode,
-                range: RangeChoice::Auto,
+                color: ColorChoice::default(),
             })]
         );
         assert_eq!(run.held(consumer), None);
@@ -260,14 +261,29 @@ fn another_device_replaces_the_hold() {
 }
 
 #[test]
-fn the_range_in_use_reaches_the_consumer_once_it_plays() {
-    for consumer in CONSUMERS {
-        let mut run = Run::new();
-        run.hold(consumer, true);
-        assert_eq!(
-            run.session(SessionEvent::Range(Range::Full), true, false),
-            [changed(consumer, Change::Range(Range::Full))]
-        );
+fn the_color_in_use_reaches_the_consumer_once_it_plays() {
+    // What the hub has after each event: both halves go, whichever changed.
+    for (event, matrix, range) in [
+        (SessionEvent::Range(Range::Full), Matrix::Bt709, Range::Full),
+        (SessionEvent::Matrix(Matrix::Bt601), Matrix::Bt601, Range::Limited),
+    ] {
+        for consumer in CONSUMERS {
+            let mut run = Run::new();
+            run.hold(consumer, true);
+            let playing = Playing {
+                matrix,
+                range,
+                ..*full_hd()
+            };
+            let outs = run.handle(Event::Session {
+                device: Some(CARD.into()),
+                event: event.clone(),
+                playing: Some(Box::new(playing)),
+                recording: false,
+                preview: None,
+            });
+            assert_eq!(outs, [changed(consumer, Change::Color(matrix, range))]);
+        }
     }
 }
 

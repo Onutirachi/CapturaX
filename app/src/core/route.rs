@@ -147,6 +147,8 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::Shell(Shell::WindowGone),
             Msg::Power(power::Event::Check),
         ],
+        Note::TrayShown => vec![Msg::Window(window::Event::TrayShown)],
+        Note::TrayMissing => vec![Msg::Shell(Shell::StartWindow)],
         Note::QuitAsked => vec![Msg::Quit],
         Note::TrayRecordPicked => vec![Msg::Recording(recording::Event::Stop(recording::logic::StopFrom::Tray))],
         Note::TrayLivePicked => vec![Msg::Live(live::Event::Stop(live::logic::StopFrom::Tray))],
@@ -180,8 +182,12 @@ pub fn route(note: Note) -> Vec<Msg> {
             Msg::PreviewAudio(preview_audio::Event::StateShown),
             Msg::Power(power::Event::Check),
         ],
-        // The Stream panel's Audio list shows the preview's input.
-        Note::PreviewAudioChanged => vec![Msg::Live(live::Event::Show(live::logic::Part::Audio))],
+        // The panels' Audio lists: the preview's input in Stream's, and whether there is sound at
+        // all in both.
+        Note::PreviewAudioChanged => vec![
+            Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Audio)),
+        ],
         // What the audio inputs hear of the preview audio's session.
         Note::AudioMonitor(event) => vec![Msg::Inputs(inputs::Event::Monitor(event))],
         Note::PreviewInputAsked { input, exclusive } => {
@@ -195,7 +201,11 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::AudioReleased => vec![Msg::PreviewAudio(preview_audio::Event::Released)],
         // The preview locks its toolbar while its device is held.
         Note::DeviceHeld(Consumer::Recording, device) => vec![Msg::Preview(preview::Event::Recorded(device))],
-        Note::DeviceHeld(Consumer::Live, device) => vec![Msg::Preview(preview::Event::Streamed(device))],
+        // The Record panel locks the device's color standard while the live holds it.
+        Note::DeviceHeld(Consumer::Live, device) => vec![
+            Msg::Preview(preview::Event::Streamed(device)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+        ],
         Note::HeldDeviceChanged(Consumer::Recording, change) => {
             vec![Msg::Recording(recording::Event::HeldDevice(change))]
         }
@@ -216,7 +226,16 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::HeldScreenChanged(Consumer::Recording, change) => {
             vec![Msg::Recording(recording::Event::HeldScreen(change))]
         }
-        Note::HeldScreenChanged(Consumer::Live, change) => vec![Msg::Live(live::Event::HeldScreen(change))],
+        // A recording of the same screen takes the live's session, at its size: the Record panel's warning
+        // follows (compatibility FR-002a).
+        Note::HeldScreenChanged(Consumer::Live, change) => vec![
+            Msg::Live(live::Event::HeldScreen(change)),
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+        ],
+        Note::CaptureCapped => vec![
+            Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+            Msg::Live(live::Event::Show(live::logic::Part::Quality)),
+        ],
         Note::SourceWaiting(Consumer::Recording) => vec![Msg::Recording(recording::Event::SourceWaiting)],
         Note::SourceWaiting(Consumer::Live) => vec![Msg::Live(live::Event::SourceWaiting)],
         Note::ReleaseSources(consumer) => release(consumer).into(),
@@ -237,12 +256,12 @@ pub fn route(note: Note) -> Vec<Msg> {
             consumer,
             device,
             mode,
-            range,
+            color,
         } => vec![Msg::DeviceSource(device_source::Event::Hold {
             consumer,
             device,
             mode,
-            range,
+            color,
         })],
         Note::LendCast(panel) => vec![Msg::SourceTabs(source_tabs::Event::Lend(panel))],
         Note::HoldScreen(consumer, hold) => vec![Msg::ScreenSource(screen_source::Event::Hold { consumer, hold })],
@@ -334,6 +353,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         Note::LiveReleasing(live::logic::Release::All) => {
             let mut msgs = vec![Msg::Inputs(inputs::Event::Unfeed(Consumer::Live))];
             msgs.extend(release(Consumer::Live));
+            msgs.push(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)));
             msgs.push(Msg::Live(live::Event::Released));
             msgs
         }
@@ -345,6 +365,7 @@ pub fn route(note: Note) -> Vec<Msg> {
         ],
         Note::LiveRouterStarted(started) => vec![Msg::Access(access::Event::RouterStarted(started))],
         Note::LiveRouterFound(state) => vec![Msg::Access(access::Event::RouterFound(state))],
+        Note::PcAddresses(pc) => vec![Msg::Live(live::Event::PcAddresses(pc))],
         Note::LiveServerClosed => vec![Msg::Access(access::Event::ServerClosed)],
         Note::OpeningsSaved => vec![Msg::Shell(Shell::FlushSettings)],
         #[cfg(test)]
@@ -542,6 +563,14 @@ mod tests {
             ]
         ));
         assert!(matches!(route(Note::QuitAsked).as_slice(), [Msg::Quit]));
+        assert!(matches!(
+            route(Note::TrayShown).as_slice(),
+            [Msg::Window(window::Event::TrayShown)]
+        ));
+        assert!(matches!(
+            route(Note::TrayMissing).as_slice(),
+            [Msg::Shell(Shell::StartWindow)]
+        ));
         assert!(matches!(
             route(Note::WindowAsked).as_slice(),
             [Msg::Shell(Shell::ShowWindow)]
@@ -745,7 +774,10 @@ mod tests {
         ));
         assert!(matches!(
             route(Note::DeviceHeld(Consumer::Live, None)).as_slice(),
-            [Msg::Preview(preview::Event::Streamed(None))]
+            [
+                Msg::Preview(preview::Event::Streamed(None)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))
+            ]
         ));
         assert!(matches!(
             route(Note::HeldDeviceChanged(Consumer::Live, Change::Failed)).as_slice(),
@@ -808,7 +840,10 @@ mod tests {
         ));
         assert!(matches!(
             route(Note::HeldScreenChanged(Consumer::Live, Change::Closed)).as_slice(),
-            [Msg::Live(live::Event::HeldScreen(Change::Closed))]
+            [
+                Msg::Live(live::Event::HeldScreen(Change::Closed)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))
+            ]
         ));
     }
 
@@ -851,13 +886,14 @@ mod tests {
             height: 1080,
             fps: (60, 1),
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         };
         assert!(matches!(
             route(Note::HoldDevice {
                 consumer: Consumer::Recording,
                 device: Box::new(capture::Device::described("v4l2:1", "Card", vec![mode.clone()])),
                 mode,
-                range: capture::RangeChoice::Auto,
+                color: capture::ColorChoice::default(),
             })
             .as_slice(),
             [Msg::DeviceSource(device_source::Event::Hold {
@@ -1019,6 +1055,7 @@ mod tests {
                 Msg::DeviceSource(device_source::Event::Release(Consumer::Live)),
                 Msg::ScreenSource(screen_source::Event::Release(Consumer::Live)),
                 Msg::SourceTabs(source_tabs::Event::Return(Panel::Stream)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
                 Msg::Live(live::Event::Released),
             ]
         ));
@@ -1053,6 +1090,13 @@ mod tests {
         assert!(matches!(
             route(Note::SourceWaiting(Consumer::Live)).as_slice(),
             [Msg::Live(live::Event::SourceWaiting)]
+        ));
+        assert!(matches!(
+            route(Note::CaptureCapped).as_slice(),
+            [
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Quality)),
+                Msg::Live(live::Event::Show(live::logic::Part::Quality))
+            ]
         ));
     }
 
@@ -1129,10 +1173,13 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_audio_s_changes_reach_the_stream_panel_s_audio_list() {
+    fn the_preview_audio_s_changes_reach_the_panels_audio_lists() {
         assert!(matches!(
             route(Note::PreviewAudioChanged).as_slice(),
-            [Msg::Live(live::Event::Show(live::logic::Part::Audio))]
+            [
+                Msg::Live(live::Event::Show(live::logic::Part::Audio)),
+                Msg::Recording(recording::Event::Show(recording::logic::Part::Audio))
+            ]
         ));
     }
 
@@ -1216,10 +1263,20 @@ mod tests {
         let state = live::router::State {
             router: None,
             pinhole: None,
+            ipv6_unconfirmed: false,
         };
         assert!(matches!(
             route(Note::LiveRouterFound(state)).as_slice(),
             [Msg::Access(access::Event::RouterFound(_))]
+        ));
+        let pc = live::router::Addresses {
+            ipv4: None,
+            ipv6: None,
+            gateway: None,
+        };
+        assert!(matches!(
+            route(Note::PcAddresses(pc)).as_slice(),
+            [Msg::Live(live::Event::PcAddresses(_))]
         ));
         assert!(matches!(
             route(Note::LiveServerClosed).as_slice(),
@@ -1243,8 +1300,8 @@ mod tests {
         ));
         // The Record panel's Codec shows the format's next encoder.
         assert!(matches!(
-            route(Note::LiveEncoderFailed("nvh264enc")).as_slice(),
-            [Msg::Recording(recording::Event::EncoderFailed("nvh264enc"))]
+            route(Note::LiveEncoderFailed("nvh264enc".into())).as_slice(),
+            [Msg::Recording(recording::Event::EncoderFailed(element))] if element == "nvh264enc"
         ));
     }
 
@@ -1356,6 +1413,7 @@ mod tests {
             height: 1080,
             fps: (60, 1),
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         };
         capture::Device::described("card", "ezcap Live GAMER ULTRA", vec![mode])
     }
@@ -1643,6 +1701,7 @@ mod tests {
                 height: 1080,
                 fps: (60, 1),
                 format: capture::mode::Format::Nv12,
+                manual_only: false,
             },
             format: capture::PixelFormat::Nv12,
             matrix: capture::Matrix::Bt709,
@@ -1942,7 +2001,7 @@ mod tests {
         type Tap = ();
         type OnBuffer = Consumer;
 
-        fn open(&mut self, _: &capture::Device, _: &capture::Mode, _: capture::RangeChoice, number: u64) -> u64 {
+        fn open(&mut self, _: &capture::Device, _: &capture::Mode, _: capture::ColorChoice, number: u64) -> u64 {
             let mut sim = self.0.borrow_mut();
             assert!(sim.sessions.is_empty(), "the device is opened twice at once");
             sim.opened += 1;
@@ -1991,7 +2050,7 @@ mod tests {
             self.0.borrow_mut().session(*number).presenting = presenting;
         }
 
-        fn set_range(&mut self, _: &u64, _: capture::RangeChoice) {}
+        fn set_color(&mut self, _: &u64, _: capture::ColorChoice) {}
 
         fn tap(&mut self, number: &u64, _: u32, consumer: Consumer) {
             self.0.borrow_mut().session(*number).taps.push(consumer);
@@ -2036,11 +2095,11 @@ mod tests {
             preview::logic::Command::Open {
                 device,
                 mode,
-                range,
+                color,
                 session,
             } => {
                 hub.release(&device.id, Consumer::Preview);
-                let acquired = hub.acquire(&device, &mode, range, Consumer::Preview);
+                let acquired = hub.acquire(&device, &mode, color, Consumer::Preview);
                 vec![preview::Event::Acquired {
                     session,
                     number: acquired.number(),
@@ -2074,8 +2133,8 @@ mod tests {
                 consumer,
                 device,
                 mode,
-                range,
-            } => vec![device_source::io::hold(hub, &device, &mode, range, consumer)],
+                color,
+            } => vec![device_source::io::hold(hub, &device, &mode, color, consumer)],
             Command::Reopen(device) => device_source::io::reopen(hub, device).into_iter().collect(),
             Command::Tap { consumer, id } => {
                 assert!(device_source::io::tap(hub, &id, consumer, consumer));
@@ -2212,7 +2271,7 @@ mod tests {
                         consumer,
                         device: Box::new(card()),
                         mode: playing_1080p60().mode,
-                        range: capture::RangeChoice::Auto,
+                        color: capture::ColorChoice::default(),
                     }));
                     // The pipeline is built once the device is held.
                     this.drain();
@@ -2370,7 +2429,7 @@ mod tests {
                     consumer,
                     device: Box::new(card()),
                     mode: playing_1080p60().mode,
-                    range: capture::RangeChoice::Auto,
+                    color: capture::ColorChoice::default(),
                 }));
                 run.drain();
             };
@@ -2439,7 +2498,7 @@ mod tests {
             consumer: Consumer::Recording,
             device: Box::new(capture::Device::described("v4l2:card", "Card", vec![mode.clone()])),
             mode,
-            range: capture::RangeChoice::Auto,
+            color: capture::ColorChoice::default(),
         }));
         router.drain(&mut run, &store);
         assert!(
@@ -2485,8 +2544,10 @@ mod tests {
                     Step::Released(device),
                     Step::Other(Msg::ScreenSource(screen_source::Event::Release(Consumer::Live))),
                     Step::Other(Msg::SourceTabs(source_tabs::Event::Return(Panel::Stream))),
+                    Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                     Step::Other(Msg::Live(live::Event::Released)),
                     Step::Other(Msg::Preview(preview::Event::Streamed(None))),
+                    Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                 ] if device == card
             ),
             "{:?}",
@@ -2649,6 +2710,7 @@ mod tests {
                         Some(Stage::Ready)
                     ),
                     Step::Screen(Msg::Live(live::Event::HeldScreen(Change::Ready)), Some(Stage::Ready)),
+                    Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                     Step::Other(Msg::Recording(recording::Event::SourceWaiting)),
                     Step::Other(Msg::Live(live::Event::SourceWaiting))
                 ]
@@ -2676,6 +2738,7 @@ mod tests {
                 run.log.as_slice(),
                 [
                     Step::Screen(Msg::Live(live::Event::HeldScreen(Change::Ready)), Some(Stage::Ready)),
+                    Step::Other(Msg::Recording(recording::Event::Show(recording::logic::Part::Quality))),
                     Step::Other(Msg::Live(live::Event::SourceWaiting))
                 ]
             ),

@@ -1,10 +1,14 @@
-//! The display hold on Linux: `org.freedesktop.ScreenSaver.Inhibit` on the session bus (KDE and
-//! GNOME honour it with no dialog). The inhibit lasts as long as the connection that asked, so a
-//! thread keeps it and calls `UnInhibit` when the hold is dropped. While the preview plays in
-//! sight, an idle inhibitor on the window's own `wl_surface` too (device preview research R19),
-//! which the compositor heeds only while the window is in sight (winit cannot tell whether it is
-//! minimized there).
+//! The display hold on Linux. On the session bus, the first of [`WAYS`] that takes it: the
+//! freedesktop screen saver (KDE and GNOME, with no dialog), else GNOME's session manager (MATE and
+//! Cinnamon have it too), else the freedesktop power manager (Xfce), else the desktop portal. In an
+//! X11 session the X server's own screen saver and display power timers too, always: the portal may
+//! say yes and do nothing. Each lasts as long as the connection that asked, so a thread keeps both
+//! and gives them back when the hold is dropped (compatibility FR-029, research R10). While the
+//! preview plays in sight, an idle inhibitor on the window's own `wl_surface` too (device preview
+//! research R19), which the compositor heeds only while the window is in sight (winit cannot tell
+//! whether it is minimized there).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -18,9 +22,13 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v
 use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use winit::window::Window;
-use zbus::blocking::{Connection as Bus, Proxy as BusProxy};
+use x11rb::connection::Connection as _;
+use x11rb::protocol::screensaver::ConnectionExt as _;
+use x11rb::rust_connection::RustConnection;
+use zbus::blocking::Connection as Bus;
+use zbus::zvariant::{OwnedObjectPath, Value};
 
-/// How long the screen saver may take to answer.
+/// How long each service may take to answer.
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) struct Hold {
@@ -40,17 +48,21 @@ impl Hold {
         let (stop, stopped) = mpsc::channel::<()>();
         let reason = reason.to_string();
         let spawned = std::thread::Builder::new().name("display-hold".into()).spawn(move || {
-            let (connection, cookie) = match inhibit(&reason) {
-                Ok(held) => held,
-                Err(error) => {
-                    log::warn!("power: the screen saver did not take the hold: {error}");
-                    return;
-                }
-            };
+            // First: it answers at once, and a service that hangs would hold it back.
+            let x11 = super::hotkeys::x11_session().then(suspend_x11).and_then(|suspended| {
+                suspended
+                    .inspect_err(|error| log::warn!("power: the X server did not take the hold: {error}"))
+                    .ok()
+            });
+            let bus = inhibit(&reason);
             // Until the hold is dropped (or the app ends: the sender goes).
             let _ = stopped.recv();
-            if let Err(error) = screen_saver(&connection).and_then(|p| p.call::<_, _, ()>("UnInhibit", &(cookie,))) {
-                log::warn!("power: the screen saver hold was not released: {error}");
+            // Its connection ends here, which ends its suspension.
+            drop(x11);
+            if let Some((bus, held)) = bus
+                && let Err(error) = held.release(&bus)
+            {
+                log::warn!("power: the hold on the session bus was not released: {error}");
             }
         });
         let stop = match spawned {
@@ -95,22 +107,147 @@ impl Drop for Hold {
     }
 }
 
-fn screen_saver(connection: &Bus) -> zbus::Result<BusProxy<'static>> {
-    BusProxy::new(
-        connection,
-        "org.freedesktop.ScreenSaver",
-        "/org/freedesktop/ScreenSaver",
-        "org.freedesktop.ScreenSaver",
-    )
+/// Keeps the X server from starting its screen saver and from turning the displays off, for as long
+/// as the connection lives.
+fn suspend_x11() -> Result<RustConnection, String> {
+    fn text(error: impl std::fmt::Display) -> String {
+        error.to_string()
+    }
+    let (connection, _) = x11rb::connect(None).map_err(text)?;
+    // `Suspend` came with 1.1.
+    let version = connection
+        .screensaver_query_version(1, 1)
+        .map_err(text)?
+        .reply()
+        .map_err(text)?;
+    let version = (version.server_major_version, version.server_minor_version);
+    if version < (1, 1) {
+        return Err(format!("its screen saver extension is {}.{}", version.0, version.1));
+    }
+    connection.screensaver_suspend(1).map_err(text)?.check().map_err(text)?;
+    connection.flush().map_err(text)?;
+    log::info!("power: the X server holds the screens on");
+    Ok(connection)
 }
 
-fn inhibit(reason: &str) -> zbus::Result<(Bus, u32)> {
-    let connection = zbus::blocking::connection::Builder::session()?
-        .method_timeout(TIMEOUT)
-        .build()?;
-    let cookie: u32 = screen_saver(&connection)?.call("Inhibit", &("CapturaX", reason))?;
-    log::info!("power: the screen saver holds the screens on (cookie {cookie})");
-    Ok((connection, cookie))
+/// "Idle" in the flags of GNOME's session manager, which the portal shares.
+const IDLE: u32 = 8;
+
+/// A service of the session bus that keeps the screens on.
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    ScreenSaver,
+    SessionManager,
+    PowerManagement,
+    Portal,
+}
+
+/// In the order they are tried. The portal is last: it answers yes before its backend has done
+/// anything, so nothing after it would ever be tried.
+const WAYS: [Way; 4] = [Way::ScreenSaver, Way::SessionManager, Way::PowerManagement, Way::Portal];
+
+/// What ends a hold.
+enum Held {
+    Cookie(Way, u32),
+    Request(OwnedObjectPath),
+}
+
+impl Way {
+    /// The service, its object and its interface.
+    fn address(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Way::ScreenSaver => (
+                "org.freedesktop.ScreenSaver",
+                "/org/freedesktop/ScreenSaver",
+                "org.freedesktop.ScreenSaver",
+            ),
+            Way::SessionManager => (
+                "org.gnome.SessionManager",
+                "/org/gnome/SessionManager",
+                "org.gnome.SessionManager",
+            ),
+            Way::PowerManagement => (
+                "org.freedesktop.PowerManagement",
+                "/org/freedesktop/PowerManagement/Inhibit",
+                "org.freedesktop.PowerManagement.Inhibit",
+            ),
+            Way::Portal => (
+                "org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Inhibit",
+            ),
+        }
+    }
+
+    fn inhibit(self, bus: &Bus, reason: &str) -> zbus::Result<Held> {
+        const APP: &str = "CapturaX";
+        let (service, path, interface) = self.address();
+        let (service, interface) = (Some(service), Some(interface));
+        let reply = match self {
+            Way::ScreenSaver | Way::PowerManagement => {
+                bus.call_method(service, path, interface, "Inhibit", &(APP, reason))
+            }
+            // The 0 stands for no X window.
+            Way::SessionManager => bus.call_method(service, path, interface, "Inhibit", &(APP, 0u32, reason, IDLE)),
+            Way::Portal => {
+                let options = HashMap::from([("reason", Value::from(reason))]);
+                bus.call_method(service, path, interface, "Inhibit", &("", IDLE, options))
+            }
+        }?;
+        Ok(match self {
+            Way::Portal => Held::Request(reply.body().deserialize()?),
+            _ => Held::Cookie(self, reply.body().deserialize()?),
+        })
+    }
+}
+
+impl Held {
+    fn release(&self, bus: &Bus) -> zbus::Result<()> {
+        match self {
+            Held::Cookie(way, cookie) => {
+                let (service, path, interface) = way.address();
+                let method = match way {
+                    Way::SessionManager => "Uninhibit",
+                    _ => "UnInhibit",
+                };
+                bus.call_method(Some(service), path, Some(interface), method, cookie)?;
+            }
+            Held::Request(path) => {
+                let (service, ..) = Way::Portal.address();
+                bus.call_method(
+                    Some(service),
+                    path,
+                    Some("org.freedesktop.portal.Request"),
+                    "Close",
+                    &(),
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The first service that takes the hold, and the connection it lasts with.
+fn inhibit(reason: &str) -> Option<(Bus, Held)> {
+    let bus = zbus::blocking::connection::Builder::session().and_then(|b| b.method_timeout(TIMEOUT).build());
+    let bus = match bus {
+        Ok(bus) => bus,
+        Err(error) => {
+            log::warn!("power: no session bus for the display hold: {error}");
+            return None;
+        }
+    };
+    for way in WAYS {
+        match way.inhibit(&bus, reason) {
+            Ok(held) => {
+                log::info!("power: {way:?} holds the screens on");
+                return Some((bus, held));
+            }
+            Err(error) => log::info!("power: {way:?} did not take the hold: {error}"),
+        }
+    }
+    log::warn!("power: no service on the session bus took the display hold");
+    None
 }
 
 struct Inhibitor {

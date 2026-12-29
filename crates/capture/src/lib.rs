@@ -18,13 +18,13 @@ pub mod tags;
 mod tap;
 pub mod test_source;
 
-pub use analysis::RangeChoice;
+pub use analysis::{ColorChoice, RangeChoice, StandardChoice};
 pub use device::Device;
 pub use frame::{Frame, Matrix, PixelFormat, Plane, Range};
 pub use mode::{Mode, ModeChoice};
 pub use monitor::{Monitor, MonitorEvent};
 pub use option::set_option;
-pub use screen::{Feed, ScreenEvent, ScreenSession, ScreenSource};
+pub use screen::{FedSource, Feed, ScreenEvent, ScreenSession, ScreenSource};
 pub use session::{Access, DeviceError, ErrorContext, Failure, Session, SessionEvent};
 pub use still::{Still, conversion, still};
 pub use tap::Tap;

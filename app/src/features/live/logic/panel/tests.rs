@@ -243,7 +243,7 @@ fn quality_rows_follow_the_saved_choices_and_bitrate() {
         mode: Some(mode.clone()),
     };
     let mut live = Live::default();
-    let rows = quality_rows(device(&running, true), &live);
+    let rows = quality_rows(device(&running, true), &live, None);
     assert_eq!(rows.source, device(&running, true));
     assert_eq!(rows.source.rate_text(), "60");
     assert!(rows.auto);
@@ -253,7 +253,7 @@ fn quality_rows_follow_the_saved_choices_and_bitrate() {
     // Lower choices: their items, and the automatic bitrate for them.
     live.resolution = Some(720);
     live.fps = Some(30);
-    let rows = quality_rows(device(&running, true), &live);
+    let rows = quality_rows(device(&running, true), &live, None);
     assert_eq!((rows.resolution, rows.rate), (1, 1));
     assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 30));
     // Above the source (the preview went down to 720p): the source's.
@@ -265,17 +265,17 @@ fn quality_rows_follow_the_saved_choices_and_bitrate() {
         .clone();
     live.resolution = Some(1080);
     live.fps = Some(60);
-    let rows = quality_rows(device(&small, true), &live);
+    let rows = quality_rows(device(&small, true), &live, None);
     assert_eq!((rows.resolution, rows.rate), (0, 0));
     assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 60));
     // A manual bitrate.
     live.bitrate = Some(8);
-    let rows = quality_rows(device(&running, false), &live);
+    let rows = quality_rows(device(&running, false), &live, None);
     assert!(!rows.auto);
     assert_eq!((rows.kbps, per_viewer(&rows)), (8000, 8.1));
     // No device: no items, 1080p60's automatic bitrate.
     live.bitrate = None;
-    let rows = quality_rows(QualitySource::None, &live);
+    let rows = quality_rows(QualitySource::None, &live, None);
     assert_eq!((rows.source, rows.resolutions.len()), (QualitySource::None, 0));
     assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
 }
@@ -297,7 +297,7 @@ fn a_screen_offers_native_then_the_steps_below_it() {
         fps,
     };
     let mut live = Live::default();
-    let rows = quality_rows(screen(1080, 144), &live);
+    let rows = quality_rows(screen(1080, 144), &live, None);
     assert_eq!(rows.source, screen(1080, 144));
     assert_eq!(rows.source.rate_text(), "144");
     assert_eq!(rows.resolutions, [None, Some(720), Some(480)]);
@@ -307,30 +307,30 @@ fn a_screen_offers_native_then_the_steps_below_it() {
     // A 1440p screen offers 1080p; the choices and their bitrate.
     live.resolution = Some(1080);
     live.fps = Some(60);
-    let rows = quality_rows(screen(1440, 144), &live);
+    let rows = quality_rows(screen(1440, 144), &live, None);
     assert_eq!(rows.resolutions, [None, Some(1080), Some(720), Some(480)]);
     assert_eq!((rows.resolution, rows.rate), (1, 2));
     assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
     // Above a 720p60 window: its native items, never scaled up.
-    let rows = quality_rows(screen(720, 60), &live);
+    let rows = quality_rows(screen(720, 60), &live, None);
     assert_eq!(rows.resolutions, [None, Some(480)]);
     assert_eq!(rows.rates, [None, Some(30)]);
     assert_eq!((rows.resolution, rows.rate), (0, 0));
     assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(720, 60));
     // Not known yet (a portal source before it plays): "Native" and every step, 1080p60's
     // bitrate unless a step is chosen.
-    let rows = quality_rows(screen(0, 0), &Live::default());
+    let rows = quality_rows(screen(0, 0), &Live::default(), None);
     assert_eq!(rows.resolutions, [None, Some(1440), Some(1080), Some(720), Some(480)]);
     assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
     assert_eq!(rows.kbps, record::bitrate::live_auto_kbps(1080, 60));
-    let rows = quality_rows(screen(0, 0), &live);
+    let rows = quality_rows(screen(0, 0), &live, None);
     assert_eq!((rows.resolution, rows.rate), (2, 2));
 }
 
 #[test]
 fn the_largest_mode_is_the_tallest_then_the_fastest() {
     let card = ezcap();
-    let largest = largest_mode(&card.modes).unwrap();
+    let largest = largest_mode(&card).unwrap();
     assert!(card.modes.iter().all(|m| m.height <= largest.height));
     assert!(
         card.modes
@@ -338,7 +338,7 @@ fn the_largest_mode_is_the_tallest_then_the_fastest() {
             .filter(|m| m.height == largest.height)
             .all(|m| m.fps_f64() <= largest.fps_f64())
     );
-    assert_eq!(largest_mode(&[]), None);
+    assert_eq!(largest_mode(&Device::described("none", "None", Vec::new())), None);
 }
 
 #[test]
@@ -374,4 +374,64 @@ fn the_preview_device_saves_as_empty() {
     assert_eq!(panels::device_choice("a", Some("a")), "");
     assert_eq!(panels::device_choice("b", Some("a")), "b");
     assert_eq!(panels::device_choice("b", None), "b");
+}
+
+/// The size the panel warns of for `source` as `listed`, and the size of the live's plan from a
+/// picture of `opened`.
+fn warned_and_made(listed: &Listed, settings: &Settings, facts: &Facts, opened: (u32, u32)) -> [Option<(u32, u32)>; 2] {
+    let outs = Panel::default().screens(Some(listed), settings, facts);
+    let [Out::Do(Command::ShowQuality(rows))] = outs.as_slice() else {
+        panic!("the rows: {outs:?}");
+    };
+    let encoder = facts.recording.live_encoder.clone().unwrap();
+    let source = recording::screen_video(opened.0, opened.1, 60, record::pipeline::InputMemory::System);
+    let lower = super::super::lower_video(&source, settings.live.resolution, settings.live.fps);
+    let chosen = lower.map_or(opened, |lower| (lower.width, lower.height));
+    let on_bytes: record::pipeline::OnBytes = std::sync::Arc::new(|_: &[u8]| {});
+    let plan = super::super::plan(&source, lower, encoder, None, Vec::new(), on_bytes);
+    assert_eq!(rows.kbps, plan.bitrate_kbps);
+    let made = (plan.width, plan.height);
+    [
+        rows.reduced.map(|reduced| reduced.size),
+        (made != chosen).then_some(made),
+    ]
+}
+
+fn h264() -> Facts {
+    use record::encoders::{Codec, Encoder, Vendor};
+    let mut facts = Facts::default();
+    facts.recording.live_encoder = Some(Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia));
+    facts
+}
+
+#[test]
+fn the_size_warned_of_is_the_size_the_live_makes() {
+    for (size, resolution, want) in [
+        ((5120, 1440), None, Some((4096, 1152))),
+        ((7680, 2160), Some(1440), Some((4096, 1152))),
+        ((5120, 1440), Some(1080), None),
+        ((4096, 2560), None, Some((3884, 2428))),
+        ((3840, 2160), None, None),
+        ((2160, 3840), None, None),
+    ] {
+        let listed = Listed {
+            screens: vec![platform::capture::Screen {
+                path: "wide".into(),
+                model: "Wide".into(),
+                left: 0,
+                top: 0,
+                width: size.0,
+                height: size.1,
+                refresh_hz: 60,
+                handle: 1,
+            }],
+            ..Listed::default()
+        };
+        let mut settings = Settings::default();
+        settings.live.source = settings::RecordSource::Screen;
+        settings.live.screen = "wide".into();
+        settings.live.resolution = resolution;
+        let shown = warned_and_made(&listed, &settings, &h264(), size);
+        assert_eq!(shown, [want, want], "{size:?} at {resolution:?}");
+    }
 }

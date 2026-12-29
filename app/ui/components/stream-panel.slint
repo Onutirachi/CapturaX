@@ -105,6 +105,9 @@ export global Stream {
     in-out property <[AudioSheetRow]> input-rows;
     in-out property <[AudioSheetRow]> app-rows;
     in-out property <bool> no-inputs;
+    // False: this system cannot capture System and apps; they show the reason (compatibility
+    // FR-025).
+    in-out property <bool> app-sound: true;
     in-out property <bool> sources-full;
     // The sheet shown over the Audio category; closed when the panel closes and on Escape.
     in-out property <RecordSheet> sheet: RecordSheet.none;
@@ -140,6 +143,10 @@ export global Stream {
     in-out property <bool> quality-auto: true;
     in-out property <string> quality-mbps;
     in-out property <string> quality-per-viewer;
+    // The size made when the choices need a smaller one (compatibility FR-002a); empty: none.
+    in-out property <string> quality-warning;
+    // Under FPS: the capture gives about 60 frames a second at most (FR-005a); empty: none.
+    in-out property <string> quality-rate-warning;
     callback quality-resolution-picked(int);
     callback quality-fps-picked(int);
     callback quality-auto-toggled(bool);
@@ -149,8 +156,8 @@ export global Stream {
     // Access's **Link** row (FR-012 to FR-014), set by Rust (app/src/app/access.rs): the paths
     // the control offers (0 IPv4, 1 IPv6, 2 Local network) and the chosen one's index, the link
     // (empty: unknown), its tag (0 none, 1 UPnP, 2 CGNAT, 3 Port closed, 4 No UPnP amber, 5 No
-    // UPnP red), its card (0 none, 1 CGNAT, 2 Port closed, 3 UPnP unavailable), whether Copy is
-    // on, and the configured port for the texts.
+    // UPnP red, 6 VPN/CGNAT amber), its card (0 none, 1 CGNAT, 2 Port closed, 3 UPnP unavailable),
+    // whether Copy is on, and the configured port for the texts.
     in-out property <[int]> link-paths: [0, 2];
     in-out property <int> link-path;
     in-out property <string> link-url;
@@ -527,6 +534,7 @@ export component StreamPanel inherits PanelShell {
                 sources: Stream.audio-sources;
                 sources-full: Stream.sources-full;
                 no-inputs: Stream.no-inputs;
+                app-sound: Stream.app-sound;
                 system-toggled(on) => { Stream.system-toggled(on); }
                 system-volume-changed(value) => { Stream.system-volume-changed(value); }
                 choose-apps => { Stream.sheet = RecordSheet.choose; }
@@ -600,6 +608,7 @@ export component StreamPanel inherits PanelShell {
                 // ones; the live never scales up.
                 if Stream.quality-resolutions.length > 0: QualityRow {
                     text: @tr("Resolution");
+                    warning: Stream.quality-warning;
 
                     VerticalLayout {
                         alignment: center;
@@ -615,6 +624,7 @@ export component StreamPanel inherits PanelShell {
 
                 if Stream.quality-rates.length > 0: QualityRow {
                     text: @tr("FPS");
+                    warning: Stream.quality-rate-warning;
 
                     VerticalLayout {
                         alignment: center;
@@ -750,12 +760,16 @@ export component StreamPanel inherits PanelShell {
                                         TipTag {
                                             value: Stream.link-tag == 1 ? @tr("UPnP")
                                                 : Stream.link-tag == 2 ? @tr("CGNAT")
+                                                : Stream.link-tag == 6 ? @tr("VPN/CGNAT")
                                                 : Stream.link-tag == 3 ? @tr("Port closed")
                                                 : @tr("No UPnP");
-                                            kind: Stream.link-tag == 1 ? "good" : Stream.link-tag == 4 ? "warn" : "bad";
+                                            kind: Stream.link-tag == 1 ? "good" : Stream.link-tag == 4 || Stream.link-tag == 6 ? "warn" : "bad";
                                             tip: Stream.link-tag == 1 && Stream.link-paths[Stream.link-path] == 1
                                                 ? @tr("IPv6 inbound opened on the router through UPnP")
                                                 : Stream.link-tag == 1 ? @tr("Port {} opened on the router through UPnP", Stream.link-port)
+                                                : Stream.link-tag == 6 ? @tr("Public address differs from the router's: VPN or CGNAT")
+                                                : Stream.link-tag == 4 && Stream.link-paths[Stream.link-path] == 1
+                                                ? @tr("Inbound IPv6 not confirmed by the router")
                                                 : Stream.link-tag == 4 ? @tr("Manual forwarding of port {} required", Stream.link-port)
                                                 : "";
                                         }

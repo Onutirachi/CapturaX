@@ -12,7 +12,8 @@
 
 ## Decisions
 
-<!-- Decisions taken with the maintainer that are not yet reflected elsewhere, with the reason. -->
+<!-- Decisions taken with the maintainer that are not yet reflected elsewhere, with the reason.
+Taken by the agent: say whether it has a source, was measured or is assumed. -->
 
 -
 

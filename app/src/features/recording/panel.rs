@@ -26,7 +26,11 @@ pub fn list_audio(r: &settings::Recording, shared: &mut Shared<'_>) -> Event {
     let scale = shared.ui.app.window().scale_factor();
     let known = shared.apps.known(Panel::Record, r, scale);
     let stale = shared.apps.take_stale(Panel::Record);
-    Event::KnownApps { known, stale }
+    Event::KnownApps {
+        known,
+        stale,
+        app_sound: platform::audio::app_sound(),
+    }
 }
 
 /// The Audio category's rows and sheets (FR-016, FR-017).
@@ -38,6 +42,7 @@ pub fn show_audio(rows: &AudioRows, shared: &Shared<'_>) {
     record.set_excluded(rows.excluded.as_str().into());
     record.set_sources_full(rows.full);
     record.set_no_inputs(rows.inputs.is_empty());
+    record.set_app_sound(rows.app_sound);
     crate::ui::sync_rows(
         &record.get_audio_sources(),
         rows.sources
@@ -81,6 +86,7 @@ pub fn list_screens(windows: bool, portal: bool, shared: &Shared<'_>) -> Event {
             Vec::new()
         },
         portal: portal && platform::screencast::ScreenCast::available(),
+        capped: platform::capture::rate_capped(),
     }))
 }
 
@@ -102,7 +108,8 @@ pub fn resolve_app(text: &str, target: AppTarget, shared: &Shared<'_>) -> Event 
 pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
     let PanelRows::Record {
         modes,
-        range,
+        color,
+        streamed,
         codecs,
         codec,
         gb_per_hour,
@@ -120,12 +127,18 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
         source_kind,
         mbps: panels::quality::mbps_text(rows.kbps).into(),
         estimate: format!("{gb_per_hour:.1}").into(),
+        warning: rows
+            .reduced
+            .map(|reduced| panels::ui::reduced_text(&texts, &reduced))
+            .unwrap_or_default(),
+        rate_warning: panels::ui::capped_text(&texts, rows.capped),
         ..RecordQuality::default()
     };
     match &rows.source {
         QualitySource::Device { preview, .. } => {
             quality.preview = *preview;
             quality.preview_lock = *preview;
+            quality.live_lock = *streamed;
             quality.device = true;
             quality.modes = model(
                 modes
@@ -135,7 +148,8 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
             );
             let current = modes.iter().position(|i| i.current).map_or(-1, index);
             record.set_quality_mode(current);
-            record.set_quality_range(match range {
+            record.set_quality_standard(crate::features::preview::ui::standard_index(color.standard));
+            record.set_quality_range(match color.range {
                 capture::RangeChoice::Auto => 0,
                 capture::RangeChoice::Full => 1,
                 capture::RangeChoice::Limited => 2,
@@ -179,7 +193,7 @@ pub fn show_quality(rows: &QualityRows, shared: &Shared<'_>) {
                     vendor => vendor_name(vendor).into(),
                 },
                 tag_kind: "rate".into(),
-                ..plain(codec_name(e.codec).into())
+                ..plain(panels::quality::codec_name(e.codec).into())
             })
             .collect(),
     );
@@ -202,15 +216,6 @@ fn plain(text: slint::SharedString) -> MenuItem {
     MenuItem {
         text,
         ..MenuItem::default()
-    }
-}
-
-/// A format as Codec names it (FR-025).
-fn codec_name(codec: record::encoders::Codec) -> &'static str {
-    match codec {
-        record::encoders::Codec::H264 => "H.264",
-        record::encoders::Codec::Hevc => "HEVC",
-        record::encoders::Codec::Av1 => "AV1",
     }
 }
 

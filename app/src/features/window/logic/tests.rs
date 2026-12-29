@@ -206,6 +206,44 @@ fn showing_at_start_draws_before_the_window_shows() {
 }
 
 #[test]
+fn a_start_with_the_system_opens_the_window_when_no_panel_comes() {
+    let start = Instant::now();
+    let mut window = opened(start);
+    assert!(handle_with(&mut window, Event::AwaitTray, start, false).is_empty());
+    assert_eq!(window.next_wake(), Some(start + TRAY_WAIT));
+    assert!(handle_with(&mut window, Event::Tick, start + TRAY_WAIT - MS, false).is_empty());
+    assert_eq!(
+        handle_with(&mut window, Event::Tick, start + TRAY_WAIT, false),
+        [Out::Tell(Note::TrayMissing)]
+    );
+    // Once: a panel at 20 s only brings the icon.
+    assert_eq!(window.next_wake(), None);
+    let later = start + 2 * TRAY_WAIT;
+    assert!(handle_at(&mut window, Event::TrayShown, later).is_empty());
+    assert!(handle_at(&mut window, Event::Tick, later).is_empty());
+}
+
+#[test]
+fn a_start_with_the_system_stays_in_the_tray_when_the_panel_comes_in_time() {
+    let start = Instant::now();
+    let mut window = opened(start);
+    handle_with(&mut window, Event::AwaitTray, start, false);
+    assert!(handle_at(&mut window, Event::TrayShown, start + TRAY_WAIT / 2).is_empty());
+    assert_eq!(window.next_wake(), None);
+    // Also when the panel is gone again at 10 s.
+    assert!(handle_with(&mut window, Event::Tick, start + TRAY_WAIT, false).is_empty());
+}
+
+#[test]
+fn a_window_asked_for_ends_the_wait_for_the_panel() {
+    let start = Instant::now();
+    let mut window = opened(start);
+    handle_with(&mut window, Event::AwaitTray, start, false);
+    handle_with(&mut window, Event::Show(Showing::Again), start + MS, false);
+    assert!(handle_with(&mut window, Event::Tick, start + TRAY_WAIT, false).is_empty());
+}
+
+#[test]
 fn a_window_that_cannot_hide_goes_and_comes_back_as_it_was() {
     let start = Instant::now();
     let mut window = opened(start);
@@ -453,4 +491,14 @@ fn the_monitor_is_read_again_while_unknown() {
         handle_at(&mut window, Event::MonitorCheck, Instant::now()),
         [Out::Do(Command::ReadMonitor)]
     );
+}
+
+#[test]
+fn a_start_with_the_system_stays_hidden_only_with_an_icon_or_a_panel_to_wait_for() {
+    assert_eq!(start(true, true, false), Start::Hidden);
+    assert_eq!(start(true, false, true), Start::AwaitTray);
+    assert_eq!(start(true, false, false), Start::Window);
+    for (shown, waits) in [(true, false), (false, true), (false, false)] {
+        assert_eq!(start(false, shown, waits), Start::Window);
+    }
 }

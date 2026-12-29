@@ -14,8 +14,10 @@ use crate::features::preview::logic as preview;
 use crate::features::recording::logic::{self as recording, AppTarget, ShownName, VideoChoice};
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::audio::{self, AppChoice, AudioRows, AudioUi, InputChoice, KnownApp, WindowAudio};
-use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
+use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi, Reduced};
+use crate::panels::source;
 use crate::panels::{self, DeviceRow, Panel as PanelKind};
+use crate::services::screens::Consumer;
 
 type Outs = Vec<Out<Command, Edit>>;
 
@@ -46,6 +48,8 @@ pub struct Listed {
     pub windows: Vec<platform::capture::Window>,
     pub portal: bool,
     pub device: Option<Opened>,
+    /// Windows gives about 60 frames a second at most of a window (`platform::capture::rate_capped`).
+    pub capped: bool,
 }
 
 /// The Stream panel: the rows last shown and the window picked in this run.
@@ -82,6 +86,21 @@ impl Panel {
         self.devices = None;
         self.audio = None;
         self.quality = None;
+    }
+
+    /// The smaller size Quality warns of; None also when it does not show.
+    pub fn warned(&self) -> Option<Reduced> {
+        self.quality.as_ref()?.reduced
+    }
+
+    /// Quality warns of `reduced`, for the starts' tests.
+    #[cfg(test)]
+    pub fn warns(&mut self, reduced: Reduced) {
+        let rows = quality_rows(QualitySource::None, &Live::default(), None);
+        self.quality = Some(QualityRows {
+            reduced: Some(reduced),
+            ..rows
+        });
     }
 
     /// Shows `part` again when it changed: the Devices rows at once, the Audio list and Quality
@@ -128,13 +147,22 @@ impl Panel {
         vec![Out::Do(Command::ShowDevices(rows))]
     }
 
-    /// The executor listed the known apps of the live's list (`stale`: an icon changed): its rows,
+    /// The executor listed the known apps of the live's list (`stale`: an icon changed; `app_sound`:
+    /// this system captures System and apps): its rows,
     /// shown when they changed.
-    pub fn known_apps(&mut self, known: &[KnownApp], stale: bool, settings: &Settings, facts: &Facts) -> Outs {
+    pub fn known_apps(
+        &mut self,
+        known: &[KnownApp],
+        stale: bool,
+        app_sound: bool,
+        settings: &Settings,
+        facts: &Facts,
+    ) -> Outs {
         if stale {
             self.audio = None;
         }
-        let rows = audio_rows(&inputs(facts), known, settings, self.window_audio.as_ref());
+        let rows = audio_rows(&inputs(facts), known, settings, self.window_audio.as_ref())
+            .with_app_sound(app_sound && !facts.preview_audio.no_sound());
         if self.audio.as_ref() == Some(&rows) {
             return Vec::new();
         }
@@ -149,7 +177,20 @@ impl Panel {
             self.quality = None;
             return Vec::new();
         };
-        let rows = quality_rows(self.quality_source(listed, settings, facts), &settings.live);
+        let source = self.quality_source(listed, settings, facts);
+        let reduced = facts.recording.live_encoder.as_ref().and_then(|encoder| {
+            let chosen = self.output(&source, listed, settings, facts)?;
+            Reduced::of(chosen, encoder, true)
+        });
+        let choice = recording::video_choice(
+            &settings.live,
+            &listed.screens,
+            self.window,
+            &listed.windows,
+            listed.portal,
+        );
+        let capped = choice.is_some_and(|choice| source::capped(&choice, listed.capped, facts));
+        let rows = quality_rows(source, &settings.live, reduced).with_cap(capped);
         if self.quality.as_ref() == Some(&rows) {
             return Vec::new();
         }
@@ -200,6 +241,42 @@ impl Panel {
             }
             None => QualitySource::None,
         }
+    }
+
+    /// The size the live would make of `source` before the encoder's limit, as Go live does: from
+    /// the mode a device would open in, or the session a recording already opened. None while the
+    /// source's size is not known.
+    fn output(
+        &self,
+        source: &QualitySource,
+        listed: &Listed,
+        settings: &Settings,
+        facts: &Facts,
+    ) -> Option<(u32, u32)> {
+        let live = &settings.live;
+        let (width, height) = match source {
+            QualitySource::Device { mode, preview, .. } => {
+                let shared = listed.device.as_ref().is_some_and(|opened| !opened.alone);
+                let opens = (!preview && !shared)
+                    .then(|| super::open_mode(live_device(settings, facts)?, live.resolution, live.fps))
+                    .flatten();
+                let mode = opens.or_else(|| mode.clone())?;
+                (mode.width, mode.height)
+            }
+            QualitySource::Screen { width, height, .. } => {
+                let screens = &listed.screens;
+                recording::video_choice(live, screens, self.window, &listed.windows, listed.portal)
+                    .and_then(|choice| source::shared_size(Consumer::Live, &choice, screens, live.title_bar, facts))
+                    .unwrap_or((*width, *height))
+            }
+            QualitySource::None => return None,
+        };
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let own = recording::screen_video(width, height, 0, record::pipeline::InputMemory::System);
+        let out = recording::narrowed(own, live.resolution, None);
+        Some((out.width, out.height))
     }
 
     /// A screen, a device or the portal's cast chosen: the window picked before is dropped, and
@@ -469,8 +546,8 @@ impl Panel {
                     save_live(&mut outs, settings, |l| l.bitrate = Some(mbps));
                 }
             }
-            // The Record panel's only: the Stream panel has no Mode, Color range or Codec.
-            QualityUi::Mode(_) | QualityUi::Range(_) | QualityUi::Codec(_) => {
+            // The Record panel's only: the Stream panel has no Mode, color choices or Codec.
+            QualityUi::Mode(_) | QualityUi::Range(_) | QualityUi::Standard(_) | QualityUi::Codec(_) => {
                 self.quality = Some(rows);
                 return Vec::new();
             }
@@ -529,8 +606,8 @@ fn device_source(settings: &Settings, facts: &Facts, opened: Option<&Opened>) ->
             preview::mode_to_open(device, stored)?
         }
         _ => {
-            let open = super::open_mode(&device.modes, settings.live.resolution, settings.live.fps)?;
-            largest_mode(&device.modes).cloned().unwrap_or(open)
+            let open = super::open_mode(device, settings.live.resolution, settings.live.fps)?;
+            largest_mode(device).cloned().unwrap_or(open)
         }
     };
     Some(QualitySource::Device {
@@ -673,13 +750,24 @@ pub fn live_rates(native: u32) -> Vec<Option<u32>> {
         .collect()
 }
 
-/// A device's largest mode: the tallest, then the fastest (what another device offers, FR-010).
-pub fn largest_mode(modes: &[capture::Mode]) -> Option<&capture::Mode> {
-    modes.iter().max_by(|a, b| {
+/// A device's largest mode: the tallest, then the fastest (what another device offers, FR-010), one only
+/// for a choice by hand left out. The format it has now where it tells one: a camera of the older Windows
+/// interface may refuse every other (compatibility FR-011, FR-012).
+pub fn largest_mode(device: &Device) -> Option<&capture::Mode> {
+    if let Some(now) = current_mode(device) {
+        return Some(now);
+    }
+    capture::mode::for_automatic(&device.modes).into_iter().max_by(|a, b| {
         (a.height, a.width)
             .cmp(&(b.height, b.width))
             .then(a.fps_f64().total_cmp(&b.fps_f64()))
     })
+}
+
+/// The mode of the format `device` says it has now.
+pub fn current_mode(device: &Device) -> Option<&capture::Mode> {
+    let now = capture::mode::resolve(&capture::ModeChoice::AutoSource, &device.modes, device.signal)?;
+    device.modes.iter().find(|mode| **mode == now)
 }
 
 /// A frame rate as the FPS items count it: rounded, at least 1.
@@ -691,8 +779,8 @@ pub fn whole_fps(mode: &capture::Mode) -> u32 {
 /// its first items give, or a screen or window with its size and rate, Native first; the live's
 /// **Resolution** and **FPS** never above the source, and the **Bitrate** with its "≈ X
 /// Mbps/viewer". Without a source, or while a screen's size or rate is not known, the bitrate
-/// counts 1080p60.
-pub fn quality_rows(source: QualitySource, live: &Live) -> QualityRows {
+/// counts 1080p60. `reduced`: the smaller size the live makes of these choices.
+pub fn quality_rows(source: QualitySource, live: &Live, reduced: Option<Reduced>) -> QualityRows {
     let size = match &source {
         QualitySource::Device { mode: Some(mode), .. } => Some((mode.height, whole_fps(mode))),
         QualitySource::Screen { height, fps, .. } => Some((*height, *fps)),
@@ -715,6 +803,7 @@ pub fn quality_rows(source: QualitySource, live: &Live) -> QualityRows {
         .copied()
         .flatten()
         .unwrap_or(if height > 0 { height } else { 1080 });
+    let out_height = reduced.map_or(out_height, |reduced| reduced.size.1);
     let out_fps = rates
         .get(rate)
         .copied()
@@ -732,6 +821,8 @@ pub fn quality_rows(source: QualitySource, live: &Live) -> QualityRows {
         rate,
         auto: live.bitrate.is_none(),
         kbps,
+        reduced,
+        capped: false,
         panel: PanelRows::Stream {
             per_viewer: record::bitrate::mbps_per_viewer(kbps),
         },

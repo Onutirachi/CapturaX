@@ -125,6 +125,47 @@ pub enum GpuTarget {
     Window { handle: u64, title_bar: bool },
 }
 
+/// The Direct3D 11 device of a capture ([`GpuCapture::start`]).
+pub struct GpuDevice {
+    #[cfg(windows)]
+    device: os::gpu_capture::Device,
+    context: gst::Context,
+}
+
+impl GpuDevice {
+    /// A device on the graphics card `card` ([`crate::GraphicsCard::luid`]), or on the default one:
+    /// for None, and for a card that is not there. An error on Linux.
+    pub fn new(card: Option<i64>) -> Result<GpuDevice, String> {
+        #[cfg(windows)]
+        {
+            let device =
+                os::gpu_capture::Device::new(card).map_err(|error| format!("no Direct3D 11 device: {error}"))?;
+            let context = device.gst_context();
+            Ok(GpuDevice { device, context })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = card;
+            Err("no Direct3D 11 on this system".into())
+        }
+    }
+
+    /// The graphics card it is on.
+    pub fn card(&self) -> i64 {
+        #[cfg(windows)]
+        return self.device.card();
+        #[cfg(not(windows))]
+        0
+    }
+
+    /// The device as GStreamer's context (`gst.d3d11.device.handle`). The pipeline the pictures go
+    /// to must have it before it plays: with another device it copies pictures not written yet
+    /// (compatibility FR-009).
+    pub fn context(&self) -> gst::Context {
+        self.context.clone()
+    }
+}
+
 /// A screen or window captured through Windows Graphics Capture at the screen's full rate
 /// (direct link FR-043, research R21): each new picture as it is composed, on the GPU, without
 /// the capture border; with the cursor for a screen, for a window only while its app is in front
@@ -145,28 +186,35 @@ impl GpuCapture {
         false
     }
 
-    /// Starts capturing `target` for a `fps` output: at most two pictures a frame period come.
-    /// `on_picture` runs on a system thread for each new picture (none while nothing changes or a
+    /// Starts capturing `target` on `device` for a `fps` output: at most two pictures a frame period
+    /// come. `on_picture` runs on a system thread for each new picture (none while nothing changes or a
     /// window is minimized): a buffer of one `D3D11Memory` (B8G8R8A8, shareable with Direct3D 12
     /// on the GPU; its texture is reused once the buffer is freed), its size and when Windows
     /// composed it. `on_closed` runs once when the window closes, the screen leaves or the
     /// graphics device is lost (a driver reset or update, hardening FR-006).
     pub fn start(
+        device: GpuDevice,
         target: GpuTarget,
         fps: u32,
         on_picture: impl Fn(gst::Buffer, (u32, u32), std::time::Instant) + Send + Sync + 'static,
         on_closed: impl Fn() + Send + Sync + 'static,
     ) -> Result<GpuCapture, String> {
         #[cfg(windows)]
-        return os::gpu_capture::Capture::start(target, fps, on_picture, on_closed)
+        return os::gpu_capture::Capture::start(device.device, target, fps, on_picture, on_closed)
             .map(GpuCapture)
             .map_err(|error| format!("cannot capture {target:?}: {error}"));
         #[cfg(not(windows))]
         {
-            let _ = (fps, on_picture, on_closed);
+            let _ = (device, fps, on_picture, on_closed);
             Err(format!("cannot capture {target:?} on this system"))
         }
     }
+}
+
+/// Whether Windows Graphics Capture gives about 60 pictures a second at most here: Windows before 11
+/// 24H2, without `MinUpdateInterval` (compatibility FR-005a). False on Linux, which has none.
+pub fn rate_capped() -> bool {
+    cfg!(windows) && !GpuCapture::full_rate()
 }
 
 /// `MinUpdateInterval` for a `fps` output, in 100 ns units: half the frame period, at least 1 ms

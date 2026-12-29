@@ -16,7 +16,8 @@ pub struct Device {
     pub base_name: String,
     /// One per resolution × frame rate, largest first.
     pub modes: Vec<Mode>,
-    /// The input the device reports; always none in this spec (research R3).
+    /// The input the device reports; for a camera of the older Windows interface, the format it has
+    /// now (compatibility FR-011).
     pub signal: Option<Signal>,
     /// The GStreamer device, to create its source element. `None` only for devices built by
     /// tests.
@@ -101,6 +102,43 @@ pub fn identity(props: &[(String, String)]) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Whether a device's id is one of the older Windows interface (DirectShow): most often a program's
+/// camera (`@device:sw:`), or a card whose driver has only that one (`@device:pnp:` and its path).
+pub fn is_older_interface(id: &str) -> bool {
+    id.starts_with("mf:@device:")
+}
+
+/// The USB vendor and product numbers in a Windows device's id (`vid_046d&pid_082d`), if any.
+fn model(id: &str) -> Option<&str> {
+    let at = id.find("vid_")?;
+    id.get(at..at + "vid_0000&pid_0000".len())
+        .filter(|model| model[8..].starts_with("&pid_"))
+}
+
+/// Whether an older interface's entry is a device that a newer one of `devices` already lists: the
+/// same name and numbers, or neither with numbers (Chromium's rule, compatibility FR-011).
+pub(crate) fn is_double(device: &Device, devices: &[Device]) -> bool {
+    is_older_interface(&device.id)
+        && devices.iter().any(|other| {
+            !is_older_interface(&other.id)
+                && other.base_name == device.base_name
+                && model(&other.id) == model(&device.id)
+        })
+}
+
+/// The listed device that a saved one of the older interface became (a driver update): the only one
+/// of the newer interface with its `name`, when `id` is no longer listed. Never the other way: an
+/// unplugged camera must not become a program's camera with its name.
+pub fn moved<'a>(id: &str, name: &str, devices: &'a [Device]) -> Option<&'a Device> {
+    if !is_older_interface(id) || find(id, devices).is_some() {
+        return None;
+    }
+    let mut named = devices
+        .iter()
+        .filter(|d| !is_older_interface(&d.id) && d.base_name == name);
+    named.next().filter(|_| named.next().is_none())
 }
 
 /// Numbers repeated names " (2)", " (3)" in list order (FR-003); the first keeps its name.
@@ -215,6 +253,55 @@ mod tests {
         numbered(&mut devices);
         let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["C920", "USB Video", "USB Video (2)"]);
+    }
+
+    const OLDER: &str = r"mf:@device:sw:{860bb310}\{a3fce0f5}";
+
+    #[test]
+    fn a_device_in_both_interfaces_is_listed_once() {
+        let newer = |path: &str| Device::described(&format!(r"mf:\\?\{path}"), "Card", vec![]);
+        let card = newer("usb#vid_32ed&pid_3201&mi_00#1#{e5323777}\\global");
+        let virtual_camera = newer("swd#vcamdevapi#1#{e5323777}\\global");
+        let same = Device::described(
+            r"mf:@device:pnp:\\?\usb#vid_32ed&pid_3201&mi_00#1#{65e8773d}",
+            "Card",
+            vec![],
+        );
+        let program = Device::described(OLDER, "Card", vec![]);
+        assert!(is_double(&same, std::slice::from_ref(&card)));
+        assert!(is_double(&program, std::slice::from_ref(&virtual_camera)));
+        assert!(!is_double(&program, std::slice::from_ref(&card)), "other numbers");
+        assert!(
+            !is_double(&same, &[Device::described(&card.id, "Other", vec![])]),
+            "another name"
+        );
+        // Two equal cards of the newer interface, or two programs' cameras, are two devices.
+        assert!(!is_double(&card, std::slice::from_ref(&card)));
+        assert!(!is_double(&program, std::slice::from_ref(&same)));
+    }
+
+    #[test]
+    fn a_saved_device_moves_to_the_newer_interface_by_name() {
+        let card = Device::described("mf:card", "Card", vec![]);
+        let second = Device::described("mf:second", "Card", vec![]);
+        let older = Device::described(OLDER, "Card", vec![]);
+        let to = |id: &str, name: &str, devices: &[Device]| moved(id, name, devices).map(|d| d.id.clone());
+        assert_eq!(
+            to(OLDER, "Card", std::slice::from_ref(&card)).as_deref(),
+            Some("mf:card")
+        );
+        assert_eq!(to(OLDER, "Other", std::slice::from_ref(&card)), None);
+        assert_eq!(to(OLDER, "Card", &[card.clone(), older.clone()]), None, "still listed");
+        assert_eq!(
+            to(OLDER, "Card", &[card, second]),
+            None,
+            "two equal cards: not known which"
+        );
+        assert_eq!(
+            to("mf:card", "Card", &[older]),
+            None,
+            "an unplugged camera stays itself"
+        );
     }
 
     #[test]

@@ -19,8 +19,14 @@ pub(crate) fn make_exclusive(socket: &Socket) -> io::Result<()> {
 /// interface's addresses from `getifaddrs`.
 pub(crate) fn local_ipv4() -> Option<Ipv4Addr> {
     let route = std::fs::read_to_string("/proc/net/route").ok()?;
-    let interface = crate::net::default_route_interface(&route)?;
+    let (interface, _) = crate::net::default_route(&route)?;
     crate::net::pick_ipv4(interface_ipv4(interface))
+}
+
+/// The default route's router, from `/proc/net/route`.
+pub(crate) fn default_gateway() -> Option<Ipv4Addr> {
+    let route = std::fs::read_to_string("/proc/net/route").ok()?;
+    crate::net::default_route(&route)?.1
 }
 
 /// A global IPv6 address from `/proc/net/if_inet6` (research R13).

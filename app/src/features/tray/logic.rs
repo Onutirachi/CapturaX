@@ -11,10 +11,10 @@ use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
 /// The tray icon and the activity shown.
 #[derive(Debug)]
 pub struct Tray {
-    /// The system has a tray.
+    /// The system has a tray now: on Linux its panel comes and goes.
     available: bool,
-    /// The icon shows (or is being created).
-    shown: bool,
+    /// The icon is made (or being created); it shows while the system has a tray.
+    made: bool,
     /// What runs, as the tray and the taskbar button show it.
     activity: Activity,
 }
@@ -24,7 +24,7 @@ impl Tray {
     pub fn new(available: bool) -> Self {
         Self {
             available,
-            shown: false,
+            made: false,
             activity: Activity::Idle,
         }
     }
@@ -34,6 +34,8 @@ impl Tray {
 pub enum Event {
     /// The event loop runs: the icon can be created, and its clicks have where to go.
     Started,
+    /// The system has a tray now, or no more (compatibility FR-029).
+    Available(bool),
     /// The settings panel's Keep in tray.
     KeepInTrayPicked(bool),
     /// The icon could not be created: closing quits, since nothing would bring the window back.
@@ -50,7 +52,9 @@ pub enum Event {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Shows the icon with this activity.
+    /// Offers Keep in tray in the settings panel, or not.
+    Offer(bool),
+    /// Makes the icon with this activity.
     Create(Activity),
     Remove,
     /// The menu's texts in the language shown.
@@ -75,13 +79,13 @@ impl Apply for Edit {
 type Outs = Vec<Out<Command, Edit>>;
 
 impl Tray {
-    /// Shows or removes the icon to match Keep in tray.
-    fn sync(&mut self, keep_in_tray: bool) -> Outs {
-        let wanted = self.available && keep_in_tray;
-        if wanted == self.shown {
+    /// Makes or removes the icon to match Keep in tray. Made with no tray too: it shows when one
+    /// comes (compatibility FR-029).
+    fn sync(&mut self, wanted: bool) -> Outs {
+        if wanted == self.made {
             return Vec::new();
         }
-        self.shown = wanted;
+        self.made = wanted;
         // Keep in tray turned on during a recording or a live shows it.
         vec![Out::Do(if wanted {
             Command::Create(self.activity)
@@ -99,13 +103,26 @@ impl Logic for Tray {
     fn handle(&mut self, event: Event, ctx: &Ctx) -> Outs {
         match event {
             Event::Started => self.sync(ctx.settings.general.keep_in_tray),
+            Event::Available(available) if available == self.available => Vec::new(),
+            Event::Available(available) => {
+                self.available = available;
+                let mut outs = vec![Out::Do(Command::Offer(available))];
+                if available {
+                    // An icon that could not be made is tried again.
+                    outs.extend(self.sync(ctx.settings.general.keep_in_tray));
+                    if self.made {
+                        outs.push(Out::Tell(Note::TrayShown));
+                    }
+                }
+                outs
+            }
             Event::KeepInTrayPicked(on) => {
                 let mut outs = vec![Out::Save(Edit::KeepInTray(on))];
                 outs.extend(self.sync(on));
                 outs
             }
             Event::CreateFailed => {
-                self.shown = false;
+                self.made = false;
                 Vec::new()
             }
             Event::Activity => {
@@ -116,7 +133,7 @@ impl Logic for Tray {
                 self.activity = activity;
                 vec![Out::Do(Command::ShowActivity(activity))]
             }
-            Event::LanguageChanged if self.shown => vec![Out::Do(Command::Relabel)],
+            Event::LanguageChanged if self.made => vec![Out::Do(Command::Relabel)],
             Event::LanguageChanged => Vec::new(),
             Event::Menu(TrayEvent::Open) => vec![Out::Tell(Note::WindowAsked)],
             // The recording's file is finished and the live ended first (recording T020, direct
@@ -131,7 +148,8 @@ impl Logic for Tray {
     }
 
     fn publish(&self, facts: &mut Facts) {
-        facts.tray_shown = self.shown;
+        facts.tray_shown = self.made && self.available;
+        facts.tray_waits = self.made && !self.available;
     }
 }
 
@@ -172,6 +190,12 @@ mod tests {
         facts.tray_shown
     }
 
+    fn waits(tray: &Tray) -> bool {
+        let mut facts = Facts::default();
+        tray.publish(&mut facts);
+        facts.tray_waits
+    }
+
     #[test]
     fn the_icon_shows_at_start_with_keep_in_tray() {
         let mut tray = Tray::new(true);
@@ -186,14 +210,63 @@ mod tests {
     }
 
     #[test]
-    fn without_a_system_tray_there_is_no_icon() {
+    fn a_panel_that_comes_later_shows_the_icon() {
         let mut tray = Tray::new(false);
-        assert!(handle(&mut tray, Event::Started, true).is_empty());
+        // Made at once, to show by itself; until then closing the window quits.
         assert_eq!(
-            handle(&mut tray, Event::KeepInTrayPicked(true), false),
-            [Out::Save(Edit::KeepInTray(true))]
+            handle(&mut tray, Event::Started, true),
+            [Out::Do(Command::Create(Activity::Idle))]
         );
         assert!(!shown(&tray));
+        assert!(waits(&tray));
+        assert_eq!(
+            handle(&mut tray, Event::Available(true), true),
+            [Out::Do(Command::Offer(true)), Out::Tell(Note::TrayShown)]
+        );
+        assert!(shown(&tray));
+        assert!(!waits(&tray));
+        assert!(handle(&mut tray, Event::Available(true), true).is_empty());
+        // The panel restarts: the same icon comes back.
+        assert_eq!(
+            handle(&mut tray, Event::Available(false), true),
+            [Out::Do(Command::Offer(false))]
+        );
+        assert!(!shown(&tray));
+        assert_eq!(
+            handle(&mut tray, Event::Available(true), true),
+            [Out::Do(Command::Offer(true)), Out::Tell(Note::TrayShown)]
+        );
+        assert!(shown(&tray));
+    }
+
+    #[test]
+    fn a_panel_that_comes_later_only_offers_the_setting_with_keep_in_tray_off() {
+        let mut tray = Tray::new(false);
+        assert!(handle(&mut tray, Event::Started, false).is_empty());
+        // A start with the system does not wait for a panel: the window opens at once.
+        assert!(!waits(&tray));
+        assert_eq!(
+            handle(&mut tray, Event::Available(true), false),
+            [Out::Do(Command::Offer(true))]
+        );
+        assert!(!shown(&tray));
+    }
+
+    #[test]
+    fn a_failed_icon_is_tried_again_when_a_panel_comes() {
+        let mut tray = Tray::new(false);
+        handle(&mut tray, Event::Started, true);
+        handle(&mut tray, Event::CreateFailed, true);
+        assert!(!waits(&tray));
+        assert_eq!(
+            handle(&mut tray, Event::Available(true), true),
+            [
+                Out::Do(Command::Offer(true)),
+                Out::Do(Command::Create(Activity::Idle)),
+                Out::Tell(Note::TrayShown)
+            ]
+        );
+        assert!(shown(&tray));
     }
 
     #[test]

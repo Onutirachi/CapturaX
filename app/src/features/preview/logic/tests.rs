@@ -14,6 +14,7 @@ fn mode(width: u32, height: u32, fps: i32) -> Mode {
         height,
         fps: (fps, 1),
         format: Format::Nv12,
+        manual_only: false,
     }
 }
 
@@ -184,8 +185,8 @@ fn starting_runs_the_monitor_and_a_hidden_preview_shows_its_state_at_once() {
         hidden.handle(Event::Started),
         [
             Out::Do(Command::StartMonitor),
-            Out::Do(Command::ShowRange {
-                choice: RangeChoice::Auto,
+            Out::Do(Command::ShowColor {
+                choice: ColorChoice::default(),
                 in_use: None
             }),
             Out::Do(Command::ShowButton(preview_button(&PreviewState::Hidden, true))),
@@ -272,7 +273,7 @@ fn the_source_line_comes_with_the_range_in_use_once_the_session_plays() {
         _ => None,
     });
     assert_eq!(line.as_deref(), source.line(Range::Limited, true).as_deref());
-    assert_eq!(run.facts().preview.range(), (RangeChoice::Auto, None));
+    assert_eq!(run.facts().preview.color(), ColorChoice::default());
 }
 
 #[test]
@@ -389,11 +390,15 @@ fn picks_index_the_menus_last_shown_and_show_them_again() {
 fn a_range_pick_applies_to_the_session_and_is_stored() {
     let mut run = Run::listed(vec![card()]);
     let outs = run.handle(Event::RangePicked(1));
-    assert!(has(&outs, &Command::SetRange(RangeChoice::Full)));
+    let full = ColorChoice {
+        range: RangeChoice::Full,
+        ..ColorChoice::default()
+    };
+    assert!(has(&outs, &Command::SetColor(full)));
     assert!(has(
         &outs,
-        &Command::ShowRange {
-            choice: RangeChoice::Full,
+        &Command::ShowColor {
+            choice: full,
             in_use: None
         }
     ));
@@ -401,7 +406,36 @@ fn a_range_pick_applies_to_the_session_and_is_stored() {
         edits(&outs).as_slice(),
         [Edit::Range { id, range: RangeChoice::Full, .. }] if id == "card"
     ));
-    assert_eq!(run.facts().preview.range().0, RangeChoice::Full);
+    assert_eq!(run.facts().preview.color().range, RangeChoice::Full);
+}
+
+#[test]
+fn a_standard_pick_applies_to_the_session_and_is_stored() {
+    let mut run = Run::listed(vec![card()]);
+    for (index, standard) in [
+        (1, StandardChoice::Bt601),
+        (2, StandardChoice::Bt709),
+        (0, StandardChoice::Auto),
+    ] {
+        let outs = run.handle(Event::StandardPicked(index));
+        let color = ColorChoice {
+            standard,
+            ..ColorChoice::default()
+        };
+        assert!(has(&outs, &Command::SetColor(color)));
+        assert!(has(
+            &outs,
+            &Command::ShowColor {
+                choice: color,
+                in_use: None
+            }
+        ));
+        assert!(matches!(
+            edits(&outs).as_slice(),
+            [Edit::Standard { id, standard: stored, .. }] if id == "card" && *stored == standard
+        ));
+        assert_eq!(run.facts().preview.color(), color);
+    }
 }
 
 #[test]
@@ -490,7 +524,7 @@ fn the_recording_and_the_live_lock_the_toolbar_s_device() {
     // Locked: a range pick is refused.
     run.handle(Event::Recorded(Some("card".into())));
     let outs = run.handle(Event::RangePicked(2));
-    assert!(!commands(&outs).iter().any(|c| matches!(c, Command::SetRange(_))));
+    assert!(!commands(&outs).iter().any(|c| matches!(c, Command::SetColor(_))));
 }
 
 #[test]
@@ -679,9 +713,33 @@ fn edits_write_their_settings() {
         range: RangeChoice::Limited,
     }
     .apply(&mut settings);
+    Edit::Standard {
+        id: "card".into(),
+        name: "ezcap".into(),
+        standard: StandardChoice::Bt601,
+    }
+    .apply(&mut settings);
     let device = settings.device("card").unwrap();
+    assert_eq!(device.color_standard, settings::ColorStandard::Bt601);
     assert_eq!(device.mode, "1280x720@60");
     assert_eq!(device.color_range, settings::ColorRange::Limited);
     Edit::Hidden(true).apply(&mut settings);
     assert!(settings.preview.hidden);
+}
+
+#[test]
+fn a_saved_device_that_moved_to_the_newer_interface_opens_with_its_choices() {
+    let old = r"mf:@device:sw:{860bb310}\{a3fce0f5}";
+    let mut run = Run::new(false);
+    run.settings.remember_device(old, "ezcap Live GAMER ULTRA");
+    run.settings.touch_device(old, "ezcap Live GAMER ULTRA").mode = "1280x720@60".into();
+    run.handle(Event::Started);
+    let out = run.handle(Event::Monitor(MonitorEvent::Listed(vec![webcam(), card()])));
+    let opened = out.iter().find_map(|out| match out {
+        Out::Do(Command::Open { device, mode, .. }) => Some((device.id.as_str(), mode.width)),
+        _ => None,
+    });
+    assert_eq!(opened, Some(("card", 1280)));
+    assert_eq!(run.settings.preview.device.as_deref(), Some("card"));
+    assert!(run.settings.device(old).is_none());
 }

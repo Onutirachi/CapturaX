@@ -110,6 +110,9 @@ impl Os {
 pub struct Facts {
     /// The tray icon shows: closing the window hides it there (tray; read by the window).
     pub tray_shown: bool,
+    /// The tray icon is made and waits for the desktop's panel (tray; read by the router for a start
+    /// with the system).
+    pub tray_waits: bool,
     /// Which window key events the hotkeys take (hotkeys; read by the window's key handling).
     pub window_keys: hotkeys::WindowKeys,
     /// The window was destroyed to hide it in the tray (window; read by the router to make it again).
@@ -178,6 +181,10 @@ pub enum Note {
     /// The window was destroyed to hide it (window, research R11): its video thread stops and it
     /// goes; event notices go to the system.
     WindowGone,
+    /// The tray icon came with a panel started later (tray): a start that waits for it ends its wait.
+    TrayShown,
+    /// Started with the system, no panel came in time (window): the window opens instead.
+    TrayMissing,
     /// The app is asked to quit: the window closed with no tray (window), the tray's Quit (tray).
     QuitAsked,
     /// The tray's Record was picked (tray): stops a recording, else opens the Record panel.
@@ -270,6 +277,9 @@ pub enum Note {
     DeviceBack(String),
     /// What changed for the recording's or the live's held screen, window or cast (screen source).
     HeldScreenChanged(crate::services::screens::Consumer, screen_source::logic::Change),
+    /// The recording or the live began or ceased to hold a capture of about 60 frames a second at most
+    /// (screen source): both panels' Quality warn of it (compatibility FR-005a).
+    CaptureCapped,
     /// Whether the recording's or the live's held source waits to play or give frames changed
     /// (device source, screen source): "Starting…" and the port's lock follow.
     SourceWaiting(crate::services::screens::Consumer),
@@ -287,12 +297,12 @@ pub enum Note {
         hand_back: bool,
     },
     /// The recording or the live asks for this device (recording, live): the device source holds
-    /// it, opened in `mode` and `range` when the hub has no session for it.
+    /// it, opened in `mode` and `color` when the hub has no session for it.
     HoldDevice {
         consumer: crate::services::screens::Consumer,
         device: Box<capture::Device>,
         mode: capture::Mode,
-        range: capture::RangeChoice,
+        color: capture::ColorChoice,
     },
     /// A portal cast is about to be held for the panel's consumer (recording, live): the panel's
     /// tab lends its stream, when it holds one, through the cast service.
@@ -373,11 +383,14 @@ pub enum Note {
     /// A live ended by itself (live): "Live ended" names the reason.
     LiveEnded(live::logic::Reason),
     /// The live's encoder failed and will again (live): it leaves the shared table for this run.
-    LiveEncoderFailed(&'static str),
+    LiveEncoderFailed(String),
     /// The live's router openings are kept, or not (live): Access looks the address up without.
     LiveRouterStarted(bool),
     /// What the live's router says now (live): Access shows it.
     LiveRouterFound(live::router::State),
+    /// The PC's addresses, read every 30 s during a live with UPnP on (access): the live's openings
+    /// follow them.
+    PcAddresses(live::router::Addresses),
     /// The live's server closed (live): Access shows the live ended.
     LiveServerClosed,
     /// The router openings' list was saved (live): written at once, for the cleanup after a crash.
@@ -438,6 +451,8 @@ pub enum Shell {
     /// The window is asked to show (another start, the tray, a system notice's button): made again
     /// when it was destroyed to hide it (research R11).
     ShowWindow,
+    /// The window opens as at a start by hand, after a start with the system waited for a panel.
+    StartWindow,
     /// The window was destroyed to hide it (window): its video thread stops, then it goes.
     WindowGone,
     /// The settings are written to disk now (the router openings' list, for the cleanup after a

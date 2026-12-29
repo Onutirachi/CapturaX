@@ -18,7 +18,7 @@ use gst::prelude::*;
 
 use crate::Unavailable;
 use crate::device::{self, Device};
-use crate::mode;
+use crate::mode::{self, Signal};
 
 /// The running monitor, for [`listed_now`].
 static RUNNING: Mutex<Option<gst::DeviceMonitor>> = Mutex::new(None);
@@ -72,17 +72,25 @@ pub enum MonitorEvent {
     Removed(String),
 }
 
+/// Reads the format a camera of the older Windows interface has now, by its id
+/// (`platform::camera_current_format()`): this crate makes no OS calls.
+pub type ReadSignal = dyn Fn(&str) -> Option<Signal> + Send + Sync;
+
 /// The running device monitor; stops on [`Monitor::stop`] or drop.
 pub struct Monitor {
     monitor: gst::DeviceMonitor,
     known: Arc<Mutex<Vec<Device>>>,
+    read_signal: Arc<ReadSignal>,
     stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Monitor {
     /// Starts the monitor; `on_event` runs on the monitor's thread.
-    pub fn start(on_event: impl Fn(MonitorEvent) + Send + 'static) -> Result<Self, Unavailable> {
+    pub fn start(
+        read_signal: impl Fn(&str) -> Option<Signal> + Send + Sync + 'static,
+        on_event: impl Fn(MonitorEvent) + Send + 'static,
+    ) -> Result<Self, Unavailable> {
         gst::init().map_err(|e| Unavailable(format!("GStreamer: {e}")))?;
         let monitor = gst::DeviceMonitor::new();
         monitor.add_filter(Some("Video/Source"), None);
@@ -95,19 +103,22 @@ impl Monitor {
             *running = Some(monitor.clone());
         }
         let known = Arc::new(Mutex::new(Vec::new()));
+        let read_signal: Arc<ReadSignal> = Arc::new(read_signal);
         let stopping = Arc::new(AtomicBool::new(false));
         let thread = {
             let monitor = monitor.clone();
             let known = Arc::clone(&known);
             let stopping = Arc::clone(&stopping);
+            let read_signal = Arc::clone(&read_signal);
             std::thread::Builder::new()
                 .name("device-monitor".into())
-                .spawn(move || run(&monitor, &known, &stopping, &on_event))
+                .spawn(move || run(&monitor, &known, &*read_signal, &stopping, &on_event))
                 .map_err(|e| Unavailable(format!("device monitor thread: {e}")))?
         };
         Ok(Self {
             monitor,
             known,
+            read_signal,
             stopping,
             thread: Some(thread),
         })
@@ -119,9 +130,11 @@ impl Monitor {
     /// list takes it, so a later add or remove of the same device is not reported twice.
     pub fn relist(&self, on_listed: impl FnOnce(Vec<Device>) + Send + 'static) {
         let known = Arc::clone(&self.known);
+        let read_signal = Arc::clone(&self.read_signal);
         let spawned = std::thread::Builder::new().name("device-relist".into()).spawn(move || {
             let started = std::time::Instant::now();
-            let devices = listed_now();
+            let mut devices = listed_now();
+            read_signals(&mut devices, &*read_signal);
             let ids: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
             log::debug!("devices read again in {} ms: {ids:?}", started.elapsed().as_millis());
             if let Ok(mut known) = known.lock() {
@@ -159,10 +172,12 @@ impl Drop for Monitor {
 fn run(
     monitor: &gst::DeviceMonitor,
     known: &Mutex<Vec<Device>>,
+    read_signal: &ReadSignal,
     stopping: &AtomicBool,
     on_event: &dyn Fn(MonitorEvent),
 ) {
-    let listed = described(monitor.devices());
+    let mut listed = described(monitor.devices());
+    read_signals(&mut listed, read_signal);
     for device in &listed {
         log::info!("device listed: {} ({})", device.name, device.id);
     }
@@ -178,7 +193,7 @@ fn run(
         };
         match message.view() {
             gst::MessageView::DeviceAdded(added) => {
-                let Some(device) = describe(&added.device()) else {
+                let Some(mut device) = describe(&added.device()) else {
                     continue;
                 };
                 DEPARTED.added(&device.id);
@@ -188,11 +203,27 @@ fn run(
                     log::debug!("device added again, ignored: {}", device.id);
                     continue;
                 }
+                if device::is_double(&device, &known) {
+                    log::debug!("device already listed by the newer interface: {}", device.id);
+                    continue;
+                }
+                read_signals(std::slice::from_mut(&mut device), read_signal);
+                // The newer interface's entry takes the place of the older one's.
+                let doubles: Vec<String> = known
+                    .iter()
+                    .filter(|d| device::is_double(d, std::slice::from_ref(&device)))
+                    .map(|d| d.id.clone())
+                    .collect();
+                known.retain(|d| !doubles.contains(&d.id));
                 known.push(device);
                 device::numbered(&mut known);
                 let device = known.last().cloned().expect("just pushed");
                 drop(known);
                 log::info!("device added: {} ({})", device.name, device.id);
+                for id in doubles {
+                    log::info!("device now listed by the newer interface: {id}");
+                    on_event(MonitorEvent::Removed(id));
+                }
                 on_event(MonitorEvent::Added(device));
             }
             gst::MessageView::DeviceRemoved(removed) => {
@@ -234,7 +265,17 @@ pub(crate) fn listed_now() -> Vec<Device> {
     described(monitor.devices())
 }
 
-/// The preferred devices among those listed, numbered.
+/// Reads the current format of each camera of the older Windows interface; kept only when it is one
+/// of the modes the camera lists.
+fn read_signals(devices: &mut [Device], read_signal: &ReadSignal) {
+    for device in devices.iter_mut().filter(|d| device::is_older_interface(&d.id)) {
+        device.signal = read_signal(&device.id)
+            .filter(|signal| mode::resolve(&mode::ModeChoice::AutoSource, &device.modes, Some(*signal)).is_some());
+        log::debug!("{} is now in {:?}", device.name, device.signal);
+    }
+}
+
+/// The preferred devices among those listed, each once, numbered.
 fn described(devices: impl IntoIterator<Item = gst::Device>) -> Vec<Device> {
     let mut found: Vec<Device> = Vec::new();
     for gst_device in devices {
@@ -244,6 +285,8 @@ fn described(devices: impl IntoIterator<Item = gst::Device>) -> Vec<Device> {
             found.push(device);
         }
     }
+    let all = found.clone();
+    found.retain(|device| !device::is_double(device, &all));
     device::numbered(&mut found);
     found
 }
@@ -285,6 +328,36 @@ mod tests {
     use super::*;
 
     const LONG: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn only_an_older_interfaces_listed_format_is_its_signal() {
+        let modes = vec![mode::Mode {
+            width: 1920,
+            height: 1080,
+            fps: (30, 1),
+            format: mode::Format::Bgrx,
+            manual_only: false,
+        }];
+        let older = Device::described(r"mf:@device:sw:{0}\{1}", "Virtual", modes.clone());
+        let newer = Device::described("mf:card", "Card", modes);
+        let read = |height: u32| {
+            let mut devices = [older.clone(), newer.clone()];
+            read_signals(&mut devices, &move |_| {
+                Some(Signal {
+                    width: 1920,
+                    height,
+                    fps: (10_000_000, 333_333),
+                })
+            });
+            devices
+        };
+        let [older, newer] = read(1080);
+        let choice = mode::default_choice(older.signal, &older.modes);
+        assert_eq!(choice, mode::ModeChoice::AutoSource);
+        assert!(mode::resolve(&choice, &older.modes, older.signal).is_some());
+        assert_eq!(newer.signal, None);
+        assert_eq!(read(720)[0].signal, None, "not a mode it lists");
+    }
 
     #[test]
     fn a_removal_before_the_wait_ends_it_at_once() {

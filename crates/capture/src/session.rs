@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gst::prelude::*;
 use gst_video::prelude::*;
 
-use crate::analysis::{self, RangeChoice, RangeDetector};
+use crate::analysis::{self, ColorChoice, RangeDetector, StandardChoice};
 use crate::device::Device;
 use crate::frame::{self, Frame, Matrix, PixelFormat, Plane, PlanePool, Range};
 use crate::mode::{Format, Mode};
@@ -194,11 +194,34 @@ pub enum SessionEvent {
     FirstFrame,
     /// The range in use changed.
     Range(Range),
+    /// The matrix in use changed after [`SessionEvent::Playing`] (another color standard chosen).
+    Matrix(Matrix),
     Error(Failure),
 }
 
 type FrameSink = dyn Fn(Frame) + Send + Sync;
 type EventSink = dyn Fn(SessionEvent) + Send + Sync;
+
+/// The matrix frames are read with: the chosen standard's, else the declared one, else the
+/// height's (compatibility research R8).
+#[derive(Debug, Clone, Copy, Default)]
+struct Standard {
+    choice: StandardChoice,
+    /// The source's colors are RGB: a matrix in its frames is our own conversion's, and no choice
+    /// changes it.
+    rgb: bool,
+    /// The declared matrix and the height, once the format is known.
+    video: Option<(Option<Matrix>, u32)>,
+}
+
+impl Standard {
+    /// None before the format is known.
+    fn in_use(&self) -> Option<Matrix> {
+        let (declared, height) = self.video?;
+        let chosen = self.choice.matrix().filter(|_| !self.rgb);
+        Some(frame::matrix_for(chosen.or(declared), height))
+    }
+}
 
 /// What the streaming thread and the session share.
 struct Shared {
@@ -214,6 +237,7 @@ struct Shared {
     /// Milliseconds from [`Shared::opened`] to the last frame (the watchdog, research R1).
     last_frame_ms: AtomicU64,
     detector: Mutex<RangeDetector>,
+    standard: Mutex<Standard>,
     /// When the luma was last sampled for the range detector.
     sampled: Mutex<Option<Instant>>,
     session: u64,
@@ -254,6 +278,8 @@ pub struct Session {
     shared: Arc<Shared>,
 }
 
+/// The most threads the preview's conversion takes: all of them busy would delay it.
+const CONVERT_THREADS: u32 = 4;
 /// The formats the video thread uploads, as GStreamer names.
 const UPLOADED: [&str; 6] = ["NV12", "YUY2", "UYVY", "I420", "BGRx", "RGBA"];
 
@@ -274,6 +300,11 @@ enum Source {
         device: gst::Device,
         mode: Mode,
     },
+    /// An element in the device's place (tests).
+    Element {
+        element: gst::Element,
+        mode: Mode,
+    },
     /// `frames`: stop after this many (Some(0) never produces one, for the no-signal test).
     Test {
         width: u32,
@@ -290,14 +321,14 @@ impl Session {
     pub fn open(
         device: &Device,
         mode: &Mode,
-        range: RangeChoice,
+        color: ColorChoice,
         session: u64,
         context: ErrorContext,
         on_frame: impl Fn(Frame) + Send + Sync + 'static,
         on_event: impl Fn(SessionEvent) + Send + Sync + 'static,
     ) -> Self {
         let this = Self::new(
-            range,
+            color,
             session,
             Some(device.id.clone()),
             context,
@@ -335,7 +366,7 @@ impl Session {
         on_event: Box<EventSink>,
     ) -> Self {
         let this = Self::new(
-            RangeChoice::Auto,
+            ColorChoice::default(),
             session,
             None,
             ErrorContext::none(),
@@ -351,8 +382,33 @@ impl Session {
         this
     }
 
+    /// `element` in a device's place, through the pipeline a device in `mode` gets.
+    #[doc(hidden)]
+    pub fn open_element(
+        element: gst::Element,
+        mode: &Mode,
+        color: ColorChoice,
+        session: u64,
+        on_frame: impl Fn(Frame) + Send + Sync + 'static,
+        on_event: impl Fn(SessionEvent) + Send + Sync + 'static,
+    ) -> Self {
+        let this = Self::new(
+            color,
+            session,
+            None,
+            ErrorContext::none(),
+            Box::new(on_frame),
+            Box::new(on_event),
+        );
+        this.start(Source::Element {
+            element,
+            mode: mode.clone(),
+        });
+        this
+    }
+
     fn new(
-        range: RangeChoice,
+        color: ColorChoice,
         session: u64,
         device_id: Option<String>,
         context: ErrorContext,
@@ -368,7 +424,11 @@ impl Session {
                 first_frame: AtomicBool::new(false),
                 opened: Instant::now(),
                 last_frame_ms: AtomicU64::new(0),
-                detector: Mutex::new(RangeDetector::new(range, None)),
+                detector: Mutex::new(RangeDetector::new(color.range, None)),
+                standard: Mutex::new(Standard {
+                    choice: color.standard,
+                    ..Standard::default()
+                }),
                 sampled: Mutex::new(None),
                 session,
                 device_id,
@@ -427,20 +487,37 @@ impl Session {
         }
     }
 
-    /// Changes the color range choice; the next frame is converted with it, without a restart
-    /// (FR-010). A change of the range in use is reported as [`SessionEvent::Range`].
-    pub fn set_range(&self, choice: RangeChoice) {
-        let changed = {
+    /// Changes the color choice; the next frame is converted with it, without a restart (FR-010,
+    /// compatibility FR-013). A change of the range or matrix in use is reported as
+    /// [`SessionEvent::Range`] or [`SessionEvent::Matrix`].
+    pub fn set_color(&self, choice: ColorChoice) {
+        let range = {
             let Ok(mut detector) = self.shared.detector.lock() else {
                 return;
             };
             let before = detector.in_use();
-            detector.set_choice(choice);
+            detector.set_choice(choice.range);
             (detector.in_use() != before).then(|| detector.in_use())
         };
-        log::info!("session {}: color range {choice:?}", self.shared.session);
-        if let Some(range) = changed {
+        let matrix = {
+            let Ok(mut standard) = self.shared.standard.lock() else {
+                return;
+            };
+            let before = standard.in_use();
+            standard.choice = choice.standard;
+            standard.in_use().filter(|matrix| Some(*matrix) != before)
+        };
+        log::info!(
+            "session {}: color range {:?}, standard {:?}",
+            self.shared.session,
+            choice.range,
+            choice.standard
+        );
+        if let Some(range) = range {
             self.shared.event(SessionEvent::Range(range));
+        }
+        if let Some(matrix) = matrix {
+            self.shared.event(SessionEvent::Matrix(matrix));
         }
     }
 
@@ -506,6 +583,7 @@ fn build(source: &Source, shared: &Arc<Shared>) -> Result<gst::Pipeline, String>
                 .map_err(|e| format!("cannot create the device's source: {e}"))?;
             (src, mode.caps(), mode.format.clone())
         }
+        Source::Element { element, mode } => (element.clone(), mode.caps(), mode.format.clone()),
         Source::Test {
             width,
             height,
@@ -547,12 +625,15 @@ fn build(source: &Source, shared: &Arc<Shared>) -> Result<gst::Pipeline, String>
                 .map_err(|e| format!("pipeline: {e}"))?;
             parser = Some(parse);
             // Passthrough when the decoder already gives an uploaded format.
-            chain.push(make("videoconvert")?);
+            chain.push(convert()?);
             UPLOADED.to_vec()
         }
         Format::Other(name) => {
             log::info!("session {}: {name} converted to NV12", shared.session);
-            chain.push(make("videoconvert")?);
+            if let Ok(mut standard) = shared.standard.lock() {
+                standard.rgb = is_rgb(name);
+            }
+            chain.push(convert()?);
             vec!["NV12"]
         }
         raw => vec![raw.name()],
@@ -586,6 +667,14 @@ fn build(source: &Source, shared: &Arc<Shared>) -> Result<gst::Pipeline, String>
         });
     }
     Ok(pipeline)
+}
+
+/// The preview's `videoconvert`, on up to [`CONVERT_THREADS`] threads (compatibility FR-015).
+fn convert() -> Result<gst::Element, String> {
+    let convert = make("videoconvert")?;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    convert.set_property("n-threads", cores.min(CONVERT_THREADS));
+    Ok(convert)
 }
 
 /// Picks the JPEG decoder when `jpegparse` announces its caps (their `sampling`), and links it
@@ -811,9 +900,16 @@ fn appsink(formats: &[&str], shared: &Arc<Shared>) -> gst_app::AppSink {
                 && let Ok(video) = gst_video::VideoInfo::from_caps(caps.caps())
                 && let Some(format) = pixel_format(video.format())
             {
-                let matrix = frame::matrix_for(matrix_of(&video), video.height());
-                let range = shared.detector.lock().ok().map(|mut detector| {
-                    detector.reset(range_of(&video));
+                let declared = matrix_of(&video);
+                let matrix = shared.standard.lock().ok().and_then(|mut standard| {
+                    standard.rgb |= video.is_rgb();
+                    standard.video = Some((declared, video.height()));
+                    standard.in_use()
+                });
+                let matrix = matrix.unwrap_or_else(|| frame::matrix_for(declared, video.height()));
+                let range = range_of(caps.caps(), &video);
+                let in_use = shared.detector.lock().ok().map(|mut detector| {
+                    detector.reset(range);
                     detector.in_use()
                 });
                 log::info!(
@@ -823,11 +919,11 @@ fn appsink(formats: &[&str], shared: &Arc<Shared>) -> gst_app::AppSink {
                     video.height(),
                     format.name(),
                     matrix,
-                    range_of(&video)
+                    range
                 );
                 shared.event(SessionEvent::Playing { format, matrix });
                 // The range in use from the start; later changes follow.
-                if let Some(range) = range {
+                if let Some(range) = in_use {
                     shared.event(SessionEvent::Range(range));
                 }
             }
@@ -979,12 +1075,13 @@ fn copy_frame(
         _ => now,
     };
     let range = shared.detector.lock().map(|d| d.in_use()).unwrap_or(Range::Limited);
+    let matrix = shared.standard.lock().ok().and_then(|standard| standard.in_use());
     Ok(Frame::new(
         width,
         height,
         format,
         planes,
-        frame::matrix_for(matrix_of(&info), height),
+        matrix.unwrap_or_else(|| frame::matrix_for(matrix_of(&info), height)),
         range,
         captured,
         Instant::now(),
@@ -1005,6 +1102,12 @@ fn pixel_format(format: gst_video::VideoFormat) -> Option<PixelFormat> {
     })
 }
 
+/// Whether GStreamer's raw format `name` is an RGB one.
+fn is_rgb(name: &str) -> bool {
+    let format = gst_video::VideoFormat::from_string(name);
+    format != gst_video::VideoFormat::Unknown && gst_video::VideoFormatInfo::from_format(format).is_rgb()
+}
+
 fn matrix_of(info: &gst_video::VideoInfo) -> Option<Matrix> {
     match info.colorimetry().matrix() {
         gst_video::VideoColorMatrix::Bt709 => Some(Matrix::Bt709),
@@ -1013,8 +1116,16 @@ fn matrix_of(info: &gst_video::VideoInfo) -> Option<Matrix> {
     }
 }
 
-fn range_of(info: &gst_video::VideoInfo) -> Option<Range> {
-    match info.colorimetry().range() {
+/// The range that `caps` declare. Read from their own text first: for YUV with no matrix, as Media Foundation gives
+/// a device that declares only its range, `info` has the default of all three (compatibility research R13, CAP-1).
+fn range_of(caps: &gst::CapsRef, info: &gst_video::VideoInfo) -> Option<Range> {
+    let declared = caps
+        .structure(0)
+        .and_then(|s| s.get::<&str>("colorimetry").ok())
+        .and_then(|text| text.parse::<gst_video::VideoColorimetry>().ok())
+        .map(|colorimetry| colorimetry.range())
+        .filter(|range| *range != gst_video::VideoColorRange::Unknown);
+    match declared.unwrap_or_else(|| info.colorimetry().range()) {
         gst_video::VideoColorRange::Range0_255 => Some(Range::Full),
         gst_video::VideoColorRange::Range16_235 => Some(Range::Limited),
         _ => None,
@@ -1027,6 +1138,15 @@ mod tests {
 
     use super::*;
 
+    /// Not GStreamer's one (compatibility FR-015).
+    #[test]
+    fn the_preview_s_conversion_uses_up_to_four_threads() {
+        gst::init().unwrap();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let threads = convert().unwrap().property::<u32>("n-threads");
+        assert_eq!(threads, cores.min(4));
+    }
+
     fn windows(code: ErrorCode, listed: bool, access: Access, used: bool) -> DeviceError {
         map_error(true, code, "Internal data stream error.", "", listed, access, || used)
     }
@@ -1035,6 +1155,31 @@ mod tests {
         map_error(false, code, message, debug, listed, Access::Unknown, || {
             unreachable!("Linux says it in the error")
         })
+    }
+
+    #[test]
+    fn a_range_declared_without_a_matrix_is_kept() {
+        gst::init().unwrap();
+        let range = |colorimetry: &str| {
+            let caps = gst::Caps::builder("video/x-raw")
+                .field("format", "NV12")
+                .field("width", 1920i32)
+                .field("height", 1080i32)
+                .field("framerate", gst::Fraction::new(60, 1));
+            let caps = if colorimetry.is_empty() {
+                caps.build()
+            } else {
+                caps.field("colorimetry", colorimetry).build()
+            };
+            range_of(&caps, &gst_video::VideoInfo::from_caps(&caps).unwrap())
+        };
+        // Range, matrix, transfer, primaries; 0 is not declared.
+        assert_eq!(range("1:0:0:0"), Some(Range::Full));
+        assert_eq!(range("2:0:0:0"), Some(Range::Limited));
+        assert_eq!(range("1:3:5:1"), Some(Range::Full));
+        // Nothing declared: GStreamer's default, as before.
+        assert_eq!(range("0:3:5:1"), None);
+        assert_eq!(range(""), Some(Range::Limited));
     }
 
     #[test]
@@ -1216,7 +1361,7 @@ mod tests {
             ..ErrorContext::none()
         };
         let session = Session::new(
-            RangeChoice::Auto,
+            ColorChoice::default(),
             1,
             Some(id.to_string()),
             context,

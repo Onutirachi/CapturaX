@@ -6,6 +6,7 @@
 pub mod bridge;
 pub mod choice;
 pub mod follower;
+pub mod layout;
 pub mod pairing;
 pub mod resample;
 pub mod resync;

@@ -232,10 +232,7 @@ impl TapSender {
         let packet = Packet {
             part,
             samples: buffer,
-            format: resample::Format {
-                rate: format.rate,
-                channels: format.channels,
-            },
+            format: format.into(),
             captured,
         };
         #[cfg(test)]
@@ -692,11 +689,7 @@ mod tests {
         .unwrap();
         let taps = Taps::default();
         taps.add(1, tap.sender());
-        let format = Format {
-            rate: 48_000,
-            channels: 1,
-            sample: SampleFormat::F32,
-        };
+        let format = Format::standard(48_000, 1, SampleFormat::F32);
         for n in 0..20u64 {
             taps.push(&[0.25; 480], format, zero + Duration::from_millis(10 * n));
         }
@@ -731,11 +724,7 @@ mod tests {
         )
         .unwrap();
         let sender = tap.sender();
-        let format = Format {
-            rate: 48_000,
-            channels: 2,
-            sample: SampleFormat::F32,
-        };
+        let format = Format::standard(48_000, 2, SampleFormat::F32);
         let packet = [0.25; 960];
         for n in 0..20u64 {
             let at = zero + Duration::from_millis(10 * n);
@@ -919,11 +908,7 @@ mod tests {
             input_memory: record::pipeline::InputMemory::System,
             input_range: capture::Range::Limited,
             input_matrix: None,
-            encoder: Encoder {
-                codec: Codec::H264,
-                element: "x264enc",
-                vendor: Vendor::Software,
-            },
+            encoder: Encoder::new(Codec::H264, "x264enc", Vendor::Software),
             bitrate_kbps: 500,
             sources: vec![Source {
                 title: "Input".into(),
@@ -954,11 +939,7 @@ mod tests {
         video.set_state(gst::State::Playing).unwrap();
 
         const SECONDS: u64 = 3;
-        let format = Format {
-            rate: 44_100,
-            channels: 1,
-            sample: SampleFormat::F32,
-        };
+        let format = Format::standard(44_100, 1, SampleFormat::F32);
         let input = recorder.video();
         let (mut frame, mut packet) = (0u64, 0u64);
         let frame_ns = 1_000_000_000 / 30;
@@ -1062,11 +1043,7 @@ mod tests {
             input_memory: record::pipeline::InputMemory::System,
             input_range: capture::Range::Limited,
             input_matrix: None,
-            encoder: Encoder {
-                codec: Codec::H264,
-                element: "x264enc",
-                vendor: Vendor::Software,
-            },
+            encoder: Encoder::new(Codec::H264, "x264enc", Vendor::Software),
             bitrate_kbps: 500,
             sources: vec![Source {
                 title: "gst-launch-1.0".into(),

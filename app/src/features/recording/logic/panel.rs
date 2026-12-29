@@ -15,7 +15,8 @@ use crate::features::recording::logic as recording;
 use crate::features::recording::logic::{ShownName, VideoChoice};
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::audio::{self, AppChoice, AudioRows, AudioUi, InputChoice, KnownApp, WindowAudio};
-use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi};
+use crate::panels::quality::{PanelRows, QualityRows, QualitySource, QualityUi, Reduced};
+use crate::panels::source;
 use crate::panels::{self, DeviceRow, Panel as PanelKind};
 use crate::services::screens::Consumer;
 
@@ -39,6 +40,8 @@ pub struct Listed {
     pub screens: Vec<platform::capture::Screen>,
     pub windows: Vec<platform::capture::Window>,
     pub portal: bool,
+    /// Windows gives about 60 frames a second at most of a window (`platform::capture::rate_capped`).
+    pub capped: bool,
 }
 
 /// What a typed or picked executable does: **Add app** adds it, **Choose apps** excludes it, or the
@@ -92,6 +95,21 @@ impl Panel {
         self.quality = None;
     }
 
+    /// The smaller size Quality warns of; None also when it does not show.
+    pub fn warned(&self) -> Option<Reduced> {
+        self.quality.as_ref()?.reduced
+    }
+
+    /// Quality warns of `reduced`, for the starts' tests.
+    #[cfg(test)]
+    pub fn warns(&mut self, reduced: Reduced) {
+        let rows = self.quality_rows(&Listed::default(), &Settings::default(), &Facts::default(), &[]);
+        self.quality = Some(QualityRows {
+            reduced: Some(reduced),
+            ..rows
+        });
+    }
+
     /// Shows `part` again when it changed: the Devices rows at once, the Audio list and Quality once
     /// the executor listed what they need.
     pub fn show(&mut self, part: Part, settings: &Settings, facts: &Facts) -> Outs {
@@ -131,9 +149,17 @@ impl Panel {
         vec![Out::Do(Command::ShowDevices(rows))]
     }
 
-    /// The executor listed the known apps for the Audio list (`stale`: an icon changed): its rows,
+    /// The executor listed the known apps for the Audio list (`stale`: an icon changed; `app_sound`:
+    /// this system captures System and apps): its rows,
     /// shown when they changed.
-    pub fn known_apps(&mut self, known: &[KnownApp], stale: bool, settings: &Settings, facts: &Facts) -> Outs {
+    pub fn known_apps(
+        &mut self,
+        known: &[KnownApp],
+        stale: bool,
+        app_sound: bool,
+        settings: &Settings,
+        facts: &Facts,
+    ) -> Outs {
         if stale {
             self.audio = None;
         }
@@ -146,7 +172,8 @@ impl Panel {
                 name: e.name.clone(),
             })
             .collect();
-        let rows = audio::list_rows(&inputs, known, &self.in_effect(settings).recording);
+        let rows = audio::list_rows(&inputs, known, &self.in_effect(settings).recording)
+            .with_app_sound(app_sound && !facts.preview_audio.no_sound());
         if self.audio.as_ref() == Some(&rows) {
             return Vec::new();
         }
@@ -192,6 +219,18 @@ impl Panel {
             &listed.windows,
             listed.portal,
         );
+        let shared = choice.as_ref().and_then(|choice| {
+            source::shared_size(
+                Consumer::Recording,
+                choice,
+                screens,
+                settings.recording.title_bar,
+                facts,
+            )
+        });
+        let capped = choice
+            .as_ref()
+            .is_some_and(|choice| source::capped(choice, listed.capped, facts));
         // A size not known yet (a portal source before it plays): the estimate takes 1080p.
         let screen_source = |name: ShownName, (width, height, fps): (u32, u32, u32)| {
             let (w, h) = if height == 0 { (1920, 1080) } else { (width, height) };
@@ -203,19 +242,23 @@ impl Panel {
                 height,
                 fps,
             };
-            (source.into(), (out.height, out.fps))
+            // As Start makes it: a session the live opened gives its own size.
+            let (width, height) = shared.unwrap_or((out.width, out.height));
+            (source.into(), (width, height, out.fps))
         };
         let (source, size): (SourceQuality, _) = match choice {
-            None => (QualitySource::None.into(), (1080, 60)),
+            None => (QualitySource::None.into(), (1920, 1080, 60)),
             Some(VideoChoice::Device) => match quality_device(settings, facts) {
                 Some(quality) => {
                     let size = match &quality.source {
-                        QualitySource::Device { mode: Some(m), .. } => (m.height, m.fps_f64().round().max(1.0) as u32),
-                        _ => (1080, 60),
+                        QualitySource::Device { mode: Some(m), .. } => {
+                            (m.width, m.height, m.fps_f64().round().max(1.0) as u32)
+                        }
+                        _ => (1920, 1080, 60),
                     };
                     (quality, size)
                 }
-                None => (QualitySource::None.into(), (1080, 60)),
+                None => (QualitySource::None.into(), (1920, 1080, 60)),
             },
             Some(VideoChoice::Screen(screen)) => {
                 let name = screens
@@ -239,7 +282,7 @@ impl Panel {
                 screen_source(name, (width, height, 0))
             }
         };
-        quality_rows(source, &settings.recording, size, table)
+        quality_rows(source, &settings.recording, size, table).with_cap(capped)
     }
 
     /// A screen, a device or the portal's cast chosen: the window picked before is dropped, and the
@@ -508,7 +551,13 @@ impl Panel {
 /// A Quality choice saved: a device's record Mode and Color range (not the preview's, FR-024), a
 /// screen's Resolution and FPS, the Codec, the Bitrate.
 fn apply_quality(outs: &mut Outs, rows: &QualityRows, ui: QualityUi, settings: &mut Settings) {
-    let PanelRows::Record { modes, codecs, .. } = &rows.panel else {
+    let PanelRows::Record {
+        modes,
+        codecs,
+        streamed,
+        ..
+    } = &rows.panel
+    else {
         return;
     };
     let device = match &rows.source {
@@ -541,6 +590,16 @@ fn apply_quality(outs: &mut Outs, rows: &QualityRows, ui: QualityUi, settings: &
                 _ => settings::ColorRange::Auto,
             };
             save(outs, settings, Edit::RecordRange { id, name, range });
+        }
+        // The device's own, the preview's too; locked while the live holds the device
+        // (compatibility FR-013).
+        QualityUi::Standard(_) if *streamed => {}
+        QualityUi::Standard(index) => {
+            let Some((id, name)) = device else {
+                return;
+            };
+            let standard = preview::standard_at(index);
+            save(outs, settings, Edit::Standard { id, name, standard });
         }
         QualityUi::Resolution(index) => {
             if let Some(&choice) = rows.resolutions.get(index) {
@@ -587,7 +646,18 @@ fn quality_device(settings: &Settings, facts: &Facts) -> Option<SourceQuality> {
         capture::device::find(&settings.recording.device, preview.devices())?
     };
     let preview_s = previews.is_some_and(|p| p.id == device.id);
-    Some(device_quality(device, preview_s, settings))
+    Some(SourceQuality {
+        streamed: live_holds(facts, &device.id),
+        ..device_quality(device, preview_s, settings)
+    })
+}
+
+/// Whether the live holds device `id`.
+fn live_holds(facts: &Facts, id: &str) -> bool {
+    facts
+        .device_source
+        .get(Consumer::Live)
+        .is_some_and(|held| held.id == id)
 }
 
 /// The **Devices** tab's rows: every listed device with the mode it will record in. The preview's
@@ -616,13 +686,15 @@ pub fn device_rows(
 }
 
 /// The Record panel's Quality source (FR-023): the source and, for a device, its Mode items as
-/// the toolbar's (the choice it records in marked) and its Color range choice. The preview's
+/// the toolbar's (the choice it records in marked) and its color choices. The preview's
 /// device shows the preview's choices, locked (FR-024).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceQuality {
     pub source: QualitySource,
     pub modes: Vec<Item>,
-    pub range: capture::RangeChoice,
+    pub color: capture::ColorChoice,
+    /// The live holds the device: its color standard is locked (compatibility FR-013).
+    pub streamed: bool,
 }
 
 impl From<QualitySource> for SourceQuality {
@@ -631,7 +703,8 @@ impl From<QualitySource> for SourceQuality {
         SourceQuality {
             source,
             modes: Vec::new(),
-            range: capture::RangeChoice::Auto,
+            color: capture::ColorChoice::default(),
+            streamed: false,
         }
     }
 }
@@ -639,7 +712,8 @@ impl From<QualitySource> for SourceQuality {
 /// A device's Quality source with the mode it records in: the preview's device the preview's
 /// choices, another its record choices (FR-024, `recording::device_open_choice`).
 pub fn device_quality(device: &Device, previews: bool, settings: &Settings) -> SourceQuality {
-    let (stored, range) = recording::device_open_choice(settings.device(&device.id), previews);
+    let choices = settings.device(&device.id);
+    let (stored, range) = recording::device_open_choice(choices, previews);
     let choice = preview::mode_choice(device, stored);
     SourceQuality {
         source: QualitySource::Device {
@@ -649,7 +723,8 @@ pub fn device_quality(device: &Device, previews: bool, settings: &Settings) -> S
             mode: capture::mode::resolve(&choice, &device.modes, device.signal),
         },
         modes: preview::mode_items(device, &choice),
-        range: preview::range_choice(range),
+        color: preview::color_choice(choices, range),
+        streamed: false,
     }
 }
 
@@ -660,17 +735,22 @@ pub fn audio_track_count(settings: &Recording) -> u32 {
     if sources == 0 { 0 } else { sources + 1 }
 }
 
-/// The Quality rows (FR-023–FR-026) for `source`, whose recorded video is `height` pixels tall at
-/// `fps` (the device's mode; a screen's native size narrowed by the choices), with the encoder
+/// The Quality rows (FR-023–FR-026) for `source`, whose recorded video is `width` × `height` at
+/// `fps` before the encoder's limit (the device's mode; a screen's native size narrowed by the choices), with the encoder
 /// `table`. Resolution and FPS offer the steps below a screen's native size and rate; a device
 /// has its Mode instead.
 pub fn quality_rows(
     source: SourceQuality,
     settings: &Recording,
-    (height, fps): (u32, u32),
+    (width, height, fps): (u32, u32, u32),
     table: &[record::encoders::Encoder],
 ) -> QualityRows {
-    let SourceQuality { source, modes, range } = source;
+    let SourceQuality {
+        source,
+        modes,
+        color,
+        streamed,
+    } = source;
     let (resolutions, rates) = match &source {
         QualitySource::Screen { height, fps, .. } => (
             native_choices(
@@ -686,7 +766,12 @@ pub fn quality_rows(
         |list: &[Option<u32>], chosen: Option<u32>| list.iter().position(|item| *item == chosen).unwrap_or(0);
     let codecs = table.to_vec();
     let encoder = recording::encoder(settings.codec, table);
-    let codec = encoder.and_then(|e| codecs.iter().position(|c| *c == e)).unwrap_or(0);
+    let codec = encoder
+        .as_ref()
+        .and_then(|e| codecs.iter().position(|c| c == e))
+        .unwrap_or(0);
+    let reduced = encoder.as_ref().and_then(|e| Reduced::of((width, height), e, false));
+    let height = reduced.map_or(height, |reduced| reduced.size.1);
     let auto_kbps = encoder.map_or(0, |e| record::bitrate::auto_bitrate_kbps(e.codec, height, fps));
     let kbps = settings.bitrate.map_or(auto_kbps, |mbps| mbps * 1000);
     QualityRows {
@@ -697,9 +782,12 @@ pub fn quality_rows(
         source,
         auto: settings.bitrate.is_none(),
         kbps,
+        reduced,
+        capped: false,
         panel: PanelRows::Record {
             modes,
-            range,
+            color,
+            streamed,
             codecs,
             codec,
             gb_per_hour: record::bitrate::gb_per_hour(kbps, audio_track_count(settings)),
@@ -854,16 +942,8 @@ mod tests {
     fn nvidia_table() -> Vec<record::encoders::Encoder> {
         use record::encoders::{Codec, Encoder, Vendor};
         vec![
-            Encoder {
-                codec: Codec::H264,
-                element: "nvh264enc",
-                vendor: Vendor::Nvidia,
-            },
-            Encoder {
-                codec: Codec::Hevc,
-                element: "nvh265enc",
-                vendor: Vendor::Nvidia,
-            },
+            Encoder::new(Codec::H264, "nvh264enc", Vendor::Nvidia),
+            Encoder::new(Codec::Hevc, "nvh265enc", Vendor::Nvidia),
         ]
     }
 
@@ -893,7 +973,7 @@ mod tests {
             panic!("a device: {quality:?}");
         };
         assert!(*preview);
-        assert_eq!(quality.range, capture::RangeChoice::Auto);
+        assert_eq!(quality.color.range, capture::RangeChoice::Auto);
         let current = quality.modes.iter().find(|i| i.current).expect("a current mode");
         assert_eq!(current.text, preview::Label::Plain("1280 × 720".into()));
         assert_eq!(mode.as_ref().map(|m| (m.width, m.height)), Some((1280, 720)));
@@ -904,8 +984,62 @@ mod tests {
         };
         assert!(!*preview);
         assert_eq!(id, &cam.id);
-        assert_eq!(quality.range, capture::RangeChoice::Limited);
+        assert_eq!(quality.color.range, capture::RangeChoice::Limited);
         assert_eq!(mode.as_ref().map(|m| (m.width, m.height)), Some((1920, 1080)));
+    }
+
+    #[test]
+    fn quality_shows_and_saves_one_standard_for_the_device() {
+        let cam = c920();
+        let mut settings = Settings::default();
+        let rows = |settings: &Settings, previews| {
+            quality_rows(
+                device_quality(&cam, previews, settings),
+                &settings.recording,
+                (1920, 1080, 30),
+                &nvidia_table(),
+            )
+        };
+        let mut outs = Vec::new();
+        let shown = rows(&settings, false);
+        apply_quality(&mut outs, &shown, QualityUi::Standard(1), &mut settings);
+        assert!(matches!(
+            outs.as_slice(),
+            [
+                Out::Save(Edit::Standard { id, standard: capture::StandardChoice::Bt601, .. })
+            ] if *id == cam.id
+        ));
+        // One value, whether the preview shows the device or not; the ranges stay.
+        for previews in [false, true] {
+            let color = device_quality(&cam, previews, &settings).color;
+            assert_eq!(color.standard, capture::StandardChoice::Bt601);
+            assert_eq!(color.range, capture::RangeChoice::Auto);
+        }
+        // The live holds it: the standard is locked, the recording's own range is not.
+        let mut facts = Facts::default();
+        assert!(!live_holds(&facts, &cam.id));
+        facts.device_source.live = Some(crate::features::device_source::logic::Hold {
+            id: cam.id.clone(),
+            waiting: None,
+            missing: false,
+            native: crate::features::live::logic::Native { height: 1080, fps: 30 },
+        });
+        assert!(!live_holds(&facts, "another"));
+        let held = SourceQuality {
+            streamed: live_holds(&facts, &cam.id),
+            ..device_quality(&cam, false, &settings)
+        };
+        let shown = quality_rows(held, &settings.recording, (1920, 1080, 30), &nvidia_table());
+        outs.clear();
+        apply_quality(&mut outs, &shown, QualityUi::Standard(2), &mut settings);
+        assert!(outs.is_empty());
+        apply_quality(&mut outs, &shown, QualityUi::Range(1), &mut settings);
+        assert!(matches!(outs.as_slice(), [Out::Save(Edit::RecordRange { .. })]));
+        // The preview's device is locked here.
+        let shown = rows(&settings, true);
+        outs.clear();
+        apply_quality(&mut outs, &shown, QualityUi::Standard(2), &mut settings);
+        assert!(outs.is_empty());
     }
 
     #[test]
@@ -921,7 +1055,7 @@ mod tests {
             height: 1440,
             fps: 144,
         });
-        let rows = quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table());
+        let rows = quality_rows(screen.clone(), &r, (1920, 1080, 60), &nvidia_table());
         assert_eq!(rows.resolutions, [None, Some(1080), Some(720)]);
         assert_eq!(rows.resolution, 1);
         assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
@@ -932,18 +1066,18 @@ mod tests {
         assert_eq!(record_rows(&rows).2, 5.5);
         // HEVC: 8.5 Mbit/s.
         r.codec = settings::RecordCodec::Hevc;
-        let rows = quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table());
+        let rows = quality_rows(screen.clone(), &r, (1920, 1080, 60), &nvidia_table());
         assert_eq!((record_rows(&rows).1, rows.kbps), (1, 8_500));
         // AV1 is not in the table: H.264 shows (recording::encoder).
         r.codec = settings::RecordCodec::Av1;
         assert_eq!(
-            record_rows(&quality_rows(screen.clone(), &r, (1080, 60), &nvidia_table())).1,
+            record_rows(&quality_rows(screen.clone(), &r, (1920, 1080, 60), &nvidia_table())).1,
             0
         );
         // A manual bitrate and the story's tracks (Mix, System, the card): 8 Mbit/s → 3.8 GB.
         r.bitrate = Some(8);
         r.sources = vec![input_source("HDMI")];
-        let rows = quality_rows(screen, &r, (1080, 60), &nvidia_table());
+        let rows = quality_rows(screen, &r, (1920, 1080, 60), &nvidia_table());
         assert_eq!((rows.auto, rows.kbps, record_rows(&rows).2), (false, 8_000, 3.8));
         // A source of unknown size offers every step.
         let portal = SourceQuality::from(QualitySource::Screen {
@@ -952,15 +1086,183 @@ mod tests {
             height: 0,
             fps: 0,
         });
-        let rows = quality_rows(portal, &Recording::default(), (1080, 60), &nvidia_table());
+        let rows = quality_rows(portal, &Recording::default(), (1920, 1080, 60), &nvidia_table());
         assert_eq!(rows.resolutions, [None, Some(1440), Some(1080), Some(720)]);
         assert_eq!(rows.rates, [None, Some(120), Some(60), Some(30)]);
         // A device has neither.
-        let rows = quality_rows(QualitySource::None.into(), &Recording::default(), (1080, 60), &[]);
+        let rows = quality_rows(QualitySource::None.into(), &Recording::default(), (1920, 1080, 60), &[]);
         assert_eq!(
             (rows.resolutions.len(), rows.rates.len(), record_rows(&rows).0.len()),
             (1, 1, 0)
         );
+    }
+
+    #[test]
+    fn the_size_warned_of_is_the_size_made() {
+        let screen = |width, height| platform::capture::Screen {
+            path: "wide".into(),
+            model: "Wide".into(),
+            left: 0,
+            top: 0,
+            width,
+            height,
+            refresh_hz: 60,
+            handle: 1,
+        };
+        let table = nvidia_table();
+        for (width, height) in [(5120, 1440), (7680, 2160), (3840, 2160), (4319, 7680)] {
+            for codec in [settings::RecordCodec::H264, settings::RecordCodec::Hevc] {
+                for resolution in [None, Some(1440), Some(1080)] {
+                    let listed = Listed {
+                        screens: vec![screen(width, height)],
+                        ..Listed::default()
+                    };
+                    let mut settings = Settings::default();
+                    settings.recording.source = settings::RecordSource::Screen;
+                    settings.recording.screen = "wide".into();
+                    settings.recording.codec = codec;
+                    settings.recording.resolution = resolution;
+                    let rows = Panel::default().quality_rows(&listed, &settings, &Facts::default(), &table);
+                    let own = recording::screen_video(width, height, 60, record::pipeline::InputMemory::D3d12);
+                    let plan = recording::plan(
+                        &recording::StartFacts {
+                            settings: &settings.recording,
+                            folder: std::path::Path::new("D:/Videos"),
+                            folder_ready: true,
+                            free: None,
+                            source: Some(recording::narrowed(own, resolution, None)),
+                            encoders: &table,
+                            now: record::name::LocalTime {
+                                year: 2026,
+                                month: 12,
+                                day: 27,
+                                hour: 20,
+                                minute: 0,
+                                second: 0,
+                            },
+                        },
+                        |_| false,
+                    )
+                    .unwrap();
+                    let case = format!("{width}x{height} {codec:?} {resolution:?}");
+                    let made = plan.input_size.map(|_| (plan.width, plan.height));
+                    assert_eq!(rows.reduced.map(|reduced| reduced.size), made, "{case}");
+                    assert_eq!(rows.kbps, plan.bitrate_kbps, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_screen_the_live_already_opened_is_warned_of_at_its_size() {
+        use crate::features::screen_source::logic::{Hold, Target};
+        let screen = platform::capture::Screen {
+            path: "wide".into(),
+            model: "Wide".into(),
+            left: 0,
+            top: 0,
+            width: 5120,
+            height: 1440,
+            refresh_hz: 60,
+            handle: 1,
+        };
+        let target = Target::Screen(crate::services::screens::Source::Monitor {
+            path: screen.path.clone(),
+            handle: 1,
+        });
+        let listed = Listed {
+            screens: vec![screen],
+            ..Listed::default()
+        };
+        let mut settings = Settings::default();
+        settings.recording.source = settings::RecordSource::Screen;
+        settings.recording.screen = "wide".into();
+        let mut facts = Facts::default();
+        let reduced = |facts: &Facts| {
+            Panel::default()
+                .quality_rows(&listed, &settings, facts, &nvidia_table())
+                .reduced
+                .map(|reduced| reduced.size)
+        };
+        assert_eq!(reduced(&facts), Some((4096, 1152)));
+        // Opened by the live at 1080p, 3840 wide: joined as it is.
+        facts.screen_source.live = Some(Hold::new(
+            target,
+            ShownName::Screen,
+            (5120, 1440, 60),
+            record::pipeline::InputMemory::D3d12,
+            (Some(1080), None),
+        ));
+        assert_eq!(reduced(&facts), None);
+    }
+
+    #[test]
+    fn a_screen_captured_at_about_60_is_warned_of_while_it_is_held_that_way() {
+        use crate::features::screen_source::logic::{Hold, Target};
+        let screen = platform::capture::Screen {
+            path: "fast".into(),
+            model: "Fast".into(),
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 144,
+            handle: 1,
+        };
+        let target = Target::Screen(crate::services::screens::Source::Monitor {
+            path: screen.path.clone(),
+            handle: 1,
+        });
+        let listed = Listed {
+            screens: vec![screen],
+            capped: true,
+            ..Listed::default()
+        };
+        let mut settings = Settings::default();
+        settings.recording.source = settings::RecordSource::Screen;
+        settings.recording.screen = "fast".into();
+        let capped = |settings: &Settings, facts: &Facts| {
+            Panel::default()
+                .quality_rows(&listed, settings, facts, &nvidia_table())
+                .capped
+        };
+        let mut facts = Facts::default();
+        assert!(!capped(&settings, &facts), "its first way is not capped");
+        let mut hold = Hold::new(
+            target,
+            ShownName::Screen,
+            (1920, 1080, 144),
+            record::pipeline::InputMemory::D3d12,
+            (None, None),
+        );
+        facts.screen_source.live = Some(hold.clone());
+        assert!(!capped(&settings, &facts));
+        hold.capped = true;
+        facts.screen_source.live = Some(hold);
+        assert!(capped(&settings, &facts), "also held by the live");
+        settings.recording.fps = Some(60);
+        assert!(!capped(&settings, &facts), "no more than 60 chosen");
+    }
+
+    #[test]
+    fn a_window_is_warned_of_as_soon_as_it_is_chosen_where_windows_caps_it() {
+        let window = platform::capture::Window {
+            handle: 7,
+            process_id: 1,
+            app: "game".into(),
+            title: "Game".into(),
+            icon: None,
+            width: 1280,
+            height: 720,
+            minimized: false,
+            screen: 1,
+        };
+        let choice = VideoChoice::Window(window);
+        let facts = Facts::default();
+        assert!(source::capped(&choice, true, &facts));
+        assert!(!source::capped(&choice, false, &facts), "Windows 11 24H2 and later");
+        assert!(!source::capped(&VideoChoice::Device, true, &facts));
+        assert!(!source::capped(&VideoChoice::Portal, true, &facts));
     }
 
     #[test]
@@ -972,7 +1274,7 @@ mod tests {
             ..Recording::default()
         };
         assert_eq!(audio_track_count(&r), 3);
-        let rows = quality_rows(QualitySource::None.into(), &r, (1080, 60), &nvidia_table());
+        let rows = quality_rows(QualitySource::None.into(), &r, (1920, 1080, 60), &nvidia_table());
         let estimated = record_rows(&rows).2 * 1e9 * 600.4 / 3600.0;
         let actual = 973_307_748.0;
         let off = (actual - estimated) / estimated;

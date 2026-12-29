@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::Duration;
 
+use ::audio::layout::Layout;
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, S_OK, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_CPUUSAGE_EXCEEDED,
@@ -529,15 +530,16 @@ fn open_exclusive(
         'search: for sample in format::EXCLUSIVE_SAMPLES {
             for &rate in &rates {
                 for &count in &channels {
-                    let format = Format {
-                        rate,
-                        channels: count,
-                        sample,
-                    };
                     let mask = if count == mix_channels {
                         mix_mask
                     } else {
                         format::standard_mask(count)
+                    };
+                    let format = Format {
+                        rate,
+                        channels: count,
+                        layout: Layout::from_mask(count, mask),
+                        sample,
                     };
                     let wave = format::wave_format(format, mask);
                     let result = probe.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, (&raw const wave).cast(), None);

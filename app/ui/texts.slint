@@ -115,6 +115,17 @@ export global Texts {
     public pure function recording-not-started(reason: string) -> string {
         @tr("Recording not started: {}", reason)
     }
+    // The Record and Stream panels' warning, and after "Recording · " or "Live · " a notice, when the
+    // encoder or a live's viewers cannot take the size chosen (compatibility FR-030).
+    out property <string> recording: @tr("Recording");
+    public pure function video-reduced(size: string, codec: string) -> string {
+        @tr("Video reduced to {}: {} limit", size, codec)
+    }
+    // The panels' warning under FPS, and after "Recording · " or "Live · " a notice, when Windows gives
+    // about 60 frames a second at most (compatibility FR-005a, FR-030).
+    out property <string> capture-capped: @tr("~60 FPS: limit of Windows 11 23H2 and earlier");
+    // A recording or a live loses frames (compatibility FR-030).
+    out property <string> encoder-overloaded: @tr("Encoder overloaded: frames lost");
     // Live notices (direct link FR-033): why Go live did not start a live ("The encoder failed to
     // start" is the recording's text), and "Live ended" then " · " and why it ended by itself
     // ("Window closed" and "Sharing stopped" are the recording's texts).
@@ -215,6 +226,8 @@ export global Texts {
     out property <string> audio-tag-unavailable: @tr("Unavailable");
     out property <string> audio-unavailable: @tr("Audio unavailable");
     out property <string> audio-unavailable-detail: @tr("Waiting for PipeWire");
+    // Linux whose sound does not go through PipeWire (compatibility FR-026).
+    out property <string> audio-no-sound-detail: @tr("PipeWire required");
     // An exclusive device refused exclusive mode and plays shared (User Story 4), and the tag of
     // a side playing exclusive.
     out property <string> audio-exclusive-unavailable: @tr("Exclusive mode unavailable");

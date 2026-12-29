@@ -17,13 +17,13 @@ use std::time::{Duration, Instant};
 
 use capture::mode::ModeChoice;
 use capture::session::SessionEvent;
-use capture::{Access, Device, Mode, MonitorEvent, Range, RangeChoice};
+use capture::{Access, ColorChoice, Device, Mode, MonitorEvent, Range, RangeChoice, StandardChoice};
 use platform::BlockedCamera;
 use settings::Settings;
 
 pub use machine::{
-    Item, Label, Lock, Machine, NoticeKind, Pick, PreviewButton, PreviewIcon, PreviewState, color_range, device_item,
-    mode_choice, mode_items, mode_to_open, preview_button, range_choice,
+    Item, Label, Lock, Machine, NoticeKind, Pick, PreviewButton, PreviewIcon, PreviewState, color_choice, color_range,
+    color_standard, device_item, mode_choice, mode_items, mode_to_open, preview_button,
 };
 
 use crate::core::{Apply, Ctx, Facts, Logic, Note, Out};
@@ -70,6 +70,8 @@ pub enum Event {
     ModePicked(i32),
     /// The toolbar's color range: 0 Auto, 1 Full, 2 Limited.
     RangePicked(i32),
+    /// The toolbar's color standard: 0 Auto, 1 BT.601, 2 BT.709.
+    StandardPicked(i32),
     /// The state message's **Try again** (FR-019).
     TryAgain,
     /// A try of this lost device starts: the preview opens it while it reconnects to it, before the
@@ -144,16 +146,16 @@ pub enum Command {
     Open {
         device: Device,
         mode: Mode,
-        range: RangeChoice,
+        color: ColorChoice,
         session: u64,
     },
     /// Lets the preview's session go.
     Close,
-    /// Applies a color range choice to the open session (no restart, FR-010).
-    SetRange(RangeChoice),
-    /// The toolbar's color range choice and the range in use.
-    ShowRange {
-        choice: RangeChoice,
+    /// Applies a color range or standard choice to the open session (no restart, FR-010).
+    SetColor(ColorChoice),
+    /// The toolbar's color choices and the range in use.
+    ShowColor {
+        choice: ColorChoice,
         in_use: Option<Range>,
     },
     /// The dock's preview button.
@@ -168,6 +170,8 @@ pub enum Command {
 pub enum Edit {
     /// Remembers the device the user chose: `preview.device`, `preview.recent` and its entry.
     Remember { id: String, name: String },
+    /// A saved device is now listed with another id (compatibility FR-011).
+    Moved { from: String, to: String },
     /// A device's mode choice (`devices."<id>".mode`, FR-009).
     Mode {
         id: String,
@@ -180,6 +184,12 @@ pub enum Edit {
         name: String,
         range: RangeChoice,
     },
+    /// A device's color standard choice (`devices."<id>".color_standard`, compatibility FR-013).
+    Standard {
+        id: String,
+        name: String,
+        standard: StandardChoice,
+    },
     /// Whether the preview is hidden (`preview.hidden`, preview extras FR-011).
     Hidden(bool),
 }
@@ -188,8 +198,12 @@ impl Apply for Edit {
     fn apply(&self, settings: &mut Settings) {
         match self {
             Self::Remember { id, name } => settings.remember_device(id, name),
+            Self::Moved { from, to } => settings.move_device(from, to),
             Self::Mode { id, name, choice } => settings.touch_device(id, name).mode = choice.to_string(),
             Self::Range { id, name, range } => settings.touch_device(id, name).color_range = color_range(*range),
+            Self::Standard { id, name, standard } => {
+                settings.touch_device(id, name).color_standard = color_standard(*standard);
+            }
             Self::Hidden(hidden) => settings.preview.hidden = *hidden,
         }
     }
@@ -204,7 +218,7 @@ pub struct Published {
     /// The device and the preview's session number it holds in the hub.
     previewed: Option<(String, u64)>,
     monitor: bool,
-    range: (RangeChoice, Option<Range>),
+    color: ColorChoice,
 }
 
 impl Published {
@@ -267,9 +281,9 @@ impl Published {
         self.machine.name(id)
     }
 
-    /// The toolbar's color range choice and the range in use.
-    pub fn range(&self) -> (RangeChoice, Option<Range>) {
-        self.range
+    /// The toolbar's color choices.
+    pub fn color(&self) -> ColorChoice {
+        self.color
     }
 
     /// The open device's `[source]` data, for the bubbles and the recording.
@@ -405,7 +419,7 @@ impl Preview {
             machine::Command::Open {
                 device,
                 mode,
-                range,
+                color,
                 session,
             } => {
                 // A new mode of the same device: the sound plays on (User Story 1 scenario 3).
@@ -425,7 +439,7 @@ impl Preview {
                 step.act(Command::Open {
                     device,
                     mode,
-                    range,
+                    color,
                     session,
                 });
             }
@@ -438,8 +452,8 @@ impl Preview {
                 });
             }
             machine::Command::Relist => self.relist(false, step),
-            machine::Command::SetRange(range) => step.act(Command::SetRange(range)),
-            machine::Command::ShowRange => self.show_range(step),
+            machine::Command::SetColor(color) => step.act(Command::SetColor(color)),
+            machine::Command::ShowColor => self.show_color(step),
             machine::Command::ShowState => self.show_state(step),
             machine::Command::TryNow(device) => step.tell(Note::TryDeviceAgain(device)),
             machine::Command::StopWaiting(device) => step.tell(Note::PreviewLeftDevice(device)),
@@ -457,20 +471,22 @@ impl Preview {
             machine::Command::SaveChoice { .. }
             | machine::Command::SaveMode { .. }
             | machine::Command::SaveRange { .. }
+            | machine::Command::SaveStandard { .. }
             | machine::Command::SaveHidden(_) => {}
         }
     }
 
-    fn show_range(&self, step: &mut Step) {
-        let (choice, in_use) = self.machine.range(&step.settings);
-        step.act(Command::ShowRange { choice, in_use });
+    fn show_color(&self, step: &mut Step) {
+        let choice = self.machine.color(&step.settings);
+        let (_, in_use) = self.machine.range(&step.settings);
+        step.act(Command::ShowColor { choice, in_use });
     }
 
     /// The state shows: the range (named only while video shows, preview extras FR-010b), the
     /// preview button, and the state message the view composes.
     fn show_state(&self, step: &mut Step) {
         let state = self.machine.state();
-        self.show_range(step);
+        self.show_color(step);
         step.act(Command::ShowButton(preview_button(
             &state,
             self.machine.preview_hidden(),
@@ -497,7 +513,7 @@ impl Preview {
             self.menus = Some(menus);
             if self.machine.preview_hidden() {
                 // The device showing would open changed, and its stored range with it.
-                self.show_range(step);
+                self.show_color(step);
             }
         }
         step.tell(Note::PreviewChanged);
@@ -623,8 +639,30 @@ impl Preview {
             machine: self.machine.clone(),
             previewed: self.held.as_ref().map(|held| (held.device.id.clone(), held.session)),
             monitor: self.monitor,
-            range: self.machine.range(settings),
+            color: self.machine.color(settings),
         });
+    }
+}
+
+/// Saved devices that `devices` lists with another id keep their place and choices, before the list
+/// is acted on (compatibility FR-011).
+fn follow_moved(devices: &[Device], step: &mut Step) {
+    let edits: Vec<Edit> = step
+        .settings
+        .devices
+        .iter()
+        .filter_map(|(id, choices)| {
+            let to = capture::device::moved(id, &choices.name, devices)?;
+            Some(Edit::Moved {
+                from: id.clone(),
+                to: to.id.clone(),
+            })
+        })
+        .collect();
+    for edit in edits {
+        log::info!("a saved device has another id: {edit:?}");
+        edit.apply(&mut step.settings);
+        step.out.push(Out::Save(edit));
     }
 }
 
@@ -645,6 +683,11 @@ fn edit(command: &machine::Command) -> Option<Edit> {
             name: name.clone(),
             range: *range,
         },
+        machine::Command::SaveStandard { id, name, standard } => Edit::Standard {
+            id: id.clone(),
+            name: name.clone(),
+            standard: *standard,
+        },
         machine::Command::SaveHidden(hidden) => Edit::Hidden(*hidden),
         _ => return None,
     })
@@ -656,6 +699,15 @@ fn range_at(index: i32) -> RangeChoice {
         1 => RangeChoice::Full,
         2 => RangeChoice::Limited,
         _ => RangeChoice::Auto,
+    }
+}
+
+/// The color standard choice at `index` of the toolbar's group and of the Record panel's row.
+pub fn standard_at(index: usize) -> StandardChoice {
+    match index {
+        1 => StandardChoice::Bt601,
+        2 => StandardChoice::Bt709,
+        _ => StandardChoice::Auto,
     }
 }
 
@@ -680,6 +732,17 @@ impl Logic for Preview {
             settings: ctx.settings.clone(),
             now: ctx.now,
         };
+        match &event {
+            Event::Monitor(MonitorEvent::Listed(devices)) | Event::Relisted { devices, .. } => {
+                follow_moved(devices, &mut step);
+            }
+            Event::Monitor(MonitorEvent::Added(device)) => {
+                let mut devices = self.machine.devices().to_vec();
+                devices.push(device.clone());
+                follow_moved(&devices, &mut step);
+            }
+            _ => {}
+        }
         match event {
             Event::Started => {
                 self.monitor = true;
@@ -744,6 +807,10 @@ impl Logic for Preview {
                 self.picks_shown(&mut step);
             }
             Event::RangePicked(index) => self.run(machine::Event::ChooseRange(range_at(index)), &mut step),
+            Event::StandardPicked(index) => {
+                let standard = standard_at(usize::try_from(index).unwrap_or(0));
+                self.run(machine::Event::ChooseStandard(standard), &mut step);
+            }
             Event::TryAgain => self.run(machine::Event::TryAgain, &mut step),
             Event::TryDevice(device) => self.run(machine::Event::TryDevice(device), &mut step),
             Event::GaveUp(device) => self.run(machine::Event::GaveUp(device), &mut step),

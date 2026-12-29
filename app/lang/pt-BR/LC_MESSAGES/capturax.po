@@ -146,6 +146,15 @@ msgstr "Mostrar preview"
 msgid "Color range"
 msgstr "Faixa de cor"
 
+msgid "Color standard"
+msgstr "Padrão de cor"
+
+msgid "BT.601"
+msgstr "BT.601"
+
+msgid "BT.709"
+msgstr "BT.709"
+
 msgid "Auto"
 msgstr "Auto"
 
@@ -350,6 +359,9 @@ msgstr "{}: dentro do CapturaX (medido)"
 msgid "{}: capture card and monitor (estimated)"
 msgstr "{}: placa de captura e monitor (estimado)"
 
+msgid "Estimate from a reference card and monitor"
+msgstr "Estimativa de placa e monitor de referência"
+
 msgid "{} in total"
 msgstr "{} no total"
 
@@ -424,6 +436,9 @@ msgstr "Áudio indisponível"
 
 msgid "Waiting for PipeWire"
 msgstr "Aguardando o PipeWire"
+
+msgid "PipeWire required"
+msgstr "Requer PipeWire"
 
 msgid "Exclusive mode unavailable"
 msgstr "Modo exclusivo indisponível"
@@ -502,6 +517,9 @@ msgstr "Esc para cancelar"
 
 msgid "Works only while CapturaX is focused"
 msgstr "Funciona só com o CapturaX em foco"
+
+msgid "Works only while CapturaX is focused: no global shortcuts on this desktop"
+msgstr "Funciona só com o CapturaX em foco: ambiente sem atalhos globais"
 
 msgid "Change it in the system settings"
 msgstr "Altere nas configurações do sistema"
@@ -818,6 +836,9 @@ msgstr "Até 8 fontes"
 msgid "No inputs"
 msgstr "Nenhuma entrada"
 
+msgid "Windows 10 version 2004 or later required"
+msgstr "Requer Windows 10 versão 2004 ou posterior"
+
 msgid "Add"
 msgstr "Adicionar"
 
@@ -856,6 +877,15 @@ msgstr "Em uso no preview"
 
 msgid "Recording screenshot"
 msgstr "Captura da gravação"
+
+msgid "Video reduced to {}: {} limit"
+msgstr "Vídeo reduzido para {}: limite do {}"
+
+msgid "~60 FPS: limit of Windows 11 23H2 and earlier"
+msgstr "~60 FPS: limite do Windows 11 23H2 e anteriores"
+
+msgid "Encoder overloaded: frames lost"
+msgstr "Codificador sobrecarregado: quadros perdidos"
 
 msgid "Not recording"
 msgstr "Não está gravando"
@@ -959,6 +989,15 @@ msgstr "Pode não funcionar: os espectadores precisam de IPv6."
 
 msgid "Manual forwarding of port {} required"
 msgstr "Encaminhamento manual da porta {} necessário"
+
+msgid "VPN/CGNAT"
+msgstr "VPN/CGNAT"
+
+msgid "Public address differs from the router's: VPN or CGNAT"
+msgstr "Endereço público diferente do roteador: VPN ou CGNAT"
+
+msgid "Inbound IPv6 not confirmed by the router"
+msgstr "Entrada IPv6 não confirmada pelo roteador"
 
 msgid "CGNAT detected: IPv4 unavailable."
 msgstr "CGNAT detectado: IPv4 indisponível."

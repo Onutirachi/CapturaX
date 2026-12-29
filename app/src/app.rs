@@ -93,6 +93,7 @@ impl App {
             options.stats,
         );
         ui.app.set_privacy_settings(platform::IS_WINDOWS);
+        crate::ui::AudioRow::get(&ui.app).set_windows(platform::IS_WINDOWS);
         let sender = proxy.clone();
         let on = sender.clone();
         ui.app.on_dismiss_notice(move || {
@@ -213,6 +214,24 @@ impl App {
         if self.window.is_some() {
             self.handle_now(window::Event::Show(Showing::Again).into());
         }
+    }
+
+    /// Shows the window for the first time: at a start, or once no panel came.
+    fn start_window(&mut self, event_loop: &ActiveEventLoop) {
+        // The start mode (FR-012a): fullscreen on the monitor the window was placed on; leaving it
+        // returns to that placement. The command line's choice is not saved.
+        if self
+            .options
+            .starts_fullscreen(self.store.get().general.start_fullscreen)
+        {
+            self.handle_with(window::Event::Fullscreen(true).into(), Some(event_loop));
+        }
+        // Drawn first, so the window shows with its first image.
+        self.handle_with(window::Event::Show(Showing::Start).into(), Some(event_loop));
+        log::info!(
+            "window shown {:.0} ms after start",
+            self.process_start.elapsed().as_secs_f64() * 1e3
+        );
     }
 
     /// The window's own keys, before Slint sees them: F11 and Esc (FR-007). Returns true when the
@@ -338,6 +357,14 @@ impl App {
     fn shell(&mut self, event_loop: &ActiveEventLoop, shell: Shell) {
         match shell {
             Shell::ShowWindow => self.show_window(event_loop),
+            // Hidden since the start: the video thread presents again and the device opens.
+            Shell::StartWindow => {
+                self.router.queue(preview::Event::WindowShown.into());
+                if let Some(video) = &self.video {
+                    video.set_visible(true);
+                }
+                self.start_window(event_loop);
+            }
             // The video thread holds the surface: it stops before the window goes. The hold lets go
             // of the window's surface; it keeps the window alive until then.
             Shell::WindowGone => {
@@ -365,6 +392,10 @@ impl ApplicationHandler<Msg> for App {
         platform::theme::watch(move |theme| {
             let _ = proxy.send_event(appearance::Event::SystemTheme(theme.map(SystemTheme::from)));
         });
+        let proxy = self.proxy.clone();
+        tray::watch(move |available| {
+            let _ = proxy.send_event(features::tray::Event::Available(available));
+        });
         if let Some(size) = self.options.test_video {
             if let Err(err) = capture::test_source::available() {
                 let err = format!("test video unavailable: {err}");
@@ -391,31 +422,23 @@ impl ApplicationHandler<Msg> for App {
         }
         self.dispatch(event_loop, hotkeys::Event::Started.into());
         self.dispatch(event_loop, features::tray::Event::Started.into());
-        // Started by the system with Keep in tray on: only the tray icon, whatever Start in
-        // fullscreen says (FR-014b). Without a tray the window opens as usual.
-        if self.options.autostart && self.router.facts().tray_shown {
+        let (tray_shown, tray_waits) = (self.router.facts().tray_shown, self.router.facts().tray_waits);
+        let start = window::logic::start(self.options.autostart, tray_shown, tray_waits);
+        if start != window::logic::Start::Window {
             if let Some(video) = &self.video {
                 video.set_visible(false);
             }
             // No device opens until the window is shown.
             self.dispatch(event_loop, preview::Event::WindowHidden.into());
-            log::info!("started hidden in the tray");
+            if start == window::logic::Start::AwaitTray {
+                self.dispatch(event_loop, window::Event::AwaitTray.into());
+                log::info!("started hidden, waiting for a panel");
+            } else {
+                log::info!("started hidden in the tray");
+            }
             return;
         }
-        // The start mode (FR-012a): fullscreen on the monitor the window was placed on; leaving it
-        // returns to that placement. The command line's choice is not saved.
-        if self
-            .options
-            .starts_fullscreen(self.store.get().general.start_fullscreen)
-        {
-            self.handle_with(window::Event::Fullscreen(true).into(), Some(event_loop));
-        }
-        // Drawn first, so the window shows with its first image.
-        self.handle_with(window::Event::Show(Showing::Start).into(), Some(event_loop));
-        log::info!(
-            "window shown {:.0} ms after start",
-            self.process_start.elapsed().as_secs_f64() * 1e3
-        );
+        self.start_window(event_loop);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, msg: Msg) {

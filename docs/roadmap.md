@@ -22,7 +22,8 @@ another spec), or blank (not started).
 | 10a | [Hardening](#10a-hardening) ([spec](../specs/20261215-012231-hardening/spec.md)) | robustness of F1–F33 (no new feature) | 10 | done |
 | 10b | [Code structure](#10b-code-structure) ([spec](../specs/20261221-204822-code-structure/spec.md)) | the code of F1–F60 built so far (no new feature) | 10a | done |
 | 10c | [Reliability](#10c-reliability) ([spec](../specs/20261225-232827-reliability/spec.md)) | faults in the code of F1–F53 found by #10b (no new feature) | 10b | done |
-| 10d | [Compatibility](#10d-compatibility) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | |
+| 10d | [Compatibility](#10d-compatibility) ([spec](../specs/20261227-105904-compatibility/spec.md)) | other PCs, systems and networks for F1–F53 (no new feature) | 10c | done |
+| 10f | [Source fixes](#10f-source-fixes) | faults of earlier specs found against open source code (no new feature) | 10d | next |
 | 10e | [Design system](#10e-design-system) | the interface's elements (no new feature) | 10b | |
 | 11 | [Server](#11-server) | F34–F37, F53 (server side) | 10 | |
 | 12 | [Peer-to-peer live](#12-peer-to-peer-live) | F34, F36, F37, F53 (app side) | 11 | |
@@ -30,10 +31,12 @@ another spec), or blank (not started).
 | 14 | [Compact windows](#14-compact-windows) | F25 (compact windows), F48 (Settings in the tray) | 10 | |
 | 15 | [Accelerate GPU](#15-accelerate-gpu) | F55 | 10 | |
 | 16 | [Getting started guide](#16-getting-started-guide) | F54 | 15 | |
+| 22 | [Screen readers](#22-screen-readers) | the interface's controls seen by screen readers (no new feature) | 10e | before 17 |
 | 17 | [UI review](#17-ui-review) | F59 and the small fixes listed there | 9, 10, 10e | |
 | 18 | [Viewer quality](#18-viewer-quality) | F60 | 10 | later, no date |
 | 19 | [Viewer page extras](#19-viewer-page-extras) | info bubbles and a screenshot on the viewer page | 10, 10e | later, no date |
 | 20 | [Steady frames without the focus](#20-steady-frames-without-the-focus) | the preview and the recordings on a loaded PC (no new feature) | 10c | later, no date |
+| 21 | [PulseAudio](#21-pulseaudio) | F12–F17 on Linux without PipeWire sound | 10d | later, no date |
 
 Linux is part of every spec, not a final step. Specs 5 and 6 can be done in any order;
 spec 13 can start any time after spec 2; spec 17 comes after the Record and Stream panels
@@ -336,6 +339,12 @@ passing errors, the live server's per-/64 limits. No new feature.
 
 ### 10d. Compatibility
 
+Built and checked on both systems (2026-12-29): [spec](../specs/20261227-105904-compatibility/spec.md).
+The preview's latency did not change. What covers each requirement, and what was only simulated or not tried (Intel
+encoders, real routers, older Windows, Safari and others):
+[measurements.md](../specs/20261227-105904-compatibility/measurements.md), "Every requirement". The rest
+of what the source comparison found is #10f.
+
 Decided by the maintainer (2026-12-21), from the diagnosis of #10b: what breaks or degrades on
 PCs, systems and networks other than the maintainer's. Details and sources (some cited from
 memory there, to be checked first): the #10b folder's `diagnosis/tech-media.md`,
@@ -359,6 +368,9 @@ memory there, to be checked first): the #10b folder's `diagnosis/tech-media.md`,
   live, an amber tag on an IPv6 link without a pinhole; CGNAT detection by STUN needs a
   constitution change (principle V), the maintainer's call.
 - The latency bubble's constants measured on one setup.
+- Dropped by the maintainer (2026-12-27), from the plan's research: portals that offer only DMA-BUF (no desktop
+  does) and the larger PipeWire quantum (no gaps at a normal load). DirectShow-only cards already appear through
+  GStreamer: that path is proven and its limits listed, with no source of our own.
 - A screen capture's first frame is sometimes the black background, without the picture, on a loaded PC
   (`fed_pictures_are_scaled_with_bars_and_follow_a_new_size` in `crates/capture/src/screen.rs` fails by chance: 9
   of 48 runs under load on `main` at `566cb89`). To see first: whether a real recording or live can start with
@@ -370,6 +382,43 @@ systems and networks, from the diagnosis of spec 20261221-204822-code-structure:
 encoder limits, Intel and second-GPU encoders, hybrid-GPU laptops, other capture cards and color,
 Linux portals and desktops, audio resampling and surround, the viewer page's buffering and the
 router. No new feature.
+```
+
+### 10f. Source fixes
+
+Decided by the maintainer (2026-12-28): short, right after #10d and before #10e. #10d compared our code with
+established open source projects (T051a) and fixed what belonged to it; this spec fixes the rest that is worth
+it. Each item, with its source and place in our code, is in #10d's
+[source-comparison.md](../specs/20261227-105904-compatibility/source-comparison.md), by ID.
+
+- Faults: a device that comes back after No signal and fails with another error is not tried again (CAP-2); the viewer
+  page stays loading after a 503 (LIV-3); on Windows a second app can open once the single instance listener ended
+  (PLA-1); a settings file that is only locked is taken as damaged, and defaults may be saved over it (PLA-2).
+- Small differences that fail or lose something. Capture: KDE's portal with several streams (SCR-4), an option Windows
+  refuses ends the capture (SCR-7), the pointer in a window before 24H2 (SCR-6), Lowest latency's frame taken before
+  the wait (CAP-3, measured first). Sound: wrong capture times (AUD-3), a Linux recording's sound after PipeWire
+  restarts (AUD-4), virtual sources (AUD-8), exclusive mode refused (AUD-9). Recording: up to 1 s of raw frames held
+  (REC-7), the copy left by a crash (REC-10), the automatic bitrate at 1440p and 4K (REC-13). Live: the search sent to
+  the gateway itself (LIV-6), a refused IPv6 renewal (LIV-7), a lost STUN packet (LIV-19), and the page's refused event
+  stream (LIV-29). System: a failed settings save (PLA-3), a second start while
+  the app is busy (PLA-7), the Linux clipboard at exit (PLA-8).
+- Choosing a program's file for its sound on Linux (maintainer, 2026-12-28; found in #10d's T049): `pick_executable` has only the
+  portal, so where the portal has no file dialog the button does nothing and says nothing. The folder's other pickers
+  (`ask_folder`) and its notice already exist.
+- Dependencies with known vulnerabilities (maintainer, 2026-12-28; found in #10d's T046 with `cargo deny check
+  advisories`): `serde_json` to 1.0.157 or later (RUSTSEC-2026-0649, 0650, 0659), `url` to 2.5.9 or later (RUSTSEC-2026-0592)
+  and `zbus` 5 to 5.19.1 or later (RUSTSEC-2026-0724; `zbus` 6 is already fixed). Then the CI checks advisories too: today it
+  checks only licenses and bans. Six crates are only unmaintained, with no safe upgrade (`pin-utils`, `proc-macro-error`,
+  `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`): each replaced, or ignored in `deny.toml` with its reason.
+- Left out, each its own outcome, with no place yet: HDR capture cards (CAP-10), interlaced modes (CAP-7), exact 59.94
+  rates (REC-6, CAP-8), NVENC lookahead and two passes (REC-3), a longer resampler for recordings (AUD-5), portal hotkeys
+  after a restart (PLA-4, PLA-5). The other differences are rare or cosmetic and stay only in the comparison.
+
+```text
+/speckit-specify Source fixes (see docs/roadmap.md #10f): the faults and small differences of earlier specs found
+by comparing our code with established open source projects, listed there by ID with their sources in
+specs/20261227-105904-compatibility/source-comparison.md; and the dependencies with known vulnerabilities updated, with
+the CI checking advisories. Short spec, no new feature.
 ```
 
 ### 10e. Design system
@@ -489,6 +538,21 @@ range, presentation), a few words of detail each. Texts in both languages; scree
 language and theme if needed.
 ```
 
+### 22. Screen readers
+
+Decided by the maintainer (2026-12-29), found in #10d's T055: Windows' UI Automation sees the app's window and none of its
+controls, though the interface gives them names, so a screen reader finds nothing. Older than #10d; the cause is not known.
+After #10e, whose elements carry the names, and before #17.
+
+It delivers: the controls of the toolbar, the panels, the settings and the notices found, read and operated by a screen reader on
+Windows, in both languages. To check first: whether the fault is in how the app builds its window and draws the interface, or
+in Slint; and Linux (AT-SPI), not looked at yet.
+
+```text
+/speckit-specify Screen readers (see docs/roadmap.md #22): the app's controls seen, read and operated through Windows' UI
+Automation, which today finds only the window, and the same checked on Linux. No new feature, and no change in the look.
+```
+
 ### 17. UI review
 
 Small layout and look problems collected while the other specs are built, fixed together. Add an
@@ -571,6 +635,8 @@ item here when it is found (with the date), instead of fixing it inside an unrel
   how other players and the system map their volume, and the level the source itself arrives at. Check
   the source first: that day it was a PS5 recording of a game whose own volume had been turned down, so
   the curve may be right and nothing may need to change (maintainer, same day).
+- The toolbar's **Color range** menu goes away; where Color range and **Color standard** (added to that
+  menu by spec Compatibility, #10d) go instead is decided here (maintainer, 2026-12-27).
 
 ```text
 /speckit-specify UI review (see docs/roadmap.md #17): covers F59 from docs/product.md and the
@@ -630,4 +696,17 @@ scheduling, the way the window is presented); then how OBS Studio and others kee
 
 ```text
 /speckit-specify Steady frames without the focus (see docs/roadmap.md #20): find why the frames come irregularly and the preview waits on a loaded Windows PC when the window is not focused, and fix it if the cause is in the app.
+```
+
+### 21. PulseAudio
+
+For later (maintainer, 2026-12-27, from #10d's spec): sound on Linux systems where it does not go through
+PipeWire (Ubuntu 22.04 and Linux Mint 21, from memory: confirm). Until then the app says that PipeWire is
+required, and works without sound (#10d FR-026). It is a second sound system to build and keep: preview
+audio, recording inputs, System and per-app sound. To see first: how many such systems are still in use by
+then, whether OBS's way (the PulseAudio API, which PipeWire systems also answer) reaches the preview's
+latency, and the constitution, whose principle III names PipeWire as Linux's preview audio.
+
+```text
+/speckit-specify PulseAudio (see docs/roadmap.md #21): the preview's sound, the recording's and live's inputs, System and per-app sound on Linux systems whose sound does not go through PipeWire.
 ```

@@ -300,6 +300,7 @@ impl Io {
                     };
                     hub.playing(*number, size);
                 }
+                ScreenEvent::TurnedToWgc => hub.turned_to_wgc(*number),
                 ScreenEvent::Lost | ScreenEvent::Error(_) => {
                     if let ScreenEvent::Error(text) = screen {
                         log::warn!("screens: session {number}: {text}");
@@ -330,6 +331,10 @@ impl Io {
                 .and_then(|key| hub.seen(key))
                 .is_some_and(|seen| seen.window == WindowState::Minimized),
             alone: key.as_ref().is_none_or(|key| hub.alone(key, consumer)),
+            capped: key
+                .as_ref()
+                .and_then(|key| hub.seen(key))
+                .is_some_and(|seen| seen.capped),
             framed: self.framed(hub, consumer, key.as_ref()),
         }
     }
@@ -352,7 +357,7 @@ impl Io {
         *self.slot(consumer) = Some(Handles::new());
         match hold.target.clone() {
             Target::Screen(source) => {
-                let acquired = self.acquire(shared.screens, consumer, &source, hold.size(), now);
+                let acquired = self.acquire(shared.screens, consumer, &source, (hold.size(), hold.card), now);
                 hold.acquired(acquired, now);
             }
             Target::Portal => match shared.casts.borrow(Panel::of(consumer)) {
@@ -378,17 +383,17 @@ impl Io {
         hold
     }
 
-    /// Adds `consumer` to the hub's session of `source` (opened at `size` when it has none), its
+    /// Adds `consumer` to the hub's session of `source` (opened at `size` on `card` when it has none), its
     /// feed tap with it.
     fn acquire(
         &self,
         hub: &mut ScreenHub,
         consumer: Consumer,
         source: &screens::Source,
-        size: screens::Size,
+        (size, card): (screens::Size, Option<i64>),
         now: Instant,
     ) -> Acquired {
-        let acquired = hub.acquire(source, size, consumer, now);
+        let acquired = hub.acquire(source, size, card, consumer, now);
         if let Some(handles) = self.get(consumer) {
             hub.tap(&source.key(), consumer, Slot::Feed, OnBuffer::Feed(handles.on_buffer()));
         }
@@ -576,11 +581,11 @@ mod tests {
             input_memory: InputMemory::System,
             input_range: capture::Range::Limited,
             input_matrix: None,
-            encoder: record::encoders::Encoder {
-                codec: record::encoders::Codec::H264,
-                element: "x264enc",
-                vendor: record::encoders::Vendor::Software,
-            },
+            encoder: record::encoders::Encoder::new(
+                record::encoders::Codec::H264,
+                "x264enc",
+                record::encoders::Vendor::Software,
+            ),
             bitrate_kbps: 1000,
             live: false,
             sources: Vec::new(),

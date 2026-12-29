@@ -2,8 +2,7 @@
 //! recording FR-033; device preview FR-022): Start in fullscreen, Start with the system, the
 //! notices' corner, Presentation, and the Folders category. The other rows are bound by the features they belong to.
 
-use std::path::PathBuf;
-
+use platform::FolderAnswer;
 use settings::{NotificationPosition, Presentation, Settings};
 
 use crate::core::{Apply, Ctx, Logic, Out};
@@ -95,10 +94,8 @@ pub enum Event {
     PresentationPicked(Presentation),
     /// A folder row's **Change**: the system's folder dialog.
     FolderChange(Folder),
-    /// Whether the folder dialog showed.
-    PickerShown(bool),
-    /// The dialog's answer: the folder chosen, `None` when cancelled.
-    FolderPicked(Folder, Option<PathBuf>),
+    /// The folder dialog's answer.
+    FolderPicked(Folder, FolderAnswer),
     /// **Open**: the file manager on the folder.
     FolderOpen(Folder),
     /// **Reset**: the default folder again.
@@ -125,6 +122,8 @@ pub enum Command {
         folder: Folder,
         current: String,
     },
+    /// The folder's row says that the desktop has no folder dialog.
+    ShowPickerMissing(Folder),
     /// The file manager on the folder `current` names, made first as the first screenshot or
     /// recording would (screenshot FR-021).
     OpenFolder {
@@ -197,14 +196,12 @@ impl Logic for SettingsPanel {
                     Out::Do(Command::ShowFolders(Folders::of(ctx.settings))),
                 ]
             }
-            Event::PickerShown(shown) => {
-                self.picking = shown;
-                Vec::new()
-            }
             Event::FolderPicked(folder, picked) => {
                 self.picking = false;
-                let Some(path) = picked else {
-                    return Vec::new();
+                let path = match picked {
+                    FolderAnswer::Folder(path) => path,
+                    FolderAnswer::Cancelled => return Vec::new(),
+                    FolderAnswer::NoPicker => return vec![Out::Do(Command::ShowPickerMissing(folder))],
                 };
                 let name = folder.name();
                 let Some(text) = path.is_absolute().then(|| path.to_str()).flatten() else {
@@ -236,6 +233,7 @@ impl Logic for SettingsPanel {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::time::{Instant, SystemTime};
 
     use super::*;
@@ -325,13 +323,21 @@ mod tests {
         );
         assert!(handle(&mut panel, Event::FolderChange(Folder::Recordings), &settings).is_empty());
         // Cancelled: another Change opens it again.
-        assert!(handle(&mut panel, Event::FolderPicked(Folder::Screenshots, None), &settings).is_empty());
+        let cancelled = Event::FolderPicked(Folder::Screenshots, FolderAnswer::Cancelled);
+        assert!(handle(&mut panel, cancelled, &settings).is_empty());
         assert_eq!(
             handle(&mut panel, Event::FolderChange(Folder::Screenshots), &settings),
             pick
         );
-        // It did not show (no window, or the system has none): another Change tries again.
-        assert!(handle(&mut panel, Event::PickerShown(false), &settings).is_empty());
+        // The desktop has none: its row says so, and another Change tries again.
+        assert_eq!(
+            handle(
+                &mut panel,
+                Event::FolderPicked(Folder::Screenshots, FolderAnswer::NoPicker),
+                &settings
+            ),
+            [Out::Do(Command::ShowPickerMissing(Folder::Screenshots))]
+        );
         assert_eq!(
             handle(&mut panel, Event::FolderChange(Folder::Screenshots), &settings),
             pick
@@ -349,7 +355,7 @@ mod tests {
         assert_eq!(
             handle(
                 &mut panel,
-                Event::FolderPicked(Folder::Recordings, Some(PathBuf::from(&picked))),
+                Event::FolderPicked(Folder::Recordings, FolderAnswer::Folder(PathBuf::from(&picked))),
                 &settings
             ),
             [
@@ -360,7 +366,7 @@ mod tests {
         assert!(
             handle(
                 &mut panel,
-                Event::FolderPicked(Folder::Recordings, Some(PathBuf::from("Videos"))),
+                Event::FolderPicked(Folder::Recordings, FolderAnswer::Folder(PathBuf::from("Videos"))),
                 &settings
             )
             .is_empty()

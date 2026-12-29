@@ -424,11 +424,7 @@ mod tests {
         let capture = |number, event| Event::Capture { number, event };
         let error = || CaptureEvent::Error(AudioError::Reset);
         let opened = CaptureEvent::Opened {
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::F32,
-            },
+            format: Format::standard(48000, 2, SampleFormat::F32),
         };
         let mut run = Run::new();
         run.send(listed());
@@ -454,11 +450,7 @@ mod tests {
         let opened = Event::Capture {
             number: 1,
             event: CaptureEvent::Opened {
-                format: Format {
-                    rate: 48000,
-                    channels: 2,
-                    sample: SampleFormat::F32,
-                },
+                format: Format::standard(48000, 2, SampleFormat::F32),
             },
         };
         assert!(run.send(opened).is_empty());

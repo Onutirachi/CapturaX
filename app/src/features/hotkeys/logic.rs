@@ -350,6 +350,8 @@ pub struct Hotkeys {
     recorder: Recorder,
     /// No global keys: key presses in the window are matched here (research R8).
     window_only: bool,
+    /// Because the desktop has no global shortcuts (compatibility FR-030).
+    unsupported: bool,
     /// The desktop owns the keys (Wayland portal): they are changed in its settings, not here.
     by_desktop: bool,
     /// The modifiers held, from the window's events (for `window_only` and the recorder).
@@ -406,6 +408,8 @@ pub struct View {
     pub rows: Vec<Row>,
     /// Keys work only while the window has the focus (FR-012).
     pub window_only: bool,
+    /// Because the desktop has no global shortcuts, not for another cause.
+    pub unsupported: bool,
     /// The desktop owns the keys: they are changed in its settings.
     pub by_desktop: bool,
 }
@@ -475,6 +479,7 @@ impl Hotkeys {
         View {
             rows,
             window_only: self.window_only,
+            unsupported: self.unsupported,
             by_desktop: self.by_desktop,
         }
     }
@@ -543,9 +548,10 @@ impl Hotkeys {
                 self.by_desktop = true;
                 vec![self.show()]
             }
-            HotkeyEvent::WindowOnly => {
+            HotkeyEvent::WindowOnly { unsupported } => {
                 log::info!("hotkeys: no global keys here, they work only while the window has the focus");
                 self.window_only = true;
+                self.unsupported = unsupported;
                 // Where the portal failed, the desktop no longer owns the keys.
                 self.by_desktop = false;
                 vec![self.show()]

@@ -5,14 +5,15 @@
 //! On Windows 11 24H2 and later a session is fed by the platform's own Windows Graphics Capture at
 //! the screen's full rate (direct link FR-043, research R21); before, a screen goes through DXGI
 //! desktop duplication and a window through GStreamer's Windows Graphics Capture (about 60 a
-//! second). A screen whose full-rate capture fails to start opens through desktop duplication
-//! (hardening FR-007, research R5).
+//! second). The full-rate capture works on the encoder's graphics card; the other two on the ones
+//! Windows and GStreamer give (compatibility FR-004, research R3). A screen whose capture fails to
+//! start opens the other way, once ([`other_way`], compatibility FR-005, research R4).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use capture::{ScreenEvent, ScreenSession, ScreenSource, Tap};
-use platform::capture::{GpuCapture, GpuTarget};
+use capture::{FedSource, ScreenEvent, ScreenSession, ScreenSource, Tap};
+use platform::capture::{GpuCapture, GpuDevice, GpuTarget};
 
 use crate::features::screen_source::logic::Event;
 use crate::features::view::ViewSink;
@@ -35,6 +36,25 @@ pub struct Opened {
     framed: Arc<AtomicBool>,
 }
 
+/// The other way to capture `source`, a screen, when the usual one fails to start: desktop
+/// duplication after the full-rate capture, Windows Graphics Capture after desktop duplication. A
+/// window has none.
+fn other_way(full_rate: bool, source: &Source) -> Option<ScreenSource> {
+    let Source::Monitor { handle, .. } = *source else {
+        return None;
+    };
+    Some(match full_rate {
+        true => ScreenSource::Duplication { handle },
+        false => ScreenSource::Monitor { handle },
+    })
+}
+
+/// Whether Windows Graphics Capture at about 60 a second (`limited`: before Windows 11 24H2) gives
+/// `source`: a window, or a screen opened the other way.
+fn capped(limited: bool, source: &Source, fallback: bool) -> bool {
+    limited && (fallback || matches!(source, Source::Window { .. }))
+}
+
 pub struct ScreenSessions {
     proxy: crate::core::Proxy,
     numbers: Numbers,
@@ -55,7 +75,7 @@ impl Backend for ScreenSessions {
         self.numbers.next()
     }
 
-    fn open(&mut self, source: &Source, size: Size, number: u64) -> Opened {
+    fn open(&mut self, source: &Source, size: Size, card: Option<i64>, number: u64) -> Opened {
         let events = self.proxy.clone();
         let on_event = move |event: ScreenEvent| {
             let _ = events.send_event(Event::Screen { number, event });
@@ -66,15 +86,20 @@ impl Backend for ScreenSessions {
                 Source::Window { handle, title_bar } => GpuTarget::Window { handle, title_bar },
             };
             let fps = size.fps;
-            ScreenSession::open_fed(size.width, size.height, fps, number, on_event, move |feed| {
-                let ended = feed.clone();
-                let capture = GpuCapture::start(
-                    target,
-                    fps,
-                    move |buffer, size, arrived| feed.push(buffer, size, arrived),
-                    move || ended.end(),
-                )?;
-                Ok(Box::new(capture) as Box<dyn Send>)
+            ScreenSession::open_fed(size.width, size.height, fps, number, on_event, move || {
+                let device = GpuDevice::new(card)?;
+                log::info!("screens: session {number} captures on card {:#x}", device.card());
+                Ok(FedSource::new(device.context(), move |feed| {
+                    let ended = feed.clone();
+                    let capture = GpuCapture::start(
+                        device,
+                        target,
+                        fps,
+                        move |buffer, size, arrived| feed.push(buffer, size, arrived),
+                        move || ended.end(),
+                    )?;
+                    Ok(Box::new(capture) as Box<dyn Send>)
+                }))
             })
         } else {
             let source = match *source {
@@ -90,22 +115,21 @@ impl Backend for ScreenSessions {
         }
     }
 
+    /// Windows Graphics Capture before Windows 11 24H2: a window, or a screen duplication failed on.
+    fn capped(&self, source: &Source, fallback: bool) -> bool {
+        capped(platform::capture::rate_capped(), source, fallback)
+    }
+
     fn has_fallback(&self, source: &Source) -> bool {
-        matches!(source, Source::Monitor { .. }) && GpuCapture::full_rate()
+        other_way(GpuCapture::full_rate(), source).is_some()
     }
 
     fn open_fallback(&mut self, source: &Source, size: Size, number: u64) -> Option<Opened> {
-        let Source::Monitor { handle, .. } = *source else {
-            return None;
-        };
-        if !GpuCapture::full_rate() {
-            return None;
-        }
+        let source = other_way(GpuCapture::full_rate(), source)?;
         let events = self.proxy.clone();
         let on_event = move |event: ScreenEvent| {
             let _ = events.send_event(Event::Screen { number, event });
         };
-        let source = ScreenSource::Duplication { handle };
         Some(Opened {
             session: ScreenSession::open(source, size.width, size.height, size.fps, number, on_event),
             number,
@@ -145,5 +169,42 @@ impl Backend for ScreenSessions {
             .into_iter()
             .find(|s| s.path == path)
             .map(|s| s.handle)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sources() -> (Source, Source) {
+        let screen = Source::Monitor {
+            path: "DISPLAY1".into(),
+            handle: 5,
+        };
+        (
+            screen,
+            Source::Window {
+                handle: 6,
+                title_bar: true,
+            },
+        )
+    }
+
+    #[test]
+    fn each_way_to_capture_a_screen_has_the_other() {
+        let (screen, window) = sources();
+        assert_eq!(other_way(true, &screen), Some(ScreenSource::Duplication { handle: 5 }));
+        assert_eq!(other_way(false, &screen), Some(ScreenSource::Monitor { handle: 5 }));
+        assert_eq!(other_way(true, &window), None);
+        assert_eq!(other_way(false, &window), None);
+    }
+
+    #[test]
+    fn a_window_and_a_screen_opened_the_other_way_are_limited_on_an_older_windows() {
+        let (screen, window) = sources();
+        for (source, fallback, limited) in [(&screen, false, false), (&screen, true, true), (&window, false, true)] {
+            assert_eq!(capped(true, source, fallback), limited);
+            assert!(!capped(false, source, fallback));
+        }
     }
 }

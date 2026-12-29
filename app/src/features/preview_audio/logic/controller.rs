@@ -50,6 +50,9 @@ pub enum AudioState {
     /// Linux: there is no connection to PipeWire, whatever is chosen; the sound comes back by
     /// itself with it (reliability FR-016).
     Unavailable,
+    /// Linux: PipeWire is there but the system's sound does not go through it, whatever is chosen
+    /// (compatibility FR-026).
+    NoSound,
 }
 
 /// The tag before the Audio select's value (FR-017, FR-022).
@@ -85,6 +88,8 @@ pub enum Notice {
     Fallback(String),
     /// `Audio unavailable` / `Waiting for PipeWire`.
     Unavailable,
+    /// `Audio unavailable` / `PipeWire required`.
+    NoSound,
 }
 
 /// The action under the menu's notice.
@@ -154,6 +159,7 @@ impl Event {
             Self::Monitor(AudioEvent::Removed(id)) => format!("{id} removed"),
             Self::Monitor(AudioEvent::DefaultOutput(id)) => format!("default output {id:?}"),
             Self::Monitor(AudioEvent::Connected(connected)) => format!("sound service connected: {connected}"),
+            Self::Monitor(AudioEvent::NoSound(no_sound)) => format!("sound service without sound: {no_sound}"),
             Self::Session(event) => format!("audio session: {event:?}"),
             Self::VideoOpened { session, device } => format!("video session {session} opened on {}", device.id),
             Self::VideoClosed { session } => format!("video session {session} closed"),
@@ -307,10 +313,13 @@ pub struct ExclusiveRow {
 
 #[derive(Debug)]
 pub struct AudioController {
-    /// Without a connection, what the sound waits for: [`Self::state`] says Unavailable.
+    /// Without a connection or without sound in it, what the sound waits for: [`Self::state`] says
+    /// Unavailable or NoSound.
     state: Option<AudioState>,
     /// There is a connection to the sound service; false only on Linux.
     connected: bool,
+    /// The sound service has no input and no output; true only on Linux.
+    no_sound: bool,
     /// The monitor's first list arrived.
     listed: bool,
     inputs: Vec<Endpoint>,
@@ -347,6 +356,7 @@ impl AudioController {
             access_was_denied: false,
             state: None,
             connected: true,
+            no_sound: false,
             listed: false,
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -370,6 +380,9 @@ impl AudioController {
     pub fn state(&self) -> AudioState {
         if !self.connected && self.video.is_some() {
             return AudioState::Unavailable;
+        }
+        if self.no_sound && self.video.is_some() {
+            return AudioState::NoSound;
         }
         self.state.clone().unwrap_or(AudioState::Off)
     }
@@ -431,7 +444,7 @@ impl AudioController {
             AudioState::InUse(_) | AudioState::Held(_) => Some(StateTag::InUse),
             AudioState::Blocked => Some(StateTag::Blocked),
             AudioState::Failed(_) => Some(StateTag::Failed),
-            AudioState::Unavailable => Some(StateTag::Unavailable),
+            AudioState::Unavailable | AudioState::NoSound => Some(StateTag::Unavailable),
             AudioState::Off | AudioState::Opening | AudioState::Playing | AudioState::NoPair => None,
         }
     }
@@ -470,6 +483,11 @@ impl AudioController {
         &self.inputs
     }
 
+    /// The sound service has no input and no output, or there is none (compatibility FR-026).
+    pub fn no_sound(&self) -> bool {
+        self.no_sound || !self.connected
+    }
+
     /// The top of the Audio menu: the state's notice and its action, else the output fallback.
     fn notice(&self) -> Option<(Notice, Option<Action>)> {
         Some(match self.state() {
@@ -481,6 +499,7 @@ impl AudioController {
             AudioState::Held(name) => (Notice::Held(name), Some(Action::TryAgain)),
             AudioState::Failed(name) => (Notice::Failed(name), Some(Action::TryAgain)),
             AudioState::Unavailable => (Notice::Unavailable, None),
+            AudioState::NoSound => (Notice::NoSound, None),
             AudioState::Playing => (Notice::Fallback(self.fallback()?), None),
             AudioState::Off | AudioState::Opening => return None,
         })
@@ -719,7 +738,8 @@ impl AudioController {
                         | AudioState::Reconnecting(_)
                         | AudioState::Held(_)
                         | AudioState::Failed(_)
-                        | AudioState::Unavailable => {}
+                        | AudioState::Unavailable
+                        | AudioState::NoSound => {}
                     }
                 }
             }
@@ -742,6 +762,8 @@ impl AudioController {
                     self.resolve(settings, &mut out);
                 }
             }
+            // What is chosen waits as for any missing endpoint, and opens when it is `Added`.
+            Event::Monitor(AudioEvent::NoSound(no_sound)) => self.no_sound = no_sound,
             Event::Session(event) => self.session_event(event, settings, now, &mut out),
             Event::VideoOpened { session, device } => {
                 if self.keeps(&device, settings) {
@@ -1294,11 +1316,7 @@ mod tests {
             number,
             side,
             mode: StreamMode::Shared,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::I16,
-            },
+            format: Format::standard(48000, 2, SampleFormat::I16),
             period_ms: 10.0,
             reported_latency_ms: None,
         })
@@ -1543,11 +1561,7 @@ mod tests {
             number: 1,
             side: Side::Input,
             mode: StreamMode::SharedAfterInUse,
-            format: Format {
-                rate: 48000,
-                channels: 2,
-                sample: SampleFormat::F32,
-            },
+            format: Format::standard(48000, 2, SampleFormat::F32),
             period_ms: 10.0,
             reported_latency_ms: None,
         }));
@@ -3136,6 +3150,47 @@ mod tests {
         run.send(connected(true));
         assert!(run.add_card_input().is_empty());
         assert_eq!(run.audio.state(), AudioState::Off);
+    }
+
+    // Compatibility FR-026.
+    #[test]
+    fn a_pipewire_without_sound_is_said_until_an_endpoint_comes() {
+        let no_sound = |no_sound| Event::Monitor(AudioEvent::NoSound(no_sound));
+        let mut run = Run::on(false);
+        run.send(Event::Monitor(AudioEvent::Listed {
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            default_output: None,
+        }));
+        assert!(run.send(no_sound(true)).is_empty());
+        assert_eq!(run.audio.state(), AudioState::Off, "no video device open");
+        let video = Event::VideoOpened {
+            session: 1,
+            device: card(),
+        };
+        assert!(run.send(video).is_empty());
+        let required = |run: &Run| {
+            assert_eq!(run.audio.state(), AudioState::NoSound);
+            assert_eq!(run.audio.tag(), Some(StateTag::Unavailable));
+            assert_eq!(top(run), (Some(Label::Notice(Notice::NoSound)), None));
+        };
+        required(&run);
+        assert!(run.send(Event::TryAgain).is_empty());
+
+        // Without a connection the preview waits for it; System and the apps need it all the same.
+        run.send(connected(false));
+        run.send(no_sound(false));
+        unavailable(&run);
+        assert!(run.audio.no_sound());
+        run.send(connected(true));
+        run.send(no_sound(true));
+        required(&run);
+
+        // The sound comes: the input opens as any that was missing.
+        assert_eq!(run.add_card_input(), [request(1, CARD_INPUT)]);
+        assert!(run.send(no_sound(false)).is_empty());
+        assert_eq!(run.audio.state(), AudioState::Opening);
+        assert!(!run.audio.no_sound());
     }
 
     #[test]

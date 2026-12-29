@@ -13,6 +13,7 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_
 use windows::core::{HRESULT, Interface, PCSTR, PCWSTR, Ref, Result, implement, s, w};
 
 use super::audio::Com;
+pub(crate) use super::filter::current_format;
 
 /// How long the reports may take; they came within 2 ms when probed.
 const ANSWER_WITHIN: Duration = Duration::from_millis(500);

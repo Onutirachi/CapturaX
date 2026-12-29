@@ -163,7 +163,9 @@ impl Io {
             }
             Command::Probe(preferred) => {
                 let proxy = shared.proxy.clone();
-                record::encoders::probe_encoders(preferred, move |validated| {
+                record::encoders::probe_encoders(preferred, platform::card_vendor, move |mut validated| {
+                    let cards: Vec<_> = platform::cards().iter().map(|card| (card.vendor, card.luid)).collect();
+                    record::encoders::tell_cards(&mut validated, &cards);
                     let _ = proxy.send_event(Msg::Recording(Event::Encoders(validated)));
                 });
             }
@@ -189,10 +191,10 @@ impl Io {
             }
             Command::DialogClosed => shared.apps.dialog_closed(),
             Command::ResolveApp { text, target } => return vec![super::panel::resolve_app(&text, target, shared)],
-            Command::InputRange { id, range } => {
+            Command::InputColor { id, matrix, range } => {
                 if let Some(running) = shared.pipelines.get(Consumer::Recording) {
-                    log::info!("recording: {id} range in use {range:?}");
-                    running.recorder().set_input_range(range);
+                    log::info!("recording: {id} color in use {matrix:?} {range:?}");
+                    running.recorder().set_input_color(Some(matrix), range);
                 }
             }
             Command::Stats(ask) => {

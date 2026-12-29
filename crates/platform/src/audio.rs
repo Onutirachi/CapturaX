@@ -20,6 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use ::audio::layout::Layout;
+use ::audio::resample;
+
 use crate::os;
 
 /// Which way an endpoint carries sound.
@@ -61,7 +64,32 @@ pub struct Format {
     pub rate: u32,
     /// Samples per frame, interleaved.
     pub channels: u16,
+    /// Where each channel is heard.
+    pub layout: Layout,
     pub sample: SampleFormat,
+}
+
+impl Format {
+    /// A format whose channels are in the standard layout of their count.
+    pub const fn standard(rate: u32, channels: u16, sample: SampleFormat) -> Self {
+        Self {
+            rate,
+            channels,
+            layout: Layout::standard(channels),
+            sample,
+        }
+    }
+}
+
+/// What the bridge and the followers convert between: the streams hand over `f32` anyway.
+impl From<Format> for resample::Format {
+    fn from(format: Format) -> Self {
+        Self {
+            rate: format.rate,
+            channels: format.channels,
+            layout: format.layout,
+        }
+    }
 }
 
 impl fmt::Display for Format {
@@ -127,6 +155,10 @@ pub enum AudioEvent {
     /// when PipeWire does not answer (`Listed` then comes after the true) and when a connection
     /// is lost, before its endpoints are `Removed`; true before those of the new one.
     Connected(bool),
+    /// Linux: PipeWire answers and lists no input and no output, so the system's sound does not go
+    /// through it (compatibility FR-026), said when it changes. True only after a connection's full
+    /// list; false once an endpoint is listed, or with the connection lost.
+    NoSound(bool),
 }
 
 /// Why an audio side could not open or stopped (research R7).
@@ -324,6 +356,13 @@ impl Drop for Session {
 /// Whether a [`CaptureTarget::System`] capture comes in parts: Windows one per app (research
 /// R10); Linux one stream from the app's own sink (R11). An app's capture always does.
 pub const SYSTEM_IN_PARTS: bool = cfg!(windows);
+
+/// Whether [`CaptureTarget::System`] and [`CaptureTarget::App`] can be captured here
+/// (compatibility FR-025): false on a Windows without process loopback, always true on Linux.
+/// Read again when shown: a refused capture can change it.
+pub fn app_sound() -> bool {
+    os::audio::app_sound()
+}
 
 /// What a capture records (recording contracts/platform.md "Audio capture").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -525,11 +564,7 @@ mod tests {
         assert_eq!(endpoints[3].name, "USB Audio (2)");
     }
 
-    const FORMAT: Format = Format {
-        rate: 48000,
-        channels: 2,
-        sample: SampleFormat::F32,
-    };
+    const FORMAT: Format = Format::standard(48000, 2, SampleFormat::F32);
 
     #[test]
     fn a_capture_reports_its_inputs_events() {
@@ -654,11 +689,7 @@ mod tests {
 
     #[test]
     fn formats_and_modes_print_as_the_stats_write_them() {
-        let format = Format {
-            rate: 48000,
-            channels: 2,
-            sample: SampleFormat::I24In32,
-        };
+        let format = Format::standard(48000, 2, SampleFormat::I24In32);
         assert_eq!(format.to_string(), "48000/2/i24in32");
         assert_eq!(StreamMode::SharedAfterInUse.to_string(), "shared-in-use");
         assert_eq!(StreamMode::Exclusive.to_string(), "exclusive");

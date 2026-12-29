@@ -15,16 +15,18 @@
 //! limit). A stream that fails to open or stops with an error is tried again every
 //! [`RETRY_EVERY`], up to [`RETRIES`] times, while its process stays in the plan (hardening
 //! FR-012, research R11).
+//!
+//! A Windows without process loopback ([`app_sound`]) opens no capture (compatibility FR-025).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, ERROR_NOT_SUPPORTED};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -39,7 +41,9 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HRESULT, Interface, Ref, implement};
+use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
@@ -59,6 +63,53 @@ const ACTIVATION_LIMIT: Duration = Duration::from_secs(2);
 const RETRY_EVERY: Duration = Duration::from_secs(3);
 /// How many times a failed stream is tried again.
 const RETRIES: u32 = 5;
+
+/// The first Windows build with process loopback, 10 version 2004. Microsoft documents 20348; OBS
+/// uses 19041, where it works (compatibility research R9).
+const FIRST_BUILD: u32 = 19_041;
+
+/// The last activation was refused as not supported.
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this Windows captures apps: its build has process loopback and the last activation was
+/// not refused as not supported.
+pub(crate) fn app_sound() -> bool {
+    has_loopback(build()) && !REFUSED.load(Ordering::Relaxed)
+}
+
+/// Whether Windows build `build` has process loopback; one that could not be read (None) is taken
+/// to have it, and an activation tells.
+fn has_loopback(build: Option<u32>) -> bool {
+    build.is_none_or(|build| build >= FIRST_BUILD)
+}
+
+/// This Windows' build, whatever the app's manifest says (`GetVersionEx` answers by it).
+fn build() -> Option<u32> {
+    static BUILD: OnceLock<Option<u32>> = OnceLock::new();
+    *BUILD.get_or_init(|| {
+        let mut version = OSVERSIONINFOW {
+            dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the out pointer is to a local whose size it carries.
+        let status = unsafe { RtlGetVersion(&raw mut version) };
+        let build = (status >= 0).then_some(version.dwBuildNumber);
+        if !has_loopback(build) {
+            log::warn!("audio apps: Windows build {build:?} has no process loopback ({FIRST_BUILD} or later)");
+        }
+        build
+    })
+}
+
+/// An activation's error; one that says process loopback is not supported is
+/// [`AudioError::Unsupported`].
+fn activation_error(error: &windows::core::Error) -> AudioError {
+    if error.code() == E_NOTIMPL || error.code() == ERROR_NOT_SUPPORTED.to_hresult() {
+        AudioError::Unsupported
+    } else {
+        AudioError::Failed(text(error))
+    }
+}
 
 /// The processes whose stream failed: tried again every [`RETRY_EVERY`], up to [`RETRIES`] times.
 #[derive(Debug, Default)]
@@ -103,11 +154,7 @@ const FORMATS: [(Format, bool); 4] = [
 ];
 
 const fn format_of(rate: u32, sample: SampleFormat) -> Format {
-    Format {
-        rate,
-        channels: 2,
-        sample,
-    }
+    Format::standard(rate, 2, sample)
 }
 
 /// Which processes a capture wants.
@@ -232,6 +279,10 @@ impl Loopback {
             CaptureTarget::App(key) => Wanted::App(key),
             CaptureTarget::Input(_) => return Err(AudioError::Unsupported),
         };
+        // An activation refused before does not stop this one: it may be taken now.
+        if !has_loopback(build()) {
+            return Err(AudioError::Unsupported);
+        }
         let shared = Arc::new(Shared {
             samples,
             on_event,
@@ -453,7 +504,13 @@ struct Opened {
 /// Activates and starts the include stream; None when asked to stop while waiting.
 fn open(pid: u32, stopped: &dyn Fn() -> bool) -> Result<Option<Opened>, AudioError> {
     let failed = |e: windows::core::Error| AudioError::Failed(text(&e));
-    let Some(client) = activate(pid, stopped)? else {
+    let activated = activate(pid, stopped);
+    match &activated {
+        Ok(Some(_)) => REFUSED.store(false, Ordering::Relaxed),
+        Err(AudioError::Unsupported) => REFUSED.store(true, Ordering::Relaxed),
+        _ => {}
+    }
+    let Some(client) = activated? else {
         return Ok(None);
     };
     let event = Event::new()?;
@@ -585,7 +642,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
 
 /// The process-loopback audio client of `pid`'s tree; None when asked to stop while waiting.
 fn activate(pid: u32, stopped: &dyn Fn() -> bool) -> Result<Option<IAudioClient>, AudioError> {
-    let failed = |e: windows::core::Error| AudioError::Failed(text(&e));
+    let failed = |e: windows::core::Error| activation_error(&e);
     let (done, completed) = mpsc::sync_channel(1);
     let handler: IActivateAudioInterfaceCompletionHandler = Activated(done).into();
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
@@ -670,6 +727,23 @@ mod tests {
         Wanted::System {
             exclude: exclude.iter().map(|&key| key.to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn process_loopback_is_there_from_windows_10_version_2004_on() {
+        assert!(!has_loopback(Some(18_363)), "10 version 1909");
+        assert!(has_loopback(Some(19_041)), "10 version 2004");
+        assert!(has_loopback(Some(26_100)), "11 version 24H2");
+        assert!(has_loopback(None), "not read: an activation tells");
+        assert!(build().is_some_and(|build| build > 10_000), "this PC's own");
+    }
+
+    #[test]
+    fn only_a_refusal_as_not_supported_makes_app_sound_unavailable() {
+        let error = |code: HRESULT| activation_error(&code.into());
+        assert_eq!(error(E_NOTIMPL), AudioError::Unsupported);
+        assert_eq!(error(ERROR_NOT_SUPPORTED.to_hresult()), AudioError::Unsupported);
+        assert!(matches!(error(E_FAIL), AudioError::Failed(_)));
     }
 
     #[test]

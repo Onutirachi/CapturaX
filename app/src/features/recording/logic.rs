@@ -38,7 +38,7 @@ use crate::features::screen_source::logic::Change as ScreenChange;
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::DeviceRow;
 use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
-use crate::panels::quality::{QualityRows, QualityUi};
+use crate::panels::quality::{QualityRows, QualityUi, Reduced};
 use crate::panels::running::{StatsAsk, StatsWake};
 use crate::panels::source::{self, Found, NoToken, Prepared};
 use crate::services::screens::Consumer;
@@ -130,19 +130,22 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
     let source = facts.source.ok_or(Refusal::NoSource)?;
     let settings = facts.settings;
     let encoder = encoder(settings.codec, facts.encoders).ok_or(Refusal::NoEncoder)?;
+    let chosen = (source.width, source.height);
+    let (width, height) = Reduced::of(chosen, &encoder, false).map_or(chosen, |reduced| reduced.size);
     let bitrate_kbps = match settings.bitrate {
         Some(mbps) => mbps * 1000,
-        None => record::bitrate::auto_bitrate_kbps(encoder.codec, source.height, source.fps),
+        None => record::bitrate::auto_bitrate_kbps(encoder.codec, height, source.fps),
     };
     let name = file_name(facts.now, |name| exists(&facts.folder.join(name)));
     Ok(Plan {
         output: Output::File(facts.folder.join(name)),
         tracks: Tracks::Separate,
         audio_kbps: RECORDING_AUDIO_KBPS,
-        input_size: None,
+        // Scaled down when the encoder does not take the source's size (compatibility FR-002).
+        input_size: ((width, height) != chosen).then_some(chosen),
         live: false,
-        width: source.width,
-        height: source.height,
+        width,
+        height,
         fps: source.fps,
         input_format: source.format,
         input_memory: source.memory,
@@ -152,6 +155,25 @@ pub fn plan(facts: &StartFacts<'_>, exists: impl Fn(&Path) -> bool) -> Result<Pl
         encoder,
         bitrate_kbps,
         sources: tracks(settings),
+    })
+}
+
+/// The size `plan` makes, when its encoder does not take the source's.
+fn reduced(plan: &Plan) -> Option<Reduced> {
+    let from = plan.input_size?;
+    log::info!(
+        "recording: reduced from {}x{} to {}x{}: the limit of {} is {}x{}",
+        from.0,
+        from.1,
+        plan.width,
+        plan.height,
+        plan.encoder.element,
+        plan.encoder.limit.0,
+        plan.encoder.limit.1
+    );
+    Some(Reduced {
+        size: (plan.width, plan.height),
+        codec: plan.encoder.codec,
     })
 }
 
@@ -168,7 +190,7 @@ pub fn encoder(codec: RecordCodec, table: &[Encoder]) -> Option<Encoder> {
         RecordCodec::Hevc => Codec::Hevc,
         RecordCodec::Av1 => Codec::Av1,
     };
-    let entry = |codec| table.iter().find(|entry| entry.codec == codec).copied();
+    let entry = |codec| table.iter().find(|entry| entry.codec == codec).cloned();
     entry(wanted).or_else(|| entry(Codec::H264))
 }
 
@@ -588,7 +610,7 @@ pub enum Event {
     /// The encoders the probe validated.
     Encoders(Vec<Encoder>),
     /// An encoder failed at the live's start: left out for this run (direct link FR-011).
-    EncoderFailed(&'static str),
+    EncoderFailed(String),
     /// The recording bubble's display, chosen from its menu (FR-034).
     Display(RecordingDisplay),
     /// The app exits: a recorder still running keeps what it wrote (F22), the copies under way are
@@ -621,6 +643,8 @@ pub enum Event {
     KnownApps {
         known: Vec<KnownApp>,
         stale: bool,
+        /// Whether this system captures System and apps (`platform::audio::app_sound`).
+        app_sound: bool,
     },
     /// The app a typed or picked executable names (None: not an executable); `exclude`: Choose
     /// apps leaves it out of System, else Add app adds it.
@@ -679,9 +703,9 @@ pub enum Step {
     /// The pipeline could not start: tell why ("The encoder failed to start", …).
     StartFailed(RecordError),
     /// Remove this encoder from the table for the rest of the run (`encoders::mark_failed`).
-    EncoderFailed(&'static str),
+    EncoderFailed(String),
     /// This encoder's failure may pass: only the next **Try again** leaves it out (reliability FR-014).
-    SkipOnce(&'static str),
+    SkipOnce(String),
     /// Copy the file into a plain MP4, then send [`Event::Copied`] with `saved`.
     Copy { path: PathBuf, saved: Saved },
     /// Show the "Recording saved" notice with **Show**.
@@ -849,9 +873,11 @@ impl Machine {
                 let mut commands = vec![C::Discard { path: file(&plan) }];
                 match error {
                     RecordError::EncoderFailed(Failure::Repeats) => {
-                        commands.push(C::EncoderFailed(plan.encoder.element));
+                        commands.push(C::EncoderFailed(plan.encoder.element.clone()));
                     }
-                    RecordError::EncoderFailed(Failure::Passing) => commands.push(C::SkipOnce(plan.encoder.element)),
+                    RecordError::EncoderFailed(Failure::Passing) => {
+                        commands.push(C::SkipOnce(plan.encoder.element.clone()))
+                    }
                     _ => {}
                 }
                 commands.extend([C::StartFailed(error), C::ShowStatus]);
@@ -1019,18 +1045,16 @@ pub struct Encoders {
 
 /// While the table is probed, H.264 in software (T059: "H.264 Software while the table is
 /// probing").
-const PROBING: Encoder = Encoder {
-    codec: Codec::H264,
-    element: "x264enc",
-    vendor: Vendor::Software,
-};
+fn probing() -> Encoder {
+    Encoder::new(Codec::H264, "x264enc", Vendor::Software)
+}
 
 impl Encoders {
     /// The table in effect: one per format (research R4).
     pub fn table(&self) -> Vec<Encoder> {
         match &self.validated {
             Some(Some(validated)) => encoders::order(validated, self.preferred),
-            _ => vec![PROBING],
+            _ => vec![probing()],
         }
     }
 
@@ -1039,7 +1063,7 @@ impl Encoders {
     pub fn live(&self) -> Option<Encoder> {
         match &self.validated {
             Some(Some(validated)) => encoders::live_encoder(validated, self.preferred),
-            _ => Some(PROBING),
+            _ => Some(probing()),
         }
     }
 
@@ -1050,7 +1074,7 @@ impl Encoders {
             return None;
         };
         let mut left = validated.clone();
-        encoders::mark_failed(&mut left, first.element);
+        encoders::mark_failed(&mut left, &first.element);
         encoders::live_encoder(&left, self.preferred)
     }
 
@@ -1127,8 +1151,13 @@ pub enum Command {
     DialogClosed,
     /// Name a typed or picked executable, answered with [`Event::AppResolved`].
     ResolveApp { text: String, target: AppTarget },
-    /// The range in use of the held device `id` reaches the recorder that runs (FR-027).
-    InputRange { id: String, range: capture::Range },
+    /// The matrix and range in use of the held device `id` reach the recorder that runs (FR-027,
+    /// compatibility FR-013).
+    InputColor {
+        id: String,
+        matrix: capture::Matrix,
+        range: capture::Range,
+    },
     /// **Start** reads "Starting…", or not (FR-003).
     ShowStarting(bool),
     /// Run the app watcher, its lists answered with [`Event::Apps`] (FR-017).
@@ -1172,6 +1201,12 @@ pub enum Edit {
         name: String,
         range: settings::ColorRange,
     },
+    /// A device's color standard, the preview's too (compatibility FR-013).
+    Standard {
+        id: String,
+        name: String,
+        standard: capture::StandardChoice,
+    },
 }
 
 impl Apply for Edit {
@@ -1181,6 +1216,10 @@ impl Apply for Edit {
             Self::Recording(recording) => settings.recording = (**recording).clone(),
             Self::RecordMode { id, name, mode } => settings.touch_device(id, name).record_mode = mode.clone(),
             Self::RecordRange { id, name, range } => settings.touch_device(id, name).record_range = *range,
+            Self::Standard { id, name, standard } => {
+                settings.touch_device(id, name).color_standard =
+                    crate::features::preview::logic::color_standard(*standard);
+            }
         }
     }
 }
@@ -1232,7 +1271,16 @@ pub struct Recording {
     encoders: Encoders,
     /// The encoder of the last start's passing failure: the next **Try again** leaves it out, once;
     /// Start clears it.
-    skip_once: Option<&'static str>,
+    skip_once: Option<String>,
+    /// The last start came from the key or a notice's **Try again**: the panel's warning was not
+    /// seen, a notice tells of a reduced size.
+    unseen: bool,
+    /// The smaller size the panel warned of when its **Start** was pressed.
+    warned: Option<Reduced>,
+    /// The reduced size to tell once it records.
+    reduced: Option<Reduced>,
+    /// This recording's capped capture was told (compatibility FR-005a).
+    capped_told: bool,
     /// The Start under way, waiting for its measures: the source and the settings in effect.
     pending: Option<(Option<SourceVideo>, Box<settings::Recording>)>,
     /// The sources are being let go: the machine's steps wait for [`Event::Released`], in order.
@@ -1379,7 +1427,7 @@ impl Recording {
             Step::StartFailed(error) => vec![Out::Tell(Note::ShowNotice(EventNotice::RecordingNotStarted(error)))],
             Step::EncoderFailed(element) => {
                 log::warn!("recording: {element} left out for this run");
-                self.encoders.mark_failed(element);
+                self.encoders.mark_failed(&element);
                 // Codec shows the format's next encoder, or loses the format (FR-025).
                 self.panel.show(Part::Quality, ctx.settings, ctx.facts)
             }
@@ -1425,7 +1473,8 @@ impl Recording {
         let Some((source, settings)) = self.pending.take() else {
             return Vec::new();
         };
-        let table = self.encoders.table_without(self.skip_once.take(), settings.codec);
+        let skip = self.skip_once.take();
+        let table = self.encoders.table_without(skip.as_deref(), settings.codec);
         let facts = StartFacts {
             settings: &settings,
             folder: &measures.folder,
@@ -1443,6 +1492,10 @@ impl Recording {
         if let Err(refusal) = &plan {
             log::info!("recording: start refused: {refusal:?}");
         }
+        self.capped_told = false;
+        // The panel's warning may be out of date (a window that grew, a live that ended).
+        let made = plan.as_ref().ok().and_then(reduced);
+        self.reduced = made.filter(|made| self.warned != Some(*made));
         let steps = self.machine.handle(Event::Start(plan), ctx.now);
         self.steps(steps, ctx)
     }
@@ -1473,11 +1526,15 @@ impl Recording {
         self.steps(steps, ctx)
     }
 
-    /// A start asked by the user: only a `retry` keeps the encoder to skip. One that waits for its
-    /// source is left as it is.
-    fn start_asked(&mut self, retry: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
-        if !retry && self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Recording) {
-            self.skip_once = None;
+    /// A start asked by the user: only a `retry` keeps the encoder to skip; `unseen` when not from
+    /// the panel. One that waits for its source is left as it is.
+    fn start_asked(&mut self, retry: bool, unseen: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
+        if self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Recording) {
+            self.unseen = unseen;
+            self.warned = self.panel.warned().filter(|_| !unseen);
+            if !retry {
+                self.skip_once = None;
+            }
         }
         self.start(found, ctx)
     }
@@ -1533,7 +1590,18 @@ impl Recording {
             }
             Some(choice) => {
                 source::release_device(facts, Consumer::Recording, notes);
-                source::prepare_screen(Consumer::Recording, &choice, found, NoToken::ShowTab, ctx, notes)
+                let codec = settings.recording.codec;
+                let table = self.encoders.table_without(self.skip_once.as_deref(), codec);
+                let encoder = encoder(codec, &table);
+                source::prepare_screen(
+                    Consumer::Recording,
+                    &choice,
+                    found,
+                    NoToken::ShowTab,
+                    encoder.as_ref(),
+                    ctx,
+                    notes,
+                )
             }
         }
     }
@@ -1557,12 +1625,12 @@ impl Recording {
             return vec![Out::Tell(Note::ReleaseSources(Consumer::Recording))];
         }
         if self.machine.is_idle() {
-            return self.start_asked(false, found, ctx);
+            return self.start_asked(false, true, found, ctx);
         }
         self.machine_event(Event::Stop(StopFrom::Hotkey), ctx)
     }
 
-    /// What changed for the held device: Start goes on once it plays or is refused, the range in
+    /// What changed for the held device: Start goes on once it plays or is refused, the color in
     /// use goes to the recorder, and a missing or back device shows in the recording's state and
     /// **View in preview** (FR-013a).
     fn held_device(&mut self, change: DeviceChange, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
@@ -1578,13 +1646,14 @@ impl Recording {
                 outs.extend(self.machine_event(Event::Start(Err(Refusal::NoSource)), ctx));
                 outs
             }
-            DeviceChange::Range(range) => ctx
+            DeviceChange::Color(matrix, range) => ctx
                 .facts
                 .device_source
                 .get(Consumer::Recording)
                 .map(|held| {
-                    Out::Do(Command::InputRange {
+                    Out::Do(Command::InputColor {
                         id: held.id.clone(),
+                        matrix,
                         range,
                     })
                 })
@@ -1655,24 +1724,31 @@ impl Logic for Recording {
         let Input { event, found, tapdrop } = input;
         let found = found.as_deref();
         let mut outs = match event {
-            Event::StartAsked => self.start_asked(false, found, ctx),
-            Event::RetryAsked => self.start_asked(true, found, ctx),
+            Event::StartAsked => self.start_asked(false, false, found, ctx),
+            Event::RetryAsked => self.start_asked(true, true, found, ctx),
             Event::KeyPressed => self.key_pressed(found, ctx),
             Event::HeldDevice(change) => self.held_device(change, ctx),
             Event::HeldScreen(change) => self.held_screen(change, found, ctx),
             Event::Measured(measures) => self.measured(measures, ctx),
             Event::Recorder { event, .. } => {
                 let event = match event {
-                    RecordEvent::Started => Event::Started,
-                    RecordEvent::Size(size) => Event::Size(size),
+                    RecordEvent::Started => Some(Event::Started),
+                    RecordEvent::Size(size) => Some(Event::Size(size)),
                     RecordEvent::Failed(error) => {
                         log::warn!("recording: failed: {error}");
-                        Event::Failed(error)
+                        Some(Event::Failed(error))
                     }
-                    RecordEvent::Finished => Event::Finished,
+                    RecordEvent::Finished => Some(Event::Finished),
+                    RecordEvent::Overloaded => None,
                 };
-                let steps = self.machine.handle(event, ctx.now);
-                self.steps(steps, ctx)
+                match event {
+                    Some(event) => {
+                        let steps = self.machine.handle(event, ctx.now);
+                        self.steps(steps, ctx)
+                    }
+                    // Told once by the pipeline; the recording goes on.
+                    None => vec![Out::Tell(Note::ShowNotice(EventNotice::RecordingOverloaded))],
+                }
             }
             Event::CopyEnded { saved, result, .. } => {
                 match result {
@@ -1702,7 +1778,7 @@ impl Logic for Recording {
                 self.panel.show(Part::Quality, ctx.settings, ctx.facts)
             }
             Event::EncoderFailed(element) => {
-                self.encoders.mark_failed(element);
+                self.encoders.mark_failed(&element);
                 self.panel.show(Part::Quality, ctx.settings, ctx.facts)
             }
             Event::Show(part) => self.panel.show(part, ctx.settings, ctx.facts),
@@ -1736,7 +1812,11 @@ impl Logic for Recording {
                 let table = self.encoders.table();
                 self.panel.screens(listed.as_ref(), ctx.settings, ctx.facts, &table)
             }
-            Event::KnownApps { known, stale } => self.panel.known_apps(&known, stale, ctx.settings, ctx.facts),
+            Event::KnownApps {
+                known,
+                stale,
+                app_sound,
+            } => self.panel.known_apps(&known, stale, app_sound, ctx.settings, ctx.facts),
             Event::AppResolved { app, exclude } => {
                 let idle = self.machine.is_idle();
                 self.panel
@@ -1765,6 +1845,25 @@ impl Logic for Recording {
                 self.steps(steps, ctx)
             }
         };
+        // Read as it runs: a screen may turn to its other way after the start.
+        // Before the reduced size's notice, which takes its place when both come.
+        let fps = ctx
+            .facts
+            .screen_source
+            .get(Consumer::Recording)
+            .map_or(0, |held| held.video().fps);
+        if self.machine.is_recording()
+            && !self.capped_told
+            && source::tells_cap(ctx.facts, Consumer::Recording, fps, self.unseen)
+        {
+            self.capped_told = true;
+            outs.push(Out::Tell(Note::ShowNotice(EventNotice::RecordingCapped)));
+        }
+        if self.machine.is_recording()
+            && let Some(reduced) = self.reduced.take()
+        {
+            outs.push(Out::Tell(Note::ShowNotice(EventNotice::RecordingReduced(reduced))));
+        }
         self.status_at = self.next_status(ctx.now);
         // "Starting…" follows the machine and the source's wait, as each event leaves them.
         let starting = source::waiting(ctx.facts, Consumer::Recording) || self.machine.is_starting();
@@ -1910,7 +2009,7 @@ mod tests {
     };
 
     fn entry(codec: Codec, element: &'static str, vendor: Vendor) -> Encoder {
-        Encoder { codec, element, vendor }
+        Encoder::new(codec, element, vendor)
     }
 
     fn table() -> Vec<Encoder> {
@@ -1969,6 +2068,36 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_screen_is_reduced_for_the_codec_that_does_not_take_it() {
+        let folder = folder_path();
+        let table = [
+            entry(Codec::H264, "nvh264enc", Vendor::Nvidia),
+            entry(Codec::Hevc, "nvh265enc", Vendor::Nvidia),
+        ];
+        let made = |width, height, codec| {
+            let settings = settings::Recording {
+                codec,
+                ..settings::Recording::default()
+            };
+            let mut facts = facts(&settings, &folder, &table);
+            facts.source = Some(screen_video(width, height, 60, InputMemory::D3d12));
+            let plan = plan(&facts, |_| false).unwrap();
+            ((plan.width, plan.height), plan.input_size, plan.bitrate_kbps)
+        };
+        // The bitrate is the size made's: 1152 lines, not 2160.
+        assert_eq!(
+            made(5120, 1440, RecordCodec::H264),
+            ((4096, 1152), Some((5120, 1440)), 20_000)
+        );
+        assert_eq!(
+            made(7680, 2160, RecordCodec::H264),
+            ((4096, 1152), Some((7680, 2160)), 20_000)
+        );
+        assert_eq!(made(7680, 2160, RecordCodec::Hevc), ((7680, 2160), None, 24_500));
+        assert_eq!(made(3840, 2160, RecordCodec::H264), ((3840, 2160), None, 35_000));
+    }
+
+    #[test]
     fn the_name_takes_a_number_when_taken() {
         let settings = settings::Recording::default();
         let folder = folder_path();
@@ -1985,9 +2114,9 @@ mod tests {
     fn the_codec_picks_its_entry_else_h264() {
         let table = table();
         let element = |codec| encoder(codec, &table).map(|e| e.element);
-        assert_eq!(element(RecordCodec::H264), Some("nvh264enc"));
-        assert_eq!(element(RecordCodec::Hevc), Some("nvh265enc"));
-        assert_eq!(element(RecordCodec::Av1), Some("nvh264enc"));
+        assert_eq!(element(RecordCodec::H264), Some("nvh264enc".into()));
+        assert_eq!(element(RecordCodec::Hevc), Some("nvh265enc".into()));
+        assert_eq!(element(RecordCodec::Av1), Some("nvh264enc".into()));
         assert_eq!(encoder(RecordCodec::H264, &[]), None);
         assert_eq!(
             encoder(RecordCodec::Av1, &[entry(Codec::Hevc, "vah265enc", Vendor::Amd)]),
@@ -2501,7 +2630,7 @@ mod tests {
     #[test]
     fn a_failed_encoder_gives_its_format_to_the_next_one_or_to_h264() {
         use record::encoders::{Vendor, mark_failed, order};
-        let entry = |codec, element, vendor| Encoder { codec, element, vendor };
+        let entry = |codec, element, vendor| Encoder::new(codec, element, vendor);
         let mut validated = vec![
             entry(Codec::H264, "nvh264enc", Vendor::Nvidia),
             entry(Codec::H264, "x264enc", Vendor::Software),
@@ -2509,20 +2638,20 @@ mod tests {
             entry(Codec::Hevc, "amfh265enc", Vendor::Amd),
         ];
         let hevc = |validated: &[Encoder]| encoder(RecordCodec::Hevc, &order(validated, Some(Vendor::Nvidia)));
-        assert_eq!(hevc(&validated).map(|e| e.element), Some("nvh265enc"));
+        assert_eq!(hevc(&validated).map(|e| e.element), Some("nvh265enc".into()));
         // NVENC's HEVC failed at Start: AMD's takes its place in Codec.
         mark_failed(&mut validated, "nvh265enc");
-        assert_eq!(hevc(&validated).map(|e| e.element), Some("amfh265enc"));
+        assert_eq!(hevc(&validated).map(|e| e.element), Some("amfh265enc".into()));
         // No HEVC left: the format leaves the table, and a saved HEVC records H.264.
         mark_failed(&mut validated, "amfh265enc");
         let table = order(&validated, Some(Vendor::Nvidia));
         assert!(table.iter().all(|e| e.codec != Codec::Hevc));
-        assert_eq!(hevc(&validated).map(|e| e.element), Some("nvh264enc"));
+        assert_eq!(hevc(&validated).map(|e| e.element), Some("nvh264enc".into()));
         // The hardware H.264 failed: the software one.
         mark_failed(&mut validated, "nvh264enc");
         assert_eq!(
             encoder(RecordCodec::H264, &order(&validated, None)).map(|e| e.element),
-            Some("x264enc")
+            Some("x264enc".into())
         );
     }
 
@@ -2540,7 +2669,7 @@ mod tests {
             ["discard", "encoder-failed", "start-failed", "status"]
         );
         assert!(matches!(&commands[0], Step::Discard { path } if path.ends_with(NAME)));
-        assert!(matches!(commands[1], Step::EncoderFailed("nvh264enc")));
+        assert!(matches!(&commands[1], Step::EncoderFailed(element) if element == "nvh264enc"));
         assert!(matches!(
             commands[2],
             Step::StartFailed(RecordError::EncoderFailed(record::encoders::Failure::Repeats))
@@ -2551,7 +2680,7 @@ mod tests {
         machine.handle(Event::Start(Ok(a_plan())), at);
         let commands = machine.handle(Event::Failed(RecordError::EncoderFailed(Failure::Passing)), at);
         assert_eq!(kinds(&commands), ["discard", "skip-once", "start-failed", "status"]);
-        assert!(matches!(commands[1], Step::SkipOnce("nvh264enc")));
+        assert!(matches!(&commands[1], Step::SkipOnce(element) if element == "nvh264enc"));
 
         // Another error does not mark the encoder.
         machine.handle(Event::Start(Ok(a_plan())), at);
@@ -3262,8 +3391,8 @@ mod tests {
             recording.publish(&mut facts);
             facts.recording
         };
-        assert_eq!(published(&recording).table, [PROBING]);
-        assert_eq!(published(&recording).live_encoder, Some(PROBING));
+        assert_eq!(published(&recording).table, [probing()]);
+        assert_eq!(published(&recording).live_encoder, Some(probing()));
         assert!(matches!(
             on(&mut recording, Event::Probe(0x10de), at).as_slice(),
             [Out::Do(Command::Probe(Some(Vendor::Nvidia)))]
@@ -3275,7 +3404,7 @@ mod tests {
             said(&on(&mut recording, Event::Show(Part::Quality), at)),
             ["list-screens"]
         );
-        assert_eq!(published(&recording).table, [PROBING]);
+        assert_eq!(published(&recording).table, [probing()]);
         assert_eq!(
             said(&on(&mut recording, Event::Encoders(table()), at)),
             ["list-screens"]
@@ -3283,10 +3412,10 @@ mod tests {
         assert_eq!(published(&recording).table, table());
         // The live's failed encoder leaves the table for the recording too.
         assert_eq!(
-            said(&on(&mut recording, Event::EncoderFailed("nvh264enc"), at)),
+            said(&on(&mut recording, Event::EncoderFailed("nvh264enc".into()), at)),
             ["list-screens"]
         );
-        assert_eq!(published(&recording).table, [table()[1]]);
+        assert_eq!(published(&recording).table, [table()[1].clone()]);
         assert_eq!(published(&recording).live_encoder, None);
         // The recording's own: the start fails and the table loses it.
         begin(&mut recording, Some(VIDEO));
@@ -3313,7 +3442,7 @@ mod tests {
 
     /// Asks for a start with `ask` and gives the encoder it builds with; the start then fails with
     /// `failure`.
-    fn built_then_failed(recording: &mut Recording, ask: Event, failure: Failure) -> &'static str {
+    fn built_then_failed(recording: &mut Recording, ask: Event, failure: Failure) -> String {
         let at = Instant::now();
         let screen = screen("27G2G4", 0, 0);
         let settings = screen_settings(&screen);
@@ -3330,7 +3459,7 @@ mod tests {
         let Some(Out::Do(Command::Build { plan, .. })) = outs.first() else {
             panic!("nothing built: {:?}", said(&outs));
         };
-        let element = plan.encoder.element;
+        let element = plan.encoder.element.clone();
         on(
             recording,
             recorder(RecordEvent::Failed(RecordError::EncoderFailed(failure))),
@@ -3341,6 +3470,129 @@ mod tests {
         assert!(said(&outs).contains(&"not-started") && !said(&outs).contains(&"build"));
         assert!(recording.machine().is_idle());
         element
+    }
+
+    /// The reduced size `outs` tell.
+    fn told_reduced(outs: &Outs) -> Option<Reduced> {
+        outs.iter().find_map(|out| match out {
+            Out::Tell(Note::ShowNotice(EventNotice::RecordingReduced(reduced))) => Some(*reduced),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_reduced_recording_is_told_once_it_records_unless_the_panel_warned_of_it() {
+        let at = Instant::now();
+        let mut wide = screen("Wide", 0, 0);
+        (wide.width, wide.height) = (5120, 1440);
+        let settings = screen_settings(&wide);
+        let mut held = screen_held(&wide, crate::features::screen_source::logic::Stage::Ready);
+        if let Some(hold) = &mut held.screen_source.recording {
+            (hold.width, hold.height) = (5120, 1440);
+        }
+        let found = Found {
+            screens: vec![wide],
+            ..Found::default()
+        };
+        let want = Reduced {
+            size: (4096, 1152),
+            codec: Codec::H264,
+        };
+        let old = Reduced {
+            size: (4096, 1714),
+            ..want
+        };
+        for (ask, warned, told) in [
+            (Event::KeyPressed, Some(want), Some(want)),
+            (Event::RetryAsked, Some(want), Some(want)),
+            (Event::StartAsked, Some(want), None),
+            // Its warning was out of date, or there was none.
+            (Event::StartAsked, Some(old), Some(want)),
+            (Event::StartAsked, None, Some(want)),
+        ] {
+            let mut recording = Recording::default();
+            if let Some(warned) = warned {
+                recording.panel.warns(warned);
+            }
+            on(&mut recording, Event::Encoders(table()), at);
+            // The screen opens first: the start comes back by another event.
+            on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());
+            let ready = Event::HeldScreen(ScreenChange::Ready);
+            on_found(&mut recording, ready, Some(&found), &settings, &held);
+            let outs = on(&mut recording, Event::Measured(measures(&[])), at);
+            assert_eq!(told_reduced(&outs), None, "not recording yet");
+            let outs = on(&mut recording, recorder(RecordEvent::Started), at);
+            assert_eq!(told_reduced(&outs), told);
+            assert_eq!(
+                told_reduced(&on(&mut recording, recorder(RecordEvent::Size(1)), at)),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_capture_held_at_about_60_is_told_once_it_records() {
+        use crate::features::screen_source::logic::{Stage, Target};
+        let at = Instant::now();
+        let told = |outs: &Outs| {
+            outs.iter()
+                .any(|out| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::RecordingCapped))))
+        };
+        let fast = screen("Fast", 0, 0);
+        let settings = screen_settings(&fast);
+        let found = Found {
+            screens: vec![fast.clone()],
+            ..Found::default()
+        };
+        let window = Target::Screen(crate::services::screens::Source::Window {
+            handle: 7,
+            title_bar: false,
+        });
+        // The window's warning was seen in the panel; a screen's could not be.
+        for (ask, a_window, fps, want) in [
+            (Event::StartAsked, false, 144, true),
+            (Event::KeyPressed, false, 144, true),
+            (Event::KeyPressed, false, 60, false),
+            (Event::StartAsked, true, 144, false),
+            (Event::KeyPressed, true, 144, true),
+        ] {
+            let case = format!("{ask:?} window {a_window} {fps}");
+            let mut held = screen_held(&fast, Stage::Ready);
+            let mut recording = Recording::default();
+            on(&mut recording, Event::Encoders(table()), at);
+            on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());
+            let ready = Event::HeldScreen(ScreenChange::Ready);
+            on_found(&mut recording, ready, Some(&found), &settings, &held);
+            on(&mut recording, Event::Measured(measures(&[])), at);
+            let hold = held.screen_source.recording.as_mut().unwrap();
+            hold.fps = fps;
+            if a_window {
+                hold.target = window.clone();
+            }
+            let started = recorder(RecordEvent::Started);
+            assert!(
+                !told(&on_found(&mut recording, started, None, &settings, &held)),
+                "{case}"
+            );
+            // The capture turns to its other way.
+            held.screen_source.recording.as_mut().unwrap().capped = true;
+            let reopened = || Event::HeldScreen(ScreenChange::Reopened);
+            let outs = on_found(&mut recording, reopened(), None, &settings, &held);
+            assert_eq!(told(&outs), want, "{case}");
+            let outs = on_found(&mut recording, reopened(), None, &settings, &held);
+            assert!(!told(&outs), "once: {case}");
+        }
+    }
+
+    #[test]
+    fn an_overloaded_encoder_is_told_and_the_recording_goes_on() {
+        let at = Instant::now();
+        let mut recording = feature_recording(at);
+        let outs = on(&mut recording, recorder(RecordEvent::Overloaded), at + secs(12));
+        let notice =
+            |out: &Out<Command, Edit>| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::RecordingOverloaded)));
+        assert_eq!(outs.iter().filter(|out| notice(out)).count(), 1);
+        assert!(recording.machine().is_recording());
     }
 
     /// NVENC, AMD's and the software H.264.
@@ -3382,10 +3634,14 @@ mod tests {
         };
         assert_eq!(next(&recording), None);
         on(&mut recording, Event::Encoders(three_h264()), Instant::now());
-        assert_eq!(next(&recording), Some("amfh264enc"));
-        on(&mut recording, Event::EncoderFailed("amfh264enc"), Instant::now());
-        assert_eq!(next(&recording), Some("x264enc"));
-        on(&mut recording, Event::EncoderFailed("nvh264enc"), Instant::now());
+        assert_eq!(next(&recording), Some("amfh264enc".into()));
+        on(
+            &mut recording,
+            Event::EncoderFailed("amfh264enc".into()),
+            Instant::now(),
+        );
+        assert_eq!(next(&recording), Some("x264enc".into()));
+        on(&mut recording, Event::EncoderFailed("nvh264enc".into()), Instant::now());
         assert_eq!(next(&recording), None);
     }
 
@@ -3653,6 +3909,7 @@ mod tests {
         let known = || Event::KnownApps {
             known: Vec::new(),
             stale: false,
+            app_sound: true,
         };
         let outs = on_panel(&mut recording, known(), &mut settings);
         assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if rows.system));
@@ -3660,8 +3917,25 @@ mod tests {
         let stale = Event::KnownApps {
             known: Vec::new(),
             stale: true,
+            app_sound: true,
         };
         assert_eq!(on_panel(&mut recording, stale, &mut settings).len(), 1);
+        // System and apps became unavailable: the rows say so, System still on as saved.
+        let refused = Event::KnownApps {
+            known: Vec::new(),
+            stale: false,
+            app_sound: false,
+        };
+        let outs = on_panel(&mut recording, refused, &mut settings);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if !rows.app_sound && rows.system));
+        // So does a PipeWire without sound, whatever the system can capture (compatibility FR-026).
+        let facts = Facts {
+            preview_audio: std::sync::Arc::new(crate::features::preview_audio::logic::Published::without_sound()),
+            ..Facts::default()
+        };
+        recording.panel.forget();
+        let outs = recording.panel.known_apps(&[], false, true, &settings, &facts);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if !rows.app_sound));
         // A reset shows every part again even if unchanged.
         assert!(on_panel(&mut recording, Event::MenusReset, &mut settings).is_empty());
         assert_eq!(
@@ -3952,6 +4226,57 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_is_captured_on_the_card_of_the_encoder_that_will_record_it() {
+        use record::encoders::Card;
+        let screen = screen("27G2G4", 0, 0);
+        let mut settings = screen_settings(&screen);
+        let found = Found {
+            screens: vec![screen],
+            ..Found::default()
+        };
+        let on_card = |codec, element, vendor, card| Encoder {
+            card: Some(card),
+            ..entry(codec, element, vendor)
+        };
+        let table = vec![
+            on_card(Codec::H264, "nvh264enc", Vendor::Nvidia, Card::Luid(1)),
+            on_card(Codec::H264, "amfh264enc", Vendor::Amd, Card::Luid(2)),
+            on_card(Codec::Hevc, "amfh265enc", Vendor::Amd, Card::Luid(2)),
+            // Linux: no card for the capture.
+            on_card(
+                Codec::Av1,
+                "vaav1enc",
+                Vendor::Amd,
+                Card::Node("/dev/dri/renderD128".into()),
+            ),
+        ];
+        let mut asked = |codec, validated, skip: Option<&str>| {
+            settings.recording.codec = codec;
+            let mut recording = Recording::default();
+            recording.encoders.validated = validated;
+            recording.skip_once = skip.map(str::to_owned);
+            let ask = if skip.is_some() {
+                Event::RetryAsked
+            } else {
+                Event::StartAsked
+            };
+            let outs = on_found(&mut recording, ask, Some(&found), &settings, &Facts::default());
+            match outs.as_slice() {
+                [Out::Tell(Note::HoldScreen(Consumer::Recording, hold))] => hold.card,
+                _ => panic!("{outs:?}"),
+            }
+        };
+        let ready = || Some(Some(table.clone()));
+        assert_eq!(asked(RecordCodec::H264, ready(), None), Some(1));
+        assert_eq!(asked(RecordCodec::Hevc, ready(), None), Some(2));
+        assert_eq!(asked(RecordCodec::Av1, ready(), None), None);
+        // Try again skips the encoder that failed.
+        assert_eq!(asked(RecordCodec::H264, ready(), Some("nvh264enc")), Some(2));
+        // Still probed: in software, on the default card.
+        assert_eq!(asked(RecordCodec::H264, None, None), None);
+    }
+
+    #[test]
     fn start_holds_the_chosen_screen_and_goes_on_once_it_is_ready() {
         use crate::features::screen_source::logic::Stage;
         let screen = screen("27G2G4", 0, 0);
@@ -4057,6 +4382,7 @@ mod tests {
                 height: 1080,
                 fps: (60, 1),
                 format: capture::mode::Format::Nv12,
+                manual_only: false,
             },
             format: capture::PixelFormat::Nv12,
             matrix: capture::Matrix::Bt709,
@@ -4083,10 +4409,10 @@ mod tests {
                 Out::Tell(Note::RecordingReleasing)
             ]
         ));
-        let range = Event::HeldDevice(DeviceChange::Range(capture::Range::Full));
+        let range = Event::HeldDevice(DeviceChange::Color(capture::Matrix::Bt601, capture::Range::Full));
         assert!(matches!(
             on_found(&mut recording, range, None, &settings, &held).as_slice(),
-            [Out::Do(Command::InputRange { id, range: capture::Range::Full })] if id == "v4l2:1"
+            [Out::Do(Command::InputColor { id, matrix: capture::Matrix::Bt601, range: capture::Range::Full })] if id == "v4l2:1"
         ));
         assert!(matches!(
             on_found(

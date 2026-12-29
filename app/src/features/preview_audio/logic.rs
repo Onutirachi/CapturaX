@@ -218,9 +218,16 @@ pub struct Published {
     preview_input: Option<String>,
     sound_output: Option<String>,
     output: Option<resample::Format>,
+    no_sound: bool,
 }
 
 impl Published {
+    /// Linux: there is no PipeWire, or it has no input and no output: nothing here has sound
+    /// (compatibility FR-026).
+    pub fn no_sound(&self) -> bool {
+        self.no_sound
+    }
+
     /// Every audio input of the computer, in the system's order (the Record and Stream panels'
     /// **+ Add**, recording FR-017).
     pub fn inputs(&self) -> &[Endpoint] {
@@ -243,6 +250,15 @@ impl Published {
     /// do not play on it then).
     pub fn output(&self) -> Option<resample::Format> {
         self.output
+    }
+
+    /// A PipeWire without sound, for the panels' tests.
+    #[cfg(test)]
+    pub fn without_sound() -> Self {
+        Self {
+            no_sound: true,
+            ..Self::default()
+        }
     }
 
     /// What the event sounds read, for their tests.
@@ -636,16 +652,14 @@ impl PreviewAudio {
             preview_input: self.controller.preview_input(settings),
             sound_output: self.controller.sound_output(settings),
             output: self.output(),
+            no_sound: self.controller.no_sound(),
         }
     }
 
     /// The format the open session's output opened in, as its last `Opened` said.
     fn output(&self) -> Option<resample::Format> {
         let side = self.sides.as_ref()?.output.as_ref()?;
-        Some(resample::Format {
-            rate: side.format.rate,
-            channels: side.format.channels,
-        })
+        Some(side.format.into())
     }
 }
 

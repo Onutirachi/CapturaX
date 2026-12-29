@@ -4,6 +4,7 @@ use record::pipeline::RecordError;
 use slint::{Global, SharedString};
 
 use super::logic::{EventNotice, Kind, Notice, NoticeAction, Reason};
+use crate::panels::ui::reduced_text;
 use crate::ui::{AppWindow, NoticeKind, Texts};
 
 /// The settings notice's title.
@@ -85,6 +86,15 @@ pub fn event_text(notice: &EventNotice, texts: &Texts<'_>) -> SharedString {
             RecordError::EncoderFailed(_) => texts.get_recording_encoder_failed(),
             other => texts.invoke_recording_not_started(error_text(texts, other)),
         },
+        EventNotice::RecordingReduced(reduced) => {
+            format!("{} · {}", texts.get_recording(), reduced_text(texts, reduced)).into()
+        }
+        EventNotice::LiveReduced(reduced) => {
+            format!("{} · {}", texts.get_hotkey_live(), reduced_text(texts, reduced)).into()
+        }
+        EventNotice::RecordingCapped => format!("{} · {}", texts.get_recording(), texts.get_capture_capped()).into(),
+        EventNotice::LiveCapped => format!("{} · {}", texts.get_hotkey_live(), texts.get_capture_capped()).into(),
+        EventNotice::RecordingOverloaded | EventNotice::LiveOverloaded => texts.get_encoder_overloaded(),
         EventNotice::NotRecording => texts.get_notice_not_recording(),
         EventNotice::NotLive => texts.get_notice_not_live(),
         EventNotice::LiveRefused { refusal, port } => live_refusal_text(texts, refusal, *port),

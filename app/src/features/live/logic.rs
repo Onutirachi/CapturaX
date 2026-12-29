@@ -51,7 +51,7 @@ use crate::features::screen_source::logic::Change as ScreenChange;
 use crate::features::source_tabs::logic::Pick;
 use crate::panels::DeviceRow;
 use crate::panels::audio::{AppChoice, AudioRows, AudioUi, KnownApp, WindowAudio};
-use crate::panels::quality::{QualityRows, QualityUi};
+use crate::panels::quality::{QualityRows, QualityUi, Reduced};
 use crate::panels::running::{StatsAsk, StatsWake};
 use crate::panels::source::{self, Found, NoToken, Prepared, Session};
 use crate::services::screens::Consumer;
@@ -246,8 +246,10 @@ pub enum Event {
     ServerStopped {
         thread: bool,
     },
-    /// The router openings are kept for this live (`true`), or not (UPnP off, no local IPv4).
+    /// The router openings are kept for this live (`true`), or not (UPnP off, no thread).
     RouterStarted(bool),
+    /// The PC's addresses, read every 30 s ([`Note::PcAddresses`]): the openings follow them (FR-020).
+    PcAddresses(router::Addresses),
     /// What the router keeper or the cleanup said.
     Router(router::Event),
     /// A volume reached the running mix (FR-009).
@@ -299,6 +301,8 @@ pub enum Event {
     KnownApps {
         known: Vec<KnownApp>,
         stale: bool,
+        /// Whether this system captures System and apps (`platform::audio::app_sound`).
+        app_sound: bool,
     },
     /// A typed or picked executable named (None: not an executable), to exclude or to add.
     AppResolved {
@@ -861,6 +865,8 @@ pub enum Command {
     OpenRouter {
         port: u16,
     },
+    /// The keeper moves the openings whose address changed.
+    FollowAddresses(router::Addresses),
     /// The keeper deletes the openings; [`router::Event::Ended`] follows.
     RemoveOpenings,
     /// Apply: `Server::restart` with the saved password and the look; the pages reconnect.
@@ -927,9 +933,11 @@ pub enum Command {
         text: String,
         target: AppTarget,
     },
-    /// The range in use of the held device `id` reaches the live's pipeline that runs.
-    InputRange {
+    /// The matrix and range in use of the held device `id` reach the live's pipeline that runs
+    /// (compatibility FR-013).
+    InputColor {
         id: String,
+        matrix: capture::Matrix,
         range: capture::Range,
     },
     /// **Go live** reads "Starting…" (FR-004), and the port is locked (FR-030), or not.
@@ -1019,13 +1027,13 @@ pub struct Live {
     /// is built.
     password: String,
     /// The encoder of the last pipeline built, left out of the table when its failure repeats.
-    encoder: Option<&'static str>,
+    encoder: Option<String>,
     /// The encoder of the last start's passing failure: the next **Try again** takes it, once; Go
     /// live clears it (reliability FR-014).
-    skip_once: Option<&'static str>,
+    skip_once: Option<String>,
     /// The encoder this live leaves out, from its **Try again** to its end: an Apply does not go
     /// back to the one that failed.
-    skipping: Option<&'static str>,
+    skipping: Option<String>,
     /// A pipeline was built and runs.
     built: bool,
     /// The audio sources of the pipeline built, by their number in its plan: the audio inputs
@@ -1063,6 +1071,20 @@ pub struct Live {
     lower: Option<Lower>,
     /// Where the last Go live was asked: a start that waits for its source comes back with it.
     from: GoFrom,
+    /// The last Go live did not come from the panel: its warning was not seen, a notice tells of a
+    /// reduced size.
+    unseen: bool,
+    /// The smaller size the panel warned of when its **Go live** was pressed.
+    warned: Option<Reduced>,
+    /// The reduced size to tell once the live runs.
+    reduced: Option<Reduced>,
+    /// The rate the pipeline takes its frames at, and whether the panel's warnings were not seen for its
+    /// source: an Apply comes from the panel.
+    runs: (u32, bool),
+    /// This live's capped capture was told (compatibility FR-005a).
+    capped_told: bool,
+    /// This live's overloaded encoder was told (compatibility FR-008).
+    overloaded: bool,
     /// The Stream panel.
     panel: panel::Panel,
 }
@@ -1199,6 +1221,15 @@ impl Live {
         }
     }
 
+    /// The encoder of the next pipeline: the shared table's for the live, or the one after it when
+    /// that one is skipped; with no other, the one that failed is tried again.
+    fn encoder_to_use<'a>(&self, facts: &'a Facts) -> Option<&'a Encoder> {
+        let shared = &facts.recording;
+        let first = shared.live_encoder.as_ref();
+        let skipped = first.is_some_and(|e| Some(&e.element) == self.skipping.as_ref());
+        shared.live_next.as_ref().filter(|_| skipped).or(first)
+    }
+
     /// `BuildPipeline`: the live `Recorder` on the server's input, with the live's encoder from
     /// the shared table; what runs is applied (no category pending).
     fn build(&mut self, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
@@ -1206,16 +1237,19 @@ impl Live {
             self.later.push_back(Event::SourceError("no source".into()));
             return Vec::new();
         };
-        let shared = &ctx.facts.recording;
-        // With no other encoder, the one that failed is tried again.
-        let skipped = shared.live_encoder.is_some_and(|e| Some(e.element) == self.skipping);
-        let next = shared.live_next.filter(|_| skipped);
-        let Some(encoder) = next.or(shared.live_encoder) else {
+        let Some(encoder) = self.encoder_to_use(ctx.facts).cloned() else {
             log::warn!("live: no H.264 encoder");
             self.later.push_back(Event::EncoderFailed);
             return Vec::new();
         };
         let (video, lower) = (source.video, source.lower);
+        // An Apply comes from the panel, and its live goes on.
+        let starting = self.machine.is_starting();
+        // The panel's warning may be out of date (a window that grew, a recording that ended).
+        self.reduced = reduced(&video, lower, &encoder).filter(|made| starting && self.warned != Some(*made));
+        self.runs = (lower.map_or(video.fps, |lower| lower.fps), self.unseen && starting);
+        self.capped_told &= !starting;
+        self.overloaded &= !starting;
         let mut applied = source.choices.clone();
         // What really runs: the server's password.
         applied.live.password.clone_from(&self.password);
@@ -1228,7 +1262,7 @@ impl Live {
             .screen_source
             .get(Consumer::Live)
             .map_or("device", |held| held.target.kind());
-        self.encoder = Some(encoder.element);
+        self.encoder = Some(encoder.element.clone());
         self.built = true;
         vec![Out::Do(Command::Build {
             video,
@@ -1247,12 +1281,12 @@ impl Live {
         self.built = false;
         match error {
             RecordError::EncoderFailed(Failure::Passing) => {
-                self.skip_once = self.encoder.filter(|_| self.machine.is_starting());
+                self.skip_once = self.encoder.clone().filter(|_| self.machine.is_starting());
                 self.later.push_back(Event::EncoderFailed);
                 Vec::new()
             }
             RecordError::EncoderFailed(Failure::Repeats) => {
-                let element = self.encoder.unwrap_or_default();
+                let element = self.encoder.clone().unwrap_or_default();
                 log::warn!("live: {element} left out for this run");
                 self.later.push_back(Event::EncoderFailed);
                 // The Record panel's Codec shows the format's next encoder.
@@ -1364,7 +1398,11 @@ impl Live {
                     log::info!("live: first bytes muxed");
                     Vec::new()
                 }
-                RecordEvent::Size(_) | RecordEvent::Finished => Vec::new(),
+                // An Apply builds another pipeline: still once per live.
+                RecordEvent::Overloaded if !std::mem::replace(&mut self.overloaded, true) => {
+                    vec![Out::Tell(Note::ShowNotice(EventNotice::LiveOverloaded))]
+                }
+                RecordEvent::Overloaded | RecordEvent::Size(_) | RecordEvent::Finished => Vec::new(),
             },
             Event::BuildFailed(error) => {
                 log::warn!("live: pipeline not started: {error}");
@@ -1380,6 +1418,8 @@ impl Live {
                 }
             }
             Event::RouterStarted(started) => self.router_started(started),
+            Event::PcAddresses(pc) if self.router => vec![Out::Do(Command::FollowAddresses(pc))],
+            Event::PcAddresses(_) => Vec::new(),
             Event::Router(event) => match event {
                 router::Event::Ended => {
                     log::info!("live: router openings closed");
@@ -1422,7 +1462,11 @@ impl Live {
             Event::CloseSheet => vec![Out::Do(Command::CloseSheet)],
             Event::SourceAsked => self.panel.source_asked(&mut ctx.settings.clone()),
             Event::Screens(listed) => self.panel.screens(listed.as_ref(), ctx.settings, ctx.facts),
-            Event::KnownApps { known, stale } => self.panel.known_apps(&known, stale, ctx.settings, ctx.facts),
+            Event::KnownApps {
+                known,
+                stale,
+                app_sound,
+            } => self.panel.known_apps(&known, stale, app_sound, ctx.settings, ctx.facts),
             // A choice: the pending changes follow (FR-006).
             Event::Device(_)
             | Event::Audio(_)
@@ -1541,6 +1585,8 @@ impl Live {
     fn go_asked(&mut self, from: GoFrom, retry: bool, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         if self.machine.is_idle() && !source::waiting(ctx.facts, Consumer::Live) {
             self.skipping = self.skip_once.take().filter(|_| retry);
+            self.unseen = retry || from != GoFrom::Panel;
+            self.warned = self.panel.warned().filter(|_| !self.unseen);
         }
         self.go(from, found, ctx)
     }
@@ -1600,7 +1646,8 @@ impl Live {
                 } else {
                     NoToken::Nothing
                 };
-                let prepared = source::prepare_screen(Consumer::Live, &choice, found, no_token, ctx, notes);
+                let encoder = self.encoder_to_use(facts);
+                let prepared = source::prepare_screen(Consumer::Live, &choice, found, no_token, encoder, ctx, notes);
                 if let Prepared::Ready(video) = &prepared {
                     // The session's size and rate are the live's Native (research R10, R12).
                     self.lower = lower_video(video, settings.live.resolution, settings.live.fps);
@@ -1757,7 +1804,7 @@ impl Live {
 
     /// What changed for the held device: Go live or the Apply goes on once it plays, with the
     /// lower output when the live's Resolution or FPS asks for one (FR-010), or is refused; the
-    /// range in use goes to the pipeline; a missing or back device shows in **View in preview**.
+    /// color in use goes to the pipeline; a missing or back device shows in **View in preview**.
     fn held_device(&mut self, change: DeviceChange, found: Option<&Found>, ctx: &Ctx) -> Vec<Out<Command, Edit>> {
         match change {
             DeviceChange::Plays(playing) => {
@@ -1778,13 +1825,14 @@ impl Live {
                 self.video_ready(playing.video(), found, ctx)
             }
             DeviceChange::Failed => self.not_playing(ctx),
-            DeviceChange::Range(range) => ctx
+            DeviceChange::Color(matrix, range) => ctx
                 .facts
                 .device_source
                 .get(Consumer::Live)
                 .map(|held| {
-                    Out::Do(Command::InputRange {
+                    Out::Do(Command::InputColor {
                         id: held.id.clone(),
+                        matrix,
                         range,
                     })
                 })
@@ -1872,6 +1920,18 @@ impl Logic for Live {
             self.source = None;
             outs.push(Out::Tell(Note::LiveReleasing(Release::All)));
         }
+        // Read as it runs: a screen may turn to its other way after the start.
+        // Before the reduced size's notice, which takes its place when both come.
+        let (fps, unseen) = self.runs;
+        if self.machine.is_live() && !self.capped_told && source::tells_cap(ctx.facts, Consumer::Live, fps, unseen) {
+            self.capped_told = true;
+            outs.push(Out::Tell(Note::ShowNotice(EventNotice::LiveCapped)));
+        }
+        if self.machine.is_live()
+            && let Some(reduced) = self.reduced.take()
+        {
+            outs.push(Out::Tell(Note::ShowNotice(EventNotice::LiveReduced(reduced))));
+        }
         self.status_at = self.next_status(ctx.now);
         outs.extend(self.show_starting(ctx));
         // A pipeline built again during a live (an Apply) starts its line's clock.
@@ -1952,13 +2012,17 @@ pub fn lower_video(source: &SourceVideo, resolution: Option<u32>, fps: Option<u3
 
 /// The mode a device outside the preview opens in for the live (FR-010): the smallest of its modes
 /// at least as tall as the chosen height and at least as fast as the chosen rate (none chosen: the
-/// largest), else its largest.
-pub fn open_mode(modes: &[capture::Mode], resolution: Option<u32>, fps: Option<u32>) -> Option<capture::Mode> {
-    let largest = panel::largest_mode(modes)?;
+/// largest), else its largest. A device that says its format now opens in it, whatever is chosen
+/// (compatibility FR-011): the live's pipeline makes it smaller.
+pub fn open_mode(device: &capture::Device, resolution: Option<u32>, fps: Option<u32>) -> Option<capture::Mode> {
+    if let Some(now) = panel::current_mode(device) {
+        return Some(now.clone());
+    }
+    let largest = panel::largest_mode(device)?;
     let height = resolution.unwrap_or(largest.height);
     let rate = fps.unwrap_or_else(|| panel::whole_fps(largest));
-    modes
-        .iter()
+    capture::mode::for_automatic(&device.modes)
+        .into_iter()
         .filter(|m| m.height >= height && panel::whole_fps(m) >= rate)
         .min_by(|a, b| {
             (a.height, a.width)
@@ -2025,6 +2089,13 @@ pub fn live_exclude(live: &settings::Live) -> Vec<String> {
     crate::features::recording::logic::exclude_keys(&live.exclude, &live.sources)
 }
 
+/// The output `source` and `lower` ask for, when the encoder or the viewers do not take its size
+/// (compatibility FR-002).
+fn reduced(source: &SourceVideo, lower: Option<Lower>, encoder: &Encoder) -> Option<Reduced> {
+    let chosen = lower.map_or((source.width, source.height), |l| (l.width, l.height));
+    Reduced::of(chosen, encoder, true)
+}
+
 /// The live pipeline's plan (contracts/live.md "crates/record additions"): the source's size and
 /// rate, or `lower`'s with the source's size as the input's (scaled with borders, research R10),
 /// one mixed AAC track at 128 kb/s, the low-delay encoder settings, and the muxer's bytes into
@@ -2041,6 +2112,18 @@ pub fn plan(
     let (width, height, fps) = lower.map_or((source.width, source.height, source.fps), |l| {
         (l.width, l.height, l.fps)
     });
+    let chosen = (width, height);
+    let (width, height) = reduced(source, lower, &encoder).map_or(chosen, |reduced| reduced.size);
+    if (width, height) != chosen {
+        log::info!(
+            "live: reduced from {}x{} to {width}x{height}: the limit of {} is {}x{}, a live's 4096x2304 in area",
+            chosen.0,
+            chosen.1,
+            encoder.element,
+            encoder.limit.0,
+            encoder.limit.1
+        );
+    }
     let bitrate_kbps = match bitrate_mbps {
         Some(mbps) => mbps.saturating_mul(1000),
         None => record::bitrate::live_auto_kbps(height, fps),
@@ -2904,13 +2987,9 @@ mod tests {
             matrix: Some(capture::Matrix::Bt601),
             memory: record::pipeline::InputMemory::System,
         };
-        let encoder = Encoder {
-            codec: Codec::H264,
-            element: "x264enc",
-            vendor: Vendor::Software,
-        };
+        let encoder = Encoder::new(Codec::H264, "x264enc", Vendor::Software);
         let on_bytes: OnBytes = std::sync::Arc::new(|_: &[u8]| {});
-        let auto = plan(&source, None, encoder, None, Vec::new(), on_bytes.clone());
+        let auto = plan(&source, None, encoder.clone(), None, Vec::new(), on_bytes.clone());
         assert!(matches!(auto.output, Output::Stream { .. }));
         assert_eq!(auto.tracks, Tracks::MixOnly);
         assert_eq!(auto.audio_kbps, 128);
@@ -2920,7 +2999,7 @@ mod tests {
         assert_eq!(auto.input_matrix, Some(capture::Matrix::Bt601));
         // Automatic: research R10's table, 1080p60 = 6 Mbps.
         assert_eq!(auto.bitrate_kbps, 6000);
-        let set = plan(&source, None, encoder, Some(12), Vec::new(), on_bytes.clone());
+        let set = plan(&source, None, encoder.clone(), Some(12), Vec::new(), on_bytes.clone());
         assert_eq!(set.bitrate_kbps, 12_000);
 
         // A lower size: the source's is the input's, scaled; automatic for 720p30.
@@ -2929,7 +3008,14 @@ mod tests {
             height: 720,
             fps: 30,
         };
-        let scaled = plan(&source, Some(lower), encoder, None, Vec::new(), on_bytes.clone());
+        let scaled = plan(
+            &source,
+            Some(lower),
+            encoder.clone(),
+            None,
+            Vec::new(),
+            on_bytes.clone(),
+        );
         assert_eq!((scaled.width, scaled.height, scaled.fps), (1280, 720, 30));
         assert_eq!(scaled.input_size, Some((1920, 1080)));
         assert_eq!(scaled.bitrate_kbps, 3000);
@@ -2950,6 +3036,7 @@ mod tests {
             height,
             fps,
             format: capture::mode::Format::Nv12,
+            manual_only: false,
         }
     }
 
@@ -3040,11 +3127,11 @@ mod tests {
             }
         );
         // The plan takes the session's size as its input, scaled with borders (d3d12convert).
-        let encoder = Encoder {
-            codec: record::encoders::Codec::H264,
-            element: "nvh264enc",
-            vendor: record::encoders::Vendor::Nvidia,
-        };
+        let encoder = Encoder::new(
+            record::encoders::Codec::H264,
+            "nvh264enc",
+            record::encoders::Vendor::Nvidia,
+        );
         let on_bytes: OnBytes = std::sync::Arc::new(|_: &[u8]| {});
         let plan = plan(&session, Some(lower), encoder, None, Vec::new(), on_bytes);
         assert_eq!((plan.width, plan.height, plan.fps), (1280, 720, 30));
@@ -3062,7 +3149,8 @@ mod tests {
             mode(1280, 720, (120, 1)),
             mode(640, 480, (30, 1)),
         ];
-        let open = |resolution, fps| open_mode(&modes, resolution, fps).map(|m| m.text());
+        let mut card = capture::Device::described("card", "Card", modes.to_vec());
+        let open = |resolution, fps| open_mode(&card, resolution, fps).map(|m| m.text());
         // Nothing chosen: the largest.
         assert_eq!(open(None, None).as_deref(), Some("3840x2160@30"));
         assert_eq!(open(Some(720), Some(60)).as_deref(), Some("1280x720@59.94"));
@@ -3071,7 +3159,28 @@ mod tests {
         assert_eq!(open(Some(480), None).as_deref(), Some("640x480@30"));
         // None gives it: the largest.
         assert_eq!(open(Some(1440), Some(60)).as_deref(), Some("3840x2160@30"));
-        assert_eq!(open_mode(&[], None, None), None);
+        assert_eq!(
+            open_mode(&capture::Device::described("none", "None", Vec::new()), None, None),
+            None
+        );
+        // A size only for a choice by hand is left out (compatibility FR-012).
+        card.modes.push(capture::Mode {
+            manual_only: true,
+            ..mode(16384, 8640, (30, 1))
+        });
+        for (resolution, fps) in [(None, None), (Some(1440), Some(60))] {
+            assert_eq!(open_mode(&card, resolution, fps).unwrap().text(), "3840x2160@30");
+        }
+        // The older Windows interface's camera: the format it has now (compatibility FR-011).
+        card.signal = Some(capture::mode::Signal {
+            width: 1280,
+            height: 720,
+            fps: (120, 1),
+        });
+        for (resolution, fps) in [(None, None), (Some(480), Some(30)), (Some(1080), None)] {
+            assert_eq!(open_mode(&card, resolution, fps).unwrap().text(), "1280x720@120");
+        }
+        assert_eq!(panel::largest_mode(&card).unwrap().text(), "1280x720@120");
     }
 
     #[test]
@@ -3141,11 +3250,7 @@ mod tests {
         use record::encoders::{Codec, Vendor};
         let settings = settings::Settings::default();
         let mut facts = Facts::default();
-        facts.recording.live_encoder = Some(Encoder {
-            codec: Codec::H264,
-            element: "x264enc",
-            vendor: Vendor::Software,
-        });
+        facts.recording.live_encoder = Some(Encoder::new(Codec::H264, "x264enc", Vendor::Software));
         let ctx = Ctx {
             now,
             wall: std::time::SystemTime::UNIX_EPOCH,
@@ -3242,6 +3347,7 @@ mod tests {
                 Out::Do(Command::Build { .. }) => "build",
                 Out::Do(Command::Drop) => "drop",
                 Out::Do(Command::OpenRouter { .. }) => "open-router",
+                Out::Do(Command::FollowAddresses(_)) => "follow",
                 Out::Do(Command::RemoveOpenings) => "remove-openings",
                 Out::Do(Command::Restart { .. }) => "restart",
                 Out::Do(Command::StopServer) => "stop-server",
@@ -3453,7 +3559,7 @@ mod tests {
             at,
         );
         assert_eq!(said(&outs), ["encoder-failed", "stop-server", "releasing"]);
-        assert!(matches!(&outs[0], Out::Tell(Note::LiveEncoderFailed("x264enc"))));
+        assert!(matches!(&outs[0], Out::Tell(Note::LiveEncoderFailed(element)) if element == "x264enc"));
         let outs = on(&mut live, Event::Released, at);
         assert_eq!(said(&outs), ["drop", "refused", "show", "shown"]);
         assert!(matches!(
@@ -3520,6 +3626,7 @@ mod tests {
         let found = router::State {
             router: None,
             pinhole: None,
+            ipv6_unconfirmed: false,
         };
         assert_eq!(
             said(&on(&mut live, Event::Router(router::Event::Found(found)), at)),
@@ -3543,8 +3650,15 @@ mod tests {
         assert_eq!(said(&outs), ["save-openings", "openings-saved"]);
         Edit::Openings(closed).apply(&mut settings);
         assert!(settings.live.openings.is_empty());
+        let pc = router::Addresses {
+            ipv4: None,
+            ipv6: None,
+            gateway: None,
+        };
+        assert_eq!(said(&on(&mut live, Event::PcAddresses(pc), at)), ["follow"]);
         // Once the openings are removed, what the router says is no longer the live's.
         on(&mut live, Event::Stop(StopFrom::Button), at);
+        assert!(on(&mut live, Event::PcAddresses(pc), at).is_empty());
         assert!(on(&mut live, Event::Router(router::Event::Found(found)), at).is_empty());
     }
 
@@ -3556,11 +3670,11 @@ mod tests {
         let mut settings = settings::Settings::default();
         settings.streaming.upnp = false;
         let mut facts = Facts::default();
-        facts.recording.live_encoder = Some(Encoder {
-            codec: record::encoders::Codec::H264,
-            element: "x264enc",
-            vendor: record::encoders::Vendor::Software,
-        });
+        facts.recording.live_encoder = Some(Encoder::new(
+            record::encoders::Codec::H264,
+            "x264enc",
+            record::encoders::Vendor::Software,
+        ));
         let ctx = Ctx {
             now: at,
             wall: std::time::SystemTime::UNIX_EPOCH,
@@ -3758,6 +3872,7 @@ mod tests {
         let known = || Event::KnownApps {
             known: Vec::new(),
             stale: false,
+            app_sound: true,
         };
         assert!(matches!(
             on_panel(&mut live, known(), &mut settings).as_slice(),
@@ -3767,8 +3882,25 @@ mod tests {
         let stale = Event::KnownApps {
             known: Vec::new(),
             stale: true,
+            app_sound: true,
         };
         assert_eq!(on_panel(&mut live, stale, &mut settings).len(), 1);
+        // System and apps became unavailable: the rows say so.
+        let refused = Event::KnownApps {
+            known: Vec::new(),
+            stale: false,
+            app_sound: false,
+        };
+        let outs = on_panel(&mut live, refused, &mut settings);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if !rows.app_sound));
+        // So does a PipeWire without sound, whatever the system can capture (compatibility FR-026).
+        let facts = Facts {
+            preview_audio: std::sync::Arc::new(crate::features::preview_audio::logic::Published::without_sound()),
+            ..Facts::default()
+        };
+        live.panel.forget();
+        let outs = live.panel.known_apps(&[], false, true, &settings, &facts);
+        assert!(matches!(outs.as_slice(), [Out::Do(Command::ShowAudio(rows))] if !rows.app_sound));
         // After a reset every part shows again.
         assert!(on_panel(&mut live, Event::MenusReset, &mut settings).is_empty());
         assert_eq!(
@@ -4003,11 +4135,7 @@ mod tests {
     ) -> Outs {
         use record::encoders::{Codec, Vendor};
         let mut facts = facts.clone();
-        facts.recording.live_encoder = Some(Encoder {
-            codec: Codec::H264,
-            element: "x264enc",
-            vendor: Vendor::Software,
-        });
+        facts.recording.live_encoder = Some(Encoder::new(Codec::H264, "x264enc", Vendor::Software));
         on_facts(live, event, found, settings, &facts)
     }
 
@@ -4125,7 +4253,7 @@ mod tests {
     }
 
     /// Asks for a live of the ready screen with `ask`, up to its pipeline; gives its encoder.
-    fn asked_and_built(live: &mut Live, ask: Event, facts: &Facts) -> &'static str {
+    fn asked_and_built(live: &mut Live, ask: Event, facts: &Facts) -> String {
         let settings = screen_settings(None);
         // The screen is asked for first, then ready: the start comes back by another event.
         let mut opening = facts.clone();
@@ -4137,10 +4265,10 @@ mod tests {
     }
 
     /// The encoder of the pipeline `outs` build.
-    fn built_with(outs: &Outs) -> &'static str {
+    fn built_with(outs: &Outs) -> String {
         outs.iter()
             .find_map(|out| match out {
-                Out::Do(Command::Build { encoder, .. }) => Some(encoder.element),
+                Out::Do(Command::Build { encoder, .. }) => Some(encoder.element.clone()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("nothing built: {:?}", said(outs)))
@@ -4159,20 +4287,110 @@ mod tests {
         left_out
     }
 
+    #[test]
+    fn a_reduced_live_is_told_once_it_runs_unless_the_panel_warned_of_it() {
+        let settings = screen_settings(None);
+        let mut facts = two_encoders();
+        if let Some(hold) = &mut facts.screen_source.live {
+            (hold.width, hold.height) = (5120, 1440);
+        }
+        let told = |outs: &Outs| {
+            outs.iter().find_map(|out| match out {
+                Out::Tell(Note::ShowNotice(EventNotice::LiveReduced(reduced))) => Some(reduced.size),
+                _ => None,
+            })
+        };
+        let size = (4096, 1152);
+        for (ask, warned, want) in [
+            (Event::GoAsked(GoFrom::Hotkey), Some(size), Some(size)),
+            (Event::GoAsked(GoFrom::Popover), Some(size), Some(size)),
+            (Event::RetryAsked, Some(size), Some(size)),
+            (Event::GoAsked(GoFrom::Panel), Some(size), None),
+            // Its warning was out of date, or there was none.
+            (Event::GoAsked(GoFrom::Panel), Some((4096, 1714)), Some(size)),
+            (Event::GoAsked(GoFrom::Panel), None, Some(size)),
+        ] {
+            let mut live = Live::default();
+            if let Some(size) = warned {
+                let codec = record::encoders::Codec::H264;
+                live.panel.warns(Reduced { size, codec });
+            }
+            asked_and_built(&mut live, ask, &facts);
+            let outs = on_facts(&mut live, served(), None, &settings, &facts);
+            assert!(live.machine().is_live());
+            assert_eq!(told(&outs), want);
+            let outs = on_facts(&mut live, Event::Tick, None, &settings, &facts);
+            assert_eq!(told(&outs), None, "told once");
+        }
+    }
+
+    #[test]
+    fn a_capture_held_at_about_60_is_told_once_the_live_runs() {
+        use crate::features::screen_source::logic::Target;
+        let told = |outs: &Outs| {
+            outs.iter()
+                .any(|out| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::LiveCapped))))
+        };
+        let settings = screen_settings(None);
+        for (from, a_window, fps, want) in [
+            (GoFrom::Panel, false, 144, true),
+            (GoFrom::Hotkey, false, 60, false),
+            (GoFrom::Panel, true, 144, false),
+            (GoFrom::Hotkey, true, 144, true),
+        ] {
+            let case = format!("{from:?} window {a_window} {fps}");
+            let mut facts = two_encoders();
+            let hold = facts.screen_source.live.as_mut().unwrap();
+            (hold.fps, hold.capped) = (fps, true);
+            let mut live = Live::default();
+            asked_and_built(&mut live, Event::GoAsked(from), &facts);
+            if a_window {
+                facts.screen_source.live.as_mut().unwrap().target =
+                    Target::Screen(crate::services::screens::Source::Window {
+                        handle: 7,
+                        title_bar: false,
+                    });
+            }
+            let outs = on_facts(&mut live, served(), None, &settings, &facts);
+            assert!(live.machine().is_live());
+            assert_eq!(told(&outs), want, "{case}");
+            let outs = on_facts(&mut live, Event::Tick, None, &settings, &facts);
+            assert!(!told(&outs), "once: {case}");
+        }
+    }
+
     /// The ready screen, with NVENC first in the shared table and AMD's after it.
     fn two_encoders() -> Facts {
         use record::encoders::{Codec, Vendor};
-        let entry = |element, vendor| {
-            Some(Encoder {
-                codec: Codec::H264,
-                element,
-                vendor,
-            })
-        };
+        let entry = |element, vendor| Some(Encoder::new(Codec::H264, element, vendor));
         let mut facts = screen_held(crate::features::screen_source::logic::Stage::Ready);
         facts.recording.live_encoder = entry("nvh264enc", Vendor::Nvidia);
         facts.recording.live_next = entry("amfh264enc", Vendor::Amd);
         facts
+    }
+
+    #[test]
+    fn a_screen_is_captured_on_the_card_of_the_encoder_that_will_stream_it() {
+        use record::encoders::Card;
+        let mut facts = two_encoders();
+        facts.screen_source.live = None;
+        let recording = &mut facts.recording;
+        for (encoder, luid) in [(&mut recording.live_encoder, 1), (&mut recording.live_next, 2)] {
+            encoder.as_mut().unwrap().card = Some(Card::Luid(luid));
+        }
+        let settings = screen_settings(None);
+        let asked = |live: &mut Live, ask| {
+            let outs = on_facts(live, ask, Some(&screen_found()), &settings, &facts);
+            match outs.as_slice() {
+                [Out::Tell(Note::HoldScreen(Consumer::Live, hold))] => hold.card,
+                _ => panic!("{:?}", said(&outs)),
+            }
+        };
+        let mut live = Live::default();
+        assert_eq!(asked(&mut live, Event::GoAsked(GoFrom::Panel)), Some(1));
+        // Try again skips the encoder that failed.
+        live.skip_once = Some("nvh264enc".into());
+        assert_eq!(asked(&mut live, Event::RetryAsked), Some(2));
     }
 
     #[test]
@@ -4222,6 +4440,46 @@ mod tests {
     }
 
     #[test]
+    fn an_overloaded_encoder_is_told_once_per_live_an_apply_included() {
+        let facts = two_encoders();
+        let settings = screen_settings(None);
+        let mut live = Live::default();
+        let overloaded = |live: &mut Live| {
+            let event = Event::Recorder {
+                serial: 1,
+                event: RecordEvent::Overloaded,
+            };
+            let outs = on_facts(live, event, None, &settings, &facts);
+            assert!(live.machine().is_live());
+            outs.iter()
+                .any(|out| matches!(out, Out::Tell(Note::ShowNotice(EventNotice::LiveOverloaded))))
+        };
+        asked_and_built(&mut live, Event::GoAsked(GoFrom::Panel), &facts);
+        on(&mut live, served(), Instant::now());
+        assert!(overloaded(&mut live));
+        assert!(!overloaded(&mut live));
+        // An Apply builds the pipeline again, in the same live.
+        let mut on_live = |event| on_facts(&mut live, event, Some(&screen_found()), &settings, &facts);
+        on_live(Event::Apply {
+            changed: true,
+            source: true,
+        });
+        on_live(Event::Released);
+        built_with(&on_live(Event::Swap));
+        on(&mut live, served(), Instant::now());
+        assert!(!overloaded(&mut live));
+        // Another live tells again.
+        let failed = Event::BuildFailed(RecordError::EncoderFailed(Failure::Passing));
+        on(&mut live, failed, Instant::now());
+        on(&mut live, Event::Released, Instant::now());
+        on(&mut live, Event::ServerStopped { thread: true }, Instant::now());
+        assert!(live.machine().is_idle());
+        asked_and_built(&mut live, Event::GoAsked(GoFrom::Panel), &facts);
+        on(&mut live, served(), Instant::now());
+        assert!(overloaded(&mut live));
+    }
+
+    #[test]
     fn a_device_that_plays_starts_the_live_at_the_lower_output_and_one_that_fails_refuses() {
         use crate::features::device_source::logic::{Hold, Playing};
         let mut settings = settings::Settings::default();
@@ -4239,6 +4497,7 @@ mod tests {
                 height: 1080,
                 fps: (60, 1),
                 format: capture::mode::Format::Nv12,
+                manual_only: false,
             },
             format: capture::PixelFormat::Nv12,
             matrix: capture::Matrix::Bt709,
@@ -4265,10 +4524,10 @@ mod tests {
             said(&on_found(&mut live, failed, None, &settings, &facts)),
             ["other", "refused"]
         );
-        let range = Event::HeldDevice(DeviceChange::Range(capture::Range::Full));
+        let range = Event::HeldDevice(DeviceChange::Color(capture::Matrix::Bt601, capture::Range::Full));
         assert!(matches!(
             on_found(&mut live, range, None, &settings, &facts).as_slice(),
-            [Out::Do(Command::InputRange { id, .. })] if id == "v4l2:card"
+            [Out::Do(Command::InputColor { id, matrix: capture::Matrix::Bt601, range: capture::Range::Full })] if id == "v4l2:card"
         ));
         let back = Event::HeldDevice(DeviceChange::Back);
         assert!(matches!(
